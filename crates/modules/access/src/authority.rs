@@ -153,6 +153,9 @@ pub struct LiveAccess {
     /// Set when the access is refused whatever the caller's own rights ([`AccessBlock`]);
     /// every other field then holds its most restrictive value.
     pub blocked: Option<AccessBlock>,
+    /// The caller is a visitor of an outside agent. It takes none of the agent's places for
+    /// people, wherever its run starts; the daily number of new ones is its limit.
+    pub outside_visitor: bool,
     tool_permissions: Value,
     ability_permissions: Value,
     tool_callers: Value,
@@ -610,6 +613,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         if principal.user_id != user_id {
             return Err(anyhow!("Account identity conflict"));
         }
+        let outside_visitor =
+            principal.role == access::Role::Guest && account["outside_visitor"] == true;
         // Guest policy is rechecked by the loop as well as HTTP authentication.
         let (policy, policy_digest) = self.read_access_policy_digested()?;
         if principal.role == access::Role::Guest && policy["registration"] != "open" {
@@ -866,6 +871,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             agent_limits,
             refusal,
             blocked: None,
+            outside_visitor,
             tool_permissions,
             ability_permissions,
             tool_callers,

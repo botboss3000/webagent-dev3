@@ -19,6 +19,14 @@ pub(crate) async fn audit(
         .await?;
     Ok(())
 }
+/// How a new guest arrived.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GuestKind {
+    /// In the app or a website widget.
+    App,
+    Outside,
+    Test,
+}
 /// What [`Repository::delete_guest`] did.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GuestDeletion {
@@ -361,7 +369,16 @@ impl<C: RecordCodec> Repository<'_, C> {
 
     /// Guests are durable independent identities, never password accounts.
     pub async fn create_guest_account(&self, initial: crate::InitialAccess<'_>) -> Result<Value> {
-        self.create_guest(initial, false).await
+        self.create_guest(initial, GuestKind::App).await
+    }
+
+    /// A visitor of an outside agent: a guest nobody is signed in as, marked because it takes
+    /// none of the agent's places for people (docs/outside-agents/access.md, section 7).
+    pub async fn create_outside_guest_account(
+        &self,
+        initial: crate::InitialAccess<'_>,
+    ) -> Result<Value> {
+        self.create_guest(initial, GuestKind::Outside).await
     }
 
     /// A guest exactly like a visitor's (same tier and path), flagged as a test account.
@@ -369,11 +386,16 @@ impl<C: RecordCodec> Repository<'_, C> {
         &self,
         initial: crate::InitialAccess<'_>,
     ) -> Result<Value> {
-        self.create_guest(initial, true).await
+        self.create_guest(initial, GuestKind::Test).await
     }
 
-    async fn create_guest(&self, initial: crate::InitialAccess<'_>, test: bool) -> Result<Value> {
+    async fn create_guest(
+        &self,
+        initial: crate::InitialAccess<'_>,
+        kind: GuestKind,
+    ) -> Result<Value> {
         initial.validate()?;
+        let test = kind == GuestKind::Test;
         let id = if test {
             format!("guest_{}", uuid::Uuid::new_v4().simple())
         } else {
@@ -393,6 +415,10 @@ impl<C: RecordCodec> Repository<'_, C> {
             account["is_test_account"] = json!(true);
             profile["display_name"] = json!("Test visitor");
             profile["source_channel"] = json!("test_account");
+        }
+        if kind == GuestKind::Outside {
+            account["outside_visitor"] = json!(true);
+            profile["source_channel"] = json!("outside_agent");
         }
         let mut tx = self.app_pool.begin().await?;
         if test {

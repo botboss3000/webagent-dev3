@@ -54,8 +54,8 @@ fn refused(refusal: LinkRefusal) -> Response {
 }
 
 /// A browser always names its page on a POST; a request without the app's own address is not
-/// from the handover page. A script can name any, so this protects people, not the link.
-fn own_page(app: &App, headers: &HeaderMap) -> bool {
+/// from a page of this app. A script can name any, so this protects people, not the link.
+pub(crate) fn own_page(app: &App, headers: &HeaderMap) -> bool {
     let text = |name| headers.get(name).and_then(|value| value.to_str().ok());
     let (Some(origin), Some(host)) = (text(header::ORIGIN), text(header::HOST)) else {
         return false;

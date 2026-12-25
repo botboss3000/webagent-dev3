@@ -1,5 +1,5 @@
 // The page where a person allows an outside agent (web/connect/), against a stub of the server:
-// signed out, allowed, refused, an administrator's confirmation, and names that try to be markup.
+// signed out, a visitor, allowed, refused, an administrator's confirmation, and names that try to be markup.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -17,6 +17,10 @@ const SHOWN = {
   client: { name: 'Claude', host: 'claude.ai', return_host: 'claude.ai', loopback: false, checked: true },
   agent: { id: 'helper', name: 'Helper' }, account: { username: 'person' }, level: 'Member',
   administrator: false, guard_on: true, ends_at: 1800000000,
+};
+const VISITOR = {
+  state: 'sign_in', visitor: true, request: 'sealed', way: 'mcp_agent', deny_url: '/back?error=access_denied',
+  client: SHOWN.client, agent: SHOWN.agent, guard_on: true, ends_at: 1800000000,
 };
 
 /** The stub's present answers and what it was asked. */
@@ -39,6 +43,10 @@ async function serve(request, response) {
     if (route === '/oauth/consent/preview') return json(state.status, state.shown);
     if (route === '/oauth/consent/approve') {
       return state.needsProof && !state.proven ? json(403, { error: 'Confirm it is you first', reauth: true }) : json(200, { redirect: '/back?code=c1' });
+    }
+    if (route === '/oauth/consent/visitor') {
+      await state.answer;
+      return state.busy ? json(503, { error: 'This agent is busy, try later' }) : json(200, { redirect: '/back?code=v1' });
     }
     if (route === '/auth/second-factors') return json(200, { passkeys: 0, totp: true });
     if (route === '/auth/reauth') {
@@ -127,6 +135,70 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['deskto
     await page.waitForURL('**/back?code=c1');
     assert.deepEqual(calls('/auth/reauth').map((one) => one.body), [{ password: 'wrong' }, { password: 'right', code: '123456' }]);
   });
+}
+
+for (const [name, viewport] of [['phone', { width: 390, height: 844 }], ['desktop', { width: 1280, height: 800 }]]) {
+  for (const theme of ['dark', 'light']) {
+    const open = async (t, change) => {
+      reset({ signedIn: false, shown: VISITOR, ...change });
+      const page = await browser.newPage({ viewport });
+      t.after(() => page.close());
+      await page.addInitScript((value) => localStorage.setItem('v3-theme', value), theme);
+      await page.goto(`${origin}/oauth/authorize${QUERY}`);
+      await page.getByRole('heading').waitFor();
+      return page;
+    };
+    const fits = async (page) => {
+      for (const button of await page.getByRole('button').all()) {
+        const box = await button.boundingBox();
+        assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= viewport.width, JSON.stringify(box));
+        assert.ok(await button.evaluate((one) => one.scrollWidth <= one.clientWidth && one.scrollHeight <= one.clientHeight), 'a label is cut');
+      }
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+
+    test(`${name}, ${theme}: a visitor continues once, however often it is pressed`, async (t) => {
+      let answer;
+      const page = await open(t, { answer: new Promise((resolve) => { answer = resolve; }) });
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/visitor-${name}-${theme}.png`, fullPage: true });
+      assert.equal(await page.getByRole('heading').innerText(), 'Connect claude.ai, which calls itself Claude, to Helper');
+      const text = await page.locator('main').innerText();
+      for (const part of ['within the limits for visitors', 'A visitor has no account.', 'can open the approval links', 'You will return to claude.ai.', 'Continue only if you just started this yourself.']) assert.ok(text.includes(part), part);
+      assert.deepEqual(await page.getByRole('button').allInnerTexts(), ['Sign in', 'Continue as visitor', 'Cancel']);
+      await fits(page);
+      await page.getByRole('button', { name: 'Continue as visitor' }).dblclick();
+      assert.equal(await page.getByRole('button', { name: 'Cancel' }).isDisabled(), true);
+      answer();
+      await page.waitForURL('**/back?code=v1');
+      assert.deepEqual(calls('/oauth/consent/visitor').map((one) => one.body), [{ request: 'sealed', line: null }]);
+    });
+
+    test(`${name}, ${theme}: an earlier visitor comes first`, async (t) => {
+      const page = await open(t, { shown: { ...VISITOR, guard_on: false, earlier_visitors: [{ line: 'line-1', last_used_at: 1799000000 }] } });
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/earlier-${name}-${theme}.png`, fullPage: true });
+      const labels = await page.getByRole('button').allInnerTexts();
+      assert.match(labels[0], /^Continue as the visitor you were \(last used .+\)$/);
+      assert.deepEqual(labels.slice(1), ['Start as a new visitor', 'Sign in', 'Cancel']);
+      assert.ok((await page.locator('main').innerText()).includes('The Tool guard is off for visitors'));
+      await fits(page);
+      await page.getByRole('button', { name: /^Continue as the visitor/ }).click();
+      await page.waitForURL('**/back?code=v1');
+      assert.equal(calls('/oauth/consent/visitor')[0].body.line, 'line-1');
+    });
+
+    test(`${name}, ${theme}: a refused visitor can still sign in`, async (t) => {
+      const page = await open(t, { busy: true });
+      await page.getByRole('button', { name: 'Continue as visitor' }).click();
+      await page.getByRole('alert').getByText('This agent is busy, try later').waitFor();
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/busy-${name}-${theme}.png`, fullPage: true });
+      await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await page.locator('[data-private-access-reveal]').click();
+      await page.locator('#login-username').waitFor();
+      await page.waitForLoadState('networkidle');
+      assert.ok(await page.locator('#guest-login').isHidden());
+      assert.equal(page.url(), `${origin}/oauth/authorize${QUERY}`);
+    });
+  }
 }
 
 test('an app that registered itself is not presented as checked, and its name is only text', async (t) => {

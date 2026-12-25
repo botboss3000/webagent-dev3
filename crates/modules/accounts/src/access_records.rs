@@ -52,6 +52,7 @@ pub(crate) fn state(value: &Value) -> Value {
         "generation",
         "is_approved",
         "is_test_account",
+        "outside_visitor",
     ] {
         if let Some(value) = value.get(field) {
             result.insert(field.into(), value.clone());

@@ -24,9 +24,11 @@ webagent-access = { path = "../../access" }
 webagent-access-host-storage = { path = "../../access/host-storage" }
 webagent-accounts = { path = "../../accounts" }
 webagent-accounts-host = { path = "../../accounts/host" }
+webagent-app-access = { path = "../../access/app" }
 webagent-app-state = { path = "../../../app-state" }
 webagent-chat = { path = "../../chat" }
 webagent-chat-host-storage = { path = "../../chat/host-storage" }
+webagent-configuration = { path = "../../configuration" }
 webagent-host-core = { path = "../../../host-core" }
 webagent-notifications-host-storage = { path = "../../notifications/host-storage" }
 webagent-outside-agents = { path = ".." }

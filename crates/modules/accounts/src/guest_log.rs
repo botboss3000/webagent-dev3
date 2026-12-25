@@ -18,6 +18,9 @@ use std::net::IpAddr;
 const DAY: u64 = 86_400;
 /// The outcome of an admitted attempt; refusals use [`GuestRefusal::label`].
 pub const ADMITTED: &str = "admitted";
+/// The outcome of an admitted visitor of an outside agent (docs/outside-agents/access.md, section
+/// 7). A name of its own, so these guests count toward none of the other caps.
+pub const ADMITTED_OUTSIDE: &str = "admitted_outside";
 /// A refusal repeated within this many seconds of the last one like it (same address, browser,
 /// agent and limit) raises that entry's `repeats` instead of adding a row, so a client retrying
 /// past its cap grows the log by at most one row per hour.
@@ -37,7 +40,7 @@ pub struct GuestAttempt<'a> {
     pub via_edge: bool,
     /// The browser id the attempt is counted under, when known.
     pub browser: Option<&'a str>,
-    /// `app` or `widget`.
+    /// `app`, `widget` or `outside`.
     pub via: &'static str,
     /// The website a widget guest arrives from (its embedding origin).
     pub site: Option<&'a str>,
@@ -123,6 +126,34 @@ async fn admitted(
         .bind(since)
         .fetch_one(&mut **tx)
         .await?)
+}
+
+/// The daily caps a new guest is admitted under.
+#[derive(Clone, Copy)]
+enum Caps<'a> {
+    /// The agent's own and the app's protections.
+    App(&'a RequestLimits),
+    /// The agent's number for visitors of outside agents, and nothing else: their calls come
+    /// from servers, so an address or browser says nothing about the person.
+    Outside(u32),
+}
+
+/// [`GuestRefusal::AgentBusy`] once `cap` visitors of outside agents came to the agent.
+async fn outside_refusal(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    cap: u32,
+    target: &GuestTarget,
+    since: i64,
+) -> Result<Option<GuestRefusal>> {
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM guest_creations WHERE agent=? AND at>? AND outcome=?",
+    )
+    .bind(&target.agent)
+    .bind(since)
+    .bind(ADMITTED_OUTSIDE)
+    .fetch_one(&mut **tx)
+    .await?;
+    Ok((count >= i64::from(cap)).then_some(GuestRefusal::AgentBusy))
 }
 
 /// The first daily cap the attempt would pass, in admission order: the agent's own, then the
@@ -224,12 +255,43 @@ impl<C: RecordCodec> Repository<'_, C> {
         attempt: &GuestAttempt<'_>,
         now: u64,
     ) -> Result<std::result::Result<i64, GuestRefusal>> {
+        self.admit(Caps::App(limits), target, attempt, now).await
+    }
+
+    /// Admits one new visitor of an outside agent, like [`Self::admit_guest`] but under `cap`
+    /// for the agent alone ([`GuestTarget::outside_cap`]).
+    pub async fn admit_outside_guest(
+        &self,
+        cap: u32,
+        target: &GuestTarget,
+        attempt: &GuestAttempt<'_>,
+        now: u64,
+    ) -> Result<std::result::Result<i64, GuestRefusal>> {
+        self.admit(Caps::Outside(cap), target, attempt, now).await
+    }
+
+    async fn admit(
+        &self,
+        caps: Caps<'_>,
+        target: &GuestTarget,
+        attempt: &GuestAttempt<'_>,
+        now: u64,
+    ) -> Result<std::result::Result<i64, GuestRefusal>> {
         let keys = self.guest_keys(attempt).await?;
         let sealed = self.seal(&attempt.detail())?;
         let (now, since) = (seconds(now), seconds(now.saturating_sub(DAY)));
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
-        let refusal = refusal(&mut tx, limits, target, &keys, since).await?;
-        let outcome = refusal.map_or(ADMITTED, GuestRefusal::label);
+        let (refusal, admitted) = match caps {
+            Caps::App(limits) => {
+                let refusal = refusal(&mut tx, limits, target, &keys, since).await?;
+                (refusal, ADMITTED)
+            }
+            Caps::Outside(cap) => {
+                let refusal = outside_refusal(&mut tx, cap, target, since).await?;
+                (refusal, ADMITTED_OUTSIDE)
+            }
+        };
+        let outcome = refusal.map_or(admitted, GuestRefusal::label);
         if let Some(refusal) = refusal {
             let repeated = sqlx::query(
                 "UPDATE guest_creations SET repeats=repeats+1,last_at=? WHERE id=(SELECT id FROM \
@@ -276,11 +338,14 @@ impl<C: RecordCodec> Repository<'_, C> {
 
     /// Names the guest an admitted entry created.
     pub async fn guest_entry_created(&self, entry: i64, user_id: &str) -> Result<()> {
-        sqlx::query("UPDATE guest_creations SET user_id=? WHERE id=? AND outcome='admitted'")
-            .bind(user_id)
-            .bind(entry)
-            .execute(self.app_pool)
-            .await?;
+        sqlx::query(
+            "UPDATE guest_creations SET user_id=? WHERE id=? \
+             AND outcome IN ('admitted','admitted_outside')",
+        )
+        .bind(user_id)
+        .bind(entry)
+        .execute(self.app_pool)
+        .await?;
         Ok(())
     }
 
@@ -375,7 +440,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         let mut entries = Vec::new();
         for row in sqlx::query(
             "SELECT id,at,last_at,repeats,agent,outcome,user_id,value FROM guest_creations \
-             WHERE at>? AND (?=0 OR outcome<>'admitted') ORDER BY id DESC LIMIT ?",
+             WHERE at>? AND (?=0 OR outcome NOT IN ('admitted','admitted_outside')) \
+             ORDER BY id DESC LIMIT ?",
         )
         .bind(since)
         .bind(refused)
@@ -405,7 +471,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         // `column` and `other` are this module's fixed column names, never caller text.
         let sql = format!(
             "SELECT COUNT(*) AS entries,SUM(repeats) AS attempts,\
-             SUM(outcome='admitted') AS admitted,COUNT(DISTINCT address_key) AS addresses,\
+             SUM(outcome IN ('admitted','admitted_outside')) AS admitted,COUNT(DISTINCT address_key) AS addresses,\
              COUNT(DISTINCT {other}) AS others,COUNT(DISTINCT agent) AS agents,\
              MIN(at) AS first,MAX(last_at) AS last,MAX(id) AS newest FROM guest_creations \
              WHERE at>? AND {column} IS NOT NULL GROUP BY {column} HAVING COUNT(*)>1 \

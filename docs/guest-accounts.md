@@ -133,11 +133,19 @@ caps (steps 3 and 4) count the guest creation log below over the last 24 hours, 
 recorded in one write transaction, so restarts and deploys keep them; the per-minute limit (step 1)
 stays in process memory like the other request limits.
 
+**Visitors of outside agents** ("Continue as visitor" on `/oauth/authorize`, `docs/outside-agents/access.md`
+section 7) are guests too, one for each connection, marked `outside_visitor` in the account record. They
+follow rule 2 as an app link and have one cap: the lowest of
+`outside_agents.visitors_per_agent_per_day`, the owner's tier ceiling and the agent's own New guests per
+day (`Repository::admit_outside_guest`). Steps 1, 3 and 4 neither count nor limit them, and at the cap they
+get the same 503. No browser is ever signed in as such a guest.
+
 ## Creation log
 
 Every new-guest attempt that reaches the daily caps (steps 3 and 4 above) is one entry in the
 `guest_creations` table of the application database (`crates/modules/accounts/src/guest_log.rs`):
-admitted, or refused with the limit that refused it (`agent_busy`, `address`, `browser`,
+admitted (`admitted`, or `admitted_outside` for a visitor of an outside agent, which no other cap
+counts), or refused with the limit that refused it (`agent_busy`, `address`, `browser`,
 `app_wide`). Attempts refused earlier (the per-minute limit, an agent that takes no guests, a
 paused widget) are not logged. A refusal repeated within an hour from the same address group and
 browser id, for the same agent and limit, raises that entry's `repeats` and `last_at` instead of
@@ -148,7 +156,7 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   under the installation's lookup key, `address_lookup.rs`) of the address group, its network and
   the browser id, which the caps and pattern views count without decrypting.
 - **Sealed detail**: the address group (IPv4 address or IPv6 /64), its network (IPv4 /24, IPv6
-  /48), app or widget, the widget's website, the browser id, `user-agent`, `sec-ch-ua-platform`,
+  /48), app, widget or outside agent, the widget's website, the browser id, `user-agent`, `sec-ch-ua-platform`,
   `sec-ch-ua-mobile`, `accept-language`, `referer` and `origin` (each cut to a fixed length), and,
   only when the edge proved the client address (`client_source` in `throttling.rs`), Cloudflare's
   `cf-ipcountry`, `cf-ipcity` and `cf-region` and an `x-webagent-asn` header. Cloudflare sends no
@@ -176,7 +184,8 @@ agent (`shared_default` included), an owner whose plan sets none, or an agent th
 An owner tier that cannot be read is an error and the guest is tried again later, never the
 shorter default. A guest with no chat left is deleted once `default_guest_retention_days` have
 passed since it was created (`created_at` in its record), so a visitor whose first message was
-refused, or who never sent one, goes 30 days after creation.
+refused, or who never sent one, goes 30 days after creation. A visitor of an outside agent is not
+deleted while one of its connections is open or ended less than 7 days ago; its chats expire as usual.
 
 **Sign-in lasts as long and rolls.** The app guest cookie (`POST /auth/guest-login`) lasts the
 retention of the agent the visitor signs in for (the default when that agent takes no guests). Its
@@ -206,7 +215,7 @@ columns: username equal to the id, not a test account). The API's minute schedul
 - Deleting a guest removes its memberships in every agent (through the access repository's
   writer, which raises the agent's revision and keeps an audit receipt) and the legacy
   application-database copy, its `agent_users` rows, its widget resume tokens with their live
-  credentials, then in one transaction its profile, sign-in tokens, second factors, passkeys,
+  credentials, its outside agents' connections with their tokens, links and pages, then in one transaction its profile, sign-in tokens, second factors, passkeys,
   passkey challenges and account row (`Repository::delete_guest`, which re-checks it is a plain
   guest), then its folder `user_data/<id>` and every `account_due` row. The pass then deletes the
   removed guests' sign-in records in one sweep over them. Usage ledger rows stay: they are the
@@ -305,7 +314,7 @@ Admission and the creation log: `crates/modules/accounts/src/tests/guest_log_flo
 cap (agent, address, browser, app-wide), that a refusal counts nothing and the counts survive a new
 repository (a restart), repeated refusals sharing one entry, no address or browser id in plain
 columns, the administrator view and its pattern groups, pruning to daily counts in batches, and the
-ended sign-in sweep; `guest_log.rs` tests that location headers are kept only from the edge; `src/api/accounts/registration.rs`
+ended sign-in sweep and the separate cap of outside agents' visitors; `guest_log.rs` tests that location headers are kept only from the edge; `src/api/accounts/registration.rs`
 `app_guests_follow_their_agents_rules_and_refused_visitors_get_no_account` and `src/api/embed.rs`
 `widget_guests_resume_and_have_their_own_daily_caps` check the routes, the shared agent count and
 that refused visitors get no account. `web/shell/signed-out-open.browser.test.mjs` shows the busy

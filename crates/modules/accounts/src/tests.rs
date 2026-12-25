@@ -4261,6 +4261,24 @@ mod email_verification {
     }
 
     #[tokio::test]
+    async fn a_connected_outside_agent_has_a_mail_of_its_own() {
+        let f = Fixture::new().await;
+        let r = f.repo().with_mail_settings(settings());
+        let id = verified(&f, "connected", "connected@example.com").await;
+        let notice = r.outside_agent_connected(&id, wall()).await.unwrap();
+        assert!(notice.contains("outside agent"));
+        let (_, message) = last_mail(&f).await.unwrap();
+        assert_eq!(message.to, "connected@example.com");
+        assert_eq!(
+            message.subject,
+            "An outside agent was connected to your WebAgent account"
+        );
+        assert!(message.body.contains("change or reset your password"));
+        // The advice for a changed sign-in would send the person looking for a passkey.
+        assert!(!message.body.contains("passkey"));
+    }
+
+    #[tokio::test]
     async fn each_sign_in_change_sends_one_mail_and_one_entry() {
         use crate::sign_in_changes::Change;
         let f = Fixture::new().await;

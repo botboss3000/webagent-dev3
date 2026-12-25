@@ -12,16 +12,16 @@ use webagent_notifications_host_storage::UserNotices as _;
 use webagent_outside_agents::{Standing, Way};
 
 const ORIGIN: &str = "https://app.example";
-const BACK: &str = "http://127.0.0.1:5000/back";
+pub(crate) const BACK: &str = "http://127.0.0.1:5000/back";
 const SIGN_IN: &str = "auth:this-sign-in";
 
-struct Desk {
-    fixture: Fixture,
+pub(crate) struct Desk {
+    pub fixture: Fixture,
     attempts: LoginAttempts,
-    client_id: String,
+    pub client_id: String,
 }
 
-async fn read(response: Response) -> (StatusCode, Value) {
+pub(crate) async fn read(response: Response) -> (StatusCode, Value) {
     let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), 64 * 1024)
         .await
@@ -30,7 +30,7 @@ async fn read(response: Response) -> (StatusCode, Value) {
 }
 
 impl Desk {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         let mut desk = Self {
             fixture: Fixture::new().await,
             attempts: LoginAttempts::default(),
@@ -42,7 +42,7 @@ impl Desk {
         desk
     }
 
-    fn at(&self, now: i64) -> Door<'_> {
+    pub fn at(&self, now: i64) -> Door<'_> {
         Door {
             store: &self.fixture.store,
             attempts: &self.attempts,
@@ -52,7 +52,7 @@ impl Desk {
     }
 
     /// The query an app sends, with some of its fields changed.
-    fn query(&self, change: &[(&str, &str)]) -> String {
+    pub fn query(&self, change: &[(&str, &str)]) -> String {
         let challenge = URL_SAFE_NO_PAD.encode(digest(VERIFIER));
         let mut fields = vec![
             ("response_type", "code"),
@@ -74,22 +74,22 @@ impl Desk {
 
     async fn preview(&self, person: Option<&str>, change: &[(&str, &str)]) -> (StatusCode, Value) {
         let query = self.query(change);
-        read(self.at(T0).preview(&query, person).await.unwrap()).await
+        read(self.at(T0).preview(&query, person, None).await.unwrap()).await
     }
 
     /// The sealed request a signed-in `person` is shown.
-    async fn shown(&self, person: &str) -> String {
+    pub async fn shown(&self, person: &str) -> String {
         let (status, body) = self.preview(Some(person), &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         body["request"].as_str().unwrap().to_owned()
     }
 
-    async fn allow(&self, request: &str, person: &str, now: i64) -> (StatusCode, Value) {
+    pub async fn allow(&self, request: &str, person: &str, now: i64) -> (StatusCode, Value) {
         let answer = self.at(now).approve(request, person, SIGN_IN).await;
         read(answer.unwrap()).await
     }
 
-    fn user(&self) -> &str {
+    pub fn user(&self) -> &str {
         &self.fixture.user
     }
 }

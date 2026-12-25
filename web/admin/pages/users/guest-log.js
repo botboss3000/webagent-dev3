@@ -6,6 +6,7 @@ import { el, request } from './support.js';
 
 const RESULTS = {
   admitted: 'Admitted',
+  admitted_outside: 'Admitted: outside agent',
   agent_busy: 'Refused: agent busy',
   address: 'Refused: address limit',
   browser: 'Refused: browser limit',
@@ -66,7 +67,7 @@ export function guestLogSection() {
     body.replaceChildren(el('p', 'members-loading', 'Loading guest creations…'));
     try {
       const data = await request('/admin/access/guest-creations?days=' + days.value + '&limit=50&refused=' + (show.value === 'refused'));
-      body.replaceChildren(el('p', 'members-user-sub', 'Each new guest sign-in from the app or a website widget, admitted or refused by a daily limit (repeated refusals within an hour share one row). Detail is kept ' + data.detail_days + ' days, then daily counts for ' + data.count_days + ' days.'));
+      body.replaceChildren(el('p', 'members-user-sub', 'Each new guest sign-in from the app, a website widget or an outside agent, admitted or refused by a daily limit (repeated refusals within an hour share one row). Detail is kept ' + data.detail_days + ' days, then daily counts for ' + data.count_days + ' days.'));
       const chips = el('div', 'guest-log-chips');
       for (const [key, label] of Object.entries(RESULTS)) {
         const chip = el('span', 'members-section-count guest-log-chip', label + ': ' + (data.outcomes[key] || 0));
@@ -83,7 +84,7 @@ export function guestLogSection() {
         place(d),
         stacked(system(d), d.browser_id ? 'Browser id ' + d.browser_id.slice(0, 8) : 'No browser id', d.user_agent || ''),
         d.language ? d.language.split(',')[0] : '—',
-        stacked(d.via === 'widget' ? 'Widget' : 'App', d.site || d.referrer || d.origin || '', d.referrer || ''),
+        stacked({ widget: 'Widget', outside: 'Outside agent' }[d.via] || 'App', d.site || d.referrer || d.origin || '', d.referrer || ''),
       ])));
       body.append(el('div', 'guest-log-heading', 'Networks with several attempts'));
       if (!data.networks.length) body.append(el('p', 'members-empty', 'No network has more than one entry in this period.'));

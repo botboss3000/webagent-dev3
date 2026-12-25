@@ -44,29 +44,34 @@ pub async fn guest_target(
     agent: &str,
     app_link: bool,
 ) -> std::result::Result<Option<webagent_accounts::GuestTarget>, ApiError> {
-    let scoped = match webagent_app_state::admin_agent_view(app, agent).await {
-        Ok(scoped) => scoped,
-        Err(ApiError(StatusCode::NOT_FOUND, _)) => return Ok(None),
-        Err(error) => return Err(error),
+    let days = crate::request_limits::limits(app).default_guest_retention_days;
+    Ok(guest_target_of(&app.store, days, agent, app_link).await?)
+}
+
+/// [`guest_target`] for a caller with only the store; `default_days` is
+/// `request_limits.default_guest_retention_days`.
+pub async fn guest_target_of(
+    store: &Store,
+    default_days: u32,
+    agent: &str,
+    app_link: bool,
+) -> anyhow::Result<Option<webagent_accounts::GuestTarget>> {
+    let Ok(scoped) = store.for_agent(agent).await else {
+        return Ok(None);
     };
     let status: Option<String> = sqlx::query_scalar("SELECT status FROM agents WHERE id=?")
         .bind(agent)
-        .fetch_optional(&scoped.store.agent_pool)
-        .await
-        .map_err(anyhow::Error::from)?;
+        .fetch_optional(&scoped.agent_pool)
+        .await?;
     if status.as_deref() != Some("active") {
         return Ok(None);
     }
-    let Some(tier) = agent_owner_tier(app, agent).await?.1 else {
+    let Some(tier) = owner_tier_of(store, agent).await?.1 else {
         return Ok(None);
     };
     if app_link {
         // The rule `membership_from` applies to a signed-out visitor's app chat.
-        let policy = scoped
-            .store
-            .access_repository()
-            .member_access(agent)
-            .await?;
+        let policy = scoped.access_repository().member_access(agent).await?;
         if !(policy.visitor_access
             && (agent == "shared_default" || policy.share_link)
             && tier.owner_limits.allows_public_visitors())
@@ -76,7 +81,6 @@ pub async fn guest_target(
     }
     let administrator = tier.id == access::ADMINISTRATOR_TIER;
     let own_cap = scoped
-        .store
         .get(&format!("agent:{agent}:embed"))
         .await?
         .and_then(|value| value["config"]["new_guests_per_day"].as_u64())
@@ -93,7 +97,7 @@ pub async fn guest_target(
         retention_days: webagent_accounts::guest_retention::retention_days(
             tier.owner_limits.guest_retention_days,
             administrator,
-            crate::request_limits::limits(app).default_guest_retention_days,
+            default_days,
         ),
     }))
 }
@@ -128,14 +132,21 @@ pub async fn agent_owner_tier(
     app: &App,
     agent: &str,
 ) -> anyhow::Result<(String, Option<access::Tier>)> {
+    owner_tier_of(&app.store, agent).await
+}
+
+async fn owner_tier_of(
+    store: &Store,
+    agent: &str,
+) -> anyhow::Result<(String, Option<access::Tier>)> {
     let owner: String = sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
         .bind(agent)
-        .fetch_one(&app.store.app_pool)
+        .fetch_one(&store.app_pool)
         .await?;
-    let tier = match app.store.account_by_id(&owner).await? {
+    let tier = match store.account_by_id(&owner).await? {
         Some(account) => {
             let tier_id = access::Principal::from_account(&account)?.tier_id;
-            app.store.entitlement_tier(&tier_id).await.ok().flatten()
+            store.entitlement_tier(&tier_id).await.ok().flatten()
         }
         None => None,
     };

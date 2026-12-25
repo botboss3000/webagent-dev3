@@ -10,6 +10,7 @@ mod links;
 mod routes;
 mod service;
 mod tokens;
+mod visitor;
 
 pub use clients::{client, Unknown};
 pub use handover::{from_page, page_bearer, page_record};
@@ -19,6 +20,7 @@ pub use service::service;
 pub use standing::check;
 pub use store::{end, pass, schema};
 pub use tokens::{exchange, issue_code, refresh, revoke, Exchange, Refresh, Refusal, Tokens};
+pub use visitor::{forget_guest, kept_until};
 pub use webagent_outside_agents_host_storage::{carried_on, still_open, Carried};
 
 use webagent_outside_agents_host_storage::{standing, store};
@@ -31,3 +33,5 @@ mod links_tests;
 mod routes_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod visitor_tests;

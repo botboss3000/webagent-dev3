@@ -530,6 +530,54 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn visitors_of_outside_agents_take_none_of_an_agents_places_for_people() {
+        let (_root, store) = opened().await;
+        store.set_registration_policy("open").unwrap();
+        let names: Vec<String> = (0..=20).map(|n| format!("person{n}")).collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let accounts = free_accounts(&store, &names).await;
+        let (owner, people) = accounts.split_first().unwrap();
+        // 20 people in 30 days, as a Free owner's agent has.
+        let limits = json!({"max_users":20,"visitor_access":true,"share_link":true});
+        let agent = owned_agent(&store, owner, None, limits).await;
+        join(&store, people, &agent).await;
+        for n in 0..20 {
+            let account = store
+                .accounts_repository()
+                .create_outside_guest_account(crate::access::initial_guest_access())
+                .await
+                .unwrap();
+            let id = account["user_id"].as_str().unwrap();
+            let guest = store.for_user(id).await.unwrap();
+            let chat = json!({"id":"s","agent_id":agent,"status":"active"});
+            guest.put("session:s", &chat).await.unwrap();
+            // Its run carries no mark of the outside agent, as one it typed on the page behind
+            // a link does not.
+            guest
+                .reserve_requester_run(&run_on(&format!("guest-{n}"), id, &agent))
+                .await
+                .unwrap();
+        }
+        let counted = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM agent_users");
+        assert_eq!(counted.fetch_one(&store.app_pool).await.unwrap(), 0);
+        for person in people {
+            let id = person.current_user_id();
+            person
+                .reserve_requester_run(&run_on(&format!("run-{id}"), id, &agent))
+                .await
+                .unwrap();
+        }
+        // An app or widget guest is still one of the people, and the 20 places are taken.
+        let account = store.create_guest_account().await.unwrap();
+        let id = account["user_id"].as_str().unwrap();
+        let guest = store.for_user(id).await.unwrap();
+        let refused = guest
+            .reserve_requester_run(&run_on("guest", id, &agent))
+            .await;
+        assert_eq!(refused.unwrap_err().to_string(), AGENT_USERS_FULL);
+    }
+
+    #[tokio::test]
     async fn an_agent_takes_new_people_up_to_its_limits_and_keeps_those_it_has() {
         let (_root, store) = opened().await;
         let names = ["owner", "p1", "p2", "p3", "p4"];

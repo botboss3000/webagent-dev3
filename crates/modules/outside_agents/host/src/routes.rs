@@ -308,6 +308,10 @@ pub fn public_router() -> Router<App> {
         .route("/oauth/revoke", post(revoke_token))
         .route("/oauth/authorize", get(consent::page))
         .route("/api/v3/oauth/consent/preview", post(consent::preview))
+        .route(
+            "/api/v3/oauth/consent/visitor",
+            post(crate::visitor::visitor),
+        )
         .layer(DefaultBodyLimit::max(MAX_BODY))
         .merge(crate::handover::router())
 }

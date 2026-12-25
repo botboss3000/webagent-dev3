@@ -1,7 +1,8 @@
-// The page where a person allows an outside agent (docs/outside-agents.md). The server reads the
-// request in this page's address and says what to show. Every name comes from the app that asks, so
-// it is only ever set as text. Allow sends back what was shown, sealed by the server; the browser
-// then goes to the address the server gives.
+// The page where a person allows an outside agent, or continues without an account where the agent
+// takes visitors (docs/outside-agents.md). The server reads the request in this page's address and
+// says what to show. Every name comes from the app that asks, so it is only ever set as text. Allow
+// sends back what was shown, sealed by the server; the browser then goes to the address the server
+// gives.
 import { showSignIn } from '../shell/sign-in/sign-in.js';
 import { requestTouchVibration } from '../components/vibrate/vibrate.js';
 import { passkeyReauth, passkeysSupported } from '../components/passkey/passkey.js';
@@ -52,8 +53,13 @@ function heading(client, agent) {
 function rights(shown) {
   const list = node('ul');
   const add = (text) => list.append(node('li', text));
-  const you = `${shown.account.username}, ${shown.level}`;
-  if (shown.way === 'mcp_tools') {
+  const { visitor } = shown;
+  const you = visitor ? '' : `${shown.account.username}, ${shown.level}`;
+  if (visitor) {
+    add(shown.way === 'mcp_tools'
+      ? 'It can use the tools a visitor has with this agent.'
+      : 'It can send messages to this agent, within the limits for visitors. The agent runs tools for it.');
+  } else if (shown.way === 'mcp_tools') {
     add(`It can use all the tools your level has with this agent, as you (${you}).`);
     add('It can read this agent’s instructions if your level can, and your other chats with this agent.');
   } else {
@@ -63,7 +69,7 @@ function rights(shown) {
   add('This agent’s approval mode decides what asks you first.');
   add(shown.guard_on
     ? 'Critical tools always ask you.'
-    : 'The Tool guard is off for your level, so in Auto mode nothing asks you first.');
+    : `The Tool guard is off for ${visitor ? 'visitors' : 'your level'}, so in Auto mode nothing asks you first.`);
   return list;
 }
 
@@ -121,21 +127,72 @@ async function confirmPanel(allow, status) {
   return panel;
 }
 
-function ready(shown) {
-  const { client } = shown;
+/** Who asks for what, above the lines only one kind of person reads. */
+function introduction(shown) {
+  const parts = [heading(shown.client, shown.agent.name)];
+  if (!shown.client.checked) parts.push(node('p', 'WebAgent could not check who this is.', 'connect-warning'));
+  return [...parts, rights(shown)];
+}
+
+/** Where it leads, until when, and the warning above every choice. */
+function closing({ client, ends_at: end }) {
+  return [
+    node('p', client.loopback ? 'You will return to a program on this computer.' : `You will return to ${client.return_host}.`),
+    node('p', until(end), 'connect-quiet'),
+    node('p', 'Continue only if you just started this yourself.'),
+  ];
+}
+
+function errorLine() {
   const status = node('p', '', 'connect-error');
   status.setAttribute('role', 'alert');
-  const parts = [heading(client, shown.agent.name)];
-  if (!client.checked) parts.push(node('p', 'WebAgent could not check who this is.', 'connect-warning'));
-  parts.push(rights(shown));
+  return status;
+}
+
+/** Signed out, on an agent that takes visitors. A visitor this browser was before comes first. */
+function visitor(shown) {
+  const status = errorLine();
+  const actions = node('div', '', 'connect-choices');
+  const waiting = (on) => { for (const one of actions.querySelectorAll('button')) one.disabled = on; };
+  // Two presses would make two guests, so every button waits for the answer.
+  const proceed = (line) => async () => {
+    waiting(true);
+    status.textContent = '';
+    try {
+      const { redirect } = await call('/oauth/consent/visitor', 'POST', { request: shown.request, line });
+      go(redirect);
+    } catch (error) {
+      status.textContent = error.message;
+      waiting(false);
+    }
+  };
+  const visits = shown.earlier_visitors || [];
+  // The time only tells several visits apart.
+  const exact = { dateStyle: 'medium', ...(visits.length > 1 ? { timeStyle: 'short' } : {}) };
+  const choices = visits.map((one) => {
+    const used = new Date(one.last_used_at * 1000).toLocaleString(undefined, exact);
+    return [`Continue as the visitor you were (last used ${used})`, proceed(one.line)];
+  });
+  // A finished sign-in reloads this page, whose address still holds the request.
+  const signIn = ['Sign in', () => { waiting(true); showSignIn({ guest: false }).catch((error) => { status.textContent = error.message; waiting(false); }); }];
+  if (choices.length) choices.push(['Start as a new visitor', proceed(null)], signIn);
+  else choices.push(signIn, ['Continue as visitor', proceed(null)]);
+  choices.push(['Cancel', () => go(shown.deny_url)]);
+  actions.append(...choices.map(([label, press], at) => button(label, at === 0, press)));
+  main.replaceChildren(...introduction(shown),
+    node('p', 'A visitor has no account. The app that connects can open the approval links it gets for this visitor.'),
+    ...closing(shown), status, actions);
+}
+
+function ready(shown) {
+  const status = errorLine();
+  const parts = introduction(shown);
   if (shown.administrator) {
     parts.push(node('p', shown.way === 'mcp_tools'
       ? 'You are an administrator. This includes administrator tools.'
       : 'You are an administrator. By asking this agent, it can make it use administrator tools.', 'connect-warning'));
   }
-  parts.push(node('p', client.loopback ? 'You will return to a program on this computer.' : `You will return to ${client.return_host}.`));
-  parts.push(node('p', until(shown.ends_at), 'connect-quiet'));
-  parts.push(node('p', 'Continue only if you just started this yourself.'));
+  parts.push(...closing(shown));
 
   const send = async () => {
     const { redirect } = await call('/oauth/consent/approve', 'POST', { request: shown.request });
@@ -180,6 +237,7 @@ async function start() {
     csrf = (await call('/auth/me').catch(() => ({}))).csrf_token || '';
     const shown = await call('/oauth/consent/preview', 'POST', { query: window.location.search });
     if (shown.state === 'ready') return ready(shown);
+    if (shown.visitor) return visitor(shown);
     const { client } = shown;
     main.replaceChildren(node('h1', 'Sign in to continue'), node('p', client.checked ? client.host : client.name));
     // A finished sign-in reloads this page, whose address still holds the request.

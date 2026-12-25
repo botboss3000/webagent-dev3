@@ -120,6 +120,56 @@ async fn new_guests_count_per_agent_address_browser_and_app_and_refusals_count_n
 }
 
 #[tokio::test]
+async fn visitors_of_outside_agents_have_a_cap_of_their_own() {
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let limits = RequestLimits {
+        guests_per_address_per_day: 1,
+        guests_per_browser_per_day: 1,
+        app_guests_per_day: 1,
+        ..RequestLimits::default()
+    };
+    let agent = GuestTarget {
+        app_wide: true,
+        ..target("busy", None, None)
+    };
+    let headers = HeaderMap::new();
+    let attempt = GuestAttempt {
+        client: elsewhere(1),
+        via_edge: false,
+        browser: Some("b"),
+        via: "outside",
+        site: None,
+        headers: &headers,
+    };
+    // One address and browser, three guests: only the agent's number counts.
+    for _ in 0..3 {
+        let entry = repo.admit_outside_guest(3, &agent, &attempt, 10);
+        let entry = entry.await.unwrap().unwrap();
+        repo.guest_entry_created(entry, "visitor").await.unwrap();
+    }
+    let refused = repo.admit_outside_guest(3, &agent, &attempt, 10).await;
+    assert_eq!(refused.unwrap(), Err(GuestRefusal::AgentBusy));
+    let closed = target("closed", None, None);
+    let none = repo.admit_outside_guest(0, &closed, &attempt, 10);
+    assert_eq!(none.await.unwrap(), Err(GuestRefusal::AgentBusy));
+    // They used up nothing of the app's and widgets' guests, and those nothing of theirs.
+    assert_eq!(repo.guests_admitted("busy", 10).await.unwrap(), 0);
+    let app = admit(&repo, &limits, &agent, elsewhere(1), Some("b"), 10).await;
+    assert!(app.is_ok());
+    let more = repo.admit_outside_guest(4, &agent, &attempt, 10).await;
+    assert!(more.unwrap().is_ok());
+
+    let log = repo.guest_creations(1, 50, false, 10).await.unwrap();
+    assert_eq!(log["outcomes"]["admitted_outside"], 4);
+    assert_eq!(log["outcomes"]["admitted"], 1);
+    let named = log["entries"].as_array().unwrap().iter();
+    assert_eq!(named.filter(|one| one["user_id"] == "visitor").count(), 3);
+    let refusals = repo.guest_creations(1, 50, true, 10).await.unwrap();
+    assert_eq!(refusals["entries"].as_array().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn refusals_are_recorded_and_repeats_within_an_hour_share_one_entry() {
     let f = Fixture::new().await;
     let repo = f.repo();

@@ -108,7 +108,7 @@ address forms exactly; only scheme and host compare without case.
  "agent":{"id":"…","name":"…"},"way":"mcp_agent","account":{"username":"…"},"level":"Member","administrator":false,
  "guard_on":true,"ends_at":1766600000,"deny_url":"…error=access_denied&state=…&iss=…"}
 ```
-- Signed out: `account`, `level` and `agent` are absent. A6 adds `visitor` and `earlier_visitors`, and then the agent's name where visitors may connect. P3 adds the number of tools. A guest's browser cookie counts as signed out.
+- Signed out: `account`, `level` and `agent` are absent. Where visitors may connect, the answer also has `visitor: true`, the agent, `guard_on`, `ends_at`, a `request` without a user and, with a valid return cookie, `earlier_visitors: [{line, last_used_at}]` (the last 5 used); everywhere else it is the same as for an unknown agent. P3 adds the number of tools. A guest's browser cookie counts as signed out.
 - `guard_on`: whether the level's Tool guard is on and the agent's guard mode enforces. `earlier_visitors`: only with a valid return cookie (section 7).
 - `checked` = client document (its host is proven); false = self-registered (name and host are only claims).
 - A bad client, return address or resource is **shown on the page and never redirected to**: 400 `{"error":"…"}`. Other faults
@@ -167,8 +167,9 @@ Wording (Allow never has a remembered answer; the page never skips):
 - `a2a`, `mcp_agent`: "It can send messages to this agent as you (<username>, <level>). They count toward your message allowance." Then the approval mode and Tool guard sentences of the next line: the agent runs tools for it.
 - `mcp_tools`: "It can use all the tools your level has with this agent, as you (<username>, <level>). (P3 adds their number.) This agent's approval mode decides what asks you first." Then, by the live setting: "Critical tools always ask you." or "The Tool guard is off for your level, so in Auto mode nothing asks you first." Then: "It can read this agent's instructions if your level can, and your other chats with this agent."
 - Administrator, warning style. `mcp_tools`: "You are an administrator. This includes administrator tools." `a2a`, `mcp_agent`: "You are an administrator. By asking this agent, it can make it use administrator tools." Shown to every administrator.
-- "Ends on <date>. You can cancel it any time under Account, Connected agents." Buttons **Allow**, **Cancel**.
-- Visitor: "Continue as visitor: no account. The app that connects can open the approval links it gets for this visitor."
+- "It ends on <date>." A7 adds "You can cancel it any time under Account, Connected agents.", together with that list. Buttons **Allow**, **Cancel**.
+- Signed out, where visitors may connect: the same title; "It can send messages to this agent, within the limits for visitors. The agent runs tools for it." (`mcp_tools`: "It can use the tools a visitor has with this agent."); the approval mode and Tool guard sentences; "A visitor has no account. The app that connects can open the approval links it gets for this visitor."
+  Buttons **Sign in**, **Continue as visitor**, **Cancel**. In a browser that was a visitor before: **Continue as the visitor you were (last used <date>)**, **Start as a new visitor**, **Sign in**, **Cancel**. After a press all of them wait for the answer.
 
 One column at phone width, 44 px controls, existing button and tap-highlight components.
 
@@ -315,13 +316,13 @@ There are no CORS headers: browser pages on other sites cannot call these addres
 ## 7. Visitors
 
 **Allowed when** registration is open **and** the Visitor level has this way on **and** the agent takes app visitors: visitor access on, and shared link on or the app's own agent, and the owner's plan allows
-public visitors. The last three are exactly `guest_target(app, agent, true)` (`crates/modules/access/app/src/guest_rules.rs:42`). Because it is the same rule,
+public visitors. The last three are exactly `guest_target(app, agent, true)` (`crates/modules/access/app/src/guest_rules.rs`; the consent page asks `guest_target_of`, the same rule on the store alone). A suspended owner and the Designer agent take none. Because it is the same rule,
 `membership_from` (`crates/modules/access/src/membership.rs:114`) already gives such a guest the Visitor level: **no membership is written**, and turning visitors off
 pauses these connections at the next call. An agent that takes visitors only through its website widget does not take outside-agent visitors; the Abilities card says which setting to change (8.2).
 
 `POST visitor {"request":"…","line":null}`: Origin check; `app.gate`; the rule above; then one of two paths.
 
-- **New visitor**: the outside cap below; `create_guest_account`; `guest_entry_created`; `webagent_app_state::guest_created` (`crates/app-state/src/lib.rs:165`); then the code. These are the steps of the widget's
+- **New visitor**: the outside cap below; `create_outside_guest_account` (an ordinary guest whose account record has `outside_visitor: true`); `guest_entry_created`; `webagent_app_state::guest_created` (`crates/app-state/src/lib.rs:165`); then the code. These are the steps of the widget's
   `guest` (`src/api/embed.rs:1103-1167`) minus the membership. The answer sets the return cookie when the browser has none: `v3_outside`, 32 random bytes, HttpOnly, Secure, SameSite=Strict, path `/api/v3/oauth/consent`, 400 days. Only its SHA-256 is stored.
 - **The earlier visitor** (`line` from `earlier_visitors`): the cookie's digest, agent, way and client must match a stored row whose guest still exists and is still a guest; then the code for that same guest. Nothing is created or counted.
   Otherwise 409 `{"error":"That earlier visit is no longer available. Start as a new visitor."}`
@@ -334,9 +335,9 @@ They are written to the guest log with the outcome `admitted_outside`. The exist
 The general per-address request cap on `/api/` still applies to pressing the button.
 
 **The agent's people limit.** An owner's plan allows a number of different people per agent in 30 days (`agent_users`, 20 on Free; `agent_admission` in `crates/modules/storage/host/src/requester_quota.rs`). Outside guests are not counted there and are not refused by it, or a stranger's outside agent could fill it with throw-away guests and shut out new members.
-The server marks the guest's runs for this; the daily cap above is their limit. The number of people **at the same moment** and the owner's total of runs do count them, as they protect the server.
+The guest's account record carries the mark (`LiveAccess::outside_visitor`), so a run the visitor starts by typing on the page behind a link takes no place either; the daily cap above is their limit. The number of people **at the same moment** and the owner's total of runs do count them, as they protect the server.
 
-The guest's chats follow the agent's guest retention (30 days without use, by default). A direct tool call counts as use of its chat, though it writes no chat message (`direct-tools.md` 4.2). A guest is not removed while one of its connections is open, or ended less than 7 days ago, so renewing on day 30 finds the same guest. The guest clean-up (`src/api/accounts/guest_retention.rs:336`, next to `forget_visitor`) also ends the guest's connections.
+The guest's chats follow the agent's guest retention (30 days without use, by default). A direct tool call counts as use of its chat, though it writes no chat message (`direct-tools.md` 4.2). A guest is not removed while one of its connections is open, or ended less than 7 days ago, so renewing on day 30 finds the same guest. The guest clean-up (`src/api/accounts/guest_retention.rs:336`, next to `forget_visitor`) also ends the guest's connections and deletes their rows, tokens, links and pages (`kept_until` and `forget_guest` in `crates/modules/outside_agents/host/src/visitor.rs`).
 A visitor who later registers in that browser does not take this guest over, since the browser never signs in as it.
 **Consequence**: an outside agent running without any person needs a person once, in a browser, to press a button, and again every 30 days (same visitor, by the return cookie). Hand-made client secrets are out.
 

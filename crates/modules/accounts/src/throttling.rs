@@ -351,6 +351,16 @@ impl GuestTarget {
             (None, None) => limits.default_guests_per_agent_per_day,
         }
     }
+    /// New visitors of outside agents the agent admits per day: the lowest of the app's number
+    /// for them (`outside_agents.visitors_per_agent_per_day`), the owner's tier ceiling and the
+    /// agent's own setting.
+    #[must_use]
+    pub fn outside_cap(&self, app: u32) -> u32 {
+        [self.tier_ceiling, self.own_cap]
+            .into_iter()
+            .flatten()
+            .fold(app, u32::min)
+    }
 }
 /// Why a new guest was refused (`Repository::admit_guest`).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1269,6 +1279,10 @@ mod tests {
         // An administrator's agent has no tier ceiling: its own setting wins, even above the default.
         assert_eq!(target("a", None, Some(1000)).daily_cap(&limits), 1000);
         assert_eq!(target("a", None, None).daily_cap(&limits), 500);
+        // Outside agents' visitors: the app's number for them, lowered by either.
+        assert_eq!(target("a", None, None).outside_cap(50), 50);
+        assert_eq!(target("a", Some(10), Some(200)).outside_cap(50), 10);
+        assert_eq!(target("a", Some(200), Some(0)).outside_cap(50), 0);
     }
     #[test]
     fn request_limits_default_and_reject_out_of_range_values() {

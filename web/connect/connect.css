@@ -90,6 +90,19 @@ body.app-restricted #app-restricted-overlay {
   gap: var(--space-3);
 }
 
+/* A visitor's choices have long labels: one below the other at every width. */
+.connect-choices {
+  display: grid;
+  gap: var(--space-3);
+}
+
+.connect-choices .btn {
+  height: auto;
+  padding-block: var(--space-2);
+  line-height: 1.3;
+  white-space: normal;
+}
+
 /* Allow gives way to the confirmation: Cancel takes the row. */
 .connect-actions:has([hidden]) {
   grid-template-columns: 1fr;

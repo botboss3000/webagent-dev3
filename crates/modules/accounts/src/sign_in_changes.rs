@@ -26,7 +26,8 @@ pub enum Change {
     AddressChanged,
     /// The confirmed address was removed (the old address gets `address_changed`).
     AddressRemoved,
-    /// An outside agent was connected to the account (docs/outside-agents.md).
+    /// An outside agent was connected to the account (docs/outside-agents.md). Its mail has a
+    /// text of its own: how the account signs in did not change.
     OutsideAgentConnected,
     /// Ten wrong passwords or codes were typed in one sign-in at "Confirm it is you" or a
     /// password field (no mail: the entry is the record).
@@ -64,13 +65,10 @@ impl Change {
                 "The username of your WebAgent account was changed. Sign in with the new \
                  username from now on."
             }
-            Self::OutsideAgentConnected => {
-                "An outside agent was connected to your WebAgent account. It can use one of your \
-                 agents as you for 30 days."
-            }
             Self::AddressAdded
             | Self::AddressChanged
             | Self::AddressRemoved
+            | Self::OutsideAgentConnected
             | Self::TooManyWrongTries => return None,
         })
     }
@@ -250,14 +248,14 @@ impl<C: RecordCodec> Repository<'_, C> {
         user: &str,
         now: i64,
     ) -> anyhow::Result<&'static str> {
-        let change = Change::OutsideAgentConnected;
         if let Some(account) = self.account_by_id(user).await? {
             let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
-            self.queue_sign_in_changed(&mut tx, &account, change, now)
+            let message = mail::outside_agent_connected_message;
+            self.queue_warning(&mut tx, &account, "sign_in_changed", message, now)
                 .await?;
             tx.commit().await?;
         }
-        Ok(change.notice())
+        Ok(Change::OutsideAgentConnected.notice())
     }
 
     /// Whether the sign-in `auth_key` of `user` confirmed it is them (`POST /auth/reauth`)

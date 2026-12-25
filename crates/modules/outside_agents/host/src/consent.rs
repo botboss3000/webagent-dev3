@@ -4,6 +4,7 @@
 use crate::routes::{failed, not_found, uncached, Door};
 use crate::standing::{rights, Rights};
 use crate::tokens::{issue_code, CONNECTION_SECONDS};
+use crate::visitor::cookie;
 use crate::{client, Unknown};
 use anyhow::Result;
 use axum::extract::Extension;
@@ -13,6 +14,7 @@ use axum::Json;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use webagent_access::capabilities::CapabilityLevel;
 use webagent_access::Role;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_accounts_host::AccountsStore;
@@ -25,8 +27,10 @@ const SEAL: &[u8] = b"outside-consent:v1";
 /// How long a shown request may be allowed, in seconds.
 const SHOWN_SECONDS: i64 = 10 * 60;
 /// The same sentence for an unknown agent, so the page does not tell which agents exist.
-const NO_WAY_IN: &str = "Your access to this agent does not include outside agents through this \
+pub(crate) const NO_WAY_IN: &str =
+    "Your access to this agent does not include outside agents through this \
      way. Ask the agent's owner to switch it on.";
+pub(crate) const TOO_OLD: &str = "This request is too old. Reload this page.";
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -42,13 +46,14 @@ pub(crate) struct Allowed {
 
 /// What was shown, and until when it may be allowed.
 #[derive(Serialize, Deserialize)]
-struct Shown {
-    approved: Approved,
-    state: Option<String>,
+pub(crate) struct Shown {
+    /// Without a user when it was shown to nobody signed in: only a visitor continues it.
+    pub approved: Approved,
+    pub state: Option<String>,
     until: i64,
 }
 
-fn refused(status: StatusCode, text: &str) -> Response {
+pub(crate) fn refused(status: StatusCode, text: &str) -> Response {
     uncached((status, Json(json!({"error": text}))).into_response())
 }
 
@@ -84,8 +89,13 @@ pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> Result<Option<S
 
 impl Door<'_> {
     /// What the page shows for the raw `query` of its own address to `person`, the signed-in
-    /// account if there is one.
-    pub async fn preview(&self, query: &str, person: Option<&str>) -> Result<Response> {
+    /// account if there is one. `earlier` is the cookie of a browser that was a visitor before.
+    pub async fn preview(
+        &self,
+        query: &str,
+        person: Option<&str>,
+        earlier: Option<&str>,
+    ) -> Result<Response> {
         let Some((settings, origin)) = self.open()? else {
             return Ok(not_found());
         };
@@ -146,12 +156,34 @@ impl Door<'_> {
             "way": asked.way,
             "deny_url": back("access_denied"),
         });
-        let Some(user) = person else {
+        let (agent, way) = (&asked.agent_id, asked.way);
+        let (user, basis) = if let Some(user) = person {
+            let Some(standing) = self.stands(user, agent, way).await? else {
+                return Ok(refused(StatusCode::FORBIDDEN, NO_WAY_IN));
+            };
+            shown["state"] = json!("ready");
+            shown["agent"] = json!({"id": agent, "name": standing.agent_name});
+            shown["account"] = json!({"username": standing.username});
+            shown["level"] = json!(standing.level);
+            shown["administrator"] = json!(standing.administrator);
+            shown["guard_on"] = json!(standing.guard_on);
+            (user, standing.basis)
+        } else {
             shown["state"] = json!("sign_in");
-            return Ok(uncached(Json(shown).into_response()));
-        };
-        let Some(standing) = self.stands(user, &asked.agent_id, asked.way).await? else {
-            return Ok(refused(StatusCode::FORBIDDEN, NO_WAY_IN));
+            // Nothing says that this agent exists unless anybody may reach it.
+            let Some(place) = self.place(agent, way).await? else {
+                return Ok(uncached(Json(shown).into_response()));
+            };
+            shown["visitor"] = json!(true);
+            shown["agent"] = json!({"id": agent, "name": place.agent_name});
+            shown["guard_on"] = json!(place.guard_on);
+            // The guest and its standing come with the press.
+            let basis = Basis {
+                generation: String::new(),
+                level: String::new(),
+                administrator: false,
+            };
+            ("", basis)
         };
         let time = self.time();
         let sealed = Shown {
@@ -160,7 +192,7 @@ impl Door<'_> {
                 agent_id: asked.agent_id,
                 way: asked.way,
                 client: facts,
-                basis: standing.basis,
+                basis,
                 redirect_uri: asked.redirect_uri,
                 code_challenge,
                 resource: asked.resource,
@@ -169,20 +201,19 @@ impl Door<'_> {
             state: asked.state,
             until: time + SHOWN_SECONDS,
         };
+        if let (None, Some(secret)) = (person, earlier) {
+            let visits = self.earlier(secret, &sealed.approved).await?;
+            let visits: Vec<Value> = visits
+                .iter()
+                .map(|visit| json!({"line": visit.line, "last_used_at": visit.last_used_at}))
+                .collect();
+            shown["earlier_visitors"] = json!(visits);
+        }
         let sealed = self
             .store
             .codec
             .seal_bytes(SEAL, &serde_json::to_vec(&sealed)?)?;
-        shown["state"] = json!("ready");
         shown["request"] = json!(URL_SAFE_NO_PAD.encode(sealed));
-        shown["agent"] = json!({
-            "id": standing.agent_id,
-            "name": standing.agent_name,
-        });
-        shown["account"] = json!({"username": standing.username});
-        shown["level"] = json!(standing.level);
-        shown["administrator"] = json!(standing.administrator);
-        shown["guard_on"] = json!(standing.guard_on);
         shown["ends_at"] = json!(time + CONNECTION_SECONDS);
         Ok(uncached(Json(shown).into_response()))
     }
@@ -194,14 +225,8 @@ impl Door<'_> {
         let Some((_, origin)) = self.open()? else {
             return Ok(not_found());
         };
-        let shown = URL_SAFE_NO_PAD
-            .decode(request)
-            .ok()
-            .and_then(|sealed| self.store.codec.unseal_bytes(SEAL, &sealed).ok())
-            .and_then(|plain| serde_json::from_slice::<Shown>(&plain).ok());
-        let old = "This request is too old. Reload this page.";
-        let Some(shown) = shown.filter(|shown| self.time() < shown.until) else {
-            return Ok(refused(StatusCode::GONE, old));
+        let Some(shown) = self.opened(request) else {
+            return Ok(refused(StatusCode::GONE, TOO_OLD));
         };
         let approved = shown.approved;
         if approved.user_id != person {
@@ -236,8 +261,16 @@ impl Door<'_> {
         ))
     }
 
+    /// What a page was shown, while it may still be allowed.
+    pub(crate) fn opened(&self, request: &str) -> Option<Shown> {
+        let sealed = URL_SAFE_NO_PAD.decode(request).ok()?;
+        let plain = self.store.codec.unseal_bytes(SEAL, &sealed).ok()?;
+        let shown: Shown = serde_json::from_slice(&plain).ok()?;
+        (self.time() < shown.until).then_some(shown)
+    }
+
     /// How `user` stands with `agent` now; none when this way is not open to them.
-    async fn stands(&self, user: &str, agent: &str, way: Way) -> Result<Option<Stands>> {
+    pub(crate) async fn stands(&self, user: &str, agent: &str, way: Way) -> Result<Option<Stands>> {
         let Some(account) = self.store.account_by_id(user).await? else {
             return Ok(None);
         };
@@ -261,6 +294,23 @@ impl Door<'_> {
             Rights::Open => {}
             Rights::Paused(_) | Rights::Lost(_) => return Ok(None),
         }
+        let (agent_name, guard_on) = self.agent_facts(agent, &live.capability_level).await?;
+        Ok(Some(Stands {
+            agent_name,
+            username: account["username"].as_str().unwrap_or_default().into(),
+            level: live.capability_level.name,
+            administrator,
+            guard_on,
+            basis,
+        }))
+    }
+
+    /// The agent's name, and whether its Tool guard holds critical tools at `level`.
+    pub(crate) async fn agent_facts(
+        &self,
+        agent: &str,
+        level: &CapabilityLevel,
+    ) -> Result<(String, bool)> {
         let view = self.store.for_agent(agent).await?;
         let agent_name = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
             .bind(agent)
@@ -270,28 +320,19 @@ impl Door<'_> {
         // The two places that turn the Tool guard off or make it only record (Engine
         // `guard_mode`): the agent's own setting and the level's.
         let setting = abilities["settings"]["task_progress"]["critical_guard"].as_str();
-        let guard_on = live.capability_level.runtime.critical_guard_on()
-            && !matches!(setting, Some("off" | "record"));
-        Ok(Some(Stands {
-            agent_id: agent.to_owned(),
-            agent_name,
-            username: account["username"].as_str().unwrap_or_default().into(),
-            level: live.capability_level.name,
-            administrator,
-            guard_on,
-            basis,
-        }))
+        let guard_on =
+            level.runtime.critical_guard_on() && !matches!(setting, Some("off" | "record"));
+        Ok((agent_name, guard_on))
     }
 }
 
-struct Stands {
-    agent_id: String,
+pub(crate) struct Stands {
     agent_name: String,
     username: String,
     level: String,
     administrator: bool,
     guard_on: bool,
-    basis: Basis,
+    pub basis: Basis,
 }
 
 /// The page itself is the same for everyone; it asks for its contents.
@@ -322,8 +363,8 @@ pub(crate) async fn preview(
         Err(error) => return failed(&error),
     };
     let door = Door::live(&app);
-    let shown = door.preview(&sent.query, person.as_deref()).await;
-    shown.unwrap_or_else(|error| failed(&error))
+    let shown = door.preview(&sent.query, person.as_deref(), cookie(&headers));
+    shown.await.unwrap_or_else(|error| failed(&error))
 }
 
 /// Behind the ordinary sign-in, with its request token and origin check.

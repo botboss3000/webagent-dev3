@@ -1322,6 +1322,11 @@ async fn agent_admission(
             at_once,
         ));
     }
+    // Otherwise a stranger's outside agent could fill the agent with throw-away guests and shut
+    // new people out.
+    if access.outside_visitor {
+        return Ok(alerts);
+    }
     let now = webagent_host_core::now() as i64;
     sqlx::query("DELETE FROM agent_users WHERE agent_id=? AND last_active<?")
         .bind(agent)

@@ -272,12 +272,20 @@ async fn visit(
     };
     let store = app.store.for_user(guest).await?;
     let chats = chats(app, &store).await?;
-    let plan = rules::visit(
+    let mut plan = rules::visit(
         &chats.iter().map(|(_, chat)| *chat).collect::<Vec<_>>(),
         created_at,
         limits.default_guest_retention_days,
         now,
     );
+    if plan.delete_account {
+        // An outside agent may still come back as this guest.
+        let kept = webagent_outside_agents_host::kept_until(&app.store, guest, now).await?;
+        if kept.is_some() {
+            plan.delete_account = false;
+            plan.next_due = kept;
+        }
+    }
     if dry_run {
         report.chats += plan.expired.len();
         if !plan.expired.is_empty() {
@@ -334,6 +342,7 @@ async fn visit(
         .execute(pool)
         .await?;
     let widget_tokens = crate::api::embed::forget_visitor(app, guest).await?;
+    webagent_outside_agents_host::forget_guest(&app.store, guest, now).await?;
     let details = json!({"chats":deleted.len(),"session_ids":deleted,
         "memberships":memberships,"widget_tokens":widget_tokens});
     if repo.delete_guest(guest, &details).await? == webagent_accounts::GuestDeletion::Deleted {
@@ -506,6 +515,61 @@ mod tests {
         assert_eq!(due_at(&app, &idle).await, None);
         assert!(exists(&app, &active).await);
         assert!(app.store.for_user(&idle).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_outside_visitor_stays_while_its_connection_is_open() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let pool = &app.store.app_pool;
+        // The running app has these tables from its start.
+        app.store.requester_slots_schema().await.unwrap();
+        let guest = app
+            .store
+            .accounts_repository()
+            .create_outside_guest_account(access::initial_guest_access())
+            .await
+            .unwrap()["user_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        let start = now();
+        webagent_outside_agents_host::schema(pool).await.unwrap();
+        // Opened again on day 10, so it is open until day 40.
+        sqlx::query(
+            "INSERT INTO outside_connections(id,line_id,user_id,agent_id,way,created_at,\
+             expires_at,client_key,visitor_proof,value) \
+             VALUES('c','l',?,'shared_default','mcp_agent',?,?,x'00',x'01',x'')",
+        )
+        .bind(&guest)
+        .bind((start + 10 * DAY) as i64)
+        .bind((start + 40 * DAY) as i64)
+        .execute(pool)
+        .await
+        .unwrap();
+        webagent_engine::due::set(pool, &guest, GUEST_EXPIRY_DUE, Some(start))
+            .await
+            .unwrap();
+        // A guest without a chat would go on day 30.
+        let report = run(&app, start + 31 * DAY, true, false).await.unwrap();
+        assert_eq!(report["accounts"], json!([]));
+        run(&app, start + 31 * DAY, false, false).await.unwrap();
+        assert!(exists(&app, &guest).await);
+        // A week after the end it goes, and so does its connection.
+        let due = due_at(&app, &guest).await;
+        assert_eq!(due, Some(start + 47 * DAY));
+        let limits = crate::request_limits::limits(&app);
+        let mut report = Report::default();
+        visit(&app, &guest, &limits, start + 47 * DAY, false, &mut report)
+            .await
+            .unwrap();
+        assert_eq!(report.accounts, [guest.clone()]);
+        assert!(!exists(&app, &guest).await);
+        let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM outside_connections")
+            .fetch_one(pool)
+            .await
+            .unwrap();
+        assert_eq!(left, 0);
     }
 
     #[tokio::test]

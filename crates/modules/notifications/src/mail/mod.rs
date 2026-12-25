@@ -221,6 +221,20 @@ pub fn sign_in_changed_message(to: &str, what: &'static str) -> Message {
     }
 }
 
+/// Sent to the verified address when the person, or somebody in their name, connected an outside
+/// agent (docs/outside-agents.md).
+#[must_use]
+pub fn outside_agent_connected_message(to: &str) -> Message {
+    Message {
+        to: to.to_owned(),
+        subject: "An outside agent was connected to your WebAgent account".into(),
+        body: "An outside agent was connected to your WebAgent account. It can use one of your \
+               agents as you for up to 30 days.\n\nIf this was not you, change or reset your \
+               password; that ends the connection.\n"
+            .into(),
+    }
+}
+
 /// Sent to an address that was removed from an account (the warning goes out before the
 /// address is cleared).
 #[must_use]

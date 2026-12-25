@@ -37,7 +37,9 @@ and the agent's own `member_access.max_users_at_once` (Agents → Identity → M
 their held run slots on the agent (`requester_run_slots` in `app.db`: runs queued, running or
 waiting for a tool or approval), leaving out the owner and administrators. A run of an outside
 agent (`docs/outside-agents.md`) that waits for an approval gives its slot back until the person
-decides, so open questions never fill anyone's runs at once. Operators and
+decides, so open questions never fill anyone's runs at once. A visitor of an outside agent counts
+here, but takes and needs none of the agent's places for people in 30 days
+(`owner_limits.agent_users`, `member_access.max_users`). Operators and
 administrators are never limited.
 
 - **Admission never refuses for it.** A message from a person past the limit is admitted like any
