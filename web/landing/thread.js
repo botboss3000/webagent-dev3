@@ -3,7 +3,7 @@
  * its strands part. Decoration only: it pauses off screen and holds still for reduced motion. */
 {
 const $=(s,r=document)=>r.querySelector(s);
-const {calm,res,skip}=window.WebAgentMotion, night=matchMedia('(prefers-color-scheme: dark)');
+const {calm}=window.WebAgentMotion, night=matchMedia('(prefers-color-scheme: dark)');
 const {PI,sin,cos,abs,hypot,round,min,max,floor}=Math, TAU=PI*2;
 const clamp=(v,a=0,b=1)=>max(a,min(b,v)), mix=(a,b,t)=>a+(b-a)*t, smooth=t=>{t=clamp(t);return t*t*(3-2*t)};
 const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
@@ -173,12 +173,12 @@ function Thread(ASK,strip){
 const SEAM={key:['#3b4c8c','#d6def8'],plug:['#0d877e','#c2eee6'],tag:['#cf4f1d','#ffdcc0'],bubble:['#6546dc','#ded3ff']};
 document.querySelectorAll('.seam').forEach(el=>{
   const d=el.dataset.d,cv=el.firstElementChild,hd=el.parentNode,sp=hd.querySelector('.sp'),g=cv.getContext('2d'),T=Thread([{d,c:SEAM[d][0],l:SEAM[d][1]}],true);let on=false,id=0,last=0,k='';T.grow=T.want=0;
-  function size(){const w=cv.clientWidth,h=cv.clientHeight,q=res(),c=cv.getBoundingClientRect(),p=hd.getBoundingClientRect(),L=p.left-c.left,R=p.right-c.left,n=[w,h,q,L,R,night.matches].join();if(!w)return;if(n!==k){k=n;cv.width=round(w*q);cv.height=round(h*q);g.setTransform(q,0,0,q,0,0);
+  function size(){const w=cv.clientWidth,h=cv.clientHeight,q=min(2,devicePixelRatio||1),c=cv.getBoundingClientRect(),p=hd.getBoundingClientRect(),L=p.left-c.left,R=p.right-c.left,n=[w,h,q,L,R,night.matches].join();if(!w)return;if(n!==k){k=n;cv.width=round(w*q);cv.height=round(h*q);g.setTransform(q,0,0,q,0,0);
     /* the line runs along the foot of the heading. The drawing stands on it in a space of its own,
      * at the same place in every section */
     const s=sp.getBoundingClientRect(),small=innerWidth<=860,bs=small?96:min(116,96+max(0,innerHeight-760)*.14);Object.assign(T,{w,h,L,R,bs,small,dark:night.matches,strands:5,by:h-36-bs*.9,bx:s.left-c.left+(s.width-bs)/2});T.lay()}}
   const seen=()=>{const r=el.getBoundingClientRect(),v=innerHeight||1;T.want=clamp((v*.98-r.top)/(v*.5))};
-  const tick=t=>{id=0;if(!on)return;if(skip(t-last)){id=requestAnimationFrame(tick);return}const dt=min(.034,(t-last)/1000||.016);last=t;size();const was=T.want;seen();if(was<1&&T.want>=1)T.beat=1;T.step(dt,t/1000);T.draw(g);if(!calm.matches)id=requestAnimationFrame(tick)};
+  const tick=t=>{id=0;if(!on)return;const dt=min(.034,(t-last)/1000||.016);last=t;size();const was=T.want;seen();if(was<1&&T.want>=1)T.beat=1;T.step(dt,t/1000);T.draw(g);if(!calm.matches)id=requestAnimationFrame(tick)};
   const kick=()=>{size();if(calm.matches){T.grow=T.want=1;if(T.w>1)T.draw(g);return}if(!id&&on&&!document.hidden){last=performance.now();id=requestAnimationFrame(tick)}};
   new IntersectionObserver(es=>{on=es[es.length-1].isIntersecting;kick()},{rootMargin:'40px'}).observe(el);
   new ResizeObserver(kick).observe(cv);document.addEventListener('visibilitychange',kick);calm.addEventListener?.('change',kick);night.addEventListener?.('change',kick);

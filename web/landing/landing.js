@@ -679,6 +679,12 @@ readBG();
 let SHOP_K=slides.indexOf($('.s-shop'));
 let holdBG=0,HH=0,W=0,H=0,R=0,DA=0,sw=0,sh=0,top0=0,seg=1,rd=0,da=0,cur=null,run=false,last=0,settleT=0,frozen=false;
 let labs=[],tks=[];
+/* how much the slides do (the steps of lighter.js): 1 they stand still, and halfway to the next demo that one fades in,
+ * so scrolling costs nothing, 2 the one on show turns with the wheel, alone, 3 its neighbours turn in beside it. It
+ * never changes while the wheel is turning. `still` is the demo that stands still in the first step */
+let act=0,still=null;
+function newAct(){if(act===WebAgentMotion.level)return false;act=WebAgentMotion.level;still=null;stage.dataset.act=act;return true}
+newAct();
 function buildDial(){dial.innerHTML=NAMES.map((n,i)=>`<button type="button" class="lab" data-go="${i}"><i></i>${n}</button>`).join('')+Array.from({length:N*4+5},()=>'<span class="tk"></span>').join('');labs=$$('.lab',dial);tks=$$('.tk',dial)}
 buildDial();
 
@@ -694,7 +700,7 @@ function layout(){
   wheel.style.height=(H+(N-1+TAIL)*seg)+'px';
   slides.forEach(s=>{s.style.width=sw+'px';s.style.height=sh+'px';s.style.left=(W-sw)/2+'px';s.style.top=top0+'px'});
   rd=Math.min(Math.max(W*.75,460),1000);da=(ph?132:176)/rd;
-  cur=null;kick();
+  cur=still=null;kick();
 }
 /* how far down the page each demo starts */
 const demoY=k=>Math.ceil(wheel.getBoundingClientRect().top+scrollY+k*seg+(k?seg*.04:0));
@@ -707,16 +713,19 @@ function target(){
   return i+ease(u);
 }
 function draw(s){
-  const cy=top0+sh/2;
+  const cy=top0+sh/2,one=act<3?Math.round(Math.max(0,Math.min(N-1,s))):-1;
+  if(act<2){if(still===one){if(typeof navEl!=='undefined')headTint();return}
+    if(still!==null)slides[one].animate?.([{opacity:0},{opacity:1}],{duration:300,easing:'ease-out'});still=s=one}
   slides.forEach((el,k)=>{
     const a=(k-s)*DA;
     /* out of view: moved off the stage and fully clear, so no part of it can show behind another demo */
-    if(Math.abs(a)>1.6){el.style.visibility='hidden';el.style.opacity='0';el.style.transform='translate3d(-300vw,0,0)';el.inert=true;return}
-    el.style.visibility=el.style.opacity='';
+    if(Math.abs(a)>1.6||(one>=0&&k!==one)){el.style.visibility='hidden';el.style.opacity='0';el.style.transform='translate3d(-300vw,0,0)';el.inert=true;return}
+    el.style.visibility='';el.style.opacity=one<0||k===s?'':Math.min(1,(.5-Math.abs(k-s))*5).toFixed(3);
     const x=R*Math.sin(a),y=R*(1-Math.cos(a)),sc=1-.05*Math.min(1,Math.abs(k-s));
     el.style.transform=`translate3d(${x.toFixed(1)}px,${y.toFixed(1)}px,0) rotate(${(a*57.2958).toFixed(3)}deg) scale(${sc.toFixed(4)})`;
     el.inert=Math.abs(k-s)>.5;
-    el.style.setProperty('--near',Math.max(0,1-Math.abs(k-s)*2.2).toFixed(3));
+    /* every element of a slide is styled again when this changes, and only neighbours need it */
+    el.style.setProperty('--near',one<0?Math.max(0,1-Math.abs(k-s)*2.2).toFixed(3):1);
   });
   const k0=Math.round(Math.max(0,Math.min(N-1,s))),t=Math.min(1,Math.abs(s-k0)/.5),f=t*t*(3-2*t),col=BG[k0].map((v,i)=>Math.round(v+(PB[i]-v)*f));
   if(!holdBG)stage.style.background=`rgb(${col})`;if(typeof navEl!=='undefined')headTint();
@@ -746,10 +755,11 @@ function tick(t){
   cur+=(tg-cur)*(1-Math.exp(-dt*9));
   if(Math.abs(tg-cur)<.0004)cur=tg;
   draw(cur);
-  if(cur!==tg)requestAnimationFrame(tick);else{run=false;settle()}
+  if(cur!==tg)requestAnimationFrame(tick);else{run=false;if(newAct())draw(cur);settle()}
 }
 function kick(){if(rmq.matches||frozen)return;clearTimeout(settleT);if(!run){run=true;last=performance.now();requestAnimationFrame(tick)}}
 addEventListener('scroll',kick,{passive:true});
+addEventListener('landing-motion',()=>{if(!run&&!rmq.matches&&cur!==null&&newAct())draw(cur)});
 const ro=new ResizeObserver(layout);ro.observe(stage);ro.observe($('.nav'));
 rmq.addEventListener('change',layout);
 layout();
@@ -1220,7 +1230,7 @@ $('#ks-ap').addEventListener('click',e=>{const b=e.target.closest('[data-ap]');i
 
 /* dark mode: re-read the slide colours when the device setting changes */
 const dkq=matchMedia('(prefers-color-scheme: dark)');
-const onScheme=()=>{readBG();lastTint='';lastFT='';cur=null;kick();if(typeof navEl!=='undefined')headTint()};
+const onScheme=()=>{readBG();lastTint='';lastFT='';cur=still=null;kick();if(typeof navEl!=='undefined')headTint()};
 dkq.addEventListener?dkq.addEventListener('change',onScheme):dkq.addListener&&dkq.addListener(onScheme);
 /* scrolling through a demo minimizes its chat partway, before the wheel turns to the next one */
 function scrollMin(leave){
@@ -1287,7 +1297,7 @@ function leap(y){
   if(!navPick)navHold(navFor(y));
   scrollTo({top:y,behavior:'instant'});
   rootEl.classList.add('cut');
-  if(after[WI]){cur=target();draw(cur);scrollMin(turn?kA:-1);$$('.sl.opening',stage).forEach(s=>s.classList.remove('opening'))}
+  if(after[WI]){cur=target();still=null;draw(cur);scrollMin(turn?kA:-1);$$('.sl.opening',stage).forEach(s=>s.classList.remove('opening'))}
   void stage.offsetWidth;rootEl.classList.remove('cut');
   const c1=tintAt(HH),f1=railAt(y),go=Math.sign(d)*(V-HH),an=[],undo=[],o={duration:760,delay:60,easing:'cubic-bezier(.42,0,.4,1)',fill:'both'};
   /* only what is on screen travels: each part is cut to the piece that shows under the header */
@@ -1321,7 +1331,7 @@ function leap(y){
   const end=leapEnd=()=>{
     if(over)return;over=true;if(leapEnd===end)leapEnd=null;cancelAnimationFrame(id);
     rootEl.classList.add('cut');undo.forEach(f=>f());an.forEach(a=>a.cancel());frozen=false;
-    cur=target();draw(cur);scrollMin();lastTint='';railDraw();void stage.offsetWidth;rootEl.classList.remove('cut');settle();
+    cur=target();still=null;draw(cur);scrollMin();lastTint='';railDraw();void stage.offsetWidth;rootEl.classList.remove('cut');settle();
   };
   Promise.all(an.map(a=>a.finished)).then(end,end);setTimeout(end,1300);
 }
@@ -1409,7 +1419,7 @@ function moreDemos(pick){
   if(rmq.matches){scrollMin();go(k0);return}
   /* land at the start of the first opened demo, with its chat showing */
   scrollTo({top:demoY(k0),behavior:'instant'});
-  cur=target();draw(cur);scrollMin();
+  cur=target();still=null;draw(cur);scrollMin();
   t0.classList.add('fresh');setTimeout(()=>t0.classList.remove('fresh'),1500);
   flyIn(fly,moreBG);
 }
@@ -1418,7 +1428,7 @@ function flyIn(items,moreBG){
   const sr=stage.getBoundingClientRect(),vh=innerHeight,E='cubic-bezier(.22,.8,.2,1)';
   const box=r=>({left:r.left+'px',top:r.top+'px',width:r.width+'px',height:r.height+'px'});
   holdBG=1;stage.style.background=`rgb(${moreBG})`;
-  setTimeout(()=>{stage.style.transition='background-color .5s ease';holdBG=0;draw(cur);setTimeout(()=>{stage.style.transition=''},650)},420);
+  setTimeout(()=>{stage.style.transition='background-color .5s ease';holdBG=0;still=null;draw(cur);setTimeout(()=>{stage.style.transition=''},650)},420);
   items.forEach((it,j)=>{
     const d=document.createElement('div');d.className='fly';d.setAttribute('aria-hidden','true');
     d.style.background=it.c;d.style.color=it.k;d.style.setProperty('--a',it.ac);

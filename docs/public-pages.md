@@ -21,7 +21,7 @@ inline scripts, and they load in this order:
 | File | Holds |
 | --- | --- |
 | `landing.html`, `landing.css` | Markup and styles, light and dark |
-| `lighter.js` | Times the page's frames and takes the drawings down a level on a device that cannot keep up; the drawing scripts read it through `window.WebAgentMotion` |
+| `lighter.js` | Starts the page simple and wakes it up in steps while the device keeps up; the other scripts read the step through `window.WebAgentMotion` |
 | `landing.js` | The demos and their wheel, sample dates, header links, jumps between sections, the scroll rail, the Down and Up keys |
 | `hero.js` | The street at the top of the page, its drawing tools and the first three businesses |
 | `thread.js` | The silk strips under the headings of the lower sections |
@@ -62,13 +62,19 @@ header links Demos, Safety, FAQ and Pricing.
   (about 220, 0.8 MB) at low priority. It runs none of the app and calls no API. It works because stamped files
   are kept by the browser ("Web cache stamps" in `build-service/README.md`). With the browser's data saver on, or
   on a 2G connection, it waits until the button is pointed at or touched.
-- **Slow devices:** while the page moves, `lighter.js` times the gaps between frames, in the visitor's browser only.
-  Two slow spells of 1.5 seconds in a row (under 40 frames a second) take the drawings down one level, or two when
-  it is under 17. Level 1 draws with fewer pixels and no blur, level 2 with fewer still, every other frame and
-  without the endless small movements, level 3 holds the drawings still, as reduced motion does. The demos, their
-  wheel and every control work the same at each level. It never goes back up during a visit, and the browser keeps
-  the level for a week (`webagent-landing-motion`). A device with at most 2 GB of memory or 2 processor cores
-  starts at level 1. An even 30 frames a second is a limit set by the device, not a struggle, and changes nothing.
+- **Starts simple, wakes up in steps:** a first visit starts at step 1. `lighter.js` times the gaps between
+  frames, in the visitor's browser only, and goes up one step for each smooth 0.7 seconds after the page has loaded.
+  Two slow spells in a row (under 40 frames a second), or one under 17, take it down one step, and it does not try
+  the higher one again. The browser keeps the step it ended on for a week (`webagent-landing-step`). An even 30
+  frames a second is a limit set by the device, not a struggle. Chats, buttons and links work the same at each step.
+
+  | Step | Street | Demo slides | Lower sections |
+  | --- | --- | --- | --- |
+  | 1 | Painted once and still, without passers-by. The words, the answer and the staff message go on over it, the next business fades in, and it moves for a moment after a touch | One slide, standing still; halfway to the next, that one fades in. No wide shadows | Still drawings |
+  | 2 | The silk and each shop's own people move | The wheel turns, one slide at a time | Drawings move |
+  | 3 | Passers-by, bikes, birds and butterflies fade in | Neighbouring slides and shadows show | As step 2 |
+
+  The slides change step only while the wheel stands still (`newAct()` in `landing.js`).
 - **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause, and so does the street
   once only the strip behind the menu bar is left of it.
 

@@ -6,7 +6,7 @@
  * holds still for reduced motion. The first three businesses match the first three demos. */
 {
 const $=(s,r=document)=>r.querySelector(s);
-const {calm,res,skip}=window.WebAgentMotion, night=matchMedia('(prefers-color-scheme: dark)');
+const motion=window.WebAgentMotion, calm=matchMedia('(prefers-reduced-motion: reduce)'), night=matchMedia('(prefers-color-scheme: dark)');
 const {PI,sin,cos,abs,hypot,atan2,round,min,max,floor,ceil,sign,exp}=Math, TAU=PI*2;
 const clamp=(v,a=0,b=1)=>max(a,min(b,v)), mix=(a,b,t)=>a+(b-a)*t, smooth=t=>{t=clamp(t);return t*t*(3-2*t)}, near=(dt,k)=>1-exp(-dt*k);
 const rgb=h=>[1,3,5].map(i=>parseInt(h.slice(i,i+2),16));
@@ -209,12 +209,15 @@ function wave(g,sx,sy,r,v,c,skin,wd=5.6,k=1){const e=raise(v),a=atan2(r[0]-sx,r[
 /* an arm that holds or rests on something */
 function rests(g,sx,sy,ex,ey,x,y,c,skin,wd=5.4){pen(g,c,wd);g.beginPath();g.moveTo(sx,sy);g.quadraticCurveTo(ex,ey,x,y);g.stroke();g.fillStyle=skin;dot(g,x,y,2.8);g.fill();return[x,y]}
 
+/* passers-by come last: a still or a simple street (steps 1 and 2 of lighter.js) has only each shop's own people.
+ * `a` is how far they have faded in */
+const BUSY={a:0,on:()=>calm.matches||motion.level>2,step(dt){this.a=this.on()?min(1,this.a+dt*1.4):max(0,this.a-dt*4)}};
 /* people come and go. On a phone only a couple at once; a wide street is a good deal livelier */
 function crew(cast,door,most=2,many=3,more=[]){
   const L=[];let wait=2.6,n=0,full=0,T=0;
-  const add=(kind,half,at,who)=>{const pool=full?cast.concat(more):cast,o=who||pool[n%pool.length],side=rnd(n,7)>.5?1:-1,x=at??(kind==='out'?door:side*half),to=kind==='in'?door:kind==='out'?side*half:-side*half;n++;L.push({o,x,to,p:n,dir:sign(to-x)||1,a:kind==='out'?0:1,kind,v:32+rnd(n,9)*15,y:kind==='pass'?6+rnd(n,4)*5:2+n%2*2,w:0,m:1,met:0})};
+  const add=(kind,half,at,who)=>{if(!BUSY.on())return;const pool=full?cast.concat(more):cast,o=who||pool[n%pool.length],side=rnd(n,7)>.5?1:-1,x=at??(kind==='out'?door:side*half),to=kind==='in'?door:kind==='out'?side*half:-side*half;n++;L.push({o,x,to,p:n,dir:sign(to-x)||1,a:kind==='out'?0:1,kind,v:32+rnd(n,9)*15,y:kind==='pass'?6+rnd(n,4)*5:2+n%2*2,w:0,m:1,met:0})};
   return{L,open:0,add,call(half){if(L.length<(half>345?many:most))add('in',half);wait=5},
-    step(dt,half){T+=dt;const big=half>375,M=big?many:most;let want=0;
+    step(dt,half){if(!BUSY.on()){if(!BUSY.a)L.length=full=0;this.open+=(0-this.open)*near(dt,7);return}T+=dt;const big=half>375,M=big?many:most;let want=0;
       if(big&&!full){full=1;add('pass',half,.62*half)}if(!big)full=0;
       if(L.length<M&&(wait-=dt)<=0){wait=(big?4:5)+rnd(n,3)*5;add((big?['in','pass','out','pass']:['in','out','pass'])[n%(big?4:3)],half)}
       for(let i=L.length-1;i>=0;i--){const q=L[i],by=abs(q.x-door);if(q.kind!=='pass'&&by<30)want=1;
@@ -224,9 +227,9 @@ function crew(cast,door,most=2,many=3,more=[]){
         if((q.to-q.x)*q.dir>0){q.x+=q.dir*q.v*dt;q.p+=q.v*dt*.118}else if(q.kind==='in'){q.a-=dt*2.8;if(q.a<=0)L.splice(i,1)}else L.splice(i,1)}
       this.open+=(want-this.open)*near(dt,7)},
     hit(x,y){let b=null;for(const q of L)if(abs(x-q.x)<17&&y>-92+q.y&&y<q.y+8&&q.a>.4)b=q;return b&&{tap(){b.w=b.w>0?b.w:WV;b.met=1}}},
-    draw(g,front){for(const q of L)if(front===(q.kind==='pass')){
-      if(q.o.pet){const s=.74,X=q.x+q.dir*44;g.save();g.globalAlpha*=q.a;g.translate(X,q.y);g.scale(s,s);dog(g,0,0,q.dir,q.o.pet,q.p*1.5,q.m>.5?1:0,T,q.w>0);g.restore()}
-      person(g,q.x,q.o,q.p,q.dir,q.a,q.m,q.y,q.w);if(q.o.pet){const T=look(q.w),u=q.x+q.dir*mix(8,-10.5,T),X=q.x+q.dir*44;g.save();g.globalAlpha*=q.a;pen(g,q.o.lead||'#ff8a5c',1.2);g.beginPath();g.moveTo(u,q.y-mix(38,34,T));g.quadraticCurveTo(q.x+q.dir*mix(24,16,T),q.y-12,X+q.dir*17*.74,q.y-34*.74);g.stroke();g.restore()}}}};
+    draw(g,front){if(!BUSY.a)return;for(const q of L)if(front===(q.kind==='pass')){
+      if(q.o.pet){const s=.74,X=q.x+q.dir*44;g.save();g.globalAlpha*=q.a*BUSY.a;g.translate(X,q.y);g.scale(s,s);dog(g,0,0,q.dir,q.o.pet,q.p*1.5,q.m>.5?1:0,T,q.w>0);g.restore()}
+      person(g,q.x,q.o,q.p,q.dir,q.a*BUSY.a,q.m,q.y,q.w);if(q.o.pet){const T=look(q.w),u=q.x+q.dir*mix(8,-10.5,T),X=q.x+q.dir*44;g.save();g.globalAlpha*=q.a*BUSY.a;pen(g,q.o.lead||'#ff8a5c',1.2);g.beginPath();g.moveTo(u,q.y-mix(38,34,T));g.quadraticCurveTo(q.x+q.dir*mix(24,16,T),q.y-12,X+q.dir*17*.74,q.y-34*.74);g.stroke();g.restore()}}}};
 }
 
 /* ---------- trees: every one leans when you brush past it, and shakes off leaves when tapped ---------- */
@@ -280,7 +283,7 @@ function bike(g,x,y,dir,p,o,v=0){
   g.restore();
 }
 function rider(E,o,k=0){const r={on:0,x:0,dir:1,p:0,w:0,sp:98,wait:18+k*4,ding:0};
-  return{step(dt){if(!wideOn(E)){r.on=0;return}const h=E.half+60;r.ding=max(0,r.ding-dt*1.6);if(r.w>0)r.w-=dt;if(r.on){r.sp+=((r.w>0?0:98)-r.sp)*near(dt,r.w>0?5:2.4);const v=r.sp;r.x+=r.dir*v*dt;r.p+=v*dt*.085;if(r.x*r.dir>h){r.on=0;r.wait=26+rnd(r.p,3)*16}}else if((r.wait-=dt)<0){r.on=1;r.dir=rnd(r.p+k,5)>.5?1:-1;r.x=-r.dir*h}},
+  return{step(dt){if(!wideOn(E)||!BUSY.on()){r.on=0;return}const h=E.half+60;r.ding=max(0,r.ding-dt*1.6);if(r.w>0)r.w-=dt;if(r.on){r.sp+=((r.w>0?0:98)-r.sp)*near(dt,r.w>0?5:2.4);const v=r.sp;r.x+=r.dir*v*dt;r.p+=v*dt*.085;if(r.x*r.dir>h){r.on=0;r.wait=26+rnd(r.p,3)*16}}else if((r.wait-=dt)<0){r.on=1;r.dir=rnd(r.p+k,5)>.5?1:-1;r.x=-r.dir*h}},
     hit(x,y){return r.on&&abs(x-r.x)<34&&y>-88&&y<16?{tap(){r.w=r.w>0?r.w:WV;r.ding=1}}:null},
     draw(g){if(!r.on)return;bike(g,r.x,15,r.dir,r.p,o,r.w);if(r.ding>0){pen(g,css(E.P.ink,r.ding),1.6);for(let i=-1;i<2;i++){const a=-1.2+i*.5,q=9+(1-r.ding)*8;line(g,r.x+r.dir*(15+cos(a)*q),-30+sin(a)*q,r.x+r.dir*(15+cos(a)*(q+5)),-30+sin(a)*(q+5))}}}};
 }
@@ -875,7 +878,7 @@ if(hero&&cv){
       T.bx[i]=sx;T.by[i]=uy+drop*e*e*(small?1:.74-.36*cos(v*TAU*2)+.12*sin(v*TAU))+sin(q*.21-t*.9)*(2+air*9)*e;wide[i]=e**1.5*S}
   }
   const caret=x=>clamp(round(((x-X)/gap+cam-base+.6)*M),1,N-2);
-  const tap=(x,f=80)=>{if(!reduced())T.poke(caret(x),0,f,small?6:4)};
+  const tap=(x,f=80)=>{if(!reduced()&&!still1())T.poke(caret(x),0,f,small?6:4)};
   function thread(ink){const q=dark?.92:.85,G=g.createLinearGradient(0,0,w,0),b=dark?'#8ea6ff':'#2f5bff';G.addColorStop(0,css(b,q));G.addColorStop(small?.5:.42,css(ink,q));G.addColorStop(1,css(ink,q));pen(g,G,1);
     const f=x=>((x-X)/gap+cam-base+.6)*M,a=max(0,floor(f(-150))),z=min(N,ceil(f(w+150))),o0=(base%1000)*M;
     /* strands sit above and below each other, so the ribbon can bend sharply and never knots */
@@ -886,7 +889,7 @@ if(hero&&cv){
   /* ---------- size ---------- */
   function size(){
     const a=cv.getBoundingClientRect(),f=form.getBoundingClientRect(),b=box.getBoundingClientRect();if(!f.width||!a.width)return;
-    const d=res(),W=cv.clientWidth,H=cv.clientHeight,n=night.matches,same=W===w&&H===h&&d===dpr&&n===dark;
+    const d=min(2,devicePixelRatio||1),W=cv.clientWidth,H=cv.clientHeight,n=night.matches,same=W===w&&H===h&&d===dpr&&n===dark;
     if(W!==w||H!==h||d!==dpr){cv.width=round(W*d);cv.height=round(H*d)}w=W;h=H;dpr=d;dark=n;small=w<760;
     ux=f.left-a.left;uz=f.right-a.left;uy=f.bottom-a.top-1;X=small?w*.5-4:w*.5-24;
     const k=back.getBoundingClientRect();sx0=k.left-a.left;sx1=k.right-a.left;sy0=k.top-a.top;
@@ -916,7 +919,7 @@ if(hero&&cv){
     /* the ground's edge, then whoever is standing here */
     g.fillStyle=css(c('floor'),.9);g.fillRect(0,Y,w,5*sc);
     for(let i=i0;i<=i0+(u>.001?1:0);i++){const e=lot(i),x=X+(i-cam)*gap;e.off=x;if(!e.pic)picture(e);g.save();g.translate(x,Y);g.scale(sc,sc);e.behind?.(g,t);g.drawImage(e.pic,-e.m,-270,e.m*2,300);e.draw(g,t);g.restore()}
-    thread(ink);AIR.draw(g,t);
+    thread(ink);if(BUSY.a){g.save();g.globalAlpha=BUSY.a;AIR.draw(g,t);g.restore()}
     for(let i=i0;i<=i0+(u>.001?1:0);i++)bubble(lot(i),X+(i-cam)*gap);
     /* each business has its own heading: one leaves as the next arrives */
     for(const e of all){if(!e.hd)continue;const k=e===a?i0:e===b?i0+1:null,d=k===null?9:k-cam,o=smooth(1-abs(d)*2.3),on=o>.5;if(o===e.ho&&o%1===0)continue;e.ho=o;e.hd.style.visibility=o>.004?'visible':'hidden';e.hd.style.opacity=o.toFixed(3);e.hd.style.transform=o<1?`translateX(${(clamp(d,-1,1)*w*(small?.4:.22)).toFixed(1)}px)`:'none';if(on!==e.lit){e.lit=on;e.hd.classList.toggle('lit',on);e.hd.setAttribute('aria-hidden',String(!on))}}
@@ -938,26 +941,32 @@ if(hero&&cv){
     d.innerHTML='<p class="bkc"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.500 7V5a3.500 3.500 0 0 1 7 0v2M3.500 7h9v6.500h-9z"/></svg><b>Staff only</b><span></span></p>'+(S.btn?'':'<p class="stq"><b></b> <span></span></p>')+'<div class="sta"><p><b></b> <span></span></p></div>';
     d.querySelector('.bkc span').textContent=S.cap;if(!S.btn){const q=d.querySelector('.stq');q.children[0].textContent=S.who+':';q.children[1].textContent=S.q}
     const A=d.querySelector('.sta p');A.children[0].textContent=S.btn?S.who:'Agent:';A.children[1].textContent=S.a;
-    if(S.btn){const b=document.createElement('button');b.type='button';b.textContent=S.btn;b.addEventListener('click',()=>{if(e.stage>3)return;play(9);const me=++run;busy=false;e.stage=4;b.disabled=true;b.textContent='Approved';A.children[1].textContent=S.ok;d.classList.add('yes');live.textContent=S.ok;e.approve?.();if(reduced())still();void me});d.querySelector('.sta').append(b);e.btn=b}
+    if(S.btn){const b=document.createElement('button');b.type='button';b.textContent=S.btn;b.addEventListener('click',()=>{if(e.stage>3)return;play(9);awake=t+2;const me=++run;busy=false;e.stage=4;b.disabled=true;b.textContent='Approved';A.children[1].textContent=S.ok;d.classList.add('yes');live.textContent=S.ok;e.approve?.();if(reduced())still();void me});d.querySelector('.sta').append(b);e.btn=b}
     back.append(d);e.st=d;e.stage=0;e.sg=0;e.sl=0;e.sw=300;e.ping=-9;
     const s=document.createElement('span');s.className='wo';ghost.append(s);e.word=s;e.k=0;e.text='';e.said=false}
   const measure=e=>{if(e.bub){e.bw=e.bub.offsetWidth||260;e.bh=e.bub.offsetHeight||70;e.sw=e.st.offsetWidth||300;e.sl=small?0:clamp(X-sx0-e.sw/2,0,max(0,sx1-sx0-e.sw))}};
   function bubble(e,x){if(!e.bub)return;const v=e.pop||0;if(v<.01&&!e.said){e.bub.style.visibility='hidden';return}e.bub.style.visibility='visible';
-    const ax=e.say.x*sc,ay=Y+e.say.y*sc,m=small?14:20,L=clamp(X+ax-e.bw*(small?.5:.42),m,w-m-e.bw)-X,top=max(uy+12,Y+e.say.top*sc-e.bh-6),bot=top+e.bh,tx=clamp(ax-L,26,e.bw-26),fl=reduced()?0:sin(t*1.1+e.say.x)*2;
+    const ax=e.say.x*sc,ay=Y+e.say.y*sc,m=small?14:20,L=clamp(X+ax-e.bw*(small?.5:.42),m,w-m-e.bw)-X,top=max(uy+12,Y+e.say.top*sc-e.bh-6),bot=top+e.bh,tx=clamp(ax-L,26,e.bw-26),fl=reduced()||motion.level<2?0:sin(t*1.1+e.say.x)*2;
     e.bub.style.transform=`translate(${(x+L).toFixed(1)}px,${(top+fl).toFixed(1)}px) scale(${(.5+.5*v).toFixed(3)})`;e.bub.style.opacity=clamp(v*1.3).toFixed(2);e.bub.style.transformOrigin=`${tx.toFixed(0)}px ${e.bh+10}px`;e.bub.style.setProperty('--tx',tx.toFixed(1)+'px');}
   function answer(e,a,ask){dress(e);e.bub.className=`bb ${e.tell?'more ':''}b-${e.id}`;e.bub.children[1].textContent=a;e.bub.firstChild.textContent=ask?`${e.name}, asked “${ask}”`:e.who;measure(e);e.said=true;e.pop=reduced()?1:0;e.pv=0;live.textContent=`${e.who}: ${a}`;shown=t}
   const hush=e=>{e.said=false};
 
   /* ---------- time ---------- */
+  const pops=(e,dt)=>{e.pv=(e.pv||0)+(((e.said?1:0)-(e.pop||0))*(e.said?170:240)-(e.pv||0)*(e.said?15:26))*dt;e.pop=max(0,(e.pop||0)+e.pv*dt);e.sg=(e.sg||0)+((e.stage?1:0)-(e.sg||0))*near(dt,e.stage?4.5:14)};
+  /* the first step of lighter.js: the street is painted once and stands still while the words, the bubble and the staff
+   * message go on over it. It is painted again only when something in it changed, and moves for a moment after a touch */
+  let awake=0,seal='';const still1=()=>motion.level<2&&!mo&&!hand&&t>=awake;
+  function hold(dt){t+=dt;cam=at;BUSY.a=0;const e=lot(at),k=[at,e.id,w,h,dpr,dark,Y,sc].join();pops(e,dt);
+    if(k!==seal||!e.pic){seal=k;scene()}else bubble(e,X)}
   function step(dt){
-    t+=dt;if(mo){mo.t+=dt/mo.d;cam=mix(mo.a,mo.b,smooth(mo.t));if(mo.t>=1){const f=mo.f;mo=null;cam=at;swept=t;f?.()}}
+    seal='';BUSY.step(dt);t+=dt;if(mo){mo.t+=dt/mo.d;cam=mix(mo.a,mo.b,smooth(mo.t));if(mo.t>=1){const f=mo.f;mo=null;cam=at;swept=t;f?.()}}
     const i0=floor(cam+1e-6),near2=[lot(i0)];if(cam-i0>.001)near2.push(lot(i0+1));
-    near2.forEach((e,k)=>{const x=X+(i0+k-cam)*gap,c=e.c;e.here=!mo&&i0+k===at;c.on=ptr.on;c.x=(ptr.x-x)/sc;c.y=(ptr.y-Y)/sc;c.vx=ptr.vx/sc;c.vy=ptr.vy/sc;e.step(dt,t);
-      e.pv=(e.pv||0)+(((e.said?1:0)-(e.pop||0))*(e.said?170:240)-(e.pv||0)*(e.said?15:26))*dt;e.pop=max(0,(e.pop||0)+e.pv*dt);e.sg=(e.sg||0)+((e.stage?1:0)-(e.sg||0))*near(dt,e.stage?4.5:14)});
+    near2.forEach((e,k)=>{const x=X+(i0+k-cam)*gap,c=e.c;e.here=!mo&&i0+k===at;c.on=ptr.on;c.x=(ptr.x-x)/sc;c.y=(ptr.y-Y)/sc;c.vx=ptr.vx/sc;c.vy=ptr.vy/sc;e.step(dt,t);pops(e,dt)});
     ORB.step(dt,t);AIR.step(dt,t,ptr,(cam-was)*gap);air+=(clamp(abs(cam-was)/max(dt,.001)*1.25)-air)*near(dt,5);was=cam;lay();T.step(dt,ptr,small?46:62,1300);ptr.vx*=1-6*dt;ptr.vy*=1-6*dt;
   }
-  const tick=n=>{id=0;if(!on)return;if(skip(n-last)){id=requestAnimationFrame(tick);return}const dt=min(.034,(n-last)/1000||.016);last=n;step(dt);draw();if(!reduced())id=requestAnimationFrame(tick)};
-  const still=()=>{size();if(!w)return;for(const e of [lot(at)])for(let i=0;i<3;i++)e.step(.016,t);cam=at;lay();T.step(.001);lot(at).pop=lot(at).said?1:0;cam=at;draw()};
+  const tick=n=>{id=0;if(!on)return;const dt=min(.034,(n-last)/1000||.016);last=n;if(still1()&&!reduced())hold(dt);else{step(dt);draw()}if(!reduced())id=requestAnimationFrame(tick)};
+  const scene=()=>{for(let i=0;i<3;i++)lot(at).step(.016,t);cam=at;lay();T.step(.001);draw()};
+  const still=()=>{size();if(!w)return;BUSY.a=1;lot(at).pop=lot(at).said?1:0;scene()};
   const kick=()=>{size();if(!w)return;if(reduced()){/* a walk that was under way ends where it was going */if(mo){const f=mo.f;mo=null;cam=at;f?.()}still();return}if(!id&&on&&!document.hidden){last=performance.now();id=requestAnimationFrame(tick)}};
   new IntersectionObserver(es=>{on=es[es.length-1].isIntersecting;kick()},{rootMargin:'-84px 0px -6px'}).observe(first);/* not while all that is left of it is behind the menu bar, as under the first demo */
   new IntersectionObserver(es=>{seen=es[es.length-1].isIntersecting},{threshold:.45}).observe(first);
@@ -969,7 +978,10 @@ if(hero&&cv){
   /* ---------- the story: a line types, travels, is answered, and makes way ---------- */
   const words=(e,s)=>{dress(e);e.text=s;e.word.style.fontSize='';e.word.textContent=s;const q=(uz-ux-6)/(e.word.offsetWidth||1);if(q<1)e.word.style.fontSize=max(.5,q).toFixed(3)+'em';if(e===lot(at)&&!mo)sky2()};
   const wide2=e=>e.word?.offsetWidth||0;
-  function walk(to,d,f){at=to;pins();if(reduced()){cam=to;f?.();still();return}mo={a:cam,b:to,t:0,d,f}}
+  function walk(to,d,f){at=to;pins();if(reduced()){cam=to;f?.();still();return}
+    /* on the still street the next business simply fades in; one that is being built gets to build */
+    if(motion.level<2&&d>1){cam=to;swept=t;if(lot(to).id==='mine')awake=t+3;cv.animate?.([{opacity:0},{opacity:1}],{duration:450,easing:'ease-out'});f?.();return}
+    mo={a:cam,b:to,t:0,d,f}}
   const pins=()=>[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));
   async function ask(e,me){
     const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);
@@ -987,7 +999,7 @@ if(hero&&cv){
     if(e.stage<2){await rest(900);if(me!==run)return;e.stage=2;e.st.classList.add(S.btn?'a':'q')}
     if(!S.btn){await rest(1700);if(me!==run)return}
     full();live.textContent+=` Staff only. ${S.q?S.who+': '+S.q+' Agent: ':S.who+': '}${S.a}`;busy=false;quietTill=t+(S.btn?8.500:6.800)}
-  async function send(x,e){if(reduced())return;T.poke(caret(x),0,260,small?7:5);await rest(480)}
+  async function send(x,e){if(reduced())return;if(!still1())T.poke(caret(x),0,260,small?7:5);await rest(480)}
   /* the next business: the words and the shop leave to the left as one, and a new line begins */
   const fresh=e=>{dress(e);if(e.asked)e.k++;e.asked=false;hush(e);e.pop=e.pv=0;clear(e);words(e,'')};
   async function next(dir=1){const me=++run;busy=true;inp.value='';own();const e=lot(at+dir);fresh(e);walk(at+dir,small?1.6:2.1);await rest(small?1150:1500);if(me===run)await ask(e,me)}
@@ -1042,7 +1054,7 @@ if(hero&&cv){
   const pos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
   /* whatever passes in front of the sun or moon doesn't keep a touch from reaching it */
   const both=(q,s)=>{const f=q.tap;return()=>{f?.call(q);s.tap()}};
-  const hitAt=(x,y)=>{if(mo)return null;const v=AIR.hit(x,y),s=ORB.hit(x,y);if(v)return s?{tap:both(v,s)}:v;if(y<uy+8)return s;const e=lot(at),o=X+(at-cam)*gap,q=e.hit((x-o)/sc,(y-Y)/sc);if(q)return Object.assign(q,{e},s&&{tap:both(q,s)});if(s)return s;const [i,d]=T.near(x,y);return d<max(14,wide[i]*.6)&&wide[i]>5?{e,tap(){T.poke(i,0,360,8)},...(small?{}:{grab(){T.grab={i,x,y}},move(X,Y){T.grab={i,x:o+X*sc,y:Y_(Y)}},drop(){T.grab=null}})}:null};
+  const hitAt=(x,y)=>{if(mo)return null;const v=BUSY.a>.5?AIR.hit(x,y):null,s=ORB.hit(x,y);if(v)return s?{tap:both(v,s)}:v;if(y<uy+8)return s;const e=lot(at),o=X+(at-cam)*gap,q=e.hit((x-o)/sc,(y-Y)/sc);if(q)return Object.assign(q,{e},s&&{tap:both(q,s)});if(s)return s;const [i,d]=T.near(x,y);return d<max(14,wide[i]*.6)&&wide[i]>5?{e,tap(){T.poke(i,0,360,8)},...(small?{}:{grab(){T.grab={i,x,y}},move(X,Y){T.grab={i,x:o+X*sc,y:Y_(Y)}},drop(){T.grab=null}})}:null};
   const Y_=y=>Y+y*sc;
   let hand=null;
   const loc=(e,x,y)=>[(x-(X+(at-cam)*gap))/sc,(y-Y)/sc];
@@ -1060,7 +1072,7 @@ if(hero&&cv){
     if(H.go&&H.q){H.q.drop(vx/sc,vy/sc);if(reduced())still();return}
     if(H.go){/* a sixth of the way, or a quick flick, is enough to go on to the next one */
       const d=cam-H.at-clamp(vx/1100,-.6,.6),to=H.at+(abs(d)>.17?sign(d):0),b=lot(to),me=++run,stay=to===H.at&&b.asked&&b.said;if(to!==H.at)busy=true;walk(to,.75,async()=>{if(me!==run)return;if(stay){if(b.stage<3)await staff(b,me);return}busy=true;b.asked=to===H.at&&b.text===b.qa[b.k%b.qa.length][0];await ask(b,me)});return}
-    if(off)return;play(8);if(H.q){H.q.tap();if(reduced())still()}};
+    if(off)return;play(8);if(H.q){awake=t+3;H.q.tap();if(reduced())still()}};
   first.addEventListener('pointerup',e=>up(e));first.addEventListener('pointercancel',e=>up(e,true));first.addEventListener('pointerleave',()=>{if(!hand)ptr.on=false});
   [...lotsEl.children].forEach((b,i)=>b.addEventListener('click',()=>{play(6);const e=CY[i];if(e===lot(at)){next();return}const d=lot(at+1)===e?1:lot(at-1)===e?-1:1;if(d===1&&lot(at+1)!==e){for(const k of [...lots.keys()])if(k>at)lots.delete(k);lots.set(at+1,e)}next(d)}));
 

@@ -1899,6 +1899,9 @@ body.rm .step{display:none}
   .sf-flow{padding:16px 24px}.sf-flow .q{margin-bottom:10px}.sf-q button{padding:6px 16px 7px}
 }
 
-/* ===== a device that cannot keep up (lighter.js): no blur, and from level 2 no endless small movements ===== */
-html[data-lite] .wd>span{filter:none}
-html:is([data-lite="2"],[data-lite="3"]) :is(.fab,.fab *,.tag i,.stf button,.cords .fl,.gh .wo),html:is([data-lite="2"],[data-lite="3"]) :is(.fab,.fab *,.stf button,.gh .wo):is(::before,::after){animation:none!important}
+/* ===== the page starts simple and wakes up in steps (lighter.js): html[data-motion] and .stage[data-act] are 1, 2 or 3 ===== */
+html:is([data-motion="1"],[data-motion="2"]) .wd>span{filter:none}
+html[data-motion="1"] :is(.fab,.fab *,.tag i,.stf button,.cords .fl),html[data-motion="1"] :is(.fab,.fab *,.stf button):is(::before,::after){animation:none!important}
+html[data-motion="1"] .hero h1 .hd{transition:opacity .35s}
+/* the wide soft shadows are the slides' most costly part to paint */
+.stage:is([data-act="1"],[data-act="2"]) .slide:not(.s-print,.s-books,.s-lib,.s-dev) .card,.stage:is([data-act="1"],[data-act="2"]) :is(.s-resto,.s-vet,.s-admin) .chat{box-shadow:none}

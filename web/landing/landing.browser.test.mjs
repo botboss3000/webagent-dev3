@@ -28,8 +28,10 @@ const VIEWS = ['street',
   ...['Musician', 'Restaurant', 'Vet clinic', 'Tutoring', 'Local shop', 'Hair salon', 'Admin'].flatMap((name) => [name, `${name}, minimized`]),
   'More demos', 'safety', 'setup', 'faq', 'pricing'];
 
-async function open(width, height) {
-  const page = await browser.newPage({ viewport: { width, height } });
+async function open(width, height, context) {
+  const page = context ? await context.newPage() : await browser.newPage({ viewport: { width, height } });
+  page.failed = [];
+  page.on('pageerror', (error) => page.failed.push(String(error)));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   // Names what fills the screen; two names joined by + mean that two views show at once.
   await page.evaluate(() => {
@@ -68,6 +70,7 @@ test('Down and Up move one whole view at a time through the page', { timeout: 15
   const page = await open(WIDTH, HEIGHT);
   await walk(page, 'ArrowDown', VIEWS.slice(1));
   await walk(page, 'ArrowUp', VIEWS.slice(-9, -1).reverse());
+  assert.deepEqual(page.failed, []);
   await page.close();
 });
 
@@ -157,32 +160,62 @@ for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {
   });
 }
 
-test('A device that cannot keep up gets lighter drawings, and keeps them on the next visit', { timeout: 60000 }, async () => {
+async function visitor() {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } }), failed = [];
-  const visit = async () => {
-    const page = await context.newPage();
+  return { context, failed, async visit() {
+    const page = await open(1440, 900, context);
     page.on('pageerror', (error) => failed.push(String(error)));
-    await page.goto(`http://127.0.0.1:${server.address().port}/`);
     return page;
-  };
-  const page = await visit();
+  } };
+}
+const level = (wanted) => (page) => page.waitForFunction((n) => window.WebAgentMotion.level === n, wanted, { timeout: 20000, polling: 50 });
+const street = (page) => page.evaluate(() => document.querySelector('#street').toDataURL());
+const shown = (page) => page.evaluate(() => [...document.querySelectorAll('.slide:not(.xtra):not(.gone)')].filter((slide) => slide.style.visibility !== 'hidden').length);
+
+test('A device that cannot keep up stays with the simple page, now and on the next visit', { timeout: 60000 }, async () => {
+  const { context, failed, visit } = await visitor(), page = await visit();
   // Every frame costs 90 ms, whatever computer runs this test.
   await page.evaluate(() => {
     const drag = () => { const end = performance.now() + 90; while (performance.now() < end); requestAnimationFrame(drag); };
     drag();
   });
-  await page.waitForFunction(() => window.WebAgentMotion.level === 3, null, { timeout: 40000, polling: 200 });
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem('webagent-landing-step') || '{}').level === 1, null, { timeout: 40000, polling: 200 });
   await page.close();
   const again = await visit();
-  assert.equal(await again.evaluate(() => document.documentElement.dataset.lite), '3');
-  await again.waitForTimeout(500);
-  const street = () => again.evaluate(() => document.querySelector('#street').toDataURL());
-  const before = await street();
-  await again.waitForTimeout(600);
-  assert.ok(await street() === before, 'the street should hold still');
-  // The demos keep working: Down still turns the wheel to the first one.
-  await again.keyboard.press('ArrowDown');
-  await again.waitForFunction(() => scrollY > innerHeight / 2 && !document.querySelector('.slide:not(.xtra)').inert);
+  // The street stands still while the question types itself and is answered over it.
+  await again.waitForFunction(() => document.querySelector('.gh .wo')?.textContent.length > 3);
+  const before = await street(again);
+  await again.waitForFunction(() => document.querySelector('.bb')?.style.visibility === 'visible', null, { timeout: 15000 });
+  assert.ok(await street(again) === before, 'the street should stand still');
+  assert.equal(await again.evaluate(() => window.WebAgentMotion.level), 1);
+  // The next business still arrives, and Down still goes from slide to slide, one at a time.
+  await again.keyboard.press('ArrowRight');
+  await again.waitForTimeout(400);
+  assert.ok(await street(again) !== before, 'the next business should be on show');
+  await walk(again, 'ArrowDown', VIEWS.slice(1, 4));
+  assert.equal(await shown(again), 1);
+  assert.deepEqual(failed, []);
+  await context.close();
+});
+
+test('The page wakes up step by step while it runs smoothly, and goes back one step when it does not', { timeout: 60000 }, async () => {
+  const { context, failed, visit } = await visitor(), page = await visit();
+  assert.equal(await page.evaluate(() => { window.WebAgentMotion.judge = () => 0; return window.WebAgentMotion.level; }), 1);
+  await level(2)(page);
+  const before = await street(page);
+  await page.waitForTimeout(300);
+  assert.ok(await street(page) !== before, 'the street should move from the second step on');
+  await level(3)(page);
+  await walk(page, 'ArrowDown', VIEWS.slice(1, 2));
+  assert.equal(await page.evaluate(() => document.querySelector('#stage').dataset.act), '3');
+  assert.ok(await shown(page) > 1, 'the neighbouring slides should stand beside the first');
+  await page.evaluate(() => { window.WebAgentMotion.judge = () => 2; dispatchEvent(new Event('scroll')); });
+  await level(2)(page);
+  await page.evaluate(() => { window.WebAgentMotion.judge = () => 0; });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.evaluate(() => window.WebAgentMotion.level), 2, 'it should not try the last step again');
+  assert.equal(await page.evaluate(() => JSON.parse(localStorage.getItem('webagent-landing-step')).level), 2);
+  assert.equal(await shown(page), 1);
   assert.deepEqual(failed, []);
   await context.close();
 });
@@ -193,7 +226,7 @@ test('Smooth motion, one hiccup and a 30 frame limit are not taken for a slow de
     const many = (gap, count) => Array(count).fill(gap), { judge } = window.WebAgentMotion;
     return {
       smooth: judge(many(16.7, 90)), hiccup: judge([...many(16.7, 75), 250]), limited: judge(many(33.3, 45)),
-      slow: judge([...many(33.3, 20), ...many(50, 17)]), crawling: judge(many(120, 13)), frozen: judge([1400]), resting: judge([]),
+      slow: judge([...many(33.3, 20), ...many(50, 17)]), crawling: judge(many(120, 13)), frozen: judge([650]), resting: judge([]),
     };
   });
   assert.deepEqual(judged, { smooth: 0, hiccup: 0, limited: 0, slow: 1, crawling: 2, frozen: 2, resting: 0 });
