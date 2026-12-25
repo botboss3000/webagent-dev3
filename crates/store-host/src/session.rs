@@ -304,8 +304,8 @@ impl ChatSessionStoreExt for Store {
     }
 
     /// Project the sessions a person should see: Main Chat, every archived session and
-    /// each active conversation with a public message. An untouched new conversation is
-    /// a draft, not an active list row.
+    /// each active conversation with a public message or started by an outside agent, which
+    /// may only call tools. An untouched new conversation is a draft, not an active list row.
     async fn ordered_visible_sessions_status(&self, archived: bool) -> Result<Vec<Value>> {
         use webagent_storage::revisions as rev;
         let wanted = if archived { "archived" } else { "active" };
@@ -343,6 +343,7 @@ impl ChatSessionStoreExt for Store {
             .into_iter()
             .filter(|s| {
                 s["main_chat"] == true
+                    || s["outside_agent"].is_object()
                     || s["id"]
                         .as_str()
                         .is_some_and(|sid| with_content.contains(sid))

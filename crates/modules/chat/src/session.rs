@@ -129,6 +129,31 @@ pub enum SessionPatchOutcome {
     Invalid(&'static str),
 }
 
+/// Longest outside-agent name kept with a chat, in characters.
+const OUTSIDE_NAME_MAX: usize = 60;
+
+/// The label of a chat an outside agent starts, for the server's own creation of that chat
+/// (`outside_agent` on the session record; a client's creation body is never read for it).
+/// The agent gave `name` itself, so it is unverified text: control, direction and invisible
+/// characters are dropped and the length is capped.
+pub fn outside_agent_label(name: &str, way: &str, connection_id: &str) -> Value {
+    let name: String = name
+        .chars()
+        .map(|c| if c.is_whitespace() { ' ' } else { c })
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(c, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
+                    | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}')
+        })
+        .collect();
+    let name: String = name.trim().chars().take(OUTSIDE_NAME_MAX).collect();
+    let name = match name.trim_end() {
+        "" => "Outside agent",
+        name => name,
+    };
+    json!({"name": name, "way": way, "connection_id": connection_id})
+}
+
 /// Public projection: never return checkpoint input or other runtime documents.
 pub fn public_session(value: &Value) -> Result<Value> {
     let metadata: SessionMetadata = serde_json::from_value(value.clone())?;
@@ -142,6 +167,9 @@ pub fn public_session(value: &Value) -> Result<Value> {
     summary["agent_id"] = json!(value["agent_id"].as_str().unwrap_or("shared_default"));
     if let Some(parent) = value["parent_session_id"].as_str() {
         summary["parent_session_id"] = json!(parent);
+    }
+    if let Some(name) = value["outside_agent"]["name"].as_str() {
+        summary["outside_agent"] = json!({"name": name, "way": value["outside_agent"]["way"]});
     }
     // The latest settled run's flag (written by the engine) and whether it was dismissed.
     for field in [
@@ -239,6 +267,11 @@ pub async fn prepare_session_document<C: RecordCodec>(
             "agent_id".into(),
             json!(previous["agent_id"].as_str().unwrap_or("shared_default")),
         );
+        // Set when the chat is created, never afterwards.
+        match previous.get("outside_agent") {
+            Some(label) => object.insert("outside_agent".into(), label.clone()),
+            None => object.remove("outside_agent"),
+        };
         if previous["history_revision"].as_u64().unwrap_or(0)
             > object
                 .get("history_revision")

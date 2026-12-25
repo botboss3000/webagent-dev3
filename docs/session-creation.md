@@ -23,6 +23,16 @@ never reuses an untouched draft, so the one-time secret is issued once for the
 new session and a receipt replay never repeats it. The callback contract is in
 docs/outbound-notifications.md.
 
+## Chats an outside agent starts
+
+The record of such a chat carries `outside_agent` (`name`, `way`, `connection_id`), written only
+by the server when it creates the chat (`outside_agent_label` in
+`crates/modules/chat/src/session.rs`); a creation body that names the field has no effect, and no
+later write sets, changes or drops it. Readers get `name` and `way`, never the connection. The
+chat is listed even while it has no message, and its row and the chat header show the name as a
+chip, as plain text the app has not verified. Nothing creates such chats yet: the rest is planned
+in docs/outside-agents.md.
+
 ## Persistence and function connections
 
 create_session locks the host gate and checks the owner-scoped receipt.

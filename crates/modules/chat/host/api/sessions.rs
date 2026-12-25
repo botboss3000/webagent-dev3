@@ -205,7 +205,10 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
         if (summary["status"] == "archived") != archived || !wanted(&summary) {
             continue;
         }
-        if summary["main_chat"] != true && !scoped.store.session_has_content(sid).await? {
+        if summary["main_chat"] != true
+            && !summary["outside_agent"].is_object()
+            && !scoped.store.session_has_content(sid).await?
+        {
             continue;
         }
         summary["shared"] = json!(true);
@@ -1617,6 +1620,70 @@ mod session_list_page_tests {
             page(Some(101), None, None).await.unwrap_err().0,
             StatusCode::BAD_REQUEST
         );
+    }
+}
+
+#[cfg(test)]
+mod outside_agent_label_tests {
+    use super::*;
+
+    /// Only the server's own creation labels a chat; the labelled one is listed without a
+    /// message, and neither a client's body nor a later write sets or drops the label.
+    #[tokio::test]
+    async fn a_chat_of_an_outside_agent_is_labelled_and_listed_while_empty() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let body = json!({"client_request_id":"o1","title":"Claimed",
+            "outside_agent":{"name":"Forged","way":"a2a","connection_id":"c"}});
+        let claimed = create_session(State(app.clone()), Json(body))
+            .await
+            .unwrap()
+            .0;
+        let claimed = claimed["id"].as_str().unwrap();
+        let mut stored = app
+            .store
+            .get(&key("session", claimed))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(stored.get("outside_agent").is_none());
+        stored["outside_agent"] = json!({"name":"Forged"});
+        app.store
+            .put(&key("session", claimed), &stored)
+            .await
+            .unwrap();
+
+        let mut prepared = prepare_session(&app, &json!({"title":"Claude, 24 December"}))
+            .await
+            .unwrap();
+        let id = prepared.result["id"].as_str().unwrap().to_owned();
+        prepared.docs[0].1["outside_agent"] =
+            webagent_chat::session::outside_agent_label("<b>Claude</b>", "mcp_tools", "secret-id");
+        app.store
+            .atomic_docs_event(prepared.docs, &id, "session_created", &prepared.result)
+            .await
+            .unwrap();
+        finish_session_creation(&app.store, &prepared.result)
+            .await
+            .unwrap();
+        let mut stored = app.store.get(&key("session", &id)).await.unwrap().unwrap();
+        stored.as_object_mut().unwrap().remove("outside_agent");
+        app.store.put(&key("session", &id), &stored).await.unwrap();
+
+        let args = SessionListArgs {
+            status: None,
+            limit: None,
+            offset: None,
+            agent: None,
+            profile: None,
+        };
+        let list = sessions(State(app.clone()), Query(args)).await.unwrap().0;
+        let rows = list["sessions"].as_array().unwrap();
+        let row = rows.iter().find(|row| row["id"] == json!(id)).unwrap();
+        assert_eq!(
+            row["outside_agent"],
+            json!({"name":"<b>Claude</b>","way":"mcp_tools"})
+        );
+        assert!(rows.iter().all(|row| row["id"] != json!(claimed)));
     }
 }
 

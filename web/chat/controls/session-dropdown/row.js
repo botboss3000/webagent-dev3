@@ -84,7 +84,10 @@ export function createBlock() {
   dots.setAttribute('aria-label', 'Writing note');
   for (let i = 0; i < 3; i++) dots.append(Object.assign(make(''), {ariaHidden:'true'}));
   note.append(make('srow-note-text'), dots);
-  top.append(make('session-row-title-label'), make('srow-flag'));
+  const outside = make('srow-outside');
+  outside.hidden = true;
+  outside.setAttribute('role', 'img');
+  top.append(make('session-row-title-label'), outside, make('srow-flag'));
   bottom.append(note, make('srow-time'));
   block.append(top, bottom);
   return block;
@@ -94,6 +97,12 @@ export function fillBlock(block, item, title = item?.title || 'New Session') {
   const label = block.querySelector('.session-row-title-label');
   // An open inline rename field owns the label until it closes; a refresh must not delete it.
   if (label && !label.querySelector('input') && label.textContent !== title) label.textContent = title;
+  // A chat an outside agent started names it. The agent chose that name, so it is plain text.
+  const outside = block.querySelector('.srow-outside'), name = item?.outside_agent?.name || '';
+  outside.hidden = !name;
+  outside.textContent = name;
+  outside.title = name ? name + ' · Outside agent. The name is not verified.' : '';
+  outside.setAttribute('aria-label', outside.title);
   const key = rowFlag(item), spec = catalog.get(key);
   const flag = block.querySelector('.srow-flag');
   flag.hidden = !key;

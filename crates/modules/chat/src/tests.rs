@@ -553,6 +553,17 @@ mod session {
         assert!(merged.get("checkpoint_input").is_none());
     }
 
+    #[test]
+    fn an_outside_agents_name_is_short_plain_text() {
+        let label = |name: &str| {
+            let label = outside_agent_label(name, "a2a", "c");
+            label["name"].as_str().unwrap().to_owned()
+        };
+        assert_eq!(label(" Cla\u{202e}ude\n\u{200b}Code\u{7} "), "Claude Code");
+        assert_eq!(label("\u{200b} \n"), "Outside agent");
+        assert_eq!(label(&"é".repeat(200)).chars().count(), 60);
+    }
+
     #[tokio::test]
     async fn checkpoints_preserve_newer_metadata_and_tombstones_stay_archived() {
         let dir = tempfile::tempdir().unwrap();

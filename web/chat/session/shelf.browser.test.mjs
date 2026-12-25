@@ -51,7 +51,7 @@ try {
       window.selected = null;
       window.allSessions = [
         { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20, run_status: 'running' },
-        { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10, pinned: true },
+        { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10, pinned: true, outside_agent: { name: '<b>Claude</b> with a name of many many letters', way: 'mcp_agent' } },
       ];
       window.delay = 0;
       window.request = async (url, method = 'GET', body) => {
@@ -116,6 +116,14 @@ try {
       backdropFade: true,
     }, 'the session shelf slides in on the shared component');
     // Every row carries the stored agent colour and the agent name's first letter.
+    // A chat an outside agent started names it as plain text, and the title keeps its place.
+    const chip = page.locator('.chat-shelf-row[data-id="s2"] .srow-outside');
+    assert.equal(await chip.innerText(), '<b>Claude</b> with a name of many many letters');
+    assert.equal(await chip.getAttribute('aria-label'), '<b>Claude</b> with a name of many many letters · Outside agent. The name is not verified.');
+    const [chipWidth, titleWidth, lineWidth] = await page.locator('.chat-shelf-row[data-id="s2"] .srow-top').evaluate((line) => [line.querySelector('.srow-outside'), line.querySelector('.session-row-title-label'), line].map((el) => el.getBoundingClientRect().width));
+    assert.ok(chipWidth > 0 && chipWidth <= lineWidth * 0.41 && titleWidth >= lineWidth * 0.4, `chip ${chipWidth}, title ${titleWidth}, line ${lineWidth}`);
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .srow-outside').isVisible(), false, 'no chip on the person\'s own chat');
+    if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/shelf-${touch ? 'phone' : 'desktop'}-${light ? 'light' : 'dark'}.png` });
     const firstAvatar = page.locator('.chat-shelf-row[data-id="s1"] .agent-placeholder-avatar');
     const betaAvatar = page.locator('.chat-shelf-row[data-id="s2"] .agent-placeholder-avatar');
     assert.equal(await firstAvatar.innerText(), 'W');
