@@ -17,7 +17,8 @@ def closeout_grace():
     try:return int(load(CONFIG)["scheduler"].get("closeout_grace_seconds",604800))
     except (OSError,ValueError,KeyError,TypeError):return 604800
 def cancelled_draft_keep():
-    """The broker's scheduler.cancelled_draft_keep_seconds: how long a cancelled release's task can still be reopened."""
+    """The broker's scheduler.cancelled_draft_keep_seconds: how long a cancelled release's task can still be reopened,
+    and how long a failed release's job folder is kept."""
     try:return int(load(CONFIG)["scheduler"].get("cancelled_draft_keep_seconds",691200))
     except (OSError,ValueError,KeyError,TypeError):return 691200
 def closeout_holds(items, jobs, now, grace):
@@ -158,6 +159,14 @@ def plan(root, items, jobs, mounts, now, grace=604800, merge_folders=False, kept
         path=root/key
         if key==PIN or key in recent or key in held or j.get("status") not in DONE or now-j.get("finished_at",0)<AGE:continue
         if old(path) and not blocked(path):out.append(path)
+    # A failed release's folder, once its task has ended (abandoned, or since forgotten by the broker) and the keep time
+    # passed. Uncertain and interrupted releases stay: their outcome is still to be settled.
+    # An earlier attempt of a task still in work stays too: a retry may inherit from it.
+    unended={k for key,t in items.items() if t.get("status")!="abandoned" for k in (key,t.get("job_id"))}
+    for key,j in jobs.items():
+        path=root/key
+        if key==PIN or key in unended or j.get("ownership_id") in unended or j.get("status")!="failed" or now-j.get("finished_at",now)<draft_keep:continue
+        if old(path) and not blocked(path):out.append(path)
     # Preserve current UI selection and two newest immutable asset releases.
     assets=root/"ui-assets/releases"
     if assets.exists():
@@ -219,6 +228,8 @@ def main():
                     key=path.name.rsplit(".",1)[0]
                     if path not in [p for p in plan(ROOT,{key:fresh[key]} if key in fresh else {},jobs,mounts,time.time(),grace,True,None,keep)]:continue
                 elif path not in plan(ROOT,fresh,jobs,mounts,time.time(),grace,draft_keep=keep):continue
+                # The fingerprint covers completed and cancelled records only; a failed one may have been retried since.
+                if jobs.get(path.name,{}).get("status")=="failed" and load(ROOT/(path.name+".json")).get("status")!="failed":continue
                 shutil.rmtree(path)
             total+=size;removed.append({"path":str(path),"bytes":size})
         report={"applied":args.apply,"count":len(removed),"GiB":round(total/1024**3,3),"artifacts":removed,"preserved_job":PIN,

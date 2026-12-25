@@ -58,6 +58,18 @@ class CancelledDraftTests(unittest.TestCase):
         self.assertEqual(self.plan(691201,cancelled_at=3600),rest)  # counted from the cancel
         self.assertEqual(self.plan(8000,draft_keep=7600),rest|{draft})
         self.assertEqual(self.plan(7300,task_status="abandoned"),rest|{draft})
+    def test_a_failed_release_folder_goes_after_the_same_time_once_its_task_ended(self):
+        jid="0845a771-30b4-4e94-9149-ec723040144f"
+        def gone(now,items,**job):
+            with tempfile.TemporaryDirectory()as root:
+                root=Path(root);(root/jid).mkdir();os.utime(root/jid,(0,0))
+                return bool(prune.plan(root,items,{jid:{"job_id":jid,"status":"failed","isolated":True,"finished_at":0,**job}},[],now))
+        self.assertFalse(gone(691199,{}));self.assertTrue(gone(691200,{}))
+        self.assertTrue(gone(691200,{"a"*64:{"status":"abandoned","job_id":jid}}))
+        for status in ("open","closed"):self.assertFalse(gone(10**7,{"a"*64:{"status":status,"job_id":jid}}))
+        self.assertFalse(gone(10**7,{"a"*64:{"status":"open","job_id":"newer"}},ownership_id="a"*64))  # an earlier attempt
+        for status in ("uncertain","interrupted","running"):self.assertFalse(gone(10**7,{},status=status))
+        with unittest.mock.patch.object(prune,"PIN",jid):self.assertFalse(gone(10**7,{}))
     def test_the_time_comes_from_the_broker_config(self):
         with tempfile.TemporaryDirectory()as root:
             path=Path(root)/"c.json";path.write_text(json.dumps({"scheduler":{"cancelled_draft_keep_seconds":9000}}))

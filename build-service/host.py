@@ -6073,7 +6073,8 @@ PINNED_JOB = "4f605f3b-4444-4447-a511-3a9d4b9677df"
 def terminal_scratch_jobs(jobs, work, now=None, failed_after=86400):
     """Return terminal jobs whose rebuildable scratch is unreferenced and unpinned.
 
-    A failed job counts once it finished failed_after seconds ago, past any same-task retry.
+    A failed job, or a check whose task changed under it (stale), counts once it finished failed_after seconds ago,
+    past any same-task retry.
     A finished job whose task the registry has since trimmed has no item and counts too."""
     now = time.time() if now is None else now
     retained = {PINNED_JOB}
@@ -6089,7 +6090,7 @@ def terminal_scratch_jobs(jobs, work, now=None, failed_after=86400):
                 source = ((jobs.get(source) or {}).get("packaging_resume") or {}).get("source_job_id")
     output = []
     for job_id, job in jobs.items():
-        expired_failure = job.get("status") == "failed" and now - job.get("finished_at", now) >= failed_after
+        expired_failure = job.get("status") in {"failed", "stale"} and now - job.get("finished_at", now) >= failed_after
         if (job.get("status") not in TERMINAL_JOB_STATUS and not expired_failure) or job_id in retained:
             continue
         item = next((value for value in work.values() if value.get("job_id") == job_id
@@ -6145,6 +6146,7 @@ class Broker:
         self.ui_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1,thread_name_prefix="ui-runner")
         self.deploy_lock = threading.RLock()
         self.active_ui = None
+        self._slow_to_size = set()  # folders whose sizing timed out during builds; prune_check_caches tries them last
         self.jobs = {}
         self.job_cancellations = {}
         self.queue_index = {}
@@ -7587,7 +7589,10 @@ class Broker:
 
     @timed("prune")
     def prune_check_caches(self, now=None):
-        """Expire rebuildable outputs and terminal job scratch, never logs or job receipts."""
+        """Expire rebuildable outputs and terminal job scratch, never logs or job receipts.
+
+        While jobs or compilers run, only the scratch of ended jobs goes: it belongs to that job alone. Waiting for an
+        empty queue stopped all cleanup for 22 hours while the disk filled (12-25)."""
         now = time.time() if now is None else now
         def atomic_json(path, value):
             temporary = path.with_suffix(".tmp")
@@ -7603,9 +7608,13 @@ class Broker:
         # lock is held for the idle check and copies of jobs and tasks, then per folder for the recheck and a rename
         # to a trash name; the walk, du and the delete of the renamed folder run without it.
         with self.lock:
-            if busy():
-                return {"status": "deferred", "reason": "broker work active"}
+            if self.stopping:
+                return {"status": "deferred", "reason": "broker stopping"}
+            building = bool(busy())
             jobs, work = dict(self.jobs), dict(self.work)
+        def reusable(folder):
+            """Whether a build may still copy this execution's output; releases trim those (prune_execution_targets)."""
+            return any(os.path.lexists(folder / name) for name in ("output/target", "output/artifacts", "verified.json"))
         def record_state(cache, item):
             """What made a folder eligible, read from the live records: its task's status, job, activity and
             retention clearance, and its job's status. A change by the rename (a reopen, an apply) keeps it."""
@@ -7617,9 +7626,8 @@ class Broker:
             # External operator checks are outside our admission lock. Fail closed
             # on inventory errors; mounted cache directories are always pinned.
             processes = self.runner.command(["ps", "-eo", "comm="], timeout=5)
-            if any(p.strip() in {"cargo", "rustc", "rustdoc", "buildx"}
-                   for p in processes.splitlines()):
-                return {"status": "deferred", "reason": "compiler active"}
+            building = building or any(p.strip() in {"cargo", "rustc", "rustdoc", "buildx"}
+                                       for p in processes.splitlines())
             ids = self.runner.command(["docker", "ps", "-aq", "--filter", "name="+TARGETS[0]], timeout=5).split()
             mounts = [path for path in container_mounts(self.runner, ids)
                       if path != self.state.parent.resolve()]
@@ -7634,6 +7642,9 @@ class Broker:
                     return {"status": "deferred", "reason": "artifact pruning active"}
                 candidates = []
                 def add(candidate):
+                    if building and (candidate[2] != "terminal_job_scratch" or not candidate[0].is_dir()
+                                     or candidate[0].parent.name == "execution" and reusable(candidate[0])):
+                        return
                     candidates.append((*candidate, record_state(candidate[0], candidate[1])))
                 for base in (self.state / "checks", self.work_dir / "checks"):
                     if base.is_symlink() or not base.is_dir():
@@ -7689,7 +7700,7 @@ class Broker:
                     for folder in folders:
                         if folder.name not in keep and (jobs.get(folder.name) or {}).get("status") in {"completed", "cancelled", "failed"}:
                             add((folder, {}, "superseded_ui_release"))
-                for key, item in work.items():
+                for key, item in ({} if building else work).items():
                     if not self.scheduler.retention_allowed(key):
                         continue
                     clearance = item.get("retention_clearance", {})
@@ -7714,6 +7725,8 @@ class Broker:
                     if re.fullmatch(r"[0-9a-f-]{36}", job_id):
                         add((self.state / job_id, item, "reconciled_job_artifacts"))
                 perf_mark("candidates")
+                slow, timeouts = self._slow_to_size, 0
+                candidates.sort(key=lambda candidate: candidate[0] in slow)  # they must not hold up the others
                 for cache, item, kind, listed in candidates:
                     if kind in {"reconciled_task_source", "reconciled_job_artifacts"} and not self.scheduler.retention_allowed(item["key"]):
                         continue
@@ -7747,7 +7760,7 @@ class Broker:
                         continue
                     # Recheck external activity immediately before deletion.
                     processes = self.runner.command(["ps", "-eo", "comm="], timeout=5)
-                    if any(p.strip() in {"cargo", "rustc", "rustdoc", "buildx"} for p in processes.splitlines()):
+                    if not building and any(p.strip() in {"cargo", "rustc", "rustdoc", "buildx"} for p in processes.splitlines()):
                         return {"status": "deferred", "reason": "compiler started", "removed": removed}
                     current_ids = self.runner.command(["docker", "ps", "-aq", "--filter", "name="+TARGETS[0]], timeout=5).split()
                     current_mounts = [path for path in container_mounts(self.runner, current_ids)
@@ -7757,11 +7770,19 @@ class Broker:
                     if any(resolved == m or resolved in m.parents or m in resolved.parents for m in current_mounts):
                         continue
                     try:
-                        size = int(self.runner.command(["du", "-s", "-B1", "--one-file-system", "--", str(cache)], timeout=10).split()[0])
-                    except RuntimeError as error:
-                        if "No such file or directory" not in str(error):
+                        size = int(self.runner.command(["du", "-s", "-B1", "--one-file-system", "--", str(cache)],
+                                                       timeout=60 if building else 10).split()[0])
+                    except (RuntimeError, TimeoutError) as error:
+                        if building and isinstance(error, TimeoutError):
+                            slow.add(cache)
+                            timeouts += 1
+                            if timeouts >= 2:  # the other broker duties wait for this pass
+                                return {"status": "deferred", "reason": "disk busy", "removed": removed}
+                        if not building and "No such file or directory" not in str(error):
                             raise
-                        continue  # a file vanished under du: somebody works in it right now (#614)
+                        # A file vanished under du: somebody works in it right now (#614). While builds load the disk,
+                        # a folder that cannot be sized in time must not stop the others.
+                        continue
                     receipt = {"path": str(cache.relative_to(self.state.parent)), "bytes": size,
                                "expired_at": now, "idle_seconds": now - newest,
                                "kind": kind}
@@ -7770,31 +7791,49 @@ class Broker:
                     receipts = self.state / "cache-pruning"
                     receipts.mkdir(exist_ok=True)
                     receipt_path = receipts / (uuid.uuid4().hex + ".json")
-                    with self.lock:
-                        # Taken into use since the listing (a job queued, a check writing into it): keep it.
-                        if busy():
-                            return {"status": "deferred", "reason": "broker work started", "removed": removed}
-                        if not cache.is_dir() or cache.is_symlink() or cache.stat().st_mtime > newest:
+                    # A starting release reads the source of ended executions under this lock (seed_cargo_cache).
+                    with self._execution_lock(cache.parent.name == "execution") as unread:
+                        if not unread:
                             continue
-                        if record_state(cache, item) != listed or (
-                                kind in {"reconciled_task_source", "reconciled_job_artifacts"}
-                                and not self.scheduler.retention_allowed(item["key"])):
-                            continue
-                        atomic_json(receipt_path, dict(receipt, status="removing"))
-                        trash = cache.with_name("." + cache.name + ".pruning-" + uuid.uuid4().hex)
-                        os.rename(cache, trash)
-                        if kind == "reconciled_task_source":
-                            item["retention_clearance"]["source_removed_at"] = now
-                            self._save_work()
-                            # This run's own write: the task's other folders (its job artifacts) compare against the
-                            # record as this run left it, so only someone else's change keeps them.
-                            candidates[:] = [(c, i, k, record_state(c, i) if i is item else l) for c, i, k, l in candidates]
-                    shutil.rmtree(trash)
-                    atomic_json(receipt_path, dict(receipt, status="removed"))
-                    removed.append(receipt)
-                    if len(removed) >= 4:
+                        with self.lock:
+                            # Taken into use since the listing (a job queued, a check writing into it): keep it.
+                            if self.stopping or not building and busy():
+                                return {"status": "deferred", "reason": "broker work started", "removed": removed}
+                            if not cache.is_dir() or cache.is_symlink() or cache.stat().st_mtime > newest:
+                                continue
+                            if record_state(cache, item) != listed or (
+                                    kind in {"reconciled_task_source", "reconciled_job_artifacts"}
+                                    and not self.scheduler.retention_allowed(item["key"])):
+                                continue
+                            atomic_json(receipt_path, dict(receipt, status="removing"))
+                            trash = cache.with_name("." + cache.name + ".pruning-" + uuid.uuid4().hex)
+                            os.rename(cache, trash)
+                            if kind == "reconciled_task_source":
+                                item["retention_clearance"]["source_removed_at"] = now
+                                self._save_work()
+                                # This run's own write: the task's other folders (its job artifacts) compare against the
+                                # record as this run left it, so only someone else's change keeps them.
+                                candidates[:] = [(c, i, k, record_state(c, i) if i is item else l) for c, i, k, l in candidates]
+                        shutil.rmtree(trash)
+                        atomic_json(receipt_path, dict(receipt, status="removed"))
+                        removed.append(receipt)
+                    if len(removed) >= (2 if building else 4):  # fewer while builds need the disk
                         return {"status": "completed", "removed": removed}
             return {"status": "completed", "removed": removed}
+
+
+    @contextlib.contextmanager
+    def _execution_lock(self, needed=True):
+        """Yield whether no build is seeding from, or trimming, ended executions; hold that lock meanwhile (no wait)."""
+        lock = getattr(self.runner, "plugin_build_lock", None)
+        with contextlib.ExitStack() as held:
+            free = True
+            if needed and lock is not None:
+                try:
+                    held.enter_context(lock("execution-targets", 0))
+                except TimeoutError:
+                    free = False
+            yield free
 
     def _sweep_pruning_trash(self):
         """Remove folders a pruning run renamed for deletion but did not finish (a broker stop between its rename and
@@ -7810,7 +7849,9 @@ class Broker:
                 continue
             for trash in parent.glob(".*.pruning-*"):
                 if trash.is_dir() and not trash.is_symlink() and re.fullmatch(r"\..+\.pruning-[0-9a-f]{32}", trash.name):
-                    shutil.rmtree(trash, ignore_errors=True)
+                    with self._execution_lock(parent.name == "execution") as unread:
+                        if unread:
+                            shutil.rmtree(trash, ignore_errors=True)
 
     @timed("leftovers")
     def live_patterns(self):

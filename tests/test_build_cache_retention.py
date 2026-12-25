@@ -119,12 +119,68 @@ class CacheRetentionTests(unittest.TestCase):
         self.assertEqual(set(value["requests"]), {"v3_build_status", "other"})
         self.assertEqual(value["requests"]["v3_build_status"]["count"], 1)
 
-    def test_active_work_defers(self):
+    def test_active_work_keeps_shared_caches(self):
         root=self.cache(); self.processes="rustc"
-        self.assertEqual(self.broker.prune_check_caches()["status"],"deferred")
+        self.assertEqual(self.broker.prune_check_caches()["removed"],[])
         self.processes="python3"; self.broker.jobs["fixture"]={"status":"needs_decision"}
-        self.assertEqual(self.broker.prune_check_caches()["status"],"deferred")
+        self.assertEqual(self.broker.prune_check_caches()["removed"],[])
         self.assertTrue((root/"target").exists())
+        self.broker.stopping=True
+        self.assertEqual(self.broker.prune_check_caches()["status"],"deferred")
+    def test_ended_jobs_scratch_goes_while_builds_run_except_reusable_output(self):
+        """12-25: a queue that was never empty stopped every cleanup for 22 hours while the disk filled."""
+        now=time.time();ids={}
+        def job(name,status,area,age,*files):
+            jid=ids[name]="%08d-0000-0000-0000-000000000000"%len(ids);folder=self.state/area/jid
+            for file in ("source/file",*files):
+                (folder/file).parent.mkdir(parents=True,exist_ok=True);(folder/file).write_text("fixture")
+            self.old(folder);self.broker.jobs[jid]={"job_id":jid,"status":status,"created_at":now-age,"finished_at":now-age}
+            return folder
+        gone=[job("completed","completed","checks",9000),job("stale","stale","checks",90000),
+              job("failed","failed","execution",90000),job("cancelled","cancelled","execution",9000)]
+        kept=[job("fresh stale","stale","checks",9000),job("just ended","cancelled","checks",60),
+              job("uncertain","uncertain","execution",90000),job("newest","completed","checks",8000),job("second","completed","checks",8001),
+              job("seed","completed","execution",9000,"output/target/lib"),job("output","failed","execution",90000,"output/artifacts/app"),
+              job("proof","cancelled","execution",9000,"verified.json")]
+        active=job("active","running","checks",0);self.processes="rustc"
+        for _ in range(3):
+            result=self.broker.prune_check_caches()
+            self.assertEqual(result["status"],"completed");self.assertLessEqual(len(result["removed"]),2)
+        self.assertEqual([p.exists() for p in gone],[False]*4)
+        self.assertEqual([p.exists() for p in (*kept,active)],[True]*9)
+    def test_a_folder_too_slow_to_size_does_not_stop_the_others_during_builds(self):
+        now=time.time();folders=[]
+        for n in range(5):
+            jid="%08d-0000-0000-0000-000000000000"%n;folder=self.state/"checks"/jid;folder.mkdir(parents=True);self.old(folder);folders.append(folder)
+            self.broker.jobs[jid]={"job_id":jid,"status":"cancelled","created_at":now-9000,"finished_at":now-9000}
+        self.broker.jobs["active"]={"job_id":"active","status":"running"};base=self.runner.command
+        def command(argv,**kwargs):
+            if argv[0]=="du" and argv[-1]in map(str,folders[:2]):raise TimeoutError("fixed command timed out")
+            return base(argv,**kwargs)
+        self.runner.command=command
+        first=self.broker.prune_check_caches()  # two timeouts end the pass; the next one tries those folders last
+        self.assertEqual((first["reason"],first["removed"]),("disk busy",[]))
+        self.broker.prune_check_caches();self.broker.prune_check_caches()
+        self.assertEqual([f.exists() for f in folders],[True,True,False,False,False])
+    def test_an_ended_execution_stays_while_a_release_reads_executions(self):
+        import contextlib
+        now=time.time();jid="00000000-0000-0000-0000-000000000000";folder=self.state/"execution"/jid
+        left=self.state/"execution"/("."+jid+".pruning-"+"c"*32);held=[True];asked=[]
+        for path in (folder,left):path.mkdir(parents=True);self.old(path)
+        self.broker.jobs[jid]={"job_id":jid,"status":"cancelled","created_at":now-9000,"finished_at":now-9000}
+        self.broker.jobs["active"]={"job_id":"active","status":"running"}
+        @contextlib.contextmanager
+        def lock(key,seconds=3600):
+            asked.append((key,seconds))
+            if held[0]:raise TimeoutError("Artifact lock timeout")
+            yield
+            self.assertFalse(left.exists() and folder.exists())  # still held while the folder is deleted
+        with unittest.mock.patch.object(self.runner,"plugin_build_lock",lock,create=True):
+            self.assertEqual(self.broker.prune_check_caches()["removed"],[])
+            self.assertTrue(folder.exists() and left.exists())
+            held[0]=False
+            self.assertEqual(len(self.broker.prune_check_caches()["removed"]),1)
+        self.assertFalse(folder.exists() or left.exists());self.assertEqual(set(asked),{("execution-targets",0)})
     def test_recent_activity_and_mounts_pin(self):
         root=self.cache(); self.broker.work["a"*64]={"last_activity_at":time.time()}
         self.assertEqual(self.broker.prune_check_caches()["removed"],[])

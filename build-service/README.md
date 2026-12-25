@@ -2948,7 +2948,8 @@ keeps that release's job folder and task tree (its report lists them under
 A closed task whose release was cancelled can be reopened, so the artifact pruner keeps its draft (the task tree, not
 the job folder) for `scheduler.cancelled_draft_keep_seconds` (default 691200, 8 days from the cancel; 2 hours to 30
 days). That is a day longer than the stale-task archive (#398) waits, so the archive still finds the draft. When a draft
-is gone, `reopen` says so and leaves the task closed (#561). A completed release whose late audit waits or runs
+is gone, `reopen` says so and leaves the task closed (#561). A failed release's job folder is kept for the same time and
+until its task is abandoned or forgotten; uncertain and interrupted releases are never removed by age. A completed release whose late audit waits or runs
 (`late_audit` on its job) keeps its draft too, at most 26 hours after it finished (`docs/build-audit.md` "Late audit").
 
 A release that promoted its source but whose closeout never finished (the job ended before
@@ -3255,8 +3256,17 @@ disk sync, and an older snapshot can never replace a newer file. The stall check
 `buildctl` read jobs from memory, so a coalesced file never makes a live job look stalled (12-21: progress
 saves, two fsyncs each under the lock, held it up to 20.8 s while compiles loaded the disk).
 
-Check-cache pruning (`prune_check_caches`, on the broker tick) holds the broker lock only for its idle check and
-for each folder's last step: under the lock it rechecks that no job is queued or running and that the folder was not
+Check-cache pruning (`prune_check_caches`, on the broker tick) runs in full only while no job is queued, running or
+waiting for a decision and no compiler runs. Otherwise it removes only the `checks/` and `execution/` folders of ended
+jobs, at most two a pass, and leaves an `execution/` folder that still holds output a build may reuse (`output/target`,
+`output/artifacts`, `verified.json`) to the releases' own trimming. It takes the `execution-targets` lock for each
+`execution/` folder and skips the folder while a release holds it, because a starting release reads the source of ended
+executions. A pass during builds ends after two sizing timeouts; those folders are tried last from then on. An ended job is a completed or cancelled one, or a
+failed or stale one after `scheduler.failed_scratch_retention_seconds` (1 day). It used to wait for an empty queue, and
+a queue that never emptied stopped it for 22 hours (12-25).
+
+It holds the broker lock only for its idle check and
+for each folder's last step: under the lock it rechecks that no job started since a full pass began and that the folder was not
 written since it was listed, records its intent and renames the folder to a hidden trash name; listing, walking,
 sizing and deleting the renamed folder run without the lock (12-21 group L: up to 4.7 s per tick under the lock). The recheck
 also compares the owning task and job records with the state that made the folder eligible (a reopen or an apply
@@ -3605,7 +3615,8 @@ Unknown/foreign images, shared builder caches and referenced images remain
 untouched. Root-owned exact-image/phase records share a short
 cleanup lock with registration and deletion; missing or inconsistent evidence
 defers deletion. Job receipts retain queued, running, review-waiting and unresolved
-work. Completed/cancelled jobs retain a minimum two-hour grace period. An image also
+work. Completed/cancelled jobs retain a minimum two-hour grace period. A failed job keeps its images for
+`scheduler.cancelled_draft_keep_seconds` (8 days) and until its task is complete or abandoned. An image also
 stays while its job's task is not complete. The broker forgets settled tasks after
 registry_retention_seconds, so a task missing from the registry counts as complete.
 

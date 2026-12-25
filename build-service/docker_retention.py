@@ -6,6 +6,7 @@ IMAGE=r"sha256:[a-f0-9]{64}"
 UUID=r"[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"
 DONE={"completed","cancelled"}
 TERMINAL=DONE|{"failed"}
+PINNED_JOB="4f605f3b-4444-4447-a511-3a9d4b9677df"  # kept for recovery, as in host.py and artifact_prune.py
 # Stopped containers deploys leave behind: the previous live set (pre-build) and failed candidates.
 ROLLBACK=r"webagent-dev-v3(?:-loop|-browser)?-(?:pre|failed)-build-("+UUID+r")"
 ARCHIVE_FILES={"container-config.json","manifest.json","rollback-images.tar"}
@@ -125,8 +126,13 @@ class Retention:
         trusted="complete"in states.values()
         def finished(owner):return states[owner]=="complete"if owner in states else trusted and isinstance(owner,str)and bool(re.fullmatch(r"[a-f0-9]{64}",owner))
         recent=sorted((j for j in result.values()if j["status"]=="completed"and j.get("operation")in {"build_deploy","ui_deploy","plugin_deploy","host_service_deploy"}),key=lambda j:j.get("finished_at",0),reverse=True)[:2]
+        keep=self.config["scheduler"].get("cancelled_draft_keep_seconds",691200)
         for j in result.values():
             j["_retention_task_complete"]=finished(j.get("ownership_id"))
+            # A failed release keeps its images as long as a cancelled one keeps its draft; then, its task ended, it
+            # counts as finished (12-25: old failed releases held most images, so nothing could be removed).
+            if j["status"]=="failed"and j["job_id"]!=PINNED_JOB and self.clock()-j.get("finished_at",self.clock())>=keep and(j["_retention_task_complete"]or states.get(j.get("ownership_id"))=="abandoned"):
+                j["_retention_task_complete"]=j["_retention_expired"]=True;j.pop("_hashes",None)
             j["_retention_recent_release"]=any(j["job_id"]==r["job_id"]for r in recent)
         return result
     @staticmethod
@@ -170,14 +176,14 @@ class Retention:
                 d["containers"].setdefault(container["Id"],{"created":self.clock(),"name":name,"job_id":job_id,"image":image})
             self.save(d);return {"retained":True,"image":image,"job_id":job_id}
     def protected(self,row,jobs,grace=None):
-        """Keep missing/unresolved/pinned jobs and completed jobs inside their grace period."""
+        """Keep missing/unresolved/pinned jobs, completed jobs inside their grace period and failed ones inside their keep time."""
         if grace is None:grace=self.config["scheduler"].get("disk_grace_seconds",7200)
         if row.get("permanent"):return True
         keys=row.get("jobs",[row.get("job_id")])
         if not keys or keys==[None]:return True
         for key in keys:
             j=jobs.get(key)
-            if not j or j["status"]not in DONE or not j.get("_retention_task_complete")or j.get("_retention_recent_release"):return True
+            if not j or(j["status"]not in DONE and not j.get("_retention_expired"))or not j.get("_retention_task_complete")or j.get("_retention_recent_release"):return True
             if self.clock()-j.get("finished_at",self.clock())<grace:return True
         return False
     def disk(self,name,phase,profile=None,finish=False,measured_bytes=0):

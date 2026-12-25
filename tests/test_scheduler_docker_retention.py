@@ -103,6 +103,19 @@ class CleanupTests(unittest.TestCase):
         self.assertLess(order.index("build"),3)
     def test_recent_completed_job_retains_old_image(self):
         self.pin_old();self.receipt(self.job,finished_at=self.now);self.assertEqual(self.guard.cleanup(True)["removed"],[])
+    def test_a_failed_release_keeps_its_images_until_the_keep_time_ends(self):
+        self.pin_old();self.receipt(self.job,"failed",images={"api":self.image});self.now=1000+691199
+        self.assertEqual(self.guard.cleanup(True)["removed"],[])
+        self.now+=1
+        for state in ("uncertain","interrupted"):
+            self.receipt(self.job,state,images={"api":self.image});self.assertEqual(self.guard.cleanup(True)["removed"],[])
+        self.receipt(self.job,"failed",images={"api":self.image})
+        with contextlib.closing(sqlite3.connect(self.root/"jobs/coordination/ownership.sqlite"))as db,db:db.execute("INSERT INTO tasks VALUES(?,?)",("e"*64,"owned"))
+        self.receipt(self.job,"failed",images={"api":self.image},ownership_id="e"*64)
+        self.assertEqual(self.guard.cleanup(True)["removed"],[])  # its task is still being worked on
+        with contextlib.closing(sqlite3.connect(self.root/"jobs/coordination/ownership.sqlite"))as db,db:db.execute("UPDATE tasks SET state='abandoned' WHERE id=?",("e"*64,))
+        with unittest.mock.patch.object(m,"PINNED_JOB",self.job):self.assertEqual(self.guard.cleanup(True)["removed"],[])
+        self.assertEqual(self.guard.cleanup(True)["removed"],[{"kind":"image","id":self.image}])
     def test_new_registration_has_grace(self):
         self.guard.pin(self.image,self.job);self.assertEqual(self.guard.cleanup(True)["removed"],[])
     def next_run(self):

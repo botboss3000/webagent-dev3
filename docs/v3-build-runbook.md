@@ -14,9 +14,10 @@ Use df -h /, docker system df, and sudo /usr/local/sbin/v3-artifact-prune
 for a dry run. The v3-only webagent-dev-artifact-prune.service runs about
 every ten minutes from its timer (lock overlap, an unhealthy runtime or a
 mid-run receipt change defers it). Its apply mode retains open tasks,
-failed/uncertain/interrupted work, the pinned recovery task, active compilers,
+uncertain/interrupted work, failed releases for 8 days
+(`scheduler.cancelled_draft_keep_seconds`) and until their task has ended, the pinned recovery task, active compilers,
 mounted releases, runtime data and stopped rollback containers. It deletes
-eligible aged completed/cancelled or abandoned task artifacts while preserving
+eligible aged completed/cancelled/failed or abandoned task artifacts while preserving
 receipts. Inspect its bounded operator-pruning deletion reports, written only
 when it removed something.
 Do not substitute the historical v2 prune script or host-wide Docker prune.
@@ -138,12 +139,12 @@ The protected broker expires direct `target` and `cargo` directories under
 after two hours without cache writes or broker-recorded task activity. Open,
 failed and uncertain tasks can retain their source and evidence while losing
 rebuildable outputs. The minute post-process removes at most four cache folders
-per cycle, shares the host artifact-prune lock, defers pending builds and external
-compilers, and pins running-container mounts. Symlinks and overly large inspection
+per cycle, shares the host artifact-prune lock, leaves these caches alone while builds or external
+compilers run (then only ended jobs' own scratch goes, two folders per cycle), and pins running-container mounts. Symlinks and overly large inspection
 trees fail closed. Receipts under `build-jobs/cache-pruning` record intended and
 completed removal. Source snapshots, logs, experiment scratch directories, job
 receipts, runtime data and rollback releases are outside this cache policy. The pass lists, sizes and deletes
-without the broker lock; under it, just before each folder goes, it rechecks that no job runs and that the folder
+without the broker lock; under it, just before each folder goes, it rechecks that no job started and that the folder
 and its task's records are unchanged, and renames the folder aside (a stopped pass's renamed folders are removed by
 the next one).
 Operator checks must start Cargo before writing these caches and must mount any
