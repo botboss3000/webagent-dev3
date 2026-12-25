@@ -1,7 +1,8 @@
 {
   "_instructions": "Build audit assignments, saved by the Builds page (Auditors). prebuild: the agent whose audit can hold a release. report: the same audit, recorded only. auditor: the remembered agent; nothing runs from it. docs: the docs auditor (needs docs_audit). steward: the Broker Steward (needs broker_steward). The Build Auditor needs prebuild_audit. Empty means not assigned.",
+  "auditor": "agent-b45439f9ccad494a2f5a6f40249cc524",
   "docs": "agent-c134b1e904b6c6be901d3a49edff2097",
-  "prebuild": "",
-  "report": "agent-b45439f9ccad494a2f5a6f40249cc524",
+  "prebuild": "agent-b45439f9ccad494a2f5a6f40249cc524",
+  "report": "",
   "steward": "agent-5641eb4ab51519da5067b53276f05788"
 }
