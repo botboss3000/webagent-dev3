@@ -5,6 +5,13 @@
 
 export const components = [
   {
+    id: 'account-sign-in',
+    title: 'Account sign-in',
+    summary: 'Sign in or create an account in one form; the sidebar shows it to a signed-out visitor and Manage account to a guest.',
+    css: 'account-sign-in/account-sign-in.css',
+    js: 'account-sign-in/account-sign-in.js',
+  },
+  {
     id: 'agent-chat',
     title: 'Agent chat',
     summary: 'Starts a chat with an agent and sends its first message, for pages that hand a job to an agent (failed-Save diagnosis, Save to JSON).',
@@ -169,7 +176,7 @@ export const components = [
   {
     id: 'scrollbars',
     title: 'Scrollbars',
-    summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar.',
+    summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar. A scroller marked data-wa-fade also fades at its top or bottom while content lies past that edge.',
     css: 'scrollbars/scrollbars.css',
     js: 'scrollbars/scrollbars.js',
   },

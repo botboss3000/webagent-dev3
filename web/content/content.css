@@ -1,5 +1,5 @@
-/* The content shell's header: sidebar button on the left, title in the centre, chat button
-   on the right. The header frame itself (.content-head) is the shell's layout rule. */
+/* The content shell's header: sidebar button on the left (phones and tablets only), title in the
+   centre, chat button on the right. The header frame itself (.content-head) is the shell's layout rule. */
 
 .content-head-left,
 .content-head-centre,
@@ -15,6 +15,14 @@
 .content-head-left,
 .content-head-right {
   flex: 0 0 auto;
+}
+
+/* The sidebar button opens the drawer, so it shows only where the sidebar is one (up to 900 px,
+   shell.css). Above that the sidebar has its own collapse button, and the title takes the edge. */
+@media (min-width: 901px) {
+  .content-head-left {
+    display: none;
+  }
 }
 
 .content-head-centre {

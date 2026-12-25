@@ -411,8 +411,8 @@ sign-out request answered): everything shown closes, the subscription ends, so n
 delivered even while the server is down, then `POST /push/stop` with `signed_out` (`keepalive`).
 What the browser keeps stays.
 
-**Manage account, "Notifications on your devices"** (`web/pages/account/push-devices.js`, before
-Linked browsers). Not shown while `GET /push` answers `available: false`, or when it refuses (not
+**Manage account, Notifications** (`web/pages/account/push-devices.js`, the row before Linked
+browsers under Devices). Not shown while `GET /push` answers `available: false`, or when it refuses (not
 a person's own sign-in); a guest sees "Create an account to get notifications on your devices."
 while the audience is `everyone`. **Turn on for this device** asks the browser's question
 first, inside the tap; then it registers the worker, subscribes, and sends `PUT /push/device`

@@ -1,11 +1,12 @@
-// Manage account, "Notifications on your devices" (web/pages/account/push-devices.js): each
+// Manage account, Notifications (web/pages/account/push-devices.js): each
 // situation's text, turning on, a test, removing another device and turning off, tapped with a
 // real mouse at 360 px and on a computer, in the dark and the light theme. The browser's push
 // parts and the server are fakes in the page.
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const FIXTURE='<!doctype html><html><head><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shared-assets/shell/app.css"><link rel="stylesheet" href="/web/pages/account/account.css"></head><body><div id="tab-account" class="active"><section><div class="account-tab-wrap"><section id="account-push" class="account-section account-push" aria-label="Notifications on your devices" hidden></section></div></section></div></body></html>';
+const CSS=['shell/tokens.css','components/option-list/option-list.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css','pages/account/account.css'];
+const FIXTURE='<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>'<link rel="stylesheet" href="/web/'+c+'">').join('')+'</head><body style="background:var(--bg-0)"><div id="tab-account"><div class="account-page"><div id="account-push" class="account-section" hidden></div></div></div></body></html>';
 const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(pathname==='/fixture'){res.setHeader('content-type','text/html');res.end(FIXTURE);return;}const file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+'/'))throw Error('bad');const data=await fs.readFile(file);res.setHeader('content-type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(data);}catch{res.statusCode=404;res.end('Not found');}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 
@@ -78,18 +79,18 @@ const HELP={
 };
 let browser;const errors=[];
 async function open(options,viewport={width:1200,height:850}){
- const page=await browser.newPage({viewport});
+ const touch=viewport.width<800,page=await browser.newPage({viewport,hasTouch:touch,isMobile:touch});
  page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
  await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
  await page.evaluate(setup,options);
  return page;
 }
-const section=page=>page.evaluate(()=>{const s=document.getElementById('account-push');return {hidden:s.hidden,text:s.innerText.replace(/\n{2,}/g,'\n'),buttons:[...s.querySelectorAll('button')].map(b=>b.textContent)};});
+const section=page=>page.evaluate(()=>{const s=document.getElementById('account-push');return {hidden:s.hidden,said:s.querySelector('[role=status]')?.textContent||'',text:s.innerText.replace(/\n{2,}/g,'\n'),buttons:[...s.querySelectorAll('button')].map(b=>b.textContent)};});
 const calls=page=>page.evaluate(()=>fixture.calls.filter(c=>c.path!=='/notices'));
 /** Tap the button labelled `label` (in the row naming `row`, if given) with a real mouse. */
 async function tap(page,label,row=''){
  const point=await page.evaluate(([label,row])=>{
-  const button=[...document.querySelectorAll('#account-push button')].find(b=>b.textContent===label&&(!row||b.closest('.account-signin-row')?.innerText.includes(row)));
+  const button=[...document.querySelectorAll('#account-push button')].find(b=>b.textContent===label&&(!row||b.closest('.cfr-row')?.innerText.includes(row)));
   if(!button)return null;
   button.scrollIntoView({block:'center'});const r=button.getBoundingClientRect();const x=r.x+r.width/2,y=r.y+r.height/2;
   return {x,y,hit:document.elementFromPoint(x,y)===button};
@@ -97,7 +98,7 @@ async function tap(page,label,row=''){
  assert.ok(point,'no button '+label+' '+row);assert.ok(point.hit,'the button '+label+' is under the point tapped');
  await page.mouse.click(point.x,point.y);await page.waitForTimeout(500);
 }
-/** The section fits the width, its buttons are 44 px tall, and its text reads against its background.
+/** The section fits the width, its buttons are 44 px tall where they are touched, and its text reads against its background.
  *  Measure at least 0.3 s after a theme change: the buttons' colours change over 0.15 s. */
 async function fits(page,what){
  const layout=await page.evaluate(()=>{
@@ -107,14 +108,14 @@ async function fits(page,what){
   const rgb=v=>{paint.clearRect(0,0,1,1);paint.fillStyle='#000';paint.fillStyle=v;paint.fillRect(0,0,1,1);return [...paint.getImageData(0,0,1,1).data].slice(0,3);};
   const lum=c=>{const [r,g,b]=c.map(x=>{x/=255;return x<=0.03928?x/12.92:((x+0.055)/1.055)**2.4;});return 0.2126*r+0.7152*g+0.0722*b;};
   const contrast=(a,b)=>{const [x,y]=[lum(rgb(a)),lum(rgb(b))].sort((m,n)=>n-m);return (x+0.05)/(y+0.05);};
-  const back=getComputedStyle(s).backgroundColor;
-  return {overflow:s.scrollWidth-s.clientWidth,right:box.right,width:innerWidth,
+  const back=getComputedStyle(document.body).backgroundColor;
+  return {overflow:s.scrollWidth-s.clientWidth,right:box.right,width:innerWidth,tall:matchMedia('(pointer: coarse)').matches?44:32,
    buttons:[...s.querySelectorAll('button')].map(b=>{const r=b.getBoundingClientRect();return {label:b.textContent,height:r.height,right:r.right,contrast:contrast(getComputedStyle(b).color,getComputedStyle(b).backgroundColor==='rgba(0, 0, 0, 0)'?back:getComputedStyle(b).backgroundColor)};}),
-   text:[...s.querySelectorAll('p,strong,span,h2,h3')].filter(n=>n.textContent).map(n=>({text:n.textContent.slice(0,30),contrast:contrast(getComputedStyle(n).color,back),right:n.getBoundingClientRect().right}))};
+   text:[...s.querySelectorAll('p,span,h3')].filter(n=>n.textContent).map(n=>({text:n.textContent.slice(0,30),contrast:contrast(getComputedStyle(n).color,back),right:n.getBoundingClientRect().right}))};
  });
  assert.ok(layout.overflow<=1,what+': nothing sticks out sideways '+layout.overflow);
  assert.ok(layout.right<=layout.width+1,what+': the section fits the screen');
- for(const b of layout.buttons){assert.ok(b.height>=44,what+': '+b.label+' is '+b.height+' px tall');assert.ok(b.right<=layout.width,what+': '+b.label+' fits');assert.ok(b.contrast>=3,what+': '+b.label+' contrast '+b.contrast.toFixed(2));}
+ for(const b of layout.buttons){assert.ok(b.height>=layout.tall,what+': '+b.label+' is '+b.height+' px tall');assert.ok(b.right<=layout.width,what+': '+b.label+' fits');assert.ok(b.contrast>=3,what+': '+b.label+' contrast '+b.contrast.toFixed(2));}
  for(const t of layout.text){assert.ok(t.contrast>=3,what+': "'+t.text+'" contrast '+t.contrast.toFixed(2));assert.ok(t.right<=layout.right+1,what+': "'+t.text+'" stays inside');}
 }
 try{
@@ -124,10 +125,9 @@ try{
  let page=await open({permission:'default'});
  let s=await section(page);
  assert.equal(s.hidden,false);
- assert.match(s.text,/^Notifications on your devices\n/);
- assert.match(s.text,/Turn this on only on a device of your own\./);
+ assert.match(s.text,/turn it on only on a device of your own\./);
  // The date in the browser's own language: "3 December" or "December 3".
- assert.match(s.text,/Safari on iPhone\nturned on (3 December|December 3) · last opened yesterday/);
+ assert.match(s.text,/Safari on iPhone\nTurned on (3 December|December 3) · last opened yesterday/);
  assert.match(s.text,new RegExp('Chrome on Android\\n'+HELP.elsewhere));
  assert.deepEqual(s.buttons,['Turn on for this device','Remove','Remove']);
  await fits(page,'computer, dark, off');
@@ -146,29 +146,29 @@ try{
  await page.mouse.click(toggle.x,toggle.y);await page.waitForTimeout(400);
  assert.deepEqual((await calls(page)).at(-1),{path:'/push/devices/d-here',method:'PATCH',body:{switches:{needs_you:true,stopped:true,resumed:true,finished:false,scheduled:true}}});
  await tap(page,'Send a test');
- assert.ok((await section(page)).text.endsWith('Test notification sent.'));
+ assert.ok((await section(page)).said.endsWith('Test notification sent.'));
  assert.deepEqual((await calls(page)).at(-2),{path:'/push/devices/d-here',method:'PATCH',body:{test:true}});
  await page.evaluate(()=>{fixture.refuse['PATCH /push/devices/ID']={status:429,error:'Too many test notifications. Try again in an hour.'};});
  await tap(page,'Send a test');
- assert.ok((await section(page)).text.endsWith('Too many test notifications. Try again in an hour.'),'the server\u2019s own text');
+ assert.ok((await section(page)).said.endsWith('Too many test notifications. Try again in an hour.'),'the server\u2019s own text');
  await page.evaluate(()=>{fixture.refuse={};});
  await tap(page,'Remove','Chrome on Android');
  s=await section(page);
  assert.ok(!s.text.includes('Chrome on Android'));assert.deepEqual(s.buttons,['Send a test','Turn off','Remove']);
  assert.ok((await calls(page)).some(c=>c.method==='DELETE'&&c.path==='/push/devices/d-android'));
 
- // A phone, light theme: the same section fits 360 px; Turn off forgets the device here.
+ // A narrow window, light theme: the same section fits 360 px; Turn off forgets the device here.
  await page.setViewportSize({width:360,height:740});
  await page.evaluate(()=>document.body.classList.add('light-mode'));await page.waitForTimeout(300);
- await fits(page,'phone, light, on');
+ await fits(page,'narrow window, light, on');
  await tap(page,'Turn off');
  s=await section(page);
  assert.deepEqual(s.buttons,['Turn on for this device','Remove']);
  assert.equal(await page.evaluate(()=>localStorage.getItem('webagent.push.u1')),null);
  assert.equal(await page.evaluate(()=>fixture.subscribed()),false);
- await fits(page,'phone, light, off');
+ await fits(page,'narrow window, light, off');
  await page.evaluate(()=>document.body.classList.remove('light-mode'));await page.waitForTimeout(300);
- await fits(page,'phone, dark, off');
+ await fits(page,'narrow window, dark, off');
  await page.close();
 
  // The last notification failed: said under This device.
@@ -176,6 +176,15 @@ try{
   devices:[{id:'d-here',name:'Chrome on Linux',on:true,created_at:1,opened_at:1,last_result:'gone'}]});
  s=await section(page);
  assert.ok(s.text.includes(HELP.failed),s.text);assert.deepEqual(s.buttons,['Send a test','Turn off']);
+ await page.close();
+
+ // The same on a phone, with every switch and button at touch size.
+ page=await open({permission:'granted',subscribed:true,remembered:{device:'d-here',key:'AQID',key_id:'k1',proof:'proof-d-here'},
+  devices:[{id:'d-here',name:'Chrome on Android',on:true,created_at:1,opened_at:1,last_result:null},{id:'d-other',name:'Safari on iPhone',on:true,created_at:1,opened_at:1,last_result:'gone'}]},{width:360,height:740});
+ assert.equal(await page.evaluate(()=>matchMedia('(pointer: coarse)').matches),true,'a touch screen');
+ await fits(page,'phone, dark, on');
+ await page.evaluate(()=>document.body.classList.add('light-mode'));await page.waitForTimeout(300);
+ await fits(page,'phone, light, on');
  await page.close();
 
  // Stopped here: Turn on again brings the same device back with its proof, without a new
@@ -195,13 +204,13 @@ try{
  page=await open({permission:'default',asked:'default'});
  await tap(page,'Turn on for this device');
  s=await section(page);
- assert.ok(s.text.endsWith(HELP.unanswered),s.text);assert.equal(s.buttons[0],'Turn on for this device');
+ assert.ok(s.said.endsWith(HELP.unanswered),s.text);assert.equal(s.buttons[0],'Turn on for this device');
  assert.deepEqual((await calls(page)).filter(c=>c.method!=='GET'),[]);
  await page.evaluate(()=>{fixture.refuse['POST /push/devices']={status:409,error:'This browser\u2019s subscription no longer works. Turn notifications on again.'};});
  await page.evaluate(()=>{Notification.requestPermission=()=>Promise.resolve('granted');});
  await tap(page,'Turn on for this device');
  s=await section(page);
- assert.ok(s.text.endsWith('This browser\u2019s subscription no longer works. Turn notifications on again.'),s.text);
+ assert.ok(s.said.endsWith('This browser\u2019s subscription no longer works. Turn notifications on again.'),s.text);
  assert.equal(await page.evaluate(()=>fixture.subscribed()),false);
  await page.close();
 
@@ -227,7 +236,7 @@ try{
  page=await open({guest:true,account:true},{width:360,height:740});
  s=await section(page);
  assert.equal(s.hidden,false);
- assert.equal(s.text.trim(),'Notifications on your devices\nCreate an account to get notifications on your devices.');
+ assert.equal(s.text.trim(),'Create an account to get notifications on your devices.');
  assert.deepEqual(s.buttons,[]);
  await page.close();
  assert.deepEqual(errors,[]);

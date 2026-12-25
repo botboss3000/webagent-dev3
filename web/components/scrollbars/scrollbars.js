@@ -1,9 +1,12 @@
 /* Shared scrollbar behaviour, moved from web/components/scrollbars/scrollbars.js (styles in
-   scrollbars.css). A classic script, loaded once by the page, that does three jobs:
+   scrollbars.css). A classic script, loaded once by the page, that does four jobs:
 
    - Hideaway (every device): a scroller carries data-wa-scrolling while it scrolls and for a
      moment after, and (mouse) while the pointer rests near the edge its bar runs along; the
      thumb is drawn only then.
+   - Edge fade (every device): a vertical scroller marked data-wa-fade carries data-wa-above and
+     data-wa-below while content lies past its top or bottom, also when its content grows or
+     shrinks without a scroll; the styles fade that edge.
    - Marks (Chromium and Safari, every device): marks every element that scrolls with
      .wa-scroll-y (vertical) or .wa-scroll-x (sideways only); on a mouse device the marked
      ones reserve the bar's room before their content needs it. A thin or coloured native bar
@@ -33,6 +36,11 @@ function gutterClass(overflowX, overflowY) {
 function nearBarEdge(rect, x, y, axis, zone = 16) {
   if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
   return axis === 'y' ? x >= rect.right - zone : y >= rect.bottom - zone;
+}
+
+/** Which edges of a scrolled box have content past them; a pixel of rounding is no content. */
+function pastEdges(top, view, content) {
+  return {above: top > 1, below: content - view - top > 1};
 }
 
 (() => {
@@ -65,6 +73,43 @@ function nearBarEdge(rect, x, y, axis, zone = 16) {
       });
     }, {passive: true});
   }
+
+  // Edge fade.
+  const faded = new Map(); // scroller -> the observer of its size and its content's
+  function edges(el) {
+    const {above, below} = pastEdges(el.scrollTop, el.clientHeight, el.scrollHeight);
+    el.toggleAttribute('data-wa-above', above);
+    el.toggleAttribute('data-wa-below', below);
+  }
+  function fade(el) {
+    const on = el.hasAttribute('data-wa-fade') && el.isConnected;
+    if (on === faded.has(el)) return;
+    if (!on) {
+      faded.get(el).disconnect(); faded.delete(el);
+      el.removeAttribute('data-wa-above'); el.removeAttribute('data-wa-below');
+      return;
+    }
+    const sizes = new ResizeObserver(() => edges(el));
+    for (const box of [el, ...el.children]) sizes.observe(box);
+    faded.set(el, sizes);
+    edges(el);
+  }
+  document.addEventListener('scroll', (e) => { if (faded.has(e.target)) edges(e.target); }, {capture: true, passive: true});
+  new MutationObserver((records) => {
+    for (const r of records) {
+      if (r.type === 'attributes') { fade(r.target); continue; }
+      const sizes = faded.get(r.target);
+      for (const n of r.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        sizes?.observe(n);
+        if (n.hasAttribute('data-wa-fade')) fade(n);
+        for (const el of n.querySelectorAll('[data-wa-fade]')) fade(el);
+      }
+      if (sizes) edges(r.target);
+      if (r.removedNodes.length) for (const el of [...faded.keys()]) if (!el.isConnected) fade(el);
+    }
+  }).observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-wa-fade']});
+  for (const el of document.querySelectorAll('[data-wa-fade]')) fade(el);
 
   const skipped = el => el.classList.contains('wa-scrollbar') || el.isContentEditable
     || /^(TEXTAREA|INPUT|SELECT|IFRAME|svg|path)$/.test(el.tagName);

@@ -164,7 +164,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
       return Math.abs(b.right - field.right) < 1 && b.left - a.right <= 8.5;
     });
     assert.equal(await rightAligned(), true, 'Create account and Sign in are right aligned');
-    assert.equal(await form.getByRole('textbox', { name: 'Login', exact: true }).count(), 1, 'the name field is labelled Login');
+    assert.equal(await form.getByRole('textbox', { name: 'Username', exact: true }).count(), 1, 'the name field is labelled Username');
     assert.equal(buttons.every((button) => button.inside), true, 'both buttons fit the sidebar width');
     assert.deepEqual(buttons.map((button) => button.padding), ['8px', '8px'], 'the buttons use the reduced inner padding');
     assert.equal(await form.locator('.ac-list').count(), 0, 'the sign-in form has no bordered list');
@@ -183,7 +183,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(apiCalls.includes('POST /api/v3/auth/login'), false, 'typing sends nothing');
     // No guest account, so no warning: the first click signs in.
     await form.locator('.cfr-form-bar .ac-btn-primary').click();
-    await form.getByText('Incorrect login or password').waitFor();
+    await form.getByText('Incorrect username or password').waitFor();
     assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/login').length, 1, 'the first click signs in');
     assert.equal(await page.getByText('Your guest chats stay').count(), 0, 'no warning without guest chats');
     // A guest without a chat is not asked either.

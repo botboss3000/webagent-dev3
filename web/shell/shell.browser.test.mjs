@@ -344,37 +344,13 @@ for (const viewport of VIEWPORTS) {
 
           // Both header controls must render at button size: a squeezed header once
           // collapsed these slots to zero width and the buttons became invisible.
-          const headerProbe = await page.evaluate(() => {
-            const read = (selector) => {
-              const el = document.querySelector(selector);
-              if (!el) return { selector, missing: true };
-              const s = getComputedStyle(el);
-              const r = el.getBoundingClientRect();
-              const parent = el.parentElement;
-              const ps = parent ? getComputedStyle(parent) : null;
-              const pr = parent ? parent.getBoundingClientRect() : null;
-              return {
-                selector,
-                display: s.display,
-                width: s.width,
-                minWidth: s.minWidth,
-                height: s.height,
-                box: [Math.round(r.width), Math.round(r.height)],
-                parentDisplay: ps?.display,
-                parentWidth: ps?.width,
-                parentFlex: ps?.flex,
-                parentBox: pr ? [Math.round(pr.width), Math.round(pr.height)] : null,
-              };
-            };
-            return [read('.content-head-left'), read('.content-head-left .sidebar-button')];
-          });
-          // The sidebar button renders at button size; the chat button shows at desktop width too,
-          // where it hides and shows the chat column.
-          const sidebarBox = await page.locator('.content-head-left .sidebar-button').boundingBox();
-          assert.ok(
-            sidebarBox && sidebarBox.width >= 30 && sidebarBox.height >= 30,
-            `the sidebar button renders at button size (${JSON.stringify(sidebarBox)}) probe ${JSON.stringify(headerProbe)}`,
-          );
+          // Desktop: the sidebar has its own collapse button, so the header carries no sidebar button
+          // and the title starts at the page's edge. The chat button shows here too, where it hides
+          // and shows the chat column.
+          assert.equal(await page.locator('#sidebar-button').isVisible(), false, 'no sidebar button in the desktop header');
+          assert.equal(await page.locator('#sidebar-toggle').isVisible(), true, 'the sidebar keeps its own button');
+          assert.equal(await page.evaluate(() => Math.round(document.querySelector('.content-head-centre').getBoundingClientRect().left
+            - document.querySelector('.content-head').getBoundingClientRect().left)), 24, 'the title starts at the page edge');
           assert.equal(
             await page.locator('.content-head-right #chat-button').isVisible(),
             true,
@@ -631,6 +607,9 @@ for (const viewport of VIEWPORTS) {
         } else {
           // Phone: the sidebar is a drawer over the stage.
           assert.equal(await page.locator('#sidebar-button').isVisible(), true, 'sidebar button shows at phone width');
+          // A squeezed header once collapsed the slot to zero width and the button became invisible.
+          const sidebarBox = await page.locator('#sidebar-button').boundingBox();
+          assert.ok(sidebarBox.width >= 30 && sidebarBox.height >= 30, `the sidebar button renders at button size ${JSON.stringify(sidebarBox)}`);
           // Watch the shared shelf's transitions: the drawer and the backdrop must move, even
           // though opening moves them into the content card first.
           await page.evaluate(() => {

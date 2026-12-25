@@ -1,210 +1,102 @@
-/* Moved from the app-wide stylesheets (legacy shared/css/app1-3.css, index.css) in their
-   original order; linked from index.html where that sheet loaded. */
-/* ── Manage Account tab ── */
-  #tab-account {
-    overflow-y: auto;
-    /* Matches the centered 760px / 5px-inset Agents configuration content shell. */
-    padding: 24px 5px 48px;
-  }
-.account-tab-wrap {
-    width: 100%;
-    max-width: 760px;
-    min-width: 0;
-    box-sizing: border-box;
-    margin: 0 auto;
-  }
-.account-header {
-    display: flex;
-    align-items: center;
-    gap: 16px;
-    margin-bottom: 24px;
-    padding-bottom: 16px;
-    border-bottom: var(--border-width) solid var(--border);
-  }
-.account-header-id {
-    display: flex;
-    flex-direction: column;
-    min-width: 0;
-  }
-.account-header-name {
-    font-size: 18px;
-    font-weight: 600;
-    color: var(--fg-1);
-  }
-.account-header-email {
-    font-size: 13px;
-    color: var(--fg-3);
-    margin-top: 4px;
-  }
-.account-section {
-    background: var(--bg-elev);
-    border: var(--border-width) solid var(--border);
-    border-radius: 8px;
-    padding: 18px 20px;
-    margin-bottom: 16px;
-  }
-.account-section-title {
-    font-size: 14px;
-    font-weight: 600;
-    color: var(--brand);
-    margin: 0 0 12px;
-  }
-.account-field {
-    display: flex;
-    flex-direction: column;
-    gap: 4px;
-    margin-bottom: 12px;
-  }
-.account-field label {
-    font-size: 12px;
-    font-weight: 600;
-    color: var(--fg-2);
-  }
-.account-field input {
-    padding: 8px 10px;
-    background: var(--bg-0);
-    border: var(--border-width) solid var(--border);
-    border-radius: 6px;
-    color: var(--fg-1);
-    font-size: 13px;
-    font-family: inherit;
-    outline: none;
-  }
-.account-field input:focus {
-    border-color: var(--brand);
-  }
-.account-field select {
-    padding: 8px 10px;
-    background: var(--bg-0);
-    border: var(--border-width) solid var(--border);
-    border-radius: 6px;
-    color: var(--fg-1);
-    font-size: 13px;
-    font-family: inherit;
-    outline: none;
-    cursor: pointer;
-  }
-.account-field select:focus {
-    border-color: var(--brand);
-  }
-.account-row {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    margin-top: 4px;
-    flex-wrap: wrap;
-  }
-.account-btn {
-    padding: 8px 16px;
-    border-radius: 6px;
-    border: var(--border-width) solid var(--border);
-    background: var(--bg-tint);
-    color: var(--fg-1);
-    font-size: 13px;
-    font-weight: 500;
-    font-family: inherit;
-    cursor: pointer;
-    transition: background 0.15s, border-color 0.15s;
-  }
-.account-btn:hover {
-    background: var(--bg-tint-2);
-    border-color: var(--brand);
-  }
-.account-btn-primary {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: var(--on-accent);
-    font-weight: 700;
-  }
-.account-btn-primary:hover {
-    background: var(--accent-hover);
-    border-color: var(--accent-hover);
-  }
-.account-btn:disabled {
-    opacity: 0.5;
-    cursor: not-allowed;
-  }
-.account-status {
-    font-size: 12px;
-    color: var(--fg-2);
-  }
-.account-pref-desc {
-    font-size: 11px;
-    color: var(--fg-3);
-    line-height: 1.4;
-  }
-body.light-mode .account-pref-desc { color: var(--fg-3); }
-/* Light-mode for Manage Account tab */
-  body.light-mode .account-header { border-bottom-color: var(--border); }
-body.light-mode .account-header-name { color: var(--fg-1); }
-body.light-mode .account-header-email { color: var(--fg-3); }
-body.light-mode .account-section {
-    background: var(--bg-elev-2);
-    border-color: var(--border);
-  }
-body.light-mode .account-section-title { color: var(--brand); }
-body.light-mode .account-field label { color: var(--fg-2); }
-body.light-mode .account-field input {
-    background: var(--bg-0);
-    border-color: var(--border);
-    color: var(--fg-1);
-  }
-body.light-mode .account-field input:focus { border-color: var(--brand); }
-body.light-mode .account-field select {
-    background: var(--bg-0);
-    border-color: var(--border);
-    color: var(--fg-1);
-  }
-body.light-mode .account-field select:focus { border-color: var(--brand); }
-body.light-mode .account-btn {
-    background: var(--bg-elev);
-    border-color: var(--border);
-    color: var(--fg-1);
-  }
-body.light-mode .account-btn:hover {
-    background: var(--bg-tint-2);
-    border-color: var(--brand);
-  }
-body.light-mode .account-btn-primary {
-    background: var(--brand);
-    border-color: var(--brand);
-    color: var(--on-accent);
-  }
-body.light-mode .account-status { color: var(--fg-2); }
-/* Linked browsers: rows wrap so the buttons drop below the text on phones. */
-#tab-account .account-linked .account-signin-row {
-    flex-wrap: wrap;
-  }
-.account-linked-actions {
-    display: flex;
-    gap: 8px;
-    flex-wrap: wrap;
-  }
-.account-linked-actions .account-btn {
-    -webkit-tap-highlight-color: transparent;
-  }
-.account-linked-subtitle {
-    font-size: 14px;
-    margin: 18px 0 6px;
-    color: var(--fg-1);
-  }
+/* Manage account: only how the shared parts are arranged. The rows are the app's settings rows
+   (components/subpage-list), the fields, buttons and lists its config rows (components/config-rows), the
+   avatar and tags its badge. Nothing is boxed inside another box, as on the agent's Models page
+   (pages/agent/settings-look): only the models table draws one. */
+.account-page { width: 100%; max-width: 750px; margin: 0 auto; padding: 0 0 24px; }
+.account-who { display: flex; align-items: center; gap: 12px; padding: 0 0 12px; }
+.account-who-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.account-who-name { font-size: 17px; line-height: 1.3; }
+.account-who-user { font-size: 13px; color: var(--fg-3); }
+.account-groups { display: flex; flex-direction: column; gap: 14px; }
+.account-group[hidden], .account-row[hidden] { display: none; }
+.account-group-title { margin: 0; font-size: 12px; font-weight: 700; color: var(--fg-2); }
 
-/* Notifications on your devices: rows wrap so Remove drops below the device on phones; 44 px targets. */
-#tab-account .account-push .account-signin-row { flex-wrap: wrap; }
-.account-push .account-btn { min-height: 44px; -webkit-tap-highlight-color: transparent; }
+/* The settings rows: one line each here, so less high than with a hint. Their icons line up with the
+   page's edge and the round highlight reaches just past it. */
+.account-group .spl-shell { padding: 4px 0 0; }
+.account-group .spl-menu { margin-inline: -4px; }
+.account-group .spl-row { padding-block: 5px; }
+.account-figure { display: flex; flex: 1 1 0; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; font-size: 13px; }
+.account-group .spl-text { flex: 0 0 auto; }
+.account-state { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* The one long title takes a second line on a phone, so its state shows whole. */
+[data-row='security'] .spl-text { flex: 0 1 auto; }
+[data-row='security'] .account-figure { flex: 1 0 auto; }
+.account-state.sk-shimmer { width: 72px; height: 10px; border-radius: 5px; }
+/* Something waits for the person: a dot and stronger words, so it does not rest on colour alone. */
+.account-state.is-warn { color: var(--fg-1); }
+.account-state.is-warn::before, .account-warning::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 7px; border-radius: 50%; background: var(--warning); vertical-align: 1px; }
+.account-chevron { display: inline-flex; flex: none; transition: transform 0.18s ease; }
+.account-row.expanded .account-chevron { transform: rotate(90deg); }
 
-/* Passkeys: one row per passkey; its buttons drop below the name and dates on phones. */
-.account-passkeys .account-passkey { flex-wrap: wrap; gap: 8px; }
-.account-passkey-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 220px; overflow-wrap: anywhere; }
-.account-passkey-warning { color: var(--warning, var(--danger, #d97706)); font-size: 12px; }
-.account-passkeys .account-btn { min-height: 44px; -webkit-tap-highlight-color: transparent; }
+/* An open row. */
+.account-body { display: none; }
+.account-row.expanded > .account-body { display: block; margin-inline: 4px; padding: 6px 0 18px; animation: account-open 0.2s ease-out; }
+@keyframes account-open { from { opacity: 0; transform: translateY(-4px); } }
+.account-loading { height: 34px; border-radius: 8px; }
+.account-section { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+/* A guest's sign-in form stands open under its group's title. */
+.account-guest { padding: 6px 0 4px; }
+/* Password and Authentication: its parts read as one list. */
+.account-section.account-parts { gap: 0; }
+.account-section[hidden] { display: none; }
+.account-parts > .account-section + .account-section { border-top: var(--border-width) solid var(--border-soft); }
+.account-parts > .account-section:has(> :not(.cfr-stage, .account-help)) { padding: 10px 0 14px; }
+.account-help { margin: 0; font-size: 13px; line-height: 1.5; color: var(--fg-2); }
+.account-help:empty { display: none; }
+.account-help.is-error { color: var(--danger); }
+.account-warning { color: var(--fg-1); }
+.account-subtitle { margin: 6px 0 -4px; font-size: 12px; font-weight: 700; color: var(--fg-2); }
+.account-codes { display: block; padding: 12px; border: var(--border-width) solid var(--border); border-radius: var(--r-md); background: var(--bg-0); font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
+.account-more summary { font-size: 13px; color: var(--fg-2); cursor: pointer; }
+.account-more[open] summary { margin-bottom: 6px; }
 
-/* Email address section: a small tag beside the address; actions wrap on phones. */
-.account-email-tag { display: inline-block; padding: 1px 8px; border: 1px solid var(--border); border-radius: 999px; font-size: 12px; color: var(--fg-2); }
-.account-email-confirmed { color: var(--success); border-color: rgba(var(--success-rgb), 0.4); }
-.account-email-actions { flex-wrap: wrap; }
+/* The shared rows line up with the page's edge, and their hints show whole. */
+.account-section .cfr-row:not(.ac-model-cfg-row), .account-section .plan-panel .ac-ability-row { align-items: center; padding: 8px 0; }
+.account-section .cfr-stacked.cfr-row { align-items: stretch; gap: 4px; }
+.account-section .cfr-stage > .cfr-row:not(.cfr-stacked) + .cfr-row:not(.cfr-stacked) { border-top: var(--border-width) solid var(--border-soft); }
+.account-section .cfr-row .ac-ability-desc { display: block; margin-left: 0; overflow: visible; font-size: 12px; }
+.account-section .cfr-row .ac-ability-desc[hidden], .account-section .cfr-row[hidden], .account-section .cfr-stage[hidden], .account-section .cfr-form-bar[hidden], .account-section .ac-btn[hidden] { display: none; }
+.account-section .cfr-form-bar { flex-wrap: wrap; padding: 6px 0 0; }
+.account-section a.ac-btn { text-decoration: none; }
+.account-section .plan-panel { max-width: none; border: 0; border-radius: 0; background: none; }
+.account-section .plan-panel .ac-ability-row:hover { background: none; }
 
-/* Authenticator app section: the confirm panel and the codes shown once. */
-.account-reauth { display: flex; flex-direction: column; gap: 6px; }
-.account-codes-list { display: block; padding: 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-1); font-family: var(--font-mono, monospace); font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; user-select: all; }
-.account-push-switches { margin: 4px 0 8px; }
+/* My models: the table is the one box, drawn as on the agent's Models page. The wrappers around it and
+   around the paired computers only hold them. */
+.account-section .mt-card { order: -1; padding: 0; background: none; box-shadow: none; }
+.account-section .mt-unified {
+  --mt-r: calc(16px * var(--radius-scale, 1));
+  --mt-bw: 0px;
+  border: 0;
+  box-shadow: 0 0 0 var(--border-width) color-mix(in oklab, var(--border) 60%, transparent);
+}
+.account-section .ac-saved-head { border-top: 0; }
+/* A highlighted row follows the table's round corners, and the column names never light up. */
+.account-section .ac-saved-head:hover { background: transparent; }
+.account-section .mt-unified:not(.is-joined) > .ac-list > .ac-row:last-child,
+.account-section .mt-unified:not(.is-joined) > .ac-list > .ac-row:last-child:not(.expanded) > .ac-ability-row { border-radius: 0 0 var(--mt-in-r) var(--mt-in-r); }
+/* The provider's model list runs edge to edge inside the table's box, not in a box of its own. */
+.account-section .ac-model-cfg-model { padding: 4px 0 0; }
+.account-section .ac-model-cfg-model::before { display: none !important; }
+.account-section .ac-model-config .ac-model-search-wrap { border: 0; border-top: var(--border-width) solid var(--border-soft); border-radius: 0; background: transparent; }
+.account-section .ac-model-search-wrap .ac-model-cap-filters { padding: 10px 14px 4px; }
+.account-section .ac-model-search-wrap .ac-model-search-field { border-bottom-color: var(--border-soft); }
+.account-section .ac-model-search-wrap .ac-model-search-field > .ac-input { padding-left: 14px; }
+.account-section .model-bridge-computers { margin: 8px 0 0; padding: 0; border: 0; }
+.account-section .model-bridge-computers-title { font-size: 12px; font-weight: 700; color: var(--fg-2); }
+.account-section .model-bridge-computers-list { gap: 0; }
+.account-section .model-bridge-client { padding: 8px 0; border: 0; border-radius: 0; }
+.account-section .model-bridge-client + .model-bridge-client { border-top: var(--border-width) solid var(--border-soft); }
+
+/* A finger gets taller fields and buttons, through the shared controls' own size knobs; 16px keeps a
+   phone from zooming into a field. */
+@media (pointer: coarse) {
+  .account-section { --ctl-h: 46px; --ctl-field-h: 44px; }
+  .account-section .cfr-row .ac-input { font-size: 16px; }
+  .account-section :is(.cfr-actions, .cfr-form-bar) .ac-btn { min-height: 44px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .account-row.expanded > .account-body { animation: none; }
+  .account-chevron { transition: none; }
+}

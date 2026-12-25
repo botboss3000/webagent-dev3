@@ -157,7 +157,7 @@ It works with the present cookie and policy without loosening either:
 - **Open registration**: the shell's `gate()` lets signed-out people through; this page does not use `gate()`.
 
 **Confirm it is you** (decided: yes): an administrator allowing any of the three ways must have a proof from the last 10 minutes for this sign-in, using the existing `POST /auth/reauth` form
-(`web/pages/account/passkeys.js:30`) and `reauth_fresh` (`crates/modules/accounts/src/account_tokens.rs:254`, through `confirmed_recently`). Without it `approve` answers 403 `{"error":"Confirm it is you first","reauth":true}`.
+(`confirmStep` in `web/pages/account/parts.js`) and `reauth_fresh` (`crates/modules/accounts/src/account_tokens.rs:254`, through `confirmed_recently`). Without it `approve` answers 403 `{"error":"Confirm it is you first","reauth":true}`.
 
 Wording (Allow never has a remembered answer; the page never skips):
 - Client document (its address is proven, its name is not: whoever hosts a document writes the name in it): title "Connect **claude.ai**, which calls itself **Claude**, to **<agent name>**". Below: "You will return to claude.ai."
@@ -401,7 +401,7 @@ Body size (2 MB) and the 30-second body timeout already cover all routes; regist
 
 ## 10. Lists and cancel
 
-- **Account page, "Connected agents"**: `web/pages/account/connected-agents.js`, mounted lazily like `linked-browsers.js` (`account-page.js:118`). Each row: name, host, "(not checked)" when self-registered, agent, way in words, connected, last used, ends on, **Cancel**. Paused rows say why. Hidden for guests.
+- **Account page, "Connected agents"**: `web/pages/account/connected-agents.js`, one more row in `ROWS` of `account-page.js`, loaded when opened like `linked-browsers.js`. Each row: name, host, "(not checked)" when self-registered, agent, way in words, connected, last used, ends on, **Cancel**. Paused rows say why. Hidden for guests.
 - Lists show open and paused rows only, newest first, 100 a page (`before`). `DELETE` answers `{"ended":true}`, also when it had already ended; someone else's id is 404.
 - Confirm text: "Cancel <name>? It loses access now. Its running work and the automations it made stop. Chats stay."
 - Audit events `outside_connection_created` and `outside_connection_ended` (ids, way, reason, who; never a token) are added to `access_audit` (`crates/modules/access/src/repository.rs:127`).
