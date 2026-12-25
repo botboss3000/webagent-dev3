@@ -90,6 +90,7 @@ pub trait SharedChatStore {
         sid: &'a str,
         actor: &'a str,
         request: &'a str,
+        asked_by_run: Option<&'a str>,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
 
     fn shared_invite_session_for<'a>(
@@ -252,6 +253,7 @@ impl SharedChatStore for StorageStore {
         sid: &'a str,
         actor: &'a str,
         request: &'a str,
+        asked_by_run: Option<&'a str>,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         webagent_boundary::future(async move {
             let key = format!("shared_help:{sid}");
@@ -276,10 +278,16 @@ impl SharedChatStore for StorageStore {
                 .await?
                 .map(|raw| self.unseal(&raw))
                 .transpose()?;
-            let value = if let Some(current) = current.filter(|v| v["status"] == "pending") {
+            let value = if let Some(mut current) = current.filter(|v| v["status"] == "pending") {
+                // The agent joins a request the person made: it is told the outcome as well.
+                if current["asked_by_run"].is_null() && asked_by_run.is_some() {
+                    current["asked_by_run"] = json!(asked_by_run);
+                    self.write_document(&mut tx, &key, &current).await?;
+                }
                 current
             } else {
-                let value = json!({"id":uuid::Uuid::new_v4().to_string(),"status":"pending","requested_by":actor,"requested_at":webagent_host_core::now()});
+                let value = json!({"id":uuid::Uuid::new_v4().to_string(),"status":"pending","requested_by":actor,"requested_at":webagent_host_core::now(),
+                    "asked_by_run":asked_by_run});
                 self.write_document(&mut tx, &key, &value).await?;
                 sqlx::query(
                     "INSERT INTO events(session_id,kind,payload) VALUES(?,'help_changed',?)",

@@ -243,19 +243,10 @@ impl SessionMessagingStoreExt for Store {
         .await?;
         if pending["name"] == "delegate_to_agent" {
             let key = format!("module_state:core_ui:{source}");
-            let previous: Option<Vec<u8>> =
-                sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-                    .bind(&key)
-                    .fetch_optional(&mut *tx)
-                    .await?;
-            let revision = previous
-                .map(|v| self.unseal(&v))
-                .transpose()?
-                .and_then(|v| v["revision"].as_u64())
-                .unwrap_or(0)
-                + 1;
-            let request = json!({"revision":revision,"state":{"request_id":webagent_configuration::digest(&json!([source,run["id"],pending["id"]])),"actor_id":self.current_user_id(),"agent_id":entry["agent_id"],"destination":"handoff","target_session_id":target,"session_id":source,"expires_at":webagent_host_core::now()+120}});
-            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value").bind(&key).bind(self.seal(&request)?).execute(&mut *tx).await?;
+            // A request that waits for the person keeps the slot; the delegation goes ahead
+            // without its card.
+            let request = json!({"request_id":webagent_configuration::digest(&json!([source,run["id"],pending["id"]])),"actor_id":self.current_user_id(),"agent_id":entry["agent_id"],"destination":"handoff","target_session_id":target,"session_id":source,"expires_at":webagent_host_core::now()+120});
+            webagent_person_requests::open_panel_in(&mut tx, self, source, &request).await?;
             touched.push(key);
         }
         tx.commit().await?;

@@ -291,6 +291,21 @@ impl SharedSessionAccessStoreExt for Store {
                 .bind(format!("{}:{event_key}", self.user_id))
                 .execute(&mut *tx)
                 .await?;
+            // A request the agent made ends like its other requests to a person.
+            if let Some(run) = value["asked_by_run"].as_str() {
+                let notice = webagent_person_requests::Notice {
+                    event: &format!("request:{event_key}"),
+                    run_id: Some(run),
+                    title: "Request: help from a person",
+                    status,
+                    reply: if status == "resolved" {
+                        "A team member joined this chat. Let them lead; add something only where it helps."
+                    } else {
+                        "The request for a team member was cancelled. Do not ask again unless the person brings it up."
+                    },
+                };
+                webagent_person_requests::stage_notice(&mut tx, self, sid, notice).await?;
+            }
         }
         tx.commit().await?;
         Ok(value)

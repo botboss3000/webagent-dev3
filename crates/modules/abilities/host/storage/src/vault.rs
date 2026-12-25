@@ -3,6 +3,7 @@
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use webagent_host_core::{digest, StoreCore};
+use webagent_person_requests::{close_panel_in, Outcome};
 
 /// Credential names: 1–64 ASCII letters, digits, `_` or `-`.
 pub fn valid_credential_name(name: &str) -> bool {
@@ -97,12 +98,13 @@ pub(crate) async fn save_credential(
         "owner":owner});
     let output = json!({"saved":true,"name":name,"revision":revision,"secret_returned":false});
     write_record(store, &mut tx, &key, &record).await?;
-    // The form is spent: clear it so its card disappears on every device.
-    let ui_key = format!("module_state:core_ui:{sid}");
-    let mut spent = ui.clone();
-    spent["state"] = json!({});
-    spent["revision"] = json!(ui["revision"].as_u64().unwrap_or(0) + 1);
-    write_record(store, &mut tx, &ui_key, &spent).await?;
+    // The form is spent: its card disappears on every device and the agent goes on by itself.
+    let outcome = Outcome::Answered(format!(
+        "The person entered the credential {name}. It is stored; its value is not shown to you."
+    ));
+    if !close_panel_in(&mut tx, store, sid, request, &outcome).await? {
+        bail!("Credential request changed");
+    }
     write_record(
         store,
         &mut tx,

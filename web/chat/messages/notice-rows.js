@@ -26,7 +26,7 @@ export function noticeRow(message, how, host = null) {
     Object.assign(article.dataset, { publicId: message.id || '', msgId: message.id || '', seq: String(message.seq ?? ''), created: String(message.created_at ?? ''),
       turnId: message.run_id || message.turn_id || '', subagentNotices: String(notices.length) });
     article.dataset.noticeKinds = JSON.stringify(notices.reduce((kinds, notice) => {
-      const name = notice.source === 'build' ? 'build' : notice.source === 'tool' ? 'background call' : 'sub-agent';
+      const name = notice.source === 'build' ? 'build' : notice.source === 'tool' ? 'background call' : notice.source === 'request' ? 'answered request' : 'sub-agent';
       kinds[name] = (kinds[name] || 0) + 1;
       return kinds;
     }, {}));
@@ -36,9 +36,9 @@ export function noticeRow(message, how, host = null) {
       entry.className = 'v3-subagent-row';
       const summary = document.createElement('summary');
       const glyph = document.createElement('span');
-      glyph.innerHTML = icon(source === 'build' ? 'hammer' : source === 'tool' ? 'zap' : 'bot', 13);
-      const fallback = source === 'build' ? 'Build' : source === 'tool' ? 'Background call' : 'Sub-agent';
-      const state = NOTICE_STATE[notice.status] || String(notice.status || 'ended');
+      glyph.innerHTML = icon(source === 'build' ? 'hammer' : source === 'tool' ? 'zap' : source === 'request' ? 'user' : 'bot', 13);
+      const fallback = source === 'build' ? 'Build' : source === 'tool' ? 'Background call' : source === 'request' ? 'Request' : 'Sub-agent';
+      const state = (source !== 'request' && NOTICE_STATE[notice.status]) || String(notice.status || 'ended');
       summary.append(glyph, ` ${notice.title || fallback} · ${state}`);
       entry.append(summary);
       if (typeof notice.reason === 'string' && notice.reason) entry.append(Object.assign(document.createElement('p'), { className: 'v3-subagent-reason', textContent: `Reason: ${notice.reason}` }));

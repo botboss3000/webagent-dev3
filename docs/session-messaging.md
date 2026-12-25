@@ -41,10 +41,23 @@ its work. Each conversation's delivery gets 10 s per dispatcher pass
 (`NOTICE_DELIVERY_LIMIT`, `deliver_notices`): a slower one is dropped for that pass (its
 transaction rolls back), its notices stay staged for the next pass, and the step it was in is
 logged and kept as a `notice_deferral:{at}:{session}` record (see logging.md), so one notice
-never holds the account's dispatcher. A chat panel answer is never staged as a notice: the
-Browser Control Allow site answer is sent as the answering user's message. A parent
-that is archived or deleted drops its notices. Archiving a session archives its
+never holds the account's dispatcher. A parent that is archived or deleted drops its notices.
+Archiving a session archives its
 sub agents; deleting it deletes them and cancels automations delivering into it.
+
+Requests to the person (`crates/modules/chat/person_requests`): a credential, Git access (or its
+removal) or a website waits in the chat's one panel slot (`core_ui:{sid}`). Answering or closing it
+stages a notice (source `request`, event `request:<request id>`) in the transaction that empties
+the slot, so the agent goes on by itself and nobody has to write. So do a dismissed form and the
+end of a `request_human` the agent made. The text says what the person decided, never a secret
+value. A newer request replaces a waiting one, whose notice says so; `set_app_view` and the
+hand-over card of `delegate_to_agent` leave a waiting request in place. Such a notice is not counted
+as a message and is delivered, apart from other notices, when the person has none left (access, plan
+and daily usage still apply). All the runs such answers start after one counted message share its
+steps and time budget (`steps_root` on the run, `steps_runs` on the queue), however many requests
+were open. An answer takes stopped or failed work up again as a typed message does; closing a
+request does not. Answers to forms and choices are the person's own message; dismissed choices
+wait for the next message.
 
 All return session_id, message_id, submission_id, delivery_state queued,
 run_id null and session_created. The recipient resolves its own model, abilities,

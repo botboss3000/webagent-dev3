@@ -363,9 +363,9 @@ async fn access_write_tool(
                     "request_id": request,
                     "message": format!(
                         "The access panel for GitHub credential \"{name}\" is open in the user's \
-                         conversation. The user chooses the final reach and clicks Grant. Wait, \
-                         then call gh_access action list to see what was granted; never widen it \
-                         yourself."
+                         conversation. The user chooses the final reach and clicks Grant. End your \
+                         turn: you are told their answer and continue by yourself. Then call \
+                         gh_access action list to see what was granted; never widen it yourself."
                     ),
                 },
             }))
@@ -729,8 +729,6 @@ async fn open_panel(
     let request_id = webagent_host_core::digest(&json!([sid, call.run_id, call.pending_id]));
     let revision = grants_revision(store).await?;
     let _guard = host.gate().lock().await;
-    let key = format!("core_ui:{sid}");
-    let mut saved = store.module_state(&key).await?;
     panel["request_id"] = json!(request_id.clone());
     panel["destination"] = json!(destination);
     panel["actor_id"] = json!(actor);
@@ -738,10 +736,8 @@ async fn open_panel(
     panel["session_id"] = json!(sid);
     panel["created_at"] = json!(now());
     panel["grants_revision"] = json!(revision);
-    saved["state"] = panel;
-    store
-        .module_cas(&key, saved["revision"].as_u64().unwrap_or(0), &saved)
-        .await?;
+    panel["run_id"] = json!(call.run_id);
+    webagent_person_requests::open_panel(store, sid, &panel).await?;
     Ok(request_id)
 }
 
@@ -3836,8 +3832,9 @@ async fn gl_access_write_tool(
                     "request_id": request,
                     "message": format!(
                         "The access panel for GitLab credential \"{name}\" is open. The user \
-                         chooses the final reach and clicks Grant. Wait, then call gl_access \
-                         action list; never widen it yourself."
+                         chooses the final reach and clicks Grant. End your turn: you are told \
+                         their answer and continue by yourself. Then call gl_access action list; \
+                         never widen it yourself."
                     ),
                 },
             }))

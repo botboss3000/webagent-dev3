@@ -194,7 +194,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
       try{await request(endpoint,'POST',{request_id:detail.requestId,expected_revision:detail.revision,value:input.value});}
       catch(error){input.value='';status.textContent=error.message;return;}
       input.value='';credentialSaved=true;
-      credentialSlot.replaceChildren(card({title:title+' saved',message:'Saved privately. Tell the agent to continue.',actions:[{label:'Dismiss',kind:'neutral',run:clearCredential}]}));
+      credentialSlot.replaceChildren(card({title:title+' saved',message:'Saved privately. The agent continues by itself.',actions:[{label:'Dismiss',kind:'neutral',run:clearCredential}]}));
     };
     body.onsubmit=guard(async event=>{event.preventDefault();await save();});
     const node=card({title,body,actions:[
@@ -227,10 +227,10 @@ export function mountChatActionPanel({root,guard,request,note}) {
       body.append(where,status);
       const confirm=async()=>{
         status.textContent='Removing…';
-        try{await request(endpoint+'/'+encodeURIComponent(detail.grantId),'DELETE');}
+        try{await request(endpoint+'/'+encodeURIComponent(detail.grantId),'DELETE',{session,request_id:detail.requestId});}
         catch(error){status.textContent=error.message;return;}
         accessSaved=true;
-        accessSlot.replaceChildren(card({title:provider+' access removed',message:'Tell the agent the access was removed.',actions:[{label:'Dismiss',kind:'neutral',run:clearAccess}]}));
+        accessSlot.replaceChildren(card({title:provider+' access removed',message:'The agent is told and continues by itself.',actions:[{label:'Dismiss',kind:'neutral',run:clearAccess}]}));
       };
       body.onsubmit=guard(async event=>{event.preventDefault();await confirm();});
       const node=card({title,body,actions:[
@@ -308,7 +308,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
           agents:which.value,expires_days:Number(expiry.value)});
       }catch(error){status.textContent=error.message;return;}
       accessSaved=true;
-      accessSlot.replaceChildren(card({title:provider+' access granted',message:(saved.reach||'Access')+' · '+((saved.access==='read')?'Read only':'Read and write')+'. Tell the agent to continue.',actions:[{label:'Dismiss',kind:'neutral',run:clearAccess}]}));
+      accessSlot.replaceChildren(card({title:provider+' access granted',message:(saved.reach||'Access')+' · '+((saved.access==='read')?'Read only':'Read and write')+'. The agent continues by itself.',actions:[{label:'Dismiss',kind:'neutral',run:clearAccess}]}));
     };
     body.onsubmit=guard(async event=>{event.preventDefault();await grant();});
     const node=card({title,body,actions:[
@@ -520,7 +520,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
       if(decision==='remember'){payload.scope=picked(reach);payload.hours=Number(picked(span));}
       try{await request('/browser/site-request','POST',payload);}
       catch(error){status.textContent=error.message;return;}
-      // The answer is sent into the chat as the user's message, which wakes the agent, so the panel just closes.
+      // The server tells the agent, which continues by itself, so the panel just closes.
       clearSite();
     };
     siteSlot.replaceChildren(card({title:'Allow site',body,actions:[

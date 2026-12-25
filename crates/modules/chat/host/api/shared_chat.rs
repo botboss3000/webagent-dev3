@@ -61,6 +61,7 @@ async fn announce(app: &App, sid: &str, user: &str) -> Result<(), ApiError> {
     // Help resolution is a durable canonical session update, not agent deactivation.
     if shared_chat::staff(&store, user, directory["agent_id"].as_str().unwrap()).await? {
         store.shared_help_finish(sid, "resolved", user).await?;
+        crate::wake::notify(app).await;
     }
     Ok(())
 }
@@ -315,7 +316,7 @@ async fn help(
     let store = app.store.for_user(&rights.owner_id).await?;
     Ok(Json(
         store
-            .shared_help_request(&sid, &rights.actor_id, &body.client_request_id)
+            .shared_help_request(&sid, &rights.actor_id, &body.client_request_id, None)
             .await?,
     ))
 }
@@ -326,11 +327,11 @@ async fn cancel_help(Extension(app): Extension<App>, Path(sid): Path<String>) ->
         return Err(no_access());
     }
     let store = app.store.for_user(&rights.owner_id).await?;
-    Ok(Json(
-        store
-            .shared_help_finish(&sid, "cancelled", &rights.actor_id)
-            .await?,
-    ))
+    let help = store
+        .shared_help_finish(&sid, "cancelled", &rights.actor_id)
+        .await?;
+    crate::wake::notify(&app).await;
+    Ok(Json(help))
 }
 async fn participation(
     Extension(app): Extension<App>,
@@ -839,12 +840,12 @@ mod tests {
             .unwrap();
         let first = app
             .store
-            .shared_help_request("help-chat", "requester", "first")
+            .shared_help_request("help-chat", "requester", "first", None)
             .await
             .unwrap();
         let duplicate = app
             .store
-            .shared_help_request("help-chat", "requester", "second")
+            .shared_help_request("help-chat", "requester", "second", None)
             .await
             .unwrap();
         assert_eq!(first, duplicate);
@@ -863,7 +864,7 @@ mod tests {
         );
         let next = app
             .store
-            .shared_help_request("help-chat", "admin", "third")
+            .shared_help_request("help-chat", "admin", "third", Some("run-1"))
             .await
             .unwrap();
         assert_ne!(next["id"], first["id"]);
@@ -871,6 +872,15 @@ mod tests {
             .shared_help_finish("help-chat", "resolved", "admin")
             .await
             .unwrap();
+        // The agent is told only about the request it made itself.
+        let notices = app
+            .store
+            .list("background_notice:help-chat:")
+            .await
+            .unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0]["asked_by_run"], "run-1");
+        assert_eq!(notices[0]["status"], "resolved");
         let types = sqlx::query_scalar::<_, String>(
             "SELECT type FROM notification_stage WHERE session_id='help-chat' ORDER BY source_seq",
         )

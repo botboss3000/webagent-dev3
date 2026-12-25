@@ -1,0 +1,22 @@
+[package]
+name = "webagent-person-requests"
+version = "0.1.0"
+edition = "2021"
+
+# What an agent asks the person of a chat for (a credential, Git access, a website) and how the
+# answer reaches the agent: the chat's one panel slot and the outcome notice. Owned by chat;
+# credentials, Git, browser and storage code call it.
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+webagent-chat = { path = ".." }
+webagent-host-core = { path = "../../../host-core" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+webagent-host-core = { path = "../../../host-core", features = ["test-support"] }
+
+[lints]
+workspace = true

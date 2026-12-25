@@ -16,6 +16,7 @@ use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_browser as rules;
 use webagent_configuration::digest;
+use webagent_person_requests::{close_panel, ended_as, stage_notice, Notice, Outcome};
 
 /// `{id, user, pending, args, sites, blocked_hosts, state, created, ...}` per queued action,
 /// under its user.
@@ -1709,24 +1710,25 @@ async fn request_site(
     if !may_edit_sites(&store, &user, &agent).await? {
         return reply("owner_needed", format!("Only the agent's owner or an administrator can allow sites. Ask the user to have the owner add {site} under Browser Control, Allowed sites."));
     }
+    // The panel is the chat owner's, so another person of a shared chat could never answer it.
+    if host.store().current_user_id() != user {
+        return reply("owner_needed", format!("This chat belongs to someone else, so it cannot show the Allow site panel. Ask the user to allow {site} in a chat of their own with this agent, or under Browser Control, Allowed sites."));
+    }
     let request_id = digest(&json!([call.sid, call.run_id, call.pending_id]));
     let _guard = host.gate().lock().await;
-    let key = format!("core_ui:{}", call.sid);
-    let mut saved = host.store().module_state(&key).await?;
-    saved["state"] = json!({
+    let panel = json!({
         "destination": rules::SITE_PANEL,
         "request_id": request_id,
         "actor_id": user,
         "agent_id": agent,
         "session_id": call.sid,
+        "run_id": call.run_id,
         "host": site,
         "reason": reason,
         "created_at": now(),
     });
-    host.store()
-        .module_cas(&key, saved["revision"].as_u64().unwrap_or(0), &saved)
-        .await?;
-    reply("requested", format!("The Allow site panel for {site} is open in the user's conversation. End your turn now: the user's answer arrives as their next message. Never ask twice."))
+    webagent_person_requests::open_panel(host.store(), call.sid, &panel).await?;
+    reply("requested", format!("The Allow site panel for {site} is open in the user's conversation. End your turn now: you are told the user's answer and continue by yourself. Never ask twice."))
 }
 
 /// `save_site`: add a site to the agent's allowed sites for every user of the agent, exactly as
@@ -1865,43 +1867,49 @@ pub(crate) async fn decide_site(
             ))
         }
     };
-    // The answer completes the request: it is sent into the conversation as the user's own
-    // message (as an answered question panel is), which wakes the agent through the normal
-    // message path, so nobody has to tell it to continue.
+    // The answer completes the request like a finished background call: the agent is told and
+    // goes on by itself.
     let hours = if body.decision == "once" {
         24
     } else {
         body.hours.unwrap_or(24)
     };
-    let text = match (body.decision.as_str(), result["remembered"].as_str()) {
-        ("dismiss", _) => format!("Dismissed the request to open {site}."),
-        ("allow", _) => format!("Saved {site} to this agent's allowed sites."),
-        (_, Some("agent")) => {
-            format!(
-                "Allowed {site} in all my chats with this agent for {}.",
-                plural_hours(hours)
-            )
-        }
-        _ => format!("Allowed {site} in this chat for {}.", plural_hours(hours)),
+    let outcome = match (body.decision.as_str(), result["remembered"].as_str()) {
+        ("dismiss", _) => Outcome::Closed,
+        ("allow", _) => Outcome::Answered(format!(
+            "The person allowed {site} and saved it to this agent's allowed sites."
+        )),
+        (_, Some("agent")) => Outcome::Answered(format!(
+            "The person allowed {site} in all their chats with this agent for {}.",
+            plural_hours(hours)
+        )),
+        _ => Outcome::Answered(format!(
+            "The person allowed {site} in this chat for {}.",
+            plural_hours(hours)
+        )),
     };
-    let mut caller = app.clone();
-    caller.store = app.store.for_user(&actor).await?;
-    let scoped = crate::shared_chat::scope(caller, &body.session).await?;
-    let _sent = crate::api::chat::send_message(
-        scoped,
-        body.session.clone(),
-        json!({"text": text, "client_message_id": format!("site-{}", body.request_id)}),
-    )
-    .await?;
     let _guard = app.gate.lock().await;
-    let mut saved = store.module_state(&key).await?;
-    if saved["state"]["request_id"] == body.request_id.as_str() {
-        saved["state"] = json!({});
-        store
-            .module_cas(&key, saved["revision"].as_u64().unwrap_or(0), &saved)
-            .await
-            .map_err(|_| closed())?;
+    if !close_panel(&store, &body.session, &body.request_id, &outcome).await? {
+        let Outcome::Answered(reply) = &outcome else {
+            return Err(closed());
+        };
+        let mut tx = store.pool.begin().await.map_err(anyhow::Error::from)?;
+        let ended = ended_as(&mut tx, &store, &body.session, &body.request_id).await?;
+        // Closed elsewhere while this site was being allowed: the agent was told of that, so it
+        // is told what holds now. After another Allow it already knows.
+        if ended.as_deref() != Some("answered") {
+            let notice = Notice {
+                event: &format!("request:{}:allowed", body.request_id),
+                run_id: state["run_id"].as_str(),
+                title: &format!("Request: website {site}"),
+                status: "answered",
+                reply,
+            };
+            stage_notice(&mut tx, &store, &body.session, notice).await?;
+        }
+        tx.commit().await.map_err(anyhow::Error::from)?;
     }
+    crate::wake::notify(&app).await;
     Ok(Json(result))
 }
 

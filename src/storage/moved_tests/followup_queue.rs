@@ -110,6 +110,79 @@ mod tests {
         assert!(r["auto_plus"]["typed_request"].is_null());
         assert_eq!(r["auto_plus"]["audit"], true, "only the request changes");
     }
+    /// The person's answer to a request goes on with the steps of the run that asked, so asking
+    /// again and again gets no more steps than one message has; a typed message starts afresh.
+    #[tokio::test]
+    async fn an_answered_request_goes_on_with_the_steps_of_the_run_that_asked() {
+        for typed in [false, true] {
+            let (_root, s) = fixture().await;
+            let mut asked = run("asked");
+            asked["status"] = json!("completed");
+            asked["turns"] = json!(7);
+            s.put("run:asked", &asked).await.unwrap();
+            let mut notice = entry("n", "the person entered it", "steer");
+            notice["platform_notice"] = json!({"label":"Background update","notices":[]});
+            notice["asked_by_runs"] = json!(["asked", "gone", null]);
+            s.followup_submit("s", notice, vec![], "n", "n", &json!({"submission_id":"n"}))
+                .await
+                .unwrap();
+            if typed {
+                submit(&s, "t", "and one more thing", "steer").await;
+            }
+            let mut r = run("next");
+            r["turns"] = json!(0);
+            assert!(s.followup_consume("s", "next_run", &mut r).await.unwrap());
+            assert_eq!(r["turns"], if typed { 0 } else { 7 });
+            assert_eq!(r["model_turn"], if typed { Value::Null } else { json!(0) });
+        }
+    }
+    /// One run may leave many forms open: the runs their answers start share its steps, also when
+    /// one of those runs asks again, and requests of an unknown run share one count.
+    #[tokio::test]
+    async fn answers_to_many_requests_share_the_steps_of_one_message() {
+        let (_root, s) = fixture().await;
+        let mut asked = run("asked");
+        asked["status"] = json!("completed");
+        asked["turns"] = json!(5);
+        asked["clock_started"] = json!(100);
+        asked["updated_at"] = json!(130);
+        s.put("run:asked", &asked).await.unwrap();
+        // (run that asked, steps the new run starts with); each new run then takes 10 steps.
+        for (n, (by, start)) in [
+            ("asked", 5),
+            ("asked", 15),
+            ("next1", 25),
+            ("gone", 0),
+            ("gone", 10),
+            ("asked", 35),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = format!("n{n}");
+            let mut notice = entry(&id, "closed", "steer");
+            notice["platform_notice"] = json!({"label":"Background update","notices":[]});
+            notice["asked_by_runs"] = json!([by]);
+            s.followup_submit("s", notice, vec![], &id, &id, &json!({"submission_id":id}))
+                .await
+                .unwrap();
+            let mut r = run(&format!("next{n}"));
+            r["turns"] = json!(0);
+            assert!(s.followup_consume("s", "next_run", &mut r).await.unwrap());
+            assert_eq!(r["turns"], start, "request {n}");
+            if n == 0 {
+                let used = webagent_host_core::now() - r["clock_started"].as_u64().unwrap();
+                assert!((30..60).contains(&used), "{used}");
+            }
+            r["turns"] = json!(start + 10);
+            r["status"] = json!("completed");
+            s.put(&format!("run:next{n}"), &r).await.unwrap();
+            sqlx::query("UPDATE run_index SET status='completed' WHERE session_id='s'")
+                .execute(&s.pool)
+                .await
+                .unwrap();
+        }
+    }
     #[tokio::test]
     async fn a_message_typed_while_a_run_works_starts_an_auto_plus_task() {
         let (_root, s) = fixture().await;

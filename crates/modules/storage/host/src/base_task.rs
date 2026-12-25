@@ -304,8 +304,9 @@ impl StorageStore {
 
     /// Records the dismissal of choice or form panel `id`, or, for a server-built panel
     /// whose answer sends no message, `answer`. The panel stays in the chat, read-only, so
-    /// the outcome survives reload, and `note` waits for the agent's next message. Only
-    /// `user_reply` panels qualify; returns whether one was found.
+    /// the outcome survives reload. The agent waits for a form, so dismissing one stages a
+    /// notice and it goes on by itself (wake the dispatcher); for the others `note` waits for
+    /// its next message. Only `user_reply` panels qualify; returns whether one was found.
     pub async fn base_component_settle(
         &self,
         sid: &str,
@@ -370,6 +371,26 @@ impl StorageStore {
             .bind(self.encode_user_record(&json!({"kind":"component","id":id,"revision":next}))?)
             .execute(&mut *tx)
             .await?;
+        if answer.is_null() && document["artifact"]["type"] == "form" {
+            let title = document["artifact"]["title"].as_str().unwrap_or("a form");
+            let run = document["origin"]["run_id"]
+                .as_str()
+                .or(document["updated_by_run"].as_str());
+            let reply = format!(
+                "The person closed your form \"{title}\" without answering. Do not ask again \
+                 unless they bring it up."
+            );
+            let notice = webagent_person_requests::Notice {
+                event: &format!("request:form:{sid}:{id}:{next}"),
+                run_id: run,
+                title: &format!("Request: {title}"),
+                status: "closed",
+                reply: &reply,
+            };
+            webagent_person_requests::stage_notice(&mut tx, self, sid, notice).await?;
+            tx.commit().await?;
+            return Ok(true);
+        }
         // The agent learns of the outcome with the next message it receives.
         let mut notes = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
             .bind(&notes_key)

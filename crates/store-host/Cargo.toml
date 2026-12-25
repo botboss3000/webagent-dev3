@@ -41,6 +41,7 @@ webagent-manager = { path = "../modules/manager" }
 webagent-models = { path = "../modules/models" }
 webagent-native-catalog = { path = "../modules/abilities/catalog" }
 webagent-notifications = { path = "../modules/notifications" }
+webagent-person-requests = { path = "../modules/chat/person_requests" }
 webagent-run-presentation = { path = "../modules/engine/run-presentation" }
 webagent-storage = { path = "../modules/storage" }
 webagent-storage-host = { path = "../modules/storage/host" }

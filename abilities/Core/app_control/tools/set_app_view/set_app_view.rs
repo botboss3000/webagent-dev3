@@ -5,6 +5,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 use webagent_host_core::{digest, now};
+use webagent_person_requests::{open_panel, Opened};
 
 #[must_use]
 pub fn owns(name: &str) -> bool {
@@ -73,17 +74,15 @@ pub async fn enqueue(
     }
     let sid = call.sid;
     let actor = host.actor();
-    let id = format!("core_ui:{sid}");
     let _guard = host.gate().lock().await;
     let run = host.authorize(call, tool, args, &cancel).await?;
     let store = host.store();
-    let mut saved = store.module_state(&id).await?;
     let request_id = digest(&json!([sid, call.run_id, call.pending_id]));
-    if saved["state"]["request_id"] != request_id {
-        saved["state"] = json!({"request_id":request_id,"destination":destination,"actor_id":actor,"agent_id":run["agent_id"],"session_id":sid,"created_at":now(),"expires_at":now()+120});
-        store
-            .module_cas(&id, saved["revision"].as_u64().unwrap_or(0), &saved)
-            .await?;
+    let state = json!({"request_id":request_id,"destination":destination,"actor_id":actor,"agent_id":run["agent_id"],"session_id":sid,"created_at":now(),"expires_at":now()+120});
+    if open_panel(store, sid, &state).await? == Opened::Kept {
+        return Ok(
+            json!({"status":"success","output":{"requested":false,"destination":destination,"message":"The person has an open request in this chat; the page was not changed."}}),
+        );
     }
     Ok(
         json!({"status":"success","output":{"requested":true,"destination":destination,"delivery":"active_browser","expires_in_seconds":120}}),

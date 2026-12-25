@@ -293,8 +293,13 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
         return Ok(());
     }
     let latest = app.store.followup_last_run(&s).await?;
+    // The person's answer to a request takes work that had stopped or failed before it up again.
     if latest.as_ref().is_some_and(|r| {
-        matches!(status(r), "failed" | "cancelled") && q["resumed_after_run_id"] != r["id"]
+        matches!(status(r), "failed" | "cancelled")
+            && q["resumed_after_run_id"] != r["id"]
+            && !entries(&q)
+                .iter()
+                .any(|e| e["status"] == "pending" && e["resumes_run"] == r["id"])
     }) {
         app.store
             .followup_hold(
@@ -445,6 +450,33 @@ mod lifecycle_tests {
                 .is_err());
         }
         assert!(app.store.active_runs().await.unwrap().is_empty());
+    }
+    /// An answer given after the work stopped takes it up again; one that was waiting when the
+    /// person pressed Stop is held like any other message.
+    #[tokio::test]
+    async fn an_answer_resumes_only_the_run_that_ended_before_it() {
+        for before in [true, false] {
+            let (_root, app) = crate::runtime_tests::fixture().await;
+            let sid = crate::runtime_tests::conversation(&app).await;
+            let id = crate::runtime_tests::queued(&app, &sid).await;
+            let mut run = app.run(&id).await.unwrap();
+            run["status"] = json!("cancelled");
+            app.save(&mut run).await.unwrap();
+            let e = json!({"id":"m","message_id":"user:m","session_id":sid,"agent_id":"shared_default","revision":0,"choice":"steer","status":"pending","review_status":"acceptable","content":"answer","context_content":"answer","attachments":[],"platform_notice":{"label":"Background update","notices":[]},"asked_by_runs":[id],"resumes_run":if before { json!(id) } else { Value::Null }});
+            app.store
+                .followup_submit(&sid, e, vec![], "submit", "digest", &json!({}))
+                .await
+                .unwrap();
+            tick_session(&app, &sid).await.unwrap();
+            // The entry names no model, so one that passes the stopped run is held for that.
+            let queue = app.store.followup_queue(&sid).await.unwrap();
+            let reason = if before {
+                MODEL_HOLD
+            } else {
+                "Previous run stopped or failed; resume the queue when ready"
+            };
+            assert_eq!(queue["reason"], reason);
+        }
     }
     // Condition holds lift on their own once the cause is gone; decision holds stay.
     #[tokio::test]

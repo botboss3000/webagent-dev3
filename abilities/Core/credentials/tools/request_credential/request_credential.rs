@@ -65,18 +65,9 @@ pub(super) async fn request(
     let link = q.create_url.as_deref().map(create_url).transpose()?;
     let _guard = host.gate().lock().await;
     host.authorize(call, tool, args, cancel).await?;
-    let mut saved = store.module_state(&format!("core_ui:{sid}")).await?;
     let request_id = digest(&json!([sid, rid, pending]));
-    if saved["state"]["request_id"] != request_id {
-        saved["state"] = json!({"request_id":request_id,"destination":"credential","actor_id":host.actor(),"agent_id":run["agent_id"],"session_id":sid,"created_at":now(),"credential_name":name,"credential_origin":origin,"credential_label":label,"credential_url":link,"expected_revision":prior["revision"].as_u64().unwrap_or(0),"run_id":rid});
-        store
-            .module_cas(
-                &format!("core_ui:{sid}"),
-                saved["revision"].as_u64().unwrap_or(0),
-                &saved,
-            )
-            .await?;
-    }
+    let state = json!({"request_id":request_id,"destination":"credential","actor_id":host.actor(),"agent_id":run["agent_id"],"session_id":sid,"created_at":now(),"credential_name":name,"credential_origin":origin,"credential_label":label,"credential_url":link,"expected_revision":prior["revision"].as_u64().unwrap_or(0),"run_id":rid});
+    webagent_person_requests::open_panel(store, sid, &state).await?;
     Ok(
         json!({"status":"success","output":{"requested":true,"name":name,"origin":origin,"delivery":"private_human_form","secret_returned":false}}),
     )

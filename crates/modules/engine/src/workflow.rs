@@ -94,6 +94,8 @@ pub fn clock_exceeded(run: &mut Value, limit: Option<u32>, now: u64) -> Option<u
     }
     if let Some(map) = run.as_object_mut() {
         map.remove("clock_started");
+        // For a run that goes on from this one without the person continuing it.
+        map.insert("clock_spent".into(), json!(limit));
     }
     Some(limit)
 }

@@ -101,7 +101,7 @@ async fn execute_body(
         "staff_message_update" => {
             staff_message_update::run(&store, args, &agent, &actor, pending).await
         }
-        "request_human" => request_human::run(host, args, &agent, &actor, sid, pending).await,
+        "request_human" => request_human::run(host, args, &agent, &actor, call).await,
         _ => bail!("Unknown human escalation tool"),
     }
 }

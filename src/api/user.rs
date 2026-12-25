@@ -1414,7 +1414,8 @@ async fn session_stop(
         .into_response()
 }
 /// Records the dismissal of a reply panel; anyone who may send in the session may do it,
-/// as clicking an option would. The agent reads a note with its next message.
+/// as clicking an option would. After a form the agent goes on by itself; for another panel it
+/// reads a note with its next message.
 async fn component_dismiss(
     Extension(app): Extension<App>,
     Path((sid, cid)): Path<(String, String)>,
@@ -1451,7 +1452,10 @@ async fn component_dismiss(
         .base_component_settle(&sid, &cid, &serde_json::Value::Null, &note)
         .await
     {
-        Ok(removed) => Json(serde_json::json!({"dismissed":removed})).into_response(),
+        Ok(removed) => {
+            crate::wake::notify(&app).await;
+            Json(serde_json::json!({"dismissed":removed})).into_response()
+        }
         Err(error) => {
             crate::ApiError(axum::http::StatusCode::BAD_REQUEST, error.to_string()).into_response()
         }

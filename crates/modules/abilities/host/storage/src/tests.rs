@@ -54,6 +54,12 @@ async fn core_vault_submission_is_nonce_revision_and_user_bound() {
         .core_save_credential("source", "example", &request, 0, "different", "bob")
         .await
         .is_err());
+    // Saving told the agent once, without the value; the replays above told it nothing more.
+    let notices = store.list("background_notice:source:").await.unwrap();
+    assert_eq!(notices.len(), 1);
+    assert_eq!(notices[0]["event_key"], format!("request:{request}"));
+    assert!(notices[0]["reply"].as_str().unwrap().contains("example"));
+    assert!(!notices[0].to_string().contains(&value));
     let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key='core_vault:example'")
         .fetch_one(&store.pool)
         .await

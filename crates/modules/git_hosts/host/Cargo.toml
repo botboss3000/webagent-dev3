@@ -25,6 +25,7 @@ webagent-boundary = { path = "../../../boundary" }
 webagent-git-hosts = { path = ".." }
 webagent-host-core = { path = "../../../host-core" }
 webagent-native-tools = { path = "../../abilities/native" }
+webagent-person-requests = { path = "../../chat/person_requests" }
 
 [lints]
 workspace = true

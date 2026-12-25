@@ -4193,7 +4193,9 @@ impl<
                 // it, under the gate). A step that would change it takes the gate back and
                 // reads and applies it again there, so what it writes is decided under the gate.
                 let sync_key = super::skill_sync::key(&sid);
-                let turn_start = run["turns"].as_u64() == Some(0) && run["compaction_only"] != true;
+                // A run that goes on after a person's answer starts with steps already counted.
+                let turn_start = (run["turns"].as_u64() == Some(0) || model_turn(&run) == 0)
+                    && run["compaction_only"] != true;
                 let stamp = format!("{id}-{}", run["input"].as_array().map_or(0, Vec::len));
                 let unsynced = guidance_blocks.clone();
                 let mut sync_state = app

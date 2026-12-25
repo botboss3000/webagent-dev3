@@ -34,7 +34,8 @@ pub(crate) async fn current_workflow_policy(app: &App) -> Result<workflow::Polic
 
 pub(super) use super::message_admission::admission_error;
 pub(crate) use super::message_admission::{
-    prepare_followup, prepare_message, record_admitted_turn, send, send_message, PreparedMessage,
+    prepare_followup, prepare_message, prepare_notice, record_admitted_turn, send, send_message,
+    PreparedMessage,
 };
 // Memory writes require a completed run in this same session. The API owns
 // the decision; neither model text nor a Python tool can save memory directly.

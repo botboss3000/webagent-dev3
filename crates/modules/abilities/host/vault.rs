@@ -5,6 +5,7 @@ use serde::Deserialize;
 use webagent_abilities_host::AbilitiesStore;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_native_tools::vault::valid_name;
+use webagent_person_requests::{close_panel, Outcome};
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Save {
@@ -82,6 +83,7 @@ pub async fn save(
         .map_err(|_| {
             conflict("Credential request changed or was already used; request a fresh form")
         })?;
+    crate::wake::notify(&app).await;
     Ok(Json(output))
 }
 #[derive(Deserialize)]
@@ -89,7 +91,8 @@ pub async fn save(
 pub struct Dismiss {
     request_id: String,
 }
-/// Dismissing clears the open form for every device; a saved credential is never touched.
+/// Dismissing clears the open form for every device and tells the agent, which goes on by itself;
+/// a saved credential is never touched.
 pub async fn dismiss(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
@@ -106,7 +109,7 @@ pub async fn dismiss(
     let store = app.store.for_user(actor).await?;
     let key = format!("core_ui:{sid}");
     let _guard = app.gate.lock().await;
-    let mut saved = store.module_state(&key).await?;
+    let saved = store.module_state(&key).await?;
     let state = &saved["state"];
     if state["destination"] != "credential"
         || state["request_id"] != body.request_id.as_str()
@@ -115,10 +118,9 @@ pub async fn dismiss(
     {
         return Err(conflict("Credential request already closed"));
     }
-    saved["state"] = json!({});
-    store
-        .module_cas(&key, saved["revision"].as_u64().unwrap_or(0), &saved)
-        .await
-        .map_err(|_| conflict("Credential request changed; reload the conversation"))?;
+    if !close_panel(&store, &sid, &body.request_id, &Outcome::Closed).await? {
+        return Err(conflict("Credential request already closed"));
+    }
+    crate::wake::notify(&app).await;
     Ok(Json(json!({"dismissed":true})))
 }

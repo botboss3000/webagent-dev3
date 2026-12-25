@@ -65,11 +65,21 @@ test('credential card follows its session request: link not vault name, draft ke
  await button('Save').onclick();
  assert.deepEqual(calls[0].slice(0,2),['/core/vault/sid/source_x','POST']);assert.equal(calls[0][2].value,'typed');assert.equal(calls[0][2].request_id,detail.requestId);
  assert.ok(flat(slot).includes('GitHub token saved'));ui.showCredential(null,'sid');assert.ok(flat(slot).includes('GitHub token saved'));
+ assert.match(flat(slot),/continues by itself/);
  ui.clearCredential();assert.equal(slot.children.length,0);
  ui.showCredential({...detail,requestId:'b'.repeat(64)},'sid');await button('Dismiss').onclick();
  assert.deepEqual(calls[1].slice(0,2),['/core/vault/sid/source_x','DELETE']);assert.equal(calls[1][2].request_id,'b'.repeat(64));assert.equal(slot.children.length,0);
  ui.showCredential(detail,'sid');ui.showCredential(null,'other');assert.equal(slot.children.length,0);
  ui.destroy();
+});
+test('removing Git access names the chat and its request, so the server can close the panel and tell the agent',async()=>{
+ const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host);const calls=[];
+ const ui=api.mountChatActionPanel({root,guard:fn=>fn,request:async(...args)=>{calls.push(args);return {};},note:()=>{}});
+ const buttons=node=>[...(node.tag==='button'?[node]:[]),...node.children.flatMap(buttons)];
+ ui.showAccess({mode:'revoke',provider:'github',grantId:'g1',reach:'owner/repo',requestId:'c'.repeat(64)},'sid');
+ await buttons(host).find(b=>b.textContent==='Remove access').onclick();
+ assert.equal(JSON.stringify(calls),JSON.stringify([['/git-hosts/grants/g1','DELETE',{session:'sid',request_id:'c'.repeat(64)}]]));
+ assert.match(flat(host),/continues by itself/);ui.destroy();
 });
 test('shared notices float without a visible composer, replace by key and close after a successful action',async()=>{
  const body=new E('body'),byId={};

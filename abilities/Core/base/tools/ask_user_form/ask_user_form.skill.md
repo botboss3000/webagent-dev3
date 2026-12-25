@@ -55,6 +55,6 @@ Aim for: titles and option labels under 60 characters, field labels under 100, h
 ## Answers
 
 - The answer arrives as the user's next message: the title, then one `<label>: <value>` line per field, comments as `<label> — comment: <text>`, unanswered fields as "skipped". It ends with `[Answer to chat panel <id>, shown by tool call <call id>]`. Any question may be skipped, even a required one; a comment alone counts as an answer.
-- A dismissed form sends no answer: you read `[The user dismissed your panel "<title>" without answering.]` with the next message. Do not ask the same question again unless the user asks.
+- A dismissed form sends no answer: you are told that the person closed it and continue by yourself. Do not ask the same question again unless the user asks.
 - To change a form before it is answered, call again with its `component_id` and the latest revision; `dismiss: true` closes one you replace.
 - Forms never authorise actions.

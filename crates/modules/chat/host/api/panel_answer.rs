@@ -391,6 +391,34 @@ mod tests {
         assert_eq!(notes.unwrap()["notes"], json!([]));
     }
 
+    /// The agent waits for a form: dismissing one wakes it with a notice, once, and leaves no
+    /// note behind for the next message.
+    #[tokio::test]
+    async fn a_dismissed_form_wakes_the_agent() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        panel(&app, &sid).await;
+        let id = format!("base_component:{sid}:p1");
+        let mut form = app.store.get(&id).await.unwrap().unwrap();
+        form["artifact"]["type"] = json!("form");
+        app.store.put(&id, &form).await.unwrap();
+        for _ in 0..2 {
+            assert!(app
+                .store
+                .base_component_settle(&sid, "p1", &Value::Null, "[dismissed note]")
+                .await
+                .unwrap());
+        }
+        let prefix = format!("background_notice:{sid}:");
+        let notices = app.store.list(&prefix).await.unwrap();
+        assert_eq!(notices.len(), 1);
+        assert_eq!(notices[0]["asked_by_run"], "r0");
+        assert_eq!(notices[0]["status"], "closed");
+        assert!(notices[0]["reply"].as_str().unwrap().contains("For Bob"));
+        let notes = app.store.get(&format!("panel_notes:{sid}")).await.unwrap();
+        assert!(notes.is_none());
+    }
+
     /// A reply is streamed before its run turns terminal: `/compact` sent in that moment
     /// waits for the run to end and answers as on an idle chat, rather than scheduling a
     /// fold for a model call that never comes.

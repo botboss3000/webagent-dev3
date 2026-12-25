@@ -617,14 +617,13 @@ impl NativeHost for Host<'_> {
     fn shared_help_request<'a>(
         &'a self,
         store: &'a StoreCore,
-        sid: &'a str,
+        call: Call<'a>,
         actor: &'a str,
-        request: &'a str,
     ) -> Pending<'a, Result<Value>> {
         Box::pin(async move {
             on(self.0, store)
                 .store
-                .shared_help_request(sid, actor, request)
+                .shared_help_request(call.sid, actor, call.pending_id, Some(call.run_id))
                 .await
         })
     }

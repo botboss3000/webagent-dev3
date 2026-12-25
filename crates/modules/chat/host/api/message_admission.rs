@@ -353,7 +353,7 @@ async fn typed_stop(
 /// A new message replaces paused or stopped work in its conversation, and is the user's
 /// resume for a held queue once no work remains, so the message (and the queue behind
 /// it) is delivered instead of waiting. Uncertain work still needs explicit recovery.
-async fn supersede_stopped_runs(
+pub(crate) async fn supersede_stopped_runs(
     app: &App,
     sid: &str,
     request_id: &str,
@@ -461,14 +461,26 @@ pub(crate) async fn prepare_message(
     body: &Value,
     supplied_session: Option<&Value>,
 ) -> std::result::Result<PreparedMessage, ApiError> {
-    prepare_message_inner(app, id, body, supplied_session, false).await
+    prepare_message_inner(app, id, body, supplied_session, false, true).await
 }
 pub(crate) async fn prepare_followup(
     app: &App,
     id: &str,
     body: &Value,
 ) -> std::result::Result<PreparedMessage, ApiError> {
-    prepare_message_inner(app, id, body, None, true).await
+    prepare_message_inner(app, id, body, None, true, true).await
+}
+/// A background notice admitted like a follow-up. With `answers_request` it carries the person's
+/// answer to a request of the agent (`webagent_person_requests`): it belongs to the message that
+/// led to the request, so the message limits do not hold it back. Access, plan and daily usage
+/// are still checked, and the run goes on with the steps of the run that asked.
+pub(crate) async fn prepare_notice(
+    app: &App,
+    id: &str,
+    body: &Value,
+    answers_request: bool,
+) -> std::result::Result<PreparedMessage, ApiError> {
+    prepare_message_inner(app, id, body, None, true, !answers_request).await
 }
 /// The catalogue a chat's own model is chosen from, for this person's member level, and what that
 /// level may use. A saved pick the level lost stays stored but does not apply, and its effort comes
@@ -660,6 +672,7 @@ fn prepare_message_inner<'a>(
     body: &'a Value,
     supplied_session: Option<&'a Value>,
     followup: bool,
+    limited: bool,
 ) -> impl std::future::Future<Output = std::result::Result<PreparedMessage, ApiError>> + Send + 'a {
     webagent_boundary::future(prepare_message_inner_body(
         app,
@@ -667,6 +680,7 @@ fn prepare_message_inner<'a>(
         body,
         supplied_session,
         followup,
+        limited,
     ))
 }
 async fn prepare_message_inner_body(
@@ -675,6 +689,7 @@ async fn prepare_message_inner_body(
     body: &Value,
     supplied_session: Option<&Value>,
     followup: bool,
+    limited: bool,
 ) -> std::result::Result<PreparedMessage, ApiError> {
     let text = body["text"]
         .as_str()
@@ -719,15 +734,17 @@ async fn prepare_message_inner_body(
         return Err(crate::chat_config::refused(Action::Model));
     }
     let persons = super::chat_sessions::persons_chat(&session);
-    crate::api::agent_members::enforce_turn_limits(
-        app,
-        crate::shared_chat::actor(app),
-        &agent_id,
-        &access.agent_owner_id,
-        &access.capability_level,
-        &access.owner_totals(),
-    )
-    .await?;
+    if limited {
+        crate::api::agent_members::enforce_turn_limits(
+            app,
+            crate::shared_chat::actor(app),
+            &agent_id,
+            &access.agent_owner_id,
+            &access.capability_level,
+            &access.owner_totals(),
+        )
+        .await?;
+    }
     // C5: daily usage limits of the account level and of the agent, from the usage ledger
     // (the same check runs before each model turn).
     if let Some(reason) =

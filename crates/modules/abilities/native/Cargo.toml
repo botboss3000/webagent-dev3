@@ -34,6 +34,7 @@ webagent-files = { path = "../../files" }
 webagent-host-core = { path = "../../../host-core" }
 webagent-issue-reporting = { path = "../../issue_reporting" }
 webagent-models = { path = "../../models" }
+webagent-person-requests = { path = "../../chat/person_requests" }
 
 [lints]
 workspace = true

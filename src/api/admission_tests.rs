@@ -8,6 +8,7 @@
 use super::*;
 use crate::runtime_tests::fixture;
 use crate::store::participation::ParticipationStoreExt;
+use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use axum::{body::Body, http::Request};
 use std::time::Duration;
@@ -445,6 +446,72 @@ async fn a_members_daily_messages_hold_for_messages_at_once() {
             .await
             .unwrap();
     assert_eq!(turns, 3);
+}
+
+/// The person's answer to a request of the agent reaches it when they have no messages left,
+/// without counting as one; another background notice waits, as before.
+#[tokio::test]
+async fn an_answered_request_is_delivered_without_messages_left() {
+    let (_root, app) = fixture().await;
+    roomy_tiers(&app, None);
+    let levels = app.store.capability_levels("shared_default").await.unwrap();
+    let mut level = levels.levels["member"].clone();
+    level.daily_turns = Some(1);
+    app.store
+        .save_capability_level("shared_default", level, levels.revision)
+        .await
+        .unwrap();
+    let person = member(&app, "answers").await;
+    let sid = new_chat(&app, &person).await;
+    let mut view = app.clone();
+    view.store = app.store.for_user(&person.id).await.unwrap();
+    view.chat_actor = Some(person.id.clone());
+    view.chat_access = None;
+    crate::api::agent_members::record_turn(&view, "shared_default", "used-up")
+        .await
+        .unwrap();
+    let other = format!("background_notice:{sid}:other");
+    view.store
+        .put(
+            &other,
+            &json!({"source":"tool","title":"python","status":"success","task_id":"bg_1",
+                "reply":"ok","key":other,"event_key":"other","session_id":sid,"created_at":1}),
+        )
+        .await
+        .unwrap();
+    crate::session_messaging::deliver_notices(&view)
+        .await
+        .unwrap();
+    assert!(view.store.get(&other).await.unwrap().is_some());
+
+    let state = json!({"destination":"credential","request_id":"a","credential_name":"example",
+        "run_id":"run-a","actor_id":person.id});
+    webagent_person_requests::open_panel(&view.store, &sid, &state)
+        .await
+        .unwrap();
+    let outcome = webagent_person_requests::Outcome::Closed;
+    assert!(
+        webagent_person_requests::close_panel(&view.store, &sid, "a", &outcome)
+            .await
+            .unwrap()
+    );
+    for _ in 0..2 {
+        crate::session_messaging::deliver_notices(&view)
+            .await
+            .unwrap();
+    }
+    let queue = view.store.followup_queue(&sid).await.unwrap();
+    let entries = queue["entries"].as_array().unwrap();
+    assert_eq!(entries.len(), 1, "{queue}");
+    assert_eq!(entries[0]["asked_by_runs"], json!(["run-a"]));
+    assert!(entries[0]["resumes_run"].is_null());
+    // The other notice still waits: the answer does not take it past the limit.
+    assert!(view.store.get(&other).await.unwrap().is_some());
+    let text = entries[0]["context_content"].as_str().unwrap();
+    assert!(!text.contains("answer to your request"));
+    assert!(text.contains("closed the request for credential example"));
+    let turns = view.store.count("turn:shared_default:").await.unwrap();
+    assert_eq!(turns, 1, "the answer is not a message");
 }
 
 /// Test 7: one of four admissions at once fails after its slot is reserved (the account write

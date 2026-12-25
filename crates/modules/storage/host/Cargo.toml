@@ -31,6 +31,7 @@ webagent-engine = { path = "../../engine", default-features = false }
 webagent-host-core = { path = "../../../host-core" }
 webagent-native-tools = { path = "../../abilities/native" }
 webagent-notifications = { path = "../../notifications" }
+webagent-person-requests = { path = "../../chat/person_requests" }
 webagent-platform = { path = "../../../platform" }
 webagent-storage = { path = ".." }
 webagent-usage = { path = "../../usage" }

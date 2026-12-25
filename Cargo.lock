@@ -2655,6 +2655,7 @@ dependencies = [
  "uuid",
  "webagent-chat",
  "webagent-host-core",
+ "webagent-person-requests",
 ]
 
 [[package]]
@@ -3428,6 +3429,7 @@ dependencies = [
  "webagent-git-hosts",
  "webagent-host-core",
  "webagent-native-tools",
+ "webagent-person-requests",
 ]
 
 [[package]]
@@ -3668,6 +3670,7 @@ dependencies = [
  "webagent-host-core",
  "webagent-issue-reporting",
  "webagent-models",
+ "webagent-person-requests",
 ]
 
 [[package]]
@@ -3701,6 +3704,19 @@ dependencies = [
  "webagent-host-core",
  "webagent-notifications",
  "webagent-storage-host",
+]
+
+[[package]]
+name = "webagent-person-requests"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "webagent-chat",
+ "webagent-host-core",
 ]
 
 [[package]]
@@ -3820,6 +3836,7 @@ dependencies = [
  "webagent-host-core",
  "webagent-native-tools",
  "webagent-notifications",
+ "webagent-person-requests",
  "webagent-platform",
  "webagent-storage",
  "webagent-usage",
@@ -3859,6 +3876,7 @@ dependencies = [
  "webagent-models",
  "webagent-native-catalog",
  "webagent-notifications",
+ "webagent-person-requests",
  "webagent-run-presentation",
  "webagent-storage",
  "webagent-storage-host",
@@ -4015,6 +4033,7 @@ dependencies = [
  "webagent-native-tools",
  "webagent-notifications",
  "webagent-notifications-host-storage",
+ "webagent-person-requests",
  "webagent-platform",
  "webagent-provider-contracts",
  "webagent-provider-projection",

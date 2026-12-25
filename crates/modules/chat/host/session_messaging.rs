@@ -780,6 +780,14 @@ fn notice_text(n: &Value) -> String {
             title.unwrap_or("tool"),
             id = n["task_id"].as_str().unwrap_or("")
         ),
+        webagent_person_requests::SOURCE => {
+            let reply = reply.unwrap_or("Your request to the person ended.");
+            if n["status"] == "answered" {
+                format!("{reply}\nThis is the person's answer to your request: go on with the work it was for.")
+            } else {
+                reply.to_owned()
+            }
+        }
         source => session_notice_text(n, source == "sub_agent" || n["spawn"] == true),
     }
 }
@@ -1019,6 +1027,16 @@ async fn deliver_conversation(
     if notices.is_empty() {
         return Ok(());
     }
+    // The person's answers go alone: only they pass the message limits, so the other notices
+    // wait for the next pass, which checks them as before.
+    let (requests, others): (Vec<Value>, Vec<Value>) = notices
+        .into_iter()
+        .partition(|n| n["source"] == webagent_person_requests::SOURCE);
+    let answers_request = !requests.is_empty();
+    let notices = if answers_request { requests } else { others };
+    let answered = notices
+        .iter()
+        .any(|n| answers_request && n["status"] == "answered");
     let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
     let mut target = app.clone();
     target.store = stage
@@ -1039,7 +1057,7 @@ async fn deliver_conversation(
         .run(
             "prepare message",
             &parent,
-            api::chat::prepare_followup(&target, &parent, &body),
+            api::chat::prepare_notice(&target, &parent, &body, answers_request),
         )
         .await
     {
@@ -1084,17 +1102,37 @@ async fn deliver_conversation(
         })
         .collect();
     entry["platform_notice"] = json!({"label":"Background update","notices":rows});
+    if answers_request {
+        // A run these answers start goes on with the steps of the runs that asked.
+        entry["asked_by_runs"] = notices.iter().map(|n| n["asked_by_run"].clone()).collect();
+    }
     for n in &notices {
         docs.push((
             format!(
                 "receipt:background_notice:{}",
                 n["event_key"].as_str().unwrap_or("")
             ),
-            json!({"session_id":parent}),
+            json!({"session_id":parent,"status":n["status"]}),
         ));
     }
     let result = json!({"submission_id":entry["id"],"message_id":entry["message_id"],"delivery_state":"queued"});
     let request = body["client_message_id"].as_str().unwrap_or("").to_owned();
+    // An answer the person gave after they stopped the work, or after it failed, takes it up
+    // again, as their message would. Closing a request does not.
+    if answered {
+        api::message_admission::supersede_stopped_runs(&target, &parent, &request)
+            .await
+            .map_err(|error| anyhow!("{}", error.1))?;
+        // Only the run that had ended by now: a Stop after this holds the answer as usual.
+        let ended = target
+            .store
+            .followup_last_run(&parent)
+            .await?
+            .filter(|run| matches!(status(run), "failed" | "cancelled"));
+        if let Some(run) = ended {
+            entry["resumes_run"] = run["id"].clone();
+        }
+    }
     stage
         .run(
             "write to the chat queue",

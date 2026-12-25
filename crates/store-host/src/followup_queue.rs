@@ -559,6 +559,15 @@ impl FollowupQueueStoreExt for Store {
             None if choice != "steer" => next["auto_plus"]["typed_request"] = Value::Null,
             None => {}
         }
+        if choice != "steer" {
+            if typed.is_some() {
+                if let Some(map) = next.as_object_mut() {
+                    map.remove("steps_root");
+                }
+            } else {
+                carry_steps(self, &mut t, &mut q, &picked, &mut next).await?;
+            }
+        }
         if choice == "steer" {
             next["input"]
                 .as_array_mut()
@@ -708,4 +717,82 @@ impl FollowupQueueStoreExt for Store {
             .invalidate(&self.context_cache_key(s));
         Ok(result.clone())
     }
+}
+
+/// The person's answers to requests (`webagent_person_requests`) are not counted as messages,
+/// so all the runs they start after one counted message share its steps, however many requests
+/// that message's runs left open. `steps_root` on a run names the run the message started;
+/// the queue's `steps_runs` names, for each such run, the latest run that went on from it,
+/// which holds the running total (a chat has one such run at a time). Requests whose run is
+/// unknown share one count per chat.
+async fn carry_steps(
+    store: &Store,
+    t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    q: &mut Value,
+    picked: &[Value],
+    next: &mut Value,
+) -> Result<()> {
+    let mut most: Option<(u64, u64)> = None;
+    let mut asked_by: Vec<Option<String>> = Vec::new();
+    for entry in picked {
+        for run in entry["asked_by_runs"].as_array().into_iter().flatten() {
+            asked_by.push(run.as_str().map(str::to_owned));
+        }
+    }
+    for asked in asked_by {
+        let asking = match asked {
+            Some(id) => stored_run(store, t, &id).await?,
+            None => None,
+        };
+        let root = asking
+            .as_ref()
+            .and_then(|run| run["steps_root"].as_str().or(run["id"].as_str()))
+            .unwrap_or("unknown")
+            .to_owned();
+        let last = match q["steps_runs"][&root].as_str() {
+            Some(id) => stored_run(store, t, id).await?.or(asking),
+            None => asking,
+        }
+        .unwrap_or(Value::Null);
+        let steps = last["turns"].as_u64().unwrap_or(0);
+        // The time budget goes on too, without the time nothing ran.
+        let used = last["clock_started"].as_u64().map_or(
+            last["clock_spent"].as_u64().unwrap_or(0),
+            |started| {
+                last["updated_at"]
+                    .as_u64()
+                    .unwrap_or(0)
+                    .saturating_sub(started)
+            },
+        );
+        if !q["steps_runs"].is_object() {
+            q["steps_runs"] = json!({});
+        }
+        q["steps_runs"][&root] = next["id"].clone();
+        if most.is_none_or(|(most, _)| steps >= most) {
+            next["steps_root"] = json!(root);
+        }
+        let (most_steps, most_used) = most.unwrap_or_default();
+        most = Some((steps.max(most_steps), used.max(most_used)));
+    }
+    if let Some((steps, used)) = most {
+        next["turns"] = json!(steps);
+        next["model_turn"] = json!(0);
+        if used > 0 {
+            next["clock_started"] = json!(webagent_host_core::now().saturating_sub(used));
+        }
+    }
+    Ok(())
+}
+async fn stored_run(
+    store: &Store,
+    t: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    id: &str,
+) -> Result<Option<Value>> {
+    sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+        .bind(format!("run:{id}"))
+        .fetch_optional(&mut **t)
+        .await?
+        .map(|raw| store.unseal(&raw))
+        .transpose()
 }

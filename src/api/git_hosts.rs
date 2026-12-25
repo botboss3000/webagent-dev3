@@ -7,6 +7,7 @@ use axum::Extension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use webagent_git_hosts as rules;
+use webagent_person_requests::{close_panel, Outcome};
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -170,20 +171,41 @@ pub async fn create(
         expires_at,
         note,
     };
+    let _guard = app.gate.lock().await;
+    if store.module_state(&key).await?["state"]["request_id"] != body.request_id.as_str() {
+        return Err(conflict("Access request changed or was already decided"));
+    }
     let grants = crate::git_hosts::load_grants(&store)
         .await
         .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
-    let next = if grants.iter().any(|held| held.grant_id == grant.grant_id) {
-        grants
+    // Already held: an earlier press saved it and stopped before the panel closed. What it saved
+    // is what the person and the agent are told.
+    let held = grants
+        .iter()
+        .find(|held| held.grant_id == grant.grant_id)
+        .cloned();
+    let grant = if let Some(held) = held {
+        held
     } else {
         let mut next = grants;
         next.push(grant.clone());
-        next
+        crate::git_hosts::save_grants(&store, body.expected_revision, &next)
+            .await
+            .map_err(|error| conflict(&format!("{error}")))?;
+        grant
     };
-    crate::git_hosts::save_grants(&store, body.expected_revision, &next)
-        .await
-        .map_err(|error| conflict(&format!("{error}")))?;
-    clear_panel(&app, &store, &key, &body.request_id).await?;
+    let outcome = Outcome::Answered(format!(
+        "The person allowed {} access with the credential {}: {}, {}.",
+        provider_name(&grant.provider),
+        grant.credential,
+        rules::scope_words(&grant.scope),
+        if grant.access == rules::Access::Read {
+            "read only"
+        } else {
+            "read and write"
+        },
+    ));
+    settle_panel(&app, &store, &body.session, &body.request_id, &outcome).await?;
     Ok(Json(json!({
         "granted": true,
         "grant": {
@@ -264,59 +286,109 @@ pub async fn dismiss(
     {
         return Err(conflict("Access request already closed"));
     }
-    clear_panel(&app, &store, &key, &body.request_id).await?;
+    let _guard = app.gate.lock().await;
+    settle_panel(
+        &app,
+        &store,
+        &body.session,
+        &body.request_id,
+        &Outcome::Closed,
+    )
+    .await?;
     Ok(Json(json!({"dismissed": true})))
 }
 
-async fn clear_panel(
+fn provider_name(provider: &str) -> &'static str {
+    if provider == "gitlab" {
+        "GitLab"
+    } else {
+        "GitHub"
+    }
+}
+
+/// End the open panel on every device and let the agent go on with the outcome. The caller holds
+/// `app.gate` since it checked the panel, so no other device ends it in between.
+async fn settle_panel(
     app: &App,
     store: &webagent_host_core::StoreCore,
-    key: &str,
+    session: &str,
     request_id: &str,
+    outcome: &Outcome,
 ) -> std::result::Result<(), ApiError> {
-    let _guard = app.gate.lock().await;
-    let mut saved = store
-        .module_state(key)
-        .await
-        .map_err(|error| bad(&format!("Access request unavailable: {error}")))?;
-    if saved["state"]["request_id"] != request_id {
+    if !close_panel(store, session, request_id, outcome).await? {
         return Err(conflict("Access request changed; reload the conversation"));
     }
-    saved["state"] = json!({});
-    store
-        .module_cas(key, saved["revision"].as_u64().unwrap_or(0), &saved)
-        .await
-        .map_err(|_| conflict("Access request changed; reload the conversation"))?;
+    crate::wake::notify(app).await;
     Ok(())
 }
 
-/// Remove one of the caller's grants; the next call needs a new grant.
+/// Whether the caller's open panel `request` asks to remove grant `id`.
+async fn asks_removal(
+    store: &webagent_host_core::StoreCore,
+    actor: &str,
+    request: &Dismiss,
+    id: &str,
+) -> std::result::Result<bool, ApiError> {
+    if !valid_session(&request.session) || !valid_request(&request.request_id) {
+        return Err(bad("Invalid access form"));
+    }
+    let saved = store.module_state(&panel_key(&request.session)).await?;
+    let state = &saved["state"];
+    Ok(state["destination"] == "access_grant"
+        && state["mode"] == "revoke"
+        && state["actor_id"] == actor
+        && state["request_id"] == request.request_id.as_str()
+        && state["grant_id"] == id)
+}
+
+/// Remove one of the caller's grants; the next call needs a new grant. The chat's "Remove access"
+/// panel names itself in the body and is closed with the removal; the Abilities page sends none.
 pub async fn remove(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
     axum::extract::Path(id): axum::extract::Path<String>,
+    body: axum::body::Bytes,
 ) -> Api {
     let actor = caller(&identity)?;
     if !rules::valid_grant_id(&id) {
         return Err(bad("Invalid grant id"));
     }
+    let panel: Option<Dismiss> = if body.is_empty() {
+        None
+    } else {
+        Some(serde_json::from_slice(&body).map_err(|_| bad("Invalid access form"))?)
+    };
     let store = app.store.for_user(&actor).await?;
+    let _guard = app.gate.lock().await;
+    let panel = match panel {
+        Some(panel) if asks_removal(&store, &actor, &panel, &id).await? => Some(panel),
+        Some(_) => return Err(conflict("Access request already closed")),
+        None => None,
+    };
     let grants = crate::git_hosts::load_grants(&store)
         .await
         .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
-    if !grants.iter().any(|grant| grant.grant_id == id) {
+    // A grant that is already gone settles an open panel all the same.
+    let held = grants.iter().any(|grant| grant.grant_id == id);
+    if !held && panel.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "No such grant".into()));
     }
-    let next: Vec<rules::Grant> = grants
-        .into_iter()
-        .filter(|grant| grant.grant_id != id)
-        .collect();
-    let revision = crate::git_hosts::grants_revision(&store)
-        .await
-        .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
-    crate::git_hosts::save_grants(&store, revision, &next)
-        .await
-        .map_err(|error| conflict(&format!("{error}")))?;
+    if held {
+        let next: Vec<rules::Grant> = grants
+            .into_iter()
+            .filter(|grant| grant.grant_id != id)
+            .collect();
+        let revision = crate::git_hosts::grants_revision(&store)
+            .await
+            .map_err(|error| bad(&format!("Access grants unavailable: {error}")))?;
+        crate::git_hosts::save_grants(&store, revision, &next)
+            .await
+            .map_err(|error| conflict(&format!("{error}")))?;
+    }
+    if let Some(panel) = panel {
+        let outcome = Outcome::Answered("The person removed the access.".into());
+        settle_panel(&app, &store, &panel.session, &panel.request_id, &outcome).await?;
+    }
     Ok(Json(json!({"removed": true, "grant_id": id})))
 }
 
@@ -681,4 +753,74 @@ pub async fn save_token(
         "revision": revision,
         "secret_returned": false,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// "Remove access" in a chat removes the grant, closes its panel and tells the agent, also
+    /// when the grant is already gone; the Abilities page sends no body and closes nothing.
+    #[tokio::test]
+    async fn removing_access_closes_the_panel_that_asked() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let actor = app.store.current_user_id().to_owned();
+        let id = rules::grant_id(&json!(["test"]));
+        let grant = rules::Grant {
+            grant_id: id.clone(),
+            provider: "github".into(),
+            credential: "github".into(),
+            origin: rules::GITHUB_ORIGIN.into(),
+            account: "someone".into(),
+            scope: rules::Scope::Account,
+            access: rules::Access::Read,
+            allow: Default::default(),
+            agents: vec!["*".into()],
+            created_by: format!("user:{actor}"),
+            created_at: 1,
+            expires_at: None,
+            note: String::new(),
+        };
+        let request = "a".repeat(64);
+        let open = json!({"destination":"access_grant","mode":"revoke","provider":"github",
+            "request_id":request,"actor_id":actor,"grant_id":id,"run_id":"r1"});
+        let call = |body: String| {
+            remove(
+                State(app.clone()),
+                Extension(json!({"_user_id":actor})),
+                axum::extract::Path(id.clone()),
+                body.into(),
+            )
+        };
+        let named = json!({"session":sid,"request_id":request}).to_string();
+        crate::git_hosts::save_grants(&app.store, 0, &[grant])
+            .await
+            .unwrap();
+        // No panel asks for it: nothing is removed.
+        assert!(call(named.clone()).await.is_err());
+        webagent_person_requests::open_panel(&app.store, &sid, &open)
+            .await
+            .unwrap();
+        call(named.clone()).await.unwrap();
+        assert!(crate::git_hosts::load_grants(&app.store)
+            .await
+            .unwrap()
+            .is_empty());
+        let state = app.store.module_state(&panel_key(&sid)).await.unwrap();
+        assert_eq!(state["state"], json!({}));
+        let prefix = format!("background_notice:{sid}:");
+        assert_eq!(app.store.list(&prefix).await.unwrap().len(), 1);
+        assert!(call(String::new()).await.is_err(), "already gone");
+        let again = "b".repeat(64);
+        let mut open = open;
+        open["request_id"] = json!(again);
+        let named = json!({"session":sid,"request_id":again}).to_string();
+        webagent_person_requests::open_panel(&app.store, &sid, &open)
+            .await
+            .unwrap();
+        call(named).await.unwrap();
+        let state = app.store.module_state(&panel_key(&sid)).await.unwrap();
+        assert_eq!(state["state"], json!({}));
+    }
 }

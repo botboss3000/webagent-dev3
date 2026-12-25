@@ -53,8 +53,9 @@ summary: Legacy backlog. A background notice stalled the loop dispatcher; mitiga
   it had no `call_id`/`run_id`/`hint`; and it went to the chat that had itself just called
   `request_site`. The sidekick tester looked unusable; section 2 shows it was itself holding
   the same kind of lock.
-- **Workaround in place:** the Allow site answer no longer stages a notice; it is sent as the
-  user's message (task `site-answer-message`).
+- **Workaround removed (task `person-requests-continue`):** the Allow site answer was sent as the
+  user's message for a while (task `site-answer-message`); it stages a notice again, as every
+  answered request does, with the 10 s guard and the open-transaction watch of section 2 in place.
 
 ## 2. A write transaction left open on the admin database (sidekick tester, 2026-12-11)
 
