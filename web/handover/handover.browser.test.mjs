@@ -198,6 +198,37 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     await page.getByText('This link is not valid.').waitFor();
   });
 
+  // The page's own code first, then the chat's first file after it.
+  for (const missing of ['**/web/chat/chat.js', '**/web/chat/chat.html*']) {
+    test(`${name}: a chat that cannot be loaded (${missing}) says so and is tried again without the link`, async (t) => {
+      const page = await visit(t);
+      await page.route(missing, (route) => route.abort());
+      await page.getByRole('button', { name: 'Open' }).click();
+      const again = page.getByRole('button', { name: 'Try again' });
+      await again.waitFor();
+      await page.getByRole('heading', { name: 'The chat could not be loaded' }).waitFor();
+      // The same after a reload.
+      await page.reload();
+      await again.waitFor();
+      await page.unroute(missing);
+      await again.click();
+      await page.locator('.chat-action-credential input').waitFor();
+      assert.equal(routes().filter((route) => route === '/handover/visit').length, 1);
+    });
+  }
+
+  test(`${name}: text typed but not sent is not kept in the browser`, async (t) => {
+    const page = await visit(t);
+    await page.getByRole('button', { name: 'Open' }).click();
+    await page.locator('.chat-action-credential input').waitFor();
+    // The credential card covers the composer.
+    await page.locator('.composer-input').evaluate((field) => {
+      field.value = 'not sent';
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('not sent')), false);
+  });
+
   test(`${name}: a checked address leads the title; without a link nothing is asked`, async (t) => {
     let page = await visit(t, { shown: { ...VISITOR, outside_checked: true } });
     await page.getByRole('heading').filter({ hasText: 'claude.ai, which calls itself Claude <b>, needs you' }).waitFor();

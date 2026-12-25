@@ -100,7 +100,24 @@ function accountCard() {
     }));
 }
 
+/** Whether the page has ended or could not show its chat: nothing asks the server any more. */
+let over = false;
+
+/** The one way to the chat. A failure leaves a card, never an empty page: the link is spent by
+ * then, but this tab holds the credential, so a reload goes on. */
 async function openChat(page) {
+  try {
+    await showChat(page);
+  } catch {
+    if (over) return;
+    over = true;
+    panel.disconnectChat?.();
+    closed('The chat could not be loaded', 'Check your connection, then try again.');
+    card.append(...action('Try again', () => window.location.reload()));
+  }
+}
+
+async function showChat(page) {
   const { credential, outside } = page;
   // Read only now: a page somebody just looks at needs none of the chat.
   const [{ mountChat }, { createFetchStream }, { seedChatConfig }] = await Promise.all([
@@ -108,7 +125,6 @@ async function openChat(page) {
   ]);
   const authorization = { Authorization: 'Bearer ' + credential };
   const pictures = new Map();
-  let over = false;
   let timer = 0;
 
   const end = (text) => {

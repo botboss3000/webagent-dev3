@@ -461,9 +461,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   };
   // Drafts are browser-local, one per session: restored on attach, saved on every edit.
   const draftField = () => composer.querySelector('.composer-input');
-  const onDraft = (event) => { if (event.target.closest?.('.composer-input')) saveDraft(session.id, event.target.value); };
+  const onDraft = (event) => { if (transport.keepCopy !== false && event.target.closest?.('.composer-input')) saveDraft(session.id, event.target.value); };
   composer.addEventListener('input', onDraft);
-  const draft = readDraft(session.id);
+  const draft = transport.keepCopy === false ? '' : readDraft(session.id);
   if (draft && draftField()) {
     draftField().value = draft;
     // A mounted composer takes its primary shape before the text shows, so a restored draft does

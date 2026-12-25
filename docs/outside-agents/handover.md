@@ -292,7 +292,8 @@ Reason: the holder of a visitor connection can send its link to a stranger, and 
 After "Open" the credential goes to `sessionStorage` and the page mounts the ordinary chat: `mountChat(host, 'mobile' | 'desktop', agent, transport)`
 (`web/chat/chat.js`) with the transport shape of the website widget (`web/embed/embed-app.js:215-228`: `request`, `createStream` over `createFetchStream`, `resolveAsset`,
 `connect:false`), then `host.attachChat(row)`. The approval, credential, form and Git panels are the existing ones and appear by themselves.
-The chat's files are loaded only after "Open". The transport sets `keepCopy: false`, so the chat is not kept in this browser's own storage.
+The chat's files are loaded only after "Open". The transport sets `keepCopy: false`, so neither the chat nor text typed but not sent is kept in this browser's own storage.
+When the chat cannot be loaded, the page says so and offers "Try again", which reloads it: the link is not needed again.
 A reload in the same tab continues; closing the tab ends access. Above the chat a bar shows "Waiting for you: NEED", then "Nothing is waiting for you now. You can go back to NAME."
 
 Person with an account: the card says "An assistant you connected needs you. Open the chat to see what it needs." (no name: nobody has signed in yet) with "Open the chat". After the press the page goes to `/app?session_id=…`. The app already
