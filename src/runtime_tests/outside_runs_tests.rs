@@ -1,13 +1,123 @@
-//! Runtime acceptance tests: runs an outside agent started (`run.outside`), before the live
-//! check that may allow one exists: every one is refused, and none reaches a model.
+//! Runtime acceptance tests: runs an outside agent started (`run.outside`), and the live check
+//! of its connection that every one of them goes through.
 use super::*;
-use webagent_access_host_storage::AccessPolicyStore;
+use base64::Engine as _;
+use sha2::Digest as _;
+use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
+use webagent_accounts_host::AccountsStore as _;
 use webagent_actions_host_storage::ActionStore;
+use webagent_outside_agents::{Approved, Basis, ClientFacts, Connection, EndReason, Standing, Way};
+use webagent_outside_agents_host as outside_agents;
+
+const AGENT: &str = "shared_default";
+
+fn seconds() -> i64 {
+    i64::try_from(now()).unwrap()
+}
+
+/// The app-wide switch, and the switch of `way` at the administrator's level.
+pub(crate) async fn switches(app: &App, way: Way, enabled: bool, level_open: bool) {
+    let mut policy = app.store.read_access_policy().unwrap();
+    policy["outside_agents"] = json!({"enabled":enabled});
+    app.store.write_access_policy(&policy).unwrap();
+    let levels = app.store.capability_levels(AGENT).await.unwrap();
+    let mut level = levels.levels["operator"].clone();
+    match way {
+        Way::A2a => level.outside_access.a2a = level_open,
+        Way::McpAgent => level.outside_access.mcp_agent = level_open,
+        Way::McpTools => level.outside_access.mcp_tools = level_open,
+    }
+    app.store
+        .save_capability_level(AGENT, level, levels.revision)
+        .await
+        .unwrap();
+}
+
+/// A connection that the fixture's administrator allowed, with both switches on.
+pub(crate) async fn connected(app: &App, way: Way) -> Connection {
+    const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
+    const BACK: &str = "https://client.example/back";
+    let (store, user) = (&app.store, app.store.current_user_id().to_owned());
+    outside_agents::schema(&store.app_pool).await.unwrap();
+    switches(app, way, true, true).await;
+    let access = store.live_access(&user, AGENT).await.unwrap();
+    let account = store.account_by_id(&user).await.unwrap().unwrap();
+    let approved = Approved {
+        user_id: user,
+        agent_id: AGENT.into(),
+        way,
+        client: ClientFacts {
+            client_id: "https://client.example/client.json".into(),
+            name: "Claude".into(),
+            host: "claude.ai".into(),
+            return_host: "client.example".into(),
+            checked: true,
+        },
+        basis: Basis {
+            generation: account["generation"].as_str().unwrap().into(),
+            level: access.capability_level.id.clone(),
+            administrator: access.principal.administrator(),
+        },
+        redirect_uri: BACK.into(),
+        code_challenge: base64::engine::general_purpose::URL_SAFE_NO_PAD
+            .encode(sha2::Sha256::digest(VERIFIER)),
+        resource: webagent_outside_agents::resource_address("https://app.example", AGENT, way),
+        visitor_proof: None,
+    };
+    let code = outside_agents::issue_code(store, &approved, seconds())
+        .await
+        .unwrap();
+    let sent = outside_agents::Exchange {
+        code: &code,
+        client_id: &approved.client.client_id,
+        redirect_uri: BACK,
+        verifier: VERIFIER,
+        resource: &approved.resource,
+    };
+    let Ok(tokens) = outside_agents::exchange(store, &sent, seconds())
+        .await
+        .unwrap()
+    else {
+        panic!("the fixture's connection was refused");
+    };
+    let standing = outside_agents::check(store, &tokens.access, AGENT, way, seconds()).await;
+    match standing.unwrap() {
+        Some(Standing::Open(connection)) => *connection,
+        other => panic!("not open: {other:?}"),
+    }
+}
+
+/// Chat `sid` as the server makes one for `connection` (`field`: `outside_agent`) or as work of
+/// it opens one (`outside_origin`). A later write never sets either, so the row is rewritten.
+pub(crate) async fn label_chat(app: &App, sid: &str, field: &str, connection: &Connection) {
+    let mut session = app.store.get(&key("session", sid)).await.unwrap().unwrap();
+    session[field] = webagent_chat::session::outside_agent_label(
+        &connection.client.name,
+        connection.way.as_str(),
+        &connection.id,
+        &connection.line_id,
+    );
+    sqlx::query("UPDATE docs SET value=? WHERE key=?")
+        .bind(app.store.seal(&session).unwrap())
+        .bind(key("session", sid))
+        .execute(&app.store.pool)
+        .await
+        .unwrap();
+}
+
+fn mark(kind: &str, connection: &Connection) -> Value {
+    let mut mark = webagent_outside_agents::child_of(connection);
+    mark["kind"] = json!(kind);
+    mark
+}
 
 /// The guard fixture's queued run turned into an outside agent's run of `kind`, with its
 /// critical call as the one to make.
 async fn outside_turn(kind: &str) -> fixtures_tests::GuardedTurn {
     let turn = guarded_fixture("requested u1", None).await;
+    outside_agents::schema(&turn.app.store.app_pool)
+        .await
+        .unwrap();
     let mut run = turn.app.run(&turn.id).await.unwrap();
     run["outside"] = json!({"kind":kind,"way":"mcp_tools","connection_id":"connection-1",
         "client_name":"Claude","client_host":"claude.ai"});
@@ -41,7 +151,7 @@ async fn step(turn: &fixtures_tests::GuardedTurn, generation: &str) -> Value {
 }
 
 #[tokio::test]
-async fn no_outside_run_is_allowed_without_the_live_check() {
+async fn a_run_of_an_unknown_connection_is_refused() {
     let turn = outside_turn("call").await;
     let run = turn.app.run(&turn.id).await.unwrap();
     let engine = turn.app.engine();
@@ -153,4 +263,153 @@ async fn a_message_cannot_carry_the_outside_mark() {
     )
     .await;
     assert!(sent.is_err());
+}
+
+/// Every kind and way is allowed while all of it stands, and refused as soon as one part does
+/// not; what the run is must be what the connection was made for.
+#[tokio::test]
+async fn the_rights_of_an_outside_run_are_read_live() {
+    for (kind, way) in [
+        ("call", Way::McpTools),
+        ("ask", Way::McpAgent),
+        ("ask", Way::A2a),
+        ("child", Way::McpTools),
+        ("child", Way::A2a),
+    ] {
+        let turn = guarded_fixture("requested u1", None).await;
+        let app = &turn.app;
+        let connection = connected(app, way).await;
+        let mut run = app.run(&turn.id).await.unwrap();
+        let sid = run["session_id"].as_str().unwrap().to_owned();
+        run["outside"] = mark(kind, &connection);
+        let engine = app.engine();
+        let allowed = |run: Value| {
+            let engine = &engine;
+            async move {
+                let grant = engine.run_model_grant(&run).await.unwrap();
+                assert_eq!(app.run_model_authorized(&run).await, grant, "{run}");
+                grant
+            }
+        };
+        // Only work caused elsewhere may run in a chat that is not the connection's.
+        assert_eq!(allowed(run.clone()).await, kind == "child", "{kind}");
+        label_chat(app, &sid, "outside_agent", &connection).await;
+        assert!(allowed(run.clone()).await, "{kind} {way:?}");
+
+        let mut other = run.clone();
+        other["outside"]["way"] = json!("another");
+        assert!(!allowed(other).await);
+        let mut other = run.clone();
+        other["outside"]["kind"] = json!("another");
+        assert!(!allowed(other).await);
+        let mut other = run.clone();
+        other["requester_user_id"] = json!("somebody-else");
+        assert!(!allowed(other).await);
+        if kind != "child" {
+            // An ask never runs on a connection for the tools alone, nor the other way round.
+            let mut other = run.clone();
+            other["outside"]["kind"] = json!(if kind == "ask" { "call" } else { "ask" });
+            assert!(!allowed(other).await);
+        }
+
+        switches(app, way, false, true).await;
+        assert!(!allowed(run.clone()).await, "app-wide switch");
+        switches(app, way, true, false).await;
+        assert!(!allowed(run.clone()).await, "level switch");
+        switches(app, way, true, true).await;
+        assert!(allowed(run.clone()).await, "a pause ends by itself");
+
+        // A database that cannot be read says nothing about the rights.
+        let rename = |from: &str, to: &str| {
+            let sql = format!("ALTER TABLE {from} RENAME TO {to}");
+            async move {
+                sqlx::query(&sql)
+                    .execute(&app.store.app_pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        rename("outside_connections", "set_aside").await;
+        assert!(engine.run_model_grant(&run).await.is_err());
+        rename("set_aside", "outside_connections").await;
+
+        assert!(
+            outside_agents::end(&app.store, &connection.id, EndReason::Person, seconds())
+                .await
+                .unwrap()
+        );
+        assert!(!allowed(run).await, "cancelled");
+        turn.server.abort();
+    }
+}
+
+/// Whether `call` has its result in chat `sid`: a finished run keeps no copy of its input.
+async fn answered(app: &App, sid: &str, call: &str) -> bool {
+    let history = app.store.context(sid).await.unwrap();
+    history
+        .iter()
+        .any(|item| item["type"] == "function_call_output" && item["call_id"] == call)
+}
+
+/// A whole direct call through the loop: its tool runs, no model is asked, and the run ends.
+#[tokio::test]
+async fn a_direct_call_of_an_open_connection_runs_its_tool() {
+    let turn = outside_turn("call").await;
+    let app = &turn.app;
+    let connection = connected(app, Way::McpTools).await;
+    let mut run = app.run(&turn.id).await.unwrap();
+    let sid = run["session_id"].as_str().unwrap().to_owned();
+    label_chat(app, &sid, "outside_agent", &connection).await;
+    run["outside"] = mark("call", &connection);
+    let time = json!({"type":"function_call","call_id":"time","name":"get_time",
+        "arguments":"{}"});
+    run["input"] = json!([time.clone()]);
+    run["calls"] = json!([time]);
+    app.save(&mut run).await.unwrap();
+    let run = step(&turn, "outside-time").await;
+    assert_eq!(run["status"], "completed", "{}", run["error"]);
+    assert_eq!(run["turns"], 0);
+    assert!(answered(app, &sid, "time").await);
+    turn.server.abort();
+}
+
+/// A critical direct call waits for the person. A restarted loop then runs the approved call,
+/// unless its connection was cancelled meanwhile; no model is ever asked.
+#[tokio::test]
+async fn an_approved_direct_call_runs_after_a_restart_only_while_connected() {
+    for cancelled in [false, true] {
+        let turn = outside_turn("call").await;
+        let app = &turn.app;
+        let connection = connected(app, Way::McpTools).await;
+        let mut run = app.run(&turn.id).await.unwrap();
+        let sid = run["session_id"].as_str().unwrap().to_owned();
+        label_chat(app, &sid, "outside_agent", &connection).await;
+        run["outside"] = mark("call", &connection);
+        app.save(&mut run).await.unwrap();
+        let run = step(&turn, "outside-before").await;
+        assert_eq!(run["status"], "waiting_approval", "{}", run["error"]);
+        assert_eq!(run["pending"]["guard_hold"], true);
+        let approved = approval(
+            State(app.clone()),
+            Path(run["pending"]["id"].as_str().unwrap().to_owned()),
+            Json(json!({"client_request_id":uuid(),"decision":"approve"})),
+        )
+        .await;
+        assert!(approved.is_ok());
+        if cancelled {
+            outside_agents::end(&app.store, &connection.id, EndReason::Person, seconds())
+                .await
+                .unwrap();
+        }
+        let run = step(&turn, "outside-after").await;
+        let ran = answered(app, &sid, "skill-call").await;
+        let expected = if cancelled { "cancelled" } else { "completed" };
+        assert_eq!(
+            (&run["status"], ran),
+            (&json!(expected), !cancelled),
+            "{run}"
+        );
+        assert!(turn.requests.lock().await.is_empty());
+        turn.server.abort();
+    }
 }

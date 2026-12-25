@@ -45,6 +45,10 @@ never holds the account's dispatcher. A parent that is archived or deleted drops
 Archiving a session archives its
 sub agents; deleting it deletes them and cancels automations delivering into it.
 
+Work of an outside agent (docs/outside-agents/direct-tools.md 6.2): its messages, opened chats and
+notices carry its connection. Its message starts a run of its own instead of joining the person's; a
+notice waits while the connection is paused, and is stored without a run once the connection is over.
+
 Requests to the person (`crates/modules/chat/person_requests`): a credential, Git access (or its
 removal) or a website waits in the chat's one panel slot (`core_ui:{sid}`). Answering or closing it
 stages a notice (source `request`, event `request:<request id>`) in the transaction that empties

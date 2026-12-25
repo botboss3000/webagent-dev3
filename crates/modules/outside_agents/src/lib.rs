@@ -6,6 +6,7 @@ mod connection;
 mod link;
 mod proof;
 mod request;
+mod work;
 
 pub use address::{resource_address, resource_of_path};
 pub use client::{client_of_document, document_address, Client, Registration, RegistrationFault};
@@ -18,3 +19,4 @@ pub use link::{
 };
 pub use proof::{client_key, pkce_matches, same_resource};
 pub use request::{answer_address, Asked, Fault, Unreadable};
+pub use work::{child, child_of, connection_of_chat, origin};

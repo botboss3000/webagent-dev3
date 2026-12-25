@@ -608,30 +608,30 @@ async fn a_line_goes_on_after_renewal_but_not_after_a_cancel() {
     let on = |id: String, now| {
         let store = &f.store;
         async move {
-            carried_on(store, &id, now)
-                .await
-                .unwrap()
-                .map(|connection| connection.id)
+            match carried_on(store, &id, now).await.unwrap() {
+                Carried::On(connection) => connection.id,
+                other => format!("{other:?}"),
+            }
         }
     };
-    assert_eq!(on(first.id.clone(), T0 + 1).await, Some(first.id.clone()));
+    assert_eq!(on(first.id.clone(), T0 + 1).await, first.id);
     // After its 30 days, with and without the minute pass having written it down.
     let after = T0 + 30 * DAY + 1;
-    assert_eq!(on(first.id.clone(), after).await, Some(second.id.clone()));
+    assert_eq!(on(first.id.clone(), after).await, second.id);
     pass(&f.store, after).await.unwrap();
     assert_eq!(f.ended(&first.id).await, Some(EndReason::Expired));
-    assert_eq!(on(first.id.clone(), after).await, Some(second.id.clone()));
-    // A pause keeps the work; it is refused at its own check.
+    assert_eq!(on(first.id.clone(), after).await, second.id);
     f.app_switch(false, 20);
-    assert_eq!(on(first.id.clone(), after).await, Some(second.id.clone()));
+    assert_eq!(on(first.id.clone(), after).await, "Paused");
     f.app_switch(true, 20);
-    // Nothing goes on from a cancelled connection, or into one.
+    // Nothing goes on from a cancelled connection, or into one. The first only ran out, so its
+    // work waits for the person to connect again.
     end(&f.store, &second.id, EndReason::Person, after)
         .await
         .unwrap();
-    assert_eq!(on(second.id.clone(), after).await, None);
-    assert_eq!(on(first.id.clone(), after).await, None);
-    assert_eq!(on("unknown".into(), after).await, None);
+    assert_eq!(on(second.id.clone(), after).await, "Ended");
+    assert_eq!(on(first.id.clone(), after).await, "Expired");
+    assert_eq!(on("unknown".into(), after).await, "Ended");
     // The person's next connection finds the line again.
     assert_eq!(f.connect(after).await.1.line_id, first.line_id);
 }

@@ -215,8 +215,8 @@ CREATE INDEX outside_tokens_end        ON outside_tokens(expires_at);
 Tokens are 32 system-random bytes as hex with a prefix (`wac_` code, `waa_` access, `war_` refresh); only SHA-256 is stored, as in
 `crates/modules/accounts/src/account_tokens.rs:62`. At 68 characters they can never be taken for a 72-character widget token (`src/api/auth.rs:95`).
 
-Built (A3): `crates/modules/outside_agents/host/src`: `store.rs` (tables, `end`, `pass`), `tokens.rs` (`issue_code`, `exchange`, `refresh`, `revoke`),
-`standing.rs` (`check`, `still_open`, `carried_on`). They take the storage handle and the time, not the whole `App`. `schema` and `pass` are called once A5 starts them.
+Built (A3, moved in R3): `crates/modules/outside_agents/host-storage/src`: `store.rs` (tables, `end`, `pass`), `standing.rs` (`check`, `still_open`, `carried_on`),
+`work.rs` (`allowed`); and `crates/modules/outside_agents/host/src/tokens.rs` (`issue_code`, `exchange`, `refresh`, `revoke`). They take the storage handle and the time, not the whole `App`. `schema` and `pass` are called once A5 starts them.
 An ended connection's row is deleted only after `stopped_at` is set.
 
 ### 4.3 State changes
@@ -272,6 +272,8 @@ Two callers without an HTTP request use `still_open(app, connection_id) -> Stand
 the **run's dispatch before each tool call and model call** (through `outside_allowed`, `direct-tools.md` 6.2), and **every open stream every 3 seconds**.
 `carried_on(app, connection_id) -> Option<Connection>` is for work that starts later by itself (a notice, an automation): an open or paused connection gives itself; one that ended only because its 30 days were over gives the newest open connection of the same line; one that ended for any other reason gives none, and the work does not start. A stream also ends at token expiry.
 `last_used_at` is written at most every 5 minutes per connection.
+The app's Designer agent (`docs/designer-agent.md`) is never open to an outside agent: `rights` answers as for an agent the person may not use, so nobody can allow a connection to it and an existing one pauses.
+Still to do with each part that lists, searches or reads chats for an outside agent (R4, R5, P1-P5): a hidden Designer session (`designer_hidden`) is left out and answers as an unknown id.
 
 ## 6. The credential kind `OutsideAgent`
 

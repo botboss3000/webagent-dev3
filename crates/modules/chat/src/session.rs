@@ -136,7 +136,7 @@ const OUTSIDE_NAME_MAX: usize = 60;
 /// (`outside_agent` on the session record; a client's creation body is never read for it).
 /// The agent gave `name` itself, so it is unverified text: control, direction and invisible
 /// characters are dropped and the length is capped.
-pub fn outside_agent_label(name: &str, way: &str, connection_id: &str) -> Value {
+pub fn outside_agent_label(name: &str, way: &str, connection_id: &str, line_id: &str) -> Value {
     let name: String = name
         .chars()
         .map(|c| if c.is_whitespace() { ' ' } else { c })
@@ -151,7 +151,7 @@ pub fn outside_agent_label(name: &str, way: &str, connection_id: &str) -> Value 
         "" => "Outside agent",
         name => name,
     };
-    json!({"name": name, "way": way, "connection_id": connection_id})
+    json!({"name": name, "way": way, "connection_id": connection_id, "line_id": line_id})
 }
 
 /// Public projection: never return checkpoint input or other runtime documents.
@@ -268,10 +268,12 @@ pub async fn prepare_session_document<C: RecordCodec>(
             json!(previous["agent_id"].as_str().unwrap_or("shared_default")),
         );
         // Set when the chat is created, never afterwards.
-        match previous.get("outside_agent") {
-            Some(label) => object.insert("outside_agent".into(), label.clone()),
-            None => object.remove("outside_agent"),
-        };
+        for field in ["outside_agent", "outside_origin"] {
+            match previous.get(field) {
+                Some(label) => object.insert(field.into(), label.clone()),
+                None => object.remove(field),
+            };
+        }
         // A hidden Chat designer session stays hidden, private and bound to its element (docs/designer-agent.md).
         for field in ["designer_hidden", "designer_target", "designer_element"] {
             match previous.get(field) {

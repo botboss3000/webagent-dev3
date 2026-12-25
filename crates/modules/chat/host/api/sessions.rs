@@ -1683,7 +1683,8 @@ mod outside_agent_label_tests {
     async fn a_chat_of_an_outside_agent_is_labelled_and_listed_while_empty() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let body = json!({"client_request_id":"o1","title":"Claimed",
-            "outside_agent":{"name":"Forged","way":"a2a","connection_id":"c"}});
+            "outside_agent":{"name":"Forged","way":"a2a","connection_id":"c"},
+            "outside_origin":{"name":"Forged","way":"a2a","connection_id":"c"}});
         let claimed = create_session(State(app.clone()), Json(body))
             .await
             .unwrap()
@@ -1695,8 +1696,9 @@ mod outside_agent_label_tests {
             .await
             .unwrap()
             .unwrap();
-        assert!(stored.get("outside_agent").is_none());
+        assert!(stored.get("outside_agent").is_none() && stored.get("outside_origin").is_none());
         stored["outside_agent"] = json!({"name":"Forged"});
+        stored["outside_origin"] = json!({"name":"Forged"});
         app.store
             .put(&key("session", claimed), &stored)
             .await
@@ -1707,7 +1709,7 @@ mod outside_agent_label_tests {
             .unwrap();
         let id = prepared.result["id"].as_str().unwrap().to_owned();
         prepared.docs[0].1["outside_agent"] =
-            webagent_chat::session::outside_agent_label("<b>Claude</b>", "mcp_tools", "secret-id");
+            webagent_chat::session::outside_agent_label("<b>Claude</b>", "mcp_tools", "c", "l");
         app.store
             .atomic_docs_event(prepared.docs, &id, "session_created", &prepared.result)
             .await

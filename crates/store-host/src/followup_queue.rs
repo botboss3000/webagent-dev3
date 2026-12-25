@@ -5,7 +5,7 @@ use crate::StoreExt;
 use sqlx::Row;
 #[cfg(any(test, feature = "test-support"))]
 use webagent_access_host_storage::AccountsInit;
-use webagent_chat::followup::answers_outside;
+use webagent_chat::followup::{joins, next_run, outside_mark};
 use webagent_chat_host_storage::TaskListStore;
 use webagent_person_requests::requests;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
@@ -393,11 +393,7 @@ impl FollowupQueueStoreExt for Store {
             .as_array()
             .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
             .iter()
-            .any(|e| {
-                e["status"] == "pending"
-                    && e["review_status"] == "acceptable"
-                    && e["choice"] == "steer"
-            })
+            .any(joins)
         {
             return Err(anyhow!("Pending followup prevents terminal publication"));
         }
@@ -447,22 +443,16 @@ impl FollowupQueueStoreExt for Store {
         if choice == "next_run" && q["held"] == true {
             return Ok(false);
         }
-        let mut picked = q["entries"]
+        let entries = q["entries"]
             .as_array()
-            .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
-            .iter()
-            .filter(|e| {
-                e["status"] == "pending"
-                    && e["review_status"] == "acceptable"
-                    && e["choice"] == "steer"
-            })
-            .cloned()
-            .collect::<Vec<_>>();
+            .ok_or_else(|| anyhow!("Invalid follow-up queue"))?;
         // A new run for an outside agent is made of the answers it waits for alone: what else
         // waits, such as a message the person typed, joins it at its next step.
-        if choice != "steer" && picked.iter().any(answers_outside) {
-            picked.retain(answers_outside);
-        }
+        let picked = if choice == "steer" {
+            entries.iter().filter(|e| joins(e)).cloned().collect()
+        } else {
+            next_run(entries)
+        };
         if picked.is_empty() {
             return Ok(false);
         }
@@ -473,10 +463,17 @@ impl FollowupQueueStoreExt for Store {
             .collect();
         if choice != "steer" {
             // Before the slot is reserved, which records whether the run is an outside agent's.
-            if let Some(row) = rows.last() {
-                run["outside"] = requests::outside_of(&mut t, self, row)
+            let mut mark = outside_mark(&picked);
+            if let Some(row) = rows.last().filter(|_| mark.is_null()) {
+                mark = requests::outside_of(&mut t, self, row)
                     .await?
-                    .unwrap_or(Value::Null);
+                    .unwrap_or_default();
+            }
+            if let Some(run) = run.as_object_mut() {
+                run.remove("outside");
+                if mark.is_object() {
+                    run.insert("outside".into(), mark);
+                }
             }
         }
         self.legacy_followup_fence(&mut t, s, run).await?;
@@ -573,7 +570,7 @@ impl FollowupQueueStoreExt for Store {
         let typed = picked
             .iter()
             .rev()
-            .find(|e| e["platform_notice"].is_null() && !e["agent_message"].is_object());
+            .find(|e| webagent_chat::followup::typed(e));
         match typed {
             Some(entry) => next["auto_plus"]["typed_request"] = entry["id"].clone(),
             None if choice != "steer" => next["auto_plus"]["typed_request"] = Value::Null,
@@ -701,7 +698,9 @@ impl FollowupQueueStoreExt for Store {
             }
             self.write_document(&mut t, &k, &v).await?;
         }
-        self.legacy_message_meta(&mut t, &e, false).await?;
+        // A notice stored without a run (`delivered` from the start) waits for nothing.
+        self.legacy_message_meta(&mut t, &e, e["status"] == "delivered")
+            .await?;
         // A message the user sends while the agent works is a request too; a background
         // notice (build result, board note) is not.
         if !e["platform_notice"].is_object() {

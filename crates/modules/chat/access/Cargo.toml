@@ -18,6 +18,7 @@ webagent-chat = { path = ".." }
 webagent-chat-host-storage = { path = "../host-storage" }
 webagent-engine = { path = "../../engine", default-features = false }
 webagent-host-core = { path = "../../../host-core" }
+webagent-outside-agents-host-storage = { path = "../../outside_agents/host-storage" }
 webagent-storage-host = { path = "../../storage/host" }
 webagent-store-host = { path = "../../../store-host" }
 

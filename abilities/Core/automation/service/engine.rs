@@ -53,6 +53,10 @@ struct Definition {
     /// automation wherever it delivers.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin_session_id: Option<String>,
+    /// The outside agent whose run made or last changed this automation (the host's mark); its
+    /// runs go on for that agent and end with its connection. The person's own change clears it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin_outside: Option<Value>,
     #[serde(default)]
     creation_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -91,6 +95,15 @@ struct Occurrence {
     completion_receipts: BTreeMap<u64, Value>,
     #[serde(default)]
     last_error: Option<String>,
+    /// The outside agent that asked for this one run, as in [`Definition`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    origin_outside: Option<Value>,
+}
+/// The outside agent whose run makes this request, if one does.
+fn outside(context: &Value) -> Option<Value> {
+    Some(&context["origin_outside"])
+        .filter(|mark| mark.is_object())
+        .cloned()
 }
 #[derive(Deserialize)]
 struct Request {
@@ -450,6 +463,7 @@ fn queue(
             causal_chain: chain,
             completion_receipts: BTreeMap::new(),
             last_error: None,
+            origin_outside: d.origin_outside.clone(),
         },
     );
     Ok(())
@@ -567,6 +581,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     reminder: false,
                     destination: json!({"type":"existing_chat","session_id":sid}),
                     origin_session_id: None,
+                    origin_outside: None,
                     creation_digest: "main-notes-review-v1".into(),
                     main_notes_intent: None,
                     trigger: json!({"kind":"main_notes","source":"main_notes.updated"}),
@@ -673,6 +688,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                 reminder,
                 destination: destination(a, &r.context, reminder)?,
                 origin_session_id: r.context["session_id"].as_str().map(str::to_owned),
+                origin_outside: outside(&r.context),
                 trigger: t,
                 status: if cfg["require_approval"] == true {
                     "paused"
@@ -746,7 +762,9 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     return Err("inactive_definition".into());
                 }
                 let key = format!("{}:manual:{}", id, string(a, "request_id")?);
-                queue(state, &current, now, key, Value::Null, vec![])?;
+                let mut asked = current.clone();
+                asked.origin_outside = outside(&r.context).or(asked.origin_outside);
+                queue(state, &asked, now, key, Value::Null, vec![])?;
                 if current.status == "completed" {
                     state.definitions.get_mut(&id).unwrap().status = "active".into();
                 }
@@ -775,6 +793,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                         r.operation == "resume_automation" && r.context["interactive_user"] == true;
                     if r.operation == "resume_automation" {
                         d.last_error = None;
+                        d.origin_outside = outside(&r.context);
                     }
                     if d.trigger["kind"] == "event" && r.operation == "resume_automation" {
                         d.last_error = None;
@@ -813,6 +832,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     d.memory = a["memory"].clone();
                 }
                 "update_automation" => {
+                    d.origin_outside = outside(&r.context);
                     if let Some(intent) = a["main_notes_intent"].as_str() {
                         d.main_notes_intent = Some(intent.to_owned());
                     }
@@ -875,6 +895,34 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                 }
             }
             return Ok((json!(state.definitions[&id]), vec![], true));
+        }
+        // Host only: the outside agent behind this occurrence cannot have it done now. When its
+        // connection is over for good, the automation stops too.
+        "outside_refused" => {
+            let id = string(a, "occurrence_id")?;
+            let reason = string(a, "reason")?;
+            let o = state
+                .occurrences
+                .get_mut(&id)
+                .ok_or("occurrence_not_found")?;
+            if o.status != "queued" {
+                return Ok((json!(o), vec![], false));
+            }
+            o.status = "cancelled".into();
+            o.last_error = Some(reason.clone());
+            let (automation, asked_by) = (o.automation_id.clone(), o.origin_outside.clone());
+            let d = state.definitions.get_mut(&automation).ok_or("not_found")?;
+            d.last_error = Some(reason);
+            // One run asked for by another agent leaves the automation on. A one-time automation
+            // has no later time to ask again.
+            if d.origin_outside.is_some()
+                && d.origin_outside == asked_by
+                && (a["ended"] == true || d.trigger["kind"] == "once")
+            {
+                d.status = "paused".into();
+                d.revision += 1;
+            }
+            return Ok((json!(d), vec![], true));
         }
         "complete" | "admitted" => {
             let id = string(a, "occurrence_id")?;
@@ -1256,7 +1304,7 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
         } else {
             d.prompt.clone()
         };
-        admissions.push(json!({"occurrence_id":o.id,"automation_id":d.id,"revision":d.revision,"agent_id":d.agent_id,"session_id":d.destination["session_id"],"prompt":prompt,"reminder":d.reminder,"destination":d.destination,"memory":d.memory,"event":o.event,"causal_chain":o.causal_chain,"attempt":o.attempt}));
+        admissions.push(json!({"occurrence_id":o.id,"automation_id":d.id,"revision":d.revision,"agent_id":d.agent_id,"session_id":d.destination["session_id"],"prompt":prompt,"reminder":d.reminder,"destination":d.destination,"memory":d.memory,"event":o.event,"causal_chain":o.causal_chain,"attempt":o.attempt,"origin_outside":o.origin_outside}));
     }
     let next = state
         .definitions
@@ -1971,6 +2019,104 @@ mod removal_and_retry_tests {
                 .len(),
             1
         );
+    }
+    /// As [`call`], from a run of the outside agent `mark` names (null: the person's own).
+    fn call_for(state: &Value, op: &str, args: Value, mark: &Value) -> Value {
+        dispatch(
+            json!({"protocol":1,"operation":op,"args":args,"state":state,"now_ms":100000,"context":{"user_id":"u","agent_id":"a","session_id":"s","origin_outside":mark}}),
+        )
+    }
+    fn scheduled(trigger: Value, mark: &Value) -> Value {
+        call_for(
+            &json!({}),
+            "schedule_task",
+            json!({"request_id":"job","prompt":"p","trigger":trigger,"destination":{"kind":"silent"}}),
+            mark,
+        )["state"]
+            .clone()
+    }
+    #[test]
+    fn an_automation_stays_tied_to_the_outside_agent_until_the_person_changes_it() {
+        let mark = json!({"kind":"child","connection_id":"c1"});
+        let once = json!({"kind":"once","at_ms":99999});
+        let made = scheduled(once.clone(), &mark);
+        assert_eq!(made["definitions"]["job"]["origin_outside"], mark);
+        let tick = call_for(&made, "tick", json!({}), &Value::Null);
+        assert_eq!(tick["admissions"][0]["origin_outside"], mark);
+        for (op, args) in [
+            (
+                "update_automation",
+                json!({"id":"job","expected_revision":1,"prompt":"q"}),
+            ),
+            (
+                "resume_automation",
+                json!({"id":"job","expected_revision":1}),
+            ),
+        ] {
+            let own = call_for(&made, op, args.clone(), &Value::Null);
+            assert_eq!(own["ok"], true, "{op}");
+            assert!(own["state"]["definitions"]["job"]
+                .get("origin_outside")
+                .is_none());
+            let person = scheduled(once.clone(), &Value::Null);
+            assert!(person["definitions"]["job"].get("origin_outside").is_none());
+            let taken = call_for(&person, op, args, &mark);
+            assert_eq!(taken["state"]["definitions"]["job"]["origin_outside"], mark);
+        }
+        // Pausing changes nothing of who it works for.
+        let args = json!({"id":"job","expected_revision":1});
+        let paused = call_for(&made, "pause_automation", args, &Value::Null);
+        assert_eq!(
+            paused["state"]["definitions"]["job"]["origin_outside"],
+            mark
+        );
+    }
+    #[test]
+    fn a_refused_outside_agent_loses_one_run_and_when_it_is_gone_the_automation() {
+        let mark = json!({"kind":"child","connection_id":"c1"});
+        let cron = json!({"kind":"cron","expression":"0 9 * * *","timezone":"UTC"});
+        let now = json!({"id":"job","expected_revision":1,"request_id":"now"});
+        let refuse = |state: &Value, ended: bool| {
+            let tick = call_for(state, "tick", json!({}), &Value::Null);
+            let id = tick["admissions"][0]["occurrence_id"].clone();
+            assert!(id.is_string(), "{tick}");
+            let args = json!({"occurrence_id":id,"ended":ended,"reason":"why"});
+            let refused = call_for(
+                &tick["state"],
+                "outside_refused",
+                args.clone(),
+                &Value::Null,
+            );
+            let again = call_for(&refused["state"], "tick", json!({}), &Value::Null);
+            assert!(again["admissions"].as_array().unwrap().is_empty());
+            let repeated = call_for(&refused["state"], "outside_refused", args, &Value::Null);
+            assert_eq!(
+                repeated["state"]["definitions"],
+                refused["state"]["definitions"]
+            );
+            refused["state"]["definitions"]["job"].clone()
+        };
+        let asked = |maker: &Value, runner: &Value| {
+            let made = scheduled(cron.clone(), maker);
+            call_for(&made, "run_automation_now", now.clone(), runner)["state"].clone()
+        };
+        let own = asked(&mark, &Value::Null);
+        let skipped = refuse(&own, false);
+        assert_eq!(
+            (&skipped["status"], &skipped["last_error"]),
+            (&json!("active"), &json!("why"))
+        );
+        assert_eq!(refuse(&own, true)["status"], "paused");
+        // Run once by an outside agent: the person's own automation stays on, and so does the
+        // one another outside agent made.
+        assert_eq!(
+            refuse(&asked(&Value::Null, &mark), true)["status"],
+            "active"
+        );
+        let other = json!({"kind":"child","connection_id":"c2"});
+        assert_eq!(refuse(&asked(&mark, &other), true)["status"], "active");
+        let once = scheduled(json!({"kind":"once","at_ms":99999}), &mark);
+        assert_eq!(refuse(&once, false)["status"], "paused");
     }
     #[test]
     fn stale_and_repeated_completion_cannot_consume_retry_attempts() {

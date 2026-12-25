@@ -554,9 +554,37 @@ mod session {
     }
 
     #[test]
+    fn a_message_of_an_outside_agents_work_starts_its_own_run_after_the_others() {
+        use crate::followup::{joins, next_run, outside_mark};
+        let entry = |id: &str| json!({"id":id,"status":"pending","review_status":"acceptable","choice":"steer"});
+        let ids = |entries: &[Value]| -> Vec<String> {
+            let picked = next_run(entries);
+            let ids = picked.iter().filter_map(|e| e["id"].as_str());
+            ids.map(str::to_owned).collect()
+        };
+        let mut sent = entry("sent");
+        sent["own_run"] = json!(true);
+        sent["agent_message"] = json!({"text":"Do this"});
+        sent["template"] = json!({"outside":{"kind":"child"}});
+        let mut second = sent.clone();
+        second["id"] = json!("second");
+        assert!(!joins(&sent) && joins(&entry("typed")));
+        let all = [sent.clone(), entry("typed"), second.clone(), entry("more")];
+        assert_eq!(ids(&all), ["typed", "more"]);
+        assert_eq!(ids(&[sent.clone(), second]), ["sent"]);
+        assert_eq!(outside_mark(&[sent.clone()]), json!({"kind":"child"}));
+        assert!(outside_mark(&[sent.clone(), entry("typed")]).is_null());
+        let mut answer = entry("answer");
+        answer["request_rows"] = json!(["row"]);
+        assert_eq!(ids(&[sent.clone(), entry("typed"), answer]), ["answer"]);
+        sent["status"] = json!("delivered");
+        assert!(ids(&[sent]).is_empty());
+    }
+
+    #[test]
     fn an_outside_agents_name_is_short_plain_text() {
         let label = |name: &str| {
-            let label = outside_agent_label(name, "a2a", "c");
+            let label = outside_agent_label(name, "a2a", "c", "l");
             label["name"].as_str().unwrap().to_owned()
         };
         assert_eq!(label(" Cla\u{202e}ude\n\u{200b}Code\u{7} "), "Claude Code");

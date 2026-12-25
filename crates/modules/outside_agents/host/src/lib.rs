@@ -1,6 +1,6 @@
-//! Connections of outside agents (docs/outside-agents.md): the only writer of
-//! `outside_connections`, `outside_tokens`, `handover_links` and `handover_pages`, and the check of the person's present rights
-//! that every use of a connection repeats. Times are Unix seconds, given by the caller.
+//! Connections of outside agents (docs/outside-agents.md): how one is made, renewed and given
+//! up, and the links and pages through which its person answers. The stored records and the check of the person's present rights that every use repeats
+//! are in `host-storage`. Times are Unix seconds, given by the caller.
 mod clients;
 mod consent;
 mod handover;
@@ -9,8 +9,6 @@ mod https;
 mod links;
 mod routes;
 mod service;
-mod standing;
-mod store;
 mod tokens;
 
 pub use clients::{client, Unknown};
@@ -18,9 +16,12 @@ pub use handover::{from_page, page_bearer, page_record};
 pub use links::{link_for, Handed, Renew, PAGE_KEY};
 pub use routes::{public_router, signed_in_router};
 pub use service::service;
-pub use standing::{carried_on, check, still_open};
+pub use standing::check;
 pub use store::{end, pass, schema};
 pub use tokens::{exchange, issue_code, refresh, revoke, Exchange, Refresh, Refusal, Tokens};
+pub use webagent_outside_agents_host_storage::{carried_on, still_open, Carried};
+
+use webagent_outside_agents_host_storage::{standing, store};
 
 #[cfg(test)]
 mod consent_tests;

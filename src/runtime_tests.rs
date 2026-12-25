@@ -37,6 +37,7 @@ mod handover_tests;
 mod live_access_statements_tests;
 mod models_tests;
 mod outside_runs_tests;
+pub(crate) use outside_runs_tests::{connected, label_chat, switches};
 mod publication_tests;
 mod routes_tests;
 mod runs_tests;

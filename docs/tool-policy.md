@@ -316,8 +316,8 @@ asked for this action and which of their messages did
   (details that must match, at most 300 characters), `show` and `hide` (parameters always
   shown in full, or never shown). Only a critical tool may have one, and it cannot loosen
   the rule.
-- **Runs of an outside agent** (`run.outside`, docs/outside-agents.md; nothing can start one
-  yet): no model is asked and the call never passes, because words an outside agent sent are not
+- **Runs of an outside agent** (`run.outside`, docs/outside-agents.md; no address
+  starts one yet): no model is asked and the call never passes, because words an outside agent sent are not
   the person's own request. Enforcing, it waits for the person in every mode; recording, it is
   recorded and the execution mode decides (`outside::guard_record`).
 - **Models:** the agent's Decision model (a System One decision model such as TypeSafe

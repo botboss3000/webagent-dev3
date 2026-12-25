@@ -166,6 +166,15 @@ approval, expiry (86,400 s) and taking the slot back (`scheduler.rs:107-150`); e
 **By kind.** The no-model rules of 6.1 (no phase `model`, no model grant, always foreground, no task gate, stopped means cancelled, fewer events) hold for `kind: "call"` only. `ask` and `child` are ordinary model runs with a pinned plan: their ordinary model grant is asked **and** `outside_allowed`.
 Critical calls (6.3), saved approvals and the ledger origin (6.5) are the same for all three kinds. The engine part is release R2; the answer for all kinds is release R3 of the overview.
 
+**Built (R3).** `outside_allowed` (`crates/modules/chat/access`) says yes only while the run's person, way and chat fit its connection and that connection stands; a read
+fault is an error, never a yes. What such a run causes carries a mark of kind `child`:
+
+- **Chats, sub-agents and messages:** an opened chat keeps `outside_origin`. A message waits for a run of its own (`own_run` in the queue) and never joins a run the person started.
+- **Notices** in a chat of the outside agent, or in one its work opened: the run goes on for the connection. A switch off: the notice waits. Connection over: the text is
+  stored in the chat and no run starts. An answer to a request goes on for the run that asked. A run that also holds something the person typed is the person's.
+- **Automations and watches:** `origin_outside` is set when an outside agent's run makes, changes or resumes one, and cleared when the person does. A switch off: that one run is
+  skipped (a one-time automation is paused). Connection cancelled: the automation is paused and says why.
+
 New method on the engine port `ChatAuthority` (`ENG/runtime/ports.rs:137` region), **default `Ok(false)`**. The host side (`crates/modules/chat/access/src/lib.rs:372` region) returns true only if all hold:
 app-wide switch on; `access.admitted()`; the switch of the run's own `way` in `access.capability_level.outside_access`; the connection passes `still_open` (`access.md` 5). For `ask` and `call` person, agent and way must equal the connection's, and the chat's line must be the connection's.
 A `child` may run on another agent of the person or in another chat: there the connection's own agent and level are checked for the switch, and the ordinary access check covers the agent the child runs on.

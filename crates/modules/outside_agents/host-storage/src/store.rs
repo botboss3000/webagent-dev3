@@ -45,23 +45,23 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
-    crate::links::schema(pool).await
+    crate::handover::schema(pool).await
 }
 
 /// Only this digest of a token is stored.
-pub(crate) fn digest(token: &str) -> Vec<u8> {
+pub fn digest(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
 /// The sealed part of a connection's row.
 #[derive(Serialize, Deserialize)]
-pub(crate) struct Sealed {
+pub struct Sealed {
     pub resource: String,
     pub client: ClientFacts,
     pub basis: Basis,
 }
 
-pub(crate) fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Connection> {
+pub fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Connection> {
     let sealed: Sealed = serde_json::from_value(store.unseal(&row.get::<Vec<u8>, _>("value"))?)?;
     let way = Way::parse(row.get("way")).ok_or_else(|| anyhow!("Unknown connection way"))?;
     let ended = match row.get::<Option<i64>, _>("ended_at") {
@@ -90,7 +90,7 @@ pub(crate) fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Con
     })
 }
 
-pub(crate) async fn connection(store: &StorageStore, id: &str) -> Result<Option<Connection>> {
+pub async fn connection(store: &StorageStore, id: &str) -> Result<Option<Connection>> {
     sqlx::query("SELECT * FROM outside_connections WHERE id=?")
         .bind(id)
         .fetch_optional(&store.app_pool)
@@ -100,7 +100,7 @@ pub(crate) async fn connection(store: &StorageStore, id: &str) -> Result<Option<
 }
 
 /// An entry of the access audit; ids, way and reason only, never a token.
-pub(crate) async fn audit(
+pub async fn audit(
     store: &StorageStore,
     conn: &mut SqliteConnection,
     kind: &str,
@@ -123,7 +123,7 @@ pub async fn end(store: &StorageStore, id: &str, reason: EndReason, now: i64) ->
     Ok(ended)
 }
 
-pub(crate) async fn end_in(
+pub async fn end_in(
     store: &StorageStore,
     conn: &mut SqliteConnection,
     id: &str,
@@ -146,7 +146,7 @@ pub(crate) async fn end_in(
         .bind(id)
         .execute(&mut *conn)
         .await?;
-    crate::links::end_for_connection(conn, id, now).await?;
+    crate::handover::end_for_connection(conn, id, now).await?;
     let detail = json!({"connection_id":id,"user_id":row.get::<String, _>("user_id"),
         "agent_id":row.get::<String, _>("agent_id"),"way":row.get::<String, _>("way"),
         "reason":reason.as_str()});
@@ -184,5 +184,5 @@ pub async fn pass(store: &StorageStore, now: i64) -> Result<()> {
     .bind(PASS_ROWS)
     .execute(&store.app_pool)
     .await?;
-    crate::links::pass(store, now, PASS_ROWS).await
+    crate::handover::pass(store, now, PASS_ROWS).await
 }

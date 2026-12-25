@@ -12,6 +12,8 @@ use webagent_app_state::App;
 pub use webagent_app_state::SessionAccess;
 pub use webagent_chat::shared::{AccessKind, SessionAuthorityDenied, SharedChatPolicy};
 use webagent_chat_host_storage::SharedChatStore;
+/// Which runs are an outside agent's, and which of them have no model.
+pub use webagent_engine::runtime::outside;
 use webagent_host_core::key;
 use webagent_store_host::participation::ParticipationStoreExt;
 use webagent_store_host::Store;
@@ -95,6 +97,21 @@ pub async fn live_access(
         }
     }
     Ok(access)
+}
+
+/// Whether the outside agent that started `run` (`run.outside`) may still have it done, read
+/// live from its connection and the chat (docs/outside-agents.md). The person's access to the
+/// agent of `run` is the caller's to check.
+pub async fn outside_allowed(store: &Store, run: &Value) -> Result<bool> {
+    let user = run["requester_user_id"]
+        .as_str()
+        .unwrap_or(store.current_user_id());
+    let session = match run["session_id"].as_str() {
+        Some(sid) => store.get(&key("session", sid)).await?.unwrap_or_default(),
+        None => Value::Null,
+    };
+    let now = i64::try_from(webagent_host_core::now())?;
+    webagent_outside_agents_host_storage::allowed(&store.0, user, run, &session, now).await
 }
 
 /// The controls this chat's reader holds. Without an access record the caller is not a person's
@@ -406,6 +423,14 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
     }
     fn messaging_owns(name: &str) -> bool {
         webagent_chat::messaging::owns(name)
+    }
+    fn outside_allowed<'a>(
+        &'a self,
+        store: &'a Store,
+        run: &'a Value,
+        _access: &'a webagent_access::authority::LiveAccess,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
+        outside_allowed(store, run)
     }
 
     fn participation_allows_run<'a>(

@@ -309,18 +309,9 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
             .await?;
         return Ok(());
     }
-    // Steers left when a run ended start the next run together.
-    let ready = |e: &&Value| {
-        e["status"] == "pending" && e["review_status"] == "acceptable" && e["choice"] == "steer"
-    };
-    // The answer an outside agent waits for starts its own run first (`followup_consume`).
-    let answers = |e: &&Value| ready(e) && webagent_chat::followup::answers_outside(e);
-    let queued = entries(&q);
-    let Some(e) = queued
-        .iter()
-        .find(answers)
-        .or_else(|| queued.iter().find(ready))
-    else {
+    // Steers left when a run ended start the next run together (`followup_consume`).
+    let picked = webagent_chat::followup::next_run(entries(&q));
+    let Some(e) = picked.first() else {
         return Ok(());
     };
     let agent = e["agent_id"].as_str().unwrap_or("shared_default");

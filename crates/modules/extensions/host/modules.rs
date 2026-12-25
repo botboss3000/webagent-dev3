@@ -340,7 +340,7 @@ fn request(
     scope: &Value,
 ) -> Value {
     json!({"protocol":1,"operation":op,"args":args,"state":state,"now_ms":now()*1000,
-        "context":{"user_id":app.store.current_user_id(),"agent_id":scope["agent_id"],"session_id":scope["session_id"],"settings":scope["settings"],"startup":scope["startup"],"origin_occurrence":scope["origin_occurrence"],"interactive_user":scope["interactive_user"],"time_zone":scope["time_zone"],"generation":gen,"administrator":admin,"dispatch_authorized":dispatch,"module_id":id,"latest_event_seq":scope["latest_event_seq"],"event_scan_cursor":scope["event_scan_cursor"],"readable_agents":scope["readable_agents"]}})
+        "context":{"user_id":app.store.current_user_id(),"agent_id":scope["agent_id"],"session_id":scope["session_id"],"settings":scope["settings"],"startup":scope["startup"],"origin_occurrence":scope["origin_occurrence"],"interactive_user":scope["interactive_user"],"time_zone":scope["time_zone"],"generation":gen,"administrator":admin,"dispatch_authorized":dispatch,"module_id":id,"latest_event_seq":scope["latest_event_seq"],"event_scan_cursor":scope["event_scan_cursor"],"readable_agents":scope["readable_agents"],"origin_outside":scope["origin_outside"]}})
 }
 // Caller input never supplies this read authority. Filter before package pagination.
 fn scoped_read_operation(op: &str) -> bool {
@@ -801,8 +801,10 @@ pub(crate) async fn tool_call(
     let mut scope = execution_scope(&scoped, &agent, Some(sid), false).await?;
     scope["main_notes_binding_verified"] =
         json!(args.get("main_notes_action").is_some_and(|v| !v.is_null()));
+    let run = app.run(rid).await?;
+    // An automation that an outside agent's run makes or changes stays tied to its connection.
+    scope["origin_outside"] = webagent_outside_agents::child(&run["outside"]);
     if name == "remember_automation_state" {
-        let run = app.run(rid).await?;
         if run["module_binding"]["id"] != "automation"
             || run["requester_user_id"] != shared_chat::actor(app)
             || !run["module_binding"]["automation_id"].is_string()
@@ -973,7 +975,13 @@ pub(crate) async fn call_api(
     let op = required(&body, "action", 64)?;
     if matches!(
         op,
-        "tick" | "deactivate" | "reserve_delivery" | "execute_delivery" | "admitted" | "complete"
+        "tick"
+            | "deactivate"
+            | "reserve_delivery"
+            | "execute_delivery"
+            | "admitted"
+            | "complete"
+            | "outside_refused"
     ) {
         return Err(bad("Internal operation"));
     }
@@ -1107,9 +1115,40 @@ fn separate_automation_message(
         }
     }
 }
+/// What became of one due occurrence.
+enum Admitted {
+    /// Its run was admitted.
+    Run(Value),
+    /// The outside agent behind it cannot have it done now; `ended`: never again.
+    OutsideRefused { ended: bool, reason: String },
+}
+/// The mark of the run an occurrence starts (`run.outside`): null for the person's own
+/// automation, an error text when the outside agent behind it cannot have it done now.
+async fn occurrence_outside(
+    app: &App,
+    origin: &Value,
+) -> Result<std::result::Result<Value, Admitted>> {
+    use webagent_outside_agents_host_storage::{carried_on, Carried};
+    if origin.is_null() {
+        return Ok(Ok(Value::Null));
+    }
+    let connection = origin["connection_id"].as_str().unwrap_or("");
+    let carried = carried_on(&app.store.0, connection, i64::try_from(now())?).await?;
+    let name = webagent_engine::runtime::outside::client_name(&json!({"outside":origin}));
+    let refused = |ended, state: &str| {
+        let reason = format!("The outside agent {name} that made this {state}.");
+        Ok(Err(Admitted::OutsideRefused { ended, reason }))
+    };
+    match carried {
+        Carried::On(connection) => Ok(Ok(webagent_outside_agents::child_of(&connection))),
+        Carried::Paused => refused(false, "may not use the app now"),
+        Carried::Expired => refused(false, "has to be connected again"),
+        Carried::Ended => refused(true, "is no longer connected"),
+    }
+}
 // Admission uses the ordinary preparation path; occurrence receipts commit with
 // the new message/run/review. A crashed package never grants executable authority.
-async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Value> {
+async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Admitted> {
     let oid = admission["occurrence_id"]
         .as_str()
         .ok_or_else(|| anyhow!("Occurrence missing"))?;
@@ -1145,8 +1184,12 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Valu
     let attempt = admission["attempt"].as_u64().unwrap_or(0);
     let receipt = format!("receipt:module:{id}:{}", digest(&json!([oid, attempt])));
     if let Some(saved) = app.store.get(&receipt).await? {
-        return Ok(saved["result"].clone());
+        return Ok(Admitted::Run(saved["result"].clone()));
     }
+    let outside = match occurrence_outside(app, &occurrence["origin_outside"]).await? {
+        Ok(mark) => mark,
+        Err(refused) => return Ok(refused),
+    };
     if generation(id)? != gen {
         return Err(anyhow!("Module generation changed"));
     }
@@ -1207,6 +1250,15 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Valu
     } else {
         None
     };
+    if let Some(session) = session.as_mut().filter(|_| outside.is_object()) {
+        let origin = webagent_outside_agents::origin(&outside);
+        session.value["outside_origin"] = origin.clone();
+        for (key, record) in &mut session.docs {
+            if key.starts_with("session:") {
+                record["outside_origin"] = origin.clone();
+            }
+        }
+    }
     if kind == "silent" {
         if let Some(session) = session.as_mut() {
             session.value["module_silent"] = json!(true);
@@ -1255,6 +1307,7 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Valu
             record["run"]["module_silent"] = json!(kind == "silent");
         }
     }
+    crate::session_messaging::mark_outside(&mut prepared.docs, &outside);
     prepared.message["module_silent"] = json!(kind == "silent");
     let mut result = prepared.result.clone();
     result["session_id"] = json!(sid);
@@ -1280,7 +1333,7 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Valu
     }
     result["attempt"] = json!(attempt);
     wake::notify(app).await;
-    Ok(result)
+    Ok(Admitted::Run(result))
 }
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
@@ -1775,10 +1828,14 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
         envelope["admission_results"] = json!({});
     }
     let mut acknowledged = Vec::new();
+    let mut refused = Vec::new();
     let proposals = envelope["pending"].as_array().cloned().unwrap_or_default();
     for admission in proposals.iter().take(256) {
         match admit(app, id, &gen, admission).await {
-            Ok(result) => {
+            Ok(Admitted::OutsideRefused { ended, reason }) => refused.push(
+                json!({"occurrence_id":admission["occurrence_id"],"ended":ended,"reason":reason}),
+            ),
+            Ok(Admitted::Run(result)) => {
                 let oid = admission["occurrence_id"].as_str().unwrap_or("").to_owned();
                 envelope["admission_results"][&oid] = result;
                 acknowledged.push((oid, admission["attempt"].as_u64().unwrap_or(0)));
@@ -1811,6 +1868,10 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
             json!({}),
         )
         .await?;
+    }
+    for args in refused {
+        let scope = json!({});
+        perform(app, id, "outside_refused", args, None, None, true, scope).await?;
     }
     Ok(if id == "automation" {
         (
@@ -2179,6 +2240,7 @@ mod tests {
             "deactivate",
             "reserve_delivery",
             "execute_delivery",
+            "outside_refused",
         ] {
             let error = call_api(
                 Extension(app.clone()),
@@ -2206,6 +2268,38 @@ mod tests {
         let write = package_lock(&app, "automation", true).unwrap();
         assert!(package_lock(&app, "automation", false).is_err());
         drop(write);
+    }
+    /// The run an automation starts for an outside agent carries its connection's mark; it is
+    /// refused while a switch is off, and for good once the connection is cancelled.
+    #[tokio::test]
+    async fn an_outside_agents_automation_runs_only_while_its_connection_stands() {
+        use crate::runtime_tests::{connected, switches};
+        use webagent_outside_agents::{EndReason, Way};
+        let (_fixture, app) = crate::runtime_tests::fixture().await;
+        let asked = |origin: Value| {
+            let app = &app;
+            async move { occurrence_outside(app, &origin).await.unwrap() }
+        };
+        assert!(matches!(asked(Value::Null).await, Ok(Value::Null)));
+        let connection = connected(&app, Way::McpTools).await;
+        let mark = webagent_outside_agents::child_of(&connection);
+        assert!(matches!(asked(mark.clone()).await, Ok(given) if given == mark));
+        switches(&app, Way::McpTools, false, true).await;
+        let refused = asked(mark.clone()).await;
+        let Err(Admitted::OutsideRefused { ended, reason }) = refused else {
+            panic!("allowed with the switch off");
+        };
+        assert!(!ended && reason.contains("Claude"), "{reason}");
+        switches(&app, Way::McpTools, true, true).await;
+        let at = i64::try_from(now()).unwrap();
+        webagent_outside_agents_host::end(&app.store, &connection.id, EndReason::Person, at)
+            .await
+            .unwrap();
+        let refused = asked(mark).await;
+        assert!(matches!(
+            refused,
+            Err(Admitted::OutsideRefused { ended: true, .. })
+        ));
     }
     #[tokio::test]
     async fn a_deleted_or_refused_agent_does_not_stop_the_persons_other_automations() {

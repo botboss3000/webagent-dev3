@@ -142,8 +142,10 @@ impl<
             .into_iter()
             .flatten()
             .filter(|e| {
-                // Background notices join at the next step without cutting off work.
+                // Background notices join at the next step without cutting off work; a message
+                // of an outside agent's work waits for a run of its own.
                 e["choice"] == "steer"
+                    && e["own_run"] != true
                     && e["status"] == "pending"
                     && e["review_status"] == "acceptable"
                     && (notices || e["platform_notice"].is_null())

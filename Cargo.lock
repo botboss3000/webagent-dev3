@@ -2887,6 +2887,7 @@ dependencies = [
  "webagent-chat-host-storage",
  "webagent-engine",
  "webagent-host-core",
+ "webagent-outside-agents-host-storage",
  "webagent-storage-host",
  "webagent-store-host",
 ]
@@ -3747,12 +3748,31 @@ dependencies = [
  "webagent-host-core",
  "webagent-notifications-host-storage",
  "webagent-outside-agents",
+ "webagent-outside-agents-host-storage",
  "webagent-person-requests",
  "webagent-platform",
  "webagent-push",
  "webagent-storage-host",
  "webagent-store-host",
  "webagent-webapp",
+]
+
+[[package]]
+name = "webagent-outside-agents-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "sha2",
+ "sqlx",
+ "tracing",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-accounts-host",
+ "webagent-configuration",
+ "webagent-outside-agents",
+ "webagent-storage-host",
 ]
 
 [[package]]
@@ -4085,6 +4105,7 @@ dependencies = [
  "webagent-notifications-host-storage",
  "webagent-outside-agents",
  "webagent-outside-agents-host",
+ "webagent-outside-agents-host-storage",
  "webagent-person-requests",
  "webagent-platform",
  "webagent-provider-contracts",

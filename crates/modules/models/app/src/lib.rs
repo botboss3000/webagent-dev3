@@ -7,6 +7,7 @@ use anyhow::{anyhow, Result};
 use serde_json::Value;
 use std::future::Future;
 use webagent_app_chat_access as shared_chat;
+use webagent_app_chat_access::outside;
 use webagent_app_state::App;
 use webagent_models::model_selection::{Candidate, SelectionPlan};
 use webagent_models::provider::ProviderSelection;
@@ -265,10 +266,22 @@ async fn pin_model_plan(app: &App, plan: &mut SelectionPlan) -> Result<()> {
         .await
 }
 async fn run_model_authorized(app: &App, run: &Value) -> bool {
-    // The live check of an outside agent's run is the engine's (`run_model_grant`); without it
-    // the answer is no.
-    if !run["outside"].is_null() {
-        return false;
+    // As in the engine's `run_model_grant`: an outside agent's run is asked about first, and a
+    // direct call has no model to authorize.
+    if outside::started(run) {
+        match shared_chat::outside_allowed(&app.store, run).await {
+            Ok(true) if outside::call(run) => return true,
+            Ok(true) => {}
+            Ok(false) => return false,
+            Err(error) => {
+                tracing::warn!(
+                    run_id = run["id"].as_str().unwrap_or("unknown"),
+                    %error,
+                    "Outside agent check failed"
+                );
+                return false;
+            }
+        }
     }
     match run_candidate(app, run).await {
         Ok(_) => true,

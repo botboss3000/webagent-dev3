@@ -11,7 +11,7 @@ use webagent_storage_host::StorageStore;
 const USED_EVERY: i64 = 5 * 60;
 
 /// What a person may do on an agent through one way at this moment.
-pub(crate) enum Rights {
+pub enum Rights {
     Open,
     Paused(Pause),
     /// A connection resting on this basis is over.
@@ -57,17 +57,31 @@ pub async fn still_open(store: &StorageStore, id: &str, now: i64) -> Result<Stan
     }
 }
 
+/// Whether work that a connection caused earlier may start now.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Carried {
+    /// For this connection: the one that caused it, or the person's newest one of its line.
+    On(Box<Connection>),
+    /// Not while a switch is off or the person may not use the agent.
+    Paused,
+    /// The 30 days are over and the person has not connected the app again yet.
+    Expired,
+    /// Never: the connection ended for another reason, or nobody knows it any more.
+    Ended,
+}
+
 /// The connection that work which connection `id` caused earlier starts under now (a notice, an
-/// automation): itself while open or paused; after its 30 days the person's newest open one of
-/// the same line; none when it ended for any other reason, and the work does not start.
-pub async fn carried_on(store: &StorageStore, id: &str, now: i64) -> Result<Option<Connection>> {
+/// automation): itself while open; after its 30 days the person's newest open one of the same
+/// line; none when it ended for any other reason.
+pub async fn carried_on(store: &StorageStore, id: &str, now: i64) -> Result<Carried> {
     let Some(first) = connection(store, id).await? else {
-        return Ok(None);
+        return Ok(Carried::Ended);
     };
     match standing(store, first.clone(), now).await? {
-        Standing::Open(_) | Standing::Paused(_) => return Ok(Some(first)),
+        Standing::Open(connection) => return Ok(Carried::On(connection)),
+        Standing::Paused(_) => return Ok(Carried::Paused),
         Standing::Ended(EndReason::Expired) => {}
-        Standing::Ended(_) => return Ok(None),
+        Standing::Ended(_) => return Ok(Carried::Ended),
     }
     let row = sqlx::query(
         "SELECT * FROM outside_connections WHERE user_id=? AND agent_id=? AND way=? AND line_id=? \
@@ -81,21 +95,19 @@ pub async fn carried_on(store: &StorageStore, id: &str, now: i64) -> Result<Opti
     .fetch_optional(&store.app_pool)
     .await?;
     let Some(row) = row else {
-        return Ok(None);
+        return Ok(Carried::Expired);
     };
-    let next = connection_of(store, &row)?;
-    Ok(match standing(store, next.clone(), now).await? {
-        Standing::Open(_) | Standing::Paused(_) => Some(next),
-        Standing::Ended(_) => None,
-    })
+    Ok(
+        match standing(store, connection_of(store, &row)?, now).await? {
+            Standing::Open(connection) => Carried::On(connection),
+            Standing::Paused(_) => Carried::Paused,
+            Standing::Ended(_) => Carried::Ended,
+        },
+    )
 }
 
 /// How `connection` stands, ending it here when its basis is gone.
-pub(crate) async fn standing(
-    store: &StorageStore,
-    connection: Connection,
-    now: i64,
-) -> Result<Standing> {
+pub async fn standing(store: &StorageStore, connection: Connection, now: i64) -> Result<Standing> {
     if let Some(reason) = connection.over(now) {
         return Ok(Standing::Ended(reason));
     }
@@ -120,7 +132,7 @@ pub(crate) async fn standing(
 /// The live rights, read anew each time: the account, the app-wide switch, the access to the
 /// agent, the level the person was shown and the level's switch, in this order. A read that
 /// fails is an error, never "no access".
-pub(crate) async fn rights(
+pub async fn rights(
     store: &StorageStore,
     user: &str,
     agent: &str,
@@ -141,6 +153,12 @@ pub(crate) async fn rights(
     }
     if !Settings::live(&store.read_access_policy()?).enabled {
         return Ok(Rights::Paused(Pause::AppOff));
+    }
+    if only_designer(
+        webagent_configuration::designer::assigned().as_deref(),
+        agent,
+    ) {
+        return Ok(Rights::Paused(Pause::NoAccess));
     }
     let access = match store.live_access(user, agent).await {
         Ok(access) => access,
@@ -173,6 +191,12 @@ pub(crate) async fn rights(
     })
 }
 
+/// The app's Designer agent is used from the Chat designer alone (docs/designer-agent.md): outside
+/// agents get the answer of an agent they may not use.
+fn only_designer(designer: Option<&str>, agent: &str) -> bool {
+    designer == Some(agent)
+}
+
 /// "Last used" is only shown to the person, so a failed write does not refuse the call.
 async fn note_use(store: &StorageStore, connection: &Connection, now: i64) {
     if connection
@@ -188,5 +212,17 @@ async fn note_use(store: &StorageStore, connection: &Connection, now: i64) {
         .await;
     if let Err(error) = written {
         tracing::warn!(%error, "could not record the use of an outside connection");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::only_designer;
+
+    #[test]
+    fn only_the_assigned_designer_is_closed_to_outside_agents() {
+        assert!(only_designer(Some("designer"), "designer"));
+        assert!(!only_designer(Some("designer"), "helper"));
+        assert!(!only_designer(None, "designer"));
     }
 }

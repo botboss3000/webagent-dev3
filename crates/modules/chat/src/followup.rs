@@ -15,6 +15,55 @@ pub fn answers_outside(e: &Value) -> bool {
         .as_array()
         .is_some_and(|rows| !rows.is_empty())
 }
+/// Whether queue entry `e` waits to join work: the running run at its next step, or the next
+/// run. One marked `own_run` (a message that an outside agent's work sent) joins no run: it
+/// starts its own, so its words never become part of what the person asked for.
+pub fn joins(e: &Value) -> bool {
+    ready(e) && e["own_run"] != true
+}
+
+/// Whether queue entry `e` may be delivered.
+pub fn ready(e: &Value) -> bool {
+    e["status"] == "pending" && e["review_status"] == "acceptable" && e["choice"] == "steer"
+}
+
+/// The entries the next run is made of, in this order: the answers an outside agent waits for,
+/// alone; what joins a run, together; one message that starts its own run.
+pub fn next_run(entries: &[Value]) -> Vec<Value> {
+    let pick = |test: fn(&Value) -> bool| -> Vec<Value> {
+        entries.iter().filter(|e| test(e)).cloned().collect()
+    };
+    let answers = pick(|e| ready(e) && answers_outside(e));
+    if !answers.is_empty() {
+        return answers;
+    }
+    let together = pick(joins);
+    if !together.is_empty() {
+        return together;
+    }
+    pick(ready).into_iter().take(1).collect()
+}
+
+/// Whether the person wrote entry `e` themself.
+pub fn typed(e: &Value) -> bool {
+    e["platform_notice"].is_null() && !e["agent_message"].is_object()
+}
+
+/// The mark of the run that `picked` starts (`run.outside`) when no stored request names one: of
+/// the notice or message that carries one. Null when the person wrote one of them: the run is
+/// theirs.
+pub fn outside_mark(picked: &[Value]) -> Value {
+    if picked.iter().any(typed) {
+        return Value::Null;
+    }
+    let marks = picked.iter().map(|e| &e["template"]["outside"]);
+    marks
+        .filter(|mark| mark.is_object())
+        .last()
+        .cloned()
+        .unwrap_or_default()
+}
+
 pub fn public_entry(e: &Value) -> Value {
     json!({
         "id": e["id"],

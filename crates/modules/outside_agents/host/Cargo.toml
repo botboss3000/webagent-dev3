@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 # Connections of outside agents: the public addresses their apps sign in at, sign-in codes,
-# tokens and their renewal, ending a connection, the check of the person's present rights at every
-# use, and the links and pages through which the person answers.
+# tokens and their renewal, ending a connection, and the check of the person's present rights at
+# every use.
 [dependencies]
 anyhow = "1"
 axum = "0.8"
@@ -30,6 +30,7 @@ webagent-chat-host-storage = { path = "../../chat/host-storage" }
 webagent-host-core = { path = "../../../host-core" }
 webagent-notifications-host-storage = { path = "../../notifications/host-storage" }
 webagent-outside-agents = { path = ".." }
+webagent-outside-agents-host-storage = { path = "../host-storage" }
 webagent-person-requests = { path = "../../chat/person_requests" }
 webagent-platform = { path = "../../../platform" }
 webagent-push = { path = "../../notifications/push" }
