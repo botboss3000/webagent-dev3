@@ -21,7 +21,7 @@ inline scripts, and they load in this order:
 | File | Holds |
 | --- | --- |
 | `landing.html`, `landing.css` | Markup and styles, light and dark |
-| `landing.js` | The demos and their wheel, sample dates, header links, jumps between sections, the scroll rail |
+| `landing.js` | The demos and their wheel, sample dates, header links, jumps between sections, the scroll rail, the Down and Up keys |
 | `hero.js` | The street at the top of the page, its drawing tools and the first three businesses |
 | `thread.js` | The silk strips under the headings of the lower sections |
 | `motion.js` | The interactive pieces in Safety, How it works, FAQ and Pricing |
@@ -46,7 +46,13 @@ header links Demos, Safety, FAQ and Pricing.
 - **Demos:** the first one is already in place under the street. Skip the demos goes to
   Safety. Sample dates count from today (`DT` in `landing.js`).
 - **Lower sections:** Safety, How it works and FAQ each rest in place for about a third of a
-  screen before the next one (`.keep`, `rests()`).
+  screen before the next one (`.keep`, `rests()`). From 1000 px wide, each of them and Pricing
+  is one screen high with its content in the middle, so no other section shows beside it and
+  nothing is left to scroll after Pricing. A window too short for a section scrolls through it.
+- **Down and Up keys:** one press (or Page Down, Page Up) moves one whole view (`views()`,
+  `step()`): the street, each demo with its chat open and then minimized, More demos, then each
+  lower section. A section taller than the window gets a stop for each screenful. The keys keep
+  their usual job in a text box with text in it, on a slider and in a list of choices.
 - **Jumps:** a header link, Skip the demos or a tap on the rail scrolls one screen straight to
   the section, up or down, without showing what lies between (`leap()`).
 - **Reduced motion:** still drawings, and jumps with no animation. Drawings off screen pause.

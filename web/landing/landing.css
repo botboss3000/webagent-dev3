@@ -1885,3 +1885,16 @@ body.rm .step{display:none}
 @media (min-width:861px){.est{flex-wrap:nowrap}.est label,.est output{white-space:nowrap}.est output{min-width:7.6em}.est input{min-width:0}}
 @media (min-width:861px) and (max-width:1120px){.plan{padding-left:18px;padding-right:18px}.amt span{font-size:12.5px}.bill button{font-size:12.5px;gap:4px;padding:0 5px}.bill em{font-size:10px;padding:2px 5px}.popb,.fitb{font-size:11px;padding-left:8px;padding-right:8px}}
 @media (max-width:345px){.est label,.est output,.est #conv-r{font-size:14.5px}.amt span{font-size:12.5px}.bill button{font-size:12.5px;gap:4px;padding:0 5px}.bill em{font-size:10px;padding:2px 5px}}
+
+/* ===== on a computer each lower section is exactly one screen: its content sits in the middle of a
+ * large monitor, and the silk at the foot of the page lies behind Pricing instead of adding length ===== */
+@media (min-width:1000px){
+  .safe .wrap,.steps .wrap,.price .wrap,.faq .wrap{padding-top:clamp(10px,3vh,46px);padding-bottom:clamp(10px,3vh,46px);align-content:safe center}
+  .price{position:relative}.price .wrap{position:relative;z-index:1;pointer-events:none}.price .wrap>*{pointer-events:auto}
+  #strings{position:absolute;left:50%;bottom:0;margin:0 0 0 -50vw;height:clamp(120px,24vh,300px)}
+}
+/* a short laptop screen: closer spacing, so a whole section still fits */
+@media (min-width:1000px) and (max-height:820px){
+  .sf,.row{margin-top:12px}.pl-h{margin-top:8px}.safe .pl{margin-top:4px}
+  .sf-flow{padding:16px 24px}.sf-flow .q{margin-bottom:10px}.sf-q button{padding:6px 16px 7px}
+}

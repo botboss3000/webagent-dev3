@@ -1002,8 +1002,8 @@ function endDrag(e){
 rail.addEventListener('pointerup',endDrag);rail.addEventListener('pointercancel',endDrag);
 rTh.addEventListener('keydown',e=>{
   const k=e.key;let i=nearest(scrollY);
-  if(k==='ArrowDown'||k==='ArrowRight'||k==='PageDown')i=Math.min(PINS.length-1,PINS[i].y<scrollY-8?i+1:i+1);
-  else if(k==='ArrowUp'||k==='ArrowLeft'||k==='PageUp')i=Math.max(0,PINS[i].y<scrollY-8?i:i-1);
+  if(k==='ArrowRight')i=Math.min(PINS.length-1,i+1);
+  else if(k==='ArrowLeft')i=Math.max(0,PINS[i].y<scrollY-8?i:i-1);
   else if(k==='Home')i=0;else if(k==='End')i=PINS.length-1;else return;
   e.preventDefault();toPin(i);
 });
@@ -1326,6 +1326,58 @@ function leap(y){
   };
   Promise.all(an.map(a=>a.finished)).then(end,end);setTimeout(end,1300);
 }
+
+/* ---------- Down and Up keys: one press moves one whole view ---------- */
+/* Every place a press can stop at, in page order: the street, each demo with its chat open and then
+ * minimized, and each section below. A part taller than the screen gets a stop for each screenful.
+ * `rest` is how far past the stop the page can be scrolled with the same view still showing. */
+const MINSTOP=.6;
+function views(){
+  const V=document.documentElement.clientHeight||innerHeight,view=V-HH,top=scrollY,max=maxScroll(),list=[{y:0,rest:8}];
+  const tall=(y,over,rest)=>{const n=over>1?Math.ceil(over/(view*.85)):0;for(let i=0;i<=n;i++)list.push({y:n?y+over*i/n:y,rest:i===n?rest:8})};
+  if(rmq.matches)slides.forEach(s=>{const r=s.getBoundingClientRect();tall(r.top+top-HH-12,r.height+24-view,8)});
+  else{
+    const w0=wheel.getBoundingClientRect().top+top;
+    slides.forEach((s,k)=>{
+      const ch=$('.chat',s),S=ch&&W2[ch.dataset.bot];
+      list.push({y:demoY(k),rest:seg*(S?MINAT-.05:TS-.05),k,S});
+      if(S)list.push({y:Math.ceil(w0+(k+MINSTOP)*seg),rest:seg*(TS-MINSTOP),k,mini:true});
+    });
+  }
+  PINS.forEach(p=>{
+    if(!p.el||p.t==='top')return;
+    const y=pinY(p),w=$('.keep > .wrap',p.el);
+    if(!w){tall(y,p.el.offsetHeight-view,8);return}
+    const h=w.offsetHeight;tall(y,h>view+1?h+20-view:0,p.el.offsetHeight-h);
+  });
+  list.forEach(v=>{v.y=Math.min(max,v.y)});
+  return list.filter((v,i)=>!i||v.y>list[i-1].y+4);
+}
+let stepTo=null,stepT=0;
+const stepDone=()=>{clearTimeout(stepT);stepTo=null};
+function step(dir){
+  const L=views(),from=stepTo??scrollY;let i=0;
+  L.forEach((v,j)=>{if(v.y<=from+8)i=j});
+  /* a chat the visitor minimized by hand already shows the next stop */
+  if(dir>0&&L[i].S?.min&&L[i+1]?.mini)i++;
+  const to=L[dir>0?i+1:from-L[i].y>L[i].rest?i:i-1];if(!to)return;
+  stepTo=to.y;clearTimeout(stepT);stepT=setTimeout(stepDone,1400);
+  const at=L[i],r=wheel.getBoundingClientRect(),inside=to.k!=null&&at.k!=null&&r.top<=1&&r.bottom>=innerHeight-1;
+  if(!inside){leap(to.y);return}
+  if(leapEnd)leapEnd();
+  /* the same demo stays on screen while its chat opens or minimizes, so there is nothing to scroll past */
+  jump(to.y,to.k!==at.k);
+}
+for(const n of ['wheel','touchstart','pointerdown'])addEventListener(n,stepDone,{passive:true});
+addEventListener('keydown',e=>{
+  const dir=e.key==='ArrowDown'||e.key==='PageDown'?1:e.key==='ArrowUp'||e.key==='PageUp'?-1:0;
+  if(!dir||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.shiftKey||openCard)return;
+  /* the keys keep their own job where something is being typed, slid or picked */
+  const a=document.activeElement;
+  if(a?.matches('input:not([type=range]):not([type=radio])')?a.value:a!==rTh&&a?.closest('input,textarea,select,[contenteditable],[role=slider],[role=tablist],[role=menu],[role=listbox],[role=radiogroup]'))return;
+  e.preventDefault();if(e.repeat&&stepTo!==null)return;
+  step(dir);
+});
 $$('[data-top]').forEach(a=>a.addEventListener('click',e=>{e.preventDefault();leap(0)}));
 $$('a[href^="#"]:not([data-top]):not([data-go]):not([href="#demos"])').forEach(a=>a.addEventListener('click',e=>{
   const h=a.getAttribute('href'),s=h.length>1&&$(h);if(!s||rmq.matches)return;
