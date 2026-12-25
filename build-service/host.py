@@ -8387,17 +8387,19 @@ class Broker:
 
     def _sync_report(self, live, candidate, changed, offset=0, base=None, checkout=None):
         """checkout: its bytes when the caller read them already; only preflight, whose reports are advice, does. A finish
-        reads it here and takes its own report from before the lock (_finish_ahead) only for exactly the same inputs."""
+        reads it here. Both take their report from before the lock (_preflight_sync, _finish_ahead) only for exactly the
+        same inputs."""
         checkout = self.runner.snapshot() if checkout is None else checkout
-        ready = (getattr(_FINISH_AHEAD, "value", None) or {}).get("sync")
-        if ready is not None and ready[0] == self._sync_key(live, checkout, candidate, changed, offset, base):
-            return copy.deepcopy(ready[1])
+        ready = getattr(_PREFLIGHT_LOCAL, "sync", None) or (getattr(_FINISH_AHEAD, "value", None) or {}).get("sync")
+        report = ready and ready.get(self._sync_key(live, checkout, candidate, changed, offset, base))
+        if report:
+            return copy.deepcopy(report)
         return release.checkout_drift(live, checkout, candidate, changed, context_digest, offset, base)
 
     @staticmethod
     def _sync_key(live, checkout, candidate, changed, offset, base):
         """Everything checkout_drift works from."""
-        return (*(blob_key(blob) for blob in (live, checkout, candidate)), sorted(changed), offset, base and blob_key(base))
+        return (*(blob_key(blob) for blob in (live, checkout, candidate)), tuple(sorted(changed)), offset, base and blob_key(base))
 
     def _other_task_row(self, item):
         """Read-only view of a task this caller does not own: status, owning session, latest job and its queue place."""
@@ -17738,10 +17740,10 @@ class Broker:
             if not self._audit_applies(item) or not self._audit_stages()["prebuild"]:
                 return {"decision": "allow", "reason": "no pre-build auditor is assigned"}
             draft = dict(item)
-        # Read outside the lock: a whole task tree takes seconds. An edit made meanwhile changes the digest, so the
-        # next ask judges it again.
+        # Its request holds the lock from _handle on, so these take the draft as read before it (_tree_prewarm): a whole
+        # task tree takes seconds. An edit made meanwhile changes the digest, so the next ask judges it again.
         folder = Path(draft["workspace_path"]).parent
-        inputs = self._change_of((folder / "baseline.tar").read_bytes(), release.snapshot(folder, TASK_CONTEXT, context_digest))
+        inputs = self._change_of((folder / "baseline.tar").read_bytes(), self._tree_snapshot(folder))
         paths = [name for name, _, _ in self._audit_changes(draft)]
         with self.lock:
             if item.get("status") != "open":
@@ -18496,8 +18498,10 @@ class Broker:
         item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None) or {}
         earlier = None
         sent = {}
+        changes = None
         if role == "prebuild":
-            sent = {name: hashlib.sha256(after.encode()).hexdigest() for name, _, after in self._audit_changes(item)}
+            changes = self._audit_changes(item)  # read once, for the changed files and the diff below
+            sent = {name: hashlib.sha256(after.encode()).hexdigest() for name, _, after in changes}
             judged = item.get("audit_judged")
             if judged is not None:
                 last = [v for v in self.audit.verdicts(audit_id) if v["stage"] == "pre"][-1:]
@@ -18511,7 +18515,7 @@ class Broker:
             role, snap, record.get("raw_messages") or [], snap.get("criteria") or [],
             changed_paths=list(changed_paths or snap.get("tier_files") or []),
             evidence=snap.get("evidence"),
-            note=self._audit_diff(audit_id),
+            note=self._audit_diff(audit_id, None, item, changes),
             other_requests=record.get("other_requests") or [],
             request_source=record.get("request_source") or "finish",
             later_messages=record.get("later_messages") or [], earlier=earlier, guides=self._audit_guides(
@@ -18573,12 +18577,15 @@ class Broker:
             page.append("[cut at line %d of %d of this diff; read on with path \"%s\" offset %d]" % (end, len(lines), path, end))
         return "\n".join(page)
 
-    def _audit_diff(self, audit_id, path=None, item=None):
+    def _audit_diff(self, audit_id, path=None, item=None, changes=None):
         """The audited task's diff against its baseline for the auditor brief (each file trimmed to
-        its share), or one file's whole diff with path: auditors cannot open the unreleased tree."""
-        item = item or next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+        its share), or one file's whole diff with path: auditors cannot open the unreleased tree.
+        changes: what _audit_changes answered, when the caller has it already."""
         try:
-            return audit_sibling().bounded_diff(self._audit_changes(item or {}), path=path)
+            if changes is None:
+                item = item or next((i for i in self.work.values() if i.get("audit_id") == audit_id), None)
+                changes = self._audit_changes(item or {})
+            return audit_sibling().bounded_diff(changes, path=path)
         except Exception as error:
             broker_log("audit diff unavailable: " + type(error).__name__)
             return ""
@@ -18589,7 +18596,7 @@ class Broker:
             return []
         try:
             folder = Path(item["workspace_path"]).parent
-            return self._audit_compare((folder / "baseline.tar").read_bytes(), release.snapshot(folder, TASK_CONTEXT, context_digest))
+            return self._audit_compare((folder / "baseline.tar").read_bytes(), self._tree_snapshot(folder))
         except Exception as error:
             broker_log("audited changes not read: " + type(error).__name__)
             _AUDIT_VIEW.failed = type(error).__name__  # _audit_task_view says it
@@ -19326,8 +19333,10 @@ class Broker:
             _TREE_AHEAD.used = False
             _TREE_AHEAD.value = self._tree_prewarm(request)
         self._status_ahead(request)
-        self._preflight_prewarm(request)
+        compared = self._preflight_prewarm(request)
         checkout = self._preflight_checkout(request)
+        if checkout and compared is not None:
+            _PREFLIGHT_LOCAL.sync = self._preflight_sync(request, *compared)
         rebase = self._rebase_ahead(request, _TREE_AHEAD.value) if ahead is None else None
         if rebase is not None:
             _REBASE_AHEAD.value = rebase
@@ -19359,7 +19368,7 @@ class Broker:
             if merged is not None:
                 _FINISH_AHEAD.value = None
             if checkout:
-                _PREFLIGHT_LOCAL.checkout = None
+                _PREFLIGHT_LOCAL.checkout = _PREFLIGHT_LOCAL.sync = None
                 _PREFLIGHT_SLOTS.release()
             if staged is not None:
                 _BEGIN_LOCAL.staged = None
@@ -19446,10 +19455,12 @@ class Broker:
         """Before the broker lock: parse the archives a preflight reads (its job's or tree's base and task, the live
         release), so the locked preflight finds them in the entries and digest caches, which are keyed by the bytes'
         hash, so changed bytes are parsed again under the lock. Best effort and read-only: any error skips it (12-21
-        group J: release.entries under the lock held it 2-10 s per preflight)."""
+        group J: release.entries under the lock held it 2-10 s per preflight). Returns what the preflight will compare with
+        the checkout, (live, candidate, changed, base), or None."""
         args = request.get("arguments") if isinstance(request, dict) else None
         if request.get("name") not in {"build_work", "v3_build_work"} or not isinstance(args, dict) or args.get("action") != "preflight":
             return
+        compared = None
         try:
             item = next((i for i in list(self.work.values()) if i.get("task_id") == args.get("task_id")
                          and i.get("mode") == "isolated"), None)
@@ -19468,7 +19479,8 @@ class Broker:
                 release.entries(blob, context_digest)
             # What the locked part parses last: the release plan reads the docs-indexed candidate and the base
             # (generic_package_path, 12-21 group L: 4-8 s preflight holds), so those are parsed last and stay cached.
-            candidate = self._docs_index_candidate(*release.candidate(blobs[0], blobs[1], blobs[2], context_digest, allow_empty=True))[0]
+            candidate, indexed = self._docs_index_candidate(*release.candidate(blobs[0], blobs[1], blobs[2], context_digest, allow_empty=True))
+            compared = blobs[2], candidate, indexed, blobs[0]
             for blob in (blobs[0], candidate):
                 release.entries(blob, context_digest)
             # 12-23: the release plan itself, stored by content (Broker.plan_results) with its slow reads (docker exec for
@@ -19479,7 +19491,20 @@ class Broker:
                 _, own_changed = self._docs_index_candidate(own_blob, edited)
                 self._cached_release_plan(own_changed, edited, candidate, blobs[0], request["trusted"])
         except Exception:  # noqa: BLE001 - a warm-up only; the locked preflight computes everything itself
-            return
+            pass
+        return compared
+
+    def _preflight_sync(self, request, live, candidate, changed, base):
+        """Before the broker lock (#563, 12-25: 7 of 17 preflights seen holding it over 2 s were comparing): a preflight's
+        two reports on the checkout it just read, {_sync_key: report}. The locked preflight takes one only for exactly the
+        same bytes (_sync_report). Best effort: {} when it fails."""
+        checkout, offset = _PREFLIGHT_LOCAL.checkout[1], request["arguments"].get("offset", 0)
+        try:
+            return {self._sync_key(live, checkout, onto, paths, start, began):
+                    self._sync_report(live, onto, paths, start, began, checkout)
+                    for onto, paths, start, began in ((candidate, changed, offset, base), (live, (), 0, None))}
+        except Exception:  # noqa: BLE001 - a head start only; the locked preflight compares itself
+            return {}
 
     def _preflight_checkout(self, request):
         """Before the broker lock: read the checkout once for a preflight's two drift reports, which each read it under the
@@ -19514,7 +19539,8 @@ class Broker:
         fingerprint (_tree_snapshot). For a release_claims that verifies a completed release (the closeout:
         scheduler.verified read the whole tree under the lock, held 70.8 s on 12-23, every session stalled) and for
         rebase and reopen (rebase_draft read it up to three times, holds of 10-16 s) and a preflight (11 s once on 12-24,
-        right after an apply) and a finish, a source apply (15.3 s, 12-24) and a check, of the caller's own task only, so
+        right after an apply) and a finish, a source apply (15.3 s, 12-24), a check and an install gate (its auditor's brief),
+        of the caller's own task only, so
         no request reads another owner's tree; a take_over (another owner's task, rare) reads under the lock as before.
         Best effort and read-only; None when the request reads no task tree of the caller's, this thread holds the broker
         lock already, its slots are full, or anything fails. A read-ahead no locked step used is counted (handle,
@@ -19523,8 +19549,9 @@ class Broker:
         if not isinstance(args, dict):
             return None
         action = {"v3_source_apply": "apply", "v3_source_apply_prepared": "apply", "v3_cargo_task": "check"}.get(
-            request.get("name"), args.get("action") if request.get("name") in {"build_work", "v3_build_work"} else None)
-        if (action not in {"release_claims", "rebase", "reopen", "preflight", "finish", "apply", "check"}
+            request.get("name"), args.get("action") if request.get("name") in {"build_work", "v3_build_work"}
+            or (request.get("name"), args.get("action")) == ("v3_build_audit", "install_gate") else None)
+        if (action not in {"release_claims", "rebase", "reopen", "preflight", "finish", "apply", "check", "install_gate"}
                 or getattr(self.lock, "holder_ident", None) == threading.get_ident()):
             return None
         try:
@@ -19532,7 +19559,7 @@ class Broker:
             item = next((i for i in list(self.work.values()) if i.get("task_id") == args.get("task_id")
                          and i.get("user_id") == trusted.get("user_id") and i.get("workspace") == request.get("workspace")
                          and i.get("mode") == "isolated" and i.get("key") and i.get("workspace_path")), None)
-            if item is None or (action in {"finish", "apply", "check"} and item.get("status") != "open") or (
+            if item is None or (action in {"finish", "apply", "check", "install_gate"} and item.get("status") != "open") or (
                     action == "apply" and args.get("request_id") in item.get("applies", {})) or (
                     action == "check" and self._check_repeated(trusted, request.get("workspace"), args)) or (
                     action == "preflight" and self.jobs.get(item.get("job_id") or "")) or (
@@ -19624,8 +19651,8 @@ class Broker:
         try:
             broker_gate_tests(tree[0], changed)  # only to have the test files' references remembered (test_file_refs)
             checkout = self.runner.snapshot()
-            made["sync"] = (self._sync_key(live, checkout, candidate, indexed, 0, base),
-                            self._sync_report(live, candidate, indexed, base=base, checkout=checkout))
+            made["sync"] = {self._sync_key(live, checkout, candidate, indexed, 0, base):
+                            self._sync_report(live, candidate, indexed, base=base, checkout=checkout)}
         except Exception:  # noqa: BLE001 - as above, and the merges stay usable
             pass
         _record_step("finish_ahead", started, read, written)

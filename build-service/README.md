@@ -2857,10 +2857,10 @@ only, no exec). Anything changed meanwhile misses and is computed under the lock
 plan is stored only when that context read without error and was the same before and after, and no read inside the
 plan silently fell back (`plan_fallback`: compiler inputs or engine modes unavailable), so a transient docker
 failure never pins the slower lane. A plan that compared a stacked install with the checkout, or that
-changes an engine (it asks the boot supervisor), is not stored either: that context covers neither. The candidates themselves and the checkout-reading steps (synchronization
-report, checkout drift, base-behind) are still computed under the lock. Since 12-24 those two reports of a preflight
-share one read of the checkout, taken just before the lock (`_preflight_checkout`, step `checkout_read_ahead`) and
-dropped with the request. Only preflight uses it, because its reports are advice: finish, decide, admission, promotion
+changes an engine (it asks the boot supervisor), is not stored either: that context covers neither. The candidates themselves and base-behind are still computed under the lock. Since 12-24 a preflight's synchronization
+report and checkout drift share one read of the checkout, taken just before the lock (`_preflight_checkout`, step `checkout_read_ahead`) and
+dropped with the request, and since 12-25 are worked out there too (`_preflight_sync`): under the lock a report is
+taken only for the same live release, checkout, candidate, base and changed paths, byte for byte. Only preflight uses it, because its reports are advice: finish, decide, admission, promotion
 and the checks before a deployment always read the checkout themselves, so a file that changed after a preflight's read
 is still seen there. A copy kept between requests was considered and left out for that reason.
 
@@ -3955,6 +3955,10 @@ auditor's own launch and task, before and again after. The last `AUDIT_VIEWS_KEP
 they were made from, so the next page of a diff compares nothing again. A result is used only when the draft's
 fingerprint is still the same under the lock; a draft being written is tried once more after `TREE_SETTLE_SECONDS`, then
 read under the lock as before. A draft that cannot be read is answered with `unreadable` instead of `files` or `diff`.
+
+Auditor briefs (12-25, #563): a finish and a broker install's gate start the pre-build auditor under the lock
+(`_audit_enqueue_launch`). Its brief needs the changed files and the diff; each read the whole draft again. Both now come
+from one comparison, made from the draft as read before the lock (#474) while its fingerprint is unchanged.
 
 Finishes before the lock (12-24, #563): a finish, also one sent by release-when-passed, reads its draft (#474), merges it
 onto its base and onto the live release and works out the release plan before the broker lock (`_finish_ahead`, step

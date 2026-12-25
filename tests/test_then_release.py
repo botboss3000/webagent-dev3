@@ -159,6 +159,52 @@ class ThenReleaseTests(unittest.TestCase):
             each.start();self.addCleanup(each.stop)
         return made
 
+    def test_the_auditors_brief_takes_the_draft_read_before_the_lock(self):
+        """#563 (12-25): the brief read the whole draft twice under the lock (held 27.0 s once)."""
+        item, job = self.pending("then-release-brief")
+        time.sleep(0.05)
+        reads, sent, real = [], [], host.release.snapshot
+        def snapshot(tree, *args):
+            reads.append(self.broker.lock.held_here())
+            return real(tree, *args)
+        launch = self.broker.audit.enqueue_launch
+        def enqueue(audit_id, role, agent, message, **kwargs):
+            if role == "prebuild": sent.append((self.broker.lock.held_here(), message))
+            return launch(audit_id, role, agent, message, **kwargs)
+        with patch.object(self.broker, "_start_next"), patch.object(host, "TREE_SETTLE_SECONDS", 0), \
+                patch.object(self.broker, "_audit_config", lambda: {"prebuild": "agent-pre"}), \
+                patch.object(self.broker.audit, "enqueue_launch", enqueue), patch.object(host.release, "snapshot", snapshot):
+            self.broker._then_release_pass()
+        self.assertEqual(1, len(self.releases(item)))
+        self.assertEqual([True], [held for held, _ in sent])
+        self.assertIn("README.md", sent[0][1])
+        self.assertTrue(reads)
+        self.assertNotIn(True, reads)
+
+    def test_the_install_gates_brief_takes_the_draft_read_before_the_lock(self):
+        """#563 (12-25): a broker install's gate starts the same auditor, under the lock too."""
+        item = self.begin("install-gate-brief")
+        self.write(item, "README.md", "gate\n")
+        time.sleep(0.05)
+        reads, sent, real = [], [], host.release.snapshot
+        def snapshot(tree, *args):
+            reads.append(self.broker.lock.held_here())
+            return real(tree, *args)
+        launch = self.broker.audit.enqueue_launch
+        def enqueue(audit_id, role, agent, message, **kwargs):
+            sent.append(message)
+            return launch(audit_id, role, agent, message, **kwargs)
+        with patch.object(host, "TREE_SETTLE_SECONDS", 0), patch.object(host.release, "snapshot", snapshot), \
+                patch.object(self.broker, "_audit_config", lambda: {"prebuild": "agent-pre"}), \
+                patch.object(self.broker.audit, "enqueue_launch", enqueue):
+            gate = self.broker.handle({"id": "gate", "name": "v3_build_audit", "workspace": self.workspace,
+                                       "trusted": {**self.trusted, "local_caller": True},
+                                       "arguments": {"action": "install_gate", "task_id": item["task_id"]}})
+        self.assertEqual("hold", gate["decision"])
+        self.assertIn("README.md", sent[0])
+        self.assertTrue(reads)
+        self.assertNotIn(True, reads)
+
     def test_the_finish_merges_its_draft_before_the_lock(self):
         """#563 (12-24): a finish sent by release-when-passed held the broker lock 6.0 s merging its draft three times."""
         item, job = self.pending("then-release-ahead")

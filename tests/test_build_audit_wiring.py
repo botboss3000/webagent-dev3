@@ -1723,9 +1723,7 @@ class DeployHoldTests(unittest.TestCase):
         self.inputs = "a" * 64
         (Path(self.temp.name) / "tree").mkdir(exist_ok=True)
         (Path(self.temp.name) / "tree" / "baseline.tar").write_bytes(b"")
-        patch = unittest.mock.patch.object(host.release, "snapshot", lambda *a: b"")
-        patch.start()
-        self.addCleanup(patch.stop)
+        broker._tree_snapshot = lambda tree: b""
         broker._change_of = lambda *a: self.inputs
         return lambda: host.Broker._audit_install_gate(
             broker, {"action": "install_gate", "task_id": "task-1"}, {"local_caller": True})
@@ -1774,6 +1772,48 @@ class DeployHoldTests(unittest.TestCase):
         self.assertIn("Second look", text)
         self.assertIn("Required change: change 0", text)
         self.assertIn("Files changed since: b.rs.", text)
+
+    def test_the_brief_reads_the_draft_once_and_says_the_same(self):
+        """#563 (12-25): the changed files and the diff each read the whole draft again under the broker lock."""
+        broker, draft = self.broker, Path(self.temp.name) / "draft"
+        import test_admin_build
+        for name, (mode, data) in host.release.entries(test_admin_build.context(), host.context_digest).items():
+            (draft / name).parent.mkdir(parents=True, exist_ok=True)
+            (draft / name).write_bytes(data)
+        (draft / "v3" / "src").mkdir(parents=True, exist_ok=True)
+        for name, text in (("a.rs", "one\ntwo\n"), ("b.rs", "same\n"), ("gone.rs", "old\n"), ("long.rs", "x\n")):
+            (draft / "v3" / "src" / name).write_text(text)
+        (draft / "baseline.tar").write_bytes(host.release.snapshot(draft, host.TASK_CONTEXT, host.context_digest))
+        (draft / "v3" / "src" / "a.rs").write_text("one\n2 \u00e9\n")
+        (draft / "v3" / "src" / "new.rs").write_text("fn new() {}\n")
+        (draft / "v3" / "src" / "long.rs").write_text("line of text\n" * 20000)
+        (draft / "v3" / "src" / "gone.rs").unlink()
+        item = {"task_id": "task-1", "audit_id": self.aid, "workspace_path": str(draft / "v3")}
+        broker.work, sent, reads = {"k": item}, [], []
+        for name in ("_audit_changes", "_audit_diff", "_tree_snapshot"):
+            setattr(broker, name, getattr(host.Broker, name).__get__(broker))
+        broker._audit_compare = host.Broker._audit_compare
+        read = host.release.snapshot
+        def launch(*args, **kwargs):
+            sent.append((args, kwargs, dict(item["audit_sent"])))
+            return {"deadline_at": 0}
+        def twice(audit_id, path=None, item=None, changes=None):  # as before 12-25: the diff reads the draft itself
+            return host.Broker._audit_diff(broker, audit_id, path, item)
+        for paths in (["v3/src/a.rs"], []):
+            sent.clear()
+            with unittest.mock.patch.object(self.store, "enqueue_launch", launch), \
+                    unittest.mock.patch.object(host.release, "snapshot", lambda *a: reads.append(1) or read(*a)):
+                reads.clear()
+                host.Broker._audit_enqueue_launch(broker, self.aid, "prebuild", paths)
+                self.assertEqual(1, len(reads))
+                with unittest.mock.patch.object(broker, "_audit_diff", twice):
+                    host.Broker._audit_enqueue_launch(broker, self.aid, "prebuild", paths)
+                self.assertEqual(3, len(reads))
+            self.assertEqual(sent[0], sent[1])
+            message = sent[0][0][3]
+            for text in ("fn new() {}", "2 \u00e9", "gone.rs", "long.rs"):
+                self.assertIn(text, message)
+            self.assertEqual({"v3/src/" + n for n in ("a.rs", "gone.rs", "long.rs", "new.rs")}, set(sent[0][2]))
 
     def test_a_cancelled_release_stops_waiting(self):
         job = {"audit_id": self.aid, "cancel_request": {"requested_at": 1}}

@@ -526,6 +526,33 @@ class BuildTests(unittest.TestCase):
             if taken:host._PREFLIGHT_SLOTS.release()
         self.assertEqual([True] * 2, slots)  # every slot was given back
 
+    def test_preflight_compares_with_the_checkout_before_the_lock(self):
+        """#563 (12-25): 7 of 17 preflights seen holding the lock over 2 s were comparing. Other bytes compare again."""
+        self.drift_fixture()
+        files = host.release.entries(self.runner.blob, host.context_digest)
+        files["v3/README.md"] = (files["v3/README.md"][0], b"edited in the checkout")
+        self.runner.blob = host.release.archive(files, host.context_digest)
+        real, held = host.release.checkout_drift, []
+        def counted(*args):
+            held.append(self.broker.lock.held_here())
+            return real(*args)
+        ask = lambda **more: self.call("v3_build_work", {"action":"preflight", "task_id":"sync-task", **more})
+        with patch.object(host.release, "checkout_drift", counted):
+            early = ask()
+            self.assertEqual([False, False], held)
+            self.assertIsNone(host._PREFLIGHT_LOCAL.sync)
+            with patch.object(self.broker, "_preflight_sync", return_value={}):
+                self.assertEqual(early, ask())  # worked out under the lock: the same answer
+            self.assertEqual([True, True], held[2:])
+            held.clear()
+            with patch.object(self.broker, "_sync_key", side_effect=lambda *a: (len(held), time.time_ns())):
+                self.assertEqual(early, ask())  # other bytes than before the lock
+            self.assertIn(True, held)
+            held.clear()
+            self.assertEqual(ask(offset=1)["synchronization"]["digest"], early["synchronization"]["digest"])
+            self.assertEqual([False, False], held)
+        self.assertTrue(early["synchronization"]["total"] and early["checkout_drift"]["total"])
+
     def test_a_release_that_finishes_after_the_early_read_causes_no_false_drift(self):
         self.drift_fixture()
         read = self.runner.snapshot
