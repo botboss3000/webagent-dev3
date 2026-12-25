@@ -4,8 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 # Connections of outside agents: the public addresses their apps sign in at, sign-in codes,
-# tokens and their renewal, ending a connection, and the check of the person's present rights at
-# every use.
+# tokens and their renewal, ending a connection, the check of the person's present rights at every
+# use, and the links and pages through which the person answers.
 [dependencies]
 anyhow = "1"
 axum = "0.8"
@@ -27,14 +27,15 @@ webagent-accounts-host = { path = "../../accounts/host" }
 webagent-app-state = { path = "../../../app-state" }
 webagent-host-core = { path = "../../../host-core" }
 webagent-outside-agents = { path = ".." }
+webagent-person-requests = { path = "../../chat/person_requests" }
 webagent-platform = { path = "../../../platform" }
 webagent-push = { path = "../../notifications/push" }
 webagent-storage-host = { path = "../../storage/host" }
+webagent-store-host = { path = "../../../store-host" }
 
 [dev-dependencies]
 tempfile = "3"
 tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread"] }
-webagent-store-host = { path = "../../../store-host" }
 
 [lints]
 workspace = true

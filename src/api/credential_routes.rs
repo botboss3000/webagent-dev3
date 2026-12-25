@@ -14,6 +14,8 @@ pub(crate) struct Route {
     pub(crate) path: &'static str,
     /// Methods a chat-widget credential may use ("" = refused for every method).
     widget: &'static str,
+    /// Methods an opened handover page may use, for its own chat ("" = refused).
+    page: &'static str,
     /// A read-only agent browser may GET it.
     agent_browser: bool,
     /// Outside the signed-in layer: public, or checked by its own credential (messaging
@@ -26,6 +28,7 @@ const fn widget(path: &'static str, methods: &'static str) -> Route {
     Route {
         path,
         widget: methods,
+        page: "",
         agent_browser: false,
         public: false,
     }
@@ -34,6 +37,7 @@ const fn both(path: &'static str, methods: &'static str) -> Route {
     Route {
         path,
         widget: methods,
+        page: "",
         agent_browser: true,
         public: false,
     }
@@ -42,6 +46,7 @@ const fn read(path: &'static str) -> Route {
     Route {
         path,
         widget: "",
+        page: "",
         agent_browser: true,
         public: false,
     }
@@ -50,6 +55,7 @@ const fn none(path: &'static str) -> Route {
     Route {
         path,
         widget: "",
+        page: "",
         agent_browser: false,
         public: false,
     }
@@ -58,8 +64,21 @@ const fn public(path: &'static str) -> Route {
     Route {
         path,
         widget: "",
+        page: "",
         agent_browser: false,
         public: true,
+    }
+}
+
+impl Route {
+    /// Also for the page a visitor opened with an outside agent's link
+    /// (docs/outside-agents.md): what it takes to read that one chat, answer its open request,
+    /// write and stop. The sign-in layer binds every one of these to the page's chat.
+    const fn page(self, methods: &'static str) -> Self {
+        Self {
+            page: methods,
+            ..self
+        }
     }
 }
 
@@ -79,7 +98,7 @@ pub(crate) const ROUTES: &[Route] = &[
     // Conversation list search in the session dropdown.
     both("/api/v3/sessions/search", "GET"),
     // Open a conversation, follow it, and read its controls, usage and background state.
-    both("/api/v3/sessions/{id}", "GET PATCH"),
+    both("/api/v3/sessions/{id}", "GET PATCH").page("GET"),
     // Session and message actions, by the person's member level (`embed::website_action`, user
     // decision 2026-12-23): the agent's design decides, on a website as in the app.
     widget("/api/v3/sessions/{id}/archive", "POST"),
@@ -90,30 +109,30 @@ pub(crate) const ROUTES: &[Route] = &[
     widget("/api/v3/sessions/{sid}/runs/{rid}/report", "POST"),
     both("/api/v3/sessions/{id}/tree", "GET"),
     both("/api/v3/models/agents/{id}/main-notes", "GET"),
-    both("/api/v3/sessions/{id}/events", "GET"),
-    both("/api/v3/sessions/{id}/controls", "GET"),
+    both("/api/v3/sessions/{id}/events", "GET").page("GET"),
+    both("/api/v3/sessions/{id}/controls", "GET").page("GET"),
     // The Chat options panel changes the conversation's mode and model (read from controls).
     both("/api/v3/sessions/{id}/mode", "PUT"),
     widget("/api/v3/sessions/{id}/model", "PUT"),
-    both("/api/v3/sessions/{id}/usage", "GET"),
-    both("/api/v3/sessions/{id}/background", "GET"),
+    both("/api/v3/sessions/{id}/usage", "GET").page("GET"),
+    both("/api/v3/sessions/{id}/background", "GET").page("GET"),
     both("/api/v3/sessions/{id}/first-message", "GET"),
-    widget("/api/v3/sessions/{id}/visit", "POST"),
+    widget("/api/v3/sessions/{id}/visit", "POST").page("POST"),
     // The visitor's own Main Chat with the widget's agent (created the first time).
     widget("/api/v3/models/agents/{id}/main-chat/open", "POST"),
     // Send, and the follow-up queue's delivery choices for the visitor's own messages.
-    widget("/api/v3/sessions/{id}/messages", "POST"),
+    widget("/api/v3/sessions/{id}/messages", "POST").page("POST"),
     widget("/api/v3/sessions/{id}/messages/{mid}/delivery", "PATCH"),
     widget("/api/v3/sessions/{id}/queue/resume", "POST"),
     // Stop everything in the conversation.
-    widget("/api/v3/sessions/{id}/stop", "POST"),
+    widget("/api/v3/sessions/{id}/stop", "POST").page("POST"),
     // Answer or dismiss a form the agent showed in the conversation.
-    widget("/api/v3/sessions/{id}/components/{cid}/answer", "POST"),
-    widget("/api/v3/sessions/{id}/components/{cid}/dismiss", "POST"),
+    widget("/api/v3/sessions/{id}/components/{cid}/answer", "POST").page("POST"),
+    widget("/api/v3/sessions/{id}/components/{cid}/dismiss", "POST").page("POST"),
     // Attachments up and down (the embed fetches them with its bearer).
-    widget("/api/v3/sessions/{id}/attachments", "POST"),
-    both("/api/v3/sessions/{id}/attachments/{aid}", "GET DELETE"),
-    both("/api/v3/sessions/{id}/attachments/{aid}/content", "GET"),
+    widget("/api/v3/sessions/{id}/attachments", "POST").page("POST"),
+    both("/api/v3/sessions/{id}/attachments/{aid}", "GET DELETE").page("GET"),
+    both("/api/v3/sessions/{id}/attachments/{aid}/content", "GET").page("GET"),
     widget("/api/v3/sessions/{id}/attachments/{aid}/describe", "POST"),
     // Voice input.
     both("/api/v3/sessions/{id}/voice/capabilities", "GET"),
@@ -128,9 +147,9 @@ pub(crate) const ROUTES: &[Route] = &[
     both("/api/v3/sessions/{sid}/sharing", "GET"),
     widget("/api/v3/sessions/{sid}/help", "POST DELETE"),
     // Cancel, recover, resume or retry the visitor's own run.
-    widget("/api/v3/runs/{id}/{action}", "POST"),
+    widget("/api/v3/runs/{id}/{action}", "POST").page("POST"),
     // Answer the visitor's own approval prompt (not approval settings).
-    widget("/api/v3/approvals/{id}/decision", "POST"),
+    widget("/api/v3/approvals/{id}/decision", "POST").page("POST"),
     // Answer the person's own "Send this issue report?" card.
     widget("/api/v3/sessions/{sid}/issue-reports/{id}", "POST"),
     // The bound agent's privacy mode before the first message (other agents refused).
@@ -376,10 +395,10 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/config/propose"),
     read("/api/v3/config/settings"),
     none("/api/v3/control"),
-    none("/api/v3/core/vault/{sid}/{name}"),
-    read("/api/v3/git-hosts/grants"),
-    none("/api/v3/git-hosts/grants/dismiss"),
-    none("/api/v3/git-hosts/grants/{id}"),
+    none("/api/v3/core/vault/{sid}/{name}").page("POST DELETE"),
+    read("/api/v3/git-hosts/grants").page("POST"),
+    none("/api/v3/git-hosts/grants/dismiss").page("POST"),
+    none("/api/v3/git-hosts/grants/{id}").page("DELETE"),
     none("/api/v3/git-hosts/access"),
     none("/api/v3/git-hosts/credentials/{name}/check"),
     none("/api/v3/git-hosts/credentials/{name}"),
@@ -541,6 +560,9 @@ pub(crate) const ROUTES: &[Route] = &[
     // Outside agents' apps introduce themselves and prove a code or token they hold.
     public("/.well-known/oauth-protected-resource/{*path}"),
     public("/.well-known/oauth-authorization-server"),
+    public("/api/v3/handover/inspect"),
+    public("/api/v3/handover/open"),
+    public("/api/v3/handover/visit"),
     public("/oauth/register"),
     public("/oauth/token"),
     public("/oauth/revoke"),
@@ -561,17 +583,28 @@ fn find(matched: &str) -> Option<&'static Route> {
     ROUTES.iter().find(|route| route.path == matched)
 }
 
-/// Whether a chat-widget credential may call `method` on the matched route. An unmatched or
-/// unknown route is refused.
-pub(crate) fn widget_may(method: &Method, matched: Option<&str>) -> bool {
+fn listed(methods: &str, method: &Method) -> bool {
     let method = if method == Method::HEAD {
         "GET"
     } else {
         method.as_str()
     };
+    methods.split_whitespace().any(|allowed| allowed == method)
+}
+
+/// Whether a chat-widget credential may call `method` on the matched route. An unmatched or
+/// unknown route is refused.
+pub(crate) fn widget_may(method: &Method, matched: Option<&str>) -> bool {
     matched
         .and_then(find)
-        .is_some_and(|route| route.widget_methods().any(|allowed| allowed == method))
+        .is_some_and(|route| listed(route.widget, method))
+}
+
+/// The same for the page a visitor opened with an outside agent's link.
+pub(crate) fn page_may(method: &Method, matched: Option<&str>) -> bool {
+    matched
+        .and_then(find)
+        .is_some_and(|route| listed(route.page, method))
 }
 
 /// Whether a read-only agent browser may read the matched route (its method rule refuses

@@ -190,6 +190,24 @@ pub fn person_only(identity: &Value) -> std::result::Result<(), webagent_host_co
     Ok(())
 }
 
+/// The field of an identity document that names the one chat an opened handover page is for.
+pub const PAGE_CHAT: &str = "_page_chat";
+
+/// Refuses an opened handover page a chat other than its own. For the routes that name the
+/// chat in the body; the sign-in layer checks the ones that name it in the address.
+pub fn page_chat(
+    identity: &Value,
+    session: Option<&str>,
+) -> std::result::Result<(), webagent_host_core::ApiError> {
+    if !identity[PAGE_CHAT].is_null() && identity[PAGE_CHAT].as_str() != session {
+        return Err(webagent_host_core::ApiError(
+            axum::http::StatusCode::NOT_FOUND,
+            "Session not found".into(),
+        ));
+    }
+    Ok(())
+}
+
 /// The app scoped to an existing agent's database: not found when the agent is unknown.
 pub async fn admin_agent_view(app: &App, id: &str) -> Result<App, webagent_host_core::ApiError> {
     let mut scoped = app.clone();

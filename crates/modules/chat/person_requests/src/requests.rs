@@ -58,6 +58,30 @@ impl State {
             Self::Cancelled => "cancelled",
         }
     }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Waiting,
+            Self::Approved,
+            Self::Denied,
+            Self::NotNeeded,
+            Self::Completed,
+            Self::Dismissed,
+            Self::Replaced,
+            Self::Expired,
+            Self::Cancelled,
+        ]
+        .into_iter()
+        .find(|state| state.name() == name)
+    }
+
+    /// Whether the person decided it, rather than time, a newer request or the run's end.
+    pub fn answered(self) -> bool {
+        matches!(
+            self,
+            Self::Approved | Self::Denied | Self::Completed | Self::Dismissed
+        )
+    }
 }
 
 /// A request to store. `need` is the server's sentence, never the agent's own text.
@@ -569,6 +593,56 @@ pub struct Waiting {
     pub need: String,
     /// `None` for an approval, whose run holds its expiry.
     pub expires_at: Option<i64>,
+}
+
+/// One stored request and what it belongs to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stored {
+    pub session_id: String,
+    pub run_id: String,
+    pub connection_id: String,
+    pub state: State,
+    pub request: Waiting,
+}
+
+async fn row(store: &StoreCore, id: &str) -> Result<Option<Stored>> {
+    type Row = (String, String, String, String, String, Option<i64>, Vec<u8>);
+    let row: Option<Row> = sqlx::query_as(
+        "SELECT session_id,run_id,connection_id,state,kind,expires_at,value \
+         FROM person_requests WHERE id=?",
+    )
+    .bind(id)
+    .fetch_optional(&store.pool)
+    .await?;
+    let Some((session_id, run_id, connection_id, state, kind, expires_at, value)) = row else {
+        return Ok(None);
+    };
+    Ok(Some(Stored {
+        session_id,
+        run_id,
+        connection_id,
+        state: State::parse(&state).ok_or_else(|| anyhow!("Unknown state of a request"))?,
+        request: Waiting {
+            id: id.to_owned(),
+            kind,
+            need: store.unseal(&value)?["need"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            expires_at,
+        },
+    }))
+}
+
+/// Request `id` as it stands now; `None` when there is no such request.
+pub async fn look_up(store: &StoreCore, id: &str) -> Result<Option<Stored>> {
+    match row(store, id).await? {
+        Some(found) if found.state == State::Waiting => {
+            reconcile(store, &found.run_id).await?;
+            row(store, id).await
+        }
+        found => Ok(found),
+    }
 }
 
 /// Settle what the stored run or the clock has already decided about the waiting requests of

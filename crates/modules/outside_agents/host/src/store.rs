@@ -45,7 +45,7 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
-    Ok(())
+    crate::links::schema(pool).await
 }
 
 /// Only this digest of a token is stored.
@@ -146,6 +146,7 @@ pub(crate) async fn end_in(
         .bind(id)
         .execute(&mut *conn)
         .await?;
+    crate::links::end_for_connection(conn, id, now).await?;
     let detail = json!({"connection_id":id,"user_id":row.get::<String, _>("user_id"),
         "agent_id":row.get::<String, _>("agent_id"),"way":row.get::<String, _>("way"),
         "reason":reason.as_str()});
@@ -183,5 +184,5 @@ pub async fn pass(store: &StorageStore, now: i64) -> Result<()> {
     .bind(PASS_ROWS)
     .execute(&store.app_pool)
     .await?;
-    Ok(())
+    crate::links::pass(store, now, PASS_ROWS).await
 }

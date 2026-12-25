@@ -24,7 +24,7 @@ pub(crate) struct Fixture {
     root: tempfile::TempDir,
     pub(crate) store: Store,
     /// An ordinary member of the agent.
-    user: String,
+    pub(crate) user: String,
 }
 
 impl Fixture {
@@ -98,7 +98,7 @@ impl Fixture {
             .unwrap();
     }
 
-    async fn change_account(&self, change: impl Fn(&mut Value)) {
+    pub(crate) async fn change_account(&self, change: impl Fn(&mut Value)) {
         let mut account = self.account().await;
         change(&mut account);
         sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
@@ -115,7 +115,6 @@ impl Fixture {
 
     pub(crate) async fn approved(&self) -> Approved {
         let live = self.store.live_access(&self.user, AGENT).await.unwrap();
-        assert_eq!(live.capability_level.id, "member");
         Approved {
             user_id: self.user.clone(),
             agent_id: AGENT.into(),
@@ -129,7 +128,7 @@ impl Fixture {
             },
             basis: Basis {
                 generation: self.account().await["generation"].as_str().unwrap().into(),
-                level: "member".into(),
+                level: live.capability_level.id,
                 administrator: false,
             },
             redirect_uri: BACK.into(),
@@ -148,7 +147,7 @@ impl Fixture {
         self.collect(&code, now).await
     }
 
-    async fn connect(&self, now: i64) -> (Tokens, Connection) {
+    pub(crate) async fn connect(&self, now: i64) -> (Tokens, Connection) {
         let tokens = given(self.connect_as(&self.approved().await, now).await);
         let connection = self.open(&tokens.access, now).await;
         (tokens, connection)

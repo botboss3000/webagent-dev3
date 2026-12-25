@@ -255,8 +255,8 @@ The saved run and `run_index` keep `waiting_approval`, so no second run can star
 | Route | Who | Body | Success |
 |---|---|---|---|
 | `GET /handover` | anyone | | the page. `cache-control: no-store`, `referrer-policy: no-referrer`; the app's content policy already forbids framing |
-| `POST /api/v3/handover/inspect` | anyone | `{token}` | visitor link: `{who:"visitor", state, agent_name, outside_name, kind, need, expires_at}`; account link: `{who:"account", state}` and nothing else |
-| `POST /api/v3/handover/visit` | anyone holding a visitor link | `{token}` | `{credential, expires_at, session_id, agent_id, request_id, web_chat}`; spends the link |
+| `POST /api/v3/handover/inspect` | anyone | `{token}` | visitor link: `{who:"visitor", state, agent_name, outside_name, outside_host, outside_checked, kind, need, expires_at}`; account link: `{who:"account", state}` and nothing else |
+| `POST /api/v3/handover/visit` | anyone holding a visitor link | `{token}` | `{credential, expires_at, session_id, agent_id, request_id}`; spends the link. H4 adds what the chat needs to be drawn |
 | `POST /api/v3/handover/open` | anyone holding an account link | `{token}` | `{session_id}`; spends the link. No credential, no cookie, no chat content |
 
 Refusals, always `{error, code}`:
@@ -319,7 +319,7 @@ identity as `embed.rs:1500` does (`auth_epoch: None`).
 | `core/vault/{sid}/{name}` | POST DELETE |
 | `git-hosts/grants`, `git-hosts/grants/dismiss` | POST |
 | `git-hosts/grants/{id}`, only the grant that this chat's open "Remove access" request names | DELETE |
-| `outside-agents/chats/{sid}/continue` (new) | POST |
+| `outside-agents/chats/{sid}/continue` (new, with H5b) | POST |
 
 Everything else is refused: chat list, search, new chat, archive, undo, fork, mode, model, any other Git revoke, `browser/site-request`, saved approvals, account.
 `page_bearer` compares the path's chat with the credential's chat; for `runs/…` and `approvals/…` it reads the run and compares its chat; the Git

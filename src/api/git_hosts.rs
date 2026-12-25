@@ -81,6 +81,7 @@ pub async fn create(
     Json(body): Json<Create>,
 ) -> Api {
     let actor = caller(&identity)?;
+    webagent_app_state::page_chat(&identity, Some(&body.session))?;
     if !valid_session(&body.session) || !valid_request(&body.request_id) {
         return Err(bad("Invalid access form"));
     }
@@ -275,6 +276,7 @@ pub async fn dismiss(
     Json(body): Json<Dismiss>,
 ) -> Api {
     let actor = caller(&identity)?;
+    webagent_app_state::page_chat(&identity, Some(&body.session))?;
     if !valid_session(&body.session) || !valid_request(&body.request_id) {
         return Err(bad("Invalid access form"));
     }
@@ -360,6 +362,11 @@ pub async fn remove(
     } else {
         Some(serde_json::from_slice(&body).map_err(|_| bad("Invalid access form"))?)
     };
+    // A handover page removes only what its own chat's open request names.
+    webagent_app_state::page_chat(
+        &identity,
+        panel.as_ref().map(|panel| panel.session.as_str()),
+    )?;
     let store = app.store.for_user(&actor).await?;
     let _guard = app.gate.lock().await;
     let panel = match panel {

@@ -33,6 +33,7 @@ mod account_lock_tests;
 mod approvals_tests;
 mod context_tests;
 mod gate_window_tests;
+mod handover_tests;
 mod live_access_statements_tests;
 mod models_tests;
 mod outside_runs_tests;

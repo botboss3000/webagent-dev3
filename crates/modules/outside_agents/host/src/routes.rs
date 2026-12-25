@@ -304,4 +304,5 @@ pub fn public_router() -> Router<App> {
         .route("/oauth/token", post(token))
         .route("/oauth/revoke", post(revoke_token))
         .layer(DefaultBodyLimit::max(MAX_BODY))
+        .merge(crate::handover::router())
 }

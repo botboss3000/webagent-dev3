@@ -19,6 +19,13 @@ pub(crate) async fn approval(
     if !matches!(decision, "approve" | "deny") {
         return Err(bad("Invalid approval decision"));
     }
+    // A visitor answers this one call; saved approvals are for people who can take them back.
+    if app.identity.as_ref().is_some_and(|caller| {
+        caller.kind == webagent_access::identity::CredentialKind::HandoverPage
+    }) && (body.get("remember").is_some() || body.get("remember_messaging_route").is_some())
+    {
+        return Err(bad("This approval cannot be remembered"));
+    }
     let _guard = app.gate.lock().await;
     let receipt_key = format!(
         "receipt:approval:{id}:{}:{req}",

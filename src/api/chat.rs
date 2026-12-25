@@ -274,7 +274,11 @@ pub(crate) async fn events(
                     {
                         return None;
                     }
-                    let doc = app.store.get(&auth_key).await.ok().flatten();
+                    let doc = if auth_key.starts_with(webagent_outside_agents_host::PAGE_KEY) {
+                        webagent_outside_agents_host::page_record(&app.store, &auth_key).await
+                    } else {
+                        app.store.get(&auth_key).await.ok().flatten()
+                    };
                     let account = app.store.account_by_id(&user_id).await.ok().flatten();
                     let access =
                         crate::shared_chat::live_access(&app.store, &user_id, &id, &agent_id)

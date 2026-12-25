@@ -193,6 +193,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         Some(""),
         false,
     ),
+    (
+        "crates/modules/outside_agents/host/src/handover.rs",
+        "pub(crate) fn router()",
+        Some(""),
+        false,
+    ),
 ];
 
 /// The source without its `#[cfg(test)] mod … { … }` blocks (test servers register routes too).
@@ -506,6 +512,58 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         Some("/api/v3/sessions/{id}/mode")
     ));
     assert!(!widget_may(&Method::PUT, Some("/api/v3/agents/{id}/model")));
+}
+
+/// The page behind an outside agent's link has exactly these routes (docs/outside-agents.md):
+/// one more is a decision, not a side effect.
+#[test]
+fn a_handover_page_has_exactly_the_routes_of_its_chat() {
+    let listed: BTreeSet<(&str, &str)> = ROUTES
+        .iter()
+        .flat_map(|route| {
+            route
+                .page
+                .split_whitespace()
+                .map(|method| (route.path, method))
+        })
+        .collect();
+    let session = |rest: &str| format!("/api/v3/sessions/{{id}}{rest}");
+    let expected: BTreeSet<(String, &str)> = [
+        (session(""), "GET"),
+        (session("/events"), "GET"),
+        (session("/controls"), "GET"),
+        (session("/background"), "GET"),
+        (session("/usage"), "GET"),
+        (session("/messages"), "POST"),
+        (session("/stop"), "POST"),
+        (session("/visit"), "POST"),
+        (session("/attachments"), "POST"),
+        (session("/attachments/{aid}"), "GET"),
+        (session("/attachments/{aid}/content"), "GET"),
+        (session("/components/{cid}/answer"), "POST"),
+        (session("/components/{cid}/dismiss"), "POST"),
+        ("/api/v3/runs/{id}/{action}".into(), "POST"),
+        ("/api/v3/approvals/{id}/decision".into(), "POST"),
+        ("/api/v3/core/vault/{sid}/{name}".into(), "POST"),
+        ("/api/v3/core/vault/{sid}/{name}".into(), "DELETE"),
+        ("/api/v3/git-hosts/grants".into(), "POST"),
+        ("/api/v3/git-hosts/grants/dismiss".into(), "POST"),
+        ("/api/v3/git-hosts/grants/{id}".into(), "DELETE"),
+    ]
+    .into();
+    let listed: BTreeSet<(String, &str)> = listed
+        .into_iter()
+        .map(|(path, method)| (path.to_owned(), method))
+        .collect();
+    assert_eq!(listed, expected);
+    let registered = registered();
+    for (path, method) in &listed {
+        let (methods, signed) = &registered[path];
+        assert!(*signed && methods.contains(method), "{method} {path}");
+    }
+    assert!(!page_may(&Method::PATCH, Some("/api/v3/sessions/{id}")));
+    assert!(!page_may(&Method::GET, Some("/api/v3/git-hosts/grants")));
+    assert!(!page_may(&Method::GET, None));
 }
 
 /// Agent browsers never read administrator routes or stored sign-ins and credentials.

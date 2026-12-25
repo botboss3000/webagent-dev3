@@ -153,6 +153,7 @@ tempfile = "3"
 
 [dev-dependencies]
 webagent-abilities = { path = "crates/modules/abilities", features=["test-support"] }
+webagent-outside-agents = { path = "crates/modules/outside_agents" }
 webagent-diagnostics = { path = "src/plugin_packages/diagnostics", features = ["test-support"] }
 webagent-engine = { path="crates/modules/engine", default-features=false, features=["test-support"] }
 webagent-models = { path = "crates/modules/models", features = ["test-support"] }

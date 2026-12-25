@@ -93,7 +93,20 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
         return next.run(request).await;
     }
     if request.headers().contains_key("authorization") {
-        if let Err(error) = super::embed::bearer(&app, &mut request).await {
+        // The page behind an outside agent's link, or the website widget.
+        let signed = if webagent_outside_agents_host::from_page(&headers) {
+            let open = super::credential_routes::page_may(
+                &method,
+                request
+                    .extensions()
+                    .get::<axum::extract::MatchedPath>()
+                    .map(|matched| matched.as_str()),
+            );
+            webagent_outside_agents_host::page_bearer(&app, &mut request, open).await
+        } else {
+            super::embed::bearer(&app, &mut request).await
+        };
+        if let Err(error) = signed {
             return error.into_response();
         }
         // Embedded chat visitors send messages too: they share the per-user caps.

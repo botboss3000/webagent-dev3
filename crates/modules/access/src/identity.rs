@@ -28,6 +28,9 @@ pub enum CredentialKind {
     /// allowed it, on one agent, never with administrator power and never in the person's
     /// place where the app asks the person ([`PERSON_ONLY`]).
     OutsideAgent,
+    /// The page a visitor opened with an outside agent's link: the visitor, in one chat, on
+    /// the few routes that page needs.
+    HandoverPage,
 }
 
 /// The refusal where only the person may act: approving a tool call, entering a credential,
@@ -46,15 +49,17 @@ impl CredentialKind {
             Self::BrowserDevice => "browser_device",
             Self::TestPersona => TEST_PERSONA,
             Self::OutsideAgent => OUTSIDE_AGENT,
+            Self::HandoverPage => HANDOVER_PAGE,
         }
     }
     /// Whether an identity document (the handlers' JSON form) came from a widget, an agent
-    /// browser or an outside agent. Fails closed: any widget binding counts.
+    /// browser, an outside agent or a handover page. Fails closed: any widget binding counts.
     pub fn restricted_document(identity: &serde_json::Value) -> bool {
         !identity["_embed_agent"].is_null()
             || identity["_credential"] == AGENT_BROWSER
             || identity["_credential"] == "widget"
             || identity["_credential"] == OUTSIDE_AGENT
+            || identity["_credential"] == HANDOVER_PAGE
     }
     /// The refusal for a request this credential may never make, checked before any handler:
     /// an agent's browser is read-only (BROWSER-4).
@@ -62,9 +67,13 @@ impl CredentialKind {
         (self == Self::AgentBrowser && !matches!(method, "GET" | "HEAD" | "OPTIONS"))
             .then_some("This sign-in is read-only")
     }
-    /// Agent browsers, widgets and outside agents act for a person but never with administrator power.
+    /// Agent browsers, widgets, outside agents and handover pages act for a person but never
+    /// with administrator power.
     pub fn restricted(self) -> bool {
-        matches!(self, Self::AgentBrowser | Self::Widget | Self::OutsideAgent)
+        matches!(
+            self,
+            Self::AgentBrowser | Self::Widget | Self::OutsideAgent | Self::HandoverPage
+        )
     }
     /// Value of the sign-in record's `kind` field; a record without one is a person's sign-in
     /// unless its label says it was issued to an agent browser (records made before `kind`).
@@ -90,6 +99,8 @@ impl CredentialKind {
 pub const AGENT_BROWSER: &str = webagent_accounts::AGENT_BROWSER_KIND;
 /// The name of an outside agent's connection.
 pub const OUTSIDE_AGENT: &str = "outside_agent";
+/// The name of a visitor's opened handover page.
+pub const HANDOVER_PAGE: &str = "handover_page";
 /// The sign-in record `kind` of a test-persona sign-in.
 pub const TEST_PERSONA: &str = webagent_accounts::TEST_PERSONA_KIND;
 /// The label agent-browser sign-ins carried before records had a `kind`.
@@ -110,7 +121,7 @@ pub struct Identity {
     /// That record's sealed bytes as read when this identity was built; a later check confirms
     /// the record is unchanged by comparing them, without decrypting. Empty when unused.
     pub credential_record: Vec<u8>,
-    /// Widget, agent-browser and outside-agent credentials are bound to one agent.
+    /// Widget, agent-browser, outside-agent and handover-page credentials are bound to one agent.
     pub agent_id: Option<String>,
 }
 
@@ -210,7 +221,7 @@ mod tests {
             );
             assert_eq!(admin.effective_role(), Role::Administrator);
         }
-        for kind in [AgentBrowser, Widget, OutsideAgent] {
+        for kind in [AgentBrowser, Widget, OutsideAgent, HandoverPage] {
             let admin = identity(Role::Administrator, kind);
             assert!(
                 !admin.admin_power() && !admin.may_change_settings(),
@@ -237,6 +248,7 @@ mod tests {
             json!({"_credential":"agent_browser"}),
             json!({"_credential":"widget"}),
             json!({"_credential":"outside_agent"}),
+            json!({"_credential":"handover_page"}),
         ] {
             assert!(CredentialKind::restricted_document(&document), "{document}");
         }
