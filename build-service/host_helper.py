@@ -429,7 +429,10 @@ class Helper:
                     + (" (stale-tree override)" if args.get("allow_stale_tree") else "")
                     + ". Drains the broker once approved, waits for running jobs, stops and restarts it, then resumes. Saves the current release "
                     + current[:12] + " and restores it automatically if the health test fails."
-                    + (" Broker files sha256 " + content[:16] + "; the install refuses other bytes." if content else ""))
+                    + (" Broker files sha256 " + content[:16] + ": compared with the approved files before the trial, before the install and "
+                       "after it; between those moments the server user could still change the task folder. Root also loads the folder's "
+                       "config.py and restarts the board and boot hosts on the new files before the last comparison, which cannot undo those."
+                       if content else ""))
         if action == "supervisor_update":
             old, new = self.helper_path(), Path(self.build_config()["service_dir"]) / "host_helper.py"
             diff = "".join(difflib.unified_diff(old.read_text().splitlines(True), new.read_text().splitlines(True),
@@ -899,11 +902,48 @@ class Helper:
             files[str(path.relative_to(root))] = hashlib.sha256(body).hexdigest()
         return (digest.hexdigest(), files) if with_files else digest.hexdigest()
 
+    def unchecked_install(self, tree):
+        """Warning only (12-23, step 2 of the install gate): why this install has no passed check on exactly its bytes, else
+        None. Reads the receipt lifecycle.front_check keeps (install_root/front-checks/<tree>.json: "passed", and
+        "code_sha256" = code_digest + ":" + tests digest) and compares its code part, as lifecycle.front_checked does, with
+        lifecycle.code_digest of the bytes the install copies: install_root/merged/<tree> when the receipt names merged
+        holders (a stacked install), else the tree's build-service folder. Called after the trial, which writes both.
+        Never raises, never refuses."""
+        try:
+            install_root = Path(self.build_config()["install_root"])
+            path = install_root / "front-checks" / (tree + ".json")
+            if path.is_symlink() or not path.is_file():
+                return ("no front-check result for tree " + tree[:12] + " (install-front-check not installed yet or the "
+                        "check did not run): these bytes have no passed check")
+            front = json.loads(path.read_text())
+            if not front.get("passed"):
+                return "the front check of tree " + tree[:12] + " did not pass"
+            code = install_root / "merged" / tree if front.get("merged") else self.tree_root(tree) / "v3/build-service"
+            if front.get("merged") and not code.is_dir():
+                return "the front check of tree " + tree[:12] + " was stacked but there is no merged copy to compare"
+            digest = hashlib.sha256()  # as lifecycle.code_digest: top-level files, name and bytes
+            for item in sorted(code.iterdir()):
+                if item.is_file() and not item.is_symlink():
+                    digest.update(item.name.encode() + b"\0" + item.read_bytes() + b"\0")
+            if str(front.get("code_sha256", "")).split(":")[0] != digest.hexdigest():
+                return ("the front check of tree " + tree[:12] + " ran on other bytes than the "
+                        + ("stacked " if front.get("merged") else "") + "ones being installed")
+            return None
+        except Exception as error:  # noqa: BLE001 - a warning must never stop an install
+            return "the front check of tree " + tree[:12] + " could not be read (" + type(error).__name__ + ")"
+
     def approved_content(self, args, request_id):
         """Refuse an approved broker_install whose task folder no longer holds the bytes the approver saw (12-23:
-        the folder stays writable by the broker's owner after approval). Checked before the trial and again right
-        before lifecycle.py install; the seconds between that check and lifecycle.py's own copy stay open."""
-        approved = self.load(request_id).get("content")
+        the folder stays writable by the broker's owner after approval). The files are compared with the approved ones
+        before the trial, before the install and after it (check_installed); between those moments the server user could
+        still change the task folder. Root also loads the folder's config.py and restarts the board and boot hosts on the
+        new files before the last comparison, which cannot undo those. A request without per-file and merge-base digests is refused here, before anything
+        is drained or stopped."""
+        record = self.load(request_id)
+        approved = record.get("content")
+        if not isinstance(record.get("files"), dict) or not isinstance(record.get("base_files"), dict):
+            raise RuntimeError("this install request has no approved per-file or merge-base digests (made before 12-23); nothing was "
+                               "installed, request the install again")
         if not approved:
             raise RuntimeError("this install request has no approved content digest (made before 12-23); nothing was "
                                "installed, request the install again")
@@ -1187,6 +1227,9 @@ class Helper:
         waits for a decision and while the trial runs."""
         self.approved_content(args, request_id)
         trial = self.install_trial(args, request_id)
+        unchecked = self.unchecked_install(args["tree_hash"])
+        if unchecked:
+            self.log({"event": "broker_install_unchecked", "id": request_id, "warning": unchecked})
         # Wait for a gap without draining, so queued releases keep starting meanwhile (12-20 DRAIN IDLE: a drain that
         # only waited kept the Rust slot empty 21 min); then drain, and wait for whatever slipped in as before.
         # 12-21: hold new starts while waiting for the gap (queued checks and releases wait; running ones finish), or a
@@ -1212,10 +1255,13 @@ class Helper:
             result = self.install_drained(args, request_id, run)
             result["drain"] = drain
             result["trial"] = trial
+            if unchecked:
+                result["unchecked"] = unchecked
             self.board_note(args["task_id"], "Automatic: your broker install " + str(result.get("installed_release"))[:8]
                             + " is live for every session (previous " + Path(str(result.get("previous_release"))).name[:8]
                             + "). Finish your task now: its release goes to the front of the queue and commits the install. "
-                            "A failed release, or none within the configured limit, reverts it automatically.")
+                            "A failed release, or none within the configured limit, reverts it automatically."
+                            + (" Warning: " + unchecked + "; the install went ahead (warning only)." if unchecked else ""))
             return result
         except BaseException as error:
             failure = error

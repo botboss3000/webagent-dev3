@@ -2246,6 +2246,25 @@ for a task that needs a broker install and reports it as `install_conflict`
 lifecycle's own files, so it runs after the broker lock is released (`Broker._install_conflict`, 12-23: it held
 the lock up to 2.9 s).
 
+## Install check warning (step 2 of the install gate)
+
+After the approved-content check and the trial, the host helper's `install_broker` looks for a passed check on exactly
+the bytes it is about to install: `install_root/front-checks/<tree>.json` (written by `lifecycle.front_check`, task `install-front-check`): it must
+have `passed`, and the code part of its `code_sha256` (before the `:`) must equal `lifecycle.code_digest` of the bytes
+being installed: `install_root/merged/<tree>` for a stacked install (the receipt lists `merged`), else the tree's
+`build-service/` folder. Missing (that task not
+installed yet, or its check did not run), failed, unreadable or on other bytes, the helper logs
+`broker_install_unchecked`, adds `unchecked` (the reason) to the install result and appends the warning to the
+"is live" board note for the task. It never refuses or delays an install.
+Separately, `approved_content` refuses up front, before the trial or any copy, an install request whose approval
+holds no per-file or merge-base digests (requests made before 12-23): make a fresh request.
+
+Rescue path when the broker is broken and cannot run checks: no check is needed, the warning is expected. Install the
+fixing tree through the Host Admin `broker_install` (the warning is recorded and the install proceeds), or, if the broker
+cannot serve requests at all, with the direct lifecycle install (`lifecycle.py install --install-tree HASH`, adding
+`--allow-stale-tree` only for a deliberate rollback; see "Stale-tree install guard"). Run the check on the fixed broker
+afterwards and finish the task as usual.
+
 ## Install trial, stacking and automatic rollback
 
 12-19 incident: task module-stamps-tests changed `release.py` and `host.py`. Its broker install

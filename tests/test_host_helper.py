@@ -890,6 +890,18 @@ class SupervisorTests(unittest.TestCase):
                                            "args": {"task_id": "t-1", "tree_hash": other}})
         self.assertNotEqual(changed["id"], first["id"])
 
+    def test_an_install_without_per_file_digests_is_refused_before_anything_stops(self):
+        """A request made before 12-23 (no files/base_files) is refused up front: no trial, drain or stop, and it says to request again."""
+        request, install = self.install()
+        record = self.helper.load(request["id"])
+        for missing in ("files", "base_files"):  # each half of the check
+            kept = dict(record)
+            kept.pop(missing, None)
+            self.helper.save(kept)
+            with self.assertRaisesRegex(RuntimeError, "no approved per-file or merge-base digests.*request the install again"):
+                install()
+            self.assertEqual([c for c in self.commands if "trial" in c or "install" in c or c[:2] == ["systemctl", "stop"]], [])
+
     def test_an_approved_install_refuses_bytes_other_than_the_approved_ones(self):
         """12-23 security fix: the task folder stays writable after approval; the install checks its bytes again."""
         request, install = self.install()
