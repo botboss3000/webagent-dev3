@@ -666,7 +666,7 @@ class PrebuildTests(unittest.TestCase):
         self.assertEqual(pre["tools"], ["prebuild_audit_verdict"])
         self.assertEqual(pre["write_tools"], [])
         self.assertTrue(pre["read_only"])
-        self.assertIn("never edit source", pre["instructions"])
+        self.assertEqual(pre["instructions"], "")
         post = audit.auditor_spec("postbuild")
         self.assertEqual(post["ability"], "postbuild_audit")
         self.assertEqual(post["tools"], ["postbuild_audit_verdict"])

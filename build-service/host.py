@@ -18357,10 +18357,14 @@ class Broker:
                 expired = self.audit.sweep_timeouts()
                 self._audit_run_unanswered()
                 # At most BLOCKING_AUDITORS blocking auditors run at once; register lookups ignore the limit.
-                room = max(0, audit_sibling().BLOCKING_AUDITORS - len(self.audit.running_launches()))
+                # Only pre-build and dispute auditors take a place (BLOCKING_ROLES); the others are never held back.
+                blocking = audit_sibling().BLOCKING_ROLES
+                room = max(0, audit_sibling().BLOCKING_AUDITORS - self.audit.blocking_running_count())
                 due = self.audit.pending_launches()
-                starting = [row["id"] for row in due if row["kind"] == "launch"][:room]
-                launches = [row for row in due if row["kind"] != "launch" or row["id"] in starting]
+                held = [row["id"] for row in due if row["kind"] == "launch" and row["role"] in blocking]
+                starting, held = held[:room], held[room:]
+                launches = [row for row in due if row["id"] not in held]
+                self.audit.mark_handout([row["id"] for row in launches if row["kind"] == "launch"], held)
                 cards = self.audit.open_cards()
                 feedback = self.audit.pending_feedback()
                 verdicts = self.audit.pending_verdicts()

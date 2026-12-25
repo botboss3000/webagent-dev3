@@ -19,8 +19,7 @@ Three places, each with one job:
 
 - The mode text says how to judge.
 - The `prebuild_audit` skill holds the evidence rules all modes share.
-- The broker's message holds the facts of one audit. In progress (broker task `audit-modes-broker`): until that release the
-  message for a pre-build audit also repeats older instructions.
+- The broker's message holds the facts of one audit.
 
 The app puts an auditor's chat in the launch's mode before its first message (`enter_mode` in
 `crates/modules/administration/host/api/audit_watch.rs`). An agent without that mode is reported to the broker and the chat

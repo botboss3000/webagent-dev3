@@ -161,6 +161,33 @@ class AuditorMessageTests(unittest.TestCase):
         self.assertLess(message.index("## Frozen intent record"), message.index("## Raw user request"))
         self.assertLessEqual(len(message), audit.AUDIT_MESSAGE_BYTES)
 
+    SNAP = {"id": "audit-1", "task_id": "task-1", "tier": "normal", "tier_reasons": ["ordinary code"], "intent_version": 1}
+
+    def test_the_prebuild_message_holds_only_facts(self):
+        message = audit.auditor_message("prebuild", self.SNAP, [{"role": "user", "text": "Fix it"}],
+                                        [{"id": "c1", "text": "It is fixed"}])
+        self.assertTrue(message.startswith("Role: Pre-build Auditor (prebuild)."))
+        self.assertIn("Record your verdict with prebuild_audit_verdict.", message)
+        for words in ("You are the", "Write your verdict by calling", "Most dangerous path"):
+            self.assertNotIn(words, message)
+
+    def test_the_other_roles_keep_their_instructions(self):
+        for role, text in (("postbuild", audit.POSTBUILD_AUDITOR_INSTRUCTIONS),
+                           ("second", audit.SECOND_AUDITOR_INSTRUCTIONS)):
+            message = audit.auditor_message(role, self.SNAP, [{"role": "user", "text": "Fix it"}],
+                                            [{"id": "c1", "text": "It is fixed"}])
+            self.assertTrue(message.startswith(text), role)
+            self.assertIn("Write your verdict by calling the postbuild_audit_verdict tool", message)
+
+    def test_a_second_look_states_facts_only(self):
+        message = audit.auditor_message("prebuild", self.SNAP, [{"role": "user", "text": "Fix it"}],
+                                        [{"id": "c1", "text": "It is fixed"}],
+                                        earlier={"findings": "- [c1] not met", "changed": ["v3/a.rs"]})
+        for words in ("An auditor already judged an earlier version of this change.", "It asked for:",
+                      "Files changed since: a.rs."):
+            self.assertIn(words, message)
+        self.assertNotIn("Raise nothing new", message)
+
     def test_a_huge_request_is_cut_but_criteria_paths_evidence_and_diff_stay_whole(self):
         snapshot = {"id": "audit-1", "task_id": "task-1", "tier": "normal", "tier_reasons": [], "intent_version": 1}
         criteria = [{"id": "c" + str(n), "text": "Criterion " + str(n) + " " + "y" * 400} for n in range(12)]
@@ -1153,8 +1180,9 @@ class DeployHoldTests(unittest.TestCase):
         ids = [self.make("n%d" % n, "crates/a.rs") for n in range(audit.AUDIT_PAUSE_FAILURES)]
         for aid in ids:
             self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
-        with self.store.db:
+        with self.store.db:  # the last poll before each deadline held it back: every place was taken
             self.store.db.execute("UPDATE auditor_launches SET deadline_at=deadline_at-1000")
+            self.store.db.execute("UPDATE auditor_launches SET held_at=deadline_at")
         self.store.sweep_timeouts()
         rows = self.store.db.execute("SELECT DISTINCT auditor FROM verdicts WHERE audit_id IN (?,?,?)", ids).fetchall()
         self.assertEqual([row[0] for row in rows], [audit.NO_FREE_AUDITOR])
@@ -1171,6 +1199,147 @@ class DeployHoldTests(unittest.TestCase):
                          "agent-pre")
         for n in range(audit.AUDIT_PAUSE_FAILURES - 1):
             self.store.record_timeout(self.make("c%d" % n, "crates/a.rs"), "pre", "agent-pre", "crashed")
+        self.assertIsNotNone(self.store.check_pause(0))
+
+    def expire(self, ids):
+        with self.store.db:
+            for aid in ids:
+                self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE audit_id=? AND status IN "
+                                      "('pending','launched')", (time.time() - 1, aid))
+
+    def outage(self, prefix, poll):
+        """AUDIT_PAUSE_FAILURES pre-build launches that never start: poll says whether the app polls in between."""
+        ids = [self.make(prefix + "%d" % n, "crates/a.rs") for n in range(audit.AUDIT_PAUSE_FAILURES)]
+        for aid in ids:
+            self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        if poll:
+            self.pending_page()  # handed out; the app never acknowledges
+        self.expire(ids)
+        return ids
+
+    def no_free(self, ids):
+        return [self.store.db.execute("SELECT auditor FROM verdicts WHERE audit_id=?", (aid,)).fetchone()[0] == audit.NO_FREE_AUDITOR
+                for aid in ids]
+
+    def test_an_app_that_never_polls_is_an_outage_that_pauses(self):
+        self.real_skip()
+        ids = self.outage("np", poll=False)
+        self.store.sweep_timeouts()
+        self.assertEqual(self.no_free(ids), [False] * len(ids))
+        self.assertIn(audit.NOT_STARTED_REASON, self.store.verdicts(ids[0])[-1]["findings"][0]["evidence"])
+        self.assertIsNotNone(self.store.check_pause(0))
+
+    def test_handed_out_and_never_acknowledged_pauses_through_the_queue(self):
+        self.real_skip()
+        ids = self.outage("na", poll=True)
+        offered = self.store.db.execute("SELECT COUNT(*) FROM auditor_launches WHERE offered_at IS NOT NULL").fetchone()[0]
+        self.assertEqual(offered, len(ids))
+        self.pending_page()  # the real path: the next poll sweeps them
+        self.assertEqual(self.no_free(ids), [False] * len(ids))
+        self.assertIsNotNone(self.store.check_pause(0))
+
+    def test_only_a_launch_the_limit_really_kept_back_is_no_free_auditor(self):
+        self.real_skip()
+        busy = [self.make("busy%d" % n, "crates/a.rs") for n in range(audit.BLOCKING_AUDITORS)]
+        for aid in busy:
+            launch = self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=9000)
+            self.store.acknowledge_launch(launch["id"], "sess-" + aid, "m", "gpt", "agent-pre")
+        # A late audit, report or register launch takes no place (finding 2).
+        self.store.enqueue_launch(busy[0], "postbuild", "agent-post", "", kind="register")
+        waiting = self.make("waiting", "crates/a.rs")
+        self.store.enqueue_launch(waiting, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        page = self.pending_page()["launches"]
+        self.assertNotIn(waiting, [row["audit_id"] for row in page])
+        self.assertIn("register", [row["kind"] for row in page])
+        self.expire([waiting])
+        self.pending_page()
+        self.assertEqual(self.no_free([waiting]), [True])
+        self.assertIsNone(self.store.check_pause(0))
+
+    def full_house(self, prefix):
+        """Three pre-build auditors running and three waiting, held back at a poll."""
+        busy = [self.make(prefix + "busy%d" % n, "crates/a.rs") for n in range(audit.BLOCKING_AUDITORS)]
+        for aid in busy:
+            launch = self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+            self.store.acknowledge_launch(launch["id"], "sess-" + aid, "m", "gpt", "agent-pre")
+        waiting = [self.make(prefix + "wait%d" % n, "crates/a.rs") for n in range(audit.BLOCKING_AUDITORS)]
+        for aid in waiting:
+            self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        self.pending_page()
+        return busy, waiting
+
+    def test_held_then_no_poll_past_the_deadline_is_still_no_free_auditor(self):
+        self.real_skip()
+        busy, waiting = self.full_house("gap")
+        # Held at 600 s, then no poll (a broker restart) until after the 900 s deadline; the running ones answer.
+        for aid in busy:
+            launch = self.store.db.execute("SELECT id FROM auditor_launches WHERE audit_id=?", (aid,)).fetchone()[0]
+            self.store.record_verdict(aid, "pre", "agent-pre", "pass", [finding("guide")], launch_id=launch)
+        self.expire(waiting)
+        self.store.sweep_timeouts()
+        self.assertEqual(self.no_free(waiting), [True] * len(waiting))
+        self.assertIsNone(self.store.check_pause(0))
+
+    def test_first_offered_just_before_the_deadline_after_being_held_is_no_free_auditor(self):
+        self.real_skip()
+        aid = self.make("late-offer", "crates/a.rs")
+        self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        row = self.store.db.execute("SELECT id,deadline_at FROM auditor_launches WHERE audit_id=?", (aid,)).fetchone()
+        self.store.mark_handout([], [row[0]], now=row[1] - 600)
+        self.store.mark_handout([row[0]], [], now=row[1] - 30)  # a place came free 30 s before the deadline
+        self.expire([aid])
+        self.store.sweep_timeouts()
+        self.assertEqual(self.no_free([aid]), [True])
+
+    def test_a_dead_app_with_a_full_house_still_pauses(self):
+        self.real_skip()
+        busy, waiting = self.full_house("dead")
+        self.expire(busy + waiting)  # the app never answers again
+        self.store.sweep_timeouts()
+        self.assertEqual(self.no_free(busy), [False] * len(busy))  # the three running ones count
+        self.assertEqual(self.no_free(waiting), [True] * len(waiting))
+        self.assertIsNotNone(self.store.check_pause(0))
+
+    def test_a_launch_handed_out_early_then_held_counts(self):
+        self.real_skip()
+        aid = self.make("offered", "crates/a.rs")
+        self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        row = self.store.db.execute("SELECT id,deadline_at FROM auditor_launches WHERE audit_id=?", (aid,)).fetchone()
+        self.store.mark_handout([row[0]], [], now=row[1] - 800)  # handed out early: the app had its chance
+        self.store.mark_handout([], [row[0]], now=row[1] - 10)
+        self.store.sweep_timeouts(now=row[1] + 1)
+        self.assertEqual(self.no_free([aid]), [False])
+
+    def test_held_once_before_the_app_died_is_no_free_but_later_releases_pause(self):
+        # Accepted (decisions.txt): the one held early is NO_FREE_AUDITOR; releases after the app died are never
+        # held, so they count and start the pause.
+        self.real_skip()
+        early = self.make("early", "crates/a.rs")
+        self.store.enqueue_launch(early, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        row = self.store.db.execute("SELECT id FROM auditor_launches WHERE audit_id=?", (early,)).fetchone()
+        self.store.mark_handout([], [row[0]])
+        later = self.outage("after", poll=False)
+        self.expire([early])
+        self.store.sweep_timeouts()
+        self.assertEqual(self.no_free([early]), [True])
+        self.assertEqual(self.no_free(later), [False] * len(later))
+        self.assertIsNotNone(self.store.check_pause(0))
+
+    def test_a_running_late_or_post_build_auditor_takes_no_place(self):
+        others = [self.make("other%d" % n, "crates/a.rs") for n in range(audit.BLOCKING_AUDITORS)]
+        for aid in others:
+            launch = self.store.enqueue_launch(aid, "postbuild", "agent-post", "judge", timeout_seconds=9000)
+            self.store.acknowledge_launch(launch["id"], "sess-" + aid, "m", "gpt", "agent-post")
+        waiting = self.make("still-free", "crates/a.rs")
+        self.store.enqueue_launch(waiting, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        self.assertIn(waiting, [row["audit_id"] for row in self.pending_page()["launches"]])
+
+    def test_three_outages_through_the_queue_start_the_pause(self):
+        self.real_skip()
+        self.assertIsNone(self.store.check_pause(0))
+        for n in range(3):
+            self.outage("o%d-" % n, poll=True)
+            self.pending_page()
         self.assertIsNotNone(self.store.check_pause(0))
 
     def test_audits_that_work_again_run_the_unanswered_ones(self):
@@ -1738,11 +1907,6 @@ class AuditBriefTests(unittest.TestCase):
         self.assertLess(text.index("## Builder verification evidence"), text.index("## Diff summary"))
         self.assertLessEqual(len(text), audit.AUDIT_MESSAGE_BYTES)
 
-    def test_prebuild_instructions_accept_docs_released_separately(self):
-        text = audit.PREBUILD_AUDITOR_INSTRUCTIONS
-        self.assertIn("never call that a split", text)
-        self.assertIn("docs/index.md", text)
-        self.assertIn("prebuild_audit_task_view", text)
 
 
 class OperatorAuditTests(HostAuditRequestTests):

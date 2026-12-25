@@ -2069,8 +2069,10 @@ with its own retries, without answering that question; no longer once that stage
 `AUDIT_RERUNS` (2) times. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
 task only); the app's button for it is planned (#555). A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. The third send-back of one release asks the user ("Proceed anyway", "Fix it first",
 "Stop this change"); a question about a finding never answers itself. At most `BLOCKING_AUDITORS` (3)
-blocking auditors run at once; a launch that waited for a place until its deadline counts as no verdict (`NO_FREE_AUDITOR`),
-but not towards the off switch. Once an auditor answers again, unanswered high-tier audits run again by themselves, one per
+blocking auditors run at once, counting only pre-build and dispute auditors (`BLOCKING_ROLES`); a launch that the limit
+really kept back until its deadline (held back, and never handed out after that or only in its last 120 s) counts as no verdict
+(`NO_FREE_AUDITOR`), but not towards the off switch. A launch handed out and never acknowledged, or never handed out while
+places were free or the app did not poll, is an ordinary no-verdict ("the auditor could not be started") and counts. Once an auditor answers again, unanswered high-tier audits run again by themselves, one per
 poll. Each launch names its `mode`.
 An auditor's first `pass` is not recorded: the broker names cited files that are not in the task's source and asks
 it to check its evidence, then takes the second one (`_audit_confirm_pass`; a pass once came in the same step as
