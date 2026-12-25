@@ -1518,18 +1518,20 @@ impl<
                     // counter stays put and kept copies stay current; a newer one is written
                     // and an older one is refused, as before.
                     if let Some(state) = projection {
-                        use webagent_context::projection::{record_key, replaces, FIELD, MARK};
-                        if replaces(state, &session) {
-                            session[FIELD] = state.clone();
-                            // #503 step 1: a list kept in a record of its own is read, but still
-                            // saved here; that record would be an old copy, so it goes.
+                        use webagent_context::projection::{
+                            next_mark, record, record_key, FIELD, MARK,
+                        };
+                        // #503: in a record of its own, so the session record does not grow
+                        // with the chat's tool outputs. Both are written here, together.
+                        if let Some(mark) = next_mark(state, &session) {
+                            sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+                                .bind(record_key(sid))
+                                .bind(self.records.encode_user_record(&record(sid, state, &mark))?)
+                                .execute(&mut *tx)
+                                .await?;
+                            session[MARK] = mark;
                             if let Some(fields) = session.as_object_mut() {
-                                if fields.remove(MARK).is_some() {
-                                    sqlx::query("DELETE FROM docs WHERE key=?")
-                                        .bind(record_key(sid))
-                                        .execute(&mut *tx)
-                                        .await?;
-                                }
+                                fields.remove(FIELD);
                             }
                             changed = true;
                         }

@@ -169,6 +169,15 @@ async fn a_run_over_the_kept_limit_is_read_from_the_database() {
     );
 }
 
+/// The tool-result list session `s` keeps, from its record of its own.
+async fn list_of(store: &Store) -> Value {
+    use webagent_engine::context::projection::{has_record, kept, record_key, FIELD};
+    let session = store.get("session:s").await.unwrap().unwrap();
+    assert!(has_record(&session) && session.get(FIELD).is_none());
+    let record = store.get(&record_key("s")).await.unwrap();
+    kept(&session, record.as_ref()).cloned().unwrap()
+}
+
 /// T4: an equal projection is not written again (the session counter stays put), a newer
 /// one is written, and an older one is refused, as before.
 #[tokio::test]
@@ -180,8 +189,7 @@ async fn an_equal_projection_is_not_written_again() {
         .save_run(&mut run, "run_status", &json!({}))
         .await
         .unwrap();
-    let session = store.get("session:s").await.unwrap().unwrap();
-    assert_eq!(session["tool_result_projection"]["revision"], 1);
+    assert_eq!(list_of(&store).await["revision"], 1);
     let first = document_counter(&store.pool, "session:s").await.unwrap();
 
     store
@@ -201,10 +209,7 @@ async fn an_equal_projection_is_not_written_again() {
         .unwrap();
     let second = document_counter(&store.pool, "session:s").await.unwrap();
     assert!(second > first, "newer projection written");
-    assert_eq!(
-        store.get("session:s").await.unwrap().unwrap()["tool_result_projection"]["revision"],
-        2
-    );
+    assert_eq!(list_of(&store).await["revision"], 2);
 
     run["tool_result_projection"] = json!({"revision":1,"assignments":{"c1":"older"}});
     store
@@ -215,52 +220,106 @@ async fn an_equal_projection_is_not_written_again() {
         document_counter(&store.pool, "session:s").await.unwrap(),
         second
     );
-    assert_eq!(
-        store.get("session:s").await.unwrap().unwrap()["tool_result_projection"]["assignments"]
-            ["c1"],
-        "newer"
-    );
+    assert_eq!(list_of(&store).await["assignments"]["c1"], "newer");
 }
 
-/// #503 step 1: a list kept in a record of its own counts as the session's: the same list is not
-/// written again and an older one is refused. The next change is saved in the session record,
-/// as before, and the record goes, so it can never be read as the current list.
+/// The stored bytes of a document.
+async fn stored_bytes(store: &Store, key: &str) -> i64 {
+    sqlx::query_scalar("SELECT LENGTH(CAST(value AS BLOB)) FROM docs WHERE key=?")
+        .bind(key)
+        .fetch_one(&store.pool)
+        .await
+        .unwrap()
+}
+
+/// #503: the session record is the same size for a chat with 2 earlier tool-making runs and one
+/// with 30, after the list's first save, after a save that changes nothing and after one more
+/// tool output. Only the list's own record grows, and an unchanged list writes neither. A list
+/// an earlier release left in the session record moves out with its next change.
 #[tokio::test]
-async fn a_list_in_its_own_record_moves_back_with_the_next_change() {
-    use webagent_engine::context::projection::{mark, record_key, FIELD, MARK};
-    let (_root, store, _) = fixture().await;
-    let list = json!({"revision":2,"origins":{"c1":{"run_id":"p"}}});
-    let mut session = store.get("session:s").await.unwrap().unwrap();
-    session[MARK] = mark(&list);
-    // Only a save with a newer history revision may set the mark from outside a run save.
-    session["history_revision"] = json!(1);
-    store.put("session:s", &session).await.unwrap();
-    let record = json!({"session_id":"s",FIELD:list,MARK:mark(&list)});
-    store.put(&record_key("s"), &record).await.unwrap();
-    let first = document_counter(&store.pool, "session:s").await.unwrap();
+async fn a_grown_chat_saves_as_little_in_its_session_record_as_a_new_one() {
+    use webagent_engine::context::projection::{record_key, FIELD};
+    // Plain sizes: packed ones vary with the content.
+    webagent_storage::compression::Compression::force(Default::default());
+    let mut sizes = Vec::new();
+    for runs in [2, 30] {
+        let (_root, store, other) = fixture().await;
+        let mut origins = serde_json::Map::new();
+        for n in 0..runs * 4 {
+            let origin = json!({"run_id":format!("run-{}", n / 4),"tool":"file_read",
+                "sha256":"0".repeat(64),"previewed":false});
+            origins.insert(format!("call-{n}"), origin);
+        }
+        let mut list = json!({"revision":5,"origins":origins});
+        let mut session = store.get("session:s").await.unwrap().unwrap();
+        session[FIELD] = list.clone();
+        // Only a save with a newer history revision may set the list from outside a run save.
+        session["history_revision"] = json!(1);
+        store.put("session:s", &session).await.unwrap();
+        let before = stored_bytes(&store, "session:s").await;
 
-    let mut run = queued_run("p");
-    for unchanged in [list.clone(), json!({"revision":1,"origins":{}})] {
-        run[FIELD] = unchanged;
-        store
-            .save_run(&mut run, "run_status", &json!({}))
-            .await
-            .unwrap();
-        let now = document_counter(&store.pool, "session:s").await.unwrap();
-        assert_eq!(now, first, "no session write");
-        let kept = store.get(&record_key("s")).await.unwrap();
-        assert_eq!(kept.as_ref(), Some(&record));
+        let mut run = queued_run("p");
+        for step in ["next output", "nothing", "one more output"] {
+            let counter = document_counter(&store.pool, "session:s").await.unwrap();
+            let record = store.get(&record_key("s")).await.unwrap();
+            if step != "nothing" {
+                list["origins"][step] = json!({"run_id":"p"});
+            }
+            run[FIELD] = list.clone();
+            store
+                .save_run(&mut run, "run_status", &json!({}))
+                .await
+                .unwrap();
+            // Read by another process.
+            assert_eq!(list_of(&other).await, list, "{step}");
+            sizes.push(stored_bytes(&store, "session:s").await);
+            if step == "nothing" {
+                let now = document_counter(&store.pool, "session:s").await.unwrap();
+                assert_eq!(now, counter, "no session write");
+                assert_eq!(store.get(&record_key("s")).await.unwrap(), record);
+            }
+        }
+        if runs == 30 {
+            assert!(before > sizes[0] + 10_000, "{before} bytes before");
+            assert!(stored_bytes(&store, &record_key("s")).await > 10_000);
+        }
     }
+    assert!(sizes.iter().all(|size| *size == sizes[0]), "{sizes:?}");
+}
 
-    let newer = json!({"revision":2,"origins":{"c1":{"run_id":"p"},"c2":{"run_id":"p"}}});
-    run[FIELD] = newer.clone();
-    store
-        .save_run(&mut run, "run_status", &json!({}))
+/// #503: a run still going when its chat was deleted for good cannot write the list again.
+#[tokio::test]
+async fn a_late_save_writes_no_list_for_a_deleted_chat() {
+    use webagent_engine::context::projection::{record_key, FIELD};
+    let (_root, store, late) = fixture().await;
+    let mut run = queued_run("p");
+    run[FIELD] = json!({"revision":1,"origins":{}});
+    late.save_run(&mut run, "run_status", &json!({}))
         .await
         .unwrap();
-    let session = store.get("session:s").await.unwrap().unwrap();
-    assert_eq!(session[FIELD], newer);
-    assert!(session.get(MARK).is_none());
+    for (key, value) in [
+        (
+            "session:s".to_owned(),
+            Some(json!({"id":"s","status":"deleted",
+                "participation":{"active":true,"revision":1,"generation":1}})),
+        ),
+        (record_key("s"), None),
+    ] {
+        match value {
+            Some(marker) => sqlx::query("UPDATE docs SET value=? WHERE key=?")
+                .bind(store.encode_user_record(&marker).unwrap())
+                .bind(key),
+            None => sqlx::query("DELETE FROM docs WHERE key=?").bind(key),
+        }
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    }
+    run[FIELD] = json!({"revision":2,"origins":{}});
+    assert!(late
+        .save_run(&mut run, "run_status", &json!({}))
+        .await
+        .is_err());
     assert!(store.get(&record_key("s")).await.unwrap().is_none());
 }
 

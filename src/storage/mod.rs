@@ -1528,7 +1528,12 @@ mod tests {
         assert_eq!(stored["input"], json!([]));
         assert!(stored.get("tool_result_projection").is_none());
         let session = store.get("session:renew-session").await.unwrap().unwrap();
-        assert_eq!(session["tool_result_projection"]["revision"], 1);
+        assert_eq!(session["tool_result_projection_mark"]["revision"], 1);
+        let kept = store.get("session_projection:renew-session").await.unwrap();
+        assert_eq!(
+            kept.unwrap()["tool_result_projection"],
+            json!({"revision":1,"origins":{}})
+        );
         // The cancel command saves through the shared document write, not the engine.
         let cancelled = json!({"id":"cancelled-run","session_id":"renew-session",
             "status":"cancelled","run_revision":0,"input":[{"role":"user","content":"x"}]});

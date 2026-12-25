@@ -1,10 +1,11 @@
 //! Where a chat keeps its tool-result list between runs (`tool_result_projection`: the origins
 //! and duplicate-result assignments of every tool output since the last compaction, #503).
 //!
-//! Two places, never both: the field in the session record, or a record of its own,
-//! `session_projection:{sid}`, which the session record names by [`MARK`] (the list's revision
-//! and digest). The session record is read, copied and rewritten at every model step, so a list
-//! that grows with each tool output does not belong in it. The field wins where both are found,
+//! A run save keeps it in a record of its own, `session_projection:{sid}`, which the session
+//! record names by [`MARK`] (the list's revision and digest). The session record is read, copied
+//! and rewritten at every model step, so a list that grows with each tool output does not belong
+//! in it. A chat saved by an earlier release still has the list in the session record's field,
+//! until its next change. Never both: the field wins where both are found,
 //! and a record the mark does not name counts as absent; the run then starts a new list from
 //! the stored tool results, as a chat without one does.
 use crate::ports::Journal;
@@ -25,6 +26,11 @@ pub fn mark(list: &Value) -> Value {
     json!({"revision":list["revision"].as_u64().unwrap_or(0),"digest":crate::digest(list)})
 }
 
+/// The record of its own of chat `sid`'s `list`, under `mark`.
+pub fn record(sid: &str, list: &Value, mark: &Value) -> Value {
+    json!({"session_id":sid,FIELD:list,MARK:mark})
+}
+
 /// Whether `session` keeps its list in the record of its own.
 pub fn has_record(session: &Value) -> bool {
     !session[FIELD].is_object() && session[MARK].is_object()
@@ -43,7 +49,8 @@ pub fn kept<'a>(session: &'a Value, record: Option<&'a Value>) -> Option<&'a Val
 
 /// The list chat `sid` keeps now. The session record and the list's own record are two reads, so
 /// another run of the chat may save between them: when the record is not the one the mark names,
-/// both are read again until the mark stands still. Only then is the list really missing.
+/// both are read again until the mark stands still. Only then is the list really missing (damage;
+/// no writer leaves that): the new list goes on from the mark's revision, so it can be saved.
 pub async fn read(journal: &impl Journal, sid: &str) -> Result<Option<Value>> {
     let mut missed = Value::Null;
     loop {
@@ -55,22 +62,28 @@ pub async fn read(journal: &impl Journal, sid: &str) -> Result<Option<Value>> {
             None
         };
         let list = kept(session, record.as_ref()).cloned();
-        if list.is_some() || !has_record(session) || session[MARK] == missed {
+        if list.is_some() || !has_record(session) {
             return Ok(list);
+        }
+        if session[MARK] == missed {
+            return Ok(Some(json!({"revision":missed["revision"]})));
         }
         missed = session[MARK].clone();
     }
 }
 
-/// Whether a run save must store `list` as the session's: it differs from the kept one and is
-/// not older. Needs no read of the record of its own.
-pub fn replaces(list: &Value, session: &Value) -> bool {
-    let (revision, same) = if has_record(session) {
-        (&session[MARK]["revision"], session[MARK] == mark(list))
-    } else {
-        (&session[FIELD]["revision"], session[FIELD] == *list)
-    };
-    list["revision"].as_u64().unwrap_or(0) >= revision.as_u64().unwrap_or(0) && !same
+/// The mark under which a run save must store `list` as the session's: `None` when it is the
+/// kept one or older. Needs no read of the record of its own.
+pub fn next_mark(list: &Value, session: &Value) -> Option<Value> {
+    let own = has_record(session);
+    let stored = &session[if own { MARK } else { FIELD }];
+    if list["revision"].as_u64().unwrap_or(0) < stored["revision"].as_u64().unwrap_or(0)
+        || (!own && stored == list)
+    {
+        return None;
+    }
+    let next = mark(list);
+    (!own || *stored != next).then_some(next)
 }
 
 #[cfg(test)]
@@ -169,7 +182,7 @@ mod tests {
                     (SESSION, named(&old)),
                     (RECORD, None),
                 ],
-                None,
+                Some(json!({"revision":1})),
             ),
         ] {
             let journal = Saves(std::sync::Mutex::new(reads.into()));
@@ -182,13 +195,13 @@ mod tests {
     fn a_list_is_stored_when_it_differs_and_is_not_older() {
         let stored = list(2, "a");
         for session in [json!({FIELD:stored}), json!({MARK:mark(&stored)})] {
-            assert!(!replaces(&stored, &session), "the same list");
-            assert!(replaces(&list(3, "a"), &session));
-            assert!(!replaces(&list(1, "b"), &session), "an older one");
+            assert!(next_mark(&stored, &session).is_none(), "the same list");
+            assert!(next_mark(&list(3, "a"), &session).is_some());
+            assert!(next_mark(&list(1, "b"), &session).is_none(), "an older one");
             // A new tool output joins the list before its revision moves.
-            assert!(replaces(&list(2, "b"), &session));
+            assert!(next_mark(&list(2, "b"), &session).is_some());
         }
-        assert!(replaces(&stored, &json!({})));
-        assert!(replaces(&stored, &json!({FIELD:Value::Null})));
+        assert!(next_mark(&stored, &json!({})).is_some());
+        assert!(next_mark(&stored, &json!({FIELD:Value::Null})).is_some());
     }
 }
