@@ -90,7 +90,11 @@ consumption. Explicit Stop/failure holds queued work until Resume queue under
 the existing queue contract.
 
 The public bubble carries message_kind agent_message, source session/agent and
-sender title. Model context uses the attributed envelope from context(), saying
+sender title. When the receiving agent's reach does not admit the sending agent's owner
+(PERSONAL-REACH, binding `source_private`), the bubble (`public_binding`) and the context
+leave out the sending agent, its chat title and ids, and the author reads "another of the
+user's agents"; the stored record keeps them for the delivery checks. Model context uses
+the attributed envelope from context(), saying
 that delivery is owner-authorized agent content, not a direct human instruction
 or a permission grant. Acknowledgement instead of following the body is allowed.
 No automatic transcript merge, reply routing, side-agent loop, or inferred

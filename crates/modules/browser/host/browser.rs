@@ -308,16 +308,8 @@ pub(crate) async fn next(
                     app.store.delete(&key).await?;
                     continue;
                 }
-                // Another owner's agent's calls go only to extensions that send a run id (0.7.2+),
-                // which keep its tabs apart from the person's own agents.
                 if !rules::open(&call, now())
-                    || !rules::pin_admits(&call["pin"], &device.id, boot.as_deref())
-                    || (call["confined"] == true
-                        && (boot.is_none()
-                            || !rules::extension_supported(
-                                version.as_deref(),
-                                rules::CONFINED_MIN,
-                            )))
+                    || !rules::offered_to(&call, &device.id, boot.as_deref(), version.as_deref())
                 {
                     continue;
                 }
@@ -1982,10 +1974,11 @@ pub(crate) async fn execute(
         .iter()
         .any(|d| d["online"] == true && d["outdated"] != true);
     let outdated = !online && devices.iter().any(|d| d["online"] == true);
-    // PERSONAL-REACH: on another owner's agent the person's devices and the tabs her other
-    // agents opened stay hers: status gives only its word, sites and next step, the shared
+    // PERSONAL-REACH: on another owner's agent the person's devices and the tabs their other
+    // agents opened stay theirs: status gives only its word, sites and next step, the shared
     // tab list and close are not offered, and page actions reach only tabs this chat opened
-    // (the extension cannot tell which agent opened a tab).
+    // (the server pins each to its browser run; extension 0.7.2 keeps such calls, marked
+    // `confined`, off the person's own agents' tabs and theirs off these).
     let whole = tools::native::personal_reach(&host, call.sid)
         .await?
         .0

@@ -297,12 +297,23 @@ pub fn extension_status(devices: &[Value], sites: &[String], whole: bool) -> Val
 /// those tabs apart from the person's own agents (0.7.2).
 pub const CONFINED_MIN: (u32, u32, u32) = (0, 7, 2);
 
+/// Whether a pending call may be offered to this browser run: a pinned call only to the run
+/// that opened its tab, and another owner's agent's call (`confined`) only to an extension
+/// that sends a run id and is at least [`CONFINED_MIN`], which keeps its tabs apart from the
+/// person's own agents.
+pub fn offered_to(call: &Value, device: &str, boot: Option<&str>, version: Option<&str>) -> bool {
+    pin_admits(&call["pin"], device, boot)
+        && (call["confined"] != true
+            || (boot.is_some() && extension_supported(version, CONFINED_MIN)))
+}
+
 /// Refusal of `tabs` and `close` on another owner's agent.
 pub const OTHER_OWNER_TABS: &str = "Listing and closing the browser's agent tabs works only on the person's own agents and the app's; open a site's page with another action instead";
 
 /// One `browser_extension_action` on another owner's agent (PERSONAL-REACH). The extension's
-/// agent tabs are shared by all the person's agents and it cannot tell which agent opened a
-/// tab, so a page action here reaches only a tab this chat's own `open` returned. `opened`
+/// agent tabs are shared by all the person's agents; it tells apart only tabs opened by
+/// `confined` calls (0.7.2), not which agent opened one, so a page action here reaches only a
+/// tab this chat's own `open` returned. `opened`
 /// holds those, newest last, as `{tab, device, boot}`, already narrowed to the browser runs
 /// still live (a browser restart numbers tabs again). Gives the arguments to send, with `tab`
 /// filled in, and the `{device, boot}` the call is pinned to (none for `open`), or the refusal.
@@ -814,6 +825,24 @@ mod tests {
             confine_to_opened(&json!({"action":"click","ref":1,"tab":3}), &opened).unwrap();
         assert_eq!(args["tab"], 3);
         assert_eq!(pin, Some(json!({"device":"laptop","boot":"b1"})));
+    }
+
+    #[test]
+    fn another_owners_call_goes_only_to_an_extension_that_keeps_tabs_apart() {
+        let confined = json!({"confined": true});
+        assert!(offered_to(&confined, "d1", Some("b1"), Some("0.7.2")));
+        assert!(offered_to(&confined, "d1", Some("b1"), Some("0.8.0")));
+        assert!(!offered_to(&confined, "d1", Some("b1"), Some("0.7.1")));
+        assert!(!offered_to(&confined, "d1", None, Some("0.7.2")));
+        assert!(!offered_to(&confined, "d1", Some("b1"), None));
+        // The person's own agents' calls go to any extension.
+        let own = json!({"confined": false});
+        assert!(offered_to(&own, "d1", None, Some("0.6.0")));
+        // A pin still holds for a confined call.
+        let pinned = json!({"confined": true, "pin": {"device": "d1", "boot": "b1"}});
+        assert!(offered_to(&pinned, "d1", Some("b1"), Some("0.7.2")));
+        assert!(!offered_to(&pinned, "d1", Some("b2"), Some("0.7.2")));
+        assert!(!offered_to(&pinned, "d2", Some("b1"), Some("0.7.2")));
     }
 
     #[test]
