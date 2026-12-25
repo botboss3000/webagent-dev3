@@ -17251,7 +17251,7 @@ class Broker:
                 launch = store.restart_deadline(launch["id"], CONFIG["scheduler"].get("park_after_minutes", 15) * 60)
             return {"launch": launch, "audit": store.snapshot(audit_id)}
         if action == "launch_failed":
-            return {"launch": store.fail_launch(launch["id"], args.get("reason"))}
+            return {"launch": store.fail_launch(launch["id"], args.get("reason"), one_clock=False)}
         if action == "task_view":
             task = store.snapshot(audit_id)["task_id"]
             item = next((i for i in self.work.values() if i.get("task_id") == task), None)
@@ -17541,6 +17541,12 @@ class Broker:
         """Mark each queued release whose pre-build audit passed, which lets it join a merged build, and pause the
         audits when they keep failing or keep several releases waiting."""
         audited = [job for job in self.jobs.values() if job.get("status") in ("queued", "parked") and job.get("audit_id")]
+        if audited:
+            try:
+                # An expired limit becomes a pass or a question before a release is started.
+                self.audit.sweep_timeouts()
+            except Exception as error:  # noqa: BLE001 - the gate below still holds an undecided audit
+                broker_log("audit timeout sweep failed: " + type(error).__name__)
         waiting = 0
         for job in audited:
             try:
@@ -17615,6 +17621,7 @@ class Broker:
         record = self.audit.intent_record(audit_id)
         item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None) or {}
         earlier = None
+        sent = {}
         if role == "prebuild":
             sent = {name: hashlib.sha256(after.encode()).hexdigest() for name, _, after in self._audit_changes(item)}
             judged = item.get("audit_judged")
@@ -17623,6 +17630,9 @@ class Broker:
                 earlier = {"findings": self.audit.revise_findings(audit_id) if last and last[0]["verdict"] == "revise" else "",
                            "changed": sorted(n for n in set(sent) | set(judged) if sent.get(n) != judged.get(n))}
             item["audit_sent"] = sent  # becomes audit_judged once a verdict on it is recorded
+        if role == "prebuild" and not changed_paths and sent:
+            # A rerun or a second judgement: on the high tier tier_files names only the sensitive files.
+            changed_paths = sorted(sent)
         message = audit_sibling().auditor_message(
             role, snap, record.get("raw_messages") or [], snap.get("criteria") or [],
             changed_paths=list(changed_paths or snap.get("tier_files") or []),
@@ -17636,9 +17646,18 @@ class Broker:
         # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
         timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
         audit_sibling().AUDITOR_TIMEOUT_SECONDS.update(dict.fromkeys(audit_sibling().TIERS, timeout))
-        return self.audit.enqueue_launch(
+        launch = self.audit.enqueue_launch(
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout
         )
+        if role == "prebuild":
+            for job in list(self.jobs.values()):
+                if job.get("audit_id") == audit_id and job.get("status") in ("queued", "parked"):
+                    # A new run has a new clock; the release that waits for it waits as long.
+                    job["audit_wait_until"] = max(job.get("audit_wait_until") or 0, launch["deadline_at"])
+                    if job["status"] == "parked":
+                        job["park_expires_at"] = max(job.get("park_expires_at") or 0, launch["deadline_at"])
+                    self._save(job)
+        return launch
 
     def _audit_files(self, audit_id, item=None):
         """The audited task's changed files with added and removed line counts, no text (#472)."""
@@ -18068,6 +18087,22 @@ class Broker:
             raise ValueError("no auditor is assigned to that stage, so it cannot run again")
         self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
 
+    def _audit_run_unanswered(self):
+        """Once an auditor has answered again, run the high-tier audits again that only wait because theirs gave no
+        verdict: one per poll and only into a free place, so a long line never uses up an audit's repeats."""
+        if not self.__dict__.get("_audit_answered"):
+            return
+        try:
+            item = next((i for audit_id in self.audit.unanswered_audits() for i in list(self.work.values())
+                         if i.get("audit_id") == audit_id and i.get("status") != "abandoned"), None)
+            if item is None:
+                self._audit_answered = False
+            elif self.audit.open_launch_count() < audit_sibling().BLOCKING_AUDITORS:
+                self._audit_rerun(item)
+        except Exception as error:  # noqa: BLE001 - a stuck flag would fail every pending poll
+            self._audit_answered = False
+            broker_log("unanswered audit not run again: " + str(error)[:200])
+
     def audit_request(self, request, args, trusted, workspace):
         """Answer the app's audit watcher: pending launches, acknowledgements, verdicts and snapshots."""
         action = args.get("action")
@@ -18076,7 +18111,12 @@ class Broker:
                 raise ValueError("pending takes no arguments")
             try:
                 expired = self.audit.sweep_timeouts()
-                launches = self.audit.pending_launches()
+                self._audit_run_unanswered()
+                # At most BLOCKING_AUDITORS blocking auditors run at once; register lookups ignore the limit.
+                room = max(0, audit_sibling().BLOCKING_AUDITORS - len(self.audit.running_launches()))
+                due = self.audit.pending_launches()
+                starting = [row["id"] for row in due if row["kind"] == "launch"][:room]
+                launches = [row for row in due if row["kind"] != "launch" or row["id"] in starting]
                 cards = self.audit.open_cards()
                 feedback = self.audit.pending_feedback()
                 verdicts = self.audit.pending_verdicts()
@@ -18331,6 +18371,7 @@ class Broker:
             self.__dict__.setdefault("_audit_pass_asked", {}).pop(launch["id"], None)
             self.audit.finish_launches(launch["audit_id"], launch["role"], "finished")
             if launch["stage"] == "pre":
+                self._audit_answered = True  # auditors work again: _audit_run_unanswered may rerun unanswered audits
                 item = next((i for i in self.work.values() if i.get("audit_id") == launch["audit_id"]), {})
                 if "audit_sent" in item:
                     item["audit_judged"] = item.pop("audit_sent")

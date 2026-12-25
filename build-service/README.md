@@ -2060,12 +2060,15 @@ install queue and the helper tries again; a revise or stop verdict refuses it wi
 too, and a busy broker is asked again. Only a broker that is down (no connection for a minute) lets it go on, with a
 line on the board, or no install could repair that broker. Reverts and `MANUAL_INSTALL=1` ask nothing. The
 `host_service_deploy` afterwards is never held, because its broker is already live. An auditor chat whose run ended without a verdict is reported
-by the app (`launch_failed`) and starts again, up to `AUDITOR_RETRIES` times in a row; then it is settled under the
-timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
+by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`), within the 15 minutes that started at the finish; after
+two retries, when the next would start too late, or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
 deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
 with its own retries, without answering that question; no longer once that stage went without a verdict more than
 `AUDIT_RERUNS` (2) times. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
-task only); the app's button for it is planned (#555). A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's.
+task only); the app's button for it is planned (#555). A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. At most `BLOCKING_AUDITORS` (3)
+blocking auditors run at once; a launch that waited for a place until its deadline counts as no verdict (`NO_FREE_AUDITOR`),
+but not towards the off switch. Once an auditor answers again, unanswered high-tier audits run again by themselves, one per
+poll. Each launch names its `mode`.
 An auditor's first `pass` is not recorded: the broker names cited files that are not in the task's source and asks
 it to check its evidence, then takes the second one (`_audit_confirm_pass`; a pass once came in the same step as
 the reads, before any result). A broker restart in between only makes it ask once more. Until the release is live

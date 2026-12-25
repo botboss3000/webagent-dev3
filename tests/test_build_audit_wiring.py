@@ -402,6 +402,9 @@ class FakeBroker:
     def _audit_rerun(self, *args):
         return host.Broker._audit_rerun(self, *args)
 
+    def _audit_run_unanswered(self, *args):
+        return host.Broker._audit_run_unanswered(self, *args)
+
     def _audit_begin(self, *args):
         return host.Broker._audit_begin(self, *args)
 
@@ -514,7 +517,7 @@ class HostAuditRequestTests(unittest.TestCase):
         launch = self.pre_auditor()
         self.store.start_build(self.aid)
         self.call({"action": "launch_failed", "launch_id": launch, "reason": "no connection"})
-        retry = self.store.pending_launches()[0]
+        retry = self.store.pending_launches(time.time() + 600)[0]  # a retry waits AUDITOR_RETRY_DELAYS
         late = {"action": "verdict", "session_id": "sess-pre", "verdict": "pass", "findings": [finding("guide")]}
         for asked in ({}, {launch: 0}):  # neither as a first pass nor as a confirmed one
             self.broker._audit_pass_asked = asked
@@ -965,6 +968,250 @@ class DeployHoldTests(unittest.TestCase):
         self.store.start_build(aid)
         return aid
 
+    # R1a "auditor runs": one clock, retry delays, slots, start failures, mode and audits that work again.
+
+    def failed_run(self, launch_id, reason="no connection"):
+        self.store.acknowledge_launch(launch_id, "chat-" + launch_id, "model")
+        return self.store.fail_launch(launch_id, reason)
+
+    def retries(self):
+        return [r for r in self.store.pending_launches(time.time() + 3600) if r["role"] == "prebuild"]
+
+    def pending_page(self):
+        return host.Broker.audit_request(self.broker, {"id": "x"}, {"action": "pending"}, ADMIN, "ws")
+
+    def no_verdict_question(self, name):
+        aid = self.make(name, "crates/modules/access/" + name + ".rs")
+        self.store.record_timeout(aid, "pre", "agent-pre", reason="no connection")
+        self.broker.work[name] = {"task_id": name, "audit_id": aid, "status": "open"}
+        return aid
+
+    def real_enqueue(self, paths=("v3/crates/modules/access/a.rs", "v3/docs/a.md")):
+        broker = self.broker
+        broker._audit_changes = lambda item: [(name, "a\n", "b\n") for name in paths]
+        broker._audit_diff = lambda *a, **k: ""
+        broker._audit_enqueue_launch = host.Broker._audit_enqueue_launch.__get__(broker)
+
+    def test_retries_share_the_first_deadline_and_wait(self):
+        first = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        before = time.time()
+        self.failed_run(first["id"])
+        self.assertEqual(self.store.pending_launches(), [])  # not yet due
+        second = self.retries()[0]
+        self.assertEqual(second["deadline_at"], first["deadline_at"])
+        row = self.store.db.execute("SELECT not_before FROM auditor_launches WHERE id=?", (second["id"],)).fetchone()
+        self.assertAlmostEqual(row[0], before + 60, delta=5)
+        self.assertEqual([r["id"] for r in self.store.pending_launches(row[0])], [second["id"]])
+        before = time.time()
+        self.failed_run(second["id"])
+        third = self.retries()[0]
+        self.assertEqual(third["deadline_at"], first["deadline_at"])
+        row = self.store.db.execute("SELECT not_before FROM auditor_launches WHERE id=?", (third["id"],)).fetchone()
+        self.assertAlmostEqual(row[0], before + 300, delta=5)
+
+    def test_a_retry_that_would_miss_the_deadline_settles_at_once(self):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=30)
+        self.failed_run(launch["id"], "login expired")
+        self.assertEqual(self.retries(), [])
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        verdict = self.store.verdicts(self.aid)[-1]
+        self.assertTrue(verdict["timed_out"])
+        self.assertIn("login expired", verdict["findings"][0]["evidence"])
+        self.assertIn("not audited", self.store.deploy_gate(self.aid)["reason"])
+
+    def test_a_launch_that_cannot_start_settles_at_once(self):
+        high = self.make("high", "crates/modules/access/a.rs")
+        for aid in (self.aid, high):
+            launch = self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+            self.store.fail_launch(launch["id"], "the auditor agent has no mode prebuild")
+        self.assertEqual(self.retries(), [])
+        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+        cards = self.store.cards(high, "open")
+        self.assertEqual(len(cards), 1)
+        self.assertIn("has no mode prebuild", cards[0]["question"])
+
+    def test_an_earlier_finish_does_not_use_up_the_retries(self):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        for _ in range(audit.AUDITOR_RETRIES + 1):
+            self.failed_run(launch["id"])
+            launch = (self.retries() or [None])[0]
+        self.assertIsNone(launch)
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "prebuild_passed")
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET audited_inputs='a' WHERE id=?", (self.aid,))
+        self.assertTrue(self.store.bind_inputs(self.aid, "b"))
+        settled = len(self.store.verdicts(self.aid))
+        fresh = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=1000)
+        before = time.time()
+        self.failed_run(fresh["id"])
+        retry = self.retries()
+        self.assertEqual([r["deadline_at"] for r in retry], [fresh["deadline_at"]])
+        row = self.store.db.execute("SELECT not_before FROM auditor_launches WHERE id=?", (retry[0]["id"],)).fetchone()
+        self.assertAlmostEqual(row[0], before + 60, delta=5)
+        self.assertEqual(len(self.store.verdicts(self.aid)), settled)  # nothing settled
+
+    def test_a_report_retry_keeps_its_own_clock(self):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET created_at=created_at-100,deadline_at=deadline_at-100")
+        self.store.acknowledge_launch(launch["id"], "chat-r", "model")
+        self.store.fail_launch(launch["id"], "no connection", one_clock=False)
+        retry = self.store.pending_launches()  # due at once
+        self.assertEqual(len(retry), 1)
+        self.assertAlmostEqual(retry[0]["deadline_at"], time.time() + 900, delta=5)
+        row = self.store.db.execute("SELECT not_before FROM auditor_launches WHERE id=?", (retry[0]["id"],)).fetchone()
+        self.assertIsNone(row[0])
+
+    def test_a_launch_names_its_mode(self):
+        pre = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
+        second = self.store.enqueue_launch(self.aid, "second", "agent-second", "judge")
+        register = self.store.enqueue_launch(self.aid, "postbuild", "agent-post", "", kind="register")
+        self.assertEqual([pre["mode"], second["mode"], register["mode"]], ["prebuild", None, None])
+
+    def test_three_blocking_auditors_run_at_once(self):
+        ids = [self.make("s%d" % n, "crates/a.rs") for n in range(5)]
+        for aid in ids:
+            self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge")
+        register = self.store.enqueue_launch(self.aid, "postbuild", "agent-post", "", kind="register")
+        page = self.pending_page()["launches"]
+        kinds = sorted(row["kind"] for row in page)
+        self.assertEqual(kinds, ["launch"] * audit.BLOCKING_AUDITORS + ["register"])
+        for row in [r for r in page if r["kind"] == "launch"][:2]:
+            self.store.acknowledge_launch(row["id"], "chat-" + row["id"], "model")
+        page = self.pending_page()["launches"]
+        self.assertEqual(sorted(row["kind"] for row in page), ["launch", "register"])
+        self.assertIn(register["id"], [row["id"] for row in page])
+
+    def test_never_started_audits_do_not_pause(self):
+        self.real_skip()
+        ids = [self.make("n%d" % n, "crates/a.rs") for n in range(audit.AUDIT_PAUSE_FAILURES)]
+        for aid in ids:
+            self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET deadline_at=deadline_at-1000")
+        self.store.sweep_timeouts()
+        rows = self.store.db.execute("SELECT DISTINCT auditor FROM verdicts WHERE audit_id IN (?,?,?)", ids).fetchall()
+        self.assertEqual([row[0] for row in rows], [audit.NO_FREE_AUDITOR])
+        self.assertTrue(all(self.store.deploy_gate(aid)["deploy"] for aid in ids))
+        self.assertIn("no auditor was free in time", self.store.verdicts(ids[0])[-1]["findings"][0]["evidence"])
+        self.assertIsNone(self.store.check_pause(0))
+        # A retry after a crash that waits until the deadline is that crash's no verdict, not a missing place.
+        crash = self.make("retry", "crates/a.rs")
+        self.failed_run(self.store.enqueue_launch(crash, "prebuild", "agent-pre", "judge", timeout_seconds=900)["id"])
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET deadline_at=deadline_at-1000 WHERE audit_id=?", (crash,))
+        self.store.sweep_timeouts()
+        self.assertEqual(self.store.db.execute("SELECT auditor FROM verdicts WHERE audit_id=?", (crash,)).fetchone()[0],
+                         "agent-pre")
+        for n in range(audit.AUDIT_PAUSE_FAILURES - 1):
+            self.store.record_timeout(self.make("c%d" % n, "crates/a.rs"), "pre", "agent-pre", "crashed")
+        self.assertIsNotNone(self.store.check_pause(0))
+
+    def test_audits_that_work_again_run_the_unanswered_ones(self):
+        self.real_enqueue()
+        waiting = [self.no_verdict_question("u%d" % n) for n in range(2)]
+        exhausted = self.no_verdict_question("worn")
+        for _ in range(audit.AUDIT_RERUNS):
+            self.store.reopen_unanswered(exhausted)
+            self.store.record_timeout(exhausted, "pre", "agent-pre", reason="no connection")
+        asked = self.make("asked", "crates/modules/access/asked.rs")
+        self.store.record_verdict(asked, "pre", "agent-pre", "ask", [
+            dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
+        self.broker.work["asked"] = {"task_id": "asked", "audit_id": asked, "status": "open"}
+        self.pending_page()
+        self.assertEqual(self.store.open_launch_count(), 0)  # nobody answered yet
+        self.broker._audit_answered = True  # set by a real pre-build verdict (action verdict)
+        self.pending_page()
+        states = [self.store.snapshot(aid)["state"] for aid in waiting]
+        self.assertEqual(sorted(states), ["awaiting_user", "building"])
+        rerun = self.store.pending_launches()[0]
+        self.assertIn("docs/a.md", rerun["message"])  # every changed path, not only the sensitive tier files
+        self.pending_page()
+        self.assertEqual([self.store.snapshot(aid)["state"] for aid in waiting], ["building", "building"])
+        self.assertEqual([self.store.cards(aid, "open") for aid in waiting], [[], []])
+        self.pending_page()
+        self.assertEqual(self.store.snapshot(exhausted)["state"], "awaiting_user")
+        self.assertEqual(len(self.store.cards(asked, "open")), 1)
+        self.assertFalse(self.broker._audit_answered)
+        # A full line of auditors: nothing more starts.
+        late = self.no_verdict_question("late")
+        self.store.enqueue_launch(self.make("busy", "crates/a.rs"), "prebuild", "agent-pre", "judge")
+        self.broker._audit_answered = True
+        self.assertGreaterEqual(self.store.open_launch_count(), audit.BLOCKING_AUDITORS)
+        self.pending_page()
+        self.assertEqual(self.store.snapshot(late)["state"], "awaiting_user")
+
+    def test_a_verdict_lets_audits_work_again(self):
+        launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
+        self.store.acknowledge_launch(launch["id"], "sess-v", "model")
+        self.broker._audit_confirm_pass = lambda *a: None
+        host.Broker.audit_request(self.broker, {"id": "x"}, {"action": "verdict", "session_id": "sess-v",
+                                  "verdict": "revise", "findings": [finding("guide", "not met", "add the index")]},
+                                  ADMIN, "ws")
+        self.assertTrue(self.broker._audit_answered)
+
+    def test_a_failing_rerun_never_stops_the_pending_page(self):
+        aid = self.no_verdict_question("boom")
+        other = self.store.enqueue_launch(self.make("other", "crates/a.rs"), "prebuild", "agent-pre", "judge")
+        calls = []
+
+        def boom(item):
+            calls.append(item["audit_id"])
+            raise RuntimeError("draft unreadable")
+        self.broker._audit_rerun = boom
+        self.broker._audit_answered = True
+        self.assertEqual([r["id"] for r in self.pending_page()["launches"]], [other["id"]])
+        self.assertEqual([r["id"] for r in self.pending_page()["launches"]], [other["id"]])
+        self.assertEqual(calls, [aid])  # not repeated on the next poll
+        self.assertFalse(self.broker._audit_answered)
+
+    def test_a_due_retry_comes_before_a_newer_finish(self):
+        first = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=600)
+        newer = self.store.enqueue_launch(self.make("newer", "crates/a.rs"), "prebuild", "agent-pre", "judge",
+                                          timeout_seconds=900)
+        self.failed_run(first["id"])  # the retry is created after `newer` but keeps the earlier deadline
+        due = self.store.pending_launches(time.time() + 61)
+        self.assertEqual([r["audit_id"] for r in due], [self.aid, newer["audit_id"]])
+
+    def test_a_rerun_gives_its_waiting_release_a_new_limit(self):
+        self.real_enqueue()
+        aid = self.no_verdict_question("wait")
+        job = {"job_id": "j", "audit_id": aid, "status": "queued", "operation": "plugin_deploy", "audit_wait_until": 1}
+        self.broker.jobs = {"j": job}
+        self.broker._audit_skip_unassigned = lambda audit_id: None
+        host.Broker._audit_rerun(self.broker, self.broker.work["wait"])
+        launch = self.store.pending_launches()[0]
+        self.assertEqual(job["audit_wait_until"], launch["deadline_at"])
+        self.assertIn("waits for the build audit", host.Broker._audit_queue_wait(self.broker, job))
+
+    def test_a_limit_that_passed_becomes_a_question_before_the_start(self):
+        self.real_skip()
+        aid = self.make("hot", "crates/modules/access/hot.rs")
+        job = {"job_id": "h", "audit_id": aid, "status": "queued", "operation": "plugin_deploy"}
+        self.broker.jobs, self.broker.active_jobs = {"h": job}, set()
+        self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET deadline_at=deadline_at-1000")
+        self.broker._audit_mark_passed()
+        self.assertEqual(len(self.store.cards(aid, "open")), 1)
+        self.assertEqual(job["status"], "queued")
+        self.assertFalse(job["audit_passed"])
+
+    def test_an_older_database_gains_the_new_column(self):
+        path = Path(self.temp.name) / "old.db"
+        old = audit.AuditStore(path)
+        aid = old.create_audit("old", "s", None, ["docs/a.md"], "old")["id"]
+        launch = old.enqueue_launch(aid, "prebuild", "agent-pre", "judge")
+        with old.db:
+            old.db.execute("ALTER TABLE auditor_launches DROP COLUMN not_before")
+        old.close()
+        store = audit.AuditStore(path)
+        self.addCleanup(store.close)
+        columns = {row[1] for row in store.db.execute("PRAGMA table_info(auditor_launches)")}
+        self.assertIn("not_before", columns)
+        self.assertEqual(store.launch_view(launch["id"])["status"], "pending")
+        self.assertEqual([r["id"] for r in store.pending_launches()], [launch["id"]])
+
     def test_audits_that_keep_failing_stop_holding_releases_but_not_security_changes(self):
         self.real_skip()
         for n in range(audit.AUDIT_PAUSE_FAILURES - 1):
@@ -994,13 +1241,15 @@ class DeployHoldTests(unittest.TestCase):
         self.store.db.execute("UPDATE auditor_launches SET created_at=created_at-890,deadline_at=deadline_at-890")
         self.broker._audit_mark_passed()
         self.assertIsNone(self.store.pause())  # long, but each within its own deadline
-        for launch in launches:  # each run failed and was started again, past the first deadline
+        for launch in launches:  # each run failed with 10 s left: a retry would start too late, so it settles at once
             self.store.acknowledge_launch(launch["id"], "chat-" + launch["id"], "model")
             self.store.fail_launch(launch["id"], "no connection")
-        self.store.db.execute("UPDATE auditor_launches SET deadline_at=deadline_at-20 WHERE status='failed'")
         self.broker._audit_mark_passed()
-        self.assertIn("past their audits' deadlines", self.store.pause()["reason"])
+        self.assertIn("ended without a verdict", self.store.pause()["reason"])
         self.assertTrue(all(job["audit_passed"] for job in self.broker.jobs.values()))
+        fresh = audit.AuditStore(Path(self.temp.name) / "waiting.db")
+        self.addCleanup(fresh.close)
+        self.assertIn("past their audits' deadlines", fresh.check_pause(audit.AUDIT_PAUSE_WAITING)["reason"])
 
     def install_broker(self):
         broker = self.broker
@@ -1436,7 +1685,7 @@ class OperatorAuditTests(HostAuditRequestTests):
         for again in range(audit.AUDITOR_RETRIES):  # it starts again before anyone is asked
             self.call({"action": "launch_failed", "launch_id": launch["id"], "reason": "no connection"})
             self.assertEqual(self.store.cards(self.aid, "open"), [])
-            retry = self.store.pending_launches()[0]
+            retry = self.store.pending_launches(time.time() + 600)[0]
             self.assertEqual((retry["agent_id"], retry["message"]), ("agent-pre", "judge"))
             launch = self.store.acknowledge_launch(retry["id"], "chat-again-%d" % again, "model")
         self.broker.woken = 0
@@ -1459,7 +1708,7 @@ class OperatorAuditTests(HostAuditRequestTests):
         launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
         self.store.acknowledge_launch(launch["id"], "chat-rerun", "model")
         self.call({"action": "launch_failed", "launch_id": launch["id"], "reason": "no connection"})
-        self.assertEqual((self.store.cards(self.aid, "open"), len(self.store.pending_launches())), ([], 1))  # retried again
+        self.assertEqual((self.store.cards(self.aid, "open"), len(self.store.pending_launches(time.time() + 600))), ([], 1))  # retried again
         self.store.record_verdict(self.aid, "pre", "auditor", "ask", [
             dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
         with self.assertRaisesRegex(ValueError, "only an audit whose auditor failed"):
