@@ -42,6 +42,14 @@ try{
   await send.click();
   await page.getByText('Note added').waitFor();
   assert.deepEqual(await page.evaluate(()=>calls),[['/sessions/s/runs/r/report','POST',{}],...Array(2).fill(['/sessions/s/runs/r/report','POST',{note:'The list was empty'}])]);
+  // Anyone but an administrator gets no entry number back: the row says only Reported.
+  const plain=await page.evaluate(async()=>{
+   const {bindReport}=await import('/web/chat/gutter/debug-rows.js');
+   const row=document.createElement('button');const label=document.createElement('span');label.textContent='Report an issue';row.append(label);document.body.append(row);
+   bindReport(row,label,{session_id:'s'},{id:'r2'},{request:async()=>({created:true,already_sent:false})});
+   row.click();await new Promise(r=>setTimeout(r,50));return label.textContent;
+  });
+  assert.equal(plain,'Reported','no entry number for a non-administrator');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
   assert.deepEqual(errors,[]);
  }

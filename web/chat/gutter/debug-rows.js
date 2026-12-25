@@ -54,7 +54,10 @@ async function report(button, label, message, run, ctx) {
   label.textContent = 'Reporting…';
   try {
     const filed = await ctx.request(runUrl(message, run, 'report'), 'POST', {});
-    label.textContent = filed.already_sent ? 'Already reported' : `Reported as #${filed.entry}`;
+    // Only administrators are told the entry number (docs/issue-reporting.md).
+    label.textContent = filed.already_sent
+      ? 'Already reported'
+      : Number.isInteger(filed.entry) ? `Reported as #${filed.entry}` : 'Reported';
     button.after(noteForm(message, run, ctx));
   } catch (error) {
     button.disabled = false;
