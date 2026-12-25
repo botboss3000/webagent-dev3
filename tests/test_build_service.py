@@ -88,6 +88,25 @@ class LineMergeTests(unittest.TestCase):
             self.assertEqual(["1-1","9-9","17-17","25-25","33-33"],release.conflict_lines(value(base),value(task),value(live)))
         self.assertEqual(2,matcher.call_count)
 
+    def test_merge_keeps_the_executable_setting_the_other_side_changed(self):
+        """#683: a draft begun before a release set (or cleared) a file's executable bit undid it with its line edit."""
+        release=fixtures.host.release;validate=fixtures.host.context_digest;arc=lambda x:release.archive(x,validate)
+        lock=lambda first,last:f'[[package]]\nname = "a"\nversion = "{first}"\n\n[[package]]\nname = "b"\nversion = "{last}"\n'.encode()
+        for name,old,mine,theirs in(("v3/src/tool.sh",b"a\nb\nc\nd\n",b"A\nb\nc\nd\n",b"a\nb\nc\nD\n"),
+                                    ("v3/Cargo.lock",lock("1.0.0","1.0.0"),lock("1.1.0","1.0.0"),lock("1.0.0","1.1.0"))):
+            for off,on in((0o644,0o755),(0o755,0o644)):
+                # (draft's mode, live's mode, merged): whichever side changed the bit wins, also when live changed only the bit.
+                for ours,live_mode,want in((off,on,on),(on,off,on),(on,on,on),(off,off,off)):
+                    for live_text in(theirs,old):
+                        base=release.entries(fixtures.context(),validate);base[name]=(off,old)
+                        task=dict(base);task[name]=(ours,mine);live=dict(base);live[name]=(live_mode,live_text)
+                        merged,_=release.candidate(arc(base),arc(task),arc(live),validate)
+                        mode,text=release.entries(merged,validate)[name]
+                        with self.subTest(name=name,off=oct(off),ours=oct(ours),live=oct(live_mode),text=live_text is theirs):
+                            self.assertEqual(want&0o100,mode&0o100)
+                            if live_text is old:self.assertEqual(mine,text)
+                            else:self.assertNotIn(text,(mine,theirs))
+
     def test_same_line_code_conflict_reports_base_lines_and_keeps_the_rest(self):
         release=fixtures.host.release;validate=fixtures.host.context_digest
         src="fn a() {}\n\nfn b() {}\n\nfn c() {}\n"
@@ -451,6 +470,15 @@ class DraftRemergeTests(unittest.TestCase):
         self.assertEqual(result["status"],"rebased")
         self.assertEqual(self.doc(draft),"a\nLIVE OPEN\nc\nd\ne\n")
         self.assertEqual(self.rebase(draft)["status"],"current")
+    def test_rebase_action_keep_draft_keeps_the_executable_setting_live_changed(self):
+        """#683: keep_draft made live's text the base, so the draft's older mode looked like its own change."""
+        draft=self.begin("keep-mode");released=self.begin("keep-mode-released")
+        path=lambda item:Path(self.stored(item)["workspace_path"])/"docs/r.md"
+        self.write(draft,"docs/r.md","a\nLIVE OPEN\nc\nd\ne\n");self.write(released,"docs/r.md","a\nLIVE\nc\nd\ne\n")
+        path(released).chmod(0o755);self.assertFalse(path(draft).stat().st_mode&0o100)
+        self.publish(released)
+        self.assertEqual(self.rebase_action(draft,keep_draft=["docs/r.md"])["status"],"rebased")
+        self.assertEqual(self.doc(draft),"a\nLIVE OPEN\nc\nd\ne\n");self.assertTrue(path(draft).stat().st_mode&0o100)
     def test_rebase_action_take_live_restarts_the_file_from_current_source(self):
         draft=self.conflicted("take-live","a\nOPEN\nc\nd\ne\n")
         self.assertEqual(self.rebase_action(draft,take_live=["docs/r.md"])["status"],"rebased")

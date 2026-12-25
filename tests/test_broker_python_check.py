@@ -167,6 +167,8 @@ class ReleaseGateTests(unittest.TestCase):
         # The misses #467 was filed for, file by file (each was reached by some other broker file, so the union above
         # alone passed on the old rule).
         for name, tests in (("lifecycle.py", ["test_boot_supervisor"]),
+                            ("artifact_prune.py", ["test_broker_events"]), ("docker_retention.py", ["test_broker_events"]),
+                            ("buildctl.py", ["test_operator_identities"]),
                             ("scheduler-defaults.json", ["test_docs_launches", "test_scheduler_memory_limits"]),
                             ("README.md", ["test_broker_python_check"]),
                             ("compiler.Dockerfile", ["test_compiler_mold", "test_scheduler_image_reuse"]),
@@ -174,6 +176,12 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(name):
                 chosen = host.broker_gate_tests(v3.parent, ["v3/build-service/" + name])
                 self.assertEqual([t for t in tests if t not in chosen], [])
+        # A test listing the folder of a named broker file runs itself on any broker file, its importers do not.
+        lister = "test_admin_build_install"
+        for name in names:
+            if name != "README.md":
+                self.assertIn(lister, host.broker_gate_tests(v3.parent, ["v3/build-service/" + name]), name)
+        self.assertNotIn("test_admin_build", host.broker_gate_tests(v3.parent, ["v3/build-service/docker_guard_dispatch.py"]))
 
     def test_deleted_broker_tests_and_shared_helpers_start_the_gate(self):
         """12-23: a deleted broker test file or a changed/deleted shared test helper ran no broker gate."""
@@ -210,6 +218,12 @@ class ReleaseGateTests(unittest.TestCase):
         """#675: load("ownership") with name+".py" was no reference, so the gate left those test files out."""
         loader = "def load(name): return spec_from_file_location('x_'+name, SERVICE/(name+\".py\"))\n"
         self.assertEqual(host.test_file_refs(loader + "a=load(\"ownership\");b=load('config').c\n"), {"ownership", "config"})
+        # #467: names in a list the loader loops over (test_broker_events), also over several lines.
+        loop = "for name in (\"lifecycle\",\n             \"artifact_prune\"):\n    load(name)\n"
+        self.assertEqual(host.test_file_refs(loader + loop), {"lifecycle", "artifact_prune"})
+        self.assertEqual(host.test_file_refs(loop), set())
+        # #467: another test file loaded by name (test_operator_identities).
+        self.assertEqual(host.test_file_refs("c = importlib.import_module(\"test_buildctl_wait\").client\n"), {"test_buildctl_wait"})
         # Without such a loader a quoted word names no module.
         self.assertEqual(host.test_file_refs("job.get('host')\n"), set())
         # The real test files: with every broker module changed, none that loads them this way is left out.

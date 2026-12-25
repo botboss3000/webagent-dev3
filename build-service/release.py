@@ -609,6 +609,11 @@ def conflict_lines(base, task, live):
 MAX_MERGE_BYTES = 4 * 1024 * 1024
 
 
+def merged_mode(base, task, live):
+    """The mode of a file merged from both sides: live's when only live changed the executable bit (#683)."""
+    return live[0] if (task[0] ^ base[0]) & 0o100 == 0 and (live[0] ^ base[0]) & 0o100 else task[0]
+
+
 def merge_lines(base, task, live):
     """Three-way line merge of one file changed by both the task and live source.
 
@@ -629,7 +634,7 @@ def merge_lines(base, task, live):
         result = subprocess.run(["git", "merge-file", "-p", *paths], capture_output=True, timeout=30)
     if result.returncode != 0:
         return None
-    return (task[0], result.stdout)
+    return (merged_mode(base, task, live), result.stdout)
 
 
 CARGO_LOCK = "v3/Cargo.lock"
@@ -720,7 +725,7 @@ def merge_cargo_lock(base, task, live):
         bodies.append("\n".join(lines))
     # Cargo's layout: the header, a blank line, then the blocks separated by blank lines.
     text = header + ("\n" if header else "") + "\n\n".join("[[package]]\n" + body for body in bodies) + trailer
-    return (task[0], text.encode("utf-8"))
+    return (merged_mode(base, task, live), text.encode("utf-8"))
 
 
 # List the source paths (without the v3/ prefix) a draft changes against its base.

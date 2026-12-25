@@ -2523,18 +2523,24 @@ def test_file_refs(text):
     # Every module of `import a, b as c` (12-23: only the first was seen), and `from a import ...`.
     imported={part.split()[0].split(".")[0]for line in re.findall(r"^\s*import\s+([\w., ]+)",text,re.M)
               for part in line.split(",")if part.strip()}
-    # A file that builds file names in code (name+".py") names its modules only in calls such as load("host") (#675).
-    built=set(re.findall(r"\w\(\s*[\"'](\w+)[\"']\s*\)",text))if re.search(r"(?:\+\s*[\"']|\}|%s)\.py[\"']",text)else set()
-    # The broker's own loader, scheduler.sibling("executor"), builds the file name itself (#467).
-    built|=set(re.findall(r"\bsibling\(\s*[\"'](\w+)[\"']",text))
+    # A file that builds file names in code (name+".py") names its modules only in calls such as load("host") (#675)
+    # or in a list it loops over: for name in ("lifecycle", "artifact_prune"): load(name) (#467).
+    built=(set(re.findall(r"\w\(\s*[\"'](\w+)[\"']\s*\)",text))
+           |{n for line in re.findall(r"\bfor\s+\w+\s+in\s*[(\[]([^)\]]*)",text)for n in re.findall(r"[\"'](\w+)[\"']",line)})if re.search(r"(?:\+\s*[\"']|\}|%s)\.py[\"']",text)else set()
+    # The broker's own loader, scheduler.sibling("executor"), builds the file name itself, as does import_module("test_x") (#467).
+    built|=set(re.findall(r"\b(?:sibling|import_module)\(\s*[\"'](\w+)[\"']",text))
     # A test that reads every module's source by a listing names none of them; "*" makes any broker change reach it (12-23:
     # test_boot_supervisor scans build-service/*.py for docker calls and was left out of a lifecycle.py gate). Any
     # listing (iterdir, listdir, scandir, walk, glob, rglob, iglob) on a line naming "build-service", or a name assigned
     # a path with it (SERVICE = ROOT / "build-service"), counts (#467).
     folders={"build-service"}|set(re.findall(r"^\s*(\w+)\s*=.*build-service",text,re.M))
-    every={"*"}if any(re.search(r"\b(?:iterdir|listdir|scandir|walk|r?glob|iglob)\s*\(",line)
-                      and any(f in line if f=="build-service"else re.search(r"\b%s\b"%re.escape(f),line)for f in folders)
-                      for line in text.splitlines())else set()
+    lists=lambda names:any(re.search(r"\b(?:iterdir|listdir|scandir|walk|r?glob|iglob)\s*\(",line)
+                           and any(f in line if f=="build-service"else re.search(r"\b%s\b"%re.escape(f),line)for f in names)
+                           for line in text.splitlines())
+    # "**": it lists the folder of a named broker file (folder = PATH.parent), as the check that install.py names every
+    # file does: it runs itself on any broker file, not its importers, which are nearly all broker tests (#467).
+    beside={n for n,f in re.findall(r"^\s*(\w+)\s*=\s*(\w+)\.parent\s*$",text,re.M)if f in folders}
+    every=({"*"}if lists(folders)else set())|({"**"}if beside and lists(beside)else set())
     return imported|built|every|set(re.findall(r"^\s*from\s+(\w+)",text,re.M))|set(re.findall(r"[\"'/](\w+)\.py[\"']",text))
 
 def broker_test_files(root,changed,base=None):
@@ -2723,7 +2729,7 @@ def broker_gate_tests(root,changed):
     refs={};readers=set()  # readers run themselves only: their importers do not read the changed file
     for path in sorted((Path(root)/"v3/tests").glob("test_*.py")):
         text=path.read_text(errors="replace");refs[path.stem]=test_file_refs(text)
-        if any(reads_file(text,name)for name in other):readers.add(path.stem)
+        if any(reads_file(text,name)for name in other)or"**"in refs[path.stem]and(reach or set(other)-{"README.md"}):readers.add(path.stem)
     if not reach and not readers:return[]
     # "*": the test lists the whole broker folder, so any broker module change reaches it.
     while more:={name for name,used in refs.items()if name not in reach and(used&reach or"*"in used and reach)}:
@@ -14194,6 +14200,8 @@ class Broker:
                     drafts.pop(path, None)
             for path in keep_draft:
                 if path in lives:
+                    if path in olds and path in drafts:  # the text is the draft's; the executable bit merges as always (#683)
+                        drafts[path] = (release.merged_mode(olds[path], drafts[path], lives[path]), drafts[path][1])
                     olds[path] = lives[path]
                 else:
                     olds.pop(path, None)

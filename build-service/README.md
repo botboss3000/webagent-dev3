@@ -147,9 +147,11 @@ the live checkout or containers by hand. All commands below run **on the server*
    2fb78177 released `boot_host.py` untested) runs the same check before it switches or publishes (`broker_gate_tests`:
    every top-level `tests/test_*.py` that imports or names a changed `build-service/*.py`
    module, directly or through another test module (`test_file_refs`; in a file that builds file names in code, as
-   `name+".py"`, the one quoted word of a call such as `load("ownership")` names a module, #675; so does
-   `sibling("executor")` anywhere; a test that lists the broker folder (`glob`, `rglob`, `iterdir`, `listdir`,
-   `scandir`, `walk` on a line naming `build-service` or a name assigned it) runs for any broker module change, #467);
+   `name+".py"`, the one quoted word of a call such as `load("ownership")` names a module, #675, and so do the
+   quoted words of a list a `for` loops over, #467; so does `sibling("executor")` or `import_module("test_x")` anywhere;
+   a test that lists the broker folder (`glob`, `rglob`, `iterdir`, `listdir`, `scandir`, `walk` on a line naming
+   `build-service` or a name assigned it) runs for any broker module change, #467, and one that lists the folder of a
+   named broker file (`folder = PATH.parent`) too, but without the tests that import it);
    a changed broker file that is not Python reaches the tests that name it (`reads_file`): `scheduler-defaults.json`
    also reaches the users of `config.py` and `lifecycle.py`, which read it, and `README.md` only the tests that read
    the broker's own README (`read_text`/`read_bytes`/`open` on a line naming `build-service/README.md`, a name
@@ -2960,7 +2962,8 @@ release whose commit was never verified, so the served bytes can be checked agai
 
 When live source and a task both changed the same file, the broker merges the two
 line by line (`release.merge_lines`, `git merge-file`): changes to different lines
-merge cleanly. Only overlapping hunks (and binary or oversized files) are a
+merge cleanly. The executable bit merges the same way: live's stays unless the task changed it.
+Only overlapping hunks (and binary or oversized files) are a
 source conflict, reported as a
 decision object, not a bare error and not a doomed release. `finish` and
 `preflight` answer `status: "conflict"`, `promoted: false`, and a
