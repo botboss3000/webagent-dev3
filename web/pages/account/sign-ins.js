@@ -34,7 +34,8 @@ export async function mountSignIns(host, page) {
       }]], { tag: session.current ? 'This browser' : '' });
       row.row.title = session.user_agent || '';
     }
-    createSelectRow(list, { title: 'Keep new sign-ins for', hover: false, options: DAYS, value: String(policy.days), onSave: (value) => page.request('/auth/session-policy', 'PUT', { days: Number(value) }) });
+    // The server fixes how long a guest's sign-in lasts.
+    if (page.me().role !== 'guest') createSelectRow(list, { title: 'Keep new sign-ins for', hover: false, options: DAYS, value: String(policy.days), onSave: (value) => page.request('/auth/session-policy', 'PUT', { days: Number(value) }) });
     const all = others.length ? button('Sign out everywhere else', 'danger', async () => {
       if (!await confirmDialog({ title: 'Sign out everywhere else?', text: 'You stay signed in here.', approveLabel: 'Sign out', danger: true })) return;
       all.disabled = true;

@@ -196,6 +196,8 @@ for (const width of [PHONE, COMPUTER]) {
       await p.toggle(id); await p.says(id, id === 'zone' ? 'With an account you can choose another.' : 'Create an account to get one.');
       assert.equal(await p.row(id).locator('.account-body').locator('input,button').count(), 0, id + ' is only words');
     }
+    await p.toggle('browsers'); await p.says('browsers', 'Safari on iPhone');
+    assert.equal(await p.row('browsers').getByText('Keep new sign-ins for').count(), 0, 'the server fixes how long a guest sign-in lasts');
     assert.deepEqual(p.calls.filter((c) => c.status !== 200), []);
     await p.done();
   });
