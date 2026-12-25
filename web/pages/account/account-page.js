@@ -1,28 +1,112 @@
-// Manage account, moved out of legacy shell/app.js so the old and the new shell run one copy.
-// The page talks to whichever shell holds it through window events:
+// Manage account: who is signed in, then one row per setting with its state, in three groups. A row
+// opens in place and only one is open at a time. A guest gets the sign-in form first. The page talks to the shell through window events:
 //   v3-account-signed-out {message}  this browser was signed out (password change, own sign-in revoked)
 //   v3-account-profile    {profile}  username or display name saved
-//   v3-csrf-changed       {token}    the authenticator setup rotated the CSRF token
+//   v3-csrf-changed       {token}    a change of sign-in step rotated the CSRF token
 // and listens for v3-identity-changed (the shell signed in or out) to redraw.
 
-import { mountAvailableModels } from './available-models.js';
-import { passkeyReauth, passkeysSupported } from '../../components/passkey/passkey.js';
+import { icon } from '../../components/icon/icon.js';
+import { createSubpageLinks } from '../../components/subpage-list/subpage-list.js';
+import { createAccountSignIn } from '../../components/account-sign-in/account-sign-in.js';
 import { loadOwnPlan, renderPlanPanel } from '../../components/plan-panel/plan-panel.js';
+import { actions, button, help, item, node, rows as list } from './parts.js';
 
 const OFFLINE = 'The app is unreachable. Check your connection.';
 // The server's answer when too many wrong passwords or codes ended this sign-in.
 const SIGNED_OUT = 'Signed out after too many wrong tries. Sign in again.';
+const count = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+/** One line of words in an open row, for what a guest can see but not change. */
+const note = async (host, title, text) => { const box = list(); item(box, title, text); host.append(box); };
+const dollars = (cents) => '$' + (Number(cents) / 100).toFixed(2);
+
+/* One entry per row; `icon` is a Lucide name. `state(read, me)` gives the words at the row's right edge: text, or {text, warn}
+   when something waits for the person, or null to leave the row out. `watch` matches the writes that
+   can change it. `mount(host, page)` fills the open row and may return a function that stops it. */
+const ROWS = {
+  profile: { icon: 'user', title: 'Profile', watch: /^\/auth\/(profile|email)/,
+    state: async (read, me) => {
+      const data = await read('/auth/email');
+      if (!data.mail_set_up) return me.display_name || me.user;
+      if (data.pending) return { text: 'Email not confirmed', warn: true };
+      if (data.ended) return { text: 'Send the email link again', warn: true };
+      return data.email || { text: 'No email yet', warn: true };
+    },
+    mount: (host, page) => import('./profile.js').then((m) => m.mountProfile(host, page)) },
+  zone: { icon: 'clock', title: 'Time zone', watch: /^\/auth\/time-zone/,
+    state: async (read, me) => {
+      const zone = me.role === 'guest' ? HERE : me.time_zone;
+      if (!zone) return { text: 'Not set', warn: true };
+      const city = zone.split('/').pop().replaceAll('_', ' ');
+      try { return `${city}, ${new Date().toLocaleTimeString([], { timeZone: zone, hour: 'numeric', minute: '2-digit' })}`; } catch { return city; }
+    },
+    // The server keeps no zone for a guest: this browser's goes with each message.
+    mount: (host, page) => (page.me().role === 'guest' ? note(host, HERE || 'Not known', 'Taken from this browser. With an account you can choose another.')
+      : import('./time-zone.js').then((m) => m.mountTimeZone(host, page))) },
+  plan: { icon: 'gauge', title: 'Plan', watch: /^\/billing/,
+    state: async (read, me) => {
+      if (me.role === 'guest') return 'Guest';
+      const { plan, billing } = await loadOwnPlan(read), sum = billing?.configured ? billing.summary?.summary : null;
+      const name = plan.name || plan.tier;
+      return sum?.allowance_cents != null ? `${name}, ${dollars(sum.allowance_used_cents || 0)} of ${dollars(sum.allowance_cents)}` : name;
+    },
+    mount: async (host, page) => {
+      // The server gives a guest no plan to read.
+      if (page.me().role === 'guest') { note(host, 'Guest', 'Guests have no plan of their own. Create an account to get one.'); return; }
+      const { plan, billing } = await loadOwnPlan(page.request);
+      renderPlanPanel(host, { plan, billing, request: page.request, actions: true });
+    } },
+  security: { icon: 'lock', title: 'Password and Authentication', watch: /^\/auth\/(totp|recovery-codes|passkeys)/,
+    state: async (read) => {
+      const [factors, { passkeys }] = await Promise.all([read('/auth/second-factors'), read('/auth/passkeys')]);
+      if (passkeys.some((p) => p.possibly_copied)) return { text: 'Check a passkey', warn: true };
+      if (factors.totp && factors.recovery_codes_left <= 2) return { text: count(factors.recovery_codes_left, 'code') + ' left', warn: true };
+      return factors.totp ? 'Authenticator on' : passkeys.length ? count(passkeys.length, 'passkey') : 'Authenticator off';
+    },
+    mount: (host, page) => import('./security.js').then((m) => m.mountSecurity(host, page)) },
+  browsers: { icon: 'monitor', title: 'Signed-in browsers', watch: /^\/auth\/(sessions|session-policy|totp|recovery-codes|passkeys)/,
+    state: async (read) => count((await read('/auth/sessions')).sessions.length, 'browser'),
+    mount: (host, page) => import('./sign-ins.js').then((m) => m.mountSignIns(host, page)) },
+  push: { icon: 'bell', title: 'Notifications', watch: /^\/push/,
+    state: async (read, me) => {
+      const data = await read('/push').catch((error) => { if (error.status === 403) return {}; throw error; });
+      if (!data.available) return data.account ? 'Needs an account' : null;
+      const { here } = await import('../../push/device.js').then(async (push) => ({ here: (await push.subscribed()) && push.remembered(me)?.device }));
+      const others = data.devices.filter((d) => d.on && d.id !== here).length;
+      return (here && data.devices.some((d) => d.id === here && d.on) ? 'On here' : 'Off here') + (others ? `, on for ${others} other${others === 1 ? '' : 's'}` : '');
+    },
+    mount: (host, page) => import('./push-devices.js').then((m) => m.mountPushDevices(host, page.request, page.me())) },
+  linked: { icon: 'puzzle', title: 'Linked browsers', watch: /^\/browser/,
+    state: async (read) => {
+      const [{ devices = [] }, { consents = [] }] = await Promise.all([read('/browser/devices'), read('/browser/consents')]);
+      const asked = consents.filter((c) => c.state === 'asked').length;
+      if (asked) return { text: count(asked, 'site') + ' to approve', warn: true };
+      if (devices.some((d) => d.outdated)) return { text: 'Update the extension', warn: true };
+      return devices.length ? count(devices.length, 'browser') : 'None';
+    },
+    mount: (host, page) => import('./linked-browsers.js').then((m) => m.mountLinkedBrowsers(host, page.request)) },
+  own: { icon: 'server', title: 'My models', watch: /^\/models\/(me|bridge)/,
+    state: async (read) => { const n = Object.keys((await read('/models/me/models')).entries).length; return n ? count(n, 'model') : 'None'; },
+    mount: (host, page) => import('./my-models.js').then((m) => m.mountMyModels(host, page.request)) },
+};
+
+const GROUPS = [
+  ['You', ['profile', 'security', 'zone']],
+  ['Account', ['plan', 'own']],
+  ['Devices', ['browsers', 'push', 'linked']],
+];
+// A guest gets the sign-in form on top of Account; what needs an account is left out.
+const GUEST_GROUPS = [['Account', ['zone', 'plan']], ['Devices', ['browsers', 'push', 'linked']]];
 
 export function mountAccount(mount) {
-  const $ = (id) => mount.querySelector('#' + id);
-  let me = null;
-  let csrf = '';
-  let generation = 0;
-  let disposers = [];
-
+  const root = mount.querySelector('.account-page'), groups = root.querySelector('.account-groups');
+  let me = null, csrf = '', generation = 0;
+  let open = null; // {id, stop}
+  let guestForm = null;
+  const rows = new Map();
   const signal = (name, detail) => window.dispatchEvent(new CustomEvent(name, { detail }));
 
-  async function api(path, method = 'GET', body) {
+  async function request(path, method = 'GET', body) {
     let response;
     try {
       response = await fetch('/api/v3' + path, {
@@ -39,205 +123,135 @@ export function mountAccount(mount) {
       if (response.status === 401 && data.error === SIGNED_OUT) signal('v3-account-signed-out', { message: data.error });
       throw error;
     }
+    // A saved change shows at once in the rows it concerns.
+    if (method !== 'GET') void states([...rows.keys()].filter((id) => ROWS[id].watch?.test(path)));
     return data;
   }
 
-  /** Set an inline password error and its accessible invalid/description state. */
-  function passwordError(fieldId, errorId, message = '') {
-    const field = $(fieldId);
-    const error = $(errorId);
-    const descriptions = new Set((field.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean));
-    descriptions.add(errorId); field.setAttribute('aria-describedby', [...descriptions].join(' '));
-    error.textContent = message; error.hidden = !message;
-    if (message) field.setAttribute('aria-invalid', 'true'); else field.removeAttribute('aria-invalid');
+  const page = {
+    request, signal, me: () => me,
+    update(profile) { me = { ...me, ...profile }; who(); void states(['profile', 'zone']); },
+    signedInAgain(token) { csrf = token; signal('v3-csrf-changed', { token }); },
+  };
+
+  function who() {
+    const name = me.role === 'guest' ? 'Guest' : me.display_name || me.user || '';
+    root.querySelector('.account-who-avatar').textContent = name.slice(0, 1).toUpperCase();
+    root.querySelector('.account-who-name').textContent = name;
+    root.querySelector('.account-who-user').textContent = me.role === 'guest' ? 'Guest account' : me.user || '';
   }
 
-  function render() {
+  /** Reads the states of `ids` again; two rows that need the same answer ask once. */
+  async function states(ids) {
+    const current = generation, answers = new Map();
+    const read = (path) => { if (!answers.has(path)) answers.set(path, request(path)); return answers.get(path); };
+    await Promise.all(ids.map(async (id) => {
+      const row = rows.get(id);
+      if (!row) return;
+      let state;
+      try { state = await ROWS[id].state(read, me); } catch { state = { text: 'Could not load', warn: true }; }
+      if (current !== generation) return;
+      row.box.hidden = state === null;
+      row.state.classList.remove('sk-shimmer');
+      row.state.textContent = state?.text ?? state ?? '';
+      row.state.classList.toggle('is-warn', Boolean(state?.warn));
+      row.box.closest('.account-group').hidden = [...row.box.parentElement.children].every((child) => child.hidden);
+    }));
+  }
+
+  function close() {
+    if (!open) return;
+    const { id, stop } = open, row = rows.get(id);
+    open = null;
+    stop();
+    row.box.classList.remove('expanded');
+    row.head.setAttribute('aria-expanded', 'false');
+    row.body.replaceChildren();
+  }
+
+  function toggle(id) {
+    const row = rows.get(id), was = open?.id === id;
+    // The row pressed stays under the finger while a longer one above it closes.
+    const scroller = root.closest('.content-body') || document.scrollingElement, top = row.head.getBoundingClientRect().top;
+    close();
+    if (!was) {
+      let stopped = false, end = null;
+      open = { id, stop: () => { stopped = true; end?.(); } };
+      row.box.classList.add('expanded');
+      row.head.setAttribute('aria-expanded', 'true');
+      const host = node('div', '', 'account-section');
+      const bar = node('div', '', 'account-loading sk-shimmer');
+      row.body.append(bar, host);
+      Promise.resolve(ROWS[id].mount(host, page)).then((stop) => { bar.remove(); if (stopped) { stop?.(); return; } end = stop; reveal(row.box, scroller); }, (error) => {
+        bar.remove();
+        host.replaceChildren(help(error.message), actions(button('Try again', '', () => { toggle(id); toggle(id); void states([id]); })));
+      });
+    }
+    scroller.scrollTop += row.head.getBoundingClientRect().top - top;
+  }
+
+  /** Scrolls an opened row up until its end shows clear of the view's edge fade, but never past its own heading. */
+  function reveal(box, scroller) {
+    const view = scroller.getBoundingClientRect(), r = box.getBoundingClientRect(), hidden = r.bottom + 36 - Math.min(view.bottom, innerHeight);
+    if (hidden > 0) scroller.scrollBy({ top: Math.min(hidden, r.top - Math.max(view.top, 0) - 36), behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
+
+  // The sidebar's own form, kept while the page redraws so typed words stay.
+  function signInForm() {
+    const box = node('div', '', 'account-section account-guest');
+    box.append(help('Create an account to keep your guest chats, or log in to one you have.'), createAccountSignIn({ register: true }).element);
+    return box;
+  }
+
+  function build() {
+    rows.clear();
     const guest = me.role === 'guest';
-    for (const id of ['account-profile-form', 'account-password-form', 'account-session-policy-form', 'account-time-zone-form']) $(id).hidden = guest;
-    renderTimeZone();
-    $('account-identity').textContent = me.user || '';
-    $('account-login-name').value = me.user || '';
-    $('account-display-name').value = me.display_name || me.user || '';
-  }
-
-  function dispose() {
-    for (const stop of disposers) stop?.();
-    disposers = [];
-  }
-
-  async function loadPlan() {
-    const section = $('account-plan-section');
-    section.hidden = me.role === 'guest';
-    if (section.hidden) return;
-    try {
-      const { plan, billing } = await loadOwnPlan(api);
-      renderPlanPanel($('account-plan'), { plan, billing, request: api, actions: true });
-    } catch (error) { $('account-plan').textContent = 'Plan unavailable: ' + error.message; }
-  }
-
-  async function loadSessions() {
-    try {
-      const [policy, listing] = await Promise.all([api('/auth/session-policy'), api('/auth/sessions')]);
-      $('account-session-days').value = String(policy.days);
-      const list = $('account-sessions');
-      list.replaceChildren();
-      for (const entry of listing.sessions) {
-        const row = document.createElement('div'); row.className = 'account-signin-row';
-        const details = document.createElement('div'); details.className = 'account-signin-details';
-        const name = document.createElement('strong'); name.textContent = entry.current ? 'This browser' : (entry.user_agent || 'Unknown browser');
-        const dates = document.createElement('span');
-        const when = entry.created_at ? new Date(entry.created_at * 1000).toLocaleString() : 'Earlier sign-in';
-        dates.textContent = when + ' · expires ' + new Date(entry.expires_at * 1000).toLocaleString();
-        details.append(name, dates);
-        const revoke = document.createElement('button'); revoke.type = 'button';
-        revoke.textContent = entry.current ? 'Sign out' : 'Revoke';
-        revoke.onclick = async () => {
-          await api('/auth/sessions/' + encodeURIComponent(entry.id), 'DELETE');
-          if (entry.current) signal('v3-account-signed-out', { message: 'Signed out.' });
-          else await refresh();
-        };
-        revoke.className = 'account-btn'; row.append(details, revoke); list.append(row);
+    groups.replaceChildren(...(guest ? GUEST_GROUPS : GROUPS).map(([title, shown]) => {
+      const section = node('section', '', 'account-group');
+      section.setAttribute('aria-label', title);
+      section.append(node('h2', title, 'account-group-title'));
+      if (guest && title === 'Account') section.append(guestForm ||= signInForm());
+      // The app's settings rows (Identity, Settings): the state and a chevron are each row's figure.
+      const figures = new Map(shown.map((id) => {
+        const figure = node('span', '', 'spl-figure account-figure'), state = node('span', '', 'account-state sk-shimmer'), chevron = node('span', '', 'account-chevron');
+        chevron.innerHTML = icon('chevron', 14);
+        figure.append(state, chevron);
+        return [id, { figure, state }];
+      }));
+      const { menu } = createSubpageLinks(section, { label: title, items: shown.map((id) => ({ id, title: ROWS[id].title, icon: ROWS[id].icon, figure: figures.get(id).figure, onSelect: toggle })) });
+      for (const line of [...menu.children]) {
+        const head = line.querySelector('.spl-row'), id = head.dataset.registerLink, box = node('div', '', 'account-row'), body = node('div', '', 'account-body');
+        // It opens in place here: its own words and state name it, not "Open …".
+        head.removeAttribute('aria-label');
+        head.querySelector('.spl-hint').remove();
+        head.setAttribute('aria-expanded', 'false'); head.setAttribute('aria-controls', 'account-body-' + id);
+        body.id = 'account-body-' + id;
+        box.dataset.row = id;
+        // Hidden until its state is known, for the row that may not apply.
+        box.hidden = id === 'push';
+        line.replaceWith(box); box.append(line, body);
+        rows.set(id, { box, head, body, state: figures.get(id).state });
       }
-      if (!listing.sessions.length) list.textContent = 'No active sign-ins.';
-      $('account-sessions-status').textContent = '';
-    } catch (error) { $('account-sessions-status').textContent = error.message; }
+      return section;
+    }));
   }
 
-  // Reads the signed-in account again and redraws every section.
+  // Reads the signed-in account again and redraws the rows.
   async function refresh() {
-    const current = ++generation;
-    dispose();
+    const current = ++generation, keep = open?.id;
     const response = await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' });
     if (current !== generation) return;
-    if (!response.ok) { $('account-identity').textContent = 'Signed out'; return; }
+    close();
+    if (!response.ok) { groups.replaceChildren(help('Signed out.')); return; }
     me = await response.json();
     csrf = me.csrf_token || '';
-    render();
-    disposers.push(mountAvailableModels($('account-available-models'), api));
-    void import('./my-models.js').then(({ mountMyModels }) => {
-      if (current === generation) disposers.push(mountMyModels($('account-my-models'), api));
-    }).catch(() => {});
-    // Loaded when the page opens, so they stay out of the start-up module graph.
-    void import('./push-devices.js').then(({ mountPushDevices }) => {
-      if (current === generation) disposers.push(mountPushDevices($('account-push'), api, me));
-    }).catch(() => {});
-    void import('./linked-browsers.js').then(({ mountLinkedBrowsers }) => {
-      if (current === generation) disposers.push(mountLinkedBrowsers($('account-linked-browsers'), api));
-    }).catch(() => {});
-    // People only: guests have no address or authenticator (the server refuses them too).
-    const guest = me.role === 'guest';
-    $('account-email').hidden = guest;
-    $('account-second-factor').hidden = guest;
-    $('account-passkeys').hidden = guest;
-    if (!guest) {
-      void import('./email.js').then(({ mountEmail }) => {
-        if (current === generation) disposers.push(mountEmail($('account-email'), api));
-      }).catch(() => {});
-      void import('./second-factor.js').then(({ mountSecondFactor }) => {
-        if (current === generation) disposers.push(mountSecondFactor($('account-second-factor'), api, (token) => {
-          csrf = token;
-          signal('v3-csrf-changed', { token });
-        }));
-      }).catch(() => {});
-      void import('./passkeys.js').then(({ mountPasskeys }) => {
-        if (current === generation) disposers.push(mountPasskeys($('account-passkeys'), api, (token) => {
-          csrf = token;
-          signal('v3-csrf-changed', { token });
-        }));
-      }).catch(() => {});
-    }
-    void loadPlan();
-    await loadSessions();
+    who();
+    build();
+    if (keep && rows.has(keep)) toggle(keep);
+    await states([...rows.keys()]);
   }
 
-  $('account-current-password').addEventListener('input', () => passwordError('account-current-password', 'account-current-password-error'));
-  // A new username needs the current password, or a passkey (a fresh proof for this sign-in);
-  // the display name alone needs neither.
-  const renamed = () => $('account-login-name').value.trim() !== (me.user || '');
-  // "Use a passkey" only for an account that has one (asked once per page).
-  let hasPasskey = null;
-  $('account-login-name').addEventListener('input', async () => {
-    $('account-profile-proof').hidden = !renamed();
-    if (hasPasskey === null && passkeysSupported()) {
-      hasPasskey = false;
-      hasPasskey = await api('/auth/second-factors').then(data => data.passkeys > 0).catch(() => false);
-    }
-    $('account-profile-passkey').hidden = !renamed() || !hasPasskey;
-  });
-  async function saveProfile(proof) {
-    const status = $('account-profile-status');
-    const display_name = $('account-display-name').value.trim();
-    const username = $('account-login-name').value.trim();
-    if (!display_name || !username) { status.textContent = 'Enter a username and display name.'; return; }
-    try {
-      if (proof === 'passkey') await passkeyReauth(api);
-      const password = $('account-profile-password').value;
-      const body = { username, display_name, ...(renamed() && proof !== 'passkey' && password ? { current_password: password } : {}) };
-      const profile = await api('/auth/profile', 'PUT', body);
-      $('account-profile-password').value = '';
-      $('account-profile-proof').hidden = true;
-      $('account-profile-passkey').hidden = true;
-      me = { ...me, ...profile };
-      render();
-      signal('v3-account-profile', { profile });
-      status.textContent = 'Saved';
-    } catch (error) { status.textContent = error.message; }
-  }
-  $('account-profile-form').onsubmit = (event) => { event.preventDefault(); saveProfile('password'); };
-  $('account-profile-passkey').onclick = () => saveProfile('passkey');
-  $('account-password-form').onsubmit = async (event) => {
-    event.preventDefault();
-    const status = $('account-password-status');
-    passwordError('account-current-password', 'account-current-password-error');
-    status.classList.remove('is-error'); status.textContent = '';
-    const current_password = $('account-current-password').value;
-    const new_password = $('account-new-password').value;
-    if (new_password !== $('account-confirm-password').value) {
-      status.classList.add('is-error');
-      status.textContent = 'New passwords do not match.';
-      return;
-    }
-    try {
-      await api('/auth/change-password', 'POST', { current_password, new_password });
-      $('account-password-form').reset();
-      signal('v3-account-signed-out', { message: 'Password changed. Sign in again.' });
-    } catch (error) {
-      if (error.status === 403 && error.message === 'Current password is incorrect') {
-        passwordError('account-current-password', 'account-current-password-error', 'Current password is incorrect. Please try again.');
-      } else { status.classList.add('is-error'); status.textContent = error.message; }
-    }
-  };
-  // The saved zone and where it came from; the browser fills it in until one is chosen here.
-  function renderTimeZone() {
-    const list = $('account-time-zone-list');
-    if (!list.childElementCount && Intl.supportedValuesOf) {
-      for (const zone of Intl.supportedValuesOf('timeZone')) { const option = document.createElement('option'); option.value = zone; list.append(option); }
-    }
-    $('account-time-zone').value = me?.time_zone || '';
-    $('account-time-zone-status').textContent = !me?.time_zone ? 'Not set yet.'
-      : me.time_zone_source === 'manual' ? 'Chosen by you.' : 'Taken from your browser.';
-  }
-  async function saveTimeZone(zone) {
-    const status = $('account-time-zone-status');
-    try {
-      const saved = await api('/auth/time-zone', 'PUT', { time_zone: zone, source: 'manual' });
-      me = { ...me, ...saved };
-      renderTimeZone();
-      status.textContent = 'Saved. Chosen by you.';
-    } catch (error) { status.textContent = error.message; }
-  }
-  $('account-time-zone-form').onsubmit = (event) => { event.preventDefault(); void saveTimeZone($('account-time-zone').value.trim()); };
-  $('account-time-zone-browser').onclick = () => void saveTimeZone(Intl.DateTimeFormat().resolvedOptions().timeZone || '');
-  $('account-sessions-refresh').onclick = () => void refresh();
-  $('account-session-policy-form').onsubmit = async (event) => {
-    event.preventDefault();
-    const status = $('account-session-policy-status');
-    try {
-      await api('/auth/session-policy', 'PUT', { days: Number($('account-session-days').value) });
-      status.textContent = 'Saved. Applies to new sign-ins.';
-    } catch (error) { status.textContent = error.message; }
-  };
-  window.addEventListener('v3-identity-changed', () => void refresh().catch(() => {}));
-  return { refresh, dispose };
+  const redraw = () => void refresh().catch(() => {});
+  window.addEventListener('v3-identity-changed', redraw);
+  return { refresh, dispose() { generation += 1; close(); window.removeEventListener('v3-identity-changed', redraw); }, home: close };
 }

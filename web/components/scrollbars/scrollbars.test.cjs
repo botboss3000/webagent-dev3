@@ -37,3 +37,11 @@ test('the bar shows only while the pointer rests near the edge it runs along', (
   assert.equal(context.nearBarEdge(rect, 100, 95, 'y'), false, 'bottom edge of a vertical scroller');
   assert.equal(context.nearBarEdge(rect, 205, 50, 'y'), false, 'outside the scroller');
 });
+test('an edge fades only while content lies past it', () => {
+  const edges = (...a) => JSON.parse(JSON.stringify(context.pastEdges(...a)));
+  assert.deepEqual(edges(0, 300, 300), {above: false, below: false}, 'all in view');
+  assert.deepEqual(edges(0, 300, 600), {above: false, below: true}, 'at the top');
+  assert.deepEqual(edges(150, 300, 600), {above: true, below: true});
+  assert.deepEqual(edges(299.5, 300, 600), {above: true, below: false}, 'the end, rounded');
+  assert.deepEqual(edges(-40, 300, 600), {above: false, below: true}, 'rubber band');
+});

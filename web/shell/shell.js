@@ -721,6 +721,8 @@ async function renderRoute() {
     // The Automations module page exports no meta, so the shell names it (#433).
     const meta = page.meta || (state.route.startsWith('/automations') ? { title: 'Automations' } : {});
     document.body.classList.toggle('page-full-bleed', meta.fullBleed === true);
+    // A page whose meta sets scrollFade fades at the view's top and bottom (components/scrollbars).
+    body.toggleAttribute('data-wa-fade', meta.scrollFade === true);
     if (titleHost) titleHost.textContent = meta.title || 'Page';
     if (noteHost) noteHost.textContent = meta.note || '';
     if (typeof page.start === 'function') await showMounted(body, page, current);
@@ -731,6 +733,7 @@ async function renderRoute() {
   } catch (error) {
     if (!current()) { finishSlide(); return; }
     document.body.classList.remove('page-full-bleed');
+    body.removeAttribute('data-wa-fade');
     if (titleHost) titleHost.textContent = 'Page';
     if (noteHost) noteHost.textContent = '';
     body.append(noteLine('This page could not be loaded.'));
@@ -816,8 +819,9 @@ async function boot() {
 
   document.getElementById('sidebar-toggle')?.addEventListener('click', toggleCollapse);
 
-  // The content header's sidebar button asks to open the sidebar; the host owns what that
-  // means — on a desktop it collapses or expands the rail, on a phone it opens the shelf.
+  // A sidebar button asks to open the sidebar; the host owns what that means: on a phone or tablet
+  // it opens the shelf, and on a desktop, where the content header shows none (content.css), one
+  // placed elsewhere collapses or expands the rail.
   document.addEventListener('shell:sidebar', () => {
     if (window.matchMedia('(min-width: 901px)').matches) { toggleCollapse(); return; }
     if (document.body.classList.contains('menu-open')) { closeMenu(); return; }

@@ -17,7 +17,11 @@
    Gutters (mouse devices): scrollbars.js marks each scroller, and the marked ones keep the
    bar's room even while their content still fits, so nothing shifts sideways (or up) when the
    bar appears. A vertical scroller reserves the bar's width at its side; a scroller that only
-   moves sideways reserves the bar's height at its bottom. */
+   moves sideways reserves the bar's height at its bottom.
+
+   Edge fade: a vertical scroller marked data-wa-fade fades out at its top or bottom while content
+   lies past that edge (scrollbars.js sets data-wa-above and data-wa-below). It is an alpha mask,
+   never a painted colour, so any background works; the bar's own strip stays whole. */
 :root {
   --wa-scrollbar-size: 8px;
   /* The thumb sits inside a transparent border of this width, so its ends are round. */
@@ -25,6 +29,8 @@
   /* Top and bottom alphas of the resting thumb's gradient. */
   --wa-scrollbar-alpha-top: 0.38;
   --wa-scrollbar-alpha-bottom: 0.18;
+  /* How far the fade of a data-wa-fade scroller reaches in from an edge. */
+  --wa-fade-size: 32px;
   --wa-scrollbar-thumb-hover: linear-gradient(180deg, rgba(var(--brand-rgb), 0.62), rgba(var(--brand-rgb), 0.38));
   --wa-scrollbar-thumb-active: linear-gradient(180deg, rgba(var(--brand-rgb), 0.82), rgba(var(--brand-rgb), 0.52));
 }
@@ -35,10 +41,25 @@ body.light-mode {
 }
 
 @property --wa-scrollbar-fade { syntax: '<number>'; inherits: true; initial-value: 0; }
+@property --wa-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --wa-fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
 
 @layer wa-scrollbar {
   /* Each scroller sets its own fade, so a nested scroller never inherits its parent's. */
   :root, .wa-scroll-y, .wa-scroll-x, [data-wa-scrolling] { --wa-scrollbar-fade: 0; transition: --wa-scrollbar-fade 0.6s ease-out; }
+  [data-wa-fade] {
+    --wa-fade-top: 0px; --wa-fade-bottom: 0px; --wa-fade-strip: 0px;
+    transition: --wa-scrollbar-fade 0.6s ease-out, --wa-fade-top 0.2s ease-out, --wa-fade-bottom 0.2s ease-out;
+    /* What takes the focus scrolls clear of the fade. */
+    scroll-padding-block: var(--wa-fade-size);
+    -webkit-mask: linear-gradient(to bottom, transparent, #000 var(--wa-fade-top), #000 calc(100% - var(--wa-fade-bottom)), transparent) left / calc(100% - var(--wa-fade-strip)) 100% no-repeat,
+      linear-gradient(#000, #000) right / var(--wa-fade-strip) 100% no-repeat;
+    mask: linear-gradient(to bottom, transparent, #000 var(--wa-fade-top), #000 calc(100% - var(--wa-fade-bottom)), transparent) left / calc(100% - var(--wa-fade-strip)) 100% no-repeat,
+      linear-gradient(#000, #000) right / var(--wa-fade-strip) 100% no-repeat;
+  }
+  [data-wa-above] { --wa-fade-top: var(--wa-fade-size); }
+  [data-wa-below] { --wa-fade-bottom: var(--wa-fade-size); }
+  @media (hover: hover) and (pointer: fine) { [data-wa-fade] { --wa-fade-strip: var(--wa-scrollbar-size); } }
   [data-wa-scrolling] { --wa-scrollbar-fade: 1; transition-duration: 0.15s; }
   @media (hover: hover) and (pointer: fine) {
     *::-webkit-scrollbar { width: var(--wa-scrollbar-size) !important; height: var(--wa-scrollbar-size) !important; background: transparent !important; }
@@ -76,3 +97,5 @@ body.light-mode {
 [data-wa-scrolling] > .wa-scrollbar, .wa-scrollbar:hover, .wa-scrollbar.dragging { opacity: 1; transition-duration: 0.15s; }
 .wa-scrollbar:hover, .wa-scrollbar.dragging { background: var(--wa-scrollbar-thumb-hover); background-clip: padding-box; }
 .wa-scrollbar[hidden] { display: none !important; }
+
+@media (prefers-reduced-motion: reduce) { [data-wa-fade] { transition: none; } }

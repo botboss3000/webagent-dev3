@@ -11,14 +11,14 @@ feature is validated and ready (user direction, 2026-12-24).
 ## What is hidden
 
 `PASSKEY_SIGN_IN_OFFERED` in `web/components/passkey/passkey.js` is `false`. That hides the button in the
-sidebar sign-in form (`web/shell/account-panel.js`) and on the full-page sign-in screen
+sidebar sign-in form (`web/components/account-sign-in/account-sign-in.js`, also shown to guests in Manage account) and on the full-page sign-in screen
 (`web/shell/sign-in/`), and stops the username field there from offering passkeys.
 It also hides "Add a passkey" in Manage account (`web/pages/account/passkeys.js`): an account without a
-passkey does not see the Passkeys section at all.
+passkey does not see passkeys under Password and Authentication at all.
 
 ## What is not hidden
 
-- An account that already has a passkey still sees the Passkeys section, to rename or remove it.
+- An account that already has a passkey still sees them under Password and Authentication, to rename or remove it.
 - A passkey already on an account still works as the second step after the password, and to confirm it is
   you. Hiding that step could lock its owner out.
 - The server's passkey routes are unchanged.

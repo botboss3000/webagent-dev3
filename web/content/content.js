@@ -1,4 +1,4 @@
-// The content shell: its own header (sidebar button left, title or a page's slot centre, chat button right)
+// The content shell: its own header (sidebar button left on phones and tablets, title or a page's slot centre, chat button right)
 // and the body region the router renders pages into. It owns no routing: the host mounts
 // the header, then sets the title on the elements it created and renders into #page-body.
 

@@ -88,14 +88,14 @@ role, which is why the account generation rotates and old guest sessions end.
 
 Signing in to an existing account attaches the browser to that account; chats made as a guest stay on
 the guest account and do not follow. When this browser's guest has any chat, open or archived, the
-sidebar sign-in form therefore asks in a dialog before sending the sign-in (`web/shell/account-panel.js`
-`sidebarSignIn`, the shared `confirmDialog`): "Leave your guest chats?", with Cancel and Sign in.
+sidebar sign-in form therefore asks in a dialog before sending the sign-in (`web/components/account-sign-in/account-sign-in.js`,
+which Manage account shows a guest too; the shared `confirmDialog`): "Leave your guest chats?", with Cancel and Sign in.
 Cancel or Escape sends nothing and keeps what was typed; Sign in continues, and the dialog is not
 shown again on that page. "Sign in with a passkey" would ask the same way, but it is
 hidden until it is validated (`docs/roadmap/passkey-sign-in.md`). With no guest account or no
 chats there is no dialog and the first press signs in; if the chat list cannot be read, it asks.
-Create account never asks, and nothing looks the username up. It takes a login and the password typed
-twice, says at once while typing when they differ, and sends nothing until both match; the display name starts as the login and can be changed in
+Create account never asks, and nothing looks the username up. It takes a username and the password typed
+twice, says at once while typing when they differ, and sends nothing until both match; the display name starts as the username and can be changed in
 Manage account.
 
 ## Bounds

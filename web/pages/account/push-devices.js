@@ -5,15 +5,14 @@
 // guest sees only that an account gets notifications, while every member does. The browser part (permission, service worker,
 // subscription, what this browser remembers) is web/push/device.js. The five switches belong to
 // the device: what it is told about.
-import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 import { createConfigList, createToggleRow } from '../../components/config-rows/config-rows.js';
 import * as push from '../../push/device.js';
 import { newestEntry, noteCaused } from '../../push/caused.js';
+import { actions, button as plainButton, heading, help, item, node, rows, status as statusLine } from './parts.js';
 
-const TITLE = 'Notifications on your devices';
-const INTRO = 'Get a notification on this device when a chat needs you or a long run ends. It shows the chat title '
-  + 'and the first line of the message, also on a locked screen. Turn this on only on a device of your own. It keeps '
-  + 'working after your sign-in runs out, until someone opens WebAgent here without signing in as you.';
+const INTRO = 'Get a notification when a chat needs you or a long run ends. It shows the chat title and the first line, '
+  + 'also on a locked screen, so turn it on only on a device of your own.';
+const KEEPS = 'It keeps working after your sign-in runs out, until someone opens WebAgent here without signing in as you.';
 const SENT = 'You should have just received a notification. If not, allow notifications for this browser in your '
   + 'phone\u2019s or computer\u2019s settings.';
 const AGAIN = 'Notifications are on again for this device.';
@@ -84,15 +83,12 @@ export function mountPushDevices(host, request, me) {
   let turnedOn = null;
   // The newest Notifications page entry before turning on (web/push/caused.js).
   let before = null;
-  const node = (tag, text, cls) => { const n = document.createElement(tag); if (text) n.textContent = text; if (cls) n.className = cls; return n; };
-  const status = node('p', '', 'account-status'); status.setAttribute('role', 'status');
+  const status = statusLine();
 
   /** A button that runs `action` from its tap: nothing is awaited before it, so turning on asks
    *  for permission inside the tap, as browsers require. `action` resolves the text to show. */
   const button = (label, primary, action) => {
-    const b = node('button', label, 'account-btn' + (primary ? ' account-btn-primary' : '')); b.type = 'button';
-    b.onclick = (event) => {
-      requestTouchVibration(event);
+    const b = plainButton(label, primary ? 'primary' : '', () => {
       b.disabled = true;
       said = '';
       status.textContent = '';
@@ -100,19 +96,9 @@ export function mountPushDevices(host, request, me) {
       try { done = Promise.resolve(action()); } catch (error) { done = Promise.reject(error); }
       void done.then((text) => { said = text || ''; }, (error) => { said = explain(error); })
         .then(() => { if (!disposed) return load(); });
-    };
+    });
     return b;
   };
-  const row = (title, detail, buttons) => {
-    const line = node('div', null, 'account-signin-row');
-    const details = node('div', null, 'account-signin-details');
-    details.append(node('strong', title), node('span', detail));
-    const actions = node('div', null, 'account-linked-actions');
-    actions.append(...buttons);
-    line.append(details, actions);
-    return line;
-  };
-  const actions = (...buttons) => { const line = node('div', null, 'account-row'); line.append(...buttons); return line; };
 
   async function turnOn(server) {
     const turned = await push.turnOn(me, server, request);
@@ -124,11 +110,11 @@ export function mountPushDevices(host, request, me) {
   /** This browser: on, stopped, blocked, or ready to be turned on. */
   function thisDevice(server, here, subscribed) {
     const why = blocked();
-    if (why) return [node('p', why, 'account-session-help')];
+    if (why) return [help(why)];
     if (here?.on && subscribed && Notification.permission === 'granted') {
-      const parts = [node('h3', 'This device', 'account-linked-subtitle')];
-      if (turnedOn?.id === here.id) parts.push(node('p', turnedOn.again ? AGAIN : SENT, 'account-session-help'));
-      if (here.last_result) parts.push(node('p', FAILED, 'account-status'));
+      const parts = [heading('This device')];
+      if (turnedOn?.id === here.id) parts.push(help(turnedOn.again ? AGAIN : SENT));
+      if (here.last_result) parts.push(node('p', FAILED, 'account-help'));
       const path = '/push/devices/' + encodeURIComponent(here.id);
       parts.push(switchList(server, here, path));
       parts.push(actions(
@@ -139,15 +125,15 @@ export function mountPushDevices(host, request, me) {
     // Turned on here before (remembered), but stopped since: by the server, by the browser
     // dropping its subscription, or by a removal on another device.
     if (push.remembered(me)) {
-      return [node('p', STOPPED, 'account-session-help'), actions(button('Turn on again', true, () => turnOn(server)))];
+      return [help(STOPPED), actions(button('Turn on again', true, () => turnOn(server)))];
     }
     return [actions(button('Turn on for this device', true, () => turnOn(server)))];
   }
 
   /** The five switches of this device; each change saves all five. */
   function switchList(server, here, path) {
-    const box = node('div', null, 'account-push-switches');
-    const list = createConfigList(box, { label: 'What this device is told about' });
+    const box = node('div');
+    const list = createConfigList(box, { label: 'What this device is told about', plain: true });
     const current = {};
     for (const [key] of SWITCHES) current[key] = here.switches?.[key] !== false;
     for (const [key, title] of SWITCHES) {
@@ -165,16 +151,16 @@ export function mountPushDevices(host, request, me) {
 
   function otherDevices(devices) {
     if (!devices.length) return [];
-    const list = node('div');
+    const list = rows();
     for (const device of devices) {
       const detail = device.on
-        ? 'turned on ' + date(device.created_at) + ' \u00b7 last opened ' + lastOpened(device.opened_at)
+        ? 'Turned on ' + date(device.created_at) + ' \u00b7 last opened ' + lastOpened(device.opened_at)
           + (device.last_result ? ' \u00b7 the last notification could not be delivered' : '')
         : ELSEWHERE;
       const path = '/push/devices/' + encodeURIComponent(device.id);
-      list.append(row(device.name || 'A browser', detail, [button('Remove', false, () => request(path, 'DELETE').then(() => ''))]));
+      item(list, device.name || 'A browser', detail, [['Remove', async () => { await request(path, 'DELETE'); said = ''; await load(); }]]);
     }
-    return [node('h3', 'Your other devices', 'account-linked-subtitle'), list];
+    return [heading('Your other devices'), list];
   }
 
   async function load() {
@@ -187,14 +173,14 @@ export function mountPushDevices(host, request, me) {
       // Refused (not a person's own sign-in): there is nothing to show here.
       if (error.status === 403) { host.hidden = true; return; }
       host.hidden = false;
-      host.replaceChildren(node('h2', TITLE, 'account-section-title'), node('p', error.message, 'account-status'));
+      host.replaceChildren(help(error.message));
       return;
     }
     if (disposed || current !== generation) return;
     // A guest is told only while every account gets notifications.
     if (!answer.available && answer.account) {
       host.hidden = false;
-      host.replaceChildren(node('h2', TITLE, 'account-section-title'), node('p', GUEST, 'account-session-help'));
+      host.replaceChildren(help(GUEST));
       return;
     }
     if (!answer.available) { host.hidden = true; host.replaceChildren(); return; }
@@ -208,11 +194,10 @@ export function mountPushDevices(host, request, me) {
     status.textContent = said;
     host.hidden = false;
     host.replaceChildren(
-      node('h2', TITLE, 'account-section-title'),
-      node('p', INTRO, 'account-session-help'),
+      help(INTRO),
       ...thisDevice(answer, here, subscribed),
       ...otherDevices(devices.filter((device) => device.id !== here?.id)),
-      status);
+      status, help(KEEPS));
   }
   void load();
   return () => { disposed = true; generation++; host.replaceChildren(); };
