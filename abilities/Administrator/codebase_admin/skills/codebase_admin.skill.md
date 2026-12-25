@@ -157,6 +157,27 @@ message and file it in the issue tracker with `issue_write` (Issue Reporting
 ability): it needs no broker work and no file. Do not let it derail the user's
 task: record and continue; fix it only when the user picks it.
 
+## Decisions already made
+
+Build auditors see the user's request and the code, not the chats where things were decided. Send
+a decision with the release when it would look like a mistake to someone who sees only those two:
+
+- something made worse, or a rule or limit changed, on purpose
+- something left out or postponed, and where it will be done
+- a known fault going live anyway, and what will fix it
+- an obvious option that was turned down
+- the user's own choice, with the question it answered
+
+Write each in one to three plain sentences: who decided (the user, a planning session, or you),
+what, why, and the downside accepted. For example: "Planning session (#462): the app never reads
+a tool's output to find a cause, because it can hold private content. Accepted: some different
+refusals share one issue." Never present your own choice as someone else's.
+
+When the work comes from an issue, also record the decision there as a comment and check that the
+number you cite is that issue. Leave out ordinary coding choices, progress and claims such as
+"tested" or "safe": auditors check those. A decision explains a choice; it never excuses lost
+data, a security hole or a break of the request, so settle those with the user before releasing.
+
 ## Scope and efficiency
 
 Answer the scope asked: once the requested files, facts or change are done,

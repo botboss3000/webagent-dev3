@@ -130,6 +130,7 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
             "then_release",
             "requests",
             "part",
+            "decisions",
             "fmt_write",
         ],
     ),
@@ -139,6 +140,7 @@ const ACTION_FIELDS: &[(&str, &[&str])] = &[
             "expected_inputs_sha256",
             "requests",
             "part",
+            "decisions",
             "if_checked",
             "sync_decision",
             "expected_sync_digest",
@@ -348,10 +350,12 @@ mod tests {
         assert_eq!(combined["parts"][1], "test:storage");
         // Release when passed: the flag and the finish citations a check carries reach the broker.
         let mut release = serde_json::json!({"action":"check","check":"test",
-            "expected_inputs_sha256":"a","then_release":true,"requests":["u2"],"part":"R1"});
+            "expected_inputs_sha256":"a","then_release":true,"requests":["u2"],"part":"R1",
+            "decisions":["User: keep the old name"]});
         assert!(drop_unknown_fields(&mut release).is_none());
         assert_eq!(release["then_release"], true);
         assert_eq!(release["part"], "R1");
+        assert_eq!(release["decisions"][0], "User: keep the old name");
         // fmt_write (#180): a format check that writes into the draft keeps its flag.
         let mut fmt = serde_json::json!({"action":"check","check":"fmt",
             "expected_inputs_sha256":"a","fmt_write":true});

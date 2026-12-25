@@ -34,6 +34,7 @@
       "parts": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "pattern": "^(dependencies|compile:(default|live|core|stable)|test:[A-Za-z0-9_:]{1,160}(,[A-Za-z0-9_:]{1,160}){0,15})$"}},
       "timeout_seconds": {"type": "integer", "minimum": 1, "maximum": 600},
       "source": {"type": "string", "enum": ["draft", "published"]},
+      "decisions": {"type": "array", "minItems": 1, "maxItems": 12, "items": {"type": "string", "minLength": 1, "maxLength": 1000}, "description": "finish (or check with then_release): decisions already made that would look like a mistake without them; see the codebase_admin skill, Decisions already made."},
       "requests": {"type": "array", "minItems": 1, "maxItems": 16, "items": {"type": "string", "pattern": "^u[1-9][0-9]{0,5}$"}},
       "part": {"type": "string", "minLength": 1, "maxLength": 200},
       "if_checked": {"type": "boolean"},
@@ -63,7 +64,7 @@
   "hints": {
     "actions": {
       "check": "check takes check and expected_inputs_sha256 (the workspace_inputs_sha256 of your latest write); optional test_filter (test), feature_profile (check), ui_tests or source (ui_test), python_tests (python_test, required), parts (combined, required), timeout_seconds. check=combined runs several checks as one job: parts lists dependencies, compile:default, compile:live, compile:core, compile:stable (optional: what only a stable release builds) and test:<filter> (up to 16); one test build serves every test part, each part gets its own result, and a part already passed on these inputs is skipped.",
-      "finish": "finish takes expected_inputs_sha256 and requests (the u labels it delivers); optional part and if_checked. The begin summary is the release note.",
+      "finish": "finish takes expected_inputs_sha256 and requests (the u labels it delivers); optional part, decisions (who decided what, why and the accepted downside) and if_checked. The begin summary is the release note.",
       "reopen": "reopen takes expected_revision, expected_epoch and request_id from build_status status; only for a release that failed before deploying.",
       "wait": "wait takes job_id, or none to follow your task's queued claim request. When nothing else is left, end your turn: a notice resumes you."
     }

@@ -7,7 +7,7 @@ ignored with a one-line `warning` instead of refused.
 | Action | Takes |
 | --- | --- |
 | `check` | `check` (check, test, fmt, clippy, crate, ui_test, python_test, combined), `expected_inputs_sha256`; optional `test_filter` (test), `feature_profile` (check), `ui_tests`/`source` (ui_test), `python_tests` (python_test, required), `parts` (combined, required), `fmt_write` (fmt), `timeout_seconds` |
-| `finish` | `expected_inputs_sha256`, `requests` (the `u` labels it delivers); optional `part`, `if_checked`; after `needs_decision`, `sync_decision` + `expected_sync_digest` |
+| `finish` | `expected_inputs_sha256`, `requests` (the `u` labels it delivers); optional `part`, `if_checked`, `decisions`; after `needs_decision`, `sync_decision` + `expected_sync_digest` |
 | `reopen` | `expected_revision`, `expected_epoch`, `request_id` (from build_status status) |
 | `abandon` | none for your task; admin: `task_id`, `reason` (optional `task_key`) |
 | `wait` / `cancel` | `job_id` (`wait` without it follows your queued claim request) |
@@ -41,6 +41,10 @@ Guidance and JSON need no Rust checks. A known unrelated UI failure: set `ui_wai
 with build_edit first.
 
 ## Finish
+
+`decisions` tells the build auditors what was already decided and would look like a mistake
+without it, one text each: who decided, what, why, the accepted downside (`codebase_admin`
+"Decisions already made"). Otherwise leave it out.
 
 finish, check and wait return a job ID at once and the job runs in the background; a notice
 wakes you when it ends or stalls. Keep working while it runs if independent steps are left

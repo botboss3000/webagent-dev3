@@ -328,6 +328,14 @@ REPORT_WAIT_SECONDS=2*3600
 AUDIT_FILE_LIMIT=4*1024*1024
 # What buildctl audit sends. Verdicts, launches and deliveries stay with the app: an operator never judges its own release.
 OPERATOR_AUDIT_ACTIONS=("operator_view","operator_requests","operator_rerun","answer_card","install_gate","report_view")
+def release_decisions(value):
+    """The checked decisions a finish or a local operator sends for the build auditors (docs/build-audit.md "Decisions already made")."""
+    if not isinstance(value, list) or not 1 <= len(value) <= 12 or not all(
+            isinstance(text, str) and 1 <= len(text.strip()) <= 1000 for text in value):
+        raise ValueError("decisions must be 1-12 texts of 1-1000 characters, each naming who decided, what, why and the accepted downside")
+    return [text.strip() for text in value]
+
+
 # An in-app agent may not pass the same job of another session more than this many times (README "Manual queue order").
 QUEUE_PASS_LIMIT=3
 # Limit no-compile publication to UI assets and ability metadata paths.
@@ -2628,7 +2636,7 @@ GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/ui/","v3/docs/","v3/plugins/
 GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
 # These test files compare the broker with the app's own files: they run on the whole tree, again in every release.
 # A gate test that fails only without those files fails the gate until its file is listed here.
-GATE_WHOLE_TREE=("test_ability_files","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_wiring",
+GATE_WHOLE_TREE=("test_ability_files","test_audit_rerun_words","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_wiring",
                  "test_builds_page_contract","test_check_parts_schema","test_context_component_builds")
 
 def gate_tree(files):
@@ -15888,7 +15896,7 @@ class Broker:
         if action=="reload_memory_policy":return self.reload_memory_policy(args,request["trusted"])
         if action in self.scheduler.actions:return self.scheduler.handle(args,request["trusted"],request["workspace"])
         allowed = {"action", "task_id", "summary", "expected_inputs_sha256", "sync_decision",
-            "expected_sync_digest", "offset", "detail", "focus", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
+            "expected_sync_digest", "offset", "detail", "focus", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if "paths" in args and action != "begin":
@@ -16514,7 +16522,7 @@ class Broker:
 
     def cargo_request(self,args,trusted,workspace):
         """Capture under the coordinator lock; compile an isolated copy outside it and attest unchanged inputs."""
-        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part","fmt_write"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
+        if set(args)-{"task_id","task","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part","decisions","fmt_write"}or not{"task_id","task","expected_inputs_sha256"}<=set(args):
             raise ValueError("Task-scoped Cargo check arguments required")
         task_id,task=args["task_id"],args["task"];expected=args["expected_inputs_sha256"];timeout=args.get("timeout_seconds",600)
         # Each refusal names the one argument at fault, so the corrected retry is the next call (issue 109).
@@ -16593,8 +16601,9 @@ class Broker:
             if task=="ui_test"and "ui_tests"in args:raise ValueError("then_release needs a full check=ui_test, without ui_tests")
         # The finish the broker sends carries what the caller's own finish would: the app's server-side user intent
         # for the build audit, and the cited requests and stage part. Finish validates them when it runs.
-        finish_args={key:args[key]for key in("intent","requests","part")if key in args}
-        if finish_args and not then_release:raise ValueError("intent, requests and part go with a check only together with then_release")
+        finish_args={key:args[key]for key in("intent","requests","part","decisions")if key in args}
+        if finish_args and not then_release:raise ValueError("intent, requests, part and decisions go with a check only together with then_release")
+        if "decisions"in finish_args:release_decisions(finish_args["decisions"])  # refused now, not after the whole check ran
         if len(canonical(finish_args))>256*1024:raise ValueError("then_release finish arguments are too large (256 KB at most)")
         if selected is not None and not(trusted.get("local_caller")is True or self.resources.enabled):raise PermissionError("Filtered tests require enforced resource admission")
         if task in executor_module.LINT_TASKS and not self.resources.enabled:raise PermissionError("Format, Clippy and crate checks require enforced resource admission")
@@ -17204,7 +17213,8 @@ class Broker:
             message = audit_sibling().auditor_message(
                 "prebuild", snap, record.get("raw_messages") or [], snap.get("criteria") or [], changed_paths=paths,
                 evidence=[], note=audit_sibling().bounded_diff(changes), other_requests=record.get("other_requests") or [],
-                request_source=record.get("request_source") or "finish", guides=self._audit_guides(paths))
+                request_source=record.get("request_source") or "finish", guides=self._audit_guides(paths),
+                decisions=item.get("decisions") or [])
             store.enqueue_launch(audit_id, "prebuild", agent, message, kind="launch", timeout_seconds=REPORT_WAIT_SECONDS)
         except Exception as error:  # noqa: BLE001 - a report never matters to the release
             broker_log("report-only audit not started: " + type(error).__name__)
@@ -17621,7 +17631,7 @@ class Broker:
             other_requests=record.get("other_requests") or [],
             request_source=record.get("request_source") or "finish",
             later_messages=record.get("later_messages") or [], earlier=earlier, guides=self._audit_guides(
-                changed_paths or snap.get("tier_files") or []),
+                changed_paths or snap.get("tier_files") or []), decisions=item.get("decisions") or [],
         )
         # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
         timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
@@ -18004,7 +18014,7 @@ class Broker:
     def _audit_operator_view(self, item):
         """What a local operator needs from its task's audit: state, verdicts with findings, open questions and
         the criteria still missing evidence. An operator has no app chat, so the auditor's words are shown here."""
-        base = {"task_id": item["task_id"], "requests": item.get("user_requests") or []}
+        base = {"task_id": item["task_id"], "requests": item.get("user_requests") or [], "decisions": item.get("decisions") or []}
         audit_id = item.get("audit_id")
         if not audit_id:
             return {**base, "audit": None}
@@ -18127,9 +18137,10 @@ class Broker:
             self._audit_rerun(item)
             return {"task_id": item["task_id"], "state": self.audit.snapshot(item["audit_id"])["state"]}
         if action in ("operator_view", "operator_requests", "operator_rerun"):
-            allowed = {"action", "task_id"} | ({"requests"} if action == "operator_requests" else set())
-            if set(args) != allowed or not isinstance(args.get("task_id"), str):
-                raise ValueError(action + " takes " + " and ".join(sorted(allowed - {"action"})))
+            texts = {"requests", "decisions"} & set(args) if action == "operator_requests" else set()
+            if (set(args) != {"action", "task_id"} | texts or not isinstance(args.get("task_id"), str)
+                    or (action == "operator_requests" and not texts)):
+                raise ValueError(action + " takes task_id" + (" and requests, decisions or both" if action == "operator_requests" else ""))
             if trusted.get("local_caller") is not True:
                 raise PermissionError("Only the local operator uses this audit action")
             item = next((i for i in self.work.values() if i.get("task_id") == args["task_id"]
@@ -18141,22 +18152,26 @@ class Broker:
             if action == "operator_rerun":
                 self._audit_rerun(item)
                 return self._audit_operator_view(item)
-            requests = args["requests"]
-            if (not isinstance(requests, list) or not 1 <= len(requests) <= 12 or not all(
+            decisions = release_decisions(args["decisions"]) if "decisions" in args else None
+            requests = args.get("requests", item.get("user_requests") or [])
+            if "requests" in args and (not isinstance(requests, list) or not 1 <= len(requests) <= 12 or not all(
                     isinstance(text, str) and 1 <= len(text.strip()) <= 1500 for text in requests)):
                 raise ValueError("requests must be 1-12 texts of 1-1500 characters, the user's own words")
             if item.get("status") != "open":
-                raise ValueError("requests are set before finish, while the task is open. " + (
+                raise ValueError("requests and decisions are set before finish, while the task is open. " + (
                     "This task's audit already judges the requests it had at finish" if item.get("audit_id") else
                     "This release was finished while no auditor was assigned, so it is not audited and needs no request"))
             requests = [text.strip() for text in requests]
-            if requests != item.get("user_requests") and item.get("audit_id") and self.audit.snapshot(
+            if "requests" in args and requests != item.get("user_requests") and item.get("audit_id") and self.audit.snapshot(
                     item["audit_id"])["state"] not in ("intent_draft", *AUDIT_RELEASED):
                 raise ValueError("this task's audit already judges the requests of its first finish, so new ones would "
                                  "not be read; for a different request, abandon this task and begin a new one")
-            item["user_requests"] = requests
+            if "requests" in args:
+                item["user_requests"] = requests
+            if decisions is not None:
+                item["decisions"] = decisions
             self._save_work()
-            return {"task_id": item["task_id"], "requests": len(item["user_requests"])}
+            return {"task_id": item["task_id"], "requests": len(requests), "decisions": len(item.get("decisions") or [])}
         if action == "snapshot":
             if set(args) - {"action", "audit_id", "task_id"}:
                 raise ValueError("snapshot takes audit_id or task_id")
@@ -18770,10 +18785,10 @@ class Broker:
         if name=="build_work"and args.get("action")=="check":
             # The operator entry (buildctl check, broker-cycle): every argument cargo_request takes, parts included
             # (README "Combined checks"; 12-21 --part was refused here while cargo_request accepted it).
-            allowed={"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part","fmt_write"}
+            allowed={"action","task_id","check","expected_inputs_sha256","timeout_seconds","request_id","compiler_memory_cap","test_filter","feature_profile","ui_tests","source","python_tests","parts","then_release","intent","requests","part","decisions","fmt_write"}
             if set(args)-allowed:
                 raise ValueError("Unsupported check arguments: "+", ".join(sorted(set(args)-allowed)))
-            return self.cargo_request({**({"fmt_write":args["fmt_write"]}if "fmt_write"in args else{}),"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{}),**{key:args[key]for key in("then_release","intent","requests","part")if key in args}},trusted,workspace)
+            return self.cargo_request({**({"fmt_write":args["fmt_write"]}if "fmt_write"in args else{}),"task_id":args.get("task_id"),"task":args.get("check","check"),"expected_inputs_sha256":args.get("expected_inputs_sha256"),"timeout_seconds":args.get("timeout_seconds",600),**({"request_id":args["request_id"]} if "request_id" in args else {}),**({"compiler_memory_cap":args["compiler_memory_cap"]}if "compiler_memory_cap"in args else{}),**({"test_filter":args["test_filter"]}if "test_filter"in args else{}),**({"feature_profile":args["feature_profile"]}if "feature_profile"in args else{}),**({"ui_tests":args["ui_tests"]}if "ui_tests"in args else{}),**({"python_tests":args["python_tests"]}if "python_tests"in args else{}),**({"source":args["source"]}if "source"in args else{}),**({"parts":args["parts"]}if "parts"in args else{}),**{key:args[key]for key in("then_release","intent","requests","part","decisions")if key in args}},trusted,workspace)
         if name in("build_work","v3_build_work")and args.get("action")=="install_release_order":
             return self.install_release_order(args,trusted,workspace)
         if name in("build_work","v3_build_work")and args.get("action")=="install_release_withdraw":
@@ -19448,7 +19463,7 @@ class Broker:
                 self._save_work()
                 return dict(receipt)
             if name == "v3_build_work":
-                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part"}
+                extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     # The Builds page sends a request_id with every control (#402), so a double press acts once.
                     extra -= {"task_key", "reason", "request_id"}
@@ -20004,7 +20019,7 @@ class Broker:
                             "draft_preserved": bool(item.get("workspace_path"))}
                 # summary is refused: the begin summary is the release note.
                 # intent is the server-supplied user intent the audit freezes before admission.
-                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked", "intent", "requests", "part"}
+                extra = set(args) - {"action", "task_id", "expected_inputs_sha256", "sync_decision", "expected_sync_digest", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "if_checked", "intent", "requests", "part", "decisions"}
                 if extra:
                     raise ValueError("finish does not accept: " + ", ".join(sorted(map(str, extra)))
                                      + ". finish takes task_id and expected_inputs_sha256 (sync_decision and expected_sync_digest only after needs_decision);"
@@ -20018,6 +20033,7 @@ class Broker:
                     raise ValueError("requests must be 1-16 request labels like u7, the user messages this task delivers")
                 if args.get("part") is not None and (not isinstance(args["part"], str) or len(args["part"]) > 200):
                     raise ValueError("part must be text of at most 200 characters naming this task's stage, e.g. 'R2 of 3: the expiry notice'")
+                decisions = release_decisions(args["decisions"]) if args.get("decisions") is not None else None
                 # A null or missing digest names only that field, so the caller fixes the right one.
                 missing = [name for name in ("task_id", "expected_inputs_sha256") if args.get(name) in (None, "")]
                 if missing:
@@ -20352,6 +20368,8 @@ class Broker:
                         # in-app builder's install was judged on the task summary; its requests come with this finish.
                         self.audit.supersede(audit_id)
                         audit_id = item["audit_id"] = None
+                    if decisions is not None:
+                        item["decisions"] = decisions  # the build auditors read them; a later finish may replace them
                     if config:
                         audit_id = self._audit_open(item, workspace, current_changed, args)
                         # The auditor works while the release waits its turn; a refusal here seals no job.

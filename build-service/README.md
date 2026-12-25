@@ -2034,6 +2034,8 @@ While a report-only auditor is assigned, each finished release is also judged on
 
 Releases by local operators (Claude Code, Codex, OpenCode; `LOCAL_OPERATORS`) are audited like in-app
 ones while an auditor is assigned. They have no app chat, so `buildctl audit TASK` carries everything:
+`buildctl audit TASK --decision "..."` (repeatable, before finish) tells the auditors what was already decided:
+`docs/build-audit.md` "Decisions already made".
 
 - **Before finish:** `--request "TEXT"` (repeatable) records the user's own words, which become the
   criteria. When the user picked an option, include the question: an auditor cannot tell what a bare

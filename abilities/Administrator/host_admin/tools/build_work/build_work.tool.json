@@ -289,6 +289,16 @@
         "minimum": 1,
         "maximum": 600
       },
+      "decisions": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 12,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
       "requests": {
         "type": "array",
         "minItems": 1,
@@ -451,6 +461,7 @@
       "test_filter": "test_filter applies only to check=test (check=crate only compiles tests): a test-name substring such as a module path or a test function name (letters, digits, underscore and colon, up to 160), covering every workspace crate including crates/modules/*; or up to 16 comma-separated names: bare test function names match as substrings, and names that all contain :: (full paths such as tests::name, as a failed release's failing_tests give them) match exactly, unless one ends in :: (tools::), which matches every test below that module and makes the whole list match as substrings. One compile, run 4 at a time, and a test that fails beside others is rerun alone before it counts as failed.",
       "timeout_seconds": "timeout_seconds is 1 to 600 and applies to a check.",
       "fmt_write": "fmt_write: true with check=fmt formats your task's own changed Rust files and writes them into your draft when the check ends on unchanged inputs; the result names the files and the draft's new digest, which the next edit or check must send. Nothing else in the draft changes. It writes only while your task is still open and yours, and needs the broker's enforced resource admission.",
+      "decisions": "decisions applies to finish (or a check with then_release): 1 to 12 texts of 1 to 1000 characters, one per decision already made that would look like a mistake without it: who decided, what, why and the accepted downside.",
       "then_release": "then_release: true on a check that finish if_checked would accept (test, check, combined with a compile part and compile:core, full ui_test) makes the broker send your finish when it passes; you may add requests and part as for finish. Allowed only where a finish would not ask for approval (Auto mode). Until it is sent your edits and new checks are refused; check_release_cancel lifts that.",
       "expected_inputs_sha256": "expected_inputs_sha256 is the 64-character lowercase hex input digest from a fresh review, status or file read. It must match the task's current inputs.",
       "expected_revision": "expected_revision and expected_epoch come from status or reservations, and a refused value names the current ones; send a new stable request_id.",

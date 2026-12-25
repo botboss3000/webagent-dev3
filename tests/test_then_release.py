@@ -85,14 +85,29 @@ class ThenReleaseTests(unittest.TestCase):
         result = self.check(item, check="combined", parts=["compile:default", "compile:core"], then_release=True)
         self.assertEqual(result["job_id"], item["then_release"]["check"])
 
+    def test_a_finish_keeps_its_decisions_on_the_task_and_refuses_bad_ones(self):
+        item = self.begin("then-release-decisions")
+        self.write(item, "README.md", "decisions\n")
+        with self.assertRaisesRegex(ValueError, "decisions must be"):
+            self.check(item, check="test", then_release=True, decisions=["x" * 1001])
+        self.assertNotIn("then_release", item)
+        self.broker.pool = qm.Recorder()
+        finish = lambda decisions: self.call("build_work", {"action": "finish", "task_id": item["task_id"],
+                                                            "expected_inputs_sha256": self.digest(item), "decisions": decisions})
+        with self.assertRaisesRegex(ValueError, "decisions must be"):
+            finish("keep it")
+        self.assertEqual("open", item["status"])
+        finish(["User: keep the old name"])
+        self.assertEqual(("closed", ["User: keep the old name"]), (item["status"], item["decisions"]))
+
     def test_the_request_records_the_intent_and_freezes_the_draft(self):
         item = self.begin("then-release-freeze")
         self.write(item, "README.md", "freeze\n")
         self.broker.pool = qm.Recorder()
-        result = self.check(item, check="test", then_release=True, requests=["u3"])
+        result = self.check(item, check="test", then_release=True, requests=["u3"], decisions=["User: keep it"])
         job = self.broker.jobs[result["job_id"]]
         self.assertEqual(job["job_id"], item["then_release"]["check"])
-        self.assertEqual({"requests": ["u3"]}, job["then_release"]["finish"])
+        self.assertEqual({"requests": ["u3"], "decisions": ["User: keep it"]}, job["then_release"]["finish"])
         self.assertIs(True, job["then_release"]["local"])
         # Every way the draft could change is refused, naming the way out.
         with self.assertRaisesRegex(ValueError, "release-when-passed is pending on check " + job["job_id"][:8]

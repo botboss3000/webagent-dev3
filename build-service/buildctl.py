@@ -804,8 +804,9 @@ def audit_command(args, request=call, pause=time.sleep, clock=time.time):
 
 def _audit_record(args, request):
     """Send what the audit command was given: requests, evidence, then the user's answer."""
-    if args.request:
-        request("v3_build_audit", {"action": "operator_requests", "task_id": args.task_id, "requests": args.request})
+    texts = {key: value for key, value in (("requests", args.request), ("decisions", getattr(args, "decision", None))) if value}
+    if texts:
+        request("v3_build_audit", {"action": "operator_requests", "task_id": args.task_id, **texts})
     if getattr(args, "rerun", False):
         request("v3_build_audit", {"action": "operator_rerun", "task_id": args.task_id})
     def read():
@@ -1012,6 +1013,8 @@ def main():
     audit.add_argument("--hours", type=float, default=24, help="with report: how far back it looks (24)")
     audit.add_argument("--request", action="append", metavar="TEXT", help="before finish: one user request, in the "
                        "user's own words, the auditors judge the change against; repeat for more (replaces earlier ones)")
+    audit.add_argument("--decision", action="append", metavar="TEXT", help="before finish: one decision already made that would look "
+                       "like a mistake without it (who decided, what, why, the accepted downside); repeat for more (replaces earlier ones)")
     audit.add_argument("--evidence", nargs=2, action="append", metavar=("CRITERION", "TEXT"),
                        help="after release: what you checked and saw for one criterion; \"all\" records it for each missing one")
     audit.add_argument("--answer", metavar="CARD", help="send the user's own answer to an open auditor question")

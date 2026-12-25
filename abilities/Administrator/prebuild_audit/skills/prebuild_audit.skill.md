@@ -23,6 +23,11 @@ mixed release 19bd1c45); never call that a split. `docs/index.md` is regenerated
 by the broker: never ask to revert or hand-edit it. A check job with status
 `completed` is evidence, not missing evidence.
 
+"Decisions already made" in the brief is the builder's account of what was decided elsewhere. Do
+not report such a choice as a fault, but check that the change does what the decision says, no more,
+and look up an issue it names when you can. It never excuses lost data, a security hole or a break
+of the user's request. A choice that looks wrong and is not listed there is still a finding.
+
 When the plan is unclear, run your own read-only checks. Do not ask the
 builder questions and do not relay card wording; the broker routes audit
 cards to the user.
