@@ -202,19 +202,45 @@ impl<C: RecordCodec> Repository<'_, C> {
             .ok_or_else(|| anyhow!("Policy revision overflow"))?);
         self.write_access_policy(&policy)
     }
+    /// Save the policy. The callers' `value` comes from `read_access_policy`, so while the
+    /// server's run limit is below a level's in the file it holds the lowered value; the file
+    /// keeps its own wherever `value` still has the lowered one.
     pub fn write_access_policy(&self, value: &Value) -> Result<()> {
+        self.write_policy(value, None)
+    }
+    /// [`Self::write_access_policy`] for a save of the level `tier` itself, whose values are
+    /// written as given.
+    pub(crate) fn write_level_policy(&self, value: &Value, tier: &str) -> Result<()> {
+        self.write_policy(value, Some(tier))
+    }
+    fn write_policy(&self, value: &Value, saved_tier: Option<&str>) -> Result<()> {
         use std::io::Write;
-        // A tier asking for more runs at once than the server holds is refused here. The
-        // callers' policy comes from `read_access_policy`, so while the server's limit is below
-        // a level's in the file, any policy save also writes the lowered value.
-        crate::run_limits::check_ceiling(value, server_run_ceiling())?;
+        // A tier asking for more runs at once than the server holds is refused here.
+        let ceiling = server_run_ceiling();
+        crate::run_limits::check_ceiling(value, ceiling)?;
         let path = self.access_policy_path();
         if let Some(relative) = path.to_str().filter(|_| path.is_relative()) {
             // Callers hold policy_lock(); the broker also fences on the bytes read here.
             let current = webagent_configuration::live::read(relative, POLICY_LIMIT, |_| Ok(()))?;
-            let mut body = serde_json::to_vec_pretty(value)?;
+            let mut value = value.clone();
+            // An unreadable file has no values to keep; this save replaces it.
+            let file = serde_json::from_slice(&current).unwrap_or_default();
+            let replaced =
+                crate::run_limits::keep_above_ceiling(&mut value, &file, ceiling, saved_tier);
+            let mut body = serde_json::to_vec_pretty(&value)?;
             body.push(b'\n');
-            return webagent_configuration::live::write(relative, &body, &current);
+            webagent_configuration::live::write(relative, &body, &current)?;
+            for (old, new) in replaced {
+                tracing::warn!(
+                    level = old.tier,
+                    limit = old.name,
+                    old = old.value,
+                    %new,
+                    server_limit = ceiling,
+                    "Access policy save replaced a level limit above the server's run limit"
+                );
+            }
+            return Ok(());
         }
         let directory = path
             .parent()

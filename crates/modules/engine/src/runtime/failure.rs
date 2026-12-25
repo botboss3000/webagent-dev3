@@ -59,6 +59,11 @@ pub fn system_dispatch_run(run: &Value) -> Result<Value> {
 /// was busy. With the pool's own wait before each failure this outlasts a few busy minutes.
 const DATABASE_WAITS: [u64; 3] = [5, 15, 45];
 
+/// Take back the attempt counted for a model call that was never sent.
+pub fn give_back_attempt(run: &mut Value) {
+    run["attempt"] = json!(run["attempt"].as_u64().unwrap_or(0).saturating_sub(1));
+}
+
 /// Queue `run` again when the app's database was too busy to prepare its model call. Only for a
 /// failure before the call was sent: nothing left the server and nothing changed, so repeating
 /// it is safe. `counted` gives back the attempt the unsent call had already been charged. After
@@ -69,7 +74,7 @@ pub fn retry_busy_database(run: &mut Value, error: &anyhow::Error, counted: bool
         return false;
     }
     if counted {
-        run["attempt"] = json!(run["attempt"].as_u64().unwrap_or(0).saturating_sub(1));
+        give_back_attempt(run);
     }
     let tries = run["database_retries"].as_u64().unwrap_or(0);
     let wait = usize::try_from(tries)

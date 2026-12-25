@@ -474,10 +474,11 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .unwrap_or(0)
                 .checked_add(1)
                 .ok_or_else(|| anyhow!("Policy revision overflow"))?);
-            self.write_access_policy(&policy)?;
+            self.write_level_policy(&policy, &tier.id)?;
         }
         // File authority is published first; runtime tier revisions invalidate old grants.
-        let mut tx = self.app_pool.begin().await?;
+        // Immediate: it reads before it writes (see `migrate_access_v1`).
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         for (id, account) in self.accounts().all_account_states_in(&mut tx).await? {
             if account["tier_id"] != tier.id {
                 continue;
@@ -892,7 +893,9 @@ pub fn validate_membership_actor(actor_id: &str) -> Result<()> {
 
 impl<C: RecordCodec> Repository<'_, C> {
     pub async fn migrate_access_v1(&self) -> Result<()> {
-        let mut tx = self.app_pool.begin().await?;
+        // Immediate: SQLite does not wait for another writer when a transaction that has read
+        // starts to write; it fails at once with "database is locked" (#743).
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         let marker: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM docs WHERE key='storage:access_v1'")
                 .fetch_optional(&mut *tx)
@@ -936,7 +939,8 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// `operator` and `basic` tier IDs, puts guests on anonymous and derives every role
     /// from its tier. Idempotent; an account already consistent is left untouched.
     pub async fn migrate_tiers_v2(&self) -> Result<()> {
-        let mut tx = self.app_pool.begin().await?;
+        // Immediate: it reads before it writes (see `migrate_access_v1`).
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         let ids: Vec<String> = sqlx::query_scalar("SELECT user_id FROM user_accounts")
             .fetch_all(&mut *tx)
             .await?;

@@ -6456,8 +6456,15 @@ impl<
                     Err(error) => {
                         let stop =
                             super::unread_access_stop(&mut current, &error, &mut unread_dispatch);
-                        if stop {
-                            app.save(&mut current).await?;
+                        // Nothing was sent, so no attempt was used (#703).
+                        super::failure::give_back_attempt(&mut current);
+                        match app.save(&mut current).await {
+                            Err(error) if !stop => tracing::warn!(
+                                run_id = %id,
+                                %error,
+                                "An unsent model call stays counted as an attempt"
+                            ),
+                            saved => saved?,
                         }
                         drop(sender);
                         drop(dispatch_guard);

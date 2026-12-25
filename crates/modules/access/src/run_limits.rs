@@ -176,6 +176,13 @@ pub struct Above {
     pub value: u64,
 }
 
+impl Above {
+    /// The value's JSON pointer in its tier.
+    fn place(&self) -> String {
+        format!("/{}", self.name.replace('.', "/"))
+    }
+}
+
 /// The tier values that ask for more runs at once than the server can hold (plus tier spec
 /// 8.2): every tier but Administrator's `max_active_runs` and owner limits' `runs_at_once` and
 /// `agent_users_at_once` above `ceiling`, the loop's `scheduler.max_active_runs` (0: no
@@ -205,6 +212,38 @@ pub fn above_ceiling(policy: &Value, ceiling: usize) -> Vec<Above> {
     above
 }
 
+/// Put the policy file's own values back into `policy`, about to be saved, wherever it still
+/// holds the lowered one ([`lower_to_ceiling`]) for a `file` value [`above_ceiling`]. The level
+/// `saved_tier`, saved on its own, keeps what was given. Returns the file's values the save does
+/// replace, each with the new one (null: no limit any more).
+#[must_use]
+pub(crate) fn keep_above_ceiling(
+    policy: &mut Value,
+    file: &Value,
+    ceiling: usize,
+    saved_tier: Option<&str>,
+) -> Vec<(Above, Value)> {
+    let mut replaced = Vec::new();
+    for found in above_ceiling(file, ceiling) {
+        let Some(tier) = policy
+            .get_mut("tiers")
+            .and_then(|tiers| tiers.get_mut(&found.tier))
+        else {
+            continue;
+        };
+        match tier.pointer_mut(&found.place()) {
+            Some(value) if *value == ceiling && saved_tier != Some(found.tier.as_str()) => {
+                *value = Value::from(found.value);
+            }
+            new => {
+                let new = new.map_or(Value::Null, |value| value.clone());
+                replaced.push((found, new));
+            }
+        }
+    }
+    replaced
+}
+
 /// Refuse to save a policy or a server limit with a tier value [`above_ceiling`].
 pub fn check_ceiling(policy: &Value, ceiling: usize) -> Result<()> {
     if let Some(Above { tier, name, value }) = above_ceiling(policy, ceiling).first() {
@@ -218,8 +257,7 @@ pub fn check_ceiling(policy: &Value, ceiling: usize) -> Result<()> {
 pub fn lower_to_ceiling(policy: &mut Value, ceiling: usize) -> Vec<Above> {
     let above = above_ceiling(policy, ceiling);
     for found in &above {
-        let place = format!("/{}", found.name.replace('.', "/"));
-        if let Some(value) = policy["tiers"][&found.tier].pointer_mut(&place) {
+        if let Some(value) = policy["tiers"][&found.tier].pointer_mut(&found.place()) {
             *value = Value::from(ceiling);
         }
     }
@@ -407,6 +445,56 @@ mod tests {
             assert_eq!(lower_to_ceiling(&mut same, ceiling), []);
             assert_eq!(same, policy);
         }
+    }
+
+    #[test]
+    fn a_save_keeps_the_values_above_the_limit_that_it_did_not_change() {
+        let policy = |runs: u64, owner: u64| {
+            json!({"tiers":{"plus":{"max_active_runs":runs,
+                "owner_limits":{"runs_at_once":owner}},"free":{"max_active_runs":2}}})
+        };
+        let file = policy(9, 8);
+        let above = |name: &str, value| Above {
+            tier: "plus".into(),
+            name: name.into(),
+            value,
+        };
+        // Both as lowered: the file's own come back.
+        let mut saved = policy(4, 4);
+        assert_eq!(keep_above_ceiling(&mut saved, &file, 4, None), []);
+        assert_eq!(saved, file);
+        // A changed value is written and reported; the other stays.
+        let mut saved = policy(3, 4);
+        let replaced = keep_above_ceiling(&mut saved, &file, 4, None);
+        assert_eq!(replaced, [(above("max_active_runs", 9), json!(3))]);
+        assert_eq!(saved, policy(3, 8));
+        // The level's own save is written as given, so an administrator can lower it for good.
+        let mut saved = policy(4, 4);
+        let replaced = keep_above_ceiling(&mut saved, &file, 4, Some("plus"));
+        assert_eq!(
+            replaced,
+            [
+                (above("max_active_runs", 9), json!(4)),
+                (above("owner_limits.runs_at_once", 8), json!(4))
+            ]
+        );
+        assert_eq!(saved, policy(4, 4));
+        // So is a limit it takes away.
+        let mut saved = json!({"tiers":{"plus":{"max_active_runs":4,"owner_limits":{}}}});
+        let replaced = keep_above_ceiling(&mut saved, &file, 4, Some("plus"));
+        assert_eq!(
+            replaced[1],
+            (above("owner_limits.runs_at_once", 8), Value::Null)
+        );
+        // Nothing is above the limit, there is none, or the level is gone.
+        for ceiling in [0, 9] {
+            let mut saved = policy(4, 4);
+            assert_eq!(keep_above_ceiling(&mut saved, &file, ceiling, None), []);
+            assert_eq!(saved, policy(4, 4));
+        }
+        let mut saved = json!({"tiers":{}});
+        assert_eq!(keep_above_ceiling(&mut saved, &file, 4, None), []);
+        assert_eq!(saved, json!({"tiers":{}}));
     }
 
     #[test]

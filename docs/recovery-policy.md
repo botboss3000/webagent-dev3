@@ -362,7 +362,7 @@ agent included, does that. What happens instead (#442, #605):
 
 | Check | When it cannot be read |
 | --- | --- |
-| At the start of a step, right before a model call or a single-call summary, after such a call (the reply is kept) | Repeated every 2 seconds, 5 times in all; then the run stops with the database text above and the Resume button |
+| At the start of a step, right before a model call or a single-call summary, after such a call (the reply is kept) | Repeated every 2 seconds, 5 times in all; then the run stops with the database text above and the Resume button. A model call that was not sent because of it does not count as one of the step's attempts (unless that cannot be saved either) |
 | When an approved call starts | The approval stays and the step starts again, with the check above |
 | Before a tool call | Repeated the same way; then the call is not run and the agent is told that access could not be checked; an approval given for this call is used up |
 | After a restart, for a waiting approval card, before a background call starts or its result is delivered | Left as it is for the next pass |

@@ -645,7 +645,9 @@ pub async fn set_switches(
 /// device that was on gets its last message. Returns whether it was theirs (and not already
 /// removed).
 pub async fn remove(pool: &SqlitePool, user_id: &str, id: &str, now: i64) -> Result<bool> {
-    let mut tx = pool.begin().await?;
+    // Immediate: a transaction that reads first fails at once, instead of waiting, when another
+    // writer is busy as it starts to write (#743).
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let was_on: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM push_device WHERE id=? AND user_id=? AND status='on')",
     )

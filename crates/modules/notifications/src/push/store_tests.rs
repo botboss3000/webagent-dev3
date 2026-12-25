@@ -600,3 +600,26 @@ async fn a_device_id_alone_ends_nothing_of_another_person() {
     );
     assert!(!device(&db, "d1").await.on);
 }
+
+/// #743: removing a device while another writer is busy waits for it instead of failing at once
+/// with "database is locked".
+#[tokio::test]
+async fn removing_a_device_waits_for_another_writer() {
+    let db = db().await;
+    on(&db, "a", "d1", "x1", "auth:a1").await;
+    let other = webagent_storage::pool::open_pool(&db._root.path().join("app.db"), true, false)
+        .await
+        .unwrap();
+    let mut busy = other.begin_with("BEGIN IMMEDIATE").await.unwrap();
+    sqlx::query("INSERT INTO docs(key,value) VALUES('busy',x'00')")
+        .execute(&mut *busy)
+        .await
+        .unwrap();
+    let release = async {
+        tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+        busy.commit().await.unwrap();
+    };
+    let (removed, ()) = tokio::join!(remove(&db.pool, "a", "d1", 300), release);
+    assert!(removed.unwrap());
+    assert!(list(&db.pool, "a").await.unwrap().is_empty());
+}

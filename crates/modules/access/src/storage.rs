@@ -919,6 +919,59 @@ mod integration_tests {
             moved
         );
     }
+    /// #743: with another writer busy, each step waits for it instead of failing at once with
+    /// "database is locked".
+    #[tokio::test]
+    async fn start_and_level_saves_wait_for_another_writer() {
+        let f = Fixture::new().await;
+        sqlx::query("PRAGMA journal_mode=WAL")
+            .execute(&f.app)
+            .await
+            .unwrap();
+        let other = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(f.root.path().join("app.db")))
+            .await
+            .unwrap();
+        let repo = f.repo();
+        for step in ["access", "tiers", "level"] {
+            let mut busy = other.begin_with("BEGIN IMMEDIATE").await.unwrap();
+            sqlx::query("INSERT INTO docs(key,value) VALUES(?,x'00')")
+                .bind(step)
+                .execute(&mut *busy)
+                .await
+                .unwrap();
+            let release = async {
+                tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+                busy.commit().await.unwrap();
+            };
+            let work = async {
+                match step {
+                    "access" => repo.migrate_access_v1().await,
+                    "tiers" => repo.migrate_tiers_v2().await,
+                    _ => {
+                        let tiers = repo.entitlement_tiers().await.unwrap();
+                        let free = tiers.into_iter().find(|tier| tier.id == "free").unwrap();
+                        let revision = free.revision;
+                        repo.save_entitlement_tier(free, revision).await.map(|_| ())
+                    }
+                }
+            };
+            let (done, ()) = tokio::join!(work, release);
+            done.unwrap_or_else(|error| panic!("{step}: {error:#}"));
+        }
+        // Each step did write.
+        let marker: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key='storage:access_v1'")
+                .fetch_one(&f.app)
+                .await
+                .unwrap();
+        assert_eq!(marker, 1);
+        let guest = repo.account_by_id("guest_test").await.unwrap().unwrap();
+        assert_eq!(guest["tier_id"], "anonymous");
+        let alice = repo.account_by_id("alice").await.unwrap().unwrap();
+        assert_eq!(alice["access_revision"], 2);
+    }
     #[tokio::test]
     async fn legacy_access_migration_is_atomic_idempotent_and_preserves_credentials() {
         let f = Fixture::new().await;

@@ -511,3 +511,40 @@ async fn each_waiting_build_action_takes_its_jobs_result() {
         assert!(run["pending"].is_null(), "{action}");
     }
 }
+
+/// #703: an access check that cannot be read right before the model call repeats the step, and
+/// the call that was never sent does not count as one of the step's attempts.
+#[tokio::test]
+async fn an_unsent_call_after_an_unreadable_check_is_no_attempt() {
+    use webagent_engine::runtime::{step_counters::Part, window_probe};
+    let turn = guarded_fixture("requested u1", None).await;
+    let app = &turn.app;
+    let connection = connected(app, Way::A2a).await;
+    let mut run = app.run(&turn.id).await.unwrap();
+    run["outside"] = mark("child", &connection);
+    app.save(&mut run).await.unwrap();
+    let mut windows = window_probe::watch(&turn.id);
+    let break_check = async {
+        // The last window before the call: only the check right before it reads this table.
+        while let Some((part, go_on)) = windows.recv().await {
+            if part == Part::Record {
+                sqlx::query("ALTER TABLE outside_connections RENAME TO set_aside")
+                    .execute(&app.store.app_pool)
+                    .await
+                    .unwrap();
+                let counted = app.run(&turn.id).await.unwrap()["attempt"].clone();
+                let _ = go_on.send(());
+                return counted;
+            }
+        }
+        unreachable!("the step never got to its model call")
+    };
+    let (run, counted) = tokio::join!(
+        step(&turn, "unsent"),
+        tokio::time::timeout(TEST_TIMEOUT, break_check)
+    );
+    assert_eq!(counted.unwrap(), 1, "counted before the check");
+    assert_eq!(run["status"], "stopped", "{}", run["error"]);
+    assert_eq!(run["attempt"], 0);
+    turn.server.abort();
+}
