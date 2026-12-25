@@ -3632,12 +3632,14 @@ class Executor:
         folders when since or host is None."""
         folder=Path(target)/"release"/"incremental"
         if since is None or host is None or folder.is_symlink()or not folder.is_dir():return[]
-        crates={}
+        crates={};busy=set()  # busy: something vanished during the look, so a compiler is at work on that crate (#614)
         for entry in folder.iterdir():
             if entry.is_symlink()or not entry.is_dir():continue
-            touched=max([entry.lstat().st_mtime]+[p.lstat().st_mtime for p in entry.iterdir()])>=since
-            crates.setdefault(entry.name.rsplit("-",1)[0],[]).append((touched,entry))
-        return sorted(entry for crate,items in crates.items()if crate not in host and any(t for t,_ in items)
+            crate=entry.name.rsplit("-",1)[0]
+            try:touched=max([entry.lstat().st_mtime]+[p.lstat().st_mtime for p in entry.iterdir()])>=since
+            except FileNotFoundError:busy.add(crate);continue
+            crates.setdefault(crate,[]).append((touched,entry))
+        return sorted(entry for crate,items in crates.items()if crate not in host and crate not in busy and any(t for t,_ in items)
             for touched,entry in items if not touched)
     @staticmethod
     def seed_copy(target,destination,incremental):
@@ -4044,7 +4046,8 @@ class Executor:
             if file.parent.name!="debug"and file not in uplifted and file.is_file()and not file.is_symlink():
                 if deps not in inodes:
                     inodes[deps]=Executor.inode_map(deps)
-                linked=inodes[deps].get((file.lstat().st_dev,file.lstat().st_ino))
+                found=Executor.present_lstat(file)  # replaced meanwhile: every dep-info of the crate is read instead, below
+                linked=inodes[deps].get((found.st_dev,found.st_ino))if found is not None else None
                 if linked is not None:exact=unit(linked,crate)
             uplifted.add(file)
             if exact is not None:return exact

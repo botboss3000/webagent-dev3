@@ -1425,7 +1425,9 @@ def failure_fields(error,limit=20):
         if tests:kind="test"
     if kind=="contract"and not line and not tests and getattr(error,"__traceback__",None)is not None:
         frames=traceback.extract_tb(error.__traceback__)
-        frame=next((f for f in reversed(frames)if"/build-service/"in f.filename or f.filename.endswith(".py")),None)
+        # The broker's own line, not the library function it called (#614 came back as "pathlib/__init__.py in stat").
+        own=[f for f in frames if Path(f.filename).parent==Path(__file__).parent]
+        frame=next((f for f in reversed(own or frames)if f.filename.endswith(".py")),None)
         if frame is not None:
             line=(type(error).__name__+" at "+Path(frame.filename).name+":"+str(frame.lineno)+" in "+frame.name+": "+text)[:500]
     return {"failure_kind":kind,"failing_tests":tests[:limit],"failure_line":line}
@@ -2959,7 +2961,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 count+=1
                 if count>50000 or time.monotonic()>deadline:return
                 p=Path(parent)/entry
-                if not p.is_symlink():total+=p.stat().st_blocks*512
+                try:
+                    if not p.is_symlink():total+=p.stat().st_blocks*512
+                except FileNotFoundError:continue  # another phase of this job still compiles here and removed it (#614)
         self.disk_finish(name,total)
     def disk_finish(self,name,measured_bytes=0):
         """Release exact phase demand; output footprints conservatively calibrate the same recipe."""
@@ -4904,6 +4908,8 @@ _FINISH_AHEAD = threading.local()  # this thread's finish candidates as merged b
 _FINISH_SLOTS = threading.BoundedSemaphore(2)  # finishes that may hold their draft and these at once (about 80 MB each)
 _REBASE_AHEAD = threading.local()  # this thread's rebase as worked out before the lock (Broker._rebase_ahead)
 _PREFLIGHT_TREE_SLOTS = threading.BoundedSemaphore(2)  # a preflight's draft read-ahead; the four above stay for the rest
+_EDIT_TREE_SLOTS = threading.BoundedSemaphore(4)  # the same for source applies and checks (Broker._tree_prewarm)
+_STATUS_TREE_SLOTS = threading.BoundedSemaphore(2)  # statuses digesting drafts before the lock (Broker._status_ahead)
 _PREFLIGHT_SLOTS = threading.BoundedSemaphore(2)  # its own, so waiting preflights never take a closeout's read-ahead
 
 
@@ -7616,7 +7622,10 @@ class Broker:
                         for directory, dirs, files in os.walk(cache, followlinks=False):
                             for entry in (*dirs, *files):
                                 entries += 1
-                                newest = max(newest, (Path(directory) / entry).lstat().st_mtime)
+                                try:
+                                    newest = max(newest, (Path(directory) / entry).lstat().st_mtime)
+                                except FileNotFoundError:  # somebody works in it right now (#614): keep the folder
+                                    newest = now
                             if entries > 100000 or now - newest < 7200:
                                 break
                     if entries > 100000 or now - newest < 7200:
@@ -7632,7 +7641,12 @@ class Broker:
                         current_mounts = [m for m in current_mounts if m != ASSET_ROOT.resolve()]
                     if any(resolved == m or resolved in m.parents or m in resolved.parents for m in current_mounts):
                         continue
-                    size = int(self.runner.command(["du", "-s", "-B1", "--one-file-system", "--", str(cache)], timeout=10).split()[0])
+                    try:
+                        size = int(self.runner.command(["du", "-s", "-B1", "--one-file-system", "--", str(cache)], timeout=10).split()[0])
+                    except RuntimeError as error:
+                        if "No such file or directory" not in str(error):
+                            raise
+                        continue  # a file vanished under du: somebody works in it right now (#614)
                     receipt = {"path": str(cache.relative_to(self.state.parent)), "bytes": size,
                                "expired_at": now, "idle_seconds": now - newest,
                                "kind": kind}
@@ -13373,8 +13387,9 @@ class Broker:
             raise ValueError("host access fingerprint required")
         return deadline, fingerprint
 
-    def _tree_inputs_digest(self, root):
-        """Task tree input digest; reuse the last one while every file's path, inode, mtime, size and mode match."""
+    def _tree_inputs_digest(self, root, settled=None):
+        """Task tree input digest; reuse the last one while every file's path, inode, mtime, size and mode match.
+        settled: read before the lock, kept only while the tree still has this fingerprint (_status_ahead)."""
         stamp = hashlib.sha256()
         for directory, dirs, files in os.walk(root):
             dirs.sort()
@@ -13387,7 +13402,8 @@ class Broker:
         if cached and cached[0] == stamp.hexdigest():
             return cached[1]
         digest = context_digest(release.snapshot(root, TASK_CONTEXT, context_digest))[0]
-        cache[str(root)] = (stamp.hexdigest(), digest)
+        if settled is None or self._draft_fingerprint(root, time.time() - TREE_SETTLE_SECONDS) == settled:
+            cache[str(root)] = (stamp.hexdigest(), digest)
         return digest
 
     def sidekick_switch(self,trusted,args):
@@ -16700,7 +16716,7 @@ class Broker:
         request_id=args.get("request_id")
         if request_id is not None and (not isinstance(request_id,str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",request_id)):
             raise ValueError("Stable check request ID required")
-        request_key="check-"+hashlib.sha256(canonical([trusted["user_id"],workspace,task_id,request_id])).hexdigest() if request_id else None
+        request_key=self._check_request_key(trusted,workspace,task_id,request_id)
         if task in {"resource_probe","execution_probe","dependencies","runtime_readability"}and not(trusted.get("local_caller")and self.resources.enabled):raise PermissionError("Resource probe requires enforced operator channel")
         profile=executor_module.check_profile(args.get("feature_profile"))
         if profile!="default":
@@ -16784,7 +16800,7 @@ class Broker:
             self._incoming_lease(trusted)
             key=hashlib.sha256(canonical([trusted["user_id"],workspace,task_id])).hexdigest();item=self.work.get(key)
             if not item or item.get("mode")!="isolated"or item["status"]!="open":raise ValueError("Open isolated task required")
-            key=item.get("key",key);root=self.work_dir/"trees"/key;blob=release.snapshot(root,TASK_CONTEXT,context_digest);before=context_digest(blob)[0]
+            key=item.get("key",key);root=self.work_dir/"trees"/key;blob=self._tree_snapshot(root);before=context_digest(blob)[0]
             if before!=expected:raise self._stale_inputs(root,blob,before,expected)
             lint_paths=None
             if task in executor_module.LINT_TASKS:
@@ -19135,6 +19151,7 @@ class Broker:
         if ahead is None:
             _TREE_AHEAD.used = False
             _TREE_AHEAD.value = self._tree_prewarm(request)
+        self._status_ahead(request)
         self._preflight_prewarm(request)
         checkout = self._preflight_checkout(request)
         rebase = self._rebase_ahead(request, _TREE_AHEAD.value) if ahead is None else None
@@ -19323,14 +19340,17 @@ class Broker:
         fingerprint (_tree_snapshot). For a release_claims that verifies a completed release (the closeout:
         scheduler.verified read the whole tree under the lock, held 70.8 s on 12-23, every session stalled) and for
         rebase and reopen (rebase_draft read it up to three times, holds of 10-16 s) and a preflight (11 s once on 12-24,
-        right after an apply) and a finish, of the caller's own task only, so
+        right after an apply) and a finish, a source apply (15.3 s, 12-24) and a check, of the caller's own task only, so
         no request reads another owner's tree; a take_over (another owner's task, rare) reads under the lock as before.
         Best effort and read-only; None when the request reads no task tree of the caller's, this thread holds the broker
-        lock already, _TREE_AHEAD_SLOTS is full, or anything fails. A read-ahead no locked step used is counted (handle,
+        lock already, its slots are full, or anything fails. A read-ahead no locked step used is counted (handle,
         prewarm_unused), and handle gives its slot back when the request ends."""
         args = request.get("arguments") if isinstance(request, dict) else None
-        if (not isinstance(args, dict) or request.get("name") not in {"build_work", "v3_build_work"}
-                or args.get("action") not in {"release_claims", "rebase", "reopen", "preflight", "finish"}
+        if not isinstance(args, dict):
+            return None
+        action = {"v3_source_apply": "apply", "v3_source_apply_prepared": "apply", "v3_cargo_task": "check"}.get(
+            request.get("name"), args.get("action") if request.get("name") in {"build_work", "v3_build_work"} else None)
+        if (action not in {"release_claims", "rebase", "reopen", "preflight", "finish", "apply", "check"}
                 or getattr(self.lock, "holder_ident", None) == threading.get_ident()):
             return None
         try:
@@ -19338,32 +19358,70 @@ class Broker:
             item = next((i for i in list(self.work.values()) if i.get("task_id") == args.get("task_id")
                          and i.get("user_id") == trusted.get("user_id") and i.get("workspace") == request.get("workspace")
                          and i.get("mode") == "isolated" and i.get("key") and i.get("workspace_path")), None)
-            if item is None or (args["action"] == "finish" and item.get("status") != "open") or (
-                    args["action"] == "preflight" and self.jobs.get(item.get("job_id") or "")) or (
-                    args["action"] == "release_claims" and not (
+            if item is None or (action in {"finish", "apply", "check"} and item.get("status") != "open") or (
+                    action == "apply" and args.get("request_id") in item.get("applies", {})) or (
+                    action == "check" and self._check_repeated(trusted, request.get("workspace"), args)) or (
+                    action == "preflight" and self.jobs.get(item.get("job_id") or "")) or (
+                    action == "release_claims" and not (
                     args.get("commit") and self.jobs.get(item.get("job_id") or "", {}).get("status") == "completed")):
                 return None
-            slots = {"preflight": _PREFLIGHT_TREE_SLOTS, "finish": _FINISH_SLOTS}.get(args["action"], _TREE_AHEAD_SLOTS)
+            slots = {"preflight": _PREFLIGHT_TREE_SLOTS, "finish": _FINISH_SLOTS, "apply": _EDIT_TREE_SLOTS,
+                     "check": _EDIT_TREE_SLOTS}.get(action, _TREE_AHEAD_SLOTS)
             if not slots.acquire(blocking=False):
                 return None
             tree = self.work_dir / "trees" / item["key"]
             found = self._tree_read_ahead(tree)
-            if found is None:
+            for _ in range({"rebase": 1, "reopen": 1, "apply": 2, "check": 2}.get(action, 0)):
+                if found is not None and (action in {"rebase", "reopen"}
+                                          or self._draft_fingerprint(tree, time.time() - TREE_SETTLE_SECONDS) == found[1]):
+                    break
                 slots.release()
-                if args["action"] not in {"rebase", "reopen"} or not tree.is_dir() or self._rebase_refused(item, args):
+                found = None
+                if not tree.is_dir() or (action in {"rebase", "reopen"} and self._rebase_refused(item, args)):
                     return None
-                # Written to just now: wait that out here, without a slot; under the lock the whole rebase took 15.6 s
-                # (#563, 12-24).
+                # Written to just now, or while it was read: wait that out here, without a slot; under the lock the
+                # whole rebase took 15.6 s (#563, 12-24).
                 time.sleep(max(0, TREE_SETTLE_SECONDS))
                 if not slots.acquire(blocking=False):
                     return None
                 found = self._tree_read_ahead(tree)
-                if found is None:
-                    slots.release()
+            if found is None:
+                slots.release()
             _TREE_AHEAD.slots = slots  # handle gives it back
             return found
         except Exception:  # noqa: BLE001 - a head start only; the locked step reads the tree itself
             return None
+
+    def _check_repeated(self, trusted, workspace, args):
+        """Whether this check request was sent before: cargo_request then answers from the job and reads no tree."""
+        key = self._check_request_key(trusted, workspace, args.get("task_id"), args.get("request_id"))
+        return bool(key) and any(job.get("request_key") == key for job in list(self.jobs.values()))
+
+    @staticmethod
+    def _check_request_key(trusted, workspace, task_id, request_id):
+        return "check-" + hashlib.sha256(canonical([trusted["user_id"], workspace, task_id, request_id])).hexdigest() if request_id else None
+
+    def _status_ahead(self, request):
+        """Before the broker lock (#563, held 6.9 s on 12-24): digest the drafts a task status names, so that under the
+        lock _tree_inputs_digest finds them by their stat stamp alone. Only of the caller's own open tasks, and only a
+        draft nothing changed in the last TREE_SETTLE_SECONDS: a write after that changes its stamp, and it is read again
+        under the lock as before. Best effort, read-only, at most two statuses at once."""
+        args = request.get("arguments") if isinstance(request, dict) else None
+        if (not isinstance(args, dict) or request.get("name") not in {"build_work", "v3_build_work"} or args.get("action") != "status"
+                or getattr(self.lock, "holder_ident", None) == threading.get_ident() or not _STATUS_TREE_SLOTS.acquire(blocking=False)):
+            return
+        try:
+            trusted, named = request.get("trusted") or {}, args.get("task_id")
+            rows = [i for i in list(self.work.values()) if i.get("user_id") == trusted.get("user_id")
+                    and (named is None or named in (i.get("task_id"), i.get("key")))][-10:]
+            for tree in [self.work_dir / "trees" / i["key"] for i in rows if i.get("mode") == "isolated" and i.get("status") == "open"]:
+                settled = self._draft_fingerprint(tree, time.time() - TREE_SETTLE_SECONDS)
+                if settled is not None:
+                    self._tree_inputs_digest(tree, settled)
+        except Exception:  # noqa: BLE001 - a head start only; the locked status digests the draft itself
+            pass
+        finally:
+            _STATUS_TREE_SLOTS.release()
 
     def _finish_ahead(self, request, tree):
         """Before the broker lock (#563): merge what a finish merges under it (its draft onto its base and onto the live
@@ -20187,7 +20245,7 @@ class Broker:
                 if (self.active is not None or self.active_ui is not None) and not isolated:
                     raise ValueError("build active; source apply denied")
                 tree = self.work_dir / "trees" / item["key"] if isolated else self.runner.source
-                before_blob = release.snapshot(tree, TASK_CONTEXT, context_digest) if isolated else self.runner.snapshot()
+                before_blob = self._tree_snapshot(tree) if isolated else self.runner.snapshot()
                 current, _ = context_digest(before_blob)
                 queued = item.get("queued_patch") if isolated else None
                 # Only the exact stored request may still use its pre-refresh digest, and only for the
@@ -20227,7 +20285,7 @@ class Broker:
                     raise scheduler_module.Conflict({**conflict.details, "queued_patch": summary}) from None
                 rebase = None
                 if isolated:
-                    after_blob = release.snapshot(tree, TASK_CONTEXT, context_digest)
+                    after_blob = self._tree_snapshot(tree)
                     onto = context_digest(after_blob)[0]
                     if stored or onto != current:
                         # The grant moved the tree to current source: move the patch with it when it

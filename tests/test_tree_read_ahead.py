@@ -283,6 +283,223 @@ class TreeReadAheadTests(unittest.TestCase):
         with self.broker.lock:  # this thread holds the lock already: nothing is gained by reading ahead
             self.assertIsNone(self.broker._tree_prewarm(request))
 
+    def edited(self, label, text="one\n"):
+        """An open task whose README.md says text, settled; and its digest."""
+        item = self.begin(label)
+        self.write(item, "README.md", text)
+        self.settle()
+        return item, self.digest(item)
+
+    def digest(self, item):
+        return host.context_digest(host.release.snapshot(self.tree(item), host.TASK_CONTEXT, host.context_digest))[0]
+
+    def apply(self, item, digest, request_id, old="one", new="two"):
+        body = "diff --git a/README.md b/README.md\n--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-%s\n+%s\n" % (old, new)
+        return self.call("v3_source_apply", {"task_id": item["task_id"], "request_id": request_id, "patch": body,
+                                             "expected_inputs_sha256": digest})
+
+    def draft(self, item):
+        return (Path(item["workspace_path"]) / "README.md").read_text()
+
+    @staticmethod
+    def move(item, text):
+        path = Path(item["workspace_path"]) / "docs/moved.md"
+        path.parent.mkdir(exist_ok=True)
+        path.write_text(text)
+
+    def slots_free(self):
+        taken = [host._EDIT_TREE_SLOTS.acquire(blocking=False) for _ in range(5)]
+        for each in taken[:4]:
+            host._EDIT_TREE_SLOTS.release()
+        return taken == [True] * 4 + [False]
+
+    def test_an_apply_reads_the_draft_before_the_lock_and_once(self):
+        item, digest = self.edited("ahead-apply")
+        with self.reads() as reads:
+            self.assertEqual("success", self.apply(item, digest, "ahead-apply-1")["status"])
+            self.assertEqual("two\n", self.draft(item))
+            self.assertEqual([(self.tree(item), False)], reads)
+            reads.clear()  # the same request again is answered from its receipt
+            self.assertEqual("success", self.apply(item, digest, "ahead-apply-1")["status"])
+            self.assertEqual([], reads)
+        self.assertTrue(self.slots_free())
+
+    def test_two_applies_at_once_on_one_draft_the_second_is_refused_as_stale(self):
+        """Both read the draft before either holds the lock; the first one's edit must not be lost or overwritten."""
+        item, digest = self.edited("ahead-apply-both")
+        both, real, done = threading.Barrier(2, timeout=20), self.broker._handle, []
+
+        def together(request):
+            if request["name"] == "v3_source_apply":
+                self.assertIsNotNone(host._TREE_AHEAD.value)
+                both.wait()
+            return real(request)
+
+        def send(new):
+            try:
+                done.append((new, self.apply(item, digest, "ahead-both-" + new, new=new)["status"]))
+            except ValueError as error:
+                done.append((new, str(error)))
+        with patch.object(self.broker, "_handle", together):
+            threads = [threading.Thread(target=send, args=(new,)) for new in ("left", "right")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        results = {status: new for new, status in done}
+        self.assertEqual({"success", "stale source inputs"}, set(results))
+        self.assertEqual(results["success"] + "\n", self.draft(item))
+        self.assertTrue(self.slots_free())
+
+    def test_two_sessions_apply_at_once_each_to_its_own_draft(self):
+        mine, digest = self.edited("ahead-apply-mine")
+        session = "11111111-1111-4111-8111-111111111111"
+
+        def other(name, arguments):
+            return self.broker.handle({"id": "other", "name": name, "arguments": arguments, "timeout_seconds": 60, "workspace": session,
+                                       "trusted": {**self.trusted, "session_id": session}})
+        other("v3_build_work", {"action": "begin", "task_id": "ahead-apply-theirs", "summary": "other", "mode": "isolated"})
+        theirs = next(i for i in self.broker.work.values() if i["task_id"] == "ahead-apply-theirs")
+        self.assertNotEqual(mine["workspace_path"], theirs["workspace_path"])
+        self.settle()
+        text, their_digest = self.draft(theirs), self.digest(theirs)
+        body = "diff --git a/docs/theirs.md b/docs/theirs.md\nnew file mode 100644\n--- /dev/null\n+++ b/docs/theirs.md\n@@ -0,0 +1 @@\n+x\n"
+        both, real, done = threading.Barrier(2, timeout=20), self.broker._handle, {}
+
+        def together(request):
+            if request["name"] == "v3_source_apply":
+                both.wait()
+            return real(request)
+
+        def send(name, function):
+            try:
+                done[name] = function()["status"]
+            except Exception as error:  # noqa: BLE001 - shown by the assertion
+                done[name] = repr(error)
+        with patch.object(self.broker, "_handle", together), self.reads() as reads:
+            jobs = [("mine", lambda: self.apply(mine, digest, "ahead-two-mine")),
+                    ("theirs", lambda: other("v3_source_apply", {"task_id": "ahead-apply-theirs", "request_id": "ahead-two-theirs",
+                                                                 "patch": body, "expected_inputs_sha256": their_digest}))]
+            threads = [threading.Thread(target=send, args=job) for job in jobs]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(30)
+        self.assertEqual({"mine": "success", "theirs": "success"}, done)
+        self.assertEqual([], self.locked(reads))
+        self.assertEqual(("two\n", text), (self.draft(mine), self.draft(theirs)))
+        self.assertTrue((Path(theirs["workspace_path"]) / "docs/theirs.md").is_file())
+        self.assertFalse((Path(mine["workspace_path"]) / "docs/theirs.md").exists())
+
+    def test_a_draft_that_moves_during_the_read_is_read_again_and_the_old_digest_refused(self):
+        item, digest = self.edited("ahead-apply-moved")
+        real, moves = self.broker._tree_read_ahead, []
+
+        def moving(tree):
+            found = real(tree)
+            if not moves:
+                moves.append(1)
+                self.move(item, "moved meanwhile\n")
+            return found
+        with patch.object(self.broker, "_tree_read_ahead", moving), self.reads() as reads:
+            with self.assertRaisesRegex(ValueError, "stale source inputs"):
+                self.apply(item, digest, "ahead-moved-1")
+        self.assertEqual([], self.locked(reads))  # the second read, still before the lock, was used
+        self.assertEqual("one\n", self.draft(item))
+        self.assertEqual("success", self.apply(item, self.digest(item), "ahead-moved-2")["status"])
+        self.assertTrue(self.slots_free())
+
+    def test_a_draft_that_keeps_moving_is_read_three_times_at_most_then_under_the_lock(self):
+        item, digest = self.edited("ahead-apply-restless")
+        real, tries = self.broker._tree_read_ahead, []
+
+        def moving(tree):
+            found = real(tree)
+            tries.append(1)
+            self.move(item, "move %d\n" % len(tries))
+            return found
+        with patch.object(self.broker, "_tree_read_ahead", moving), self.reads() as reads:
+            with self.assertRaisesRegex(ValueError, "stale source inputs"):
+                self.apply(item, digest, "ahead-restless-1")
+        self.assertEqual((3, [self.tree(item)]), (len(tries), self.locked(reads)))
+        self.assertTrue(self.slots_free())
+
+    def test_a_draft_folder_that_vanishes_during_the_read_gives_the_slot_back(self):
+        """Another request swaps the folder under the lock while this one still compares it (before the lock)."""
+        item, digest = self.edited("ahead-apply-vanish")
+        real, tree = self.broker._tree_read_ahead, self.tree(item)
+        aside = tree.with_name(tree.name + ".aside")
+
+        def vanishing(folder):
+            found = real(folder)
+            folder.rename(aside)
+            return found
+        for name, extra in (("v3_source_apply", {"request_id": "ahead-vanish-1", "patch": "x"}),
+                            ("v3_cargo_task", {"request_id": "ahead-vanish-2", "task": "check"})):
+            request = {"name": name, "trusted": self.trusted, "workspace": self.workspace,
+                       "arguments": {"task_id": item["task_id"], "expected_inputs_sha256": digest, **extra}}
+            with patch.object(self.broker, "_tree_read_ahead", vanishing):
+                self.assertIsNone(self.broker._tree_prewarm(request))
+            aside.rename(tree)
+            self.settle()
+            self.assertTrue(self.slots_free())
+
+    def test_a_draft_moved_under_the_lock_by_the_claims_is_read_again(self):
+        """Taking the claims may move the draft to current source: the read-ahead no longer counts for the second look."""
+        item, digest = self.edited("ahead-apply-grant")
+        real = self.broker.scheduler.guard
+
+        def granted(*args, **kwargs):
+            self.move(item, "from the new base\n")
+            return real(*args, **kwargs)
+        with patch.object(self.broker.scheduler, "guard", granted), patch.object(self.broker, "_base_commits", return_value=[]), self.reads() as reads:
+            result = self.apply(item, digest, "ahead-grant-1")
+        self.assertEqual(("success", True), (result["status"], result.get("rebased")))
+        self.assertEqual([self.tree(item)], self.locked(reads))
+        self.assertEqual("two\n", self.draft(item))
+
+    def test_an_apply_whose_task_ends_during_the_read_changes_nothing_and_gives_its_slot_back(self):
+        item, digest = self.edited("ahead-apply-cancel")
+        real, tree = self.broker._tree_read_ahead, self.tree(item)
+
+        def ended(folder):
+            found = real(folder)
+            self.call("v3_build_work", {"action": "abandon", "task_id": "ahead-apply-cancel"})
+            return found
+        with patch.object(self.broker, "_tree_read_ahead", ended), self.assertRaisesRegex(ValueError, "registered open bridge task"):
+            self.apply(item, digest, "ahead-cancel-1")
+        self.assertNotIn("ahead-cancel-1", self.stored(item).get("applies", {}))
+        self.assertFalse((tree / "v3/README.md").is_file() and self.draft(item) == "two\n")
+        self.assertTrue(self.slots_free())
+
+    def test_a_check_and_a_status_read_the_draft_before_the_lock(self):
+        item, digest = self.edited("ahead-check-start")
+        self.broker._tree_digests = {}
+        ask = {"task_id": item["task_id"], "task": "check", "expected_inputs_sha256": digest, "request_id": "ahead-check-1"}
+        with self.reads() as reads, patch.object(self.broker, "_start_next"):
+            row = self.call("v3_build_work", {"action": "status", "task_id": item["task_id"]})["own"][0]
+            self.assertEqual(digest, row["workspace_inputs_sha256"])
+            job = self.call("v3_cargo_task", ask)["job_id"]
+            self.assertEqual([(self.tree(item), False)] * 2, reads)
+            reads.clear()  # the same check asked again is answered from its job
+            self.assertEqual(job, self.call("v3_cargo_task", ask)["job_id"])
+            self.assertEqual([], reads)
+        self.assertTrue(self.slots_free())
+
+    def test_a_status_never_shows_the_digest_of_a_draft_that_changed_meanwhile(self):
+        item, _ = self.edited("ahead-status-moved")
+        self.broker._tree_digests, real = {}, host.release.snapshot
+
+        def racing(root, *args, **kwargs):
+            blob = real(root, *args, **kwargs)
+            (Path(item["workspace_path"]) / "README.md").write_text("two\n")
+            return blob
+        with patch.object(host.release, "snapshot", racing):
+            self.broker._status_ahead({"name": "build_work", "trusted": self.trusted, "arguments": {"action": "status"}})
+        self.assertEqual({}, self.broker._tree_digests)
+        row = self.call("v3_build_work", {"action": "status", "task_id": item["task_id"]})["own"][0]
+        self.assertEqual(self.digest(item), row["workspace_inputs_sha256"])
+
     def test_a_check_compares_its_inputs_at_the_end_without_reading_the_tree_under_the_lock(self):
         item = self.begin("ahead-check")
         self.write(item, "README.md", "checked\n")

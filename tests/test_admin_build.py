@@ -22,6 +22,9 @@ PATH = Path(__file__).resolve().parents[1] / "build-service/host.py"
 spec = importlib.util.spec_from_file_location("admin_build", PATH)
 host = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(host)
+# A request on a draft edited just now waits this long before the broker lock (2 s live, #563), and most tests edit and
+# then act at once. Tests that prove the wait set their own (test_tree_read_ahead, test_rebase_ahead).
+host.TREE_SETTLE_SECONDS = 0.05
 # Fixtures read the dashboard right after changing jobs; the read cache would hide that.
 host.READ_CACHE_SECONDS = 0
 host.Broker.prepare_starts = False  # these suites expect a start within the call; test_prepared_start covers the default

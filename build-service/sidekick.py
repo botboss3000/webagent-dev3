@@ -512,7 +512,12 @@ def cmd_cancel(args):
 
 
 def size(path):
-    return sum(p.lstat().st_size for p in path.rglob("*")if p.is_file()and not p.is_symlink())if path.is_dir()else 0
+    """Bytes of the files under path; one that a compiler deletes meanwhile counts 0 (#614: a job may start during the walk)."""
+    total=0
+    for p in path.rglob("*")if path.is_dir()else():
+        try:total+=p.lstat().st_size if p.is_file()and not p.is_symlink()else 0
+        except FileNotFoundError:continue
+    return total
 
 
 def cmd_prune(args):

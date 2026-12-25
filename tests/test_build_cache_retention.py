@@ -1,4 +1,4 @@
-import json, os, time, unittest, shutil
+import json, os, time, unittest, unittest.mock, shutil
 import test_admin_build as fixtures
 class CacheRetentionTests(unittest.TestCase):
     tearDown = fixtures.BuildTests.tearDown
@@ -60,6 +60,27 @@ class CacheRetentionTests(unittest.TestCase):
         self.assertFalse((root/"target").exists() or (root/"cargo").exists())
         self.assertEqual([p.name for p in (root).iterdir() if p.name.startswith(".")],[])  # no trash left behind
 
+    def test_a_folder_whose_files_vanish_meanwhile_is_in_use_and_kept(self):
+        """#614: a compiler that starts during the walk or under du deletes its temporary files."""
+        root=self.cache();self.mounts=[{"Source":str(self.state.parent)}];self.broker.work["a"*64]={"status":"open"}
+        walk=os.walk
+        def listed(top,**options):
+            for parent,dirs,files in walk(top,**options):
+                if str(parent)==str(root/"target"):(root/"target/keep").unlink()
+                yield parent,dirs,files
+        base=self.runner.command
+        def command(argv,**kwargs):
+            if argv[0]=="du" and argv[-1].endswith("/cargo"):raise RuntimeError("fixed command failed: du: cannot access 'x.rcgu.o': No such file or directory")
+            return base(argv,**kwargs)
+        self.runner.command=command
+        with unittest.mock.patch.object(fixtures.host.os,"walk",listed):result=self.broker.prune_check_caches()
+        self.assertEqual((result["status"],result["removed"]),("completed",[]))
+        self.assertTrue((root/"target").is_dir() and (root/"cargo/keep").exists())
+        def refused(argv,**kwargs):
+            if argv[0]=="du":raise RuntimeError("fixed command failed: du: Permission denied")
+            return base(argv,**kwargs)
+        self.runner.command=refused;os.utime(root/"target",(time.time()-8000,)*2)
+        with self.assertRaisesRegex(RuntimeError,"Permission denied"):self.broker.prune_check_caches()
     def test_a_task_reopened_between_listing_and_rename_keeps_its_folders(self):
         """Group L review: eligibility came from copies; the rename rechecks the live task and job records."""
         root=self.cache();self.mounts=[{"Source":str(self.state.parent)}]

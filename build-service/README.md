@@ -3623,6 +3623,16 @@ onto its base and onto the live release and works out the release plan before th
 `finish_ahead`), at most two at once, with slots of their own. Under the lock it makes every check as before, reads the draft's fingerprint, its base,
 the live release and the checkout itself, and takes a merge only for exactly the same bytes; otherwise it merges there.
 
+Source applies, checks and statuses before the lock (12-24, #563): a direct source apply (`v3_source_apply`) read the whole draft twice under the lock
+(held 15.3 s once while the disk was busy), a new check and a task status once each. An apply and a check now read it
+before the lock (#474, `_EDIT_TREE_SLOTS`, at most four at once). A draft written in the last 2 s, or while it was being
+read, is read again there after a 2 s wait, at most twice; after that it is read under the lock as before. So an edit sent right
+after another on the same draft answers 2 to 4 s later, without holding anybody else up. The app's `file_edit` and
+`file_write`, and `v3_source_prepare`, still read the draft under the lock. Everything
+that decides stays under the lock: the open task, the receipt of a repeated request, the draft's fingerprint, the expected digest, the claims, and whether the
+patch fits. The apply's second look, after the claims were taken, reads the draft again when taking them moved it. A
+status digests the caller's settled open drafts first (`_status_ahead`); under the lock their stat stamp decides, as before.
+
 Prepared starts (12-24, #468): starting one release alone (its candidate, drift report and about 3,000 unpacked, synced
 files) took 6-9 s under the broker lock, inside whichever call ran the queue (a finish or a closeout, up to 15.6 s). The
 pass that reaches a release now hands that work to a `start-prepare` thread (`_prepare_start`) and leaves it queued with
@@ -4189,7 +4199,7 @@ answer as `broker_failures`, the read the app's alert watch already makes; no me
   before the next start truncates it. At the next good start the pending count becomes one row of `recovered`
   (newest 20, `id` = first failure time in whole seconds). The dashboard shows the recovered rows.
 - `releases`: the newest 20 release jobs (not checks) that failed on the broker's own side, except audit holds: those
-  whose `failure_line` names the exception and code location that stopped them, and those whose `failure_kind` is
+  whose `failure_line` names the exception and the broker's own code line that stopped them, and those whose `failure_kind` is
   missing or unknown (`kind: "unknown"`; the broker cannot say why). Known outcomes without an exception (input-drift,
   policy refusals, authority, the task's own compile and test results) are not listed: the task's session sees them. Each row is `job_id`, `operation`, `phase`,
   `kind`, `finished_at` and `task`, taken from the job registry, plus `reason` (#421): the `<ExceptionType> at <file>.py:<line>`

@@ -1,5 +1,7 @@
 """#614: walks over live compiler output (sizes, newest mtime, inode lookups) skip a file or folder that vanishes
 between listing and stat; other errors still raise, and verifying walks stay strict."""
+import importlib.util
+import os
 import shutil
 import tempfile
 import unittest
@@ -79,6 +81,60 @@ class VanishingBuildFiles(unittest.TestCase):
             self.assertEqual(Executor.warm_check_infos(target, messages, fresh=False), {self.deps / "alpha-01.d"})
         with self.vanish(real), self.assertRaises(FileNotFoundError):
             Executor.warm_check_infos(target, messages, fresh=False)
+
+    def deleting(self, owner, name, gone):
+        """Patch a folder listing so that `gone` is really deleted right after its folder was listed."""
+        real = getattr(owner, name)
+        def listed(top, *args, **kwargs):
+            for item in list(real(top, *args, **kwargs)):
+                gone.unlink(missing_ok=True) if not gone.is_dir() else shutil.rmtree(gone)
+                yield item
+        return unittest.mock.patch.object(owner, name, listed)
+
+    def test_disk_measure_leaves_out_a_deleted_file(self):
+        """Release ba6d6af2 failed after its package step: the core check still compiled in the measured folder."""
+        host = tse.fixtures.host;runner = host.Runner.__new__(host.Runner);runner.retention_enabled = True;sent = []
+        runner.resource_request = sent.append
+        with self.deleting(host.os, "walk", self.temp):runner.measure_disk_output("step", self.root)
+        self.assertFalse(self.temp.exists())
+        self.assertEqual(sent, [{"operation": "disk_finish", "container": "step", "measured_bytes": self.kept.stat().st_blocks * 512}])
+
+    def test_sidekick_size_leaves_out_a_deleted_file(self):
+        spec = importlib.util.spec_from_file_location("vanishing_sidekick", Path(tse.module.__file__).with_name("sidekick.py"))
+        sidekick = importlib.util.module_from_spec(spec);spec.loader.exec_module(sidekick)
+        with self.vanish(self.temp):self.assertEqual(sidekick.size(self.root), 10)
+        with self.deleting(Path, "rglob", self.temp):self.assertEqual(sidekick.size(self.root), 10)
+        self.temp.write_bytes(b"o" * 5)
+        with self.vanish(self.temp, PermissionError), self.assertRaises(PermissionError):sidekick.size(self.root)
+
+    def test_a_crate_whose_session_vanishes_keeps_every_incremental_folder(self):
+        folder = self.root / "target/release/incremental";sessions = {}
+        for name, mtime in (("alpha-new", 200), ("alpha-old", 50), ("beta-new", 200), ("beta-old", 50)):
+            sessions[name] = folder / name / "s-1";sessions[name].mkdir(parents=True)
+            for path in (sessions[name], folder / name):os.utime(path, (mtime, mtime))
+        stale = lambda:[p.name for p in Executor.stale_incremental(self.root / "target", 100, set())]
+        self.assertEqual(stale(), ["alpha-old", "beta-old"])
+        with self.vanish(sessions["alpha-old"]):self.assertEqual(stale(), ["beta-old"])
+
+    def test_message_units_replaced_uplift_reads_every_crate_unit(self):
+        target, _, messages = self.uplifted();uplift = target / "release/alpha"
+        with self.vanish(uplift):units = Executor.message_units(target, [messages])
+        self.assertEqual(units, {self.deps / "alpha-01.d", self.deps / "alpha-02.d"})
+
+    def test_walks_that_verify_bytes_still_fail_on_a_deleted_file(self):
+        with self.deleting(os, "walk", self.temp), self.assertRaises(FileNotFoundError):Executor.warm_inventory(self.root / "target")
+        self.temp.write_bytes(b"o" * 5)
+        with self.deleting(os, "walk", self.temp), self.assertRaises(FileNotFoundError):
+            Executor.seed_copy(self.root / "target", self.root / "copy", True)
+
+    def test_a_failure_names_the_brokers_own_line_and_the_path(self):
+        host = tse.fixtures.host;runner = host.Runner.__new__(host.Runner);runner.retention_enabled = True
+        line = ""
+        with unittest.mock.patch.object(Path, "stat", lambda path, **_:os.stat(str(path) + ".gone")), \
+                unittest.mock.patch.object(host, "FileNotFoundError", KeyError, create=True):
+            try:runner.measure_disk_output("step", self.root)  # assertRaises would drop the traceback
+            except OSError as error:line = host.failure_fields(error)["failure_line"]
+        self.assertRegex(line, r"^FileNotFoundError at host\.py:\d+ in measure_disk_output: ");self.assertIn(str(self.deps), line)
 
 
 if __name__ == "__main__":
