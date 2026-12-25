@@ -267,6 +267,47 @@ impl StorageStore {
         Ok(view)
     }
 
+    /// A view of an agent's database for one look that changes nothing. The caller closes its
+    /// pool and believes what it read only when [`Self::agent_resting`] is the same before and
+    /// after. Never registered.
+    pub async fn agent_to_look_at(&self, agent_id: &str) -> Result<Self> {
+        if agent_id == "shared_default" || !webagent_access::valid_agent_id(agent_id) {
+            bail!("Invalid agent identity");
+        }
+        let path = agent_path(&self.root, agent_id);
+        // Not through a link, as in the full check of a stopped agent.
+        let folder = path
+            .parent()
+            .ok_or_else(|| anyhow!("Database path has no parent"))?;
+        let file = std::fs::symlink_metadata(&path)?;
+        if !std::fs::symlink_metadata(folder)?.is_dir() || !file.is_file() {
+            bail!("Agent database is not a file in its own folder");
+        }
+        // SQLite takes an empty file for a new database.
+        if file.len() == 0 {
+            bail!("The agent's database is missing or cannot be read");
+        }
+        let pool = webagent_storage::pool::open_to_look(&path).await?;
+        let cipher = webagent_storage::codec::read_agent_key(&pool, &self.codec, agent_id).await;
+        let mut view = self.agent_view(agent_id, pool);
+        match cipher {
+            Ok(cipher) => view.core.agent_cipher = Some(cipher),
+            Err(error) => {
+                view.agent_pool.close().await;
+                return Err(error);
+            }
+        }
+        Ok(view)
+    }
+
+    /// The state of the agent's database file, or None while it is in use.
+    pub fn agent_resting(
+        &self,
+        agent_id: &str,
+    ) -> std::io::Result<Option<webagent_storage::pool::Resting>> {
+        webagent_storage::pool::resting(&agent_path(&self.root, agent_id))
+    }
+
     /// The registered agents that are not stopped, for work that goes through all of them.
     pub async fn open_agent_ids(&self) -> Result<Vec<String>> {
         let mut open = Vec::new();

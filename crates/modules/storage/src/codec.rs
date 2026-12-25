@@ -309,6 +309,64 @@ fn key_from(value: &Value) -> Result<SecretBytes> {
     Ok(SecretBytes::new(serde::Deserialize::deserialize(value)?))
 }
 
+fn unwrap_agent_key(bytes: &[u8], codec: &Codec, agent_id: &str) -> Result<SecretBytes> {
+    if is_agent_envelope(bytes) {
+        return Err(anyhow!("Agent key unavailable"));
+    }
+    let value = codec.unseal(bytes)?;
+    if value["version"] != 1 || value["agent_id"] != agent_id {
+        return Err(anyhow!("Agent key identity mismatch"));
+    }
+    key_from(&value["key"])
+}
+
+/// The database has no agent key yet and was never encrypted: opening it normally makes one.
+#[derive(Debug)]
+pub struct NoAgentKeyYet;
+
+impl std::fmt::Display for NoAgentKeyYet {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Agent database is not encrypted yet")
+    }
+}
+impl std::error::Error for NoAgentKeyYet {}
+
+/// The agent's data key from its own database, which is only read. A key that is gone although
+/// the data is encrypted is an error, as in [`initialize_agent_key`]; so is [`NoAgentKeyYet`].
+pub async fn read_agent_key(
+    pool: &SqlitePool,
+    codec: &Codec,
+    agent_id: &str,
+) -> Result<AgentCipher> {
+    let tables: Vec<String> = sqlx::query_scalar(
+        "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('agents','agent_key_envelopes')",
+    )
+    .fetch_all(pool)
+    .await?;
+    if !tables.iter().any(|table| table == "agents") {
+        return Err(anyhow!("Migrated agent database is missing its agent"));
+    }
+    let envelope: Option<Vec<u8>> = if tables.len() == 2 {
+        sqlx::query_scalar("SELECT envelope FROM agent_key_envelopes WHERE id=1")
+            .fetch_optional(pool)
+            .await?
+    } else {
+        None
+    };
+    if let Some(envelope) = envelope {
+        return AgentCipher::new(unwrap_agent_key(&envelope, codec, agent_id)?.expose());
+    }
+    let encrypted: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+        .bind(format!("agent:{agent_id}:encryption_v1"))
+        .fetch_optional(pool)
+        .await?;
+    Err(if encrypted.is_some() {
+        anyhow!("Agent key missing for existing encrypted data")
+    } else {
+        NoAgentKeyYet.into()
+    })
+}
+
 /// Load the agent's wrapped data key from its own database, or create it and
 /// convert that agent's fixed-schema payloads in the same transaction. A
 /// completed conversion is never repaired by silently creating another key.
@@ -336,16 +394,7 @@ async fn initialize_agent_key_body(
             .fetch_optional(&mut *tx)
             .await?;
     let (key, convert) = match envelope {
-        Some(bytes) => {
-            if is_agent_envelope(&bytes) {
-                return Err(anyhow!("Agent key unavailable"));
-            }
-            let value = codec.unseal(&bytes)?;
-            if value["version"] != 1 || value["agent_id"] != agent_id {
-                return Err(anyhow!("Agent key identity mismatch"));
-            }
-            (key_from(&value["key"])?, false)
-        }
+        Some(bytes) => (unwrap_agent_key(&bytes, codec, agent_id)?, false),
         None => {
             let exists: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
                 .bind(format!("agent:{agent_id}:encryption_v1"))

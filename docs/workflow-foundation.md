@@ -259,6 +259,13 @@ pages. Only administrators can have it checked again
 (`POST /api/v3/admin/access/agents/{id}/safety-check`), and there is no way to start it without a passed check.
 Everyone else reads that the agent is unavailable. Nothing sets the mark yet: a failed check at start still stops the start.
 
+Two minutes after it is ready, the web part looks once at every agent's database, except the default agent's, by
+the start check's rules (`agents/host-storage/src/look.rs`). It logs only counts: passed, busy, made by an older
+version, trouble of the machine, not reached in time, and refused by fixed reason. "Busy" also holds a database
+nobody has open whose `-wal` file stayed because its last connections closed at the same moment. The look opens the files
+read-only, creates nothing and decides nothing; a half-saved stop mark it meets on the way is made whole.
+Using it at start is planned (#519, step 4).
+
 ## Acceptance evidence
 
 Phase 0: review this ownership map against every new record and verify the

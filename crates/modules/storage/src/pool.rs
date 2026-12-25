@@ -135,6 +135,57 @@ pub async fn open_stopped_agent_for_check(path: &Path) -> Result<SqlitePool> {
     .await
 }
 
+/// The state of a database file nobody has open: device, inode, length and the times of its
+/// last changes. Only a checkpoint writes the file, so two equal ones mean that everything read
+/// between them belongs together.
+#[derive(Debug, Eq, PartialEq)]
+pub struct Resting(u64, u64, u64, (i64, i64), (i64, i64));
+
+/// The state of the database at `path`, or None while SQLite keeps a file next to it: a
+/// connection of any process has it open, a crash left changes there, or its last connections
+/// closed at the same moment (the next one that closes alone removes the file). Reads no more than the
+/// folder; opening the file here would drop this process's SQLite locks on it.
+pub fn resting(path: &Path) -> std::io::Result<Option<Resting>> {
+    use webagent_platform::fs::MetadataExt;
+    let state = || {
+        std::fs::symlink_metadata(path).map(|file| {
+            Resting(
+                file.dev(),
+                file.ino(),
+                file.len(),
+                (file.mtime(), file.mtime_nsec()),
+                (file.ctime(), file.ctime_nsec()),
+            )
+        })
+    };
+    let before = state()?;
+    for end in ["-wal", "-journal"] {
+        let mut side = path.as_os_str().to_owned();
+        side.push(end);
+        if std::fs::exists(Path::new(&side))? {
+            return Ok(None);
+        }
+    }
+    // A checkpoint ends before the side file goes, so it shows in one of the two.
+    Ok((before == state()?).then_some(before))
+}
+
+/// Open an existing agent database that is [`resting`] to look at it, changing nothing: no file
+/// is created, not even one beside it. SQLite takes no lock for this, so the caller must compare
+/// `resting` before and after and discard what it read when it differs.
+pub async fn open_to_look(path: &Path) -> Result<SqlitePool> {
+    let options = SqliteConnectOptions::new()
+        .filename(path)
+        .create_if_missing(false)
+        .read_only(true)
+        .immutable(true)
+        .pragma("temp_store", "MEMORY");
+    Ok(sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(options)
+        .await?)
+}
+
 /// `gate`: the stop mark that closes this database (`agent_stop`), looked for before anything is
 /// created and each time a connection is opened or taken from the pool.
 async fn connect_pool_body(

@@ -999,6 +999,17 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
         api::loop_stall::service(app.clone()),
     ));
     tokio::spawn(crate::access_jobs::tier_end_service(app.clone()));
+    // #519: counts how a read-only look judges the agents, before such looks decide anything.
+    let looked = app.store.clone();
+    tokio::spawn(webagent_issue_reporting::system::system_task(async move {
+        let began = std::time::Instant::now();
+        let counts = crate::agent_storage::look::after_start(&looked).await;
+        tracing::info!(
+            ?counts,
+            seconds = began.elapsed().as_secs(),
+            "Read-only look at the agents' databases ended"
+        );
+    }));
     tokio::spawn(api::embed::widget_trial_service(app.clone()));
     #[cfg(all(unix, feature = "server-bins"))]
     tokio::spawn(crate::billing::service(app.clone()));

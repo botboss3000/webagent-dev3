@@ -21,6 +21,8 @@ use webagent_storage_host::agent_stop;
 use webagent_store_host::store::StoreExt;
 use webagent_store_host::Store;
 
+pub mod look;
+
 const MARKER: &str = "storage:agent_split_v1";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -80,29 +82,29 @@ async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
         .bind(id).fetch_optional(pool).await?;
     let Some(row) = row else { return Ok(None) };
     let agent = AgentRow {
-        id: row.get("id"),
-        name: row.get("name"),
-        description: row.get("description"),
-        provider: row.get("provider"),
-        model: row.get("model"),
-        status: row.get("status"),
-        metadata: row.get("metadata"),
-        revision: row.get("revision"),
-        created_at: row.get("created_at"),
-        updated_at: row.get("updated_at"),
+        id: row.try_get("id")?,
+        name: row.try_get("name")?,
+        description: row.try_get("description")?,
+        provider: row.try_get("provider")?,
+        model: row.try_get("model")?,
+        status: row.try_get("status")?,
+        metadata: row.try_get("metadata")?,
+        revision: row.try_get("revision")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
     };
     let connections=sqlx::query("SELECT id,agent_id,connection_type,section,enabled,config,revision,created_at,updated_at FROM agent_connections WHERE agent_id=? ORDER BY id")
-        .bind(id).fetch_all(pool).await?.into_iter().map(|row| ConnectionRow {
-            id:row.get("id"),agent_id:row.get("agent_id"),connection_type:row.get("connection_type"),
-            section:row.get("section"),enabled:row.get("enabled"),config:row.get("config"),
-            revision:row.get("revision"),created_at:row.get("created_at"),updated_at:row.get("updated_at")
-        }).collect();
+        .bind(id).fetch_all(pool).await?.into_iter().map(|row| Ok(ConnectionRow {
+            id:row.try_get("id")?,agent_id:row.try_get("agent_id")?,connection_type:row.try_get("connection_type")?,
+            section:row.try_get("section")?,enabled:row.try_get("enabled")?,config:row.try_get("config")?,
+            revision:row.try_get("revision")?,created_at:row.try_get("created_at")?,updated_at:row.try_get("updated_at")?
+        })).collect::<Result<Vec<_>>>()?;
     let prompts=sqlx::query("SELECT id,agent_id,slot_name,order_index,lock,merge_mode,content,revision,updated_at FROM agent_prompts WHERE agent_id=? ORDER BY id")
-        .bind(id).fetch_all(pool).await?.into_iter().map(|row| PromptRow {
-            id:row.get("id"),agent_id:row.get("agent_id"),slot_name:row.get("slot_name"),
-            order_index:row.get("order_index"),lock:row.get("lock"),merge_mode:row.get("merge_mode"),
-            content:row.get("content"),revision:row.get("revision"),updated_at:row.get("updated_at")
-        }).collect();
+        .bind(id).fetch_all(pool).await?.into_iter().map(|row| Ok(PromptRow {
+            id:row.try_get("id")?,agent_id:row.try_get("agent_id")?,slot_name:row.try_get("slot_name")?,
+            order_index:row.try_get("order_index")?,lock:row.try_get("lock")?,merge_mode:row.try_get("merge_mode")?,
+            content:row.try_get("content")?,revision:row.try_get("revision")?,updated_at:row.try_get("updated_at")?
+        })).collect::<Result<Vec<_>>>()?;
     let prefix = format!("agent:{id}:");
     let root_key = format!("agent:{id}");
     let ability_key = format!("agent_abilities:{id}");
@@ -116,11 +118,13 @@ async fn snapshot(pool: &SqlitePool, id: &str) -> Result<Option<Snapshot>> {
     .fetch_all(pool)
     .await?
     .into_iter()
-    .map(|row| DocRow {
-        key: row.get("key"),
-        value: row.get("value"),
+    .map(|row| {
+        Ok(DocRow {
+            key: row.try_get("key")?,
+            value: row.try_get("value")?,
+        })
     })
-    .collect();
+    .collect::<Result<Vec<_>>>()?;
     Ok(Some(Snapshot {
         agent,
         connections,
@@ -238,7 +242,7 @@ async fn validate_destination(
     let legacy_audits=sqlx::query("SELECT key,value FROM docs WHERE key LIKE 'capability_audit:%' OR key LIKE 'ability_policy_audit:%' OR key LIKE 'ability_visibility_audit:%'")
         .fetch_all(pool).await?;
     for row in &legacy_audits {
-        let key: String = row.get("key");
+        let key: String = row.try_get("key")?;
         let (kind, suffix) = key
             .split_once(':')
             .ok_or_else(|| anyhow!("Invalid agent audit key"))?;
@@ -251,7 +255,7 @@ async fn validate_destination(
             bail!("Invalid agent audit key");
         }
         let revision: u64 = suffix.parse()?;
-        let receipt = store.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        let receipt = store.unseal(&row.try_get::<Vec<u8>, _>("value")?)?;
         if revision == 0
             || receipt["revision"].as_u64() != Some(revision)
             || receipt["agent_id"].as_str() != Some(id)
@@ -267,11 +271,11 @@ async fn validate_destination(
     let notes=sqlx::query("SELECT key,value FROM docs WHERE key IN ('main_chat','main_chat_pending','main_notes_emitted') OR key GLOB 'main_chat:user:*' OR key GLOB 'main_chat_pending:user:*' OR key GLOB 'main_notes_emitted:user:*'")
         .fetch_all(pool).await?;
     for row in &notes {
-        let key: String = row.get("key");
+        let key: String = row.try_get("key")?;
         let Some(base) = notes_key_base(&key) else {
             bail!("Foreign or invalid agent Notes record");
         };
-        let value = store.unseal(&row.get::<Vec<u8>, _>("value"))?;
+        let value = store.unseal(&row.try_get::<Vec<u8>, _>("value")?)?;
         let valid = match base {
             "main_notes_emitted" => value.as_u64().is_some(),
             "main_chat" => value.is_object() && value["agent_id"].as_str() == Some(id),

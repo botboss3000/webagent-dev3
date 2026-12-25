@@ -617,6 +617,9 @@ fn only_the_full_check_goes_past_the_stop_mark() {
         ),
         (concat!(".stopped_agent", "_for_check("), "lib.rs"),
         (concat!("clear_after", "_check("), "lib.rs"),
+        // Read-only, and never handed on.
+        (concat!("open_to", "_look("), "agent_plane.rs"),
+        (concat!(".agent_to", "_look_at("), "look.rs"),
     ] {
         let mut found = Vec::new();
         for folder in ["src", "crates", "abilities"] {
