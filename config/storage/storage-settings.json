@@ -12,10 +12,10 @@
     "connect_wait_ms": 5000
   },
   "deleted_sessions": {
-    "_instructions": "The copies of the Main Notes that permanently deleted chats left behind until 2026-12-25; since then a deletion takes the chat's copy with it. The deletion marker and the receipt of the delete request always stay. The loop's clean-up reads this file on every pass (docs/storage-limits.md, 'Long-deleted chats'). retention_days: days they stay at least (1 or more). count: true logs about once a day per account how much is due, in numbers only, and changes nothing. erase: true erases what is due; false, absent or invalid, or a file that cannot be read, means nothing is erased. Off until the counted numbers were seen and it is decided (issue #641). erase_per_day, erase_per_pass: most chats per account (1 to 10000, 1 to 100). copy_days: days an erased copy still stays in the account's own database (1 to 90); they run out only while erase is on. bring_back: true puts them back and pauses erasing.",
+    "_instructions": "The copies of the Main Notes that permanently deleted chats left behind until 2026-12-25; since then a deletion takes the chat's copy with it. The deletion marker and the receipt of the delete request always stay. The loop's clean-up reads this file on every pass (docs/storage-limits.md, 'Long-deleted chats'). retention_days: days they stay at least (1 or more). count: true logs about once a day per account how much is due, in numbers only, and changes nothing. erase: true erases what is due; false, absent or invalid, or a file that cannot be read, means nothing is erased. On since 2026-12-25 (issue #641): keep it on until the last erased copies have run out. erase_per_day, erase_per_pass: most chats per account (1 to 10000, 1 to 100). copy_days: days an erased copy still stays in the account's own database (1 to 90); they run out only while erase is on. bring_back: true puts them back and pauses erasing.",
     "retention_days": 30,
     "count": true,
-    "erase": false,
+    "erase": true,
     "bring_back": false,
     "erase_per_day": 200,
     "erase_per_pass": 10,

@@ -119,7 +119,8 @@ off. Once a day, and at each loop start, the pass visits every account, idle one
 - `count` logs one line per account about once a day (and at each loop start), also when there is
   nothing: how many copies are due and their size, in numbers only: "Main Notes copies of long-deleted
   chats counted". It changes no chat record.
-- `erase` erases the copies that are due. **It ships off** until it is decided (issue #641).
+- `erase` erases the copies that are due. On since 2026-12-25 (issue #641); it has to stay on until
+  the last erased copies have run out, because only then do they go.
 
 Due is only the copy of a chat deleted at least `retention_days` ago (30) that its owner deleted. These
 stay, each counted under its reason: the copy of a chat whose marker lists actions with an unknown
