@@ -290,6 +290,24 @@ function salon(){
     if((y<=-150||x<-62||x>164)&&y<-104&&y>-176&&x>-98&&x<200)return{tap(){WS.forEach(q=>{const d=abs(q.x-x);if(d<70)q.s.v+=(q.x<x?-1:1)*(1-d/70)*5})}};
     if(big){if(abs(x-462)<58&&y<4&&y>-96)return{tap(){foun=3.4}};}};
   E.moment=[12,-60];E.beats=[.8,2,2.9,4.1];
+  /* a small taste of the hair salon demo further down: the line is a chat input as the chat designer
+   * makes them, its look changes with the bubbles, and three little pages show where a chat can sit */
+  const LK=[['soft','Soft'],['playful','Playful'],['bold','Bold'],['minimal','Minimal']],AT=[['floating','Floating'],['panel','Side panel'],['page','In the page']];
+  E.kit=({hero,play,restyle})=>{
+    const D=document.createElement('div'),B=document.createElement('div');let k=0,picked=false,near=false,key='';D.className='desk';B.className='dk';B.setAttribute('role','group');B.setAttribute('aria-label','Marlow’s chat: its look, and where it sits');
+    B.innerHTML=`<div class="dk-l"><span>Chat look</span>${LK.map(([v,n])=>`<button type="button" data-look="${v}" aria-label="${n} look"><i></i></button>`).join('')}</div><div class="dk-p">${AT.map(([v,n])=>`<button type="button" data-at="${v}" title="See it in the demo" aria-label="${n}: see it in the demo"><i aria-hidden="true"><s></s><s></s><s></s><u><b></b><b></b></u></i><span>${n}</span></button>`).join('')}</div>`;
+    D.append(B);hero.append(D);
+    const wear=i=>{k=i;hero.dataset.look=LK[i][0];B.querySelectorAll('[data-look]').forEach((b,j)=>b.setAttribute('aria-pressed',i===j));restyle();document.fonts?.ready?.then(restyle)};
+    B.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;play(12);if(b.dataset.look){picked=true;wear(LK.findIndex(q=>q[0]===b.dataset.look))}else dispatchEvent(new CustomEvent('salon-demo',{detail:{look:LK[k][0],place:b.dataset.at}}))});
+    /* the looks take turns once the answer is there, until somebody picks one */
+    setInterval(()=>{if(near&&E.said&&!picked&&!calm.matches&&!document.hidden)wear((k+1)%LK.length)},2600);
+    /* d: how far along the street the salon is from here. Beside the building, or under the line,
+     * or on a short screen below the building, in the place of the staff's messages */
+    E.desk=(d,v)=>{near=d!==null&&abs(d)<.01;D.style.visibility=d===null?'hidden':'visible';if(d===null)return;
+      const n=[v.w,v.h,v.Y,v.sc,v.uy,round(v.bh)].join();if(n!==key){key=n;const x=v.X+max(214*v.sc,46*v.sc+208)/* clear of the vine, and of the bubble on a low screen */,side=v.w-x-16>=330,room=v.Y-208*v.sc-v.bh-6-v.uy;D.dataset.fit=side?'side':room>=150?'over':'below';hero.toggleAttribute('data-desk-below',D.dataset.fit==='below');
+        D.x=side?x:0;B.style.top=(side?max(v.uy+20,v.Y-128*v.sc-B.offsetHeight):room>=150?v.uy+12:v.below)+'px'}
+      B.style.transform=`translateX(${(D.x+d*v.gap).toFixed(1)}px)`};
+    wear(0)};
   E.about=/hair|\bcuts?\b|haircut|gloss|color|curl|stylist|salon|\btrim\b|priya|\bana\b|highlight|blow|bangs|beard/;
   E.tell=(l,is,q)=>is(/curl/)?'We do. Priya and Ana both cut curls dry, so you see the shape as it goes.':is(/how much|price|cost/)&&!is(/gloss/)?'That depends on length and stylist. Shall I ask Priya for a price?':is(/gloss/)?'A gloss is $65 on its own, or $40 with a cut. It takes about 30 minutes.':is(/park/)?'There’s free parking behind the studio.':is(/book|cut|trim|priya|ana\b|free|open|appointment|color|hair/)?`You’re in with ${is(/\bana\b/)?'Ana':'Priya'}, ${q.when('Saturday','11:00 am')}. We’ll text you the day before.`:null;
   return E;

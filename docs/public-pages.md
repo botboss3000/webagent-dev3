@@ -45,6 +45,9 @@ header links Demos, Safety, FAQ and Pricing.
   left and right keys, touch the scenery, or type a line of their own, which is matched to a
   scripted answer in the browser. Only the scene on show and its neighbours keep painted
   backdrops.
+  The hair salon is also a small version of its demo: its line is a chat input as the chat
+  designer makes them, four looks change the input and the bubbles, and three little pages
+  (floating, side panel, in the page) open the full demo with the chat in that place.
 - **Demos:** the first one is already in place under the street. Skip the demos goes to
   Safety. Sample dates count from today (`DT` in `landing.js`).
 - **Lower sections:** Safety, How it works and FAQ each rest in place for about a third of a

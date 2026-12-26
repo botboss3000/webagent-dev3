@@ -76,6 +76,9 @@ body.light-mode .wa-launcher-main,:host([data-theme=light]) .wa-launcher-main{co
 /* The same for a chat mounted straight in the shell (the configurator's preview); a website's framed chat has these in embed.css. */
 .wa-chat-window[data-panel] .chat-surface{margin:0!important;border:0!important;border-radius:0!important;box-shadow:none!important}
 .wa-chat-window[data-panel] :is(.chat-window-grip,.chat-window-minimize){display:none}
+/* The in-page layout (window.js createInlineChat): the chat fills the box the website marked for it. */
+.wa-chat-window[data-inline]{position:absolute;inset:0;z-index:auto;box-shadow:none}
+:host([data-inline]) .wa-chat-launcher{position:static;padding:12px}
 /* ---- The button's own look (launcher-look.js; docs/chat-widget.md, "The button's look"). ---- */
 .wa-chat-launcher{--launcher-glow:none 0s;--launcher-entrance:none 0s}
 .wa-chat-launcher[data-glow=true]{--launcher-glow:wa-launcher-glow 4s ease-in-out infinite}

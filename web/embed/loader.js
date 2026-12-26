@@ -1,4 +1,4 @@
-// Creates the floating window or side panel and its launcher from the descriptor profile, then exposes the authenticated iframe bridge and bounded parent command API.
+// Creates the floating window or side panel with its launcher, or the chat inside a box of the page, from the descriptor profile, then exposes the authenticated iframe bridge and bounded parent command API.
 (() => {
  'use strict';
  const script=document.currentScript;
@@ -12,12 +12,15 @@
  const namespace='webagent.widget',version=1;
  // The chat's Wiki reader opens beside it; the iframe only says open or closed, the host picks the width.
  const READER_WIDTH=480;
- const host=document.createElement('div');host.setAttribute('data-webagent-widget','');document.body.append(host);
+ // data-target names an empty box of this page for the chat to fill. A script that runs before the page is complete waits for the box.
+ const box=findBox();
+ if(box===undefined){document.addEventListener('DOMContentLoaded',mount,{once:true});return}
+ const host=document.createElement('div');host.setAttribute('data-webagent-widget','');if(box)fillBox(host,box);else document.body.append(host);
  const shadow=host.attachShadow({mode:'open'});
  const style=document.createElement('link');style.rel='stylesheet';style.href=origin+'/web/chat/widget/window.css';shadow.append(style);
  const iframe=document.createElement('iframe');iframe.hidden=true;iframe.title='WebAgent chat';iframe.referrerPolicy='origin';const hostTheme=['light','dark','auto'].includes(script.dataset.theme)?script.dataset.theme:'auto';
  // This website's own layout (data-layout: floating or panel, data-side: left or right) wins over the agent owner's.
- const ownLayout=['floating','panel'].includes(script.dataset.layout)?script.dataset.layout:'',ownSide=['left','right'].includes(script.dataset.side)?script.dataset.side:'';
+ const ownLayout=box?'inline':['floating','panel'].includes(script.dataset.layout)?script.dataset.layout:'',ownSide=['left','right'].includes(script.dataset.side)?script.dataset.side:'';
  iframe.src=origin+'/embed/'+encodeURIComponent(agent)+'?origin='+encodeURIComponent(location.origin)+'&theme='+hostTheme+(ownLayout&&'&layout='+ownLayout)+(ownSide&&'&side='+ownSide);iframe.style.colorScheme='normal';
  // Allow the first-party authentication popup without sharing its credential with the embedding page.
  iframe.setAttribute('allow','clipboard-write; microphone; autoplay');
@@ -30,7 +33,7 @@
  try{visit=JSON.parse(sessionStorage.getItem(VISIT_KEY)||'{}')||{}}catch{}
  const windowModule=import(origin+'/web/chat/widget/window.js');
  // An open panel's room is made at once, so the page does not shift when the panel follows.
- windowModule.then(module=>{if(!settled&&!destroyed&&visit.open&&visit.room&&module.fitsPanel())module.makeRoom(visit.room)}).catch(()=>{});
+ windowModule.then(module=>{if(!box&&!settled&&!destroyed&&visit.open&&visit.room&&module.fitsPanel())module.makeRoom(visit.room)}).catch(()=>{});
  // The shell reports where it stands (window.js onLayout): the page makes room, the chat squares its corners, and the visit remembers it.
  function onLayout(state,makeRoom){
   const room=state.open&&state.panel&&state.pushes?{side:state.side,width:state.width}:null;
@@ -70,14 +73,15 @@
  // page is clickable again. Too small a screen, or no room to gain, keeps panels inside the frame.
  const FRAME_MARGIN=8;let grown=false;
  async function setFrameGrown(grow){
-  const box=iframe.parentElement?.getBoundingClientRect();
-  if(grow&&!grown&&box&&shell?.isOpen()&&innerWidth>=600){
+  // A chat in the page scrolls with it, so its panels stay inside its frame.
+  const rect=iframe.parentElement?.getBoundingClientRect();
+  if(grow&&!grown&&rect&&!box&&shell?.isOpen()&&innerWidth>=600){
    // A side panel already touches the screen's edges, so its frame grows without a margin.
    const x=shell.isPanel()?0:FRAME_MARGIN,y=x,w=innerWidth-2*x,h=innerHeight-2*y;
-   if(w<=box.width+32&&h<=box.height+32)return;
+   if(w<=rect.width+32&&h<=rect.height+32)return;
    const radius=parseFloat(getComputedStyle(iframe.closest('.wa-chat-window')||iframe).borderBottomLeftRadius)||0;
    grown=true;
-   await command('frame',{rect:{x:Math.max(0,box.left-x),y:Math.max(0,box.top-y),w:box.width,h:box.height,r:radius}}).catch(()=>{});
+   await command('frame',{rect:{x:Math.max(0,rect.left-x),y:Math.max(0,rect.top-y),w:rect.width,h:rect.height,r:radius}}).catch(()=>{});
    if(!grown)return;
    Object.assign(iframe.style,{position:'fixed',left:x+'px',top:y+'px',width:w+'px',height:h+'px',zIndex:'2147483001'});
   }else if(!grow&&grown){
@@ -108,7 +112,7 @@
   });
  }
  // Opens the shell and tells the chat it can be seen; a panel that opens by itself leaves the page's focus alone.
- async function show(options){shell.open(options);launcher.hide();attention=null;bubbles?.clearAttention();await command('visibility',{visible:true});notify('open',{})}
+ async function show(options){shell.open(options);launcher?.hide();attention=null;bubbles?.clearAttention();await command('visibility',{visible:true});notify('open',{})}
  // API methods expose the supported chat commands and UI events; destroy rejects pending work and removes host-owned UI/listeners.
  const api={
   async open(){await initialized;await show()},
@@ -139,7 +143,7 @@
   // 503: the owner's widgets are paused; show the server's polite message.
   if(!response.ok)throw new Error(response.status===503&&(await response.json().catch(()=>({}))).error||'Chat embedding is unavailable for this website.');
   const descriptor=await response.json();
-  const {createFloatingChat,createChatLauncher,createLauncherBubbles,createTouchVibration,makeRoom,themedProfile,watchPage}=await windowModule;
+  const {createFloatingChat,createInlineChat,createChatLauncher,createLauncherBubbles,createTouchVibration,makeRoom,themedProfile,watchPage}=await windowModule;
   if(destroyed)throw new Error('Widget destroyed.');
   // Host chrome uses local user activation and the iframe-loaded central UI configuration.
   const feedback=createTouchVibration(()=>vibrationConfig);
@@ -148,13 +152,14 @@
   const resolved={...descriptor.widget,panel:{...descriptor.widget?.panel,...(ownSide?{side:ownSide}:{})}};
   let light=host.dataset.theme?host.dataset.theme==='light':hostTheme!=='auto'?hostTheme==='light':resolved.window?.theme==='light'||(resolved.window?.theme!=='dark'&&matchMedia('(prefers-color-scheme: light)').matches);
   const profile=themedProfile(resolved,light);
-  shell=createFloatingChat({
+  shell=box?createInlineChat({panel:iframe,profile,feedback,container:shadow}):createFloatingChat({
    panel:iframe,profile,feedback,container:shadow,embedded:true,sidePanel:(ownLayout||resolved.layout)==='panel',onLayout:state=>onLayout(state,makeRoom),storageKey:'webagent.widget.'+origin+'.'+agent+'.geometry',
    onMinimize(){launcher.show('minimized');command('visibility',{visible:false}).catch(()=>{});notify('minimize',{})},
    onClose(){launcher.show('closed');command('visibility',{visible:false}).catch(()=>{});notify('close',{})}
   });
   for(const data of earlyWindow)shell.handle(data);earlyWindow=[];
   iframe.hidden=false;
+  if(!box){
   launcher=createChatLauncher({profile,agent:descriptor.agent,feedback,storageKey:'webagent.widget.'+origin+'.'+agent+'.draft',onOpen:()=>api.open(),onPickup:text=>command('setElementContext',{text}),onAction:async type=>{if(type==='close_all'){await api.close();return}await api.open();if(type==='sessions')await command('showSessions');else if(type==='new_session')await api.newSession();else if(type!=='open_all')throw new Error('Unknown launcher action');},onSend:async text=>{await api.open();return command('send',{text})}});
   shadow.append(launcher.element);
   bubbles=createLauncherBubbles(launcher,{
@@ -163,17 +168,33 @@
    onNote:async session=>{await api.open();if(session)command('selectSession',{sessionId:session}).catch(()=>{})},
   });
   bubbles.setItems(bubbleItems);if(attention)bubbles.setAttention(attention);
+  }
   page=watchPage({rules:descriptor.triggers?.rules,exclude:host,onEvent:(event,data)=>{api.trigger(event,data).catch(()=>{})}});
   // The visitor's theme can change while the page is open: pairs resolve again, nothing is refetched.
-  onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher.setProfile(fresh)};
+  onTheme=next=>{light=next==='light';const fresh=themedProfile(resolved,light);shell.setProfile(fresh);launcher?.setProfile(fresh)};
   // A side panel opens by itself when the visitor left it open, or on their first page when the owner chose that and it hides nothing.
   settled=true;
-  if(shell.isPanel()&&(visit.open??(profile.panel.start_open===true&&shell.pushes())))show({focus:false}).catch(()=>{});else makeRoom(null);
+  if(box){show({focus:false}).catch(()=>{});notify('layout',{layout:'inline',open:true})}
+  else if(shell.isPanel()&&(visit.open??(profile.panel.start_open===true&&shell.pushes())))show({focus:false}).catch(()=>{});else makeRoom(null);
   return descriptor;
  })();
  initialized.catch(error=>{if(destroyed)return;windowModule.then(module=>module.makeRoom(null)).catch(()=>{});failed=error;rejectReady(error);clearTimeout(timer);const status=document.createElement('div');status.className='wa-chat-launcher';status.setAttribute('role','status');status.textContent=error.message;shadow.append(status);notify('error',{message:error.message})});
  // One loader owns one widget; keep the host API deliberately free of authentication material.
  window.WebAgentWidget=api;
+ }
+ // The page's box for the chat: null without data-target or when the page has none (the chat then floats), undefined while the page still loads.
+ function findBox(){
+  const target=script.dataset.target;if(!target)return null;
+  let found=null;try{found=document.querySelector(target)}catch{}
+  if(!found&&document.readyState==='loading')return undefined;
+  if(!found)console.error('WebAgent widget found no element for data-target '+target+'; the chat floats instead.');
+  return found;
+ }
+ // The chat takes the box's width and height; a box without a height of its own (or only a min-height) gets a usable one.
+ function fillBox(host,box){
+  const css=getComputedStyle(box),room=box.clientHeight-parseFloat(css.paddingTop)-parseFloat(css.paddingBottom);
+  host.setAttribute('data-inline','');host.style.cssText='display:block;position:relative;width:100%;height:100%;min-height:320px';box.append(host);
+  if(box.getClientRects().length&&host.offsetHeight<=320&&(room<=0||room>320))host.style.height=room>0?room+'px':'min(600px,80vh)';
  }
  if(document.body)mount();else document.addEventListener('DOMContentLoaded',mount,{once:true});
 })();

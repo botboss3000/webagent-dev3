@@ -29,7 +29,8 @@ export async function renderEmbedSettings(host,request,{agentId}){
  section.append(origins,capLabel,hint);form.attach();
  const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.style.overflowWrap='anywhere';snippet.textContent='<script src="'+location.origin+'/web/embed/loader.js" data-agent="'+agentId+'" async></script>';
  const own=document.createElement('p');own.className='ac-hint';own.textContent='To give one website a layout of its own, add data-layout="panel" or data-layout="floating" to this tag, and data-side="left" or data-side="right" for the panel’s side.';
- section.append(snippet,own);
+ const placed=document.createElement('p');placed.className='ac-hint';placed.textContent='To place the chat inside a page, put an empty box where it belongs, such as <div id="chat" style="height:600px"></div>, and add data-target="#chat" to this tag. The chat fills the box and stays open.';
+ section.append(snippet,own,placed);
  await renderWidgetLayout(section,request,{agentId,stage:host});
  await renderTriggerRules(section,request,agentId);
 }

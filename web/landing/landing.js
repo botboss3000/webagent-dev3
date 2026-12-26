@@ -301,16 +301,18 @@ const shop={
 };
 
 /* ---------- salon, with live style controls ---------- */
-const STY={shape:[['round','Round'],['soft','Soft'],['square','Square'],['tail','Tail']],comp:[['pill','Pill'],['line','Line'],['box','Box']],size:[['compact','Small'],['regular','Medium'],['roomy','Large']],w:[['light','Light'],['dark','Dark']],font:[['Inter','Inter'],['Fraunces','Fraunces'],['Nunito','Nunito'],['Space Grotesk','Grotesk']]};
+const STY={place:[['floating','Floating'],['panel','Side panel'],['page','In the page']],shape:[['round','Round'],['soft','Soft'],['square','Square'],['tail','Tail']],comp:[['pill','Pill'],['line','Line'],['box','Box']],size:[['compact','Small'],['regular','Medium'],['roomy','Large']],w:[['light','Light'],['dark','Dark']],font:[['Inter','Inter'],['Fraunces','Fraunces'],['Nunito','Nunito'],['Space Grotesk','Grotesk']]};
 const ACC=[['#c2410c','Rust'],['#0e7c66','Teal'],['#3b5bdb','Blue'],['#c2255c','Raspberry'],['#7048e8','Violet'],['#1f2937','Ink']];
 const PRE={soft:['Soft',{shape:'soft',a:'#0e7c66',font:'Inter',comp:'pill',size:'regular',w:'light'}],playful:['Playful',{shape:'round',a:'#c2255c',font:'Nunito',comp:'pill',size:'roomy',w:'light'}],bold:['Bold',{shape:'square',a:'#c2410c',font:'Space Grotesk',comp:'box',size:'regular',w:'dark'}],minimal:['Minimal',{shape:'tail',a:'#3b5bdb',font:'Inter',comp:'line',size:'compact',w:'light'}]};
-const SV={...PRE.soft[1]};
+const PLACE={floating:'A window over your page. Visitors open it from a button.',panel:'Full height beside your page. On phones it opens as a window.',page:'Fills a box you choose on your page, and stays open.'};
+const SV={...PRE.soft[1],place:'floating'};
 const salonEl=$('.s-salon'), sc=$('.chat',salonEl);
-$$('.og',salonEl).forEach(g=>{g.innerHTML=STY[g.dataset.k].map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="false"${g.dataset.k==='font'?` style="font-family:'${v}'"`:''}>${l}</button>`).join('');g.setAttribute('role','group')});
+$$('.og',salonEl).forEach(g=>{g.innerHTML=STY[g.dataset.k].map(([v,l])=>`<button type="button" data-v="${v}" aria-pressed="false"${g.dataset.k==='font'?` style="font-family:'${v}'"`:''}>${g.dataset.k==='place'?`<i class="pi" data-at="${v}" aria-hidden="true"></i>`:''}${l}</button>`).join('');g.setAttribute('role','group');g.setAttribute('aria-label',(g.previousElementSibling||g).textContent.trim())});
 $('#sws').innerHTML=ACC.map(([c,n])=>`<button type="button" data-v="${c}" aria-pressed="false" aria-label="${n} accent" style="background:${c}"></button>`).join('');
 $('#presets').innerHTML=Object.entries(PRE).map(([k,[n,v]])=>`<button type="button" data-p="${k}" aria-pressed="false"><i style="background:${v.a}"></i><span style="font-family:'${v.font}'">${n}</span></button>`).join('');
 function applySty(){
   sc.dataset.shape=SV.shape;sc.dataset.comp=SV.comp;sc.dataset.size=SV.size;sc.dataset.w=SV.w;
+  if(sc.dataset.place!==SV.place){sc.dataset.place=$('.mw',salonEl).dataset.place=SV.place;$('#plc-t').textContent=PLACE[SV.place];setTimeout(()=>{const l=$('.log',sc);l.scrollTop=l.scrollHeight},rmq.matches?0:480)}
   sc.style.setProperty('--a',SV.a);sc.style.setProperty('--wf',`"${SV.font}"`);
   $$('.og',salonEl).forEach(g=>$$('button',g).forEach(b=>b.setAttribute('aria-pressed',SV[g.dataset.k]===b.dataset.v)));
   $$('#sws button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.v===SV.a));
@@ -318,11 +320,11 @@ function applySty(){
   $$('#presets button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.p===pk));
 }
 applySty();
-const preset=k=>({fx:()=>{Object.assign(SV,PRE[k][1]);applySty()},wait:1700});
+const look=(k,place)=>({fx:()=>{Object.assign(SV,PRE[k][1],{place});applySty()},wait:2600});
 const salon={
   roles:[['visitor','Visitor'],['client','Client']], role:'visitor',
   who:{visitor:'Cuts, color and booking',client:'Signed in: Jordan, client since 2023'},
-  auto:['Book a cut with Priya','Sat 11:00 am',preset('playful'),preset('bold'),preset('minimal'),preset('soft')],
+  auto:['Book a cut with Priya','Sat 11:00 am',look('playful','panel'),look('bold','page'),look('soft','floating')],
   seed(){return this.role==='client'?[['a',"Hi Jordan! It's been 7 weeks since your cut and gloss with Priya. Want to rebook your usual?"]]:[['u','Do you do curly cuts?'],['a',"We do. Priya and Ana both specialize in curly cuts, and they cut dry so you can see the shape as it goes."]]},
   chips(){return this.role==='client'?['Rebook my usual','Show my color formula',"Cancel tomorrow's visit",'Book a cut with Priya']:['Book a cut with Priya','What does a gloss cost?','Is there parking?','Show my color formula']},
   reply(t,st){
@@ -347,6 +349,8 @@ salonEl.addEventListener('click',e=>{
   else if(b.parentElement.id==='sws')SV.a=b.dataset.v;
   else SV[b.parentElement.dataset.k]=b.dataset.v;
   applySty();
+  /* picking a place shows the chat there */
+  if(b.parentElement.dataset.k==='place')restore(W2.salon,true);
 });
 
 /* ---------- admin ---------- */
@@ -1166,8 +1170,10 @@ function drawBadge(S){S.bd.textContent=S.unread>9?'9+':S.unread||'';S.bd.classLi
 function react(S,kind){const f=S.fab;f.dataset.k=kind||'msg';f.classList.remove('react');void f.offsetWidth;f.classList.add('react');clearTimeout(S.rt);S.rt=setTimeout(()=>f.classList.remove('react'),1600)}
 function toast(S,t){delete S.toast.dataset.say;S.toast.textContent=t;S.toast.classList.add('on');clearTimeout(S.tt);S.tt=setTimeout(()=>S.toast.classList.remove('on'),4500)}
 function notify(S,t,kind,count=true){if(count){S.unread++;drawBadge(S)}if(t)toast(S,t);react(S,kind)}
+/* a chat placed in the page itself has no launcher, so it never minimizes */
+const fixedIn=S=>S.ch.dataset.place==='page';
 function minimize(S,quiet){
-  if(S.min)return;
+  if(S.min||fixedIn(S))return;
   S.min=true;S.idle=0;S.unread=0;drawBadge(S);
   S.sl.classList.remove('opening');S.sl.classList.add('min');
   S.ch.inert=true;S.bh.inert=false;S.fab.tabIndex=0;S.fab.setAttribute('aria-expanded','false');
@@ -1239,7 +1245,7 @@ function scrollMin(leave){
   slides.forEach((el,k)=>{
     if(k===leave)return;
     const ch=$('.chat',el);if(!ch)return;const S=W2[ch.dataset.bot];if(!S)return;
-    const want=r>=k+MINAT;
+    const want=r>=k+MINAT&&!fixedIn(S);
     if(S.want===want)return;
     S.want=want;want?minimize(S,true):restore(S,true);
   });
@@ -1253,6 +1259,9 @@ function go(k){
   const r=wheel.getBoundingClientRect();
   if(r.bottom<innerHeight*.5||r.top>innerHeight*.5)leap(demoY(k));else scrollTo({top:demoY(k),behavior:'smooth'});
 }
+
+/* the salon on the street at the top: one of its three little pages opens this demo with the chat in that place */
+addEventListener('salon-demo',e=>{const {look:k,place}=e.detail;chats.salon.touch();Object.assign(SV,PRE[k][1],{place});applySty();restore(W2.salon,true);go(slides.indexOf(salonEl))});
 
 /* ---------- each section rests in place for a moment before the next one follows ---------- */
 /* one taller than the screen scrolls through first, then rests with its last lines showing */
@@ -1348,7 +1357,7 @@ function views(){
   else{
     const w0=wheel.getBoundingClientRect().top+top;
     slides.forEach((s,k)=>{
-      const ch=$('.chat',s),S=ch&&W2[ch.dataset.bot];
+      let S=$('.chat',s);S=S&&W2[S.dataset.bot];if(S&&fixedIn(S))S=null;
       list.push({y:demoY(k),rest:seg*(S?MINAT-.05:TS-.05),k,S});
       if(S)list.push({y:Math.ceil(w0+(k+MINSTOP)*seg),rest:seg*(TS-MINSTOP),k,mini:true});
     });

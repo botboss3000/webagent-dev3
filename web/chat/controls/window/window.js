@@ -65,11 +65,12 @@ export function createWindowControl(action) {
 
 /** The window rows a header's session menu shows first inside a corner window (null elsewhere):
  * move, minimize, close, and dock in the app's own corner chat (a website's embed cannot dock); a
- * side panel stays at its edge, so it has only close.
+ * side panel stays at its edge, so it has only close, and a chat inside a box of the page has none.
  * Each row is [key, title, lucide icon, action], the session menu's own row shape. */
 export function windowMenuRows(element) {
   const appWindow = element.closest('.wa-chat-window');
   if (!appWindow && document.documentElement.dataset.chatWindow !== 'yes') return null;
+  if (!appWindow && 'embedInline' in document.documentElement.dataset) return null;
   const act = (action) => () => send(element, { action });
   const inPanel = appWindow ? appWindow.dataset.panel : document.documentElement.dataset.embedPanel;
   if (inPanel) return [['window-close', 'Close', 'x', act('close')]];

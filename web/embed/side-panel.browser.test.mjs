@@ -1,4 +1,4 @@
-// Browser fixture: the website chat widget as a side panel (docs/chat-widget.md, "Side panel"). A client website on one
+// Browser fixture: the website chat widget as a side panel and in a box of the page (docs/chat-widget.md, "Side panel", "In the page"). A client website on one
 // origin loads the real loader, window and framed chat from the app's origin, so the page, the frame and the bridge between
 // them are the shipped ones; only the app's API is stubbed.
 import test from 'node:test';
@@ -63,14 +63,23 @@ function clientServer(appOrigin, attributes) {
       <script src="${appOrigin}/web/embed/loader.js" data-agent="agent-a" ${attributes} async></script>`);
   });
 }
+/** A client page whose own box holds the chat, with `box` as its style; the script tag stands before the box, as in a page's head. */
+function boxServer(appOrigin, attributes, box) {
+  return createServer((request, response) => {
+    response.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
+    response.end(`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Client</title><style>body{margin:0}main{padding:24px}</style>
+      <body><script src="${appOrigin}/web/embed/loader.js" data-agent="agent-a" ${attributes}></script>
+      <main><h1>Contact us</h1><p>${'Words on the client website. '.repeat(120)}</p><div id="chat" style="${box}"></div><p>After</p></main>`);
+  });
+}
 const listen = (server) => new Promise((resolve) => server.listen(0, '127.0.0.1', () => resolve(server.address().port)));
 
 /** Runs `body` on the client website with the widget set up as given, at the given screen size. */
-async function onWebsite({ widget = {}, attributes = '', width = 1280, height = 800, touch = false }, body) {
+async function onWebsite({ widget = {}, attributes = '', box = null, width = 1280, height = 800, touch = false }, body) {
   const app = appServer(widget);
   // Two host names make the app and the website different origins, as in real use.
   const appOrigin = `http://localhost:${await listen(app)}`;
-  const client = clientServer(appOrigin, attributes);
+  const client = box === null ? clientServer(appOrigin, attributes) : boxServer(appOrigin, attributes, box);
   const site = `http://127.0.0.1:${await listen(client)}`;
   let browser = null;
   try {
@@ -82,7 +91,7 @@ async function onWebsite({ widget = {}, attributes = '', width = 1280, height = 
     page.on('pageerror', (error) => errors.push(error.message));
     const visit = async (at) => {
       await page.goto(site + at);
-      await page.waitForFunction(() => window.WebAgentWidget && document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('.wa-launcher-main'));
+      await page.waitForFunction((placed) => window.WebAgentWidget && (placed || document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('.wa-launcher-main')), box !== null && attributes.includes('#chat'));
       // Ready, and the panel's own opening (or not) settled.
       await page.evaluate(() => window.WebAgentWidget.setDraft(''));
     };
@@ -222,5 +231,50 @@ test('the floating window takes the owner’s size, in pixels or a share of the 
     await visit('/');
     await launch();
     assert.equal((await shell.boundingBox()).width, 540, 'the visitor’s own size is kept');
+  });
+});
+
+test('the chat fills a box in the page: always open, no launcher, no window buttons, the same conversation on the next page', async () => {
+  await onWebsite({ widget: { layout: 'panel', panel: { start_open: true } }, attributes: 'data-target="#chat"', box: 'height:500px;width:600px' }, async ({ page, visit, shell, frame, pageWidth, shot }) => {
+    await frame.locator('.composer-input').waitFor();
+    const same = () => page.evaluate(() => {
+      const [box, chat] = [document.querySelector('#chat'), document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('.wa-chat-window')].map((el) => el.getBoundingClientRect());
+      return ['left', 'top', 'width', 'height'].every((key) => Math.abs(box[key] - chat[key]) < 1) && [box.width, box.height].join('x');
+    });
+    await page.waitForFunction(() => document.querySelector('[data-webagent-widget]').shadowRoot.querySelector('.wa-chat-window').style.visibility === '');
+    assert.equal(await same(), '600x500', 'exactly the box');
+    assert.equal(await pageWidth(), 1280, 'no room is made beside the page');
+    assert.equal(await page.locator('.wa-chat-launcher').count(), 0);
+    assert.equal(await frame.locator('.chat-window-close:visible, .chat-window-minimize:visible, .chat-window-grip:visible').count(), 0);
+    assert.deepEqual(await page.evaluate(() => [scrollY, document.activeElement === document.body]), [0, true], 'it leaves the page where it is, and its focus');
+    await page.evaluate(async () => { await window.WebAgentWidget.close(); await window.WebAgentWidget.minimize(); });
+    assert.equal(await shell.isVisible(), true, 'there is nothing to close it to');
+    await page.evaluate(() => window.WebAgentWidget.selectSession('second'));
+    await visit('/two');
+    await frame.locator('#chat-panel[data-session="second"]').waitFor({ timeout: 10000 });
+    await page.setViewportSize({ width: 1280, height: 520 });
+    await page.evaluate(() => window.WebAgentWidget.open());
+    await page.waitForFunction(() => { const box = document.querySelector('#chat').getBoundingClientRect(); return box.bottom <= innerHeight + 1; });
+    await shot('in-page');
+  });
+});
+
+test('a box without a height gets one, on a phone too; a missing box leaves the usual layout', async () => {
+  const height = (page) => page.evaluate(() => Math.round(document.querySelector('#chat').getBoundingClientRect().height));
+  await onWebsite({ attributes: 'data-target="#chat"', box: '', width: 390, height: 844, touch: true }, async ({ page, frame, shot }) => {
+    await frame.locator('.composer-input').waitFor();
+    assert.equal(await height(page), 600);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390, 'nothing runs off the side');
+    await shot('in-page-phone');
+  });
+  await onWebsite({ attributes: 'data-target="#chat"', box: 'min-height:450px' }, async ({ page }) => assert.equal(await height(page), 450));
+  // A low box is kept, up to the chat's own minimum of 320px.
+  const chat = (page) => page.evaluate(() => Math.round(document.querySelector('[data-webagent-widget]').getBoundingClientRect().height));
+  for (const [box, boxHeight] of [['height:300px', 300], ['height:320px', 320], ['min-height:200px', 320]]) {
+    await onWebsite({ attributes: 'data-target="#chat"', box }, async ({ page }) => assert.deepEqual([await chat(page), await height(page)], [320, boxHeight], box));
+  }
+  await onWebsite({ attributes: 'data-target="#nowhere"', box: '' }, async ({ shell, launch }) => {
+    await launch();
+    assert.equal(await shell.isVisible(), true, 'the floating window');
   });
 });

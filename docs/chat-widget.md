@@ -1,6 +1,6 @@
 ---
 status: spec
-summary: Website chat widget config, floating window or side panel layout, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests)
+summary: Website chat widget config, floating window, side panel or in-page layout, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests)
 ---
 
 # V3 chat widget
@@ -62,7 +62,22 @@ With `layout: "panel"` the same iframe is drawn as a full-height panel at the `p
 - **Opening.** `start_open: true` opens it on a visitor's first page where it pushes, never where it would cover the page. For the rest of the visit (the tab's `sessionStorage`) it is open or closed as the visitor left it, and an open panel's room is made before the chat has loaded, so the page does not shift. Opening by itself takes no focus.
 - **Inside.** The loader's `layout` command tells the chat which way it is drawn (`html[data-embed-panel]` in `embed.css`). The Wiki reader opens over the chat instead of widening the panel, and a panel grown for a pop-up covers the screen without the 8px margin.
 
-In either layout, the next page of a visit (this tab) opens the conversation that was on screen; a new visit starts in the Main Chat.
+## In the page
+
+A website can give the chat a place of its own inside a page: an empty box, and `data-target` with that box's CSS selector on the script tag.
+
+```html
+<div id="chat" style="height:600px"></div>
+<script src="https://dev.webagent.live/web/embed/loader.js" data-agent="AUTHORIZED_AGENT_ID" data-target="#chat" async></script>
+```
+
+- **Who chooses.** Only the website, since only it knows the box. `data-target` wins over `data-layout` and the owner's layout, so one page can hold the chat in a box while the site's other pages keep the floating window or side panel. The conversation is the same on all of them.
+- **What it is.** The same iframe, drawn by `createInlineChat` (window.js) inside the box: always open, no launcher, no Move, Minimize or Close, corners from the agent's look, no shadow. It never takes the page's focus by itself. `WebAgentWidget.open()` brings it into view and focuses it; `minimize()` and `close()` do nothing. The `layout` event says `layout: "inline"`.
+- **Size.** The box's own width and height, on phones too. A box without a height gets `min(600px, 80vh)`, one with only a `min-height` keeps that, and the chat is never under 320px tall.
+- **Limits.** Pop-ups inside the chat stay inside its frame, because it scrolls with the page. Suggestions show above the message box only. Moving the box in the page reloads the chat (browsers reload a moved iframe).
+- **No such box.** The loader waits for the page to finish loading, then says so in the browser console and draws the owner's usual layout.
+
+In any layout, the next page of a visit (this tab) opens the conversation that was on screen; a new visit starts in the Main Chat.
 
 On Agents → Identity → Website chat widget, explicitly enable embedding and list exact allowed origins, such as `https://example.com`. HTTP is accepted only for localhost development. Guest chat additionally requires the agent’s explicit “Allow guest chat” setting and the installation’s existing guest admission mode. New guest accounts receive only this agent’s visitor membership; no abilities or tool permissions are added. The optional **New guests per day** setting (`config.new_guests_per_day`, 1–100000) caps how many new guests this agent admits a day, its app visitors included; the owner's tier ceiling caps it when lower, and with neither the policy's `request_limits.default_guests_per_agent_per_day` (500) applies (`docs/person-limits.md`, "Guest limits"). At the cap the visitor sees "This agent is busy, try later". Saving these settings uses revision fencing and invalidates existing embed credentials; **Layout and size** on the same page is saved apart, into the agent's look overlay (`widget.layout`, `widget.window`), and disconnects no one. This authorizes a website location, never an agent ability.
 

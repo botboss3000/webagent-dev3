@@ -303,3 +303,68 @@ test('Smooth motion, one hiccup and a 30 frame limit are not taken for a slow de
   assert.deepEqual(judged, { smooth: 0, hiccup: 0, limited: 0, slow: 1, crawling: 2, frozen: 2, resting: 0 });
   await page.close();
 });
+
+for (const [width, height] of [[1440, 900], [390, 844]]) {
+  test(`The hair salon's chat moves between floating, side panel and a box in the page at ${width}x${height}`, { timeout: 60000 }, async () => {
+    const page = await open(width, height);
+    for (let i = 0; i < 40 && !(await page.evaluate(() => window.viewNow() === 'Hair salon')); i++) { await page.keyboard.press('ArrowDown'); await page.waitForTimeout(900); }
+    // A click during the last bit of scrolling would stop the page just short of the demo.
+    await page.waitForFunction(() => { const same = window.lastY === scrollY; window.lastY = scrollY; window.stillFor = same ? (window.stillFor || 0) + 1 : 0; return window.stillFor > 5; }, null, { polling: 60 });
+    const pick = async (name) => {
+      await page.locator('.s-salon .plc').getByRole('button', { name }).click();
+      await page.waitForTimeout(700);
+      return page.evaluate(() => {
+        const box = (selector) => document.querySelector(selector).getBoundingClientRect();
+        const [chat, site, bar] = ['.s-salon .chat', '.s-salon .mw', '.s-salon .adr'].map(box);
+        return { left: chat.left - site.left, right: site.right - chat.right, bottom: site.bottom - chat.bottom, top: chat.top - bar.bottom, text: box('.s-salon .s-p').right > chat.left };
+      });
+    };
+    const phone = width < 600, near = (value, want) => assert.ok(Math.abs(value - want) < 1.5, `${value} should be ${want}`);
+    const panel = await pick('Side panel');
+    // A phone gets the floating window, as on a real website.
+    if (phone) assert.ok(panel.right > 5 && panel.top > 30);
+    else { near(panel.right, 0); near(panel.bottom, 0); near(panel.top, 0); assert.equal(panel.text, false, 'the page makes room'); }
+    const placed = await pick('In the page');
+    assert.ok(placed.left > 5 && placed.right > (phone ? 5 : 300) && placed.bottom > 5);
+    assert.equal(await page.locator('.s-salon .mini').isVisible(), false, 'nothing to minimize it to');
+    await page.evaluate(() => document.activeElement.blur());
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => window.viewNow() === 'Admin', null, { timeout: 8000 }).catch(async () => assert.equal(await page.evaluate(() => window.viewNow()), 'Admin'));
+    await page.keyboard.press('ArrowUp');
+    await page.waitForFunction(() => window.viewNow() === 'Hair salon', null, { timeout: 8000 }).catch(async () => assert.equal(await page.evaluate(() => window.viewNow()), 'Hair salon'));
+    await page.waitForTimeout(900);
+    const floating = await pick('Floating');
+    assert.ok(floating.right > 5 && floating.bottom > 5 && floating.top > 5);
+    await page.locator('.s-salon .mini').click();
+    await page.waitForFunction(() => window.viewNow() === 'Hair salon, minimized');
+    assert.deepEqual(page.failed, []);
+    await page.close();
+  });
+}
+
+for (const [width, height, fit] of [[1440, 900, 'side'], [1280, 720, 'side'], [820, 1180, 'over'], [390, 844, 'over'], [390, 664, 'below']]) {
+  test(`On the street the hair salon has a styled chat input, looks to pick and three places at ${width}x${height}`, { timeout: 60000 }, async () => {
+    const page = await open(width, height), street = page.locator('.hero');
+    await page.waitForFunction(() => document.querySelectorAll('.hd').length === 12);
+    assert.equal(await street.locator('.snd').isVisible(), false, 'the other businesses keep the plain line');
+    await page.evaluate(() => document.querySelector('.lots').children[5].click());
+    await page.waitForFunction(() => { const bubble = document.querySelector('.bb.b-salon'); return bubble && getComputedStyle(bubble).visibility === 'visible' && Number(bubble.style.opacity) === 1; }, null, { timeout: 15000 });
+    await street.getByRole('button', { name: 'Bold look' }).click();
+    await page.waitForTimeout(3200);
+    const seen = await page.evaluate(() => {
+      const box = (selector) => { const { left, top, right, bottom } = document.querySelector(selector).getBoundingClientRect(); return { left, top, right, bottom }; };
+      return { look: document.querySelector('.hero').dataset.look, fit: document.querySelector('.desk').dataset.fit, bubble: box('.bb.b-salon'), desk: box('.dk'), line: box('.say'),
+        paper: ['.bb.b-salon', '.dk-p u'].map((selector) => getComputedStyle(document.querySelector(selector)).backgroundColor), wide: document.documentElement.scrollWidth };
+    });
+    assert.equal(seen.look, 'bold', 'a picked look stays');
+    assert.equal(seen.fit, fit);
+    assert.equal(seen.paper[0], seen.paper[1], 'the bubble and the little pages wear the same look');
+    assert.ok(seen.desk.left >= 0 && seen.desk.right <= width && seen.desk.bottom <= height && seen.desk.top >= seen.line.bottom, JSON.stringify(seen));
+    assert.ok(seen.desk.right <= seen.bubble.left || seen.desk.left >= seen.bubble.right || seen.desk.bottom <= seen.bubble.top || seen.desk.top >= seen.bubble.bottom, `nothing overlaps: ${JSON.stringify(seen)}`);
+    assert.equal(seen.wide, width);
+    await street.getByRole('button', { name: 'In the page: see it in the demo' }).click();
+    await page.waitForFunction(() => window.viewNow() === 'Hair salon', null, { timeout: 10000 });
+    assert.deepEqual(await page.evaluate(() => { const { place, w } = document.querySelector('.s-salon .chat').dataset; return [place, w]; }), ['page', 'dark']);
+    await page.close();
+  });
+}

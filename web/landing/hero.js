@@ -925,6 +925,7 @@ if(hero&&cv){
     for(let i=i0;i<=i0+(u>.001?1:0);i++){const e=lot(i),x=X+(i-cam)*gap;e.off=x;if(!e.pic)picture(e);g.save();g.translate(x,Y);g.scale(sc,sc);e.behind?.(g,t);g.drawImage(e.pic,-e.m,-270,e.m*2,300);e.draw(g,t);g.restore()}
     thread(ink);if(BUSY.a){g.save();g.globalAlpha=BUSY.a;AIR.draw(g,t);g.restore()}
     for(let i=i0;i<=i0+(u>.001?1:0);i++)bubble(lot(i),X+(i-cam)*gap);
+    for(const e of all)e.desk?.(e===a?i0-cam:e===b?i0+1-cam:null,{w,h,X,Y,sc,uy,gap,below:sy0,bh:e.bh||0});
     /* each business has its own heading: one leaves as the next arrives */
     for(const e of all){if(!e.hd)continue;const k=e===a?i0:e===b?i0+1:null,d=k===null?9:k-cam,o=smooth(1-abs(d)*2.3),on=o>.5;if(o===e.ho&&o%1===0)continue;e.ho=o;e.hd.style.visibility=o>.004?'visible':'hidden';e.hd.style.opacity=o.toFixed(3);e.hd.style.transform=o<1?`translateX(${(clamp(d,-1,1)*w*(small?.4:.22)).toFixed(1)}px)`:'none';if(on!==e.lit){e.lit=on;e.hd.classList.toggle('lit',on);e.hd.setAttribute('aria-hidden',String(!on))}}
     /* words travel with their business */
@@ -946,7 +947,7 @@ if(hero&&cv){
     d.querySelector('.bkc span').textContent=S.cap;if(!S.btn){const q=d.querySelector('.stq');q.children[0].textContent=S.who+':';q.children[1].textContent=S.q}
     const A=d.querySelector('.sta p');A.children[0].textContent=S.btn?S.who:'Agent:';A.children[1].textContent=S.a;
     if(S.btn){const b=document.createElement('button');b.type='button';b.textContent=S.btn;b.addEventListener('click',()=>{if(e.stage>3)return;play(9);awake=t+2;const me=++run;busy=false;e.stage=4;b.disabled=true;b.textContent='Approved';A.children[1].textContent=S.ok;d.classList.add('yes');live.textContent=S.ok;e.approve?.();if(reduced())still();void me});d.querySelector('.sta').append(b);e.btn=b}
-    back.append(d);e.st=d;e.stage=0;e.sg=0;e.sl=0;e.sw=300;e.ping=-9;
+    back.append(d);e.st=d;e.kit?.({hero,play,restyle(){e.fit=null;if(e.word?.textContent)words(e,e.text,e.full);measure(e);if(reduced())still()}});e.stage=0;e.sg=0;e.sl=0;e.sw=300;e.ping=-9;
     const s=document.createElement('span');s.className='wo q-'+e.id;s.style.visibility=e===lot(at)?'visible':'hidden';/* or its typing cursor would show over the line of whoever is on */ghost.append(s);e.word=s;e.k=0;e.text='';e.said=false;
     /* each line is typed in its own business's lettering, which has to be there before it is measured */
     const c=getComputedStyle(s);document.fonts?.load?.(`${c.fontStyle} ${c.fontWeight} 30px ${c.fontFamily}`).then(()=>{e.fit=null;if(e.text)words(e,e.text,e.full)},()=>{})}
@@ -983,12 +984,12 @@ if(hero&&cv){
 
   /* ---------- the story: a line types, travels, is answered, and makes way ---------- */
   /* f is the whole line, so that it has its final size from the first letter */
-  const words=(e,s,f=s)=>{dress(e);e.text=s;e.full=f;const k=f+(uz-ux);if(k!==e.fit){e.fit=k;const z=e.word.style;z.setProperty('--z',1);e.word.textContent=f;z.setProperty('--z',clamp((uz-ux-6)/(e.word.offsetWidth||1),.5,1).toFixed(3))}e.word.textContent=s;if(e===lot(at)&&!mo)sky2()};
+  const words=(e,s,f=s)=>{dress(e);e.text=s;e.full=f;const k=f+(uz-ux),end=e.desk?52:6;if(k!==e.fit){e.fit=k;const z=e.word.style;z.setProperty('--z',1);e.word.textContent=f;z.setProperty('--z',clamp((uz-ux-end)/(e.word.offsetWidth||1),e.desk?.4:.5,1).toFixed(3))}e.word.textContent=s;if(e===lot(at)&&!mo)sky2()};
   const wide2=e=>e.word?.offsetWidth||0;
   function walk(to,d,f){at=to;pins();if(reduced()){cam=to;f?.();still();return}
     /* on the still street one business fades away and the next fades in */
     if(veil){veil.f=f;return}
-    if(motion.level<2&&d>1){veil={f,id:0,L:cv.animate?[cv,h1,ghost,bubs,...back.querySelectorAll('.stf')].map(e=>e.animate([{opacity:1},{opacity:0}],{duration:360,easing:'ease-in',fill:'forwards'})):[]};if(cv.animate)veil.id=setTimeout(swap,370);else swap();return}
+    if(motion.level<2&&d>1){veil={f,id:0,L:cv.animate?[cv,h1,ghost,bubs,...hero.querySelectorAll('.desk'),...back.querySelectorAll('.stf')].map(e=>e.animate([{opacity:1},{opacity:0}],{duration:360,easing:'ease-in',fill:'forwards'})):[]};if(cv.animate)veil.id=setTimeout(swap,370);else swap();return}
     mo={a:cam,b:to,t:0,d,f}}
   /* everything of the last business is out of sight: paint the next one, and let it in. The sky behind it changes along */
   function swap(){
@@ -996,10 +997,10 @@ if(hero&&cv){
     was=cam=at;swept=t;seal='';/* one that is being built gets to build */if(lot(at).id==='mine')awake=t+3;
     if(w){if(reduced())still();else if(still1())hold(0);else{step(.001);draw()}}
     for(const a of L)a.cancel();
-    if(cv.animate&&!reduced()){for(const e of [cv,h1,ghost,bubs])e.animate([{opacity:0},{opacity:1}],{duration:600,easing:'ease-out'});
+    if(cv.animate&&!reduced()){for(const e of [cv,h1,ghost,bubs,...hero.querySelectorAll('.desk')])e.animate([{opacity:0},{opacity:1}],{duration:600,easing:'ease-out'});
       sky.forEach((e,i)=>e.animate([{backgroundColor:was2[i]},{backgroundColor:getComputedStyle(e).backgroundColor}],{duration:600,easing:'ease-out'}))}
     f?.()}
-  const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+lot(at).id};
+  const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+(form.dataset.at=lot(at).id)};
   async function ask(e,me){
     const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);
     if(e.text!==q||!e.asked){words(e,'');await rest(120);if(me!==run)return;

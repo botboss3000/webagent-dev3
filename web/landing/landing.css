@@ -1695,6 +1695,73 @@ body.rm .step{display:none}
 .lots button::before{content:"";width:8px;height:8px;border-radius:9px;background:var(--ink);opacity:.32;transition:width .45s cubic-bezier(.3,1.3,.5,1),opacity .3s,background .3s}
 .lots button[aria-pressed=true]::before{width:24px;opacity:1;background:var(--sc)}
 @media (max-width:759px){.lots{display:none}}
+/* Marlow on the street: the line is a chat input from the chat designer, with its handles, and beside the
+ * building are four looks and three little pages. --la accent, --lb paper, --lf ink, --ll line, --lr input corners */
+.hero{--la:#0e7c66;--lb:#fff;--lf:#13302a;--ll:#9ed3b4;--lr:28px;--lm:7px}
+.hero[data-look=playful]{--la:#c2255c;--lb:#fff3f7;--lf:#4a1230;--ll:#f0a3bf;--lr:28px;--lm:9px}
+.hero[data-look=bold]{--la:#c2410c;--lb:#15201d;--lf:#eef7f2;--ll:#c2410c;--lr:6px;--lm:1px}
+.hero[data-look=minimal]{--la:#3b5bdb;--lb:#fff;--lf:#1b2550;--ll:#c3cff6;--lr:14px;--lm:4px}
+.hero[data-look=playful] .b-salon{--ff:Nunito,Inter,sans-serif;--br:28px}
+.hero[data-look=bold] .b-salon{--ff:"Space Grotesk",Inter,sans-serif;--br:4px}
+.hero[data-look=minimal] .b-salon{--ff:Inter,sans-serif;--br:16px 16px 16px 3px}
+.hero[data-look] .b-salon{--b1:var(--lb);--b2:var(--lf);--b3:var(--ll);--sb:var(--la);--sf:#fff;--rb:var(--lb);--rf:var(--lf)}
+.hero[data-look] .bb.b-salon,.hero[data-look] .stf.b-salon p{transition:background-color .4s,color .4s,border-radius .4s,box-shadow .4s}
+.hero[data-look] .stf.b-salon .stq,.hero[data-look] .stf.b-salon .sta{transition:opacity .35s,transform .6s cubic-bezier(.2,1.5,.4,1),background-color .4s,color .4s}
+.hero[data-look=playful] .q-salon{--qw:700;--qf:Nunito,Inter,sans-serif}
+.hero[data-look=bold] .q-salon{--qw:600;--qs:.84;--qf:"Space Grotesk",Inter,sans-serif}
+.hero[data-look=minimal] .q-salon{--qw:500;--qs:.82;--qf:Inter,sans-serif}
+.say::before,.say::after{content:"";position:absolute;pointer-events:none;opacity:0;transition:opacity .4s,background-color .4s,border-radius .4s,box-shadow .4s}
+.say::before{z-index:-1;inset:-5px -8px 3px -18px;border-radius:var(--lr);background:var(--lb);box-shadow:inset 0 0 0 1.5px var(--ll),0 16px 30px -20px rgba(20,40,60,.6)}
+/* the designer's frame round whatever is picked */
+.say::after{inset:-10px -13px -2px -23px;border:1.5px dashed var(--la);--k:linear-gradient(var(--la) 0 0);background:var(--k) 0 0/7px 7px,var(--k) 100% 0/7px 7px,var(--k) 0 100%/7px 7px,var(--k) 100% 100%/7px 7px;background-repeat:no-repeat;background-origin:border-box;background-clip:border-box}
+.say[data-at=salon]::before{opacity:1;transition-delay:.35s,0s,0s,0s}.say[data-at=salon]::after{opacity:.75;transition-delay:.35s,0s,0s,0s}
+.hero[data-look=minimal] .say::before{border-radius:3px;box-shadow:inset 0 -2px 0 var(--la);background:color-mix(in srgb,var(--lb) 72%,transparent)}
+.say[data-at=salon] input,.say[data-at=salon] .gh .wo.q-salon{color:var(--lf)}
+.say[data-at=salon] input{padding-right:52px;caret-color:var(--la)}
+.say[data-at=salon] .wo.q-salon::after{background:var(--la)}
+.say .snd{position:absolute;right:0;top:3px;width:40px;height:40px;display:none;place-items:center;padding:0;border:0;border-radius:var(--lr);background:var(--la);color:#fff;transition:background-color .4s,border-radius .4s}
+.say[data-at=salon] .snd{display:grid}
+.say .snd svg{width:20px;height:20px;fill:currentColor}
+.hero[data-look=minimal] .snd{background:none;color:var(--la)}
+.desk{position:absolute;inset:0;z-index:2;overflow:hidden;pointer-events:none;visibility:hidden}
+.dk{position:absolute;left:0;top:0;width:330px;display:grid;gap:10px;color:var(--ink);will-change:transform}
+.dk-l{display:flex;align-items:center;font:600 13px/1 Inter,sans-serif}
+.dk-l span{margin-right:6px}
+.dk button{pointer-events:auto;border:0;background:none;color:inherit;padding:0;font:600 13px/1.2 Inter,sans-serif}
+.dk-l button{width:40px;height:40px;display:grid;place-items:center}
+.dk-l i{width:22px;height:22px;border-radius:50%;background:var(--c);box-shadow:0 0 0 2px #fff,0 0 0 3px rgba(20,40,40,.2);transition:transform .3s,box-shadow .3s}
+.dk-l [data-look=soft]{--c:#0e7c66}.dk-l [data-look=playful]{--c:#c2255c}.dk-l [data-look=bold]{--c:linear-gradient(135deg,#15201d 50%,#c2410c 0)}.dk-l [data-look=minimal]{--c:#3b5bdb}
+.dk-l [data-look=bold] i{border-radius:5px}
+.dk-l [aria-pressed=true] i{transform:scale(1.12);box-shadow:0 0 0 2px #fff,0 0 0 4.5px var(--ink)}
+.dk-p{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+.dk-p button{display:grid;gap:7px;justify-items:center;transition:transform .35s cubic-bezier(.3,1.7,.5,1)}
+.dk-p i{position:relative;display:block;width:100%;height:76px;border-radius:9px;background:#fbfff9;overflow:hidden;box-shadow:0 0 0 1.5px rgba(19,48,42,.22),0 14px 24px -16px rgba(20,40,40,.7)}
+.dk-p s{position:absolute;left:9px;height:5px;width:34%;border-radius:3px;background:#b9d3c6}
+.dk-p s:nth-child(1){left:0;top:0;width:100%;height:11px;border-radius:0;background:#0e7c66}
+.dk-p s:nth-child(2){top:20px;background:#5d8c7c;height:7px}.dk-p s:nth-child(3){top:33px;width:26%}
+.dk-p u{position:absolute;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;padding:5px;background:var(--lb);border-radius:var(--lm);box-shadow:0 0 0 1.5px var(--la);transition:background-color .4s,border-radius .4s,box-shadow .4s;text-decoration:none}
+.dk-p u::before{content:"";position:absolute;left:0;right:0;top:0;height:8px;background:var(--la);border-radius:var(--lm) var(--lm) 0 0;transition:background-color .4s}
+.dk-p b{height:7px;width:70%;border-radius:var(--lm);background:var(--ll);transition:background-color .4s,border-radius .4s}.dk-p b+b{align-self:flex-end;background:var(--la)}
+.dk-p [data-at=floating] u{right:7px;bottom:6px;width:36px;height:44px}
+.dk-p [data-at=panel] u{right:0;top:11px;bottom:0;width:38px;border-radius:0}
+.dk-p [data-at=panel] u::before{border-radius:0}
+.dk-p [data-at=page] u{left:9px;right:9px;bottom:7px;height:32px}
+.dk-p [data-at=page] b{display:none}.dk-p [data-at=page] b+b{display:block;width:44%}
+.dk button:active{transform:scale(.96)}
+@media (hover:hover){.dk-p button:hover{transform:translateY(-3px)}.dk-l button:hover i{transform:scale(1.12)}}
+.dk button:focus-visible,.snd:focus-visible{outline:2.5px solid var(--ink);outline-offset:2px;border-radius:10px}
+/* no room beside the building: under the line, or below the building on a short screen, over the whole width */
+.desk:not([data-fit=side]) .dk{left:max(20px,calc(50% - 270px));width:min(calc(100% - 40px),430px)}
+.desk:not([data-fit=side]) .dk{gap:4px}
+@media (max-width:759px){.dk-p i{height:70px}.desk[data-fit=below] .dk{gap:0}.desk[data-fit=below] .dk-p i{height:52px}.desk[data-fit=below] .dk-p button{gap:5px}.desk[data-fit=below] .dk-p [data-at=floating] u{height:33px;width:34px}.desk[data-fit=below] .dk-p [data-at=page] u{height:27px;bottom:5px}.desk[data-fit=below] .dk-p s:nth-child(2){top:15px;height:5px}.desk[data-fit=below] .dk-p b{height:5px}.desk[data-fit=below] .dk-p u::before{height:6px}.desk[data-fit=below] .dk-l button{height:36px}.hero[data-desk-below] .stf.b-salon{display:none}.say::after{inset:-9px -7px -2px -16px}.say::before{inset:-5px -3px 3px -12px}}
+@media (prefers-color-scheme:dark){
+  .hero{--lb:#17352c;--lf:#e3f4e8;--ll:#4f9c82}
+  .hero[data-look=playful]{--la:#e0457f;--lb:#3a1427;--lf:#ffe3ec;--ll:#a14468}
+  .hero[data-look=bold]{--la:#d9521a;--lb:#0b1210;--ll:#d9521a}
+  .hero[data-look=minimal]{--la:#5b78ee;--lb:#1a2140;--lf:#e4e9ff;--ll:#4a5fb8}
+  .dk-p i{background:#dfeee6}.dk-p s{background:#9dbcae}
+}
+@media (prefers-reduced-motion:reduce){.say::before,.say::after,.say .snd,.dk *,.hero[data-look] .b-salon,.hero[data-look] .b-salon p{transition:none!important}}
 @media (min-width:1000px){
   .counter{height:104px;margin-top:6px}
   .stf{width:min(100%,620px);font-size:15px}
@@ -1919,3 +1986,78 @@ html[data-motion="1"] :is(.fab,.fab *,.tag i,.stf button,.cords .fl),html[data-m
 html[data-motion="1"] .hero h1 .hd{transition:opacity .35s}
 /* the wide soft shadows are the slides' most costly part to paint */
 .stage:is([data-act="1"],[data-act="2"]) .slide:not(.s-print,.s-books,.s-lib,.s-dev) .card,.stage:is([data-act="1"],[data-act="2"]) :is(.s-resto,.s-vet,.s-admin) .chat{box-shadow:none}
+
+/* ===== hair salon: a small Marlow website, with the chat floating over it, beside it or in a box of it ===== */
+.s-salon .sl{grid-template-columns:clamp(316px,30vw,340px) minmax(0,1fr);grid-template-areas:"top top" "l chat";column-gap:clamp(20px,2.6vw,40px)}
+.s-salon .l{justify-content:safe center;gap:14px;padding:0}
+.s-salon .l>.card{align-self:stretch;width:auto;transform:none}
+.mw{--bar:32px;--pw:min(340px,46%);--chw:min(350px,calc(100% - 28px));--e:cubic-bezier(.3,.8,.3,1);grid-area:chat;position:relative;min-height:0;min-width:0;container-type:size;border-radius:18px;overflow:hidden;background:var(--mbg);color:var(--sink);--mbg:#fffdf8;--mln:rgba(19,48,42,.13);box-shadow:0 34px 70px -40px rgba(19,48,42,.55),0 0 0 1px var(--mln)}
+.site{position:absolute;inset:var(--bar) 0 0;transition:right .45s var(--e)}
+.sl:not(.min) .mw[data-place=panel] .site{right:var(--pw)}
+.adr{height:var(--bar);display:flex;align-items:center;gap:6px;padding:0 12px;border-bottom:1px solid var(--mln);background:color-mix(in srgb,var(--sink) 5%,transparent);position:relative}
+.adr i{width:9px;height:9px;border-radius:50%;background:color-mix(in srgb,var(--sink) 24%,transparent)}
+.adr span{margin-left:10px;font-size:12px;opacity:.65}
+.s-h{height:58px;display:flex;align-items:center;gap:20px;padding:0 28px;font-size:14px;white-space:nowrap;overflow:hidden}
+.s-h b{font:italic 600 24px/1 Fraunces,serif;margin-right:auto}
+.s-b{position:absolute;left:28px;right:28px;top:70px;display:grid;gap:22px;transition:left .45s var(--e)}
+.s-i h3{margin:0;max-width:13em;font:600 clamp(24px,4.4cqw,42px)/1.08 Fraunces,serif;letter-spacing:-.015em;text-wrap:balance}
+.s-i p{margin:10px 0 0;font-size:15px;line-height:1.45;opacity:.8}
+.s-p{list-style:none;margin:0;padding:0;max-width:430px}
+.s-p li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1px 14px;padding:10px 0;border-top:1px solid var(--mln);font-size:15px}
+.s-p b{font-weight:600}.s-p small{grid-row:2;font-size:13px;opacity:.7}.s-p span{grid-column:2;grid-row:1/3;align-self:center;font-weight:600}
+.s-b .card{max-width:430px;box-shadow:none;background:color-mix(in srgb,var(--sink) 6%,transparent)}
+.s-ask{position:absolute;left:28px;top:64px;margin:0;font:600 22px/1.2 Fraunces,serif;opacity:0;visibility:hidden}
+.mw[data-place=page] .s-ask{opacity:1;visibility:inherit;transition:opacity .3s .25s}
+.mw[data-place=page] .s-b{left:calc(50% + 14px)}
+/* the chat's place: only its edges and size change, so its conversation stays as it is */
+.s-salon .mw .chat{position:absolute;right:14px;bottom:14px;width:var(--chw);max-width:none;height:min(470px,calc(100% - var(--bar) - 28px));transition:right .45s var(--e),bottom .45s var(--e),width .45s var(--e),height .45s var(--e),background .45s,color .45s,border-radius .45s,font-size .3s}
+.s-salon .mw[data-place=panel] .chat{right:0;bottom:0;width:var(--pw);height:calc(100% - var(--bar));border-radius:0;box-shadow:-1px 0 0 var(--mln)}
+.s-salon .mw[data-place=page] .chat{right:calc(50% + 10px);bottom:22px;width:calc(50% - 38px);height:calc(100% - var(--bar) - 126px);box-shadow:0 0 0 1px var(--mln)}
+.s-salon .mw[data-place=page] .mini{display:none}
+.s-salon .sl.min .mw .chat{transition:transform .45s cubic-bezier(.55,0,.8,.2),opacity .25s .2s,visibility 0s .45s}
+.s-salon .dock{position:absolute;inset:0;justify-self:stretch;width:auto;max-width:none;min-height:0}
+.s-salon .behind{display:none}
+.s-salon .fab{right:16px;bottom:16px}.s-salon .toast{right:92px;bottom:22px}
+@container (max-width:719px){.s-h span:nth-of-type(n+2){display:none}.s-h{padding:0 18px}.s-b,.s-ask{left:18px}.s-b{right:18px}.mw[data-place=page] .s-b .card{display:none}.s-salon .mw[data-place=page] .chat{right:calc(50% + 4px);width:calc(50% - 22px)}}
+@container (max-width:559px){
+  .s-h{height:46px}.s-h span{display:none}
+  .s-b{top:54px;gap:14px}
+  .mw[data-place=page] .s-b{visibility:hidden}
+  .s-ask{top:50px}
+  .sl:not(.min) .mw[data-place=panel] .site{right:0}
+  .s-salon .mw .chat,.s-salon .mw[data-place=panel] .chat{right:10px;bottom:10px;width:calc(100% - 20px);height:calc(100% - var(--bar) - 56px)}
+  .s-salon .mw[data-place=panel] .chat{border-radius:26px;box-shadow:0 34px 70px -34px rgba(19,48,42,.55),0 0 0 1px var(--mln)}
+  .s-salon .mw[data-place=page] .chat{right:10px;bottom:10px;width:calc(100% - 20px);height:calc(100% - var(--bar) - 96px)}
+}
+@container (max-height:470px){.s-b .card{display:none}.s-b{gap:12px}}
+@container (max-height:590px){.mw .s-i p{display:none}}
+/* where it sits: a tiny page with the chat's spot filled in */
+.plc p{margin-top:10px!important;min-height:2.9em}
+.plc .og button{display:grid;justify-items:center;gap:6px;padding:9px 4px 7px;flex:1 1 0;white-space:nowrap}
+.pi{position:relative;width:38px;height:26px;border-radius:5px;box-shadow:inset 0 0 0 1.5px currentColor}
+.pi::after{content:"";position:absolute;background:currentColor;border-radius:2px}
+.pi[data-at=floating]::after{right:4px;bottom:4px;width:10px;height:12px}
+.pi[data-at=panel]::after{right:0;top:0;bottom:0;width:13px;border-radius:0 5px 5px 0}
+.pi[data-at=page]::after{left:7px;top:9px;width:15px;height:11px}
+/* how it looks: one row for each setting */
+.sty .presets{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.sty .presets button{min-height:44px;padding:6px 2px;flex-direction:column;justify-content:center;gap:4px;font-size:12.5px;border-radius:11px}
+.sty .presets button i{width:15px;height:15px}
+.sty .cr,.sty .cr:first-of-type{grid-template-columns:84px minmax(0,1fr);align-items:center;margin-top:9px}
+.sty .cr>span{font-size:13px;letter-spacing:0;text-transform:none;opacity:.8;font-weight:600;white-space:nowrap}
+.sty .og button{padding:0 3px;font-size:12.5px}
+.sty .og[data-k=font]{gap:1px}.sty .og[data-k=font] button{padding:0 1px;font-size:12px}
+.sty .og{flex-wrap:nowrap}.sty .sws{gap:0;justify-content:space-between;flex-wrap:nowrap}.sty .sws button{width:26px;height:26px}
+body.rm .mw{height:650px}
+@media (min-width:1000px) and (max-height:780px){.s-salon .l{gap:10px;justify-content:flex-start}.sty .cr,.sty .cr:first-of-type{margin-top:5px}.sty .og button{min-height:27px}.sty .presets button{min-height:38px}.plc p{margin-top:7px!important}.plc .og button{padding:6px 4px 5px}}
+@media (max-width:999px){
+  .s-salon .sl{grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "chat" "sides"}
+  .s-salon .sides{height:176px}
+  .plc p{min-height:0;margin-top:8px!important;font-size:13px}
+  .plc .og button{padding:9px 2px 7px;font-size:12.5px}
+  .sides .plc>*,.sides .sty>*{flex:none!important}
+  .sty .og{flex-wrap:wrap}
+}
+/* a small phone: the site keeps only its name, and the room goes to the chat */
+@media (max-width:999px) and (max-height:700px){.mw{--bar:0px}.adr{display:none}.s-salon .sides{height:118px}.plc p{display:none}.s-salon .sides .plc .og button{padding:6px 2px 5px;gap:4px;font-size:12px}}
+@media (prefers-color-scheme:dark){.mw{--mbg:#12251f;--mln:rgba(227,244,232,.16)}}

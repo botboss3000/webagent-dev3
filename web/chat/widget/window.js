@@ -200,6 +200,21 @@ export function createFloatingChat({panel,profile={},storageKey='webagent.widget
   h.addEventListener('keydown',e=>{const box=asPanel()?panelBox(profile,panelWidth):null,step={ArrowLeft:-16,ArrowRight:16}[e.key];if(!box||!step)return;e.preventDefault();panelWidth=box.width+(box.side==='left'?step:-step);layout()})}
  window.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('resize',fit);globalThis.visualViewport?.addEventListener('scroll',fit);api.setProfile(profile);return api;
 }
+/** The shell of a chat that fills a box in the website's own page (data-target): always open, without a launcher, moving, resizing or closing. It answers the same calls as createFloatingChat, so the loader drives both alike; open() with focus brings the box into view. */
+export function createInlineChat({panel,profile={},container,feedback}){
+ const shell=document.createElement('section');shell.className='wa-chat-window';shell.dataset.inline='';shell.tabIndex=-1;shell.setAttribute('aria-label','Chat');
+ const disposeFeedback=mountControlFeedback(shell,{vibrate:feedback});
+ const content=document.createElement('div');content.className='wa-chat-window-content';content.append(panel);shell.append(content);
+ // Invisible until the chat reports its card's corners, like a floating window's first open; its place on the page is kept.
+ shell.style.visibility='hidden';container.append(shell);
+ const reveal=()=>{clearTimeout(timer);shell.style.visibility=''},timer=setTimeout(reveal,LOOK_WAIT_MS),still=()=>{};
+ const api={open({focus=true}={}){if(!focus)return;reveal();shell.scrollIntoView({block:'nearest',behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'auto':'smooth'});shell.focus({preventScroll:true})},
+ minimize:still,close:still,setExtraWidth:still,isOpen:()=>true,isPanel:()=>false,pushes:()=>false,
+ setProfile(next){profile=next||{};applyWindowStyle(shell,profile)},
+ handle(detail={}){if(detail.action!=='look')return;const radius=String(detail.radius||''),ok=/^\d+(\.\d+)?px( \d+(\.\d+)?px){0,3}$/.test(radius);shell.dataset.look=String(ok);if(ok)shell.style.borderRadius=radius;else applyWindowStyle(shell,profile);requestAnimationFrame(()=>requestAnimationFrame(reveal))},
+ destroy(){clearTimeout(timer);disposeFeedback();shell.remove()}};
+ api.setProfile(profile);return api;
+}
 // Page triggers (docs/widget-triggers.md), used by the website loader (embed/loader.js); the app's
 // own corner chat (shell/site-chat.js) does not watch the page.
 

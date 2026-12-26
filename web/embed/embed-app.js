@@ -174,6 +174,8 @@ function setPanel(side) {
   if (side) document.documentElement.dataset.embedPanel = side;
   else delete document.documentElement.dataset.embedPanel;
 }
+// A chat inside a box of the website's page (the loader's data-target) stands still and stays open: no window buttons.
+if (params.get('layout') === 'inline') document.documentElement.dataset.embedInline = '';
 if (sidePanel) setPanel(params.get('side') || descriptor.widget?.panel?.side || 'right');
 /** The widget's chat files as this website draws them: a side panel's header gains Close when it has none. */
 function chatFiles(files) {
