@@ -1,6 +1,5 @@
 #![allow(clippy::unwrap_used)]
 use super::*;
-use webagent_person_requests::requests::Waiting;
 
 /// An ask in chat `chat` that stands at `state`.
 pub(crate) fn ask(state: State) -> Ask {
@@ -19,8 +18,13 @@ pub(crate) fn ask(state: State) -> Ask {
     }
 }
 
+/// The words of a request to the person, which name its link.
+fn for_person(ask: &Ask) -> Option<String> {
+    (ask.state == State::Waiting).then(|| "Give them this link".to_owned())
+}
+
 fn says(ask: &Ask) -> String {
-    status(ask)["message"]["parts"][0]["text"]
+    status_with(ask, for_person(ask))["message"]["parts"][0]["text"]
         .as_str()
         .unwrap_or_default()
         .to_owned()
@@ -38,7 +42,7 @@ fn every_state_has_its_a2a_name_and_none_asks_the_caller_for_input() {
         (State::Rejected, "REJECTED", true),
     ] {
         let ask = ask(state);
-        let status = status(&ask);
+        let status = status_with(&ask, for_person(&ask));
         assert_eq!(status["state"], format!("TASK_STATE_{name}"));
         assert_eq!(status["timestamp"], "1970-01-01T00:00:01.500Z");
         assert_eq!(!says(&ask).is_empty(), speaks, "{name}");
@@ -47,17 +51,10 @@ fn every_state_has_its_a2a_name_and_none_asks_the_caller_for_input() {
 }
 
 #[test]
-fn a_waiting_task_names_the_need_and_an_uncertain_write_is_told() {
-    let mut waiting = ask(State::Waiting);
-    waiting.waiting = Some(Waiting {
-        id: "secret-request-id".into(),
-        kind: "approval".into(),
-        need: "Allow the agent to send a mail.".into(),
-        expires_at: None,
-    });
-    let text = says(&waiting);
-    assert!(text.contains("Allow the agent to send a mail.") && text.contains("GetTask"));
-    assert!(!status(&waiting).to_string().contains("secret-request-id"));
+fn a_request_answered_just_now_reads_as_working_and_an_uncertain_write_is_told() {
+    let answered = status_with(&ask(State::Waiting), None);
+    assert_eq!(answered["state"], "TASK_STATE_WORKING");
+    assert!(answered.get("message").is_none());
 
     let mut unsure = ask(State::Working);
     unsure.uncertain = true;

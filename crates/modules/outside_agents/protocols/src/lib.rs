@@ -1,19 +1,24 @@
 //! Outside agents use this app's agent (docs/outside-agents/protocols.md). So far this is the
 //! shared core of an ask (one message an outside agent sends to the agent, followed until its
 //! answer), the check every request passes first, the two MCP addresses (one asks the agent, the
-//! other runs its tools directly) and the A2A address, which asks.
+//! other runs its tools directly) and the A2A address, which asks, with its call-backs.
 mod a2a;
 mod a2a_card;
 mod a2a_stream;
 mod a2a_task;
 mod a2a_wire;
 mod asks;
+mod callbacks;
+mod callbacks_sender;
+mod callbacks_store;
 mod caller;
 mod mcp;
+mod person;
 mod store;
 
 pub use a2a::a2a_router;
 pub use asks::{ask, cancel, read, Ask, Asked, Message};
+pub use callbacks::{Network, Post};
 pub use store::{schema, State};
 
 use axum::Router;
@@ -113,8 +118,14 @@ pub enum Admitted {
     Held(String),
 }
 
-/// Make the tables once. Until they are there every ask fails, and nothing else does.
-pub async fn service(app: App) {
+/// Make the tables once, then send call-backs until the app stops. Until the tables are there
+/// every ask fails, and nothing else does.
+pub async fn service<P: ChatPort + 'static, N: Post + 'static>(
+    app: App,
+    chats: &'static P,
+    net: &'static N,
+    origin: fn() -> Option<String>,
+) {
     while let Err(error) = schema(&app.store.app_pool).await {
         tracing::warn!(%error, "Tables for outside asks not made");
         tokio::select! {
@@ -122,4 +133,5 @@ pub async fn service(app: App) {
             () = tokio::time::sleep(RETRY) => {}
         }
     }
+    callbacks_sender::run(app, chats, net, origin).await;
 }

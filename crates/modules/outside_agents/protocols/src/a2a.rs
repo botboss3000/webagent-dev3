@@ -6,7 +6,9 @@ use crate::a2a_wire::{
     history, id, result, Fault, Sent, INVALID_REQUEST, PARSE_ERROR, UNKNOWN_METHOD,
 };
 use crate::asks::{ask_with_files, cancel, read, Ask, Asked, Message};
+use crate::callbacks::{self, Checked, Post};
 use crate::caller::{caller, Caller, Refusal};
+use crate::person::held;
 use crate::{a2a_card, ChatPort};
 use axum::body::{to_bytes, Body};
 use axum::extract::{Path, Request};
@@ -24,9 +26,11 @@ use webagent_outside_agents::Way;
 const MAX_BODY: usize = 2 * 1024 * 1024;
 const VERSION: &str = "a2a-version";
 
-/// The A2A addresses. `origin` gives this installation's public address.
-pub fn a2a_router<P: ChatPort + 'static>(
+/// The A2A addresses. `origin` gives this installation's public address, and `net` reaches the
+/// addresses that callers want to be told at.
+pub fn a2a_router<P: ChatPort + 'static, N: Post + 'static>(
     chats: &'static P,
+    net: &'static N,
     origin: fn() -> Option<String>,
 ) -> Router<App> {
     let card = move |State(app): State<App>, Path(agent): Path<String>| async move {
@@ -37,7 +41,7 @@ pub fn a2a_router<P: ChatPort + 'static>(
         }
     };
     let call = move |State(app): State<App>, Path(agent): Path<String>, request: Request| async move {
-        serve(&app, chats, origin().as_deref(), &agent, request).await
+        serve(&app, chats, net, origin().as_deref(), &agent, request).await
     };
     // The card takes no token: from it an app learns how to sign in.
     Router::new()
@@ -45,9 +49,10 @@ pub fn a2a_router<P: ChatPort + 'static>(
         .route("/a/{agent}/a2a/.well-known/agent-card.json", get(card))
 }
 
-async fn serve<P: ChatPort + 'static>(
+async fn serve<P: ChatPort + 'static, N: Post>(
     app: &App,
     chats: &'static P,
+    net: &N,
     origin: Option<&str>,
     agent: &str,
     request: Request,
@@ -62,7 +67,7 @@ async fn serve<P: ChatPort + 'static>(
         Err((status, fault)) => return fault.answer_with(status),
     };
     let answer = if version_ok(&parts) {
-        call.run(caller, chats).await
+        call.run(caller, chats, net).await
     } else {
         Err(Fault::version())
     };
@@ -135,18 +140,19 @@ impl Call {
         Some(Self { id, method, params })
     }
 
-    async fn run<P: ChatPort + 'static>(
+    async fn run<P: ChatPort + 'static, N: Post>(
         &self,
         caller: Caller,
         chats: &'static P,
+        net: &N,
     ) -> Result<Response, Fault> {
         let (app, from) = (&caller.app, &caller.connection);
         if !self.params.is_object() {
             return Err(Fault::field("params", "An object is expected"));
         }
         let answer = match self.method.as_str() {
-            "SendMessage" => return self.send(caller, chats, false).await,
-            "SendStreamingMessage" => return self.send(caller, chats, true).await,
+            "SendMessage" => return self.send(caller, chats, net, false).await,
+            "SendStreamingMessage" => return self.send(caller, chats, net, true).await,
             "SubscribeToTask" => {
                 let ask = self.task(&caller, chats).await?;
                 if ask.state.ended() {
@@ -164,7 +170,7 @@ impl Call {
                     ..WHOLE
                 };
                 let ask = self.task(&caller, chats).await?;
-                task(app, &ask, shown, &mut room()).await?
+                task(&caller, &ask, shown, &mut room()).await?
             }
             "CancelTask" => {
                 if self.task(&caller, chats).await?.state.ended() {
@@ -174,34 +180,64 @@ impl Call {
                 let ask = cancel(app, chats, from, id).await?;
                 caller.wake().await;
                 let ask = ask.ok_or_else(Fault::unknown_task)?;
-                task(app, &ask, WHOLE, &mut room()).await?
+                task(&caller, &ask, WHOLE, &mut room()).await?
             }
-            "ListTasks" => tasks(app, chats, from, &self.params).await?,
+            "ListTasks" => tasks(&caller, chats, &self.params).await?,
             "GetExtendedAgentCard" => a2a_card::full(app, &caller.origin, &from.agent_id).await?,
-            "CreateTaskPushNotificationConfig"
-            | "GetTaskPushNotificationConfig"
-            | "ListTaskPushNotificationConfigs"
-            | "DeleteTaskPushNotificationConfig" => return Err(Fault::no_callbacks()),
+            "CreateTaskPushNotificationConfig" => {
+                let ask = self.named(&caller, chats, "taskId").await?;
+                if ask.state.ended() {
+                    return Err(callbacks::ended());
+                }
+                callbacks::create(&caller, net, &ask.id, &self.params).await?
+            }
+            "GetTaskPushNotificationConfig" => {
+                let ask = self.named(&caller, chats, "taskId").await?;
+                callbacks::get(&caller, &ask.id, &self.params).await?
+            }
+            "ListTaskPushNotificationConfigs" => {
+                let ask = self.named(&caller, chats, "taskId").await?;
+                callbacks::list(&caller, &ask.id).await?
+            }
+            "DeleteTaskPushNotificationConfig" => {
+                let ask = self.named(&caller, chats, "taskId").await?;
+                callbacks::delete(&caller, &ask.id, &self.params).await?
+            }
             _ => return Err(Fault::plain(UNKNOWN_METHOD, "Unknown method")),
         };
         Ok(Json(result(&self.id, &answer)).into_response())
     }
 
     fn task_id(&self) -> Result<&str, Fault> {
-        id(&self.params, "id", "id")?.ok_or_else(|| Fault::field("id", "An id is required"))
+        self.id_in("id")
+    }
+
+    fn id_in(&self, field: &str) -> Result<&str, Fault> {
+        id(&self.params, field, field)?.ok_or_else(|| Fault::field(field, "An id is required"))
     }
 
     /// The task the request names, which must belong to the caller's line.
     async fn task<P: ChatPort>(&self, caller: &Caller, chats: &P) -> Result<Ask, Fault> {
-        read(&caller.app, chats, &caller.connection, self.task_id()?)
+        self.named(caller, chats, "id").await
+    }
+
+    /// The task whose id stands in `field`.
+    async fn named<P: ChatPort>(
+        &self,
+        caller: &Caller,
+        chats: &P,
+        field: &str,
+    ) -> Result<Ask, Fault> {
+        read(&caller.app, chats, &caller.connection, self.id_in(field)?)
             .await?
             .ok_or_else(Fault::unknown_task)
     }
 
-    async fn send<P: ChatPort + 'static>(
+    async fn send<P: ChatPort + 'static, N: Post>(
         &self,
         caller: Caller,
         chats: &'static P,
+        net: &N,
         stream: bool,
     ) -> Result<Response, Fault> {
         let sent = Sent::read(&self.params)?;
@@ -217,6 +253,14 @@ impl Call {
         let waits = stream || !sent.immediately;
         // Taken first: without a place nothing is started.
         let slot = waits.then(|| slot(&caller)).transpose()?;
+        // Checked first, too: a message with an address that is not taken starts nothing.
+        let wanted = &self.params["configuration"]["taskPushNotificationConfig"];
+        let callback = if wanted.is_null() {
+            None
+        } else {
+            let at = "configuration.taskPushNotificationConfig";
+            Some(Checked::new(&caller, net, wanted, at, None).await?)
+        };
 
         // On its own, so that a caller who hangs up does not cut an admission in the middle.
         let sender = caller.clone();
@@ -229,7 +273,16 @@ impl Call {
             let from = &sender.connection;
             let asked = ask_with_files(&sender.app, chats, from, message, &sent.files).await;
             sender.wake().await;
-            asked
+            match (asked, callback) {
+                (Ok(Asked::Ask(ask)), Some(callback)) => {
+                    // Not kept for a task that has ended: this answer tells its end.
+                    callback.save(&sender, &ask.id).await?;
+                    // Read after that, so that a change before it is in the answer.
+                    let ask = read(&sender.app, chats, from, &ask.id).await?;
+                    Ok(ask.map_or(Asked::UnknownChat, Asked::Ask))
+                }
+                (asked, _) => asked,
+            }
         });
         let ask = match asked.await.map_err(anyhow::Error::from)?? {
             Asked::Ask(ask) => ask,
@@ -243,7 +296,7 @@ impl Call {
                 Ok(watch.answer(ask))
             };
         }
-        let task = task(&caller.app, &ask, shown, &mut room()).await?;
+        let task = task(&caller, &ask, shown, &mut room()).await?;
         Ok(Json(result(&self.id, &json!({"task":task}))).into_response())
     }
 }
@@ -284,11 +337,10 @@ async fn not_taken(caller: &Caller, asked: Asked) -> Fault {
             Fault::field("message.messageId", text)
         }
         Asked::UnknownChat => Fault::unknown_context(),
-        Asked::Held(_) => {
-            let text = "The person stopped your work with this agent. Only they can let it \
-                        continue, in the app. Do not try again until they tell you to.";
-            Fault::own(-32004, "STOPPED_BY_PERSON", text, json!({}))
-        }
+        Asked::Held(request) => match held(caller, &request, "SendMessage").await {
+            Ok(text) => Fault::own(-32004, "STOPPED_BY_PERSON", &text, json!({})),
+            Err(error) => error.into(),
+        },
         Asked::Closed(_) => match caller.still_open().await {
             Err(refusal) => refusal.into(),
             Ok(()) => Fault::refused("Access changed. Try again.".into()),

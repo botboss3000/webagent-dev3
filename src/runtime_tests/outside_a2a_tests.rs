@@ -6,24 +6,110 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use webagent_files_host_storage::attachments::AttachmentStoreExt as _;
 use webagent_outside_agents::{Connection, EndReason, Way};
-use webagent_outside_protocols::{a2a_router, schema};
+use webagent_outside_agents_host::{Answer, Failure};
+use webagent_outside_protocols::{a2a_router, schema, Post};
 
 const ADDRESS: &str = "/a/shared_default/a2a";
 
 /// The app as an outside agent that signed in sees it.
-struct Outside {
+pub(super) struct Outside {
     _root: TempDir,
-    app: App,
-    from: Connection,
+    pub app: App,
+    pub from: Connection,
     token: String,
+    /// The other side of its call-backs.
+    pub net: &'static Receiver,
 }
 
-fn addresses(app: &App) -> Router {
-    a2a_router(&Chats, || Some("https://app.example".into())).with_state(app.clone())
+/// The internet as these tests know it: every address leads here.
+pub(super) struct Receiver {
+    /// Whether it returns the code it is asked for; otherwise it repeats the whole message.
+    pub returns: std::sync::atomic::AtomicBool,
+    /// Its status for everything but the code check.
+    pub status: std::sync::atomic::AtomicU16,
+    /// Everything it was sent.
+    pub seen: std::sync::Mutex<Vec<(String, axum::http::HeaderMap, Vec<u8>)>>,
+}
+
+impl Receiver {
+    /// The bodies that were no code check.
+    pub fn told(&self) -> Vec<Value> {
+        self.bodies(false)
+    }
+
+    /// The code checks.
+    pub fn asked(&self) -> Vec<Value> {
+        self.bodies(true)
+    }
+
+    fn bodies(&self, checks: bool) -> Vec<Value> {
+        let seen = self.seen.lock().unwrap();
+        seen.iter()
+            .map(|(_, _, body)| serde_json::from_slice::<Value>(body).unwrap())
+            .filter(|body| (body["type"] == "verification") == checks)
+            .collect()
+    }
+}
+
+impl Post for Receiver {
+    async fn post(
+        &self,
+        url: &reqwest::Url,
+        headers: axum::http::HeaderMap,
+        body: Vec<u8>,
+        _limit: std::time::Duration,
+        _most: usize,
+    ) -> Result<Answer, Failure> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let sent: Value = serde_json::from_slice(&body).unwrap();
+        let answer = if sent["type"] != "verification" {
+            Answer {
+                status: self.status.load(SeqCst),
+                body: Vec::new(),
+            }
+        } else if self.returns.load(SeqCst) {
+            Answer {
+                status: 200,
+                body: json!({"challenge":sent["challenge"]}).to_string().into(),
+            }
+        } else {
+            Answer {
+                status: 200,
+                body: body.clone(),
+            }
+        };
+        let mut seen = self.seen.lock().unwrap();
+        seen.push((url.to_string(), headers, body));
+        Ok(answer)
+    }
+}
+
+pub(super) fn origin() -> Option<String> {
+    Some("https://app.example".into())
+}
+
+fn addresses(app: &App, net: &'static Receiver) -> Router {
+    a2a_router(&Chats, net, origin).with_state(app.clone())
+}
+
+fn receiver() -> &'static Receiver {
+    Box::leak(Box::new(Receiver {
+        returns: true.into(),
+        status: 200.into(),
+        seen: std::sync::Mutex::new(Vec::new()),
+    }))
 }
 
 async fn answer(app: &App, request: Request<Body>) -> (StatusCode, Vec<u8>) {
-    let response = addresses(app).oneshot(request).await.unwrap();
+    answer_with(app, receiver(), request).await
+}
+
+async fn answer_with(
+    app: &App,
+    net: &'static Receiver,
+    request: Request<Body>,
+) -> (StatusCode, Vec<u8>) {
+    let response = addresses(app, net).oneshot(request).await.unwrap();
     let status = response.status();
     let body = axum::body::to_bytes(response.into_body(), 4 << 20).await;
     (status, body.unwrap().to_vec())
@@ -37,7 +123,7 @@ async fn card(app: &App, agent: &str) -> (StatusCode, Value) {
 }
 
 impl Outside {
-    async fn new() -> Self {
+    pub async fn new() -> Self {
         Self::by(Way::A2a).await
     }
 
@@ -50,7 +136,15 @@ impl Outside {
             app,
             from,
             token,
+            net: receiver(),
         }
+    }
+
+    /// The answer to one request with its HTTP status, which a refusal at the door changes.
+    pub async fn sent(&self, method: &str, params: &Value) -> (StatusCode, Value) {
+        let request = self.request(ADDRESS, method, params);
+        let (status, body) = answer_with(&self.app, self.net, request).await;
+        (status, serde_json::from_slice(&body).unwrap())
     }
 
     fn request(&self, address: &str, method: &str, params: &Value) -> Request<Body> {
@@ -63,10 +157,9 @@ impl Outside {
             .unwrap()
     }
 
-    async fn call(&self, method: &str, params: Value) -> Value {
-        let (status, body) = answer(&self.app, self.request(ADDRESS, method, &params)).await;
+    pub async fn call(&self, method: &str, params: Value) -> Value {
+        let (status, answer) = self.sent(method, &params).await;
         assert_eq!(status, StatusCode::OK);
-        let answer: Value = serde_json::from_slice(&body).unwrap();
         assert_eq!(
             (&answer["jsonrpc"], &answer["id"]),
             (&json!("2.0"), &json!("r1"))
@@ -74,14 +167,14 @@ impl Outside {
         answer
     }
 
-    async fn done(&self, method: &str, params: Value) -> Value {
+    pub async fn done(&self, method: &str, params: Value) -> Value {
         let answer = self.call(method, params).await;
         assert!(answer["error"].is_null(), "{answer}");
         answer["result"].clone()
     }
 
     /// The code and the reason of the refusal.
-    async fn refused(&self, method: &str, params: Value) -> (i64, String) {
+    pub async fn refused(&self, method: &str, params: Value) -> (i64, String) {
         let answer = self.call(method, params).await;
         let error = &answer["error"];
         let reason = error["data"][0]["reason"].as_str().unwrap_or_default();
@@ -89,11 +182,11 @@ impl Outside {
     }
 
     /// The task of a message that is not waited for.
-    async fn send(&self, id: &str, parts: Value) -> Value {
+    pub async fn send(&self, id: &str, parts: Value) -> Value {
         self.done("SendMessage", message(id, parts)).await["task"].clone()
     }
 
-    async fn run_of(&self, task: &Value) -> String {
+    pub async fn run_of(&self, task: &Value) -> String {
         sqlx::query_scalar("SELECT run_id FROM outside_ask WHERE id=?")
             .bind(task["id"].as_str())
             .fetch_one(&self.app.store.app_pool)
@@ -105,13 +198,16 @@ impl Outside {
     async fn events(&self, task: &Value) -> Body {
         let params = json!({"id":task["id"]});
         let request = self.request(ADDRESS, "SubscribeToTask", &params);
-        let response = addresses(&self.app).oneshot(request).await.unwrap();
+        let response = addresses(&self.app, self.net)
+            .oneshot(request)
+            .await
+            .unwrap();
         assert_eq!(response.headers()["content-type"], "text/event-stream");
         response.into_body()
     }
 }
 
-fn message(id: &str, parts: Value) -> Value {
+pub(super) fn message(id: &str, parts: Value) -> Value {
     json!({"message":{"messageId":id,"role":"ROLE_USER","parts":parts},
         "configuration":{"returnImmediately":true}})
 }
@@ -128,7 +224,7 @@ async fn told(body: Body) -> Vec<Value> {
 }
 
 /// Let the engine finish `run` with the answer "Forty-two.".
-async fn finish(app: &App, run: &str) {
+pub(super) async fn finish(app: &App, run: &str) {
     use axum::routing::post;
     let event = json!({"type":"response.completed","response":{
         "status":"completed","output":[{"type":"message","role":"assistant",
@@ -165,7 +261,7 @@ async fn the_public_card_never_tells_which_agents_exist() {
     let (status, known) = card(app, "shared_default").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(known["name"], "WebAgent agent");
-    assert_eq!(known["capabilities"]["pushNotifications"], false);
+    assert_eq!(known["capabilities"]["pushNotifications"], true);
     assert_eq!(
         known["supportedInterfaces"][0]["url"],
         format!("https://app.example{ADDRESS}")
@@ -371,7 +467,7 @@ async fn a_token_opens_its_own_address_alone_and_other_requests_start_nothing() 
     assert_eq!(old["error"]["code"], -32009);
     for (method, code) in [
         ("message/send", -32601),
-        ("CreateTaskPushNotificationConfig", -32003),
+        ("CreateTaskPushNotificationConfig", -32602),
         ("GetTask", -32602),
     ] {
         let (found, _) = outside.refused(method, json!({})).await;
@@ -445,4 +541,186 @@ async fn files_travel_both_ways_and_a_refused_message_leaves_none() {
         store.attachment_bytes(&record).await.unwrap(),
         b"Source fact 42"
     );
+}
+
+/// Let the run of `task` ask the person to fill in a form; the row's id is `id`.
+pub(super) async fn ask_person(outside: &Outside, task: &Value, id: &str) {
+    use webagent_person_requests::requests::{open_in, NewRequest};
+    let store = &outside.app.store;
+    let run = outside.app.run(&outside.run_of(task).await).await.unwrap();
+    let request = NewRequest {
+        id,
+        session_id: run["session_id"].as_str().unwrap(),
+        run_id: run["id"].as_str().unwrap(),
+        call_id: id,
+        kind: "form",
+        outside: &run["outside"],
+        expires_at: None,
+        tool: "write_component",
+        need: "Fill in the form in the chat.",
+    };
+    let mut tx = store.pool.begin().await.unwrap();
+    assert!(open_in(&mut tx, store, &request).await.unwrap());
+    tx.commit().await.unwrap();
+}
+
+/// End request `id` as the person's answer to it does.
+async fn person_answers(outside: &Outside, id: &str) {
+    use webagent_person_requests::requests::{settle_in, State};
+    let store = &outside.app.store;
+    let mut tx = store.pool.begin().await.unwrap();
+    let done = settle_in(&mut tx, store, id, State::Completed, &json!({})).await;
+    assert!(done.unwrap());
+    tx.commit().await.unwrap();
+}
+
+/// What a status says, and the link in it.
+pub(super) fn words(status: &Value) -> (String, Option<String>) {
+    let text = status["message"]["parts"][0]["text"].as_str();
+    let text = text.unwrap_or_default().to_owned();
+    let link = text
+        .split_once("https://app.example/handover#")
+        .and_then(|(_, rest)| rest.split_once(' '))
+        .map(|(token, _)| token.to_owned());
+    (text, link)
+}
+
+#[tokio::test]
+async fn a_waiting_task_gives_the_link_for_the_person_and_nothing_to_approve_with() {
+    let outside = Outside::new().await;
+    let hello = json!([{"text":"Hello"}]);
+    let task = outside.send("m-1", hello.clone()).await;
+    ask_person(&outside, &task, "the-row").await;
+    let read = || outside.done("GetTask", json!({"id":task["id"]}));
+
+    let waiting = read().await;
+    assert_eq!(waiting["status"]["state"], "TASK_STATE_AUTH_REQUIRED");
+    let (text, link) = words(&waiting["status"]);
+    assert!(text.starts_with(
+        "This needs the person you are working for: Fill in the form in the chat.\n\
+         Give them this link and ask them to open it: https://app.example/handover#"
+    ));
+    assert!(text.contains("Do not open it yourself.") && text.contains("call GetTask"));
+    assert!(!waiting.to_string().contains("the-row"));
+    let link = link.unwrap();
+
+    // Every way to look gives the same link: another look, the list, the message sent again and
+    // waited for, and a stream, which stays open.
+    assert_eq!(words(&read().await["status"]).1.as_ref(), Some(&link));
+    let list = outside.done("ListTasks", json!({})).await;
+    assert_eq!(words(&list["tasks"][0]["status"]).1.as_ref(), Some(&link));
+    let mut again = message("m-1", hello);
+    again["configuration"] = Value::Null;
+    let again = outside.done("SendMessage", again).await;
+    assert_eq!(words(&again["task"]["status"]).1.as_ref(), Some(&link));
+    let events = tokio::spawn(told(outside.events(&task).await));
+
+    // A message is no answer to it.
+    let mut yes = message("m-2", json!([{"text":"Approved"}]));
+    yes["message"]["taskId"] = task["id"].clone();
+    let (_, reason) = outside.refused("SendMessage", yes).await;
+    assert_eq!(reason, "TASK_BUSY");
+    assert_eq!(read().await["status"]["state"], "TASK_STATE_AUTH_REQUIRED");
+    assert!(!events.is_finished());
+
+    person_answers(&outside, "the-row").await;
+    finish(&outside.app, &outside.run_of(&task).await).await;
+    let ended = read().await;
+    assert_eq!(ended["status"]["state"], "TASK_STATE_COMPLETED");
+    let events = events.await.unwrap();
+    assert_eq!(words(&events[0]["task"]["status"]).1, Some(link));
+    let end = &events.last().unwrap()["statusUpdate"]["status"];
+    assert_eq!(end["state"], "TASK_STATE_COMPLETED");
+}
+
+#[tokio::test]
+async fn a_new_link_comes_when_the_last_ran_out_or_its_page_may_be_lost() {
+    let outside = Outside::new().await;
+    let pool = &outside.app.store.app_pool;
+    let task = outside.send("m-1", json!([{"text":"Hello"}])).await;
+    ask_person(&outside, &task, "the-row").await;
+    let look = || async {
+        let task = outside.done("GetTask", json!({"id":task["id"]})).await;
+        assert_eq!(task["status"]["state"], "TASK_STATE_AUTH_REQUIRED");
+        words(&task["status"])
+    };
+    let change = |change: &'static str, at: i64| async move {
+        let done = sqlx::query(change).bind(at).execute(pool).await.unwrap();
+        assert_eq!(done.rows_affected(), 1);
+    };
+    let at = i64::try_from(now()).unwrap();
+    let first = look().await.1.unwrap();
+
+    // Opened just now: the person is on the page, so no link would help them.
+    change("UPDATE handover_links SET used_at=?", at).await;
+    let (text, link) = look().await;
+    assert_eq!(link, None);
+    assert!(text.contains("They opened the link at") && text.contains("call GetTask"));
+    change("UPDATE handover_links SET used_at=?", at - 4 * 60).await;
+    assert_eq!(look().await.1, None);
+
+    // Five minutes later, and the request still waits.
+    change("UPDATE handover_links SET used_at=?", at - 5 * 60).await;
+    let second = look().await.1.unwrap();
+    assert_ne!(second, first);
+    assert_eq!(look().await.1.as_ref(), Some(&second));
+
+    // Not opened within its hour.
+    change(
+        "UPDATE handover_links SET expires_at=? WHERE used_at IS NULL",
+        at - 1,
+    )
+    .await;
+    let third = look().await.1.unwrap();
+    assert_ne!(third, second);
+
+    // The request had all its links.
+    for number in 3..24 {
+        sqlx::query(
+            "INSERT INTO handover_links(token_hash,link_id,who,user_id,session_id,agent_id,\
+             request_id,connection_id,created_at,expires_at,ended_at) \
+             SELECT randomblob(32),?,who,user_id,session_id,agent_id,request_id,connection_id,1,\
+             1,1 FROM handover_links LIMIT 1",
+        )
+        .bind(format!("used-up-{number}"))
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+    assert_eq!(look().await.1, Some(third));
+    change(
+        "UPDATE handover_links SET expires_at=? WHERE used_at IS NULL AND ended_at IS NULL",
+        at - 1,
+    )
+    .await;
+    let (text, link) = look().await;
+    assert_eq!(link, None);
+    assert!(text.contains("all the links it may have") && text.contains("CancelTask"));
+}
+
+#[tokio::test]
+async fn after_a_stop_the_refusal_brings_the_link_that_lets_it_go_on() {
+    let outside = Outside::new().await;
+    let task = outside.send("m-1", json!([{"text":"Hello"}])).await;
+    let chat = task["contextId"].as_str().unwrap().to_owned();
+    let stopped = crate::api::session_stop::stop(
+        State(outside.app.clone()),
+        Path(chat),
+        Json(json!({"client_request_id":uuid()})),
+    )
+    .await;
+    assert!(stopped.is_ok());
+    let hello = || message("m-2", json!([{"text":"And now?"}]));
+    let answer = outside.call("SendMessage", hello()).await;
+    let error = &answer["error"];
+    assert_eq!(error["data"][0]["reason"], "STOPPED_BY_PERSON");
+    let text = error["message"].as_str().unwrap();
+    assert!(text.starts_with(
+        "The person stopped this. Ask them. If they want you to go on, give them this link: \
+         https://app.example/handover#"
+    ));
+    assert!(text.ends_with("call SendMessage again."));
+    assert_eq!(outside.call("SendMessage", hello()).await, answer);
+    let list = outside.done("ListTasks", json!({})).await;
+    assert_eq!(list["totalSize"], 1);
 }

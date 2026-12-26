@@ -142,7 +142,10 @@ async fn both_generations_learn_the_same_three_tools() {
     assert_eq!(status, StatusCode::OK);
     let found = &found["result"];
     assert_eq!(found["supportedVersions"], json!([CURRENT]));
-    assert_eq!(found["capabilities"], json!({"tools":{}}));
+    assert_eq!(
+        found["capabilities"],
+        json!({"tools":{},"extensions":{"io.modelcontextprotocol/tasks":{}}})
+    );
     assert_eq!(found["cacheScope"], "private");
     assert_eq!(
         found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
@@ -177,7 +180,8 @@ async fn both_generations_learn_the_same_three_tools() {
     for (current, method, status) in [
         (true, "ping", StatusCode::NOT_FOUND),
         (true, "initialize", StatusCode::NOT_FOUND),
-        (true, "tasks/get", StatusCode::NOT_FOUND),
+        (true, "tasks/list", StatusCode::NOT_FOUND),
+        (false, "tasks/get", StatusCode::OK),
         (false, "server/discover", StatusCode::OK),
         (false, "prompts/list", StatusCode::OK),
     ] {

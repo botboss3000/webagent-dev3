@@ -1171,6 +1171,7 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         ("https://sub.blocked-by-policy.test/", "blocks"),
         ("https://example.com/", "no allowed sites"),
         ("https://dev.webagent.live/app", "no allowed sites"),
+        ("https://dev.webagent.live/handover#link", "for the person"),
     ] {
         let result = validate_url(&json!(url), &Scope::SignedOut { sites: &sites }, ORIGIN);
         // A site outside the policy has a kind of its own: retrying never opens it.
@@ -1297,6 +1298,10 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         .call(json!({"action":"navigate","url":"https://example.com/"}))
         .await;
     assert!(output(&outside).contains("full address with an /app route"));
+    for url in ["/handover", "/api/v3/handover/waiting"] {
+        let handover = f.call(json!({"action":"navigate","url":url})).await;
+        assert!(output(&handover).contains("for the person"), "{handover}");
+    }
 }
 
 #[tokio::test]

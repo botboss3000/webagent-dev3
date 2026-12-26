@@ -167,11 +167,12 @@ CREATE INDEX handover_pages_end ON handover_pages(expires_at);
 ```sql
 CREATE TABLE IF NOT EXISTS outside_messages(
   message_id TEXT PRIMARY KEY, session_id TEXT NOT NULL, created_at INTEGER NOT NULL,
-  delivered_to TEXT);              -- digest of the call or status read that carried it
+  delivered_to TEXT,               -- digest of the call or status read that carried it
+  delivered_at INTEGER);           -- when, in seconds
 CREATE INDEX outside_messages_open ON outside_messages(session_id, created_at) WHERE delivered_to IS NULL;
 ```
 
-The text stays in the `chat` row. This only says which answer carried it, so a repeated answer carries the same messages.
+The text stays in the `chat` row. This only says which answer carried it, so an answer that is asked for again within 2 minutes carries the same messages again. New ones come with it, after the old ones: a client may use one request id for every question, and then nothing new is held back. After 2 minutes only new ones come.
 Code (H5b): `messages.rs` in `crates/modules/chat/person_requests`: `typed_in`, `unread` and `take`. `wait_call` in `crates/modules/outside_agents/run` calls `take` for direct calls (R5); no route calls it yet.
 
 ### 3.5 Session and run fields
@@ -469,8 +470,8 @@ The person lets it go on with "Let NAME continue" in the chat: `POST /api/v3/out
 | `check_request`, `accept`, task updates | read only; no code path from them to `settle_in` | after each, the row is still `waiting` |
 | The app's own signed-in browser (Browser Control) | already read-only (`identity.rs` `refuses_method`) | existing test. `handover/visit` is public, so its address is refused to that browser as in the row on fetching tools |
 | `test_login` | signs in only as test accounts, whose chats are their own; a link of another account opens nothing for them | refusal test |
-| Browser extension tools | already refuse this app's own address (`crates/modules/browser/src/lib.rs:184`) | add the `/handover` address |
-| The server's browser and other fetching tools opening the visitor link | the link is created after the tool call returned and is never put in a tool result, the chat or the model's context; **the outside agent has it, though, and could pass it to such a tool** → the app's browser and web-fetch tools refuse this app's `/handover` path | test per tool |
+| Browser extension tools | refuse this app's whole own address (`check_action` in `crates/modules/browser/src/lib.rs`) | `/handover` is in its test |
+| The server's browser and other fetching tools opening the visitor link | the link is created after the tool call returned and is never put in a tool result, the chat or the model's context; **the outside agent has it, though, and could pass it to such a tool** → the app's browser (`browser_read` and links it follows) and `web_read` refuse this app's `/handover` path with one shared check, `opens_handover` in `crates/modules/browser/src/lib.rs` | test per tool |
 | Mode or permission changes that remove the question | entering Auto needs the person's approval by its own rule (`set_execution_mode`'s tool skill); the permission and settings tools marked critical wait for the person while the Tool guard is on. With the guard off they follow the mode, as for the app's own agent (C1): the owner's choice, stated on the consent page | `set_execution_mode` to Auto from an outside call waits for the person; one test per permission tool, guard on and off |
 | Sending a "yes" by `message_session` | a message never decides an approval | test |
 | Work begun by the run (sub-agent, opened chat, sent message, automation, `watch_sessions`, a notice in an ask chat) | carries `run.outside` with `kind: "child"` (`direct-tools.md` 6.3, 15): its critical calls wait for the person, and it ends with the connection | one test per source, also with the connection cancelled first |

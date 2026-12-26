@@ -1038,7 +1038,12 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     ));
     tokio::spawn(crate::access_jobs::tier_end_service(app.clone()));
     tokio::spawn(webagent_outside_agents_host::service(app.clone()));
-    tokio::spawn(webagent_outside_protocols::service(app.clone()));
+    tokio::spawn(webagent_outside_protocols::service(
+        app.clone(),
+        &api::outside_port::Chats,
+        &webagent_outside_protocols::Network,
+        webagent_push::public_origin,
+    ));
     // #519: counts how a read-only look judges the agents, before such looks decide anything.
     let looked = app.store.clone();
     tokio::spawn(webagent_issue_reporting::system::system_task(async move {

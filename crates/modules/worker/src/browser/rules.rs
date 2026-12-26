@@ -533,6 +533,10 @@ impl Trusted {
 /// # Errors
 /// A rejection naming the rule; a malformed bracketed host is a `ValueError` failure.
 pub fn validate_url(url: &Value, scope: &Scope<'_>, origin: &str) -> Result<String, Fault> {
+    let handover = |url| webagent_browser::opens_handover(url, origin);
+    if url.as_str().is_some_and(handover) {
+        return Err(Fault::rejected(webagent_browser::HANDOVER_REFUSED));
+    }
     let sites = match scope {
         Scope::SignedIn {
             session_id,

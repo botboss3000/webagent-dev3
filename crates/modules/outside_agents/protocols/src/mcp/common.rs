@@ -22,6 +22,23 @@ impl Said {
     }
 }
 
+/// The answer to a `tools/call`.
+#[derive(Debug, PartialEq)]
+pub(super) enum Reply {
+    /// Ordinary text, which every client can read.
+    Said(Said),
+    /// A result of another kind, for a client that declared it.
+    Other(Value),
+    /// The parameters fit nothing here.
+    Invalid(&'static str),
+}
+
+impl From<Said> for Reply {
+    fn from(said: Said) -> Self {
+        Self::Said(said)
+    }
+}
+
 pub(super) fn said(text: impl Into<String>) -> Said {
     Said {
         text: text.into(),

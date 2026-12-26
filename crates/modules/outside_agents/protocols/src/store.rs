@@ -1,5 +1,6 @@
 //! The stored asks (`outside_ask` in `app.db`). No message, answer or name is kept here: they
 //! stay in the person's own chat. Times are Unix milliseconds.
+use crate::callbacks_store;
 use anyhow::{anyhow, Result};
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row as _, SqlitePool};
@@ -128,7 +129,8 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
         .execute(pool)
         .await?;
     }
-    Ok(())
+    crate::mcp::schema(pool).await?;
+    callbacks_store::schema(pool).await
 }
 
 /// A new ask; false when the line already has one under `dedupe_key`.
@@ -301,25 +303,36 @@ pub(crate) async fn set_run(pool: &SqlitePool, id: &str, run: &str) -> Result<()
     Ok(())
 }
 
-/// Move `row` on. False when somebody else did so first.
+/// Move `row` on, and note what its call-backs are to be told in the same transaction. False when
+/// somebody else did so first.
 pub(crate) async fn set_state(
     pool: &SqlitePool,
     row: &Row,
     state: State,
     reason: Option<&str>,
 ) -> Result<bool> {
+    let at = millis();
+    let mut tx = pool.begin().await?;
     let moved = sqlx::query(
         "UPDATE outside_ask SET state=?,reason=?,state_at=? WHERE id=? AND state=? AND run_id IS ?",
     )
     .bind(state.as_str())
     .bind(reason)
-    .bind(millis())
+    .bind(at)
     .bind(&row.id)
     .bind(row.state.as_str())
     .bind(&row.run)
-    .execute(pool)
-    .await?;
-    Ok(moved.rows_affected() == 1)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected()
+        == 1;
+    // What waits for the person is told by request, not by state (`callbacks_sender`).
+    if moved && state != State::Waiting {
+        let event = format!("{}:{at}", state.as_str());
+        callbacks_store::stage(&mut tx, &row.id, &event, at / 1000).await?;
+    }
+    tx.commit().await?;
+    Ok(moved)
 }
 
 pub(crate) async fn delete(pool: &SqlitePool, id: &str) -> Result<()> {

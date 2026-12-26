@@ -1,0 +1,230 @@
+//! Which links a client was shown as a question to its person, what it answered, and which tasks
+//! ended with the link as text (`outside_task` in `app.db`), so that every request and every
+//! restart sees the same. Neither a link nor a word of the person is stored.
+use crate::caller::Caller;
+use crate::store::millis;
+use anyhow::Result;
+use serde_json::Value;
+use sqlx::SqlitePool;
+
+/// How long a row is kept after its last change, in milliseconds.
+const KEPT: i64 = 30 * 86_400_000;
+/// Old rows deleted by one insert at most.
+const CLEANED: i64 = 500;
+
+/// Make the table. It goes with the line of its connection, like the asks.
+pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {
+    sqlx::raw_sql(
+        "CREATE TABLE IF NOT EXISTS outside_task(
+            request_id TEXT PRIMARY KEY,
+            line_id TEXT NOT NULL,
+            links_shown INTEGER NOT NULL,
+            asked TEXT,
+            link TEXT,
+            answered TEXT CHECK(answered IN ('accept','cancel','decline')),
+            ended_as_text INTEGER NOT NULL DEFAULT 0,
+            updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS outside_task_old ON outside_task(updated_at);
+        CREATE TRIGGER IF NOT EXISTS outside_task_line_gone
+        AFTER DELETE ON outside_connections
+        WHEN NOT EXISTS(SELECT 1 FROM outside_connections WHERE line_id=OLD.line_id)
+        BEGIN
+            DELETE FROM outside_task WHERE line_id=OLD.line_id;
+        END;
+        CREATE TRIGGER IF NOT EXISTS outside_task_ask_gone
+        AFTER DELETE ON outside_ask
+        BEGIN
+            DELETE FROM outside_task WHERE request_id=OLD.id;
+        END;",
+    )
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// What a client says its person did with the question. None of these decides anything: that is
+/// done in the app alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Action {
+    /// They agreed to open the link.
+    Accept,
+    /// Also what clients answer that cannot show the question.
+    Cancel,
+    Decline,
+}
+
+impl Action {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Accept => "accept",
+            Self::Cancel => "cancel",
+            Self::Decline => "decline",
+        }
+    }
+
+    fn of(response: &Value) -> Option<Self> {
+        [Self::Accept, Self::Cancel, Self::Decline]
+            .into_iter()
+            .find(|action| response["action"] == action.as_str())
+    }
+}
+
+/// The client's answer to the link it was shown last.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Answered {
+    /// The request to the person that the link was for.
+    pub asked: String,
+    pub action: Action,
+}
+
+/// A link as a question to the person.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct Shown {
+    pub number: i64,
+    /// This client was not shown it before.
+    pub fresh: bool,
+    pub answered: bool,
+}
+
+/// The name of question `number`. A new link gets a new name, because none may be used twice.
+pub(super) fn name(number: i64) -> String {
+    format!("open-{number}")
+}
+
+/// Show `link`, named by a digest, for what request `id` asks the person as `asked`.
+pub(super) async fn show(from: &Caller, id: &str, asked: &str, link: &str) -> Result<Shown> {
+    let line = &from.connection.line_id;
+    show_in(&from.app.store.app_pool, line, id, (asked, link)).await
+}
+
+async fn show_in(
+    pool: &SqlitePool,
+    line: &str,
+    id: &str,
+    (asked, link): (&str, &str),
+) -> Result<Shown> {
+    let shown: Option<(i64, bool)> = sqlx::query_as(
+        "SELECT links_shown,answered IS NOT NULL FROM outside_task \
+         WHERE request_id=? AND line_id=? AND link=?",
+    )
+    .bind(id)
+    .bind(line)
+    .bind(link)
+    .fetch_optional(pool)
+    .await?;
+    if let Some((number, answered)) = shown {
+        return Ok(Shown {
+            number,
+            fresh: false,
+            answered,
+        });
+    }
+    clean(pool).await?;
+    // Two requests at once show the same link under the same number.
+    let (number, answered): (i64, bool) = sqlx::query_as(
+        "INSERT INTO outside_task(request_id,line_id,links_shown,asked,link,updated_at) \
+         VALUES(?,?,1,?,?,?) ON CONFLICT(request_id) DO UPDATE SET \
+         links_shown=links_shown+(link IS NOT excluded.link),\
+         answered=CASE WHEN link IS excluded.link THEN answered END,\
+         asked=excluded.asked,link=excluded.link,updated_at=excluded.updated_at \
+         RETURNING links_shown,answered IS NOT NULL",
+    )
+    .bind(id)
+    .bind(line)
+    .bind(asked)
+    .bind(link)
+    .bind(millis())
+    .fetch_one(pool)
+    .await?;
+    Ok(Shown {
+        number,
+        fresh: true,
+        answered,
+    })
+}
+
+async fn clean(pool: &SqlitePool) -> Result<()> {
+    sqlx::query(
+        "DELETE FROM outside_task WHERE request_id IN \
+         (SELECT request_id FROM outside_task WHERE updated_at<? LIMIT ?)",
+    )
+    .bind(millis() - KEPT)
+    .bind(CLEANED)
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Keep what `responses` answers to the present link of request `id`. Answers to anything else
+/// are ignored, and the first one stands.
+pub(super) async fn answer(from: &Caller, id: &str, responses: &Value) -> Result<Option<Answered>> {
+    let line = &from.connection.line_id;
+    answer_in(&from.app.store.app_pool, line, id, responses).await
+}
+
+async fn answer_in(
+    pool: &SqlitePool,
+    line: &str,
+    id: &str,
+    responses: &Value,
+) -> Result<Option<Answered>> {
+    let present: Option<(i64, String)> = sqlx::query_as(
+        "SELECT links_shown,asked FROM outside_task \
+         WHERE request_id=? AND line_id=? AND asked IS NOT NULL",
+    )
+    .bind(id)
+    .bind(line)
+    .fetch_optional(pool)
+    .await?;
+    let Some((number, asked)) = present else {
+        return Ok(None);
+    };
+    let Some(action) = Action::of(&responses[name(number)]) else {
+        return Ok(None);
+    };
+    sqlx::query(
+        "UPDATE outside_task SET answered=?,updated_at=? \
+         WHERE request_id=? AND line_id=? AND links_shown=? AND answered IS NULL",
+    )
+    .bind(action.as_str())
+    .bind(millis())
+    .bind(id)
+    .bind(line)
+    .bind(number)
+    .execute(pool)
+    .await?;
+    Ok(Some(Answered { asked, action }))
+}
+
+/// Task `id` ends with the link as text: the client cannot show it as a question.
+pub(super) async fn end_as_text(from: &Caller, id: &str) -> Result<()> {
+    let pool = &from.app.store.app_pool;
+    clean(pool).await?;
+    sqlx::query(
+        "INSERT INTO outside_task(request_id,line_id,links_shown,ended_as_text,updated_at) \
+         VALUES(?,?,0,1,?) ON CONFLICT(request_id) DO UPDATE SET \
+         ended_as_text=1,updated_at=excluded.updated_at",
+    )
+    .bind(id)
+    .bind(&from.connection.line_id)
+    .bind(millis())
+    .execute(pool)
+    .await?;
+    Ok(())
+}
+
+pub(super) async fn ended_as_text(from: &Caller, id: &str) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM outside_task \
+         WHERE request_id=? AND line_id=? AND ended_as_text=1)",
+    )
+    .bind(id)
+    .bind(&from.connection.line_id)
+    .fetch_one(&from.app.store.app_pool)
+    .await?)
+}
+
+#[cfg(test)]
+#[path = "links_tests.rs"]
+mod tests;

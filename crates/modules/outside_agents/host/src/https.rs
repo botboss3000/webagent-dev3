@@ -1,39 +1,142 @@
-//! One https read at an address a stranger chose. The host is looked up once, every address
+//! One https request, read or post, to an address a stranger chose. The host is looked up once, every address
 //! found must be public, and the connection goes to exactly those, so a name that changes its
 //! answer cannot lead into this server's network. No proxy and no redirect. Errors never name
 //! the address.
 use anyhow::{anyhow, bail, Result};
+use axum::http::HeaderMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use webagent_platform::egress;
 
 /// For the whole read, the look-up included.
 const LIMIT: Duration = Duration::from_secs(5);
+/// For the look-up and for the connection of a post, each.
+const CONNECT: Duration = Duration::from_secs(3);
 
 /// The body at `url`, at most `most` bytes; anything but a plain 200 is an error.
 pub(crate) async fn read(url: &reqwest::Url, most: usize) -> Result<Vec<u8>> {
-    tokio::time::timeout(LIMIT, async {
-        let host = url.domain().ok_or_else(|| anyhow!("host name missing"))?;
-        if url.scheme() != "https" {
-            bail!("not an https address");
-        }
-        let port = url.port().unwrap_or(443);
-        let addresses: Vec<SocketAddr> = tokio::net::lookup_host((host, port))
+    tokio::time::timeout(LIMIT, async { body(&pinned(url).await?, url, most).await })
+        .await
+        .map_err(|_| Failure::Timeout)?
+}
+
+/// Why a post got no answer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Failure {
+    /// The host leads to an address that is not public.
+    Address,
+    /// The host is not known, or nothing answers there.
+    Connection,
+    Timeout,
+    /// No secure connection came about, for example because of a wrong certificate.
+    Tls,
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Address => "address refused",
+            Self::Connection => "not reachable",
+            Self::Timeout => "no complete answer in time",
+            Self::Tls => "no secure connection",
+        })
+    }
+}
+
+impl std::error::Error for Failure {}
+
+/// What an address answered to a post, whatever the status: a redirect is not followed.
+#[derive(Clone, Debug)]
+pub struct Answer {
+    pub status: u16,
+    /// The start of the body, as much as was asked for.
+    pub body: Vec<u8>,
+}
+
+/// Post `body` to `url` and read at most `most` bytes of the answer, all within `limit`.
+pub async fn post(
+    url: &reqwest::Url,
+    headers: HeaderMap,
+    body: Vec<u8>,
+    limit: Duration,
+    most: usize,
+) -> Result<Answer, Failure> {
+    let sent = async {
+        let client = pinned(url)
             .await
+            .map_err(|error| error.downcast().unwrap_or(Failure::Connection))?;
+        send(&client, url, headers, body, most).await
+    };
+    tokio::time::timeout(limit, sent)
+        .await
+        .map_err(|_| Failure::Timeout)?
+}
+
+async fn send(
+    client: &reqwest::Client,
+    url: &reqwest::Url,
+    headers: HeaderMap,
+    body: Vec<u8>,
+    most: usize,
+) -> Result<Answer, Failure> {
+    let request = client.post(url.clone()).headers(headers).body(body);
+    let mut answer = request.send().await.map_err(|error| failure(&error))?;
+    let status = answer.status().as_u16();
+    let mut body = Vec::new();
+    while let Some(part) = answer.chunk().await.map_err(|error| failure(&error))? {
+        let room = most - body.len();
+        body.extend_from_slice(&part[..part.len().min(room)]);
+        if body.len() == most {
+            break;
+        }
+    }
+    Ok(Answer { status, body })
+}
+
+/// The kind of `error`; its own text names the address.
+fn failure(error: &reqwest::Error) -> Failure {
+    if error.is_timeout() {
+        return Failure::Timeout;
+    }
+    // A connection the system could not make carries the system's own error number; one that
+    // failed later, while both sides agreed on the encryption, does not.
+    let mut source = std::error::Error::source(error);
+    while let Some(cause) = source {
+        let system = cause.downcast_ref::<std::io::Error>();
+        if system.is_some_and(|cause| cause.raw_os_error().is_some()) {
+            return Failure::Connection;
+        }
+        source = cause.source();
+    }
+    if error.is_connect() {
+        Failure::Tls
+    } else {
+        Failure::Connection
+    }
+}
+
+/// A client that reaches the host of `url` at its present public addresses and nowhere else.
+async fn pinned(url: &reqwest::Url) -> Result<reqwest::Client> {
+    let host = url.domain().ok_or_else(|| anyhow!("host name missing"))?;
+    if url.scheme() != "https" {
+        bail!("not an https address");
+    }
+    let port = url.port().unwrap_or(443);
+    let addresses: Vec<SocketAddr> =
+        tokio::time::timeout(CONNECT, tokio::net::lookup_host((host, port)))
+            .await
+            .map_err(|_| Failure::Timeout)?
             .map_err(|_| anyhow!("host lookup failed"))?
             .collect();
-        if !all_public(addresses.iter().map(SocketAddr::ip)) {
-            bail!("address refused");
-        }
-        let client = client()
-            .https_only(true)
-            .resolve_to_addrs(host, &addresses)
-            .build()
-            .map_err(|_| anyhow!("client unavailable"))?;
-        body(&client, url, most).await
-    })
-    .await
-    .map_err(|_| anyhow!("no complete answer in time"))?
+    if !all_public(addresses.iter().map(SocketAddr::ip)) {
+        return Err(Failure::Address.into());
+    }
+    client()
+        .https_only(true)
+        .connect_timeout(CONNECT)
+        .resolve_to_addrs(host, &addresses)
+        .build()
+        .map_err(|_| anyhow!("client unavailable"))
 }
 
 fn all_public(addresses: impl IntoIterator<Item = IpAddr>) -> bool {
@@ -114,8 +217,55 @@ mod tests {
         }
     }
 
+    /// What a post to a server on this computer that answers `answer` comes to.
+    async fn posted(answer: &'static str) -> Result<Answer, Failure> {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/hook", server.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 2048]).await;
+            let _ = stream.write_all(answer.as_bytes()).await;
+        });
+        let (url, headers) = (url.parse().unwrap(), HeaderMap::new());
+        send(&client().build().unwrap(), &url, headers, b"{}".to_vec(), 4).await
+    }
+
+    #[tokio::test]
+    async fn a_post_follows_no_redirect_and_reads_only_the_start_of_the_answer() {
+        let moved = "HTTP/1.1 302 Found\r\nlocation: /other\r\ncontent-length: 6\r\n\r\n012345";
+        let answer = posted(moved).await.unwrap();
+        assert_eq!((answer.status, answer.body.as_slice()), (302, &b"0123"[..]));
+        // Nothing listens at a port that was just given back.
+        let free = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/", free.local_addr().unwrap());
+        drop(free);
+        let client = client().build().unwrap();
+        let nobody = send(&client, &url.parse().unwrap(), HeaderMap::new(), vec![], 4).await;
+        assert_eq!(nobody.unwrap_err(), Failure::Connection);
+    }
+
+    #[tokio::test]
+    async fn an_answer_that_is_not_encrypted_is_told_apart() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://localhost:{}/", server.local_addr().unwrap().port());
+        tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 2048]).await;
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\n\r\n").await;
+            // Left open: a reset would look like a connection that broke.
+            std::future::pending::<()>().await;
+        });
+        let to = [SocketAddr::from(([127, 0, 0, 1], 0))];
+        let client = client().resolve_to_addrs("localhost", &to).build().unwrap();
+        let sent = send(&client, &url.parse().unwrap(), HeaderMap::new(), vec![], 4).await;
+        assert_eq!(sent.unwrap_err(), Failure::Tls);
+    }
+
     #[tokio::test]
     async fn an_inner_address_is_never_contacted() {
+        let inner = "https://localhost/x".parse().unwrap();
+        let sent = post(&inner, HeaderMap::new(), vec![], LIMIT, 4).await;
+        assert_eq!(sent.unwrap_err(), Failure::Address);
         let read = |url: &str| {
             let url = url.parse().unwrap();
             async move { super::read(&url, 10).await.unwrap_err().to_string() }

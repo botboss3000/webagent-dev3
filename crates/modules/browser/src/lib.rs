@@ -138,6 +138,46 @@ pub fn signs_in(args: &Value, origin: &str, setting: &Value) -> bool {
             .is_some_and(|url| url == origin || url.starts_with(&format!("{origin}/")))
 }
 
+/// The refusal for [`opens_handover`].
+pub const HANDOVER_REFUSED: &str =
+    "A handover link is for the person alone: give it to them, no tool opens it";
+
+/// Whether `address` (whole, or a route of the app) is a link that hands a request over to the
+/// person at `origin`, this app's own address. Such a link may give access by itself and works
+/// once, so no tool of an agent fetches or opens it.
+#[must_use]
+pub fn opens_handover(address: &str, origin: &str) -> bool {
+    let Ok(app) = url::Url::parse(origin) else {
+        return false;
+    };
+    let Ok(target) = app.join(address.trim()) else {
+        return false;
+    };
+    let host = |url: &url::Url| {
+        let host = url.host_str().unwrap_or_default();
+        host.trim_end_matches('.').to_owned()
+    };
+    if host(&app) != host(&target) {
+        return false;
+    }
+    let mut parts = target
+        .path_segments()
+        .into_iter()
+        .flatten()
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            // Read like a form name, which undoes the percent signs.
+            url::form_urlencoded::parse(part.as_bytes())
+                .next()
+                .map_or(String::new(), |(name, _)| name.to_lowercase())
+        });
+    match parts.next().as_deref() {
+        Some("handover") => true,
+        Some("api") => parts.nth(1).as_deref() == Some("handover"),
+        _ => false,
+    }
+}
+
 /// The https origin a saved site sign-in or a vault entry belongs to (`https://host` plus any
 /// non-default port, as the vault stores origins); `None` for any other address.
 pub fn site_origin(url: &str) -> Option<String> {
@@ -498,6 +538,33 @@ mod tests {
         assert_eq!(super::server_sites(&"a.test ".repeat(300)).len(), 200);
     }
     #[test]
+    fn a_link_for_the_person_is_known_however_it_is_written() {
+        let origin = "https://app.example";
+        for address in [
+            "https://app.example/handover#token",
+            "https://app.example/handover",
+            "HTTPS://APP.Example./handover/?a=1",
+            "http://app.example:8080//Handover",
+            "https://app.example/x/../handover",
+            "https://app.example/%68andover",
+            "https://app.example/api/v3/handover/visit",
+            " /handover#token",
+        ] {
+            assert!(opens_handover(address, origin), "{address}");
+        }
+        for address in [
+            "https://app.example/app?tab=chat",
+            "https://app.example/handovers",
+            "https://app.example/wiki/handover",
+            "https://other.example/handover",
+            "https://app.example.other.test/handover",
+            "",
+        ] {
+            assert!(!opens_handover(address, origin), "{address}");
+        }
+        assert!(!opens_handover("https://app.example/handover", ""));
+    }
+    #[test]
     fn navigation_to_the_app_origin_signs_in_unless_turned_off() {
         let origin = "https://app.example";
         let navigate = |url: &str| json!({"action":"navigate","url":url});
@@ -633,6 +700,8 @@ mod tests {
         let other = json!({"action":"open","url":"https://www.example.com/a"});
         assert!(check_action(&other, &allowed, &blocked).is_ok());
         let navigate = json!({"action":"navigate","url":"https://dev.webagent.live/app?tab=admin"});
+        let handover = json!({"action":"open","url":"https://dev.webagent.live/handover#link"});
+        assert!(check_action(&handover, &listed, &blocked).is_err());
         assert!(check_action(&navigate, &listed, &blocked).is_err());
     }
 

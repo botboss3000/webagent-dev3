@@ -122,15 +122,6 @@ impl Fault {
         Self::named(-32002, "TASK_NOT_CANCELABLE", "This task has already ended")
     }
 
-    pub fn no_callbacks() -> Self {
-        Self::named(
-            -32003,
-            "PUSH_NOTIFICATION_NOT_SUPPORTED",
-            "Push notifications are not supported. Use SendStreamingMessage, SubscribeToTask or \
-             GetTask instead.",
-        )
-    }
-
     pub fn unsupported(text: &str) -> Self {
         Self::named(-32004, "UNSUPPORTED_OPERATION", text)
     }
@@ -261,9 +252,6 @@ impl Sent {
         let configuration = &params["configuration"];
         if !configuration.is_null() && !configuration.is_object() {
             return Err(Fault::field("configuration", "An object is expected"));
-        }
-        if !configuration["taskPushNotificationConfig"].is_null() {
-            return Err(Fault::no_callbacks());
         }
         accepts_text(&configuration["acceptedOutputModes"])?;
         let (text, files) = parts(&message["parts"])?;

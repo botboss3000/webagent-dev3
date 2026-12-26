@@ -162,7 +162,8 @@ row. Deliveries for one callback are ordered: an event waits while an earlier
 event of the same callback is pending or sending. Each event gets at most
 `max_attempts` attempts with the fixed backoff schedule, a 1 KiB bounded response
 read, a timeout of at most 10 seconds, and no environment proxy or redirect. The
-host resolves an allowlisted host once, refuses the attempt when any answer is not
+host resolves an allowlisted host once (`https::post` in `webagent-outside-agents-host`, shared
+with the call-backs of outside agents), refuses the attempt when any answer is not
 globally routable (loopback, private, link-local, `100.64/10` or an IPv4-mapped
 private address), and pins the connection to the checked addresses.
 

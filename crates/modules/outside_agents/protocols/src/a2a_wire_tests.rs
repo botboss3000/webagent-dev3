@@ -90,7 +90,7 @@ fn a_message_that_cannot_be_taken_names_the_field() {
 }
 
 #[test]
-fn an_address_an_unusable_type_and_a_call_back_are_refused() {
+fn an_address_and_an_unusable_type_are_refused() {
     let content = (-32005, "CONTENT_TYPE_NOT_SUPPORTED".to_owned());
     for part in [
         json!({"url":"https://files.example/a","mediaType":"text/plain"}),
@@ -113,9 +113,6 @@ fn an_address_an_unusable_type_and_a_call_back_are_refused() {
             assert_eq!(refused(&params), content);
         }
     }
-    params["configuration"] = json!({"taskPushNotificationConfig":{"url":"https://a.example"}});
-    let none = (-32003, "PUSH_NOTIFICATION_NOT_SUPPORTED".to_owned());
-    assert_eq!(refused(&params), none);
 }
 
 #[test]

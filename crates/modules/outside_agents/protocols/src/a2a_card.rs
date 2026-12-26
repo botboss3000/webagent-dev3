@@ -13,6 +13,12 @@ use webagent_outside_agents_host::visitors_allowed;
 const SIGN_IN_NAME: &str = "WebAgent agent";
 const SIGN_IN_TEXT: &str = "Sign in to see this agent's details.";
 
+/// What a caller has to know before it names a call-back address; a name, not an address to read.
+const CALLBACKS: &str = "A push notification address is registered only after it returned a code: \
+    it gets a POST {\"type\":\"verification\",\"challenge\":\"...\"} and must answer 2xx with \
+    {\"challenge\":\"<the same>\"} alone. The token is required, whsec_ and the Base64 of 24 to 64 \
+    random bytes, and signs every message as Standard Webhooks describe.";
+
 /// The card anyone may read: the full one while visitors may use the agent over A2A, otherwise
 /// one that only leads to the sign-in and is the same for an agent that does not exist. `None`
 /// while outside agents are off, or for an impossible id.
@@ -65,7 +71,9 @@ fn card(origin: &str, agent: &str, name: &str, description: &str, skill: &Value)
         "version":env!("CARGO_PKG_VERSION"),
         "supportedInterfaces":[{"url":resource_address(origin, agent, Way::A2a),
             "protocolBinding":"JSONRPC","protocolVersion":"1.0"}],
-        "capabilities":{"streaming":true,"pushNotifications":false,"extendedAgentCard":true},
+        "capabilities":{"streaming":true,"pushNotifications":true,"extendedAgentCard":true,
+            "extensions":[{"uri":format!("{origin}/a/extensions/checked-callback/v1"),
+                "required":false,"description":CALLBACKS}]},
         "securitySchemes":{"webagent":{"oauth2SecurityScheme":{
             "flows":{"authorizationCode":flow},
             "oauth2MetadataUrl":format!("{origin}/.well-known/oauth-authorization-server")}}},

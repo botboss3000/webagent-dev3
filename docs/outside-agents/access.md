@@ -143,7 +143,7 @@ A different signed-in user: 409 `{"error":"You are signed in as someone else now
 - **Client document**: `client_id` is an https URL, port 443, domain host, with a path, no user info, `#`, `.` or `..` parts. Fetched once per preview:
   no redirects, no proxy, address looked up once and every result public (`egress::public`, `crates/platform/src/egress.rs:90`), connection pinned to it, 5 s, 8 KB,
   JSON whose `client_id` equals the URL. It must allow `none`. No cache: consent is rare. The page shows the URL's host.
-- The fetch copies the pinned pattern of `crates/modules/notifications/host/callbacks.rs:418`; it should be one shared function with the handover part's call-back sender.
+- The fetch (`https::read` in `/host`) shares its pinned client with `https::post`, which sends all call-backs.
 
 ## 3. The consent page
 

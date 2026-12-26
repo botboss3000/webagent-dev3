@@ -138,7 +138,7 @@ pub(crate) async fn ask_with_files<P: ChatPort>(
         }
     }
     let body_digest = if files.is_empty() {
-        digest(&json!([message.chat, message.text]))
+        text_digest(message.chat, message.text)
     } else {
         let files: Vec<_> = files
             .iter()
@@ -191,6 +191,24 @@ pub(crate) async fn ask_with_files<P: ChatPort>(
         store::forget_repeat(pool, &id).await?;
     }
     Ok(Asked::Busy(None))
+}
+
+/// What tells one message from another; [`Row::body_digest`] of one without files.
+fn text_digest(chat: Option<&str>, text: &str) -> String {
+    digest(&json!([chat, text]))
+}
+
+/// Whether ask `id` of `from`'s line was made by this very message. False also for an unknown id.
+pub(crate) async fn is_question(
+    app: &App,
+    from: &Connection,
+    id: &str,
+    chat: Option<&str>,
+    text: &str,
+) -> Result<bool> {
+    own(app, from)?;
+    let row = store::find(&app.store.app_pool, &from.line_id, id).await?;
+    Ok(row.is_some_and(|row| row.body_digest == text_digest(chat, text)))
 }
 
 /// Bring the stored ask `row` into its chat, or remove it again when it is not taken.

@@ -49,11 +49,31 @@ async fn a_message_goes_with_one_answer_and_again_with_its_repeat() {
     assert!(unread(&store, "s").await.unwrap().is_empty());
     assert!(take(&store, "s", "a2").await.unwrap().is_empty());
 
-    // A later message does not join an answer that was already given.
-    typed(&store, "s", "four", "wait").await;
     assert_eq!(take(&store, "s", "a1").await.unwrap(), first);
-    assert_eq!(ids(&take(&store, "s", "a3").await.unwrap()), ["four"]);
     assert_eq!(unread(&store, "other").await.unwrap(), ["three"]);
+}
+
+/// A client may use the same request id for every question, so that all have one name.
+#[tokio::test]
+async fn a_name_used_again_never_holds_back_a_new_message_or_repeats_an_old_one() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store_core(root.path(), "u").await;
+    typed(&store, "s", "one", "add one").await;
+    assert_eq!(ids(&take(&store, "s", "a1").await.unwrap()), ["one"]);
+    typed(&store, "s", "two", "add another").await;
+    let both = take(&store, "s", "a1").await.unwrap();
+    assert_eq!(ids(&both), ["one", "two"]);
+
+    sqlx::query("UPDATE outside_messages SET delivered_at=delivered_at-? WHERE message_id='one'")
+        .bind(REPEATED + 1)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    assert_eq!(ids(&take(&store, "s", "a1").await.unwrap()), ["two"]);
+    typed(&store, "s", "three", "and stop").await;
+    let new = take(&store, "s", "a1").await.unwrap();
+    assert_eq!(ids(&new), ["two", "three"]);
+    assert!(take(&store, "s", "a2").await.unwrap().is_empty());
 }
 
 #[tokio::test(flavor = "multi_thread")]

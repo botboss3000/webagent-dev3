@@ -148,7 +148,7 @@ A missing or unreadable section means off. Goes live without a release.
 | `outside_connections`, `outside_tokens` | `app.db` | A3 | `access.md` 4.2 |
 | `handover_links`, `handover_pages` | `app.db` | H3 | `handover.md` 3.3 |
 | `outside_ask` | `app.db` | P1 | `protocols.md` 10.2 |
-| `outside_task` / `outside_callback`, `outside_delivery` | `app.db` | P4 / P7 | same |
+| `outside_task` / `outside_callback`, `outside_delivery` (exist) | `app.db` | P4 / P7 | same |
 | `person_requests` | the person's own | H1 | `handover.md` 3.1 |
 | `outside_messages` | the person's own | H1 | `handover.md` 3.4 |
 | `outside_calls` | the person's own | R5 | `direct-tools.md` 4.2 |
@@ -210,8 +210,8 @@ pub async fn close_panel(tx, store, sid, request_id, outcome: Outcome, reply: &s
 | `ChatPort` (`open_chat`, `send`, `admitted`, `stop_run`, `store_file`) | protocols defines it, root implements it in `CHAT/api/outside_port.rs`, because the chat code is not a crate | protocols |
 | `stop_connection_runs(caller, connections, cause)` in `crates/app-runs`: cancels every unfinished run with one of those connections in `run.outside`; `cancel_open_calls` uses it. `held(store, tx, connection)` in `/host`: the request that holds a stopped client. `messages::take(store, sid, answer)` in `person_requests`: what the person typed | handover (H5b) | access (A7), run (R5) |
 | `start_call(app, tools, from, chat, tool, args)`, `wait_call(app, from, run, seconds, offset, answer)`, `cancel(app, tools, from, run, answer)` in `/run`; the list of tools is `Tools.offered(app, from, chat)`, the chat of a conversation label `Tools.chat` and `Tools.open_chat`, all in `CHAT/api/outside_calls_port.rs` | run (R5) | protocols (P3) |
-| `callbacks::end(connection_id)` | protocols (P7) | access |
-| `https::read`: one https read with a checked, pinned public address; call-backs add sending | `/host`, so that the crates below `platform` do not wait for an https library | client documents (A4), call-backs (P7) |
+| Removing the call-backs of a connection that ends: two triggers on `outside_connections` (`protocols.md` 10.2), so nobody calls anything | protocols (P7) | access |
+| `https::read` and `https::post`: one https request to a checked, pinned public address | `/host`, so that the crates below `platform` do not wait for an https library | client documents (A4), call-backs (P7), session call-backs |
 
 New crates: `crates/modules/chat/person_requests` (F1), and `crates/modules/outside_agents` (rules) with its `/host-storage` (connection records and the live check, which the chat and automation code also use), `/host` (sign-in, handover pages), `/run` and `/protocols`. Root only merges routers, implements `ChatPort` and starts two services.
 
@@ -290,10 +290,10 @@ No release waits for a live test, and none needs an idle app or a place ahead of
 | **P1** ✅ done | Asks: crate, `outside_ask`, `ChatPort` | new `/protocols` crate, `CHAT/api/outside_port.rs`, `send_message` | "stop" is asked, busy refused, repeat gives one run; an agent with only one way on still answers asks of that way; connection ended in the middle of an ask stops it | a test ask runs and is read back | R3 | plain; running asks finish as ordinary runs |
 | **P2** ✅ done | `/a/{agent}/mcp`, text form | `/protocols` | `protocols.md` 2-4, 9, 11 | Inspector and Claude Code get an answer on dev | A5, P1, H5b | plain |
 | **P3** ✅ done | `/a/{agent}/mcp-tools`, text form | `/protocols` | `protocols.md` 5, per level | Claude Code loads a guide and runs a reading tool | A5, R5, H5b | plain |
-| **P4** | Waiting for the person over MCP: text, URL elicitation, tasks | `/protocols`, `outside_task`; tools refuse `/handover` | all capability combinations, visitor and account; a `decline` leaves the request open | an approval and a credential request finished by the person, as visitor and as account, at phone and desktop width; the caller gets the result | A6, H4, P2, P3 | plain; ids stay readable later |
+| **P4** ✅ done | Waiting for the person over MCP: text, URL elicitation, tasks | `/protocols`, `outside_task`; tools refuse `/handover` | all capability combinations, visitor and account; a `decline` leaves the request open | an approval and a credential request finished by the person, as visitor and as account, at phone and desktop width; the caller gets the result | A6, H4, P2, P3 | plain; ids stay readable later |
 | **P5** ✅ done | A2A: card, tasks, streaming, files | `/protocols` | `protocols.md` 7 | `a2a-sdk` script and required compatibility rows pass | A6, P1, H5b | plain |
-| **P6** | A2A waiting for the person | `/protocols` | 7.4 there; renewed links; a link opened and its page lost: a new one after 5 minutes | the same approval through `a2a-sdk` | H4, P5 | plain |
-| **P7** | A2A call-backs | `/protocols` | sections 8 and 12 there | the test receiver gets the final answer; without the code, nothing | P5 | plain; waiting deliveries go out later |
+| **P6** ✅ done | A2A waiting for the person | `/protocols` | 7.4 there; renewed links; a link opened and its page lost: a new one after 5 minutes | the same approval through `a2a-sdk` | H4, P5 | plain |
+| **P7** ✅ done | A2A call-backs | `/protocols` | sections 8 and 12 there | the test receiver gets the final answer; without the code, nothing | P5 | plain; waiting deliveries go out later |
 | **A7** ✅ done | The person's list and cancel on the Account page; the work of every ended connection is stopped; restore step | `/host` (`connections.rs`, `service.rs`), `person_requests/src/requests.rs`, `web/pages/account/connected-agents.js`, `docs/restore-development.md` | cancel stops that connection's run and not the person's own | done at both widths | H3, H5b (R5's calls stop as runs) | plain |
 | **A8** ✅ done | Card on the Abilities page; "Connect your assistant" address block; the app-wide switch in All Settings | `web/pages/agent/abilities/{outside-access,connect-assistant}.js`, `/host` `card.rs`, `config/access/` | save, draft, both widths; guard text follows the setting | a level without the way gets 403 | A1, P2, P3, P5 | plain |
 | **P8** | Real-client acceptance (section 7), docs current, list of clients that work | `docs/outside-agents.md`, recorded requests in tests | section 7 | the user has the list and decides on the switch | all | - |

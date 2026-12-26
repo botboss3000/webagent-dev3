@@ -741,7 +741,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(webagent_outside_agents_host::public_router())
         // What outside agents use this app's agents by; every request brings its own token.
         .merge(webagent_outside_protocols::router(&outside_port::Chats,&outside_calls_port::Tools,webagent_push::public_origin))
-        .merge(webagent_outside_protocols::a2a_router(&outside_port::Chats, webagent_push::public_origin))
+        .merge(webagent_outside_protocols::a2a_router(&outside_port::Chats, &webagent_outside_protocols::Network, webagent_push::public_origin))
         .route("/api/v3/harness-bridge/next",post(crate::harness_bridge::next))
         .route("/api/v3/harness-bridge/reply",post(crate::harness_bridge::reply))
         .route("/api/v3/harness-bridge/ack",post(crate::harness_bridge::ack))

@@ -2,19 +2,23 @@
 //! `webagent_outside_run` (docs/outside-agents/protocols.md, section 5). A client that hangs up
 //! cancels nothing here: the same call sent again finds the one it began.
 use super::common::{
-    check_arguments, hints, request_tools, said, too_many_waiting, unknown_request, wrong, Said,
+    check_arguments, hints, request_tools, said, too_many_waiting, unknown_request, wrong, Reply,
+    Said,
 };
+use super::links::{self, Action, Answered};
 use super::person;
+use super::tasks::{self, Progress, Stand, NOT_THIS_CALL};
+use super::wire::{Call, Declared};
 use crate::caller::{Caller, Refusal};
 use anyhow::anyhow;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use webagent_host_core::{digest, ApiError};
 use webagent_outside_agents_host::Renew;
 use webagent_outside_run::{
-    cancel, follow_call, start_call, wait_call, waits_for, Answer, NotStarted, Reason, Started,
-    State, ToolPort,
+    cancel, follow_call, glance, is_call, start_call, stop_call, wait_call, waits_for, Answer,
+    Glance, NotStarted, Reason, Started, State, ToolPort,
 };
 use webagent_person_requests::messages::Message;
 
@@ -73,19 +77,22 @@ fn entry(mut tool: Value) -> Value {
         "annotations":hints(reads, !reads, false, true)})
 }
 
-/// Run tool `name` for request `id`; `None` for one that is not offered, whatever the reason.
+/// The answer about a tool that is not offered, whatever the reason.
+const UNKNOWN_TOOL: Reply = Reply::Invalid("Unknown tool");
+
+/// Run the tool that `call` names.
 pub(super) async fn call<T: ToolPort + 'static>(
     from: &Caller,
     tools: &'static T,
-    id: &Value,
-    name: &str,
-    arguments: &Value,
-) -> Result<Option<Said>, Refusal> {
-    match name {
-        "check_request" => check_request(from, id, arguments).await.map(Some),
-        "cancel_request" => cancel_request(from, tools, id, arguments).await.map(Some),
-        _ => use_tool(from, tools, name, arguments).await,
-    }
+    call: &Call,
+) -> Result<Reply, Refusal> {
+    let (id, arguments) = (&call.id, &call.params["arguments"]);
+    Ok(match call.params["name"].as_str().unwrap_or_default() {
+        // Always text, also for a client with tasks: these two follow what ended elsewhere.
+        "check_request" => check_request(from, id, arguments).await?.into(),
+        "cancel_request" => cancel_request(from, tools, id, arguments).await?.into(),
+        name => use_tool(from, tools, call, name, arguments).await?,
+    })
 }
 
 /// The conversation label and the tool's own arguments, or what is wrong with them.
@@ -110,59 +117,151 @@ fn split(arguments: &Value) -> Result<(String, Value), Said> {
 async fn use_tool<T: ToolPort + 'static>(
     from: &Caller,
     tools: &'static T,
+    call: &Call,
     name: &str,
     arguments: &Value,
-) -> Result<Option<Said>, Refusal> {
+) -> Result<Reply, Refusal> {
+    let again = match tasks::again(call) {
+        Ok(again) => again,
+        Err(text) => return Ok(Reply::Invalid(text)),
+    };
     let (label, arguments) = match split(arguments) {
         Ok(split) => split,
-        Err(refused) => return Ok(Some(refused)),
+        Err(refused) => return Ok(refused.into()),
     };
+    if let Some((run, responses)) = again {
+        let (app, connection) = (&from.app, &from.connection);
+        let chat = tools.chat(app, connection, &label).await;
+        let own = match chat.map_err(Refusal::Failed)? {
+            Some(chat) => is_call(app, connection, run, &chat, name, &arguments)
+                .await
+                .map_err(Refusal::Failed)?,
+            None => false,
+        };
+        if !own {
+            return Ok(Reply::Invalid(NOT_THIS_CALL));
+        }
+        // Nothing starts here, so it counts only as a request.
+        let answered = links::answer(from, run, responses).await?;
+        let Some(_slot) = from.slot() else {
+            return Ok(too_many_waiting().into());
+        };
+        let wait = tasks::wait(call.declared, from.settings.answer_wait_seconds);
+        return reply(from, call.declared, run, wait, answered.as_ref(), None).await;
+    }
     if let Err(wait) = from.admit_call().await {
-        return Ok(Some(wrong(format!("Too many calls. Wait {wait} seconds."))));
+        return Ok(wrong(format!("Too many calls. Wait {wait} seconds.")).into());
     }
     let Some(_slot) = from.slot() else {
-        return Ok(Some(too_many_waiting()));
+        return Ok(too_many_waiting().into());
     };
     let begun = Instant::now();
     // Asked again with the call; here it keeps a stopped client from making a chat.
     if let Some(request) = held(from).await? {
-        return Ok(Some(stopped(from, &request).await?));
+        return Ok(stopped(from, &request).await?.into());
     }
     let started = match start(from, tools, label, name.to_owned(), arguments).await? {
         Ok(started) => started,
         Err(ApiError(status, text)) if status.as_u16() < 500 || status.as_u16() == 507 => {
             from.still_open().await?;
-            return Ok(Some(wrong(text)));
+            return Ok(wrong(text).into());
         }
         Err(error) => return Err(Refusal::Failed(error)),
     };
-    let call = match started {
-        None => return Ok(None),
+    let started = match started {
+        None => return Ok(UNKNOWN_TOOL),
         Some(Started::NotStarted(refusal)) => return not_started(from, refusal).await,
-        Some(Started::Call(call)) => call,
+        Some(Started::Call(started)) => started,
     };
     // Waiting for a place among the runs counts too: clients give up after a minute.
-    let wait = Duration::from_secs(from.settings.answer_wait_seconds.into())
-        .saturating_sub(begun.elapsed())
-        .as_secs();
-    // The same call sent again brings the same messages of the person again.
-    let answer = digest(&json!(["call", call.run_id]));
-    let answer = wait_call(&from.app, &from.connection, &call.run_id, wait, 0, &answer)
+    let wait = tasks::wait(call.declared, from.settings.answer_wait_seconds)
+        .saturating_sub(begun.elapsed().as_secs());
+    let notice = started.repeated.then(|| {
+        let notice = started.notice;
+        notice.unwrap_or_else(|| "Not run again; this is the earlier result.".to_owned())
+    });
+    reply(from, call.declared, &started.run_id, wait, None, notice).await
+}
+
+/// Call `run` once there is something to tell, or as it is after `wait` seconds, in the way the
+/// client declared. `answered` is what the client said to the link it had; `notice` goes with
+/// the result of a call that ran before.
+async fn reply(
+    from: &Caller,
+    declared: Declared,
+    run: &str,
+    wait: u64,
+    answered: Option<&Answered>,
+    notice: Option<String>,
+) -> Result<Reply, Refusal> {
+    let known = answered
+        .filter(|answered| answered.action == Action::Accept)
+        .map(|answered| answered.asked.as_str());
+    // Only a look: the person's messages leave with the text, not with a task or a question.
+    let seen = glance(&from.app, &from.connection, run, wait, known)
+        .await
+        .map_err(Refusal::Failed)?;
+    from.still_open().await?;
+    let Some(seen) = seen else {
+        return Ok(unknown_request().into());
+    };
+    if let Some(reply) = tasks::instead(from, declared, &standing(seen), answered).await? {
+        return Ok(reply);
+    }
+    Ok(outcome(from, run, notice).await?.into())
+}
+
+/// Call `run` as text, as it stands now.
+pub(super) async fn outcome(
+    from: &Caller,
+    run: &str,
+    notice: Option<String>,
+) -> Result<Said, Refusal> {
+    // Read again, it brings the same messages of the person again.
+    let name = digest(&json!(["call", run]));
+    let answer = wait_call(&from.app, &from.connection, run, 0, 0, &name)
         .await
         .map_err(Refusal::Failed)?;
     let Some(answer) = open_answer(from, answer).await? else {
-        return Ok(Some(unknown_request()));
+        return Ok(unknown_request());
     };
     let ended = matches!(answer.state, State::Finished | State::OutcomeUnknown);
     let mut shown = shown(from, answer, 0, Renew::Expired).await?;
-    if call.repeated && ended {
-        let notice = call.notice;
-        shown.more.insert(
-            0,
-            notice.unwrap_or_else(|| "Not run again; this is the earlier result.".to_owned()),
-        );
+    if let Some(notice) = notice.filter(|_| ended) {
+        shown.more.insert(0, notice);
     }
-    Ok(Some(shown))
+    Ok(shown)
+}
+
+fn standing(seen: Glance) -> Stand {
+    Stand {
+        id: seen.request_id,
+        progress: match seen.state {
+            State::Running | State::WaitingForPerson => Progress::Open,
+            State::NotRun if seen.cancelled => Progress::Cancelled,
+            _ => Progress::Ended,
+        },
+        waiting: seen.waiting,
+        created_at: seen.created_at.saturating_mul(1000),
+        changed_at: seen.changed_at.saturating_mul(1000),
+    }
+}
+
+/// Where call `run` stands, for its task; `None` for an id this line does not have.
+pub(super) async fn stand(from: &Caller, run: &str) -> Result<Option<Stand>, Refusal> {
+    let seen = glance(&from.app, &from.connection, run, 0, None).await;
+    Ok(seen.map_err(Refusal::Failed)?.map(standing))
+}
+
+/// Stop call `run`, if it can be stopped; false for an id this line does not have.
+pub(super) async fn stop<T: ToolPort>(
+    from: &Caller,
+    tools: &T,
+    run: &str,
+) -> Result<bool, Refusal> {
+    let known = stop_call(&from.app, tools, &from.connection, run).await;
+    from.wake().await;
+    known.map_err(Refusal::Failed)
 }
 
 /// Start the call in a task of its own: a client that hangs up meanwhile must not leave half a
@@ -196,13 +295,13 @@ async fn start<T: ToolPort + 'static>(
     .map_err(|_| anyhow!("The task that starts a direct call ended early"))
 }
 
-async fn not_started(from: &Caller, refusal: NotStarted) -> Result<Option<Said>, Refusal> {
+async fn not_started(from: &Caller, refusal: NotStarted) -> Result<Reply, Refusal> {
     match refusal.reason {
-        Reason::UnknownTool => return Ok(None),
+        Reason::UnknownTool => return Ok(UNKNOWN_TOOL),
         Reason::AccessEnded => from.still_open().await?,
         Reason::StoppedByPerson => {
             if let Some(request) = held(from).await? {
-                return Ok(Some(stopped(from, &request).await?));
+                return Ok(stopped(from, &request).await?.into());
             }
         }
         _ => {}
@@ -211,7 +310,7 @@ async fn not_started(from: &Caller, refusal: NotStarted) -> Result<Option<Said>,
     if let Some(wait) = refusal.retry_after {
         let _ = write!(text, " Try again in {wait} seconds.");
     }
-    Ok(Some(wrong(text)))
+    Ok(wrong(text).into())
 }
 
 /// The request that holds this client since its person pressed Stop.

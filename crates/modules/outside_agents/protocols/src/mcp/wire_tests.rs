@@ -111,3 +111,63 @@ fn the_headers_of_the_current_form_must_say_what_the_body_says() {
     let sent = [("mcp-protocol-version", "2027-01-01"), method, name];
     assert_eq!(code(&sent, &later), VERSION);
 }
+
+#[test]
+fn only_what_this_one_request_declares_counts() {
+    let declared = |abilities: Value| {
+        let mut body = current("tools/list", None);
+        body["params"]["_meta"][format!("{META}/clientCapabilities")] = abilities;
+        let sent = headers(&[
+            ("mcp-protocol-version", CURRENT),
+            ("mcp-method", "tools/list"),
+        ]);
+        let call = read(&sent, body.to_string().as_bytes()).unwrap().unwrap();
+        (call.declared.tasks, call.declared.url)
+    };
+    assert_eq!(declared(json!({})), (false, false));
+    // Without a mode it can show forms alone.
+    assert_eq!(declared(json!({"elicitation":{}})), (false, false));
+    assert_eq!(
+        declared(json!({"elicitation":{"form":{}},"extensions":{}})),
+        (false, false)
+    );
+    assert_eq!(declared(json!({"elicitation":{"url":{}}})), (false, true));
+    assert_eq!(
+        declared(json!({"extensions":{TASKS:{}},"elicitation":{"url":{}}})),
+        (true, true)
+    );
+    let older = json!({"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{
+        format!("{META}/clientCapabilities"):{"extensions":{TASKS:{}}}}}});
+    let call = read(&HeaderMap::new(), older.to_string().as_bytes());
+    assert_eq!(call.unwrap().unwrap().declared, Declared::default());
+}
+
+#[test]
+fn a_task_method_needs_the_extension_and_the_name_of_its_task() {
+    for method in TASK_METHODS {
+        let version = ("mcp-protocol-version", CURRENT);
+        let method = ("mcp-method", method);
+        let mut body = current(method.1, None);
+        body["params"]["taskId"] = json!("a-task");
+        let name = ("mcp-name", "a-task");
+        let sent = headers(&[version, method, name]);
+        let fault = read(&sent, body.to_string().as_bytes()).unwrap_err();
+        assert_eq!(
+            (fault.code, fault.status),
+            (CAPABILITY, StatusCode::BAD_REQUEST)
+        );
+        assert_eq!(
+            fault.data.unwrap(),
+            json!({"requiredCapabilities":{"extensions":{TASKS:{}}}})
+        );
+        body["params"]["_meta"][format!("{META}/clientCapabilities")] =
+            json!({"extensions":{TASKS:{}}});
+        assert!(read(&sent, body.to_string().as_bytes()).is_ok());
+        for wrong in [
+            vec![version, method],
+            vec![version, method, ("mcp-name", "b")],
+        ] {
+            assert_eq!(code(&wrong, &body), HEADER_MISMATCH);
+        }
+    }
+}

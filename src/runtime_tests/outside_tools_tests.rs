@@ -19,12 +19,12 @@ const CURRENT: &str = "2026-07-28";
 const WRITE: &str = "task_list_write";
 
 /// A person whose outside agent uses the tools itself, and the token it sends.
-struct Desk {
-    _root: TempDir,
+pub(super) struct Desk {
+    pub(super) _root: TempDir,
     /// The app as this person sees it.
-    app: App,
+    pub(super) app: App,
     connection: Connection,
-    token: String,
+    pub(super) token: String,
 }
 
 impl Desk {
@@ -37,7 +37,7 @@ impl Desk {
     }
 
     /// Somebody of level `level` with the agent.
-    async fn at(level: &str) -> Self {
+    pub(super) async fn at(level: &str) -> Self {
         let (root, app) = fixture().await;
         // The ability that `get_time` belongs to.
         grant_everywhere(&app, "utilities").await;
@@ -86,6 +86,9 @@ impl Desk {
     }
 
     async fn of(root: TempDir, app: App) -> Self {
+        webagent_outside_protocols::schema(&app.store.app_pool)
+            .await
+            .unwrap();
         let (connection, token) = connected_with_token(&app, Way::McpTools).await;
         let desk = Self {
             _root: root,
@@ -135,7 +138,7 @@ impl Desk {
     }
 
     /// Call `name` and leave it queued; the id of its run.
-    async fn begin(&self, name: &str, arguments: Value) -> String {
+    pub(super) async fn begin(&self, name: &str, arguments: Value) -> String {
         let (text, error) = self.said(name, arguments).await;
         let id = self.newest().await.unwrap();
         assert!(!error, "{text}");
@@ -168,7 +171,7 @@ impl Desk {
     }
 
     /// Run call `id` as the loop does.
-    async fn execute(&self, id: &str) {
+    pub(super) async fn execute(&self, id: &str) {
         let generation = format!("tools-{}", uuid());
         running(&self.app, id, &generation).await;
         let done = execute_run(
@@ -218,7 +221,7 @@ async fn respond(app: &App, request: Request<Body>) -> (StatusCode, Value) {
 }
 
 /// Set `tool` for one level only.
-async fn permit(app: &App, level: &str, tool: &str, permission: access::Permission) {
+pub(super) async fn permit(app: &App, level: &str, tool: &str, permission: access::Permission) {
     let levels = app.store.capability_levels(AGENT).await.unwrap();
     let mut changed = levels.levels[level].clone();
     changed.tool_permissions.insert(tool.into(), permission);
@@ -228,19 +231,23 @@ async fn permit(app: &App, level: &str, tool: &str, permission: access::Permissi
         .unwrap();
 }
 
+/// Allow `tool` for `level` and those above it: no level may have more than the one above.
+pub(super) async fn permit_down_to(app: &App, level: &str, tool: &str) {
+    for above in ["operator", "member", "visitor"] {
+        permit(app, above, tool, access::Permission::Auto).await;
+        if above == level {
+            break;
+        }
+    }
+}
+
 /// The list is what the person's level has, for every level: a call of a listed tool starts,
 /// and one of any other is refused in the words for a tool that never was.
 #[tokio::test]
 async fn every_level_sees_and_calls_its_own_tools_and_no_other() {
     for level in ["operator", "member", "visitor"] {
         let desk = Desk::at(level).await;
-        // No level may have more than the one above it.
-        for above in ["operator", "member", "visitor"] {
-            permit(&desk.app, above, "get_time", access::Permission::Auto).await;
-            if above == level {
-                break;
-            }
-        }
+        permit_down_to(&desk.app, level, "get_time").await;
         let chats = desk.chats().await;
         let names = desk.names().await;
         assert_eq!(desk.chats().await, chats, "looking makes no chat");

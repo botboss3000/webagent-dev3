@@ -1,11 +1,13 @@
-//! The two MCP addresses (docs/outside-agents/protocols.md, sections 1 to 5): "ask the agent",
+//! The two MCP addresses (docs/outside-agents/protocols.md, sections 1 to 6): "ask the agent",
 //! `POST /a/{agent}/mcp`, and "act as the agent", `POST /a/{agent}/mcp-tools`. Every request
 //! stands alone: it is checked anew, and nothing is remembered between two of them but the asks
 //! and the calls.
 mod ask;
 mod common;
 mod direct;
+mod links;
 mod person;
+mod tasks;
 mod wire;
 
 use crate::caller::{caller, Caller, Refusal};
@@ -15,6 +17,8 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::Router;
+use common::Reply;
+pub(crate) use links::schema;
 use serde_json::{json, Value};
 use webagent_app_state::{App, State};
 use webagent_outside_agents::Way;
@@ -102,7 +106,8 @@ async fn serve<P: ChatPort + 'static, T: ToolPort + 'static>(
     let instructions = if acts { ACT } else { ASK };
     Ok(match (call.form, call.method.as_str()) {
         (Form::Current, "server/discover") => call.lasting(json!({
-            "supportedVersions":[wire::CURRENT],"capabilities":{"tools":{}},
+            "supportedVersions":[wire::CURRENT],
+            "capabilities":{"tools":{},"extensions":{wire::TASKS:{}}},
             "instructions":instructions
         })),
         (Form::Older, "initialize") => {
@@ -126,18 +131,71 @@ async fn serve<P: ChatPort + 'static, T: ToolPort + 'static>(
             call.lasting(json!({"tools":list}))
         }
         (_, "tools/call") => {
-            let name = call.params["name"].as_str().unwrap_or_default();
-            let arguments = &call.params["arguments"];
-            let said = if acts {
-                direct::call(from, tools, &call.id, name, arguments).await?
+            let reply = if acts {
+                direct::call(from, tools, call).await?
             } else {
-                ask::call(from, chats, call.form, name, arguments).await?
+                ask::call(from, chats, call).await?
             };
-            match said {
-                Some(said) => call.result(said.result()),
-                None => call.invalid("Unknown tool"),
+            match reply {
+                Reply::Said(said) => call.result(said.result()),
+                Reply::Other(result) => call.result(result),
+                Reply::Invalid(text) => call.invalid(text),
             }
+        }
+        (Form::Current, "tasks/get" | "tasks/update" | "tasks/cancel") => {
+            task(from, chats, tools, call).await?
         }
         _ => call.unknown_method(),
     })
+}
+
+/// The three methods about a task, whose id is the request id of an ask or a direct call.
+async fn task<P: ChatPort + 'static, T: ToolPort + 'static>(
+    from: &Caller,
+    chats: &'static P,
+    tools: &'static T,
+    call: &Call,
+) -> Result<Response, Refusal> {
+    let acts = from.connection.way == Way::McpTools;
+    let id = call.params["taskId"].as_str().unwrap_or_default();
+    let unknown = || Ok(call.invalid("Unknown taskId"));
+    if call.method == "tasks/cancel" {
+        let known = if acts {
+            direct::stop(from, tools, id).await?
+        } else {
+            ask::stop(from, chats, id).await?
+        };
+        return if known {
+            Ok(call.result(json!({})))
+        } else {
+            unknown()
+        };
+    }
+    let stand = if acts {
+        direct::stand(from, id).await?
+    } else {
+        ask::stand(from, chats, id).await?
+    };
+    let Some(stand) = stand else { return unknown() };
+    if call.method == "tasks/update" {
+        let responses = &call.params["inputResponses"];
+        if !responses.is_object() {
+            return Ok(call.invalid("inputResponses must be an object"));
+        }
+        // Only hides the question. What the person has to decide stays open.
+        links::answer(from, id, responses).await?;
+        return Ok(call.result(json!({})));
+    }
+    let task = match tasks::view(from, call.declared, &stand).await? {
+        Some(task) => task,
+        None => {
+            let said = if acts {
+                direct::outcome(from, id, None).await?
+            } else {
+                ask::outcome(from, chats, id).await?
+            };
+            tasks::completed(&stand, &said)
+        }
+    };
+    Ok(call.result(task))
 }

@@ -1,4 +1,5 @@
 //! Where a direct call stands, its result in parts, and its end on request.
+use crate::repeat::call_key;
 use crate::{seconds, ToolPort};
 use serde_json::Value;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -11,7 +12,7 @@ use webagent_host_core::{key, ApiError, StoreCore};
 use webagent_outside_agents::{Connection, Standing};
 use webagent_outside_agents_host_storage::still_open;
 use webagent_person_requests::messages::{take, Message};
-use webagent_person_requests::requests::{task_view, TaskView, Waiting};
+use webagent_person_requests::requests::{cancel_waiting, task_view, TaskView, Waiting};
 
 /// How often a waiting call looks, at first and once most calls would be over.
 const LOOK: Duration = Duration::from_millis(200);
@@ -68,6 +69,19 @@ pub struct Answer {
     pub messages: Vec<Message>,
     /// Notices of this app, which are never the person's words.
     pub notices: Vec<Message>,
+}
+
+/// Where a call stands, without its result and without the person's messages, which stay unread.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Glance {
+    pub request_id: String,
+    pub state: State,
+    /// It ended before its tool ran because somebody cancelled it.
+    pub cancelled: bool,
+    pub waiting: Option<Waiting>,
+    /// In Unix seconds, like `changed_at`.
+    pub created_at: i64,
+    pub changed_at: i64,
 }
 
 /// One part of a result. Positions count characters.
@@ -128,6 +142,52 @@ pub async fn waits_for(
     Ok(seen.and_then(|seen| seen.waiting))
 }
 
+/// Wait like [`follow_call`], but hand nothing over.
+pub async fn glance(
+    app: &App,
+    from: &Connection,
+    run_id: &str,
+    seconds: u64,
+    known: Option<&str>,
+) -> Result<Option<Glance>, ApiError> {
+    if !own_call(app, from, run_id).await? {
+        return Ok(None);
+    }
+    let seen = settled(app, from, run_id, seconds, known).await?;
+    Ok(seen.map(|seen| Glance {
+        request_id: run_id.to_owned(),
+        state: seen.state,
+        cancelled: seen.state == State::NotRun && seen.run["status"] == "cancelled",
+        waiting: seen.waiting,
+        created_at: seen.run["created_at"].as_i64().unwrap_or_default(),
+        changed_at: seen.run["updated_at"].as_i64().unwrap_or_default(),
+    }))
+}
+
+/// Whether call `run_id` of `from` is the one that `tool` with `args` made in chat `chat`.
+pub async fn is_call(
+    app: &App,
+    from: &Connection,
+    run_id: &str,
+    chat: &str,
+    tool: &str,
+    args: &Value,
+) -> Result<bool, ApiError> {
+    if !own_call(app, from, run_id).await? {
+        return Ok(false);
+    }
+    let row: Option<(String, String)> = sqlx::query_as(
+        "SELECT connection_id,call_key FROM outside_calls WHERE run_id=? AND session_id=?",
+    )
+    .bind(run_id)
+    .bind(chat)
+    .fetch_optional(&app.store.pool)
+    .await
+    .map_err(anyhow::Error::from)?;
+    // The connection may have been renewed since; the key names the one that called.
+    Ok(row.is_some_and(|(connection, key)| call_key(&connection, chat, tool, args) == key))
+}
+
 /// [`wait_call`] for a caller that knows of request `known` to the person: it goes on waiting
 /// while only that one stands in the way.
 pub async fn follow_call(
@@ -179,18 +239,46 @@ pub async fn cancel<P: ToolPort>(
     run_id: &str,
     answer: &str,
 ) -> Result<Option<Answer>, ApiError> {
-    if !own_call(app, from, run_id).await? {
+    if !stop_call(app, tools, from, run_id).await? {
         return Ok(None);
-    }
-    let Some(seen) = look(&app.store, run_id).await? else {
-        return Ok(None);
-    };
-    if matches!(seen.state, State::Running | State::WaitingForPerson) {
-        let chat = seen.run["session_id"].as_str().unwrap_or_default();
-        let request = format!("outside-cancel-{run_id}");
-        tools.stop_run(app, chat, run_id, &request).await?;
     }
     wait_call(app, from, run_id, CANCEL_WAIT, 0, answer).await
+}
+
+/// Ask for the end of call `run_id` of `from`, unless it has ended. False for an id that is not
+/// a call of this outside agent.
+pub async fn stop_call<P: ToolPort>(
+    app: &App,
+    tools: &P,
+    from: &Connection,
+    run_id: &str,
+) -> Result<bool, ApiError> {
+    if !own_call(app, from, run_id).await? {
+        return Ok(false);
+    }
+    let Some(seen) = look(&app.store, run_id).await? else {
+        return Ok(false);
+    };
+    if matches!(seen.state, State::Running | State::WaitingForPerson) {
+        if !has_ended(&seen.run) {
+            let chat = seen.run["session_id"].as_str().unwrap_or_default();
+            let request = format!("outside-cancel-{run_id}");
+            tools.stop_run(app, chat, run_id, &request).await?;
+        }
+        // A tool that asked the person has ended by then; its request must not stay open.
+        let run = app.store.run_fields(&key("run", run_id)).await?;
+        if run.is_some_and(|run| has_ended(&run)) {
+            cancel_waiting(&app.store, run_id).await?;
+        }
+    }
+    Ok(true)
+}
+
+fn has_ended(run: &Value) -> bool {
+    matches!(
+        run["status"].as_str(),
+        Some("completed" | "cancelled" | "failed")
+    )
 }
 
 /// Whether run `run_id` is a direct call of `from`'s line in a chat that is shown. A renewed

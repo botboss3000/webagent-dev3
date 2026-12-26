@@ -53,6 +53,7 @@ browser that reaches only that preview; `navigate` leaves it.
 - Allowed sites open signed out behind the egress guard. The WebAgent app opens signed in
   only when its address is allowed and sign-in is enabled, and only on allowed pages and the current conversation; links outside
   the site policy are refused before a click.
+- This app's `/handover` links are for the person alone and never open here.
 - App pages are long: read with a `selector`. A `read` without one also returns `areas`
   (main regions, each with a selector and text length); read the one you need next.
 - After `browser_crashed`, the next navigate opens a fresh browser that keeps the

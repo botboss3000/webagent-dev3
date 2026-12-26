@@ -19,7 +19,7 @@ use webagent_app_access::request_limits::{client_from, outside_refused, stream_s
 use webagent_app_state::App;
 use webagent_host_core::{now, ApiError};
 use webagent_outside_agents::{Connection, Pause, Standing, Way};
-use webagent_outside_agents_host_storage::{standing::check, still_open};
+use webagent_outside_agents_host_storage::{standing::check, still_open, store::connection};
 
 /// An outside agent whose request was let in.
 #[derive(Clone)]
@@ -178,12 +178,22 @@ pub(crate) async fn caller(
         .await
         .map_err(Refusal::TooMany)?;
 
-    let gone = || Refusal::SignIn(challenge(origin, agent, way, true));
-    let account = app
-        .store
-        .account_by_id(&connection.user_id)
+    let own = as_person(app, &connection)
         .await?
-        .ok_or_else(gone)?;
+        .ok_or_else(|| Refusal::SignIn(challenge(origin, agent, way, true)))?;
+    Ok(Caller {
+        app: own,
+        connection,
+        origin: origin.to_owned(),
+        settings,
+    })
+}
+
+/// The app as the person of `connection` sees it; `None` when the account is gone.
+async fn as_person(app: &App, connection: &Connection) -> anyhow::Result<Option<App>> {
+    let Some(account) = app.store.account_by_id(&connection.user_id).await? else {
+        return Ok(None);
+    };
     let principal = Principal::from_account(&account)?;
     webagent_issue_reporting::system::note_account(&connection.user_id, principal.administrator());
     let mut own = app.clone();
@@ -199,12 +209,7 @@ pub(crate) async fn caller(
         agent_id: Some(connection.agent_id.clone()),
         principal,
     }));
-    Ok(Caller {
-        app: own,
-        connection,
-        origin: origin.to_owned(),
-        settings,
-    })
+    Ok(Some(own))
 }
 
 /// The open connection of `standing`, or why there is none.
@@ -221,7 +226,12 @@ fn closed(
 }
 
 /// Count one event of `connection`; the seconds to wait when this minute's `cap` is used.
-async fn count(app: &App, what: &str, connection: &Connection, cap: u32) -> Result<(), u64> {
+pub(crate) async fn count(
+    app: &App,
+    what: &str,
+    connection: &Connection,
+    cap: u32,
+) -> Result<(), u64> {
     let key = format!("outside:{what}:{}", connection.id);
     let at = now();
     if app.login_attempts.hit(key.clone(), cap, 60, at).await {
@@ -231,6 +241,24 @@ async fn count(app: &App, what: &str, connection: &Connection, cap: u32) -> Resu
 }
 
 impl Caller {
+    /// The caller behind stored connection `id`, for work the app does by itself. `None` when
+    /// the connection or its account is gone. Says nothing about its rights: ask
+    /// [`Self::still_open`].
+    pub async fn stored(app: &App, origin: String, id: &str) -> anyhow::Result<Option<Self>> {
+        let Some(connection) = connection(&app.store, id).await? else {
+            return Ok(None);
+        };
+        let Some(own) = as_person(app, &connection).await? else {
+            return Ok(None);
+        };
+        Ok(Some(Self {
+            settings: Settings::live(&app.store.read_access_policy()?),
+            app: own,
+            connection,
+            origin,
+        }))
+    }
+
     /// Count a message or a direct call, which start work; the seconds to wait when there were
     /// too many this minute. Reading and cancelling are not counted here.
     pub async fn admit_call(&self) -> Result<(), u64> {

@@ -1,8 +1,9 @@
 //! Session callback creation, owner-scoped management and bounded delivery.
+use axum::http::{HeaderMap, HeaderValue};
 use axum::Json;
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::{net::SocketAddr, sync::OnceLock, time::Duration};
+use std::{sync::OnceLock, time::Duration};
 use tokio::sync::Notify;
 use webagent_accounts_host::AccountsStore;
 use webagent_notifications::{callback_storage, callbacks};
@@ -34,14 +35,6 @@ fn validate_url(input: &str, settings: &callbacks::Settings) -> Result<reqwest::
         return Err("callback host is not allowed");
     }
     Ok(url)
-}
-
-/// Accepts DNS results only when every resolved address is globally public.
-fn all_public(addresses: &[std::net::IpAddr]) -> bool {
-    !addresses.is_empty()
-        && addresses
-            .iter()
-            .all(|address| webagent_platform::egress::public(*address))
 }
 
 /// Version prefix of the delivery signature header.
@@ -414,7 +407,8 @@ async fn deliver_one(
     record_failure_or_success(app, &delivery, settings, http_status).await;
 }
 
-/// Sends directly to the checked DNS results without environment proxies or redirects.
+/// Posts through the app's one sender to addresses it did not choose: only to public ones, with
+/// no proxy and no redirect.
 async fn send(
     url: &reqwest::Url,
     body: &[u8],
@@ -423,41 +417,19 @@ async fn send(
     signature: &str,
     settings: &callbacks::Settings,
 ) -> anyhow::Result<u16> {
-    let host = url
-        .host_str()
-        .ok_or_else(|| anyhow::anyhow!("callback host missing"))?;
-    let addresses: Vec<SocketAddr> =
-        tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((host, 443)))
-            .await??
-            .collect();
-    if !all_public(&addresses.iter().map(SocketAddr::ip).collect::<Vec<_>>()) {
-        anyhow::bail!("callback address refused");
+    let mut headers = HeaderMap::new();
+    for (name, value) in [
+        ("content-type", "application/json"),
+        ("x-webagent-event-id", event_id),
+        ("x-webagent-timestamp", timestamp),
+        ("x-webagent-signature", signature),
+    ] {
+        headers.insert(name, HeaderValue::from_str(value)?);
     }
-    let client = reqwest::Client::builder()
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(3))
-        .timeout(Duration::from_secs(settings.timeout_seconds))
-        .resolve_to_addrs(host, &addresses)
-        .build()?;
-    let mut response = client
-        .post(url.clone())
-        .header("content-type", "application/json")
-        .header("X-WebAgent-Event-Id", event_id)
-        .header("X-WebAgent-Timestamp", timestamp)
-        .header("X-WebAgent-Signature", signature)
-        .body(body.to_vec())
-        .send()
-        .await?;
-    let status = response.status().as_u16();
-    let mut read = 0usize;
-    while let Some(chunk) = response.chunk().await? {
-        read = read.saturating_add(chunk.len());
-        if read >= 1024 {
-            break;
-        }
-    }
-    Ok(status)
+    let limit = Duration::from_secs(settings.timeout_seconds);
+    let answer =
+        webagent_outside_agents_host::post(url, headers, body.to_vec(), limit, 1024).await?;
+    Ok(answer.status)
 }
 
 async fn record_failure(
@@ -541,15 +513,6 @@ mod tests {
             &callbacks::Settings::default()
         )
         .is_err());
-    }
-
-    #[test]
-    fn callback_dns_requires_every_answer_to_be_public() {
-        assert!(all_public(&["8.8.8.8".parse().unwrap()]));
-        for address in ["127.0.0.1", "100.64.0.1", "::ffff:10.0.0.1"] {
-            assert!(!all_public(&[address.parse().unwrap()]));
-        }
-        assert!(!all_public(&[]));
     }
 
     #[test]

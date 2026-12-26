@@ -8,7 +8,7 @@ summary: MCP and A2A endpoints, waiting, call-backs (outside agents, part of the
 > **Planned.** Nothing here is live until its release is marked done in the [overview](../outside-agents.md), which wins where the two differ.
 > Read [security.md](security.md) before changing or building any part of this.
 >
-> **Built: P1**, the shared core of an ask (sections 10.1 to 10.3 say what exists), **P2**, "ask the agent" over MCP with ordinary text (sections 1 to 4 and 6.1, limits of 9), **P3**, "act as the agent" over MCP with ordinary text (section 5), and **P5**, the A2A address with its card (section 7). Not built: URL elicitation, MCP tasks, links to the person over A2A, call-backs. The app-wide switch is off at first, and then every address answers 404.
+> **Built: P1**, the shared core of an ask (sections 10.1 to 10.3 say what exists), **P2**, "ask the agent" over MCP with ordinary text (sections 1 to 4 and 6.1, limits of 9), **P3**, "act as the agent" over MCP with ordinary text (section 5), **P4**, waiting for the person over MCP with URL elicitation and tasks (section 6), **P5**, the A2A address with its card (section 7), **P6**, links to the person over A2A (section 7.4), and **P7**, A2A call-backs (section 8). The app-wide switch is off at first, and then every address answers 404.
 
 Part "protocols" of the build plan for outside agents. 2026-12-24. App source read at commit `9deb54c68`; nothing was built, changed or tested live.
 C1 to C4 are the user's corrections, listed in section 2.1 of the overview. Path prefixes: `CHAT/` = `crates/modules/chat/host/`, `NOTIF/` = `crates/modules/notifications/`.
@@ -74,7 +74,7 @@ No session id is issued; `Mcp-Session-Id` and `Last-Event-ID` are ignored.
 | unknown method, including `initialize`, `ping`, `prompts/list`, `subscriptions/listen` | 404, `-32601`, same id; for `initialize` the text names the versions served |
 | notification (no `id`) | 202, empty body |
 
-Methods served: `server/discover`, `tools/list`, `tools/call`, `tasks/get`, `tasks/update`, `tasks/cancel`. Until P4 there are no `tasks/*` methods (they are unknown methods, 404) and `server/discover` names no extension. Every result is one JSON body. No SSE is used on MCP: no progress or list-change messages are offered, and one JSON body is what every client can read. Every result carries `_meta["io.modelcontextprotocol/serverInfo"]`, as shown for `server/discover`.
+Methods served: `server/discover`, `tools/list`, `tools/call`, `tasks/get`, `tasks/update`, `tasks/cancel`. `server/discover` names the tasks extension. The older form has no `tasks/*` methods. Every result is one JSON body. No SSE is used on MCP: no progress or list-change messages are offered, and one JSON body is what every client can read. Every result carries `_meta["io.modelcontextprotocol/serverInfo"]`, as shown for `server/discover`.
 
 `server/discover` result:
 ```json
@@ -236,6 +236,7 @@ Used when URL elicitation is not declared, always in the older form, and always 
 > Do not open it yourself. When they say they are done, call check_request with request_id "ID". Do not repeat the original call.
 
 A visitor never gets a URL elicitation: that form forbids a link that already gives access, and the visitor's link does, by the user's decision. As plain text no MCP rule is broken.
+`check_request` and `cancel_request` always answer with text, whatever the call declared.
 `check_request` gives the same unused link again; when it was opened, only that it was; with `new_link: true` a new one, which ends the earlier ones.
 
 ### 6.2 `elicitation.url` declared, no tasks, person with an account
@@ -251,10 +252,12 @@ The client calls the tool again with `inputResponses` and `requestState`. `reque
 | `accept` | means "the person said yes to opening the link", never an approval. Wait up to `WAIT`. Finished: the real result. Not finished: isError "The person has not finished yet. Call check_request with request_id ...". The same link is not sent again (Claude's documented rule) |
 | `decline`, `cancel` | the request stays open: "Nobody answered yet", with the request id and "Call cancel_request to end it." `decline` is not taken as the person's no: Claude's documentation says it answers `cancel` or `decline` at once when it cannot show the request, and for a link it refuses the person can only decline. The person's no is given in the app |
 
+A link is sent as a question once. The same call again, or an answer to another question than the one sent, gets the text of 6.1 with `isError`. `inputResponses` without `requestState`, and either of them in a wrong shape, is `-32602`: without its state the call would start the work a second time. Going on this way starts nothing, so it is not counted as a call.
+
 If the client never calls again, nothing is lost: the server continues by itself once the person acts.
 
 ### 6.3 Tasks declared
-After `WAIT_TASK`, or at once when 6.2 would apply:
+After `WAIT_TASK`, or at once when 6.2 would apply (`ask_agent` and the agent's own tools only). A call whose person is needed at once, but whose link cannot be a question, gets the text of 6.1 directly instead of a task:
 ```json
 {"resultType":"task","taskId":"<request id>","status":"working","statusMessage":"...",
  "createdAt":"...Z","lastUpdatedAt":"...Z","ttlMs":null,"pollIntervalMs":5000}
@@ -263,10 +266,12 @@ The ask or call is stored before the reply is sent. `ttlMs` is null: the task li
 
 - `tasks/get` → `resultType:"complete"`, the task fields, and `result` (the exact tools/call result) when `completed`, or `inputRequests` when `input_required`.
 - Statuses: `working`; `input_required` (this request declares URL elicitation and the person has an account); `completed` (also for tool errors and refusals, with `isError`); `cancelled`. `failed` means a protocol error, which does not occur after a task exists.
-- When a person is needed but a link cannot be shown as an elicitation (no URL elicitation, as in `claude -p`, or a visitor), the task becomes **`completed` with the text of 6.1**, and `check_request` follows the same request. Not `input_required`, because Claude Code cancels a task whose question it cannot show; not `working` with the link in `statusMessage`, because that text need not reach the model, and the person would never see the link. A task that ended this way stays ended.
+- When a person is needed but a link cannot be shown as an elicitation (no URL elicitation, as in `claude -p`, or a visitor), the task becomes **`completed` with the text of 6.1**, and `check_request` follows the same request; later reads of the task say so, or give the link again. Not `input_required`, because Claude Code cancels a task whose question it cannot show; not `working` with the link in `statusMessage`, because that text need not reach the model, and the person would never see the link. A task that ended this way stays ended.
 - `tasks/update`: `accept`, `cancel` and `decline` hide the question; the task shows `working`, "Waiting for the person in the app". Only `tasks/cancel` ends it. Unknown or already answered keys are ignored. A new link for the same waiting request gets a new key (`open-2`), because keys may not be reused. Result `{"resultType":"complete"}`.
 - `tasks/cancel` → as `cancel_request`; result `{"resultType":"complete"}`.
 - Unknown id: `-32602`.
+
+A direct call that is only looked at as a task keeps the messages its person wrote until its text is read.
 
 What the client answered to the present link (`accept`, `cancel`, `decline`) and whether a task was already completed with the text are kept in table `outside_task` (10.2), so every restart gives the same view.
 
@@ -287,7 +292,7 @@ The sign-in card is the same for every well-formed agent id except for the addre
 ```
 - Name and description come from table `agents` (`crates/modules/storage/host/src/agent_plane.rs:28`). An empty description becomes "An agent on WebAgent."; the card requires one.
 - `GetExtendedAgentCard` (token required) returns the full card for this person. Same builder, one flag.
-- Until release P7 `pushNotifications` is false and `extensions` is left out.
+- The address of the extension is only its name; nothing is served there. Its description holds the whole rule, so that a client's author needs no other text.
 - The app's outer layer sends the card with no-store. The specification only recommends a cache time, so that layer is not changed.
 
 ### 7.2 Methods
@@ -300,7 +305,7 @@ Every request: `Content-Type: application/json`; version from header `A2A-Versio
 | `GetTask` `{id, historyLength?}` | the task |
 | `ListTasks` | this line's tasks only, its live ones refreshed first. `pageSize` 1-100, default 50; order `state_at` newest first, then id; `pageToken` = Base64 of the last (`state_at`, id); filters `contextId`, `status`, `statusTimestampAfter`; artifacts only with `includeArtifacts`; result `{tasks,nextPageToken,pageSize,totalSize}`; `nextPageToken` is always there, `""` on the last page |
 | `CancelTask` `{id}` | port `stop_run`; returns the cancelled task; already ended → `-32002` |
-| `Create`, `Get`, `List`, `DeleteTaskPushNotificationConfig` | section 8; `-32003` until P7 |
+| `Create`, `Get`, `List`, `DeleteTaskPushNotificationConfig` | section 8.1. `Get` and `Delete` take `{taskId, id}`, `List` takes `{taskId}` and has one page. A task or configuration that is not this line's: `-32001`; a task that has ended takes no new one: `-32004` |
 | `GetExtendedAgentCard` | section 7.1 |
 | any other | `-32601` |
 
@@ -323,7 +328,7 @@ Task id = ask id. `contextId` = chat id. A task keeps its id when the person's a
 | --- | --- | --- |
 | admitted, no run yet (message review), or run `queued` | `SUBMITTED` | none |
 | `running`, `ready`, `resuming`, `waiting_gate`, `waiting_external`; `recovery` | `WORKING`; for an uncertain write with the text "The app cannot tell whether an action took effect. The person must look at the chat." | as stated |
-| an open waiting request that stops the work: approval, credential, form, site or Git access | `AUTH_REQUIRED` | the text of 6.1, naming GetTask instead of check_request |
+| an open waiting request that stops the work: approval, credential, form, site or Git access | `AUTH_REQUIRED` | the text of 6.1 with the link, naming GetTask instead of check_request |
 | `completed` with no open waiting request | `COMPLETED` | none; the answer is the artifact |
 | `cancelled`; `stopped` with `stopped_by:"user"` | `CANCELED` | "Stopped." |
 | `failed`, other `stopped`, `paused` | `FAILED` | the run's public error |
@@ -333,10 +338,11 @@ Task id = ask id. `contextId` = chat id. A task keeps its id when the person's a
 - An ended state is final for the outside agent, even if the person later resumes the run in the app.
 - Nothing the caller sends can approve anything. The state change is only information.
 - A cancel that cannot stop the work now (a message in review, an unsettled write) returns the task as it stands.
-- **Planned (P6):** until then the text names the need and asks for the person to open the chat in the app; it holds no link. The link in `status.message` is made when the state is first read. `GetTask` has no field to ask for a new one, so a read makes a new link once the last one is over its hour, **or was opened at least 5 minutes ago and the request still waits**: the page may be lost, and waiting out the hour would lock the person out. The new link ends the older ones and the open page with them only when it is opened. At most 24 links per request; after that the text says to look at the chat in the app, or, for a visitor, to cancel and ask again.
+- The link in `status.message` is made when the state is first read, and every read, list and stream shows the same one while it is unused. Once it was opened the text says when, without a link. `GetTask` has no field to ask for a new one, so a read makes a new link once the last one is over its hour, **or was opened at least 5 minutes ago and the request still waits**: the page may be lost, and waiting out the hour would lock the person out. The new link ends the older ones and the open page with them only when it is opened. At most 24 links per request; after that the text says that the person can answer in the chat in the app, and otherwise to cancel and ask again.
+- A request that is answered between the look at the work and the making of the link reads as `WORKING`.
 
 ### 7.5 Streaming
-`text/event-stream`, each `data:` line one JSON-RPC response with the request's id. First `{"task":...}`; then `statusUpdate` for each state change; at the end one `artifactUpdate` with the whole answer (`append` false, `lastChunk` true), then `statusUpdate` with the end state, and the stream closes. It stays open during `AUTH_REQUIRED`: A2A section 7.6.1 recommends that when the person acts outside the protocol, although its section 11 speaks of closing at such states. Text is not sent piece by piece in this version.
+`text/event-stream`, each `data:` line one JSON-RPC response with the request's id. First `{"task":...}`; then `statusUpdate` for each state change, and while the task waits for the person also for a new link or an opened one (looked at every 15 s); at the end one `artifactUpdate` with the whole answer (`append` false, `lastChunk` true), then `statusUpdate` with the end state, and the stream closes. It stays open during `AUTH_REQUIRED`: A2A section 7.6.1 recommends that when the person acts outside the protocol, although its section 11 speaks of closing at such states. Text is not sent piece by piece in this version.
 - Built like `events` (`src/api/chat.rs:140`): one `stream_slot` (32 per person, counted apart from the person's own pages; a blocking call holds one too), a probe each second, a comment line every 15 s, 3,600 s at most, and `still_open` every 3 s. When that check fails the stream ends, without another event.
 - `SubscribeToTask` on an ended task → `-32004`. After a lost stream the caller subscribes again and gets the present task first. A lost stream does not cancel anything: the caller has the task id from the first event. (If it was lost before the first event was written, the `messageId` finds the task again.)
 
@@ -362,24 +368,27 @@ Answer: one artifact `{"artifactId":"answer","parts":[...]}`: a text part, then 
 1. The task is this line's and has not ended.
 2. `url`: https, port 443, a DNS name, no user name, password or fragment, at most 2,048 characters.
 3. `token` is required: `whsec_` followed by Base64 of 24 to 64 bytes, else `-32602` explaining the form. It is the signing key. It is stored sealed and never sent anywhere.
-4. At most 5 configurations per task. At most 5 checks a minute per connection and 10 a minute per target host name over all connections (`login_attempts.hit`). Over: 429.
+4. At most 5 configurations per task, else `-32004`. At most 5 checks a minute per connection and 10 a minute per target host name over all connections (`login_attempts`). Over: 429.
 5. **Code check**, unless this connection already has a checked configuration with the same `url` from the last 24 hours. The server posts, signed like every delivery:
-   `{"type":"verification","challenge":"<32 random bytes, base64url>"}`. The address must answer 2xx within 10 s with `{"challenge":"<the same>"}`; compared in constant time; at most 4 KB read. This is the verification form of MCP's Events extension (SEP-3415).
-6. Store the configuration. Result: the configuration with its id. `token` and `authentication.credentials` are left out, here and in Get and List.
+   `{"type":"verification","challenge":"<32 random bytes, base64url>"}`. The address must answer 2xx within 10 s with `{"challenge":"<the same>"}`; compared in constant time; at most 4 KB read. The object must hold nothing else: an address that only repeats what it gets confirms nothing. The credentials of `authentication` are sent with the check, too. This is the verification form of MCP's Events extension (SEP-3415).
+6. Ask `still_open` again and store the configuration, unless the task ended meanwhile. Without an `id` it gets one made from the task and the address, so the same request again adds nothing; the same `id` replaces. Result: the configuration with its id. `token` and `authentication.credentials` are left out, here and in Get and List.
+
+With a message, steps 2 to 5 come before anything starts, and step 6 after the admission; a task that ended by then is answered with its end and gets no call-back.
 
 Everything happens inside the request, so there is no "unconfirmed" state to store. Two requests at once for one address may check it twice; harmless.
 
-**Refusal** when the check fails: `-32602`, reason `CALLBACK_NOT_CONFIRMED`, metadata `{"category": connection_refused | timeout | tls_error | address_refused | http_4xx | http_5xx | challenge_failed}`, message: "The call-back address did not return the code. Nothing was registered. Use SendStreamingMessage, SubscribeToTask or GetTask instead." The answer of the address is never repeated: otherwise the check could be used to look around networks.
+**Refusal** when the check fails: `-32602`, reason `CALLBACK_NOT_CONFIRMED`, metadata `{"category": connection_refused | timeout | tls_error | address_refused | http_3xx | http_4xx | http_5xx | challenge_failed}`, message: "The call-back address did not return the code. Nothing was registered. Use SendStreamingMessage, SubscribeToTask or GetTask instead." The answer of the address is never repeated: otherwise the check could be used to look around networks.
 
 **A receiver that cannot return the code** (any ready-made A2A receiver today: A2A recommends such a check but gives no format) gets this refusal and has streaming and polling. There is no way round it. Such a receiver may also look for A2A's `X-A2A-Notification-Token` header; that is not sent, because the token is the signing key.
 
 ### 8.2 Sending
-- One sender loop in the API process, started like `notifications_api::service` starts its dispatcher (`NOTIF/host/api.rs:377`). Every 2 s it takes the live asks that have a call-back (index `outside_ask_live`, at most 200 a pass; a waiting ask every 10 s) and refreshes them (10.3). A change writes the new state and one delivery per configuration in one transaction.
+- One sender loop in the API process (`callbacks_sender::run`, started by `service`). Every 2 s it takes the live asks that have a call-back (at most 200 a pass; a waiting ask every 10 s) and refreshes them (10.3). A change writes the new state and one delivery per configuration in one transaction, whoever saw it first. Waiting for the person is told once for each request to them, so a second request is told, too; a link that runs out later is not, `GetTask` gives the new one.
   Reading the state itself, instead of listening to `notification_outbox`, also catches the changes that are not run events (a credential or form request opened, the next run after an answer), needs no hook in other parts, and is right after a restart or rollback by itself. Without live call-backs it is one indexed query that finds nothing.
-- Body: `{"task": <the whole task>}`, content type `application/a2a+json`, built **when sending** from the encrypted store. It holds the final answer and files; nothing of it is stored with the delivery. Before building it, `still_open` is asked: paused, the delivery waits for its next attempt; ended, it is cancelled and the configuration removed.
+- Body: `{"task": <the whole task>}`, content type `application/a2a+json`, built **when sending** from the encrypted store. It holds the final answer and files; nothing of it is stored with the delivery. Before building it, `still_open` is asked: paused, the delivery waits a minute, which counts as no attempt; ended, the configuration and its deliveries are removed.
+- **The code is asked for again** before a delivery when the last check is over a day old: a domain can change hands. Without it nothing is sent and the attempt counts as failed.
 - Headers: `webhook-id` (`msg_` and random characters, the same on every retry; `msg_verification_` for the code check), and, made new for each attempt, `webhook-timestamp` and `webhook-signature: v1,<Base64 HMAC-SHA256(key, id.timestamp.body)>` with `webagent_accounts::hmac_sha256` (`crates/modules/accounts/src/lib.rs:43`); `Authorization: {scheme} {credentials}` if the configuration has them (A2A requires it).
-- Network rules as in `NOTIF/host/callbacks.rs` `send`: resolve once (3 s), every address must be public (`webagent_platform::egress::public`, `crates/platform/src/egress.rs:90`), connect to exactly those addresses, no proxy, no redirect, 15 s in all. `access.md` needs the same pinned request for client documents: one shared function in `webagent-outside-agents-host`, used by both.
-- 8 at once, at most 2 to one host name. 2xx = delivered. Otherwise retry after 10, 60, 300, 900, 3,600 s, 6 attempts (`callbacks::retry_at` with `Settings::default()`, `NOTIF/src/callbacks.rs`), then failed. A 410 ends the configuration.
+- Network rules: resolve once (3 s), every address must be public (`webagent_platform::egress::public`), connect to exactly those addresses, no proxy, no redirect, 15 s in all, at most 1 KB of the answer read. `https::post` in `webagent-outside-agents-host` is the one such request; the session call-backs (`NOTIF/host/callbacks.rs`) use it as well, and client documents its sibling `https::read`.
+- 8 at once, at most 2 to one host name. 2xx = delivered. Otherwise retry after 10, 60, 300, 900, 3,600 s, 6 attempts (`callbacks::retry_at` with `Settings::default()`, `NOTIF/src/callbacks.rs`), then failed. A 410 removes the configuration. One configuration gets its messages one after the other.
 - One slow receiver cannot hold others up. If a newer state exists, the older undelivered one of the same configuration is dropped: the body always shows the present state.
 
 ## 9. Limits as clients see them
@@ -402,13 +411,15 @@ The person's allowance is charged by the ordinary admission for asks and by `dir
 
 | File | Holds |
 | --- | --- |
-| `lib.rs` | now: `ChatPort`, `pub async fn service(app)` (makes the table), `pub fn router(chats, tools, origin) -> Router<App>`. Planned: the sender |
+| `lib.rs` | now: `ChatPort`, `pub async fn service(app, chats, net, origin)` (makes the tables, then sends call-backs), `pub fn router(chats, tools, origin) -> Router<App>` |
 | `caller.rs` | now: the check of token, connection, person, level, switches and limits for every protocol (`access.md` section 5) |
+| `person.rs` | now: the link for the person and the text after a Stop, for both protocols |
 | `asks.rs` | now: `ask`, `ask_with_files`, `read`, `list`, `cancel` and the private `refresh` |
 | `store.rs` | now: table `outside_ask` and its statements |
-| `mcp/{mod,wire,common,ask,direct,person}.rs` | now: sections 3, 4 (`ask.rs`), 5 (`direct.rs`) and 6.1, with the sentences they send. Planned: 6.2, 6.3 |
-| `a2a.rs`, `a2a_{wire,card,task,stream}.rs` | now: section 7. `a2a_router(chats, origin)` holds both routes |
-| `callbacks.rs` | planned: section 8 |
+| `mcp/links.rs`, `mcp/tasks.rs` | now: table `outside_task` and its statements; the choice between text, question and task (6.2, 6.3) |
+| `mcp/{mod,wire,common,ask,direct,person}.rs` | now: sections 3, 4 (`ask.rs`), 5 (`direct.rs`) and 6.1, with the sentences they send |
+| `a2a.rs`, `a2a_{wire,card,task,stream}.rs` | now: section 7. `a2a_router(chats, net, origin)` holds both routes |
+| `callbacks.rs`, `callbacks_{store,sender}.rs` | now: section 8. `Post` is how a message reaches an address: `Network` is `https::post`, tests bring their own |
 
 **The chat code is not a crate.** `CHAT/**` has no `Cargo.toml`; it is compiled into the root package by `#[path]`. The new crate cannot call it. So it defines a small trait that the root implements in `CHAT/api/outside_port.rs` (`Chats`):
 ```rust
@@ -442,7 +453,7 @@ Changes in existing functions:
 Because an outside message is refused while anything runs in the chat, it never enters the follow-up queue, so `handover.md`'s problem 6 (an outside message slipping into the person's own run) cannot arise.
 
 ### 10.2 Tables (in `app.db`, created at start with `IF NOT EXISTS`)
-Only `outside_ask` exists; the others come with the releases named beside them.
+All four tables exist.
 ```sql
 CREATE TABLE outside_ask(
   id TEXT PRIMARY KEY,             -- UUID v4: request id, A2A task id, client_message_id
@@ -461,30 +472,33 @@ CREATE INDEX outside_ask_list ON outside_ask(line_id, state_at DESC, id);
 CREATE INDEX outside_ask_chat ON outside_ask(session_id);
 CREATE INDEX outside_ask_live ON outside_ask(state_at) WHERE state IN ('submitted','working','waiting');
 
-CREATE TABLE outside_task(         -- release P4; one row per MCP request that showed a link
+CREATE TABLE outside_task(         -- one row per MCP request that showed a link as a question or ended as text
   request_id TEXT PRIMARY KEY,     -- ask id or direct call run id
   line_id TEXT NOT NULL,
   links_shown INTEGER NOT NULL,    -- number in the key open-N
+  asked TEXT,                      -- id of the request to the person that the present link is for
+  link TEXT,                       -- digest of the present link; another one gets the next number
   answered TEXT CHECK(answered IN ('accept','cancel','decline')),  -- to the present link
   ended_as_text INTEGER NOT NULL DEFAULT 0,              -- section 6.3
   updated_at INTEGER NOT NULL);
 CREATE INDEX outside_task_old ON outside_task(updated_at);
 
-CREATE TABLE outside_callback(     -- release P7
+CREATE TABLE outside_callback(     -- times of both tables: seconds
   ask_id TEXT NOT NULL REFERENCES outside_ask(id) ON DELETE CASCADE,
   id TEXT NOT NULL,
   connection_id TEXT NOT NULL,     -- the connection that registered it; deleted with it
   url_digest TEXT NOT NULL,
+  host_digest TEXT NOT NULL,       -- for the limit of two at once to one host name
   sealed BLOB NOT NULL,            -- url, token, authentication
   checked_at INTEGER NOT NULL, created_at INTEGER NOT NULL,
   PRIMARY KEY(ask_id, id));
 CREATE INDEX outside_callback_checked ON outside_callback(connection_id, url_digest, checked_at);
 
-CREATE TABLE outside_delivery(     -- release P7
+CREATE TABLE outside_delivery(
   seq INTEGER PRIMARY KEY AUTOINCREMENT,
   ask_id TEXT NOT NULL, callback_id TEXT NOT NULL,
   webhook_id TEXT NOT NULL UNIQUE,
-  event_key TEXT NOT NULL,         -- state + ':' + state_at
+  event_key TEXT NOT NULL,         -- state + ':' + state_at, or 'waiting:' + request id
   status TEXT NOT NULL CHECK(status IN ('pending','sending','delivered','failed','cancelled')),
   attempts INTEGER NOT NULL DEFAULT 0, next_attempt_at INTEGER NOT NULL,
   last_error TEXT,                 -- a category of section 8.1
@@ -494,10 +508,10 @@ CREATE TABLE outside_delivery(     -- release P7
 CREATE INDEX outside_delivery_due ON outside_delivery(status, next_attempt_at);
 ```
 The run of an ask carries the connection it was started through (`run.outside.connection_id`): rights are checked for that connection, ownership by the line.
-No message, answer, address or key is readable in `app.db`. Rows of a chat go when its directory row does (a trigger on `shared_sessions`, as `NOTIF/src/callback_storage.rs` does). Deleting one chat keeps that row, so there the next read of the ask finds the chat deleted, removes the ask and answers as for an unknown id. An ask nobody reads goes with the last connection of its line (a trigger on `outside_connections`). Finished deliveries and old `outside_task` rows are deleted after 30 days, at most 500 a pass.
+No message, answer, address or key is readable in `app.db`. Rows of a chat go when its directory row does (a trigger on `shared_sessions`, as `NOTIF/src/callback_storage.rs` does). Deleting one chat keeps that row, so there the next read of the ask finds the chat deleted, removes the ask and answers as for an unknown id. An ask nobody reads goes with the last connection of its line (a trigger on `outside_connections`). Two more triggers on `outside_connections` remove the call-backs of a connection in the transaction that ends or deletes it, whatever ends it. Finished deliveries, and the configurations of tasks that ended, are deleted after 30 days, at most 500 an hour. A row of `outside_task` goes with its ask or the last connection of its line; those unchanged for 30 days are deleted when a new one is made, at most 500 a pass.
 
 ### 10.3 State of an ask
-`asks::refresh` follows the work and saves a state only when it changed (`UPDATE ... WHERE id=? AND state=?`); besides it, only a refused admission (`rejected`) and a cancel write one. It calls `requests::followed(store, run_id)`, `task_view` with the last run's id, which goes from the first run over the person's answers to the last one; for an end it reads that run's status. `Finished` gives `completed`, `cancelled` or `failed`; a stopped or paused run that nobody continues by itself gives `cancelled` when the person stopped it, else `failed`. A message in review is `submitted`; one refused there is `rejected`. `reason` is one of `agent_off`, `review`, `review_error`, `not_started`, `stopped`, `failed`, `removed`. The deliveries of P7 join the same transaction.
+`asks::refresh` follows the work and saves a state only when it changed (`UPDATE ... WHERE id=? AND state=?`); besides it, only a refused admission (`rejected`) and a cancel write one. It calls `requests::followed(store, run_id)`, `task_view` with the last run's id, which goes from the first run over the person's answers to the last one; for an end it reads that run's status. `Finished` gives `completed`, `cancelled` or `failed`; a stopped or paused run that nobody continues by itself gives `cancelled` when the person stopped it, else `failed`. A message in review is `submitted`; one refused there is `rejected`. `reason` is one of `agent_off`, `review`, `review_error`, `not_started`, `stopped`, `failed`, `removed`. The deliveries of call-backs join the same transaction (`store::set_state`).
 ```
 (new) -> submitted -> working <-> waiting -> completed | failed | cancelled
               \-> rejected                 (ended states never change)
@@ -506,7 +520,7 @@ One exception: an admission slower than 60 s takes back the `not_started` that a
 
 A cancel stops the last run (`stop_run`, request `outside-cancel-{ask id}`) and ends what the person was still asked for it, so a late answer starts nothing. A message still in review, and a write with an unknown outcome, go on.
 
-Callers: every read of an ask, so an answer never depends on a loop; `ListTasks`, first for the newest 100 live asks of this line, then the query; planned: the sender loop for asks with a call-back. An ask nobody reads keeps an old state in its row, which harms nothing. `state_at` is when the change was seen.
+Callers: every read of an ask, so an answer never depends on a loop; `ListTasks`, first for the newest 100 live asks of this line, then the query; the sender loop for asks with a call-back. An ask nobody reads keeps an old state in its row, which harms nothing. `state_at` is when the change was seen.
 
 ## 11. Special situations
 
@@ -518,7 +532,7 @@ Callers: every read of an ask, so an answer never depends on a loop; `ListTasks`
 | **Same request again** | MCP with `chat_id`: joins the live ask; after its end it is a new question. MCP without `chat_id`: a new ask in a new chat; critical and duplicate-protected tools are still guarded by the action ledger within one account. A2A: same `messageId` gives the same task for good. Direct call: `direct-tools.md` section 8 |
 | **Two different asks at once in one chat** | the second is told the chat is busy. The admission's per-account lock (`app.gate.accounts`) makes the check safe. In different chats both run, within the person's ordinary limits |
 | **A switch goes off** (app-wide or level) | **paused**: the next request gets 403, or 404 when the whole app is switched off; open streams and blocking calls end within 3 s without an answer; `still_open` stops the runs at their next step; call-backs wait. On again: works on without a new sign-in |
-| **Connection cancelled, 30 days over, account changed** | **ended**: 401; its runs are stopped (`access.md` section 10); its call-back configurations are deleted by `callbacks::end(connection_id)`, called from there; the chats stay. After a reconnect on the same line the caller can use its chat ids, request ids and task ids again; call-backs must be registered again |
+| **Connection cancelled, 30 days over, account changed** | **ended**: 401; its runs are stopped (`access.md` section 10); its call-back configurations are deleted by a trigger in the same transaction (section 10.2); the chats stay. After a reconnect on the same line the caller can use its chat ids, request ids and task ids again; call-backs must be registered again |
 | **The outside agent calls from another address** | nothing changes: a connection is known by its token, never by the caller's address (C4) |
 | **The person saves a credential after the outside agent has gone** | the waiting action ends and an ask runs on to its answer; the answer waits in the chat and for the next `check_request`, `GetTask` or call-back |
 | **Caller cancels** | sections 4.3, 6.3, 7.2. While a writing tool is running, the run becomes `recovery` with an uncertain write (`src/api/chat.rs`, `"cancel"`): the state stays `working` with the text of 7.4 until the person settles it |

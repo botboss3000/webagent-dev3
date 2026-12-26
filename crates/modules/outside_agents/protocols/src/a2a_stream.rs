@@ -25,6 +25,9 @@ const PROBE: Duration = Duration::from_secs(1);
 const RECHECK: Duration = Duration::from_secs(3);
 /// The proxy in front cuts a connection that stays silent much longer.
 const SIGN_OF_LIFE: Duration = Duration::from_secs(15);
+/// How often the words for the person are read again while the same request waits: each reading
+/// locks the app's database for a moment, and only a used or old link changes them.
+const WORDS: Duration = Duration::from_secs(15);
 const LONGEST: Duration = Duration::from_secs(3600);
 /// Seconds to wait when too many answers are open already.
 const SLOT_WAIT: u64 = 5;
@@ -93,7 +96,7 @@ impl<P: ChatPort + 'static> Watch<P> {
     }
 
     async fn task(&self, ask: &Ask) -> Result<Value> {
-        let task = task(&self.caller.app, ask, self.shown, &mut room()).await?;
+        let task = task(&self.caller, ask, self.shown, &mut room()).await?;
         Ok(json!({"task":task}))
     }
 
@@ -129,8 +132,10 @@ impl<P: ChatPort + 'static> Watch<P> {
     pub async fn events(self, ask: Ask) -> Result<Response, Fault> {
         let first = self.task(&ask).await?;
         let start = Events {
+            seen: first["task"]["status"].clone(),
             waiting: VecDeque::from([first]),
-            seen: status(&ask),
+            request: request(&ask),
+            read: Instant::now(),
             over: ask.state.ended(),
             ask: ask.id,
             watch: self,
@@ -159,6 +164,11 @@ pub(crate) fn settled(ask: &Ask) -> bool {
     ask.state.ended() || ask.state == State::Waiting
 }
 
+/// The request to the person that `ask` waits for.
+fn request(ask: &Ask) -> Option<String> {
+    ask.waiting.as_ref().map(|waiting| waiting.id.clone())
+}
+
 struct Events<P: 'static> {
     watch: Watch<P>,
     ask: String,
@@ -166,6 +176,9 @@ struct Events<P: 'static> {
     waiting: VecDeque<Value>,
     /// The status sent last.
     seen: Value,
+    /// The request to the person it was about, and when it was read.
+    request: Option<String>,
+    read: Instant,
     over: bool,
 }
 
@@ -173,7 +186,19 @@ impl<P: ChatPort + 'static> Events<P> {
     /// Look once more and line up what changed.
     async fn follow(&mut self) -> Option<()> {
         let ask = self.watch.look(&self.ask).await?;
-        let status = status(&ask);
+        let request = request(&ask);
+        if request.is_some() && request == self.request && self.read.elapsed() < WORDS {
+            return Some(());
+        }
+        let status = match status(&self.watch.caller, &ask).await {
+            Ok(status) => status,
+            Err(error) => {
+                tracing::warn!(%error, "An outside agent's stream broke off");
+                return None;
+            }
+        };
+        self.request = request;
+        self.read = Instant::now();
         if status == self.seen {
             return Some(());
         }

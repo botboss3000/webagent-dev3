@@ -18,7 +18,12 @@ pub(super) const NO_METHOD: i64 = -32601;
 pub(super) const INVALID_PARAMS: i64 = -32602;
 pub(super) const INTERNAL: i64 = -32603;
 const HEADER_MISMATCH: i64 = -32020;
+const CAPABILITY: i64 = -32021;
 const VERSION: i64 = -32022;
+
+/// The extension under which a long call goes on as a task.
+pub(super) const TASKS: &str = "io.modelcontextprotocol/tasks";
+const TASK_METHODS: [&str; 3] = ["tasks/get", "tasks/update", "tasks/cancel"];
 
 /// How long a client may keep the tool list and the description of this server.
 const KEEP_MS: u64 = 300_000;
@@ -31,6 +36,15 @@ pub(super) enum Form {
     Older,
 }
 
+/// What the client can do with a call that takes longer or needs its person. Each request says
+/// so anew; the older form counts as neither, because its declaration is not remembered.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Declared {
+    pub tasks: bool,
+    /// It can ask its person to open an address.
+    pub url: bool,
+}
+
 /// One request that wants an answer.
 #[derive(Debug)]
 pub(super) struct Call {
@@ -38,6 +52,7 @@ pub(super) struct Call {
     pub id: Value,
     pub method: String,
     pub params: Value,
+    pub declared: Declared,
 }
 
 /// A request that is refused as a message, before or instead of doing anything.
@@ -107,14 +122,31 @@ pub(super) fn read(headers: &HeaderMap, body: &[u8]) -> Result<Option<Call>, Fau
     };
     let form = form(headers, method, &params).map_err(|requested| unsupported(id, &requested))?;
     let Some(id) = id else { return Ok(None) };
+    let mut declared = Declared::default();
     if form == Form::Current {
         check_current(headers, id, method, &params)?;
+        let abilities = meta(&params, "clientCapabilities");
+        declared = Declared {
+            tasks: abilities["extensions"][TASKS].is_object(),
+            url: abilities["elicitation"]["url"].is_object(),
+        };
+        if TASK_METHODS.contains(&method) && !declared.tasks {
+            return Err(Fault {
+                data: Some(json!({"requiredCapabilities":{"extensions":{TASKS:{}}}})),
+                ..Fault::new(
+                    Some(id.clone()),
+                    CAPABILITY,
+                    "Missing required client capability",
+                )
+            });
+        }
     }
     Ok(Some(Call {
         form,
         id: id.clone(),
         method: method.to_owned(),
         params,
+        declared,
     }))
 }
 
@@ -183,9 +215,13 @@ fn check_current(
             "Header mismatch: Mcp-Method is missing or differs from the body",
         ));
     }
-    if method == "tools/call" {
+    let named = match method {
+        "tools/call" => Some("name"),
+        _ => TASK_METHODS.contains(&method).then_some("taskId"),
+    };
+    if let Some(field) = named {
         let sent = header(headers, "mcp-name").and_then(decoded);
-        if sent.is_none() || sent.as_deref() != params["name"].as_str() {
+        if sent.is_none() || sent.as_deref() != params[field].as_str() {
             return Err(fault(
                 HEADER_MISMATCH,
                 "Header mismatch: Mcp-Name is missing or differs from the body",
@@ -213,7 +249,10 @@ impl Call {
     /// The answer `result`, with what this form adds to every one.
     pub fn result(&self, mut result: Value) -> Response {
         if self.form == Form::Current {
-            result["resultType"] = json!("complete");
+            // An answer that is not the end of its call says so itself.
+            if result["resultType"].is_null() {
+                result["resultType"] = json!("complete");
+            }
             result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":server_info()});
         }
         Json(json!({"jsonrpc":"2.0","id":self.id,"result":result})).into_response()
