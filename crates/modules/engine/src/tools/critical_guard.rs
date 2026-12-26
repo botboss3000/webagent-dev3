@@ -47,6 +47,8 @@ pub struct Policy {
     /// Time for one model's answer, and for all models together.
     pub model_seconds: u64,
     pub total_seconds: u64,
+    /// Least confidence of a none or customer_pays money answer (`tools::money_guard`).
+    pub money_confidence: f64,
 }
 
 impl Default for Policy {
@@ -58,6 +60,7 @@ impl Default for Policy {
             argument_max_chars: 8_000,
             model_seconds: 5,
             total_seconds: 10,
+            money_confidence: 0.85,
         }
     }
 }
@@ -85,6 +88,12 @@ impl Policy {
                         .as_f64()
                         .filter(|n| (0.5..=1.0).contains(n))
                         .ok_or_else(|| anyhow::anyhow!("guard.pass_confidence must be 0.5..1"))?;
+                }
+                "money_confidence" => {
+                    out.money_confidence = value
+                        .as_f64()
+                        .filter(|n| (0.5..=1.0).contains(n))
+                        .ok_or_else(|| anyhow::anyhow!("guard.money_confidence must be 0.5..1"))?;
                 }
                 "messages" => out.messages = whole(MAX_MESSAGES as u64)? as usize,
                 "message_max_chars" => out.message_max_chars = whole(MAX_CHARS as u64)? as usize,

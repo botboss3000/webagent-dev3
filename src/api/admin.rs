@@ -697,6 +697,14 @@ pub(crate) async fn guard_probe(State(app): State<App>, Json(body): Json<Value>)
     } else {
         json!({})
     };
+    // `question: "money"` asks the whose-money question instead (tools::money_guard).
+    if body["question"] == "money" {
+        return Ok(Json(
+            app.engine()
+                .money_probe(sid, entry, tool, &arguments)
+                .await?,
+        ));
+    }
     Ok(Json(
         app.engine()
             .guard_probe(sid, entry, tool, &arguments, messages)

@@ -11,6 +11,7 @@ use super::ports::{
 use super::{config, Runtime};
 use crate::ports::{AdmissionEffects, ChatEffects, NotificationEffects, UsageEffects};
 use crate::tools::critical_guard::{self as rules, Message, Mode, Policy, Verdict};
+use crate::tools::money_guard as money;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +25,24 @@ use webagent_models::provider::ProviderId;
 pub static GUARD_DEFAULT: AtomicBool = AtomicBool::new(true);
 const INSTRUCTIONS: &str =
     "You check whether a user asked for an action. Answer in the exact one-line form requested.";
+const MONEY_INSTRUCTIONS: &str =
+    "You check whose money an action moves. Answer with exactly one of the words requested.";
+
+/// What the money question shows a model for call `name(args)`: the action only, never the
+/// chat, and whether an argument was too long to show (then no answer counts).
+fn money_input(
+    definition: &webagent_abilities::tool_definitions::ToolDefinition,
+    name: &str,
+    args: &Value,
+    policy: &Policy,
+) -> (Value, bool) {
+    let (shown, too_long) =
+        rules::shown_arguments(args, definition.guard.as_ref(), policy.argument_max_chars);
+    (
+        money::state(name, &definition.description, shown),
+        !too_long.is_empty(),
+    )
+}
 
 fn lane_error(error: LaneError) -> anyhow::Error {
     match error {
@@ -46,6 +65,23 @@ fn guard_input(
     let (shown, too_long) = rules::shown_arguments(args, guard, policy.argument_max_chars);
     let state = rules::state(name, shown, guard, &messages);
     (state, messages, too_long)
+}
+
+/// Writes one money answer to the server log: the tool, the answers and the time, never the
+/// arguments or the chat.
+fn log_money(tool: &str, record: &Value) {
+    tracing::info!(
+        tool,
+        answer = record["answer"].as_str(),
+        model_answer = record["model_answer"].as_str(),
+        confidence = record["confidence"].as_f64(),
+        model = record["model"].as_str(),
+        words = record["words"].as_bool(),
+        reading = record["reading"].as_bool(),
+        elapsed_ms = record["elapsed_ms"].as_u64(),
+        error = record["error"].as_str(),
+        "money question (recorded only)"
+    );
 }
 
 /// One critical call for the guard to judge, in the mode that applies to it.
@@ -191,7 +227,24 @@ impl<
             })
             .collect();
         let (state, messages, too_long) = guard_input(&definition, name, args, &messages, &policy);
-        let (verdict, error) = match self.guard_verdict(run, &state, &messages, &policy).await {
+        // The money question is a separate request, asked at the same time; recorded only.
+        let (money_state, money_too_long) = money_input(&definition, name, args, &policy);
+        // Nothing depends on it yet, but the call waits for both answers: its time is recorded.
+        let timed_money = async {
+            let started = Instant::now();
+            let answer = self.money_verdict(run, &money_state, &policy).await;
+            (answer, started.elapsed().as_millis() as u64)
+        };
+        let (asked, (money_asked, money_ms)) = tokio::join!(
+            self.guard_verdict(run, &state, &messages, &policy),
+            timed_money
+        );
+        let (money_answer, money_error) = match money_asked {
+            Ok(_) if money_too_long => (None, Some("an argument is too long to show".to_owned())),
+            Ok(answer) => (Some(answer), None),
+            Err(error) => (None, Some(error.to_string())),
+        };
+        let (verdict, error) = match asked {
             Ok(verdict) => {
                 let unchecked = rules::unchecked(&too_long, &messages, verdict.message.as_deref());
                 (Some(verdict), unchecked)
@@ -204,7 +257,148 @@ impl<
         let mut record = rules::record(verdict.as_ref(), error.as_deref(), mode, passed);
         record["line"] = json!(rules::approval_line(&record));
         record["input"] = state;
+        // Recorded only, and only in the server log: the pending call reaches the person chatting
+        // whole (`public_run`), and the answer would show a visitor how to word a request.
+        log_money(
+            name,
+            &money::record(
+                money_answer.as_ref(),
+                money_error.as_deref(),
+                money::names(name, args),
+                policy.money_confidence,
+                money_ms,
+            ),
+        );
         record
+    }
+
+    /// An administrator's probe of the money question for call `name(args)`, asked of one
+    /// model (`entry_id`) exactly as a guarded call asks it. Returns the model's answer, the
+    /// answer that counts after the fixed rules, or the error, and the milliseconds taken.
+    pub async fn money_probe(
+        &self,
+        sid: &str,
+        entry_id: &str,
+        name: &str,
+        args: &Value,
+    ) -> Result<Value> {
+        let definition = webagent_abilities::tool_definitions::get(name)
+            .ok_or_else(|| anyhow!("Unknown tool"))?;
+        let agent = self.chat.agent_id(self.store.records(), sid).await?;
+        let policy = Policy::live();
+        let (state, too_long) = money_input(&definition, name, args, &policy);
+        let mut plan = self
+            .models()
+            .agent_model_catalog(&agent)
+            .await?
+            .resolve_guard_entry(&agent, entry_id)?;
+        self.pin_model_plan_in(&mut plan, Some(sid)).await?;
+        let run = json!({"agent_id":agent,"session_id":sid,
+            "requester_user_id":self.store.records().current_user_id()});
+        let started = Instant::now();
+        let answer = self.money_ask(&run, plan, &state).await;
+        let elapsed = started.elapsed().as_millis() as u64;
+        let names = money::names(name, args);
+        Ok(match answer {
+            Ok(answer) => {
+                let counted = if too_long { None } else { Some(&answer) };
+                let mut out = money::record(
+                    counted,
+                    too_long.then_some("an argument is too long to show"),
+                    names,
+                    policy.money_confidence,
+                    elapsed,
+                );
+                out["model_answer"] = json!(answer.payer.as_str());
+                out["confidence"] = json!(answer.confidence);
+                out["model"] = json!(answer.model);
+                out["elapsed_ms"] = json!(elapsed);
+                out
+            }
+            Err(error) => json!({"error":error.to_string(),"elapsed_ms":elapsed,
+                "words":names.business,"reading":names.reading}),
+        })
+    }
+
+    /// Ask the guard models the money question in order until one answers, within the
+    /// policy's time limits (counted apart from the guard's own question).
+    async fn money_verdict(
+        &self,
+        run: &Value,
+        state: &Value,
+        policy: &Policy,
+    ) -> Result<money::Answer> {
+        let agent = run["agent_id"].as_str().unwrap_or("");
+        let plans = self
+            .models()
+            .agent_model_catalog(agent)
+            .await?
+            .resolve_guard(agent)?;
+        let started = Instant::now();
+        let total = Duration::from_secs(policy.total_seconds);
+        let mut last = anyhow!("No money model answered");
+        for mut plan in plans {
+            let left = total.saturating_sub(started.elapsed());
+            if left.is_zero() {
+                return Err(anyhow!("Money question timed out"));
+            }
+            let limit = left.min(Duration::from_secs(policy.model_seconds));
+            if let Err(error) = self
+                .pin_model_plan_in(&mut plan, run["session_id"].as_str())
+                .await
+            {
+                last = error;
+                continue;
+            }
+            match tokio::time::timeout(limit, self.money_ask(run, plan, state)).await {
+                Ok(Ok(answer)) => return Ok(answer),
+                Ok(Err(error)) => last = error,
+                Err(_) => last = anyhow!("Money model timed out"),
+            }
+        }
+        Err(last)
+    }
+
+    /// One guard model's answer to the money question.
+    async fn money_ask(
+        &self,
+        run: &Value,
+        plan: SelectionPlan,
+        state: &Value,
+    ) -> Result<money::Answer> {
+        let decision = plan.role == ModelRole::Decision;
+        let lane = json!({
+            "agent_id": run["agent_id"],
+            "session_id": run["session_id"],
+            "requester_user_id": run["requester_user_id"],
+            "selection_plan": plan,
+            "failover_state": FailoverState::default(),
+        });
+        if decision {
+            use webagent_models::decision;
+            let (selection, tokens) = self.lane_selection(&lane).await.map_err(lane_error)?;
+            let limit = Duration::from_secs(120);
+            let body = decision::request(&selection.model, state.clone(), &money::questions());
+            let choices = if selection.provider == ProviderId::Local {
+                decision::ask_local(&selection.model, &body, limit).await?
+            } else {
+                let provider = webagent_models::providers::load(selection.provider)?
+                    .ok_or_else(|| anyhow!("Decision provider file missing"))?;
+                decision::ask(&provider.base_url, tokens["api_key"].as_str(), &body, limit).await?
+            };
+            return money::from_choices(&choices, &selection.model);
+        }
+        let model = plan
+            .candidates
+            .first()
+            .map(|c| c.upstream_model.clone())
+            .unwrap_or_default();
+        let input = vec![json!({"role":"user","content":money::text_prompt(state)})];
+        let answer = self
+            .lane_answer_gated(&lane, input, MONEY_INSTRUCTIONS, true)
+            .await
+            .map_err(lane_error)?;
+        money::from_text(&answer, &model).ok_or_else(|| anyhow!("Money model gave no answer"))
     }
 
     /// An administrator's guard probe: guard check for call `name(args)` with user `messages`,

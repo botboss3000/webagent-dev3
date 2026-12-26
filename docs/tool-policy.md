@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/engine/src/runtime/policy.rs, crates/modules/engine/src/runtime/critical_guard.rs, crates/modules/actions/src/**, crates/modules/storage/src/tool_use.rs, crates/modules/chat/host/api/tool_use_totals.rs
+covers: crates/modules/engine/src/runtime/policy.rs, crates/modules/engine/src/runtime/critical_guard.rs, crates/modules/engine/src/tools/money_guard.rs, crates/modules/actions/src/**, crates/modules/storage/src/tool_use.rs, crates/modules/chat/host/api/tool_use_totals.rs
 summary: Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design)
 ---
 
@@ -389,6 +389,30 @@ asked for this action and which of their messages did
   case where the broker cannot be read, keeps the hold.
 - **Record:** the verdict, confidence, linked request and model are kept on the pending
   call (`pending.guard`) and in the ledger record (`guard`, `request_link: guard`).
+- **Whose money (recorded only, broker task shop-money-guard):** at the same moment a second,
+  separate request asks the same guard models whose money or value the call moves
+  (`tools/money_guard.rs`, asked in `runtime/critical_guard.rs`). It is shown only the action:
+  the tool, its `tool.json` description and the arguments as the guard shows them, never the
+  chat. Answers: `none`, `customer_pays`, `business_pays`, `unsure` (a text model replies with the
+  one word). Fixed rules can only make it stricter: no answer, or an argument too long to show,
+  is `unsure`; `none` or `customer_pays` below `guard.money_confidence` (default 0.85) is
+  `unsure`; a word such as refund, payout, gift card or mark as paid in the tool's name, an
+  argument's name or the remote tool named in `tool` raises it to `business_pays`, except when the
+  acting name (the remote tool for `mcp_call_tool`, otherwise the tool) opens with a whole reading
+  word (get, list, search, find, read, fetch, retrieve, lookup, check) or closes with status or
+  balance and the model itself answered `none` at or above `guard.money_confidence` (a text model's
+  `none` has no confidence, so it stays raised). `voucher` and `gift card` count in an argument's
+  name only when it does not end in code or number (a customer's own code). The result is written
+  only to the server log (`money question (recorded only)`: tool, answer, the model's own answer,
+  confidence, model, the name findings, milliseconds, error; never the arguments or the chat). It
+  is kept off the pending call, which reaches the person chatting whole, and off the ledger.
+  **Time:** the call waits for both answers, so while nothing depends on it yet the money question
+  can add time up to its own limit (`guard.model_seconds` per model, `guard.total_seconds` in
+  all); the log line records how long it took. **Planned (not in force):** routing by this answer (customer pays:
+  the person chatting approves; business pays or unsure: the agent's owner or an operator) waits
+  for the benchmark and the user's yes. An administrator's `POST /admin/guard/probe` with
+  `question: "money"` asks it of one model, for the benchmark. Calls an automation's own approval
+  covers, and outside agents' calls, are not asked yet.
 - **Training examples:** an approval card for a call a model judged has a checkbox "Save this
   check for training", ticked by default. Approve or Deny then sends `save_example`, and
   `tool_approval.rs` keeps what the guard was shown (rule, messages, arguments), its answer and
@@ -401,7 +425,8 @@ asked for this action and which of their messages did
   the agent's ability settings. When the caller's capability level turns the guard off,
   `enforce` acts as `record`.
 - **Settings:** the `guard` section of `config/access/policy.json` (defaults: 0.85, 12
-  messages, 4,000 characters each, 8,000 characters per argument, 5 s per model, 10 s in total).
+  messages, 4,000 characters each, 8,000 characters per argument, 5 s per model, 10 s in total;
+  `money_confidence` 0.85, timed apart from the guard's own question).
 
 ## 9. Tool guidance layers (intended design)
 

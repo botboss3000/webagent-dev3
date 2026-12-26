@@ -49,6 +49,7 @@ pub mod tools {
     pub mod dispatch;
     pub mod execution;
     pub mod failure;
+    pub mod money_guard;
     pub mod outcome;
     pub mod retry_guard;
     pub mod scout;
