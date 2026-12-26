@@ -13,6 +13,7 @@ import time
 import threading
 import types
 import unittest
+from unittest import mock
 import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -228,9 +229,31 @@ class AuditorMessageTests(unittest.TestCase):
         self.assertFalse(any("ui_design" in guide for guide in rust))
         self.assertTrue(any("ui_design" in guide for guide in audit.review_guides(["web/admin/a.js"])))
         self.assertEqual(audit.review_guides(["docs/a.md"]), [])
-        named = audit.review_guides(["build-service/host.py", "a.rs", "web/a.js", "config/a.json", "abilities/a.py"], ROOT / "docs")
-        self.assertIn("docs/controlled-build-scheduler.md", named)
+        named = audit.review_guides(["build-service/host.py", "a.rs", "web/a.js", "config/a.json", "abilities/a.py"])
+        self.assertIn("docs/tool-policy.md", named)
         self.assertEqual([guide for guide in named if not (ROOT / guide).is_file()], [])
+
+    def test_the_brief_names_the_docs_that_describe_the_change(self):
+        snapshot = {"id": "audit-1", "task_id": "task-1", "tier": "normal", "tier_reasons": [], "intent_version": 1}
+
+        def ask(paths, docs):
+            return audit.auditor_message("prebuild", snapshot, ["Fix"], [{"id": "c1", "text": "Fix"}], changed_paths=paths, docs=docs)
+
+        head = "## Docs that describe the changed code"
+        text = ask(["v3/src/a.rs", "v3/docs/a.md"], ["docs/a.md", "docs/b.md"])
+        self.assertIn(head + "\n- docs/b.md (not edited)\n- docs/a.md (edited by this change)", text)
+        self.assertIn(head + "\n- No page names the changed files", ask(["src/a.rs"], []))
+        self.assertNotIn(head, ask(["docs/a.md"], []))  # a docs-only change
+        self.assertNotIn(head, ask(["src/a.rs"], None))  # the pages could not be listed
+        many = ask(["src/a.rs"], ["docs/%02d.md" % n for n in range(20)])
+        self.assertIn("- and 5 more pages", many)
+
+    def test_the_broker_lists_the_covering_docs(self):
+        with mock.patch.object(host, "SOURCE", ROOT):
+            found = host.Broker._audit_reading(None, ["v3/build-service/audit.py"])
+        self.assertIn("docs/build-audit.md", found["docs"])
+        with mock.patch.object(host.audit_sibling(), "docs_covering", side_effect=OSError), mock.patch.object(host, "broker_log"):
+            self.assertEqual(host.Broker._audit_reading(None, ["src/a.rs"]), {"guides": [], "docs": None})
 
     def test_no_criteria_refuses_the_launch(self):
         snapshot = {"id": "audit-1", "task_id": "task-1", "tier": "low", "tier_reasons": []}
@@ -387,8 +410,8 @@ class FakeBroker:
     def _audit_wake_queue(self):
         self.woken += 1
 
-    def _audit_guides(self, paths):
-        return ["docs/build-audit.md"]
+    def _audit_reading(self, paths):
+        return {"guides": [], "docs": ["docs/build-audit.md"]}
 
     def _audit_freeze(self, *args):
         return host.Broker._audit_freeze(self, *args)

@@ -17611,7 +17611,7 @@ class Broker:
             message = audit_sibling().auditor_message(
                 "prebuild", snap, record.get("raw_messages") or [], snap.get("criteria") or [], changed_paths=paths,
                 evidence=[], note=audit_sibling().bounded_diff(changes), other_requests=record.get("other_requests") or [],
-                request_source=record.get("request_source") or "finish", guides=self._audit_guides(paths),
+                request_source=record.get("request_source") or "finish", **self._audit_reading(paths),
                 decisions=item.get("decisions") or [])
             store.enqueue_launch(audit_id, "prebuild", agent, message, kind="launch", timeout_seconds=REPORT_WAIT_SECONDS)
         except Exception as error:  # noqa: BLE001 - a report never matters to the release
@@ -18051,13 +18051,15 @@ class Broker:
             + "Check every file, name, job and test you cite against a tool result you have already received, never one "
             "still to come. Then call this tool again: with pass if it holds, else with your corrected verdict.")
 
-    def _audit_guides(self, paths):
-        """The guides and docs a change's auditor should read; the audit goes on without them when they cannot be listed."""
+    def _audit_reading(self, paths):
+        """The guides, and the docs pages covering the change, for its auditor's brief; the audit goes on without them
+        when they cannot be listed."""
         try:
-            return audit_sibling().review_guides(paths, SOURCE / "docs")
+            module = audit_sibling()
+            return {"guides": module.review_guides(paths), "docs": module.docs_covering(paths, SOURCE / "docs")}
         except Exception as error:  # noqa: BLE001
             broker_log("audit guides not listed: " + type(error).__name__)
-            return []
+            return {"guides": [], "docs": None}
 
     def _audit_read_inside(self, tree, parts, shown):
         """The bytes of one plain file inside a draft. The broker reads as root and a builder can change its draft at any
@@ -18433,7 +18435,7 @@ class Broker:
                 changed_paths=list(paths), evidence=snap.get("evidence"), note=note,
                 other_requests=record.get("other_requests") or [],
                 request_source=record.get("request_source") or "finish",
-                later_messages=record.get("later_messages") or [], earlier=None, guides=self._audit_guides(paths),
+                later_messages=record.get("later_messages") or [], earlier=None, **self._audit_reading(paths),
                 decisions=record.get("decisions") or [],
                 # A withdrawal counts while its quote is still there: request and decision were checked under the lock.
                 settled=[{k: v for k, v in f.items() if k != "known"} for f in facts["settled"]
@@ -18476,7 +18478,7 @@ class Broker:
             note=self._audit_diff(audit_id, None, item, changes),
             other_requests=record.get("other_requests") or [],
             request_source=record.get("request_source") or "finish",
-            later_messages=record.get("later_messages") or [], earlier=earlier, guides=self._audit_guides(
+            later_messages=record.get("later_messages") or [], earlier=earlier, **self._audit_reading(
                 changed_paths or snap.get("tier_files") or []), decisions=item.get("decisions") or [],
             settled=self.audit.settled_findings(audit_id, lambda source, quote: self._audit_quote_found(
                 item, audit_id, source, quote)) if role == "prebuild" else (),

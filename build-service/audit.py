@@ -3628,17 +3628,35 @@ REVIEW_GUIDES = (
 )
 
 
-def review_guides(changed_paths, docs_root=None):
-    """The project guides and docs pages that fit a change, as checkout paths."""
+def review_guides(changed_paths):
+    """The project guides that fit a change, as checkout paths."""
     paths = [p[3:] if p.startswith("v3/") else p for p in changed_paths or [] if isinstance(p, str)]
-    guides = [guide for fits, guide in REVIEW_GUIDES if any(fits(path) for path in paths)]
-    docs = docs_covering(paths, docs_root) if docs_root is not None else []
-    return guides + [page for page in docs[:6] if page not in guides]
+    return [guide for fits, guide in REVIEW_GUIDES if any(fits(path) for path in paths)]
+
+
+DOCS_SHOWN = 15  # Covering pages named in one brief; pages the change leaves alone come first.
+
+
+def docs_section(changed_paths, docs):
+    """The brief's lines on the docs pages covering a change; none for a docs-only change or when the pages could not
+    be listed (docs is None)."""
+    paths = {p[3:] if p.startswith("v3/") else p for p in changed_paths or [] if isinstance(p, str)}
+    if docs is None or all(path.endswith(".md") for path in paths):
+        return []
+    pages = sorted(docs, key=lambda page: page in paths)
+    lines = ["", "## Docs that describe the changed code"]
+    lines.extend("- " + page + (" (edited by this change)" if page in paths else " (not edited)")
+                 for page in pages[:DOCS_SHOWN])
+    if len(pages) > DOCS_SHOWN:
+        lines.append("- and %d more pages" % (len(pages) - DOCS_SHOWN))
+    if not pages:
+        lines.append("- No page names the changed files under `covers`. When back-end behaviour changes, search docs/ for it.")
+    return lines
 
 
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
-                    other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), decisions=(),
-                    settled=(), late=None):
+                    other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), docs=None,
+                    decisions=(), settled=(), late=None):
     """The opening message for an auditor session: the role's instructions (none for a role whose agent has a mode),
     intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
@@ -3723,6 +3741,7 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     if guides:
         lines.extend(["", "## Guides for this change", "Read these with file_read before you judge; the change must follow them."])
         lines.extend("- " + guide for guide in guides)
+    lines.extend(docs_section(paths, docs))
     if evidence:
         lines.append("")
         lines.append("## Builder verification evidence")
