@@ -4777,6 +4777,25 @@ class SocketMountTests(unittest.TestCase):
                                       "/runtime/local-models","/runtime/worker-c","/runtime/control","/runtime/ability-live"})
         self.assertEqual(mounts["/runtime/gate"]["Source"],"/srv/gate");self.assertTrue(mounts["/code"]["ReadOnly"])
         self.assertEqual((config,host["GroupAdd"],host["CapAdd"]),({"Cmd":["/usr/local/bin/webagent-v3"],"User":"1100:1100"},["1105"],list(fixtures.host.LAUNCHER_CAPS)))
+    def test_billing_folder_reaches_only_the_api_and_may_be_missing(self):
+        def layout(host,role):
+            _,host=fixtures.host.runtime_layout({"Cmd":["/usr/local/bin/webagent-v3"],"User":"1100:1100"},host,role,True,runtime)
+            fixtures.host.validate_container_mounts(host)
+            return host,[(m["Source"],m["ReadOnly"]) for m in host["Mounts"] if "billing" in m["Target"]]
+        with tempfile.TemporaryDirectory() as folder:
+            runtime=self.runtime(folder);billing=runtime/"billing"
+            self.assertEqual(layout(self.host(runtime),"api")[1],[])
+            billing.mkdir()
+            api,mounted=layout(self.host(runtime),"api")
+            self.assertEqual(mounted,[(str(billing),True)])
+            self.assertEqual(layout(self.host(runtime,api=False),"loop")[1],[])
+            # A loop container that somehow had it loses it at its next release.
+            self.assertEqual(layout(api,"loop")[1],[])
+            # The service was removed: the next release drops the previous container's mount.
+            billing.rmdir()
+            self.assertEqual(layout(api,"api")[1],[])
+            billing.symlink_to(runtime/"host")
+            self.assertEqual(layout(api,"api")[1],[])
     def test_switched_off_restores_the_whole_runtime_and_the_launcher(self):
         with tempfile.TemporaryDirectory() as folder:
             runtime=self.runtime(folder)

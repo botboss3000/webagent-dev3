@@ -834,6 +834,15 @@ release) the broker stops the worker container. The separate socket folder means
 release whose API starts its own worker (on `runtime/worker`) never puts two workers on one
 socket. One previous worker container is kept for restoring.
 
+With the worker container on, the API and the loop mount only their own folders of `runtime/`
+(`SOCKET_FOLDERS` in host.py). A folder that does not exist when a release creates the container is
+left out, and the release goes on; the first release after it appears mounts it. `runtime/billing`,
+the socket folder of an optional private billing service, goes to the API only, read-only. With the
+worker container off both containers mount all of `runtime/`, so the loop sees that folder too.
+Once a release has mounted it, keep the folder itself (empty is fine) while the current or any
+kept rollback container names it: Docker does not start a container whose mounted folder is
+missing. Replace only the socket inside it, never the folder.
+
 ## New broker files need two installs
 
 An install runs the installed broker's own installer, which copies only the files on its list.

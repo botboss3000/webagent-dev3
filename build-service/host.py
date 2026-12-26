@@ -457,9 +457,11 @@ WORKER_SOCKET = "/runtime/worker-c/tools.sock"
 # build.sock are private to it anyway, the old in-API worker, browser, promote, worker-legacy) is
 # not in either container. `control` (wake sockets, dispatch lock, shutoff marker, access-policy
 # lock) and `ability-live` (each process's ability overlay cache) are written by both.
+# `billing` (an optional private service's socket) is the API's alone: the loop runs as the same
+# user, so that service cannot tell the two apart and only the mount keeps the loop out.
 SOCKET_FOLDERS = {
     "api": (("build", True), ("host", True), ("files", True), ("board", True), ("local-models", True),
-            ("worker-c", True), ("control", False), ("ability-live", False)),
+            ("worker-c", True), ("control", False), ("ability-live", False), ("billing", True)),
     "loop": (("build", True), ("host", True), ("board", True), ("local-models", True),
              ("worker-c", True), ("control", False), ("ability-live", False)),
 }
