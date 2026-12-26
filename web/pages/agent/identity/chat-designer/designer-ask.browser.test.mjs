@@ -29,7 +29,8 @@ const server=http.createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
- for(const touch of [true,false]){
+ // Side by side: one after the other took up to the page test file's 240 s limit (12-26).
+ await Promise.all([true,false].map(async touch=>{
   const context=await browser.newContext({hasTouch:touch,isMobile:touch,reducedMotion:'reduce',viewport:touch?{width:390,height:844}:{width:1280,height:900}});
   const page=await context.newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
@@ -799,6 +800,6 @@ try{
   await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'ask-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
   assert.deepEqual(errors,[]);
   await context.close();
- }
+ }));
  console.log('designer-ask browser fixture passed');
 }finally{await browser?.close();server.close();}
