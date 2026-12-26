@@ -112,9 +112,15 @@ or runtime databases. Behavioral conflicts across different files still need tes
 
 The protected broker reconciles reminders every 60 seconds, with a default
 inactivity window of 86400 seconds. Operators may create the single-link
-regular JSON file build-jobs/coordination/leftover-notice-policy.json containing
-only {"stale_after_seconds":86400}. Bounds are 60 seconds through 30 days;
-malformed policy fails closed and defers reconciliation.
+regular JSON file build-jobs/coordination/leftover-notice-policy.json with
+"stale_after_seconds" (60 seconds through 30 days) and the optional keys listed in
+build-service/README.md "Stale tasks"; malformed policy fails closed and defers
+reconciliation.
+
+With "mode":"on", the same loop deletes unpublished edits idle for 7 days
+(`delete_after_seconds`), suspended tasks included, and closes the task. Nothing is
+archived: one line in build-jobs/coordination/deleted-tasks.jsonl stays. Tasks with a
+queued, running, waiting or uncertain job, and tasks marked keep, are left alone.
 
 GET /api/v3/sessions/{sid}/administrator/notices projects private reminders
 with current Codebase Admin access and user/session ownership.

@@ -13,7 +13,7 @@ with a one-line `warning` instead of refused.
 | `rebase` | `expected_revision`, `expected_epoch`, `request_id`; conflicting files in `keep_draft`, `take_live` or `revert` |
 | `take_over` | `task_id`, optional `reason`: recover a stopped task with its draft and claims; "Take over broker task X and continue it" (a task restored on the Builds page) means this with `task_id` X |
 | `recover`, `heartbeat` | `expected_revision`, `expected_epoch` (rarely needed) |
-| `suspend` | none: drops claims, keeps the draft; a refusal names the blocking job and the call that clears it |
+| `suspend` | none: drops claims, keeps the draft until 7 days without work, then it is deleted for good; a refusal names the blocking job and the call that clears it |
 | `note` / `note_remove` | `target_task_id`, `reason` / `note_id`, `kind` (clear needs `reason`) |
 | `ui_waivers` | the full list of `{test: "web/x.test.mjs::exact name", reason}` (≤ 8); `[]` clears |
 
