@@ -18997,6 +18997,12 @@ class Broker:
                     + " / ".join(card["choices"]) + ". Ask the user, then run: buildctl.py audit " + task
                     + " --answer " + card["id"] + " --choice \"<their choice>\""))
                 cards.remove(card)
+            # A question of a task the broker forgot (Scheduler.trim_registry) has nobody left to ask and holds nothing.
+            named = {item.get("audit_id") for item in self.work.values()}
+            forgotten = self.audit.close_forgotten({c["audit_id"] for c in cards} - named)
+            if forgotten:
+                broker_log("closed the open questions of forgotten tasks' audits: " + ", ".join(sorted(forgotten)))
+                cards = [c for c in cards if c["audit_id"] not in forgotten]
             listening = [row for row in listening if owners.get(row["audit_id"]) not in scheduler_module.LOCAL_OPERATORS]
             for card in cards:
                 card["user_id"] = owners.get(card["audit_id"])

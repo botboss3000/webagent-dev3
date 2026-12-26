@@ -740,6 +740,23 @@ class HostAuditRequestTests(unittest.TestCase):
             self.call({"action": "answer_card", "card_id": card["id"],
                        "answer": {"text": "again"}, "extra": 1})
 
+    def test_pending_closes_the_question_of_a_forgotten_task_and_keeps_the_others(self):
+        """#760: a card without an owner was handed to the app at every poll, for ever."""
+        gone = self.store.create_audit("task-gone", "operator-workspace", None, ["docs/a.md"], "docs")["id"]
+        self.store.snapshot_intent(gone, [{"role": "user", "text": "x"}], {})
+        self.store.freeze_intent(gone, [{"id": "guide", "text": "x"}], "broker", "frozen")
+        self.broker.work["k"] = {"task_id": "task-1", "audit_id": self.aid, "user_id": "builder"}
+        kept = self.store.open_card(self.aid, "guide", "pre", "Which way?", ["A", "B"])["id"]
+        stuck = self.store.open_card(gone, "guide", "pre", "Which way?", ["A", "B"])["id"]
+        for _ in range(2):
+            self.assertEqual([(c["id"], c["user_id"]) for c in self.call({"action": "pending"})["cards"]],
+                             [(kept, "builder")])
+        card = self.store.card(stuck)
+        self.assertEqual((card["status"], card["outcome"]["text"]), ("answered", audit.TEXT_FORGOTTEN))
+        self.assertTrue(card["outcome"]["automatic"])
+        self.assertEqual(self.store.snapshot(gone)["state"], "complete")
+        self.assertEqual(self.store.card(kept)["status"], "open")
+
     def test_pending_lists_feedback_and_feedback_filed_links_the_issue(self):
         with unittest.mock.patch.object(audit, "FEEDBACK_MIN_AUDITS", 1):
             self.check_feedback_filing()

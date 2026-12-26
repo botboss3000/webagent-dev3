@@ -120,6 +120,7 @@ TEXT_CHANGED = "closed: the change was finished again, and an auditor judges the
 TEXT_ABANDONED = "closed: the task was abandoned"
 TEXT_OFF = "closed: no build auditor is assigned any more"
 TEXT_STOPPED = "closed: the user stopped this change"
+TEXT_FORGOTTEN = "closed: the task ended and the broker no longer keeps it, so no release waits for the answer"
 TEXT_REBUILD = "Waiting for the user's answer; it builds again after it"
 TEXT_RELEASES_AGAIN = "closed: the task releases again and gets an audit of its own"
 # What a dispute check may decide about one contested finding.
@@ -2521,6 +2522,14 @@ class AuditStore:
         """Every open audit card across audits, oldest first, for delivery to builder chats."""
         rows = self.db.execute("SELECT * FROM cards WHERE status='open' ORDER BY created_at,id")
         return [_card_view(row) for row in rows]
+
+    def close_forgotten(self, audit_ids):
+        """Close the audits among these that still have an open question; their tasks ended and are forgotten.
+        Returns the ids closed."""
+        closed = {card["audit_id"] for card in self.open_cards()} & set(audit_ids)
+        for audit_id in sorted(closed):
+            self.supersede(audit_id, TEXT_FORGOTTEN)
+        return closed
 
     def deploy_gate(self, audit_id, *, local=False, install=False, limit=None):
         """Broker decision before deployment: allow, hold, revise in place or cancel the job."""

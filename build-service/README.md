@@ -3181,6 +3181,8 @@ The newest `scheduler.registry_keep_finished` finished tasks (default 200) stay
 for history, and below the high-water mark a task must also be idle for
 `scheduler.registry_retention_seconds` (default 604800, 7 days). Job receipts
 in `build-jobs/*.json` are never removed by this trim. It reads the job records once per pass (`jobs_by_task`).
+A task whose build audit still has an open question is not forgotten in that pass: the question closes by itself, with the
+reason, and the task goes at a later trim (`docs/build-audit.md` 8.3).
 
 ## Stale tasks (#398)
 

@@ -368,6 +368,22 @@ class SchedulerBrokerTests(unittest.TestCase):
             with patch.object(scheduler.store,"clock",return_value=time.time()+scheduler.registry_retention+60):
                 removed=scheduler.trim_registry()
         self.assertEqual((set(removed),len(passes)),({keys[1],keys[3]},1))
+    def test_registry_trim_closes_an_open_audit_question_before_it_forgets_the_task(self):
+        """#760: the question stayed open without a task, so nobody could answer it and the app retried it for ever."""
+        scheduler=self.broker.scheduler;scheduler.registry_keep=0;store=self.broker.audit
+        asking,plain=self.finished("trim-asking"),self.finished("trim-plain")
+        audit_id=self.broker.work[asking]["audit_id"]=store.create_audit("trim-asking","chat")["id"]
+        self.broker.work[plain]["audit_id"]=store.create_audit("trim-plain","chat")["id"]
+        store.snapshot_intent(audit_id,[{"role":"user","text":"x"}],{})
+        store.freeze_intent(audit_id,[{"id":"guide","text":"x"}],"broker","frozen")
+        card=store.open_card(audit_id,"guide","pre","Which way?",["A","B"])["id"]
+        later=time.time()+scheduler.registry_retention+60
+        with patch.object(scheduler.store,"clock",return_value=later):
+            self.assertEqual(scheduler.trim_registry(),[plain])
+        # Closed while its task, and so its chat, is still known; the next trim forgets the task.
+        self.assertEqual(store.card(card)["status"],"answered");self.assertIn(asking,self.broker.work)
+        with patch.object(scheduler.store,"clock",return_value=later+3601):
+            self.assertEqual(scheduler.trim_registry(),[asking])
     def test_registry_trim_waits_for_age_until_high_water(self):
         """Recent finished tasks stay below the high-water mark and go once the registry fills."""
         scheduler=self.broker.scheduler;scheduler.registry_keep=0

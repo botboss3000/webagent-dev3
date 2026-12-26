@@ -761,6 +761,15 @@ class Scheduler:
             finished.append(key)
         finished.sort(key=lambda k:idle.get(k,0),reverse=True)
         chosen=[k for k in finished[self.registry_keep:]if full or now-idle.get(k,now)>=self.registry_retention][:200]
+        # A task whose build audit still asks the user something: the question closes now, and the task goes at a later
+        # trim, so its chat is still known while the app marks the question closed there (#760).
+        audits={k:(self.broker.work.get(k)or{}).get("audit_id")for k in chosen}
+        if any(audits.values()):
+            try:
+                closed=self.broker.audit.close_forgotten({a for a in audits.values()if a})
+                chosen=[k for k in chosen if audits[k]not in closed]
+            except Exception as error:  # noqa: BLE001 - the audit poll closes a question left behind
+                print("Closing forgotten tasks' audit questions failed: "+type(error).__name__,flush=True)
         if not chosen:return []
         removed=self.store.prune(chosen)
         dropped=[k for k in removed if self.broker.work.pop(k,None)is not None]

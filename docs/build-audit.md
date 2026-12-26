@@ -502,6 +502,13 @@ given up" once; later polls skip it silently. A failed lookup (database busy, st
 is never taken as gone and is retried on the next poll, and nothing is ever delivered to
 another account. The card stays open on the broker. Tests: `audit_watch.rs` `owner_tests`.
 
+A question never outlives its task. When the registry trim (`build-service/README.md`, "Task registry trimming")
+is about to forget an ended task whose audit still has an open card, the broker closes the card and the audit
+first ("the task ended and the broker no longer keeps it") and forgets the task at a later trim, so
+the app can still mark the card closed in its chat. A `pending` read closes the cards of a task that is already
+forgotten the same way, and writes one broker log line. The verdict, the question and the closing reason stay in the audit
+record; no release waits for such a card, because only a task with every job settled is forgotten.
+
 The watcher also settles cards the broker closed by itself: each card in `closed_cards` of the
 `pending` page is marked answered in the builder's chat with the broker's note
 (`settle_closed_card`). An answer already given stays, and a missing list means none. Tests:
