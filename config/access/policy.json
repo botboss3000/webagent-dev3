@@ -57,7 +57,7 @@
       "upload": 30
     }
   },
-  "revision": 78,
+  "revision": 79,
   "run_limits": {
     "command_cpu_seconds_per_run": 3600,
     "command_cpu_seconds_per_user_day": 14400,
@@ -160,6 +160,7 @@
         "agent_users": 20,
         "agent_users_at_once": 3,
         "automations": 3,
+        "catalog_models": false,
         "compute_seconds_per_day": 900,
         "guest_retention_days": 30,
         "new_guests_per_agent_per_day": 10,
@@ -172,7 +173,7 @@
         "widget_trial_notice_days": 7,
         "widgets": "trial"
       },
-      "revision": 13
+      "revision": 14
     },
     "plus": {
       "id": "plus",
