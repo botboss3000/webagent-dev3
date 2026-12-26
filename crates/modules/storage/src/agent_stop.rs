@@ -219,8 +219,9 @@ fn write_file(path: &Path, text: &str) -> Result<()> {
 /// Stop the registered agent `agent`. Both parts change inside one application-database write,
 /// which one process at a time can hold. After an error the agent may be closed already.
 pub async fn stop(app: &SqlitePool, root: &Path, agent: &str, reason: &str) -> Result<Stop> {
-    if agent == "shared_default" {
-        return Err(anyhow!("The default agent cannot be stopped"));
+    // The app's own agents (the default agent and the Designer) stay running.
+    if matches!(agent, "shared_default" | "shared_designer") {
+        return Err(anyhow!("A built-in agent cannot be stopped"));
     }
     let stop = new_stop(agent, reason.chars().take(REASON_LIMIT).collect())?;
     let mut tx = app.begin().await?;
@@ -348,6 +349,16 @@ mod tests {
             .await
             .expect("refused without a long wait");
             assert!(answer.is_err(), "{statement}");
+        }
+    }
+
+    #[tokio::test]
+    async fn the_built_in_agents_cannot_be_stopped() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = app(dir.path()).await;
+        for agent in ["shared_default", "shared_designer"] {
+            let refused = stop(&app, dir.path(), agent, "test").await.unwrap_err();
+            assert_eq!(refused.to_string(), "A built-in agent cannot be stopped");
         }
     }
 

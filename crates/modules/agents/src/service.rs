@@ -10,6 +10,11 @@ use std::{future::Future, time::Duration};
 use webagent_access::{Principal, Relationship, Role};
 
 /// Account reload, authorization and membership remain Access-owned operations.
+/// The agents the app makes itself (the default agent and the Designer): they stay.
+fn built_in(agent: &str) -> bool {
+    matches!(agent, "shared_default" | "shared_designer")
+}
+
 pub trait Access: Sync {
     fn principal(&self) -> impl Future<Output = Result<Principal>> + Send;
     fn authority<'a>(
@@ -241,8 +246,8 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
     }
     /// Remove takes an agent off the caller's list: the owner archives it, anyone else leaves it.
     pub async fn remove(&self, agent: &str, expected: u64) -> Result<Value> {
-        if agent == "shared_default" {
-            bail!("The default agent cannot be removed");
+        if built_in(agent) {
+            bail!("A built-in agent cannot be removed");
         }
         let caller = self.principal().await?;
         if !webagent_access::valid_agent_id(agent) {
@@ -260,8 +265,8 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
     }
     /// Owners archive and unarchive their agents; the default agent stays.
     pub async fn set_archived(&self, agent: &str, expected: u64, archived: bool) -> Result<Value> {
-        if agent == "shared_default" {
-            bail!("The default agent cannot be archived");
+        if built_in(agent) {
+            bail!("A built-in agent cannot be archived");
         }
         if expected >= i64::MAX as u64 {
             bail!("Invalid agent status");
@@ -293,8 +298,8 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
     }
     /// Owners permanently delete an archived agent together with its sessions and data.
     pub async fn delete(&self, agent: &str, expected: u64) -> Result<Value> {
-        if agent == "shared_default" {
-            bail!("The default agent cannot be deleted");
+        if built_in(agent) {
+            bail!("A built-in agent cannot be deleted");
         }
         self.deletable(agent, expected).await?;
         // An archived agent starts no work and gets no new chat, so what is found and stopped
@@ -351,5 +356,16 @@ impl<S: Storage, A: Access, E: Effects> Service<'_, S, A, E> {
             bail!("Archive the agent before deleting it");
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod built_in_tests {
+    /// Remove, archive and delete refuse the app's own agents before any read or write.
+    #[test]
+    fn the_default_agent_and_the_designer_are_built_in() {
+        assert!(super::built_in("shared_default"));
+        assert!(super::built_in(crate::designer::AGENT));
+        assert!(!super::built_in("agent-0123456789abcdef0123456789abcdef"));
     }
 }

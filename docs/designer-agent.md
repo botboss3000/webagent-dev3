@@ -1,16 +1,16 @@
 ---
 status: wip
-summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the config/system/designer.json app setting; the Ask tab (GET /designer, the lock, result line, Undo, chips), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server and page built; the agent itself is step 3.
+summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch; the Ask tab (GET /designer, the lock, result line, Undo, chips), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
 ---
 
 # Designer agent
 
-An ordinary agent owned by the administrator and shared with members. It answers requests typed in the Chat
+The built-in agent `shared_designer`, owned by the platform owner (the owner of `shared_default`). It answers requests typed in the Chat
 designer's Ask tab (`web/pages/agent/identity/chat-designer/`) about one clicked element of an agent the person
 manages (the *designed agent*). It changes only the page's unsaved draft; Save stays with the person.
 
-Status: the server (broker task `designer-server`) and the page (broker task `designer-page`) are built. Creating
-the agent, its instructions and its model are step 3.
+Status: the server (broker task `designer-server`), the page (broker task `designer-page`) and the built-in agent
+(broker task `shared-designer`) are built. It ships switched off; its model is chosen in the app.
 
 ## The Ask tab (`designer-ask.js`)
 
@@ -54,17 +54,35 @@ keeps the draft. Save's own merge is unchanged.
 
 ## App setting
 
-`config/system/designer.json` `{"agent_id": "<id>" | ""}` (descriptor `designer.agent_id`, type `agent_id`, layer
-`app`; `crates/modules/configuration/src/designer.rs`). The same file holds the paid picture limits (below).
-- Empty: there is no Designer, and `POST /api/v3/designer/sessions` answers 404.
-- When set, that agent is used only from the Chat designer:
+`config/system/designer.json` `{"enabled": true | false}` (descriptor `designer.enabled`, layer `app`;
+`crates/modules/configuration/src/designer.rs`). The same file holds the paid picture limits (below). A file still
+carrying the retired `agent_id` reads as before, its value ignored.
+- Off (the default): there is no Designer. `POST /api/v3/designer/sessions` answers 404 "Designer unavailable", , and
+  a hidden chat of the Designer made while it was on gets plain access at every decision (`chat_access::live_access`):
+  nobody but the Designer's own owner and members, as an ordinary refusal, so its runs and the erase pass still settle.
+- On: the built-in agent is used only from the Chat designer:
   - It is listed only for people who manage it: its owner and app administrators.
-  - Every other way of starting a session with it is refused with 403 "This agent is used from the Chat designer".
-    That covers the sessions route, delegation and start_session tools, Main Chat, widgets and module sessions
-    (`prepare_session_for`).
-  - A message to it in any session the designer route did not make is refused the same way. That covers share
-    links and chats made before it was assigned (`message_admission`).
-- Clearing the setting, or pointing it at another agent, makes the former agent ordinary again.
+  - Every other way of starting a session with it is refused with 403 "This agent is used from the Chat designer",
+    on or off. That covers the sessions route, delegation and start_session tools, Main Chat, widgets and module
+    sessions (`prepare_session_for`).
+  - A message to it in any session the designer route did not make is refused the same way (`message_admission`).
+
+## The built-in agent
+
+- Made at each start when absent (`ensure_designer_agent`, `crates/modules/agents/host-storage/src/lib.rs`): one
+  insert of the agent row with its whole setup (`crates/modules/agents/src/designer.rs`, instructions in
+  `designer_setup.md`), then its directory row and the owner's membership. A row left by an earlier start is kept
+  and registered. A failure is logged and leaves the Designer unavailable; the app still starts. Nothing ever writes
+  over a change made later, its model included.
+- It cannot be registered, removed, archived, deleted or stopped through the agent routes (`built_in`), and its
+  access cannot be opened: members, visitors and share links are refused on the Identity page.
+- Who may use it: a person who manages the designed agent gets their own hidden chat. They are let in at the
+  Designer's **Member** level (its limits and tools; `designer_member_access`) when all hold, read from the records at
+  each decision and never from the run: the chat is hidden, it is a chat of `shared_designer`, its owner is the
+  person, and the Designer is on now. Someone else's hidden chat gets ordinary access, which the Designer gives
+  nobody but its owner. Only someone with no membership of the Designer at all is lifted: anyone who left, was
+  blocked or was removed stays refused. The owner and the Designer's members keep their own level.
+- Picture counts are kept per Designer id (`turn:picture/shared_designer:…`), so they start at zero at the change.
 
 ## Hidden sessions
 
@@ -194,10 +212,9 @@ A hidden session
 also raises no notification, push, unread count or sound: `stage_notification` and `stage_run_notification` skip it
 (`crates/host-core/src/notifications.rs`).
 
-## Setting up an agent as the Designer
+## The Designer's setup
 
-These are settings of the one agent the app setting names (made in the app; no code holds them). Another agent
-chosen as Designer needs the same:
+The setup it is made with; an administrator may change it afterwards (except opening its access):
 
 - **Access** (Identity): app-login members off, visitor access off, share link off, conversations private. Its
   only member is its owner. Who may use it from the Ask tab is checked by `live_access` (docs above).
@@ -209,11 +226,15 @@ chosen as Designer needs the same:
 - **Limits** (Member level): 30 messages a day, 90 a week, one run at a time; every level `runtime.max_steps` 6.
   A hidden run that reaches a run limit fails instead of pausing (`limit_status` in
   `crates/modules/engine/src/runtime/run.rs`): nobody can continue it, so the page stops waiting at once and the run's
-  status says what happened (the next message would cancel a paused one anyway, `supersede_stopped_runs`). The page treats a paused run as over too, with "The Designer could not finish
-  this; try a simpler request." and the text kept.
+  status says what happened (the next message would cancel a paused one anyway, `supersede_stopped_runs`). A hidden run
+  never waits for a bridge client, an automatic resume or a usage reset either (`model_failure` in
+  `crates/modules/engine/src/runtime/failure.rs`): it ends at once. The page waits only while the server's `resumes`
+  flag says the run goes on by itself (a component it waits for, a scheduled retry, an app update); any other stop
+  shows "The Designer could not finish this; try a simpler request.", never the server's words, with the text kept.
 - **Closing message** off. Message visibility stays manual (the publish tool is left out of hidden runs by code).
 - **Modes**: `element` (the default) and `picture`, each with its own instructions and optionally its own model.
-- **Models**: a Modes default and a System default; an Image model only when paid pictures are chosen.
+- **Models**: none in code; the administrator chooses them (a Modes default and a System default; an Image model
+  only when paid pictures are chosen).
 
 ## Message and picture limits
 

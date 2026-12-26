@@ -1162,6 +1162,25 @@ async fn platform_adoption_pins_independent_credentials_and_denies_rotation() {
     assert!(!serde_json::to_string(&run)
         .unwrap()
         .contains("platform-fixture-key"));
+    // Access lost after the run was admitted refuses the next credential read, then serves again.
+    for (relationship, revision) in [
+        (access::Relationship::Revoked, 1),
+        (access::Relationship::Member, 2),
+    ] {
+        let revoked = relationship == access::Relationship::Revoked;
+        app.store
+            .assign_agent_membership(
+                "admin",
+                user,
+                "shared_default",
+                relationship,
+                !revoked,
+                revision,
+            )
+            .await
+            .unwrap();
+        assert_eq!(caller.tokens_for(&selection, &run).await.is_err(), revoked);
+    }
     // A backup removed from the published catalog is dropped; a removed primary is named.
     let mut removed = plan.candidates[0].clone();
     let pin = removed.platform.as_mut().unwrap();

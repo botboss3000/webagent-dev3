@@ -756,6 +756,21 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !access.admitted() {
             bail!("Agent access revoked");
         }
+        self.platform_tokens_with_access(user, pin, &access).await
+    }
+    /// [`Self::platform_dispatch_tokens`] with the access the caller read just now for this
+    /// call: a run reads it with its own chat (a hidden Designer chat lifts its owner), which the
+    /// plain agent check cannot see. Refused unless it admits; the account entitlement and the
+    /// pin are checked here as well.
+    pub(crate) async fn platform_tokens_with_access(
+        &self,
+        user: &str,
+        pin: &PlatformPin,
+        access: &webagent_access::authority::LiveAccess,
+    ) -> Result<Value> {
+        if !access.admitted() {
+            bail!("Agent access revoked");
+        }
         let source = Source {
             origin: Origin::Platform,
             entry_id: platform_id(&pin.entry.id),

@@ -75,6 +75,18 @@ pub fn public_run(run: &Value) -> Value {
         "created_at":run["created_at"].as_i64(),
         "suggestions":public_suggestions(run),
         "context_summary":public_context_summary(run)});
+    // Whether the run goes on by itself (a component it waits for, a scheduled provider retry or
+    // resume, an app update), so a page need not read that from the error's wording. A finished
+    // run never does, whatever a field left from before says.
+    let status = run["status"].as_str().unwrap_or("");
+    view["resumes"] = json!(match status {
+        "completed" | "failed" | "cancelled" | "stopped" | "interrupted" => false,
+        // A paused run waits by itself only for a component; an app update earlier in the run
+        // leaves `restart_interruption` behind, which never resumes a pause that needs a person.
+        "paused" => !view["component_pause"].is_null(),
+        "queued" => run["provider_retry_at"].is_number() || run["restart_interruption"].is_object(),
+        _ => run["restart_interruption"].is_object(),
+    });
     // Who asked, never the connection. The name is what the outside agent calls itself.
     if webagent_engine::runtime::outside::started(run) {
         view["outside"] = json!({
@@ -135,6 +147,32 @@ mod tests {
         assert_eq!(public["uncertain_calls"].as_array().map(Vec::len), Some(1));
         assert_eq!(public["uncertain_calls"][0]["call_id"], "c");
         assert_eq!(public_run(&json!({"phase":"tools"}))["phase"], "tools");
+    }
+
+    #[test]
+    fn public_run_says_whether_it_goes_on_by_itself() {
+        assert_eq!(public_run(&json!({"status":"failed"}))["resumes"], false);
+        assert_eq!(
+            public_run(&json!({"status":"queued","provider_retry_at":1_800_000_000}))["resumes"],
+            true
+        );
+        let restarted =
+            json!({"status":"running","restart_interruption":{"kind":"runtime_restart"}});
+        assert_eq!(public_run(&restarted)["resumes"], true);
+        // Fields left from before never make a finished run look like it goes on.
+        for status in ["completed", "failed", "cancelled", "stopped"] {
+            let left = json!({"status":status,"provider_retry_at":1_800_000_000,
+                "restart_interruption":{"kind":"runtime_restart"}});
+            assert_eq!(public_run(&left)["resumes"], false, "{status}");
+        }
+        let limit = json!({"status":"paused","provider_retry_at":1_800_000_000});
+        assert_eq!(public_run(&limit)["resumes"], false);
+        let updated_earlier =
+            json!({"status":"paused","restart_interruption":{"kind":"runtime_restart"}});
+        assert_eq!(public_run(&updated_earlier)["resumes"], false);
+        let waiting = json!({"status":"paused",
+            "component_pause":{"version":1,"component":webagent_engine::components::ASSETS}});
+        assert_eq!(public_run(&waiting)["resumes"], true);
     }
 
     #[test]

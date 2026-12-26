@@ -2886,6 +2886,7 @@ dependencies = [
  "webagent-app-state",
  "webagent-chat",
  "webagent-chat-host-storage",
+ "webagent-configuration",
  "webagent-engine",
  "webagent-host-core",
  "webagent-outside-agents-host-storage",

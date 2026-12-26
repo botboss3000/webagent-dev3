@@ -370,6 +370,21 @@ async fn live_model_source_and_dispatch_recheck_access_and_credential_generation
         .platform_dispatch_tokens("alice", "shared_default", &fresh)
         .await
         .is_err());
+    // With access read through the chat instead (a hidden Designer chat lifts its owner) the
+    // key serves only while that access admits.
+    let mut through_chat = repo.live_access("alice", "shared_default").await.unwrap();
+    assert!(repo
+        .platform_tokens_with_access("alice", &fresh, &through_chat)
+        .await
+        .is_err());
+    through_chat.relationship = webagent_access::Relationship::Caller;
+    assert!(through_chat.admitted());
+    assert_eq!(
+        repo.platform_tokens_with_access("alice", &fresh, &through_chat)
+            .await
+            .unwrap()["api_key"],
+        "synthetic-key-two"
+    );
 }
 
 /// A key waiting for Publish is dropped by the clear route's call and by a rollback; the

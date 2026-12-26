@@ -155,10 +155,14 @@ async fn create_with(
         return Err(absent());
     }
     // The person's message limits with the Designer, before anything is made (no model call either).
-    let access = app
-        .store
-        .live_access(&user, designer)
-        .await
+    // The built-in Designer lets the person in at its Member level for their own hidden chats, which
+    // this one will be (`chat_access::live_access` grants the same once it exists).
+    let access = if designer == webagent_configuration::designer::AGENT {
+        app.store.designer_member_access(&user, designer).await
+    } else {
+        app.store.live_access(&user, designer).await
+    };
+    let access = access
         .ok()
         .filter(|access| access.admitted())
         .ok_or_else(absent)?;
@@ -364,6 +368,19 @@ fn beyond_allowed(abilities: &Value) -> Vec<String> {
     beyond
 }
 
+/// Makes the built-in Designer agent at start when absent: a failure is logged and leaves the Designer unavailable,
+/// never stops the start. Returns whether it is there.
+pub(crate) async fn start_designer_agent(store: &crate::store::Store) -> bool {
+    use crate::agent_storage::AgentStorageStoreExt;
+    match store.ensure_designer_agent().await {
+        Ok(()) => true,
+        Err(error) => {
+            tracing::warn!(%error, "built-in Designer agent not created; the Designer stays unavailable");
+            false
+        }
+    }
+}
+
 /// The every-minute pass: each account whose oldest hidden session reached 24 hours loses it, whether or not it has
 /// been active since. A failed visit keeps its row, so the next minute retries it.
 pub(crate) async fn expire_due(app: &App, now: u64) -> anyhow::Result<usize> {
@@ -407,13 +424,14 @@ pub(crate) fn admit(agent: &str, session: &Value) -> std::result::Result<(), Api
 }
 
 /// Whether a new session with `agent` is refused: only the designer route may start one with the assigned Designer.
+/// The built-in Designer never gets an ordinary chat, on or off.
 pub(crate) fn refuses_session(assigned: Option<&str>, agent: &str, designer_route: bool) -> bool {
-    !designer_route && assigned == Some(agent)
+    !designer_route && (assigned == Some(agent) || agent == webagent_configuration::designer::AGENT)
 }
 
 /// Whether an agent list shows `agent`: the assigned Designer only to those who manage it (owner, administrators).
 pub(crate) fn listed(assigned: Option<&str>, agent: &str, can_manage: bool) -> bool {
-    can_manage || assigned != Some(agent)
+    can_manage || (assigned != Some(agent) && agent != webagent_configuration::designer::AGENT)
 }
 
 fn admit_with(
@@ -1892,6 +1910,340 @@ pub(crate) mod tests {
             .unwrap()
             .0;
         (scoped, made["id"].as_str().unwrap().to_owned(), mine)
+    }
+
+    /// The built-in Designer: made once at start and kept as changed; someone it does not admit
+    /// gets their own hidden chat at its Member level (30 a day), never an ordinary chat.
+    #[tokio::test]
+    async fn the_built_in_designer_lets_a_person_in_at_its_member_level_only() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_access_host_storage::{AccessPolicyStore, CapabilityStore};
+        use webagent_configuration::designer::AGENT;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        // Two starts at once on a data folder without it make one agent, and both succeed.
+        let (one, two) = tokio::join!(
+            app.store.ensure_designer_agent(),
+            app.store.ensure_designer_agent()
+        );
+        one.unwrap();
+        two.unwrap();
+        let owners: Vec<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .bind(AGENT)
+                .fetch_all(&app.store.app_pool)
+                .await
+                .unwrap();
+        assert_eq!(owners.len(), 1);
+        // A changed setting survives the next start.
+        let levels = app.store.capability_levels(AGENT).await.unwrap();
+        let mut member = levels.levels["member"].clone();
+        member.weekly_turns = Some(91);
+        app.store
+            .save_capability_level(AGENT, member, levels.revision)
+            .await
+            .unwrap();
+        app.store.ensure_designer_agent().await.unwrap();
+        let levels = app.store.capability_levels(AGENT).await.unwrap();
+        assert_eq!(levels.levels["member"].weekly_turns, Some(91));
+        assert_eq!(levels.levels["member"].daily_turns, Some(30));
+        let (other, identity, mine) = member_with_agent(&app, "builtindesigner").await;
+        let user = identity["_user_id"].as_str().unwrap();
+        // Not a member of the Designer: ordinary access refuses, the Designer's own grant admits.
+        assert!(!other
+            .store
+            .live_access(user, AGENT)
+            .await
+            .unwrap()
+            .admitted());
+        let access = other
+            .store
+            .designer_member_access(user, AGENT)
+            .await
+            .unwrap();
+        assert!(access.admitted());
+        assert_eq!(access.relationship, crate::access::Relationship::Member);
+        assert_eq!(access.capability_level.id, "member");
+        assert!(!access.agent_administrator);
+        let made = create_with(&other, &identity, AGENT, &body(&mine))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(made["agent_id"], AGENT);
+        // No ordinary chat with it, on or off.
+        assert!(refuses_session(None, AGENT, false));
+        assert!(!refuses_session(None, AGENT, true));
+        assert!(!listed(None, AGENT, false));
+        // Its 31st message in a day is refused before anything is made.
+        let at = crate::now();
+        for n in 0..30 {
+            other
+                .store
+                .put(&format!("turn:{AGENT}:{at:012}:m{n}"), &json!(at))
+                .await
+                .unwrap();
+        }
+        let refused = create_with(&other, &identity, AGENT, &body(&mine))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN, "{}", refused.1);
+    }
+
+    /// A start whose Designer cannot be made goes on: the failure is logged and nothing else changes. The next
+    /// start that can make it does, and a start that finds it running asks nothing more of the directory.
+    #[tokio::test]
+    async fn a_start_goes_on_when_the_designer_cannot_be_made() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_configuration::designer::AGENT;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        // No platform owner to give it to: creation fails.
+        sqlx::query("DELETE FROM agent_directory WHERE id='shared_default'")
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        assert!(!start_designer_agent(&app.store).await);
+        assert!(hidden_ids(&app).await.is_empty());
+        app.store.ensure_default_agent_directory().await.unwrap();
+        assert!(start_designer_agent(&app.store).await);
+        // The start's own directory pass accepts the Designer's row as any other agent's.
+        let root = app.store.root.clone();
+        app.store.migrate_agent_storage(&root).await.unwrap();
+        assert!(start_designer_agent(&app.store).await);
+    }
+
+    /// With the switch off (the tests' setting), an existing hidden Designer chat gets an ordinary refusal, not an
+    /// error, and the erase and expiry passes still remove it.
+    #[tokio::test]
+    async fn switched_off_hidden_chats_are_refused_plainly_and_still_erased() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_access_host_storage::AccessPolicyStore;
+        use webagent_configuration::designer::AGENT;
+        assert!(!webagent_configuration::designer::enabled());
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        let (other, identity, mine) = member_with_agent(&app, "offdesigner").await;
+        let user = identity["_user_id"].as_str().unwrap().to_owned();
+        let made = create_with(&other, &identity, AGENT, &body(&mine))
+            .await
+            .unwrap()
+            .0;
+        let sid = made["id"].as_str().unwrap().to_owned();
+        let access = crate::shared_chat::live_access(&other.store, &user, &sid, AGENT)
+            .await
+            .unwrap();
+        assert!(!access.admitted());
+        assert!(!other
+            .store
+            .live_access(&user, AGENT)
+            .await
+            .unwrap()
+            .admitted());
+        // A message into it is refused, before any run.
+        let sent = crate::api::chat::send_message(
+            other.clone(),
+            sid.clone(),
+            json!({"text": "darker", "client_message_id": crate::uuid()}),
+        )
+        .await;
+        assert_eq!(sent.err().map(|e| e.0), Some(StatusCode::FORBIDDEN));
+        assert_eq!(expire_due(&other, crate::now() + 86_401).await.unwrap(), 1);
+        assert!(hidden_ids(&other).await.is_empty(), "erased while off");
+    }
+
+    /// Switched on, a person with no membership of the Designer goes through every gate of their
+    /// own hidden chat: it is made and scoped to them, a first message makes a run at its Member
+    /// level, a second waits and the queue's own access lets it through, and the chat can be read
+    /// and stopped. The switch and the model are this test's own.
+    #[tokio::test]
+    async fn switched_on_a_non_member_passes_every_gate_of_their_hidden_chat() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use crate::model_selection::ModelSelectionStoreExt;
+        use webagent_configuration::designer::{switched_for_test, AGENT};
+        let _on = switched_for_test(true);
+        assert!(webagent_configuration::designer::enabled());
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        let (other, identity, mine) = member_with_agent(&app, "ondesigner").await;
+        let user = identity["_user_id"].as_str().unwrap().to_owned();
+        let made = create_for(&other, &identity, Some(AGENT.into()), &body(&mine))
+            .await
+            .unwrap()
+            .0;
+        let sid = made["id"].as_str().unwrap().to_owned();
+        // The scope every session route takes first, then the run's own access.
+        let scoped = crate::shared_chat::scope(other.clone(), &sid)
+            .await
+            .unwrap();
+        let access = crate::shared_chat::live_access(&other.store, &user, &sid, AGENT)
+            .await
+            .unwrap();
+        assert!(access.admitted());
+        assert_eq!(access.capability_level.id, "member");
+        // A test model: the default agent's, also offered to the Designer (none ships in code).
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        let mut roster = catalog.agent_models["shared_default"].clone();
+        roster.agent_id = AGENT.into();
+        catalog.agent_models.insert(AGENT.into(), roster);
+        for entry in catalog.entries.values_mut() {
+            entry.allowed_agents.insert(AGENT.into());
+        }
+        for connection in catalog.connections.values_mut() {
+            connection.allowed_agents.insert(AGENT.into());
+        }
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        let send = |text: &'static str| {
+            let (scoped, sid) = (scoped.clone(), sid.clone());
+            async move {
+                let sent = crate::api::chat::send_message(
+                    scoped,
+                    sid,
+                    json!({"text": text, "client_message_id": crate::uuid()}),
+                )
+                .await;
+                sent.unwrap_or_else(|error| panic!("{text}: {}", error.1))
+                    .1
+                     .0
+            }
+        };
+        // The first message is admitted at the Member level with a run; the second waits behind it.
+        let first = send("darker").await;
+        assert!(first["run_id"].is_string(), "{first}");
+        let second = send("and rounder").await;
+        assert!(second["run_id"].is_null(), "{second}");
+        // The queue starts that next run with the chat's own access, which lets the person in.
+        let queued = crate::followup_queue::queue_access(&scoped, &sid, AGENT)
+            .await
+            .unwrap();
+        assert!(queued.admitted());
+        assert_eq!(queued.capability_level.id, "member");
+        // A model lane started during their run (pictures, voice) pins against the chat's own
+        // access even when the app carries no chat (the loop's tools call it so).
+        let mut bare = scoped.clone();
+        bare.chat_access = None;
+        let lane = bare
+            .engine()
+            .lane_run(&sid, crate::model_selection::ModelRole::Standard)
+            .await;
+        assert!(lane.is_ok(), "a lane for the Designer chat was refused");
+        let Json(shown) = crate::api::snapshot(State(scoped.clone()), Path(sid.clone()))
+            .await
+            .unwrap();
+        assert!(shown["runs"].is_array(), "{shown}");
+        crate::api::session_stop::stop(
+            State(scoped.clone()),
+            Path(sid.clone()),
+            Json(json!({"client_request_id": crate::uuid()})),
+        )
+        .await
+        .unwrap();
+    }
+
+    /// A non-member's run slots count at the Designer's Member level in their own hidden chat
+    /// (`slot_access`): one run at a time across their Designer chats, the next one taken once the
+    /// first has ended. Someone else's hidden chat and the switch off count at plain access.
+    #[tokio::test]
+    async fn a_non_members_designer_runs_go_one_at_a_time() {
+        use webagent_configuration::designer::{switched_for_test, AGENT};
+        let on = switched_for_test(true);
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        let (other, identity, mine) = member_with_agent(&app, "slotdesigner").await;
+        let user = identity["_user_id"].as_str().unwrap().to_owned();
+        let mut chats = Vec::new();
+        for element in ["composer", "bubble.user"] {
+            let mut request = body(&mine);
+            request.element = element.into();
+            let made = create_for(&other, &identity, Some(AGENT.into()), &request)
+                .await
+                .unwrap()
+                .0;
+            chats.push(made["id"].as_str().unwrap().to_owned());
+        }
+        assert_ne!(chats[0], chats[1]);
+        let level = other
+            .store
+            .slot_access(&user, &chats[0], AGENT)
+            .await
+            .unwrap();
+        assert_eq!(level.capability_level.id, "member");
+        assert_eq!(level.agent_limits.runs_at_once, Some(1));
+        // Someone else's hidden chat counts at the plain access a non-member has.
+        let (stranger, stranger_identity, _) = member_with_agent(&app, "slotstranger").await;
+        let theirs = stranger_identity["_user_id"].as_str().unwrap().to_owned();
+        let plain = stranger
+            .store
+            .slot_access(&theirs, &chats[0], AGENT)
+            .await
+            .unwrap();
+        assert!(!plain.admitted());
+        let run = |rid: &str, sid: &str| {
+            json!({"id":rid,"session_id":sid,"agent_id":AGENT,"requester_user_id":user,
+                "status":"queued","generation":"","input":[]})
+        };
+        other
+            .store
+            .reserve_requester_run(&run("designer-first", &chats[0]))
+            .await
+            .unwrap();
+        let second = run("designer-second", &chats[1]);
+        let refused = other
+            .store
+            .reserve_requester_run(&second)
+            .await
+            .unwrap_err();
+        assert!(refused.to_string().contains("run limit"), "{refused}");
+        let mut ended = run("designer-first", &chats[0]);
+        ended["status"] = json!("completed");
+        other.store.put("run:designer-first", &ended).await.unwrap();
+        other.store.reconcile_requester_slots().await.unwrap();
+        other.store.reserve_requester_run(&second).await.unwrap();
+        // Switched off, the chat counts at plain access: the non-member is not admitted.
+        drop(on);
+        let _off = switched_for_test(false);
+        let off = other
+            .store
+            .slot_access(&user, &chats[1], AGENT)
+            .await
+            .unwrap();
+        assert!(!off.admitted());
+    }
+
+    /// Someone the Designer's owner took off it is not let back in through a hidden chat.
+    #[tokio::test]
+    async fn someone_taken_off_the_designer_stays_refused() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
+        use webagent_configuration::designer::AGENT;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        let (other, identity, mine) = member_with_agent(&app, "removeddesigner").await;
+        let user = identity["_user_id"].as_str().unwrap();
+        let member = app
+            .store
+            .set_agent_membership(user, AGENT, crate::access::Relationship::Member, 0)
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(
+                user,
+                AGENT,
+                crate::access::Relationship::Revoked,
+                member["revision"].as_u64().unwrap(),
+            )
+            .await
+            .unwrap();
+        let access = other
+            .store
+            .designer_member_access(user, AGENT)
+            .await
+            .unwrap();
+        assert!(!access.admitted());
+        assert_eq!(access.relationship, crate::access::Relationship::Revoked);
+        assert!(create_with(&other, &identity, AGENT, &body(&mine))
+            .await
+            .is_err());
     }
 
     #[tokio::test]

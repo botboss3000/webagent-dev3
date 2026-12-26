@@ -126,7 +126,8 @@ impl<
         };
         plan.candidates.truncate(1);
         let ask = async {
-            self.pin_model_plan(&mut plan).await?;
+            self.pin_model_plan_in(&mut plan, run["session_id"].as_str())
+                .await?;
             let lane = json!({
                 "agent_id": run["agent_id"],
                 "session_id": run["session_id"],

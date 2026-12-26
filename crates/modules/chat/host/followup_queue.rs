@@ -22,7 +22,7 @@ fn entries(q: &Value) -> &[Value] {
 }
 /// Condition holds lift once their cause is gone; decision holds wait for the user's
 /// next message or an explicit resume. Reached only with no active run and no shutoff.
-async fn condition_cleared(app: &App, q: &Value) -> Result<bool> {
+async fn condition_cleared(app: &App, s: &str, q: &Value) -> Result<bool> {
     Ok(match q["reason"].as_str().unwrap_or("") {
         EXISTING_WORK_HOLD | SHUTOFF_HOLD => true,
         ACCESS_HOLD | MODEL_HOLD => {
@@ -33,14 +33,20 @@ async fn condition_cleared(app: &App, q: &Value) -> Result<bool> {
                 return Ok(false);
             };
             let agent = e["agent_id"].as_str().unwrap_or("shared_default");
-            app.store
-                .live_access(app.store.current_user_id(), agent)
-                .await?
-                .admitted()
+            queue_access(app, s, agent).await?.admitted()
                 && app.run_candidate(&e["template"]).await.is_ok()
         }
         _ => false,
     })
+}
+/// The access the queue starts chat `s`'s next run with: the chat's own (a hidden Designer chat
+/// lifts its owner), as the run itself gets, never the person's plain access to `agent`.
+pub(crate) async fn queue_access(
+    app: &App,
+    s: &str,
+    agent: &str,
+) -> Result<webagent_access::authority::LiveAccess> {
+    crate::shared_chat::live_access(&app.store, app.store.current_user_id(), s, agent).await
 }
 fn unsent(q: &Value) -> bool {
     entries(q)
@@ -293,7 +299,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
         return Ok(());
     }
     if q["held"] == true {
-        if !condition_cleared(app, &q).await? {
+        if !condition_cleared(app, &s, &q).await? {
             return Ok(());
         }
         let reason = q["reason"].as_str().unwrap_or("").to_owned();
@@ -323,10 +329,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
         return Ok(());
     };
     let agent = e["agent_id"].as_str().unwrap_or("shared_default");
-    let access = app
-        .store
-        .live_access(app.store.current_user_id(), agent)
-        .await?;
+    let access = queue_access(app, &s, agent).await?;
     if !access.admitted() {
         app.store.followup_hold(&s, ACCESS_HOLD).await?;
         return Ok(());

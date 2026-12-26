@@ -151,7 +151,15 @@ impl<
         let mut reasons = Vec::new();
         match catalog.resolve_role(&agent, ModelRole::Scout) {
             Ok(_) => match self
-                .scout_decision(&catalog, &agent, &source, focus, &lane, &limits)
+                .scout_decision(
+                    &catalog,
+                    &agent,
+                    run["session_id"].as_str(),
+                    &source,
+                    focus,
+                    &lane,
+                    &limits,
+                )
                 .await
             {
                 Ok((ranges, step, refined_from)) => {
@@ -167,7 +175,15 @@ impl<
                 reasons.push(format!("Scout model: {error}"));
                 if limits.text_fallback {
                     match self
-                        .scout_text(&catalog, &agent, &source, focus, &lane, &limits)
+                        .scout_text(
+                            &catalog,
+                            &agent,
+                            run["session_id"].as_str(),
+                            &source,
+                            focus,
+                            &lane,
+                            &limits,
+                        )
                         .await
                     {
                         Ok((index, step)) => {
@@ -184,7 +200,15 @@ impl<
             }
         }
         match self
-            .scout_helper(&catalog, &agent, &source, focus, &lane, &limits)
+            .scout_helper(
+                &catalog,
+                &agent,
+                run["session_id"].as_str(),
+                &source,
+                focus,
+                &lane,
+                &limits,
+            )
             .await
         {
             Ok((ranges, step)) => {
@@ -201,11 +225,13 @@ impl<
         &self,
         catalog: &Catalog,
         agent: &str,
+        sid: Option<&str>,
         role: ModelRole,
     ) -> Result<SelectionPlan> {
         let mut plan = catalog.resolve_role(agent, role)?;
         plan.candidates.truncate(1);
-        self.pin_model_plan(&mut plan).await?;
+        // Pinned against the run's own chat (a hidden Designer chat lifts its owner).
+        self.pin_model_plan_in(&mut plan, sid).await?;
         Ok(plan)
     }
 
@@ -216,12 +242,15 @@ impl<
         &self,
         catalog: &Catalog,
         agent: &str,
+        sid: Option<&str>,
         source: &Source,
         focus: &str,
         lane: &(dyn Fn(SelectionPlan) -> Value + Send + Sync),
         limits: &rules::Limits,
     ) -> Result<(Vec<(usize, usize)>, Step, Option<(usize, usize)>)> {
-        let plan = self.scout_plan(catalog, agent, ModelRole::Scout).await?;
+        let plan = self
+            .scout_plan(catalog, agent, sid, ModelRole::Scout)
+            .await?;
         let lane = lane(plan);
         let (selection, tokens) = self.lane_selection(&lane).await.map_err(lane_error)?;
         let limit = Duration::from_secs(limits.decision_seconds);
@@ -302,12 +331,15 @@ impl<
         &self,
         catalog: &Catalog,
         agent: &str,
+        sid: Option<&str>,
         source: &Source,
         focus: &str,
         lane: &(dyn Fn(SelectionPlan) -> Value + Send + Sync),
         limits: &rules::Limits,
     ) -> Result<(usize, Step)> {
-        let plan = self.scout_plan(catalog, agent, ModelRole::Helper).await?;
+        let plan = self
+            .scout_plan(catalog, agent, sid, ModelRole::Helper)
+            .await?;
         let model = plan
             .candidates
             .first()
@@ -334,12 +366,15 @@ impl<
         &self,
         catalog: &Catalog,
         agent: &str,
+        sid: Option<&str>,
         source: &Source,
         focus: &str,
         lane: &(dyn Fn(SelectionPlan) -> Value + Send + Sync),
         limits: &rules::Limits,
     ) -> Result<(Vec<(usize, usize)>, Step)> {
-        let plan = self.scout_plan(catalog, agent, ModelRole::Helper).await?;
+        let plan = self
+            .scout_plan(catalog, agent, sid, ModelRole::Helper)
+            .await?;
         let model = plan
             .candidates
             .first()

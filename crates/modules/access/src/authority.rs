@@ -158,6 +158,9 @@ pub struct LiveAccess {
     /// `explicit` (an assignment, and a stored membership without an origin), `app_login`
     /// or `visitor` (from the agent's joining settings). `None` without a membership.
     pub membership_origin: Option<String>,
+    /// The stored membership says the caller left, was blocked or was removed, whatever the
+    /// agent's joining settings now give them (#440).
+    pub membership_gone: bool,
     pub revision: AccessRevision,
     pub capability_level: crate::capabilities::CapabilityLevel,
     /// The policy's run-sharing limits, read with the tier from the same policy document.
@@ -629,6 +632,48 @@ impl LiveAccess {
 }
 
 impl<C: RecordCodec> Repository<'_, C> {
+    /// `user_id`'s access to the built-in Designer `agent_id` for their own hidden Designer chat:
+    /// someone the agent does not admit is let in at its Member level (its turn limits and tools),
+    /// never at the Visitor level a caller gets. The caller has checked, from the records, that the
+    /// chat is a hidden Designer chat of this agent, that it is theirs and that the Designer is on.
+    /// A blocked or suspended account stays refused; the owner and members keep their own level.
+    pub async fn designer_member_access(
+        &self,
+        user_id: &str,
+        agent_id: &str,
+    ) -> Result<LiveAccess> {
+        let mut access = self.live_access(user_id, agent_id).await?;
+        // Only someone with no membership of the Designer at all is lifted: an owner, member or
+        // caller keeps their own level, and someone who left, was blocked or was removed stays
+        // refused. With the account active, the agent enabled and no membership, the only
+        // refusal is "not a member" (`refusal_of` gives `Passing`), which this replaces.
+        if access.blocked.is_some()
+            || access.principal.status != AccountStatus::Active
+            || !access.agent_enabled
+            || access.membership_gone
+            || access.membership_origin.is_some()
+            || !matches!(
+                access.relationship,
+                Relationship::Caller | Relationship::Revoked
+            )
+        {
+            return Ok(access);
+        }
+        let levels = self.capability_levels(agent_id).await?;
+        access.capability_level = levels.effective("member")?;
+        if let Some(runs) = access.capability_level.runs_at_once {
+            access.agent_limits.runs_at_once = Some(
+                access
+                    .agent_limits
+                    .runs_at_once
+                    .map_or(runs, |own| own.min(runs)),
+            );
+        }
+        access.relationship = Relationship::Member;
+        access.refusal = None;
+        Ok(access)
+    }
+
     pub async fn live_access(&self, user_id: &str, agent_id: &str) -> Result<LiveAccess> {
         validate_live_access(user_id, agent_id)?;
         let agent_view = self.for_agent(agent_id).await?;
@@ -903,6 +948,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             owner_tiers,
             owner_catalog_models,
             membership_origin,
+            membership_gone,
             revision,
             capability_level,
             run_limits,

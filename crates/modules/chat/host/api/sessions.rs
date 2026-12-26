@@ -470,11 +470,15 @@ async fn prepare_session_for(
         .map(|v| v.as_str().ok_or_else(|| bad("Invalid agent ID")))
         .transpose()?
         .unwrap_or("shared_default");
-    let access = app
-        .store
-        .live_access(app.store.current_user_id(), agent_id)
-        .await
-        .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()))?;
+    // The designer route's own hidden chat with the built-in Designer: the person is let in at its
+    // Member level, as `chat_access::live_access` does for the chat's runs.
+    let user = app.store.current_user_id();
+    let access = if designer && agent_id == webagent_configuration::designer::AGENT {
+        app.store.designer_member_access(user, agent_id).await
+    } else {
+        app.store.live_access(user, agent_id).await
+    }
+    .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()))?;
     if !access.admitted() {
         return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
     }

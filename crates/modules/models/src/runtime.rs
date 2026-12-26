@@ -125,15 +125,21 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             .as_ref()
             .and_then(|candidate| candidate.platform.as_ref())
         {
+            // Read again with the run's chat right before the credential, so access lost since
+            // run_candidate still refuses.
+            let requester = run["requester_user_id"]
+                .as_str()
+                .unwrap_or(self.store.current_user_id());
+            let access = authority
+                .live_access(
+                    requester,
+                    run["session_id"].as_str().unwrap_or(""),
+                    run["agent_id"].as_str().unwrap_or(""),
+                )
+                .await?;
             let mut tokens = self
                 .store
-                .platform_dispatch_tokens(
-                    run["requester_user_id"]
-                        .as_str()
-                        .unwrap_or(self.store.current_user_id()),
-                    run["agent_id"].as_str().unwrap_or(""),
-                    pin,
-                )
+                .platform_tokens_with_access(requester, pin, &access)
                 .await?;
             if selection.provider.is_bridge() {
                 tokens["bridge_agent"] = run["agent_id"].clone();
@@ -287,8 +293,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             if live.entry.id != pin.entry.id {
                 return Err(anyhow!("Platform provenance changed"));
             }
+            // The access read above with the run's chat, in this same call.
             self.store
-                .platform_dispatch_tokens(requester, &plan.agent_id, pin)
+                .platform_tokens_with_access(requester, pin, &access)
                 .await?;
         } else if catalog.platform_sources.contains_key(&candidate.entry_id) {
             return Err(anyhow!("Platform provenance missing from plan"));

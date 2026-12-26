@@ -746,6 +746,42 @@ impl StorageStore {
     ) -> impl std::future::Future<Output = Result<access::authority::LiveAccess>> + Send + 'a {
         webagent_boundary::future(self.reserve_counted_body(run, alert))
     }
+    /// The requester's access for chat `sid`'s slot: their own hidden chat of the built-in
+    /// Designer, while it is on, counts at its Member level (as `shared_chat::live_access` lets
+    /// them in, read from the same records); every other chat counts at plain access. Keep in step
+    /// with `designer_chat` in crates/modules/chat/access/src/lib.rs.
+    pub async fn slot_access(
+        &self,
+        actor: &str,
+        sid: &str,
+        agent: &str,
+    ) -> Result<access::authority::LiveAccess> {
+        use webagent_configuration::designer;
+        if agent == designer::AGENT && designer::enabled() {
+            let hidden = self
+                .core
+                .get_shared(&webagent_host_core::key("session", sid))
+                .await?
+                .is_some_and(|session| session["designer_hidden"] == true);
+            let directory = if hidden {
+                webagent_chat::shared::DirectoryRepository::new(&self.app_pool, &self.core)
+                    .directory(sid)
+                    .await?
+            } else {
+                None
+            };
+            if directory.is_some_and(|d| d["agent_id"] == agent && d["owner_id"] == actor) {
+                access::authority::validate_live_access(actor, agent)?;
+                return self
+                    .for_agent(agent)
+                    .await?
+                    .access_repository()
+                    .designer_member_access(actor, agent)
+                    .await;
+            }
+        }
+        self.resolve_live_access(actor, agent).await
+    }
     async fn reserve_counted_body(
         &self,
         run: &Value,
@@ -761,7 +797,7 @@ impl StorageStore {
             .as_str()
             .unwrap_or(self.current_user_id());
         let agent = run["agent_id"].as_str().unwrap_or("shared_default");
-        let access = self.resolve_live_access(actor, agent).await?;
+        let access = self.slot_access(actor, sid, agent).await?;
         // #432: a refused agent (its owner is restricted) holds no slot and raises no owner
         // alert; its run is let through to the claim, where the session check refuses it and
         // the scheduler ends it stopped (engine scheduler.rs), instead of waiting forever on its

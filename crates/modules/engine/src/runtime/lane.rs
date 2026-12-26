@@ -131,9 +131,11 @@ impl<
                     "Configure and connect the required model role for this agent",
                 )
             })?;
-        self.pin_model_plan(&mut plan).await.map_err(|_| {
-            LaneError::Rejected(LaneStatus::Conflict, "Required model is unavailable")
-        })?;
+        self.pin_model_plan_in(&mut plan, Some(sid))
+            .await
+            .map_err(|_| {
+                LaneError::Rejected(LaneStatus::Conflict, "Required model is unavailable")
+            })?;
         Ok(json!({
             "agent_id": agent,
             "session_id": sid,

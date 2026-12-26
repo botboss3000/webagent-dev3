@@ -259,7 +259,12 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     };
     // A provider whose own client is offline (a bridge) took nothing, so it resumes like a
     // temporary error once no alias is left.
-    let resumable = (kind == FailureKind::Transient || failure.is_some_and(|e| e.offline))
+    // A hidden Chat designer chat does not wait for a bridge client to come back or for a usage
+    // limit to reset: the person is looking at a locked element, so the run ends at once and they
+    // ask again (docs/designer-agent.md). A short provider failure still retries and resumes.
+    let hidden_designer = run["designer_hidden"] == true;
+    let resumable = (kind == FailureKind::Transient
+        || failure.is_some_and(|e| e.offline) && !hidden_designer)
         && !state.response_started
         && !state.uncertain_tool_effect;
     // An offline bridge client gets its own short resume schedule (30 s, 2 min, 5 min by
@@ -304,6 +309,7 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         None => Some(usage_fallback_wait(usage_resets)),
     };
     let usage_reset = kind == FailureKind::QuotaExhausted
+        && !hidden_designer
         && model_resumes
         && !state.response_started
         && !state.uncertain_tool_effect
@@ -1388,6 +1394,28 @@ mod tests {
         assert_eq!(item["reason"], "transient");
         assert_eq!(item["call"], 1);
         assert!(item["elapsed_seconds"].as_u64().unwrap() >= 700);
+    }
+
+    /// A hidden Chat designer chat never waits for a bridge client to come back: its run ends at
+    /// once, so the person's page unlocks and keeps their text.
+    #[test]
+    fn a_hidden_designer_run_ends_at_once_instead_of_resuming() {
+        let mut run = json!({
+            "id":"r","session_id":"s","agent_id":"a","status":"running","designer_hidden":true,
+            "provider_selection":{"provider":"opencode_bridge","model":"opencode/big-pickle"},
+            "selection_plan":{"version":2,"agent_id":"a","owner_id":"o",
+                "candidates":[{"entry_id":"e","entry_revision":1,"connection_id":"c",
+                    "connection_revision":1,"credential_ref":"cred","transport":"opencode_bridge",
+                    "upstream_model":"opencode/big-pickle","bridge_route":"opencode"}]},
+            "failover_state":model_selection::FailoverState::default()});
+        let error = webagent_models::transport::offline_failure(
+            "Bridge client offline: this model is pinned to localhost, which is not connected",
+        );
+        model_failure(&mut run, &error).unwrap();
+        assert_eq!(run["status"], "failed", "{run}");
+        assert!(run["provider_retry_at"].is_null());
+        assert!(run["offline_resumes"].is_null());
+        assert!(run["auto_resumes"].is_null());
     }
 
     /// A pinned bridge model whose client went offline resumes on its own short schedule

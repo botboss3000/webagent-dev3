@@ -202,7 +202,7 @@ impl<
             .agent_model_catalog(&agent)
             .await?
             .resolve_guard_entry(&agent, entry_id)?;
-        self.pin_model_plan(&mut plan).await?;
+        self.pin_model_plan_in(&mut plan, Some(sid)).await?;
         let run = json!({"agent_id":agent,"session_id":sid,
             "requester_user_id":self.store.records().current_user_id()});
         let started = Instant::now();
@@ -239,7 +239,10 @@ impl<
                 return Err(anyhow!("Guard timed out"));
             }
             let limit = left.min(Duration::from_secs(policy.model_seconds));
-            if let Err(error) = self.pin_model_plan(&mut plan).await {
+            if let Err(error) = self
+                .pin_model_plan_in(&mut plan, run["session_id"].as_str())
+                .await
+            {
                 last = error;
                 continue;
             }

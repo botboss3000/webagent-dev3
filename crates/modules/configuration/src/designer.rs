@@ -1,7 +1,11 @@
-//! The app's Designer agent (`config/system/designer.json`, docs/designer-agent.md): the agent the Chat designer's
-//! Ask tab talks to. Empty means none: the Ask tab is hidden and the designer routes answer as absent.
+//! The app's Designer (`config/system/designer.json`, docs/designer-agent.md): the built-in agent
+//! [`AGENT`] the Chat designer's Ask tab talks to, switched on by `enabled`. Off means none: the Ask tab
+//! is hidden and the designer routes answer as absent.
 use anyhow::{ensure, Result};
 use serde_json::Value;
+
+/// The built-in Designer agent's id: created at startup, never listed, opened or managed directly.
+pub const AGENT: &str = "shared_designer";
 
 /// The live setting file, relative to the code root.
 pub const LIVE: &str = "config/system/designer.json";
@@ -15,13 +19,15 @@ const PICTURE_LIMITS: [(&str, u32); 2] = [
 ];
 const MAX_PICTURES: u64 = 1_000;
 
-/// Reject anything but `{"agent_id": "<id>" | ""}` with the optional picture limits (plus `_instructions`).
+/// Reject anything but `{"enabled": bool}` with the optional picture limits (plus `_instructions`).
+/// The retired `agent_id` is accepted and ignored for one release, so an old file still reads.
 pub fn validate(value: &Value) -> Result<()> {
     let object = value
         .as_object()
         .ok_or_else(|| anyhow::anyhow!("Configuration must be an object"))?;
     ensure!(
         object.keys().all(|key| key == "_instructions"
+            || key == "enabled"
             || key == "agent_id"
             || PICTURE_LIMITS.iter().any(|(name, _)| key == name)),
         "Unknown designer setting"
@@ -34,13 +40,13 @@ pub fn validate(value: &Value) -> Result<()> {
             "{name} must be a whole number from 0 to {MAX_PICTURES}"
         );
     }
-    let id = object
-        .get("agent_id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::anyhow!("agent_id must be an agent id string"))?;
     ensure!(
-        id.is_empty() || crate::build_audit::valid_agent_id(id),
-        "agent_id is not a valid agent id"
+        object.get("enabled").is_none_or(Value::is_boolean),
+        "enabled must be true or false"
+    );
+    ensure!(
+        object.get("agent_id").is_none_or(Value::is_string),
+        "agent_id is retired; remove it"
     );
     Ok(())
 }
@@ -54,12 +60,39 @@ fn live() -> Result<Value> {
     })
 }
 
-/// The assigned Designer agent read live, or `None` when unassigned or unreadable.
+std::thread_local! {
+    /// A test's own switch for this thread ([`switched_for_test`]); never set by the app.
+    static TEST_SWITCH: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+}
+
+/// For tests only: the switch as seen on this thread until the guard drops, so a test on a
+/// current-thread runtime can turn the Designer on without the shared live file.
+#[doc(hidden)]
+#[must_use]
+pub fn switched_for_test(enabled: bool) -> impl Drop {
+    struct Restore(Option<bool>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_SWITCH.with(|cell| cell.set(self.0));
+        }
+    }
+    Restore(TEST_SWITCH.with(|cell| cell.replace(Some(enabled))))
+}
+
+/// The Designer agent when the Designer is switched on, read live; `None` when off or unreadable.
 #[must_use]
 pub fn assigned() -> Option<String> {
+    if let Some(enabled) = TEST_SWITCH.with(std::cell::Cell::get) {
+        return enabled.then(|| AGENT.to_owned());
+    }
     let value = live().ok()?;
-    let id = value["agent_id"].as_str().unwrap_or_default();
-    (!id.is_empty()).then(|| id.to_owned())
+    (value["enabled"] == true).then(|| AGENT.to_owned())
+}
+
+/// Whether the Designer is switched on now, read live.
+#[must_use]
+pub fn enabled() -> bool {
+    assigned().is_some()
 }
 
 /// Paid pictures one member may ask for per 24 hours and per 7 days, read live; never unlimited.
@@ -104,13 +137,16 @@ mod tests {
     }
 
     #[test]
-    fn accepts_an_agent_id_or_empty_and_nothing_else() {
+    fn accepts_the_switch_and_an_old_agent_id_and_nothing_else() {
+        validate(&json!({})).unwrap();
+        validate(&json!({"enabled": false})).unwrap();
+        validate(&json!({"_instructions": "x", "enabled": true})).unwrap();
+        // An old file still reads; its agent id is ignored.
+        validate(&json!({"agent_id": "agent-1a2b"})).unwrap();
         validate(&json!({"agent_id": ""})).unwrap();
-        validate(&json!({"_instructions": "x", "agent_id": "agent-1a2b"})).unwrap();
-        assert!(validate(&json!({"agent_id": "Designer"})).is_err());
+        assert!(validate(&json!({"enabled": "yes"})).is_err());
         assert!(validate(&json!({"agent_id": null})).is_err());
-        assert!(validate(&json!({})).is_err());
-        assert!(validate(&json!({"agent_id": "", "model": "x"})).is_err());
+        assert!(validate(&json!({"enabled": true, "model": "x"})).is_err());
         assert!(validate(&json!([])).is_err());
     }
 }

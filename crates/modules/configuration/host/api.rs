@@ -510,7 +510,7 @@ mod tests {
             id_for_live(&app, "config/system/designer.json"),
             Some("designer")
         );
-        validate("designer", &json!({"agent_id": ""})).unwrap();
+        validate("designer", &json!({"enabled": false})).unwrap();
         let root = webagent_configuration::paths::checkout();
         if !root.join("live-files.json").is_file() {
             eprintln!("skipped: no checkout live-files.json beside this build");

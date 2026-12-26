@@ -42,7 +42,7 @@ try{
     header:{rows:[{left:[],center:[],right:['session-title']},{left:[],center:[],right:[]},{left:[],center:[],right:[]}]}};
    const merge=(t,p)=>{if(p===undefined)return t;if(p===null||typeof p!=='object'||Array.isArray(p))return p;const out={...(t&&typeof t==='object'&&!Array.isArray(t)?t:{})};for(const [k,v] of Object.entries(p)){if(v===null)delete out[k];else out[k]=merge(out[k],v);}return out;};
    // The server's side: one hidden session per element, one run per message, a proposal per run once released.
-   const state={web:{revision:2,overlay:{}},calls:[],sessions:0,runs:0,proposals:{},status:{},errors:{},pauses:{},joined:0,hold:false};
+   const state={web:{revision:2,overlay:{}},calls:[],sessions:0,runs:0,proposals:{},status:{},errors:{},pauses:{},resumes:{},joined:0,hold:false};
    window.stub=state;
    const webView=()=>structuredClone({overlay:state.web.overlay,revision:state.web.revision,warnings:[],
     inherited:{components:Object.fromEntries(Object.entries(base).map(([n,t])=>[n,layers(t)])),styles:{}},
@@ -82,7 +82,7 @@ try{
      return {run_id:null,delivery_state:'queued',message:{role:'user'}};}
     if(m&&method==='POST'){const rid='r'+(++state.runs);state.runOf[rid]=m[1];state.status[rid]='running';return {run_id:rid,message:{role:'user'}};}
     m=url.match(/^\/sessions\/([^/?]+)\?tail=1$/);
-    if(m){const during=state.during;state.during=null;during?.();const sid=m[1];const runs=Object.entries(state.runOf).filter(([,s])=>s===sid).map(([id])=>({id,status:state.status[id],error:state.errors[id],component_pause:state.pauses[id]??null}));
+    if(m){const during=state.during;state.during=null;during?.();const sid=m[1];const runs=Object.entries(state.runOf).filter(([,s])=>s===sid).map(([id])=>({id,status:state.status[id],error:state.errors[id],component_pause:state.pauses[id]??null,resumes:state.resumes?.[id]===true}));
      // As the server sends it: the key only when a fresh proposal exists.
      const snap={id:sid,runs,messages:[]};if(state.proposals[sid])snap.designer_proposal=state.proposals[sid];return snap;}
     m=url.match(/^\/runs\/([^/]+)\/cancel$/);
@@ -542,29 +542,38 @@ try{
    await until(()=>page.evaluate(()=>stub.status['r'+stub.runs]==='completed'),'its run ended');
   }
 
-  // A pause that resumes by itself keeps the wait and the proposal still arrives: in the server's own words after
-  // public_error, and a missing engine component (component_pause, whose error public_error hides). One that does
-  // not shows its own words.
+  // A pause the server marks as going on by itself (`resumes`) keeps the wait and the proposal still arrives,
+  // whatever its words. One that does not shows a fixed sentence, never the server's words.
   const resumingPauses=[
    {error:'Paused for app update; resumes automatically'},
-   {error:'The model did not answer; an automatic resume is scheduled'},
-   {error:"The model's usage limit is reached; the run resumes automatically after it resets"},
    {error:"This agent needs its administrator's attention",pause:{version:1,component:'tools',reason:'component_unavailable'}},
   ];
   for(const [i,p] of resumingPauses.entries()){
    const text='Softer '+i;
    await sendText(text);
    const resuming=await lastRun();
-   await page.evaluate(([r,p])=>{stub.status[r]='paused';stub.errors[r]=p.error;stub.pauses[r]=p.pause;},[resuming,p]);
+   await page.evaluate(([r,p])=>{stub.status[r]='paused';stub.errors[r]=p.error;stub.pauses[r]=p.pause;stub.resumes[r]=true;},[resuming,p]);
    await page.waitForTimeout(1500);
    assert.equal(await pop.locator('.cd-ask-error').count(),0,'a self-resuming pause is still waited for: '+p.error);
-   await page.evaluate(([r,t])=>{stub.status[r]='running';stub.pauses[r]=undefined;propose(r,{},t);},[resuming,text]);
+   await page.evaluate(([r,t])=>{stub.status[r]='running';stub.pauses[r]=undefined;stub.resumes[r]=false;propose(r,{},t);},[resuming,text]);
    await until(()=>pop.locator('.cd-ask-send').isEnabled(),'the resumed run answered: '+p.error);
   }
   await sendText('Sharper');
-  await page.evaluate(r=>{stub.status[r]='paused';stub.errors[r]="This agent needs its administrator's attention";},await lastRun());
-  await pop.getByText("The Designer stopped: This agent needs its administrator's attention").waitFor({timeout:3000});
+  await page.evaluate(r=>{stub.status[r]='paused';stub.errors[r]="Run r-123 failed: engine chain";},await lastRun());
+  await pop.getByText('The Designer could not finish this; try a simpler request.').waitFor({timeout:3000});
+  assert.equal(await pop.getByText('engine chain').count(),0,'the server\'s words are not shown');
   assert.equal(await field().inputValue(),'Sharper','the text is kept after a pause');
+  // A stopped run (its retry budget spent) ends the wait with the same sentence and keeps the text.
+  await field().fill('');
+  await sendText('Bolder');
+  await page.evaluate(r=>{stub.status[r]='stopped';stub.errors[r]='The model did not answer';},await lastRun());
+  await pop.getByText('The Designer could not finish this; try a simpler request.').waitFor({timeout:3000});
+  assert.equal(await field().inputValue(),'Bolder','the text is kept after a stop');
+  // A finished run that still says it resumes (a field left from a retry) ends the wait too.
+  await field().fill('');
+  await sendText('Calmer');
+  await page.evaluate(r=>{stub.status[r]='completed';stub.resumes[r]=true;},await lastRun());
+  await pop.getByText('The Designer made no change. Try saying it another way.').waitFor({timeout:3000});
   await page.evaluate(()=>leavePage());
 
   // Leaving while a queued request waits for its run: that run is stopped once it starts.

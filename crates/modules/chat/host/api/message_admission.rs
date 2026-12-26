@@ -254,9 +254,8 @@ pub(super) async fn send_message_from(
         if app.shutoff().await? {
             return Err(conflict("Global shutoff is active"));
         }
-        if !app
-            .store
-            .live_access(app.store.current_user_id(), &agent_id)
+        // The chat's own access (a hidden Designer chat lifts its owner), as the run gets.
+        if !crate::shared_chat::live_access(&app.store, app.store.current_user_id(), &id, &agent_id)
             .await?
             .admitted()
         {

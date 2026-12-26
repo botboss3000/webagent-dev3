@@ -88,7 +88,10 @@ pub async fn live_access(
     sid: &str,
     agent: &str,
 ) -> Result<webagent_access::authority::LiveAccess> {
-    let mut access = store.live_access(user, agent).await?;
+    let mut access = match designer_chat(store, user, sid, agent).await? {
+        DesignerChat::Not => store.live_access(user, agent).await?,
+        DesignerChat::Own => store.designer_member_access(user, agent).await?,
+    };
     // A blocked access (#432: the agent's owner is suspended or gone) stays refused: being a
     // participant of the chat never reopens it.
     if access.relationship == webagent_access::Relationship::Revoked
@@ -115,6 +118,47 @@ pub async fn live_access(
         access.only_tools = Some(webagent_access::authority::DESIGNER_RUN_TOOLS);
     }
     Ok(access)
+}
+
+/// What chat `sid` is to the built-in Designer `agent` for `user`.
+#[derive(Debug, PartialEq, Eq)]
+enum DesignerChat {
+    /// Ordinary access: not a hidden chat of the built-in Designer, someone else's, or the
+    /// Designer is off.
+    Not,
+    /// `user`'s own hidden Designer chat while the Designer is on: let in at its Member level.
+    Own,
+}
+
+/// Read from the records at each decision, never from the run: the chat is hidden, it is a chat of the
+/// built-in Designer, `user` owns it, and the Designer is on now. Someone else's hidden chat gets
+/// ordinary access, which a person the Designer does not admit never has. Keep in step with
+/// `StorageStore::slot_access` (storage/host/src/requester_quota.rs), which counts run slots so.
+async fn designer_chat(store: &Store, user: &str, sid: &str, agent: &str) -> Result<DesignerChat> {
+    use webagent_configuration::designer;
+    if agent != designer::AGENT || !hidden_designer(store, sid).await? {
+        return Ok(DesignerChat::Not);
+    }
+    let directory = store
+        .shared_directory(sid)
+        .await?
+        .ok_or_else(|| anyhow!("Session not found"))?;
+    Ok(designer_chat_kind(
+        designer::enabled(),
+        directory["agent_id"] == agent && directory["owner_id"] == user,
+    ))
+}
+
+/// [`designer_chat`] for a hidden chat of the built-in Designer: only the chat's owner, and only
+/// while the Designer is on, is let in at its Member level. Otherwise the chat gets plain access,
+/// which refuses anyone not a member of the Designer as an ordinary refusal, never an error, so a
+/// run, its recovery and the erase pass still settle after the switch goes off.
+fn designer_chat_kind(enabled: bool, own: bool) -> DesignerChat {
+    if enabled && own {
+        DesignerChat::Own
+    } else {
+        DesignerChat::Not
+    }
 }
 
 /// Whether `sid` is a hidden Chat designer session, by its own record.
@@ -464,5 +508,18 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
         run: &'a Value,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
         store.participation_allows_run(run)
+    }
+}
+
+#[cfg(test)]
+mod designer_chat_tests {
+    use super::*;
+
+    #[test]
+    fn only_the_owner_of_a_hidden_chat_is_let_in_and_only_while_on() {
+        assert_eq!(designer_chat_kind(true, true), DesignerChat::Own);
+        assert_eq!(designer_chat_kind(true, false), DesignerChat::Not);
+        assert_eq!(designer_chat_kind(false, true), DesignerChat::Not);
+        assert_eq!(designer_chat_kind(false, false), DesignerChat::Not);
     }
 }

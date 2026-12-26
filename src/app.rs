@@ -700,6 +700,8 @@ pub(crate) async fn run_process() -> Result<()> {
     optimization::init(&root, service_role).await;
     mcp::bridge::init(&root, service_role).await;
     store.migrate_agent_storage(&root).await?;
+    // The built-in Designer agent; a failure leaves the Designer unavailable, never stops the start.
+    crate::api::designer::start_designer_agent(&store).await;
     let (runtime, runtime_path) = loop_runtime::Config::live()?;
     // The API routes wake hints over the configured loops until readiness reads the live ones.
     if member.is_none() {

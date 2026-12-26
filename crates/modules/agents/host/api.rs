@@ -532,6 +532,15 @@ async fn identity_put(
             .map_err(|_| crate::bad("User limits must be whole numbers of at least 1"))?;
         let before = crate::access::membership::MemberAccess::from_metadata(&metadata)?;
         let caller = identity["_user_id"].as_str().unwrap_or("");
+        // The built-in Designer answers only its owner's and each person's own hidden chats
+        // (docs/designer-agent.md): app members, visitors and share links stay off.
+        if id == webagent_configuration::designer::AGENT
+            && (settings.app_login_members || settings.visitor_access || settings.share_link)
+        {
+            return Err(crate::bad(
+                "The Designer stays private: members, visitors and share links cannot be turned on",
+            ));
+        }
         if settings.visitor_access
             && !before.visitor_access
             && !owner_limits(&app, caller, &id)
@@ -964,9 +973,9 @@ async fn change(app: &App, identity: &Value, id: &str, expected: u64, change: Ch
             | "Agent is not archived"
             | "Archive the agent before deleting it"
             | webagent_agents::service::DELETION_BEGUN => crate::conflict(&message),
-            "The default agent cannot be archived"
-            | "The default agent cannot be removed"
-            | "The default agent cannot be deleted"
+            "A built-in agent cannot be archived"
+            | "A built-in agent cannot be removed"
+            | "A built-in agent cannot be deleted"
             | "Invalid agent status" => crate::bad(&message),
             "Only the agent owner can delete it permanently"
             | "Only the agent owner can archive it" => ApiError(StatusCode::FORBIDDEN, message),
@@ -1228,6 +1237,52 @@ mod tests {
             StatusCode::FORBIDDEN
         );
     }
+    #[tokio::test]
+    async fn the_built_in_designer_cannot_be_archived_restored_or_deleted() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        let (_root, app) = fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        let admin = json!({"_user_id":"admin"});
+        let id = webagent_agents::designer::AGENT;
+        let body = || {
+            Json(ArchiveChange {
+                expected_revision: 1,
+            })
+        };
+        for refused in [
+            remove_agent(
+                State(app.clone()),
+                Extension(admin.clone()),
+                Path(id.into()),
+                body(),
+            )
+            .await,
+            unarchive_agent(
+                State(app.clone()),
+                Extension(admin.clone()),
+                Path(id.into()),
+                body(),
+            )
+            .await,
+            delete_agent(
+                State(app.clone()),
+                Extension(admin.clone()),
+                Path(id.into()),
+                body(),
+            )
+            .await,
+        ] {
+            assert_eq!(refused.unwrap_err().0, StatusCode::BAD_REQUEST);
+        }
+        let present: Option<String> =
+            sqlx::query_scalar("SELECT id FROM agent_directory WHERE id=?")
+                .bind(id)
+                .fetch_optional(&app.store.app_pool)
+                .await
+                .unwrap();
+        assert!(present.is_some(), "still there");
+    }
+
     #[tokio::test]
     async fn archive_api_hides_blocks_unarchives_and_deletes_owned_agents() {
         let (_root, app) = fixture().await;

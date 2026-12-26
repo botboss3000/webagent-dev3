@@ -392,13 +392,22 @@ impl<
         &self,
         plan: &mut webagent_models::model_selection::SelectionPlan,
     ) -> Result<()> {
+        self.pin_model_plan_in(plan, None).await
+    }
+    /// [`Self::pin_model_plan`] checked against chat `sid`'s own access (a hidden Designer chat
+    /// lifts its owner) whether or not this app is scoped to it; `None` uses the scoped chat.
+    pub async fn pin_model_plan_in(
+        &self,
+        plan: &mut webagent_models::model_selection::SelectionPlan,
+        sid: Option<&str>,
+    ) -> Result<()> {
         self.models()
             .pin_model_plan(
                 plan,
                 self.chat_actor
                     .as_deref()
                     .unwrap_or(self.store.records().current_user_id()),
-                self.chat_access.as_ref().map(|a| a.session_id()),
+                sid.or_else(|| self.chat_access.as_ref().map(|a| a.session_id())),
             )
             .await
     }

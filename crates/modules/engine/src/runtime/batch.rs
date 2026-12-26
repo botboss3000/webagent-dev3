@@ -755,9 +755,17 @@ impl<
         }
 
         let mut dispatch = Vec::new();
+        // The chat's own access, as single calls get it (a hidden Designer chat lifts its owner).
         let fresh_access = app
-            .native
-            .installation_access(app.store.records(), app.store.current_user_id(), &agent_id)
+            .chat
+            .live_access(
+                app.store.records(),
+                run["requester_user_id"]
+                    .as_str()
+                    .unwrap_or(app.store.current_user_id()),
+                &sid,
+                &agent_id,
+            )
             .await?;
         for idx in 0..calls.len() {
             if run["batch"][idx]["state"] != "requested" {
