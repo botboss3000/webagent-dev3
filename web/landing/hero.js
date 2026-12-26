@@ -970,11 +970,12 @@ if(hero&&cv){
   dmo.addEventListener('click',()=>{if(dm)enter(dm.e)});
   async function enter(e){
     const sl=demoOf(e);if(!sl||inside)return;inside=true;run++;busy=true;dmo.classList.remove('on');
-    const ox=X+(at-cam)*gap+e.door*sc,oy=Y-56*sc;
     const show=()=>dispatchEvent(new CustomEvent('scene-demo',{detail:{id:e.id}}));
     if(reduced()||!cv.animate){show();inside=busy=false;return}
     e.C.hold=1;if(still1()){e.C.open=1;seal=''}
     await wait(420);
+    /* the zoom point once the door is open, when a street still settling has come to rest */
+    const ox=X+(at-cam)*gap+e.door*sc,oy=Y-56*sc;
     const cs=getComputedStyle(sl),bg=cs.getPropertyValue('--sbg').trim()||'#fff',o=`${ox.toFixed(0)}px ${oy.toFixed(0)}px`;
     const cover=document.createElement('div');cover.className='door-in';cover.style.background=bg;document.body.append(cover);
     const A=[cv,bubs].map(el=>{el.style.transformOrigin=o;return el.animate([{transform:'none'},{transform:'scale(7)'}],{duration:950,easing:'cubic-bezier(.6,0,.9,.4)',fill:'forwards'})})
@@ -1111,7 +1112,8 @@ if(hero&&cv){
   const pos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
   /* whatever passes in front of the sun or moon doesn't keep a touch from reaching it */
   const both=(q,s)=>{const f=q.tap;return()=>{f?.call(q);s.tap()}};
-  const hitAt=(x,y)=>{if(mo)return null;{const e=lot(at),o=X+(at-cam)*gap;if(doorAt(e,(x-o)/sc,(y-Y)/sc))return{e,tap(){enter(e)}}}const v=BUSY.a>.5?AIR.hit(x,y):null,s=ORB.hit(x,y);if(v)return s?{tap:both(v,s)}:v;if(y<uy+8)return s;const e=lot(at),o=X+(at-cam)*gap,q=e.hit((x-o)/sc,(y-Y)/sc);if(q)return Object.assign(q,{e},s&&{tap:both(q,s)});if(s)return s;const [i,d]=T.near(x,y);return d<max(14,wide[i]*.6)&&wide[i]>5?{e,tap(){T.poke(i,0,360,8)},...(small?{}:{grab(){T.grab={i,x,y}},move(X,Y){T.grab={i,x:o+X*sc,y:Y_(Y)}},drop(){T.grab=null}})}:null};
+  /* the door first, and even while the street is still settling on its business: o follows the camera */
+  const hitAt=(x,y)=>{{const e=lot(at),o=X+(at-cam)*gap;if(doorAt(e,(x-o)/sc,(y-Y)/sc))return{e,tap(){enter(e)}}}if(mo)return null;const v=BUSY.a>.5?AIR.hit(x,y):null,s=ORB.hit(x,y);if(v)return s?{tap:both(v,s)}:v;if(y<uy+8)return s;const e=lot(at),o=X+(at-cam)*gap,q=e.hit((x-o)/sc,(y-Y)/sc);if(q)return Object.assign(q,{e},s&&{tap:both(q,s)});if(s)return s;const [i,d]=T.near(x,y);return d<max(14,wide[i]*.6)&&wide[i]>5?{e,tap(){T.poke(i,0,360,8)},...(small?{}:{grab(){T.grab={i,x,y}},move(X,Y){T.grab={i,x:o+X*sc,y:Y_(Y)}},drop(){T.grab=null}})}:null};
   const Y_=y=>Y+y*sc;
   let hand=null;
   const loc=(e,x,y)=>[(x-(X+(at-cam)*gap))/sc,(y-Y)/sc];

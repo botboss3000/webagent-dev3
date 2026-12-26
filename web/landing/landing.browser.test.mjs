@@ -467,7 +467,8 @@ test('A street door goes in to that business\'s demo: its See demo chip once the
   await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
   await page.evaluate(() => document.querySelectorAll('.lots button')[10].click());
   await page.locator('.dmo.b-lib:not(.on)').waitFor({ state: 'attached', timeout: 15000 });
-  await page.waitForTimeout(1600);
+  // A few letters in, the street can still be settling on the library: the door takes the tap all the same.
+  await page.waitForFunction(() => document.querySelector('.wo.q-lib')?.textContent.length >= 5, null, { timeout: 15000 });
   assert.equal(await page.locator('.dmo.on').count(), 0, 'no chip yet');
   await press('lib');
   await lands('Library');

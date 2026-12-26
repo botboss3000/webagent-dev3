@@ -52,7 +52,7 @@ header links Demos, Safety, FAQ and Pricing.
   reduced motion only the real question shows.
   Each business's door goes in to its demo: tapping the door works at any time, and a "See demo" chip in that
   business's lettering and colours shows over it once the line is typed and answered, before the staff
-  message (`door()`, `knob()` and `enter()` in `hero.js`; the door is checked first in `hitAt()`).
+  message (`door()`, `knob()` and `enter()` in `hero.js`; the door is checked first in `hitAt()`, even while the street is still settling on that business).
   The door opens, the street zooms in through it while the page fills with the demo's colour, and that demo
   comes in, opening it from More demos first if it is there (`scene-demo` in `landing.js`). With reduced motion
   it goes straight to the demo. The visitor's own business has no demo, no chip and no door to go through.
