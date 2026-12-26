@@ -6,9 +6,9 @@ use crate::{
     HeaderValue, IntoResponse, Json, Path, Query, Response, Result, Sha256, State, StatusCode,
     Store, Value,
 };
+use axum::Extension;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
-#[cfg(test)]
 use webagent_accounts_host::AccountsStore;
 use webagent_chat::agent_config::{self as overlays, Change, SaveError};
 use webagent_chat::configuration::{
@@ -106,13 +106,48 @@ async fn base(app: &App, document: &str) -> Result<Value> {
     }
 }
 
-/// Same authority as the agent model page; denial and unknown documents look like absence.
+/// Whether `document` is one only an administrator manages: who may use which models, and the
+/// backup models. The Chat designer's look, chat, welcome and controls are open to every manager.
+fn administrator_document(document: &str) -> bool {
+    matches!(
+        document,
+        webagent_models::levels::DOCUMENT | webagent_models::backup_policy::DOCUMENT
+    )
+}
+
+/// The person `app` acts for may manage chat configuration at all: an active account that is not a
+/// guest or a test account (a test persona's sign-in), and for [`administrator_document`] an
+/// administrator. Read from the account row, so a request and the agent-tool bridge answer alike.
+async fn may_configure(app: &App, document: &str) -> bool {
+    let signed_as_test = app.identity.as_ref().is_some_and(|identity| {
+        identity.kind == webagent_access::identity::CredentialKind::TestPersona
+    });
+    let principal = app
+        .store
+        .account_by_id(app.store.current_user_id())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|account| webagent_access::Principal::from_account(&account).ok());
+    let Some(principal) = principal.filter(|principal| principal.active()) else {
+        return false;
+    };
+    if signed_as_test || principal.test_account || principal.role == webagent_access::Role::Guest {
+        return false;
+    }
+    !administrator_document(document) || principal.administrator()
+}
+
+/// Same authority as the agent model page; denial and unknown documents look like absence. Members
+/// manage their own agents' documents here (the Chat designer page), administrators also the model
+/// documents ([`may_configure`]).
 pub(crate) async fn managed(
     app: &App,
     agent: &str,
     document: &str,
 ) -> std::result::Result<Store, ApiError> {
     let allowed = overlays::known_document(document)
+        && may_configure(app, document).await
         && app
             .store
             .agent_authority(app.store.current_user_id(), agent)
@@ -347,7 +382,7 @@ pub(crate) async fn resolved(
 }
 
 pub(crate) async fn get(
-    State(app): State<App>,
+    Extension(app): Extension<App>,
     Path((agent, document)): Path<(String, String)>,
 ) -> Api {
     // Anyone admitted to the agent reads its welcome (only {agent_id, welcome}); managers get the
@@ -393,7 +428,7 @@ pub(crate) struct ResetBody {
 }
 
 pub(crate) async fn patch(
-    State(app): State<App>,
+    Extension(app): Extension<App>,
     Path((agent, document)): Path<(String, String)>,
     Json(body): Json<PatchBody>,
 ) -> Api {
@@ -408,7 +443,7 @@ pub(crate) async fn patch(
 }
 
 pub(crate) async fn reset(
-    State(app): State<App>,
+    Extension(app): Extension<App>,
     Path((agent, document)): Path<(String, String)>,
     Json(body): Json<ResetBody>,
 ) -> Api {
@@ -510,7 +545,7 @@ mod tests {
             })
         };
         let saved = patch(
-            State(app.clone()),
+            Extension(app.clone()),
             path("chat"),
             body(
                 json!({"chat_common":{"execution_mode":{"confirm_auto_mode":false}},
@@ -544,14 +579,18 @@ mod tests {
             (limits.max_file_size_mb, limits.max_per_message),
             (Some(10), Some(2))
         );
-        let stale = patch(State(app.clone()), path("chat"), body(json!({"x":1}), 0))
-            .await
-            .unwrap_err();
+        let stale = patch(
+            Extension(app.clone()),
+            path("chat"),
+            body(json!({"x":1}), 0),
+        )
+        .await
+        .unwrap_err();
         assert_eq!(stale.0, StatusCode::CONFLICT);
         // The session dropdown document no longer exists, for reads and writes alike.
         assert_eq!(
             patch(
-                State(app.clone()),
+                Extension(app.clone()),
                 path("session_dropdown"),
                 body(json!({"common":{"x":1}}), 0)
             )
@@ -561,14 +600,14 @@ mod tests {
             StatusCode::NOT_FOUND
         );
         assert_eq!(
-            get(State(app.clone()), path("session_dropdown"))
+            get(Extension(app.clone()), path("session_dropdown"))
                 .await
                 .unwrap_err()
                 .0,
             StatusCode::NOT_FOUND
         );
         let cleared = reset(
-            State(app.clone()),
+            Extension(app.clone()),
             path("chat"),
             Json(ResetBody {
                 expected_revision: 1,
@@ -588,7 +627,7 @@ mod tests {
                 .confirm_auto_mode
         );
         assert_eq!(
-            get(State(app.clone()), path("unknown"))
+            get(Extension(app.clone()), path("unknown"))
                 .await
                 .unwrap_err()
                 .0,
@@ -603,14 +642,14 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            get(State(outsider.clone()), path("chat"))
+            get(Extension(outsider.clone()), path("chat"))
                 .await
                 .unwrap_err()
                 .0,
             StatusCode::NOT_FOUND
         );
         assert_eq!(
-            patch(State(outsider), path("chat"), body(json!({"x":1}), 2))
+            patch(Extension(outsider), path("chat"), body(json!({"x":1}), 2))
                 .await
                 .unwrap_err()
                 .0,
@@ -735,7 +774,7 @@ mod tests {
             })
         };
         let saved = patch(
-            State(app.clone()),
+            Extension(app.clone()),
             path(),
             body(
                 json!({"bubble.user":{"common":{"user":{"max_width_pct":60}}}}),
@@ -809,7 +848,7 @@ mod tests {
         assert_eq!(status, StatusCode::OK);
         // Saving again moves the tag even when the document text is the same shape.
         let _ = patch(
-            State(app.clone()),
+            Extension(app.clone()),
             path(),
             body(
                 json!({"bubble.user":{"mobile":{"user":{"max_width_pct":70}}}}),
@@ -822,7 +861,7 @@ mod tests {
         assert_ne!(newer, Some(tag));
         // A colour that could load or inject anything is refused with a reason, and nothing is stored.
         let refused = patch(
-            State(app.clone()),
+            Extension(app.clone()),
             path(),
             body(json!({"composer":{"common":{"surface":{"fill":{"light":"url(https://x.test/a.png)","dark":"tint"}}}}}), 2),
         )
@@ -832,7 +871,7 @@ mod tests {
         assert!(refused.1.contains("url()"), "{}", refused.1);
         // A stale revision is a conflict.
         let stale = patch(
-            State(app.clone()),
+            Extension(app.clone()),
             path(),
             body(json!({"bubble.user":null}), 1),
         )
@@ -841,7 +880,7 @@ mod tests {
         assert_eq!(stale.0, StatusCode::CONFLICT);
         // Reset returns the app's values.
         let cleared = reset(
-            State(app.clone()),
+            Extension(app.clone()),
             path(),
             Json(ResetBody {
                 expected_revision: 2,
@@ -867,7 +906,10 @@ mod tests {
             .unwrap();
         let path = || Path(("shared_default".to_owned(), "web".to_owned()));
         assert_eq!(
-            get(State(outsider.clone()), path()).await.unwrap_err().0,
+            get(Extension(outsider.clone()), path())
+                .await
+                .unwrap_err()
+                .0,
             StatusCode::NOT_FOUND
         );
         let body = Json(PatchBody {
@@ -875,7 +917,7 @@ mod tests {
             expected_revision: 0,
         });
         assert_eq!(
-            patch(State(outsider.clone()), path(), body)
+            patch(Extension(outsider.clone()), path(), body)
                 .await
                 .unwrap_err()
                 .0,
@@ -883,7 +925,7 @@ mod tests {
         );
         assert_eq!(
             reset(
-                State(outsider),
+                Extension(outsider),
                 path(),
                 Json(ResetBody {
                     expected_revision: 0

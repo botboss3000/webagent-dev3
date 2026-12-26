@@ -138,8 +138,10 @@ the administrator included, cannot read the session.
     tombstone. A failed visit keeps its row, so the next minute retries.
 - **Erasing gives no limit back.** Message counters are separate `turn:<agent>:…` docs that erasing never touches.
 - **Message review, when switched on.** The agent's "Review incoming messages" (manager gate) judges a person's
-  message before any run. The turn is counted when the message is sent, so a rejected message and one whose review
-  failed (`review_error`) each still count toward the daily and weekly limits; acceptance does not count it twice.
+  message before any run. The turn is counted when the message is sent; a rejected message stays counted toward the
+  daily and weekly limits, and acceptance does not count it twice. A review that failed (`review_error`) gives the
+  message back (`review_outcome::uncount`, docs/manager.md), unless a model did answer and that answer was refused,
+  unreadable or broken off: the message itself can cause that, so it stays counted.
   The review's record (`manager_review:<id>`, `manager_pending:<session>`) belongs to the hidden session and is erased
   with it after 24 hours. The judge uses the Manager role of the agent owner's models. `review_staff` false spares the
   owner and members added by hand; everyone else is reviewed. The Ask tab waits on a held message (`review_id`), then
@@ -200,6 +202,11 @@ the administrator included, cannot read the session.
   picture stays under `max_image_kb`; other models send their usual format, and a larger file is refused when added.
 - **`designer_read_element {element}`**: another element's base settings and the agent's saved values, under the
   same checks.
+
+The Chat designer page saves through `/api/v3/agents/{id}/chat-config/{document}` and `/api/v3/agents/{id}/chat-images`,
+which are open to anyone signed in who manages the agent, not only administrators (`src/api/user.rs` router;
+`chat_config::managed`); guests and test sign-ins are refused, and the model documents (`levels`, backup models)
+answer `404` to everyone but an administrator.
 
 ## Delivery to the page
 
@@ -263,7 +270,8 @@ The setup it is made with; an administrator may change it afterwards (except ope
 ## Message and picture limits
 
 Each member level has `weekly_turns` (rolling 7 days) beside the 24-hour and 30-day ones (docs/person-limits.md).
-The Designer's Member level is set to 30 a day and 90 a week, with one run at a time (step 3). Chips are messages and
+The Designer's Member level is set to 30 a day and 90 a week, with one run at a time (step 3); the 91st message in 7
+days is refused even with fewer than 30 that day (`the_designers_91st_message_in_a_week_is_refused`). Chips are messages and
 count. Limits are checked when the message is admitted, before any model call.
 
 Paid pictures: 3 requests per rolling 24 hours and 9 per 7 days for each person, over all their agents

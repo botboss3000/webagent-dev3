@@ -3085,7 +3085,7 @@ async fn a_member_saves_their_own_agents_chat_look_through_the_settings_rows() {
     )
     .unwrap();
     let Json(saved) = crate::chat_config::patch(
-        State(caller.clone()),
+        axum::Extension(caller.clone()),
         Path((mine.clone(), "web".to_owned())),
         Json(body),
     )
@@ -3094,5 +3094,306 @@ async fn a_member_saves_their_own_agents_chat_look_through_the_settings_rows() {
     assert_eq!(
         saved["overlay"]["composer"]["common"]["surface"]["style"], "flat",
         "{saved}"
+    );
+}
+
+/// A sign-in for `user_id` through the real cookie and CSRF check, as the login route leaves it.
+async fn designer_sign_in(app: &App, user_id: &str) -> String {
+    let token = uuid();
+    let generation = app.store.account_by_id(user_id).await.unwrap().unwrap()["generation"].clone();
+    app.store
+        .put(
+            &format!("auth:{}", digest(&json!(token))),
+            &json!({"user_id": user_id, "generation": generation, "csrf": "designer-csrf", "expires": now() + 3600}),
+        )
+        .await
+        .unwrap();
+    token
+}
+
+/// One request through the full app router with `token`'s sign-in; the status and JSON answer.
+async fn designer_call(
+    app: &App,
+    token: Option<&str>,
+    method: &str,
+    uri: &str,
+    body: Option<Value>,
+) -> (StatusCode, Value, Vec<u8>) {
+    let mut request = Request::builder().method(method).uri(uri);
+    if let Some(token) = token {
+        request = request
+            .header("cookie", format!("v3_session={token}"))
+            .header("x-csrf-token", "designer-csrf");
+    }
+    let body = match body {
+        Some(body) => {
+            request = request.header("content-type", "application/json");
+            Body::from(body.to_string())
+        }
+        None => Body::empty(),
+    };
+    let response = router(app.clone())
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap()
+        .to_vec();
+    let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    (status, json, bytes)
+}
+
+const DESIGNER_LOOK: &str = "{\"composer\":{\"common\":{\"surface\":{\"style\":\"flat\"}}}}";
+
+/// The Chat designer page's chat-config routes for a signed-in Free member: their own agent's look
+/// is read, saved and reset through the router and lands in that agent's record; the default
+/// user's agent, another member's agent, a guest and the model documents answer 404 (or no
+/// sign-in) and change nothing; an administrator still manages the default agent and its models.
+#[tokio::test]
+async fn the_chat_designer_config_routes_serve_a_member_their_own_agent_only() {
+    let (_root, app) = fixture().await;
+    let member = crate::plus_tier_moved_tests::member(&app, "designerpage", "free").await;
+    let mine = crate::plus_tier_moved_tests::owned_agent(&app, &member).await;
+    let other = crate::plus_tier_moved_tests::member(&app, "designerother", "free").await;
+    let theirs = crate::plus_tier_moved_tests::owned_agent(&app, &other).await;
+    let token = designer_sign_in(&app, &member).await;
+    let uri =
+        |agent: &str, document: &str| format!("/api/v3/agents/{agent}/chat-config/{document}");
+    let look: Value = serde_json::from_str(DESIGNER_LOOK).unwrap();
+    let stored = |agent: String| {
+        let store = app.store.clone();
+        async move {
+            crate::chat_config::record(&store, &agent, "web")
+                .await
+                .unwrap()
+        }
+    };
+
+    // (a) Their own agent: read, save, read back from the agent's own record, reset.
+    let (status, read, _) =
+        designer_call(&app, Some(&token), "GET", &uri(&mine, "web"), None).await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    let body = json!({"patch": look, "expected_revision": read["revision"]});
+    let (status, saved, _) =
+        designer_call(&app, Some(&token), "PATCH", &uri(&mine, "web"), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let kept = stored(mine.clone()).await;
+    assert_eq!(
+        kept["overlay"]["composer"]["common"]["surface"]["style"], "flat",
+        "{kept}"
+    );
+    for document in ["chat", "welcome", "controls"] {
+        let (status, view, _) =
+            designer_call(&app, Some(&token), "GET", &uri(&mine, document), None).await;
+        assert_eq!(status, StatusCode::OK, "{document}: {view}");
+    }
+    let body = json!({"expected_revision": kept["revision"]});
+    let (status, cleared, _) =
+        designer_call(&app, Some(&token), "DELETE", &uri(&mine, "web"), Some(body)).await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert!(stored(mine.clone()).await["overlay"]["composer"].is_null());
+
+    // (e) The model documents stay with administrators, even on the member's own agent.
+    for document in [
+        webagent_models::levels::DOCUMENT,
+        webagent_models::backup_policy::DOCUMENT,
+    ] {
+        let (status, _, _) =
+            designer_call(&app, Some(&token), "GET", &uri(&mine, document), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{document}");
+        let body = json!({"patch": {}, "expected_revision": 0});
+        let (status, _, _) = designer_call(
+            &app,
+            Some(&token),
+            "PATCH",
+            &uri(&mine, document),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{document}");
+    }
+
+    // (b) The default user's agent and another member's: 404 for every method, nothing changed.
+    for agent in ["shared_default".to_owned(), theirs.clone()] {
+        let before = stored(agent.clone()).await;
+        let (status, _, _) =
+            designer_call(&app, Some(&token), "GET", &uri(&agent, "web"), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{agent}");
+        let body = json!({"patch": look, "expected_revision": before["revision"]});
+        let (status, _, _) =
+            designer_call(&app, Some(&token), "PATCH", &uri(&agent, "web"), Some(body)).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{agent}");
+        let body = json!({"expected_revision": before["revision"]});
+        let (status, _, _) = designer_call(
+            &app,
+            Some(&token),
+            "DELETE",
+            &uri(&agent, "web"),
+            Some(body),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{agent}");
+        assert_eq!(stored(agent.clone()).await, before, "{agent}");
+    }
+
+    // (c) A guest is refused, whether its plain cookie is turned away at sign-in or at the handler.
+    let guest = app.store.create_guest_account().await.unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let guest_token = designer_sign_in(&app, &guest).await;
+    let before = stored("shared_default".to_owned()).await;
+    let body = json!({"patch": look, "expected_revision": before["revision"]});
+    let (status, _, _) = designer_call(
+        &app,
+        Some(&guest_token),
+        "PATCH",
+        &uri("shared_default", "web"),
+        Some(body),
+    )
+    .await;
+    assert!(!status.is_success(), "{status}");
+    assert_eq!(stored("shared_default".to_owned()).await, before);
+    // And at the handler itself, with the guest's own request App.
+    let mut guest_app = app.clone();
+    guest_app.store = app.store.for_user(&guest).await.unwrap();
+    let refused = crate::chat_config::get(
+        axum::Extension(guest_app),
+        Path(("shared_default".to_owned(), "web".to_owned())),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(refused.0, StatusCode::NOT_FOUND);
+
+    // (d) An administrator still manages the default agent, its models included.
+    let admin = designer_sign_in(&app, "admin").await;
+    let (status, read, _) = designer_call(
+        &app,
+        Some(&admin),
+        "GET",
+        &uri("shared_default", "web"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{read}");
+    let body = json!({"patch": look, "expected_revision": read["revision"]});
+    let (status, saved, _) = designer_call(
+        &app,
+        Some(&admin),
+        "PATCH",
+        &uri("shared_default", "web"),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(
+        stored("shared_default".to_owned()).await["overlay"]["composer"]["common"]["surface"]
+            ["style"],
+        "flat"
+    );
+    let (status, _, _) = designer_call(
+        &app,
+        Some(&admin),
+        "GET",
+        &uri("shared_default", webagent_models::levels::DOCUMENT),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// Every picture request the Chat designer page makes answers a signed-in member on their own agent:
+/// list, add, remove, and a picture the Designer kept for them (`designer_add_picture`) is listed and
+/// served back. The default user's agent refuses the same requests with 404 and keeps no picture.
+#[tokio::test]
+async fn the_chat_designer_image_routes_serve_a_member_their_own_agent_only() {
+    const SVG: &str = "<svg viewBox='0 0 4 4'><path d='M0 0h4'/></svg>";
+    let (_root, app) = fixture().await;
+    let member = crate::plus_tier_moved_tests::member(&app, "designerpics", "free").await;
+    let mine = crate::plus_tier_moved_tests::owned_agent(&app, &member).await;
+    let token = designer_sign_in(&app, &member).await;
+    let images = |agent: &str| format!("/api/v3/agents/{agent}/chat-images");
+
+    let (status, listed, _) = designer_call(&app, Some(&token), "GET", &images(&mine), None).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert_eq!(listed["images"].as_array().map(Vec::len), Some(0));
+    let (status, added, _) = designer_call(
+        &app,
+        Some(&token),
+        "POST",
+        &images(&mine),
+        Some(json!({"svg": SVG})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{added}");
+    let id = added["id"].as_str().unwrap().to_owned();
+    let (_, listed, _) = designer_call(&app, Some(&token), "GET", &images(&mine), None).await;
+    assert_eq!(listed["images"][0]["id"], id.as_str(), "{listed}");
+    let (status, removed, _) = designer_call(
+        &app,
+        Some(&token),
+        "DELETE",
+        &format!("{}/{id}", images(&mine)),
+        None,
+    )
+    .await;
+    assert_eq!(
+        (status, removed["removed"].clone()),
+        (StatusCode::OK, json!(true))
+    );
+
+    // A picture the Designer drew for the member, kept with the member's own request App.
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&member).await.unwrap();
+    let call = hex::encode(<sha2::Sha256 as sha2::Digest>::digest(
+        b"designer-picture-call",
+    ));
+    let made = crate::chat_images::add_made(
+        &caller,
+        &mine,
+        "designer-session",
+        crate::chat_images::NewPicture::Svg(SVG.into()),
+        &call,
+    )
+    .await
+    .unwrap();
+    let (_, listed, _) = designer_call(&app, Some(&token), "GET", &images(&mine), None).await;
+    assert_eq!(listed["images"][0]["src"], made["src"], "{listed}");
+    let src = made["src"].as_str().unwrap();
+    let (status, _, bytes) = designer_call(&app, Some(&token), "GET", src, None).await;
+    assert_eq!((status, bytes.as_slice()), (StatusCode::OK, SVG.as_bytes()));
+
+    // The default user's agent: 404 for list, add and remove, and nothing is kept there.
+    let (status, _, _) =
+        designer_call(&app, Some(&token), "GET", &images("shared_default"), None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = designer_call(
+        &app,
+        Some(&token),
+        "POST",
+        &images("shared_default"),
+        Some(json!({"svg": SVG})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _, _) = designer_call(
+        &app,
+        Some(&token),
+        "DELETE",
+        &format!("{}/{id}", images("shared_default")),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let admin = designer_sign_in(&app, "admin").await;
+    let (status, listed, _) =
+        designer_call(&app, Some(&admin), "GET", &images("shared_default"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        listed["images"].as_array().map(Vec::len),
+        Some(0),
+        "{listed}"
     );
 }

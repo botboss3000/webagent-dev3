@@ -1815,7 +1815,7 @@ pub(crate) mod tests {
         // The member may not choose modes, so an ordinary chat goes back to the default mode with their message.
         let body = json!({"patch": {"who": {"chat.mode": "operator"}}, "expected_revision": 0});
         crate::chat_config::patch(
-            State(app.clone()),
+            Extension(app.clone()),
             Path(("shared_default".into(), "controls".into())),
             Json(serde_json::from_value(body).unwrap()),
         )
@@ -2009,6 +2009,50 @@ pub(crate) mod tests {
             .await
             .unwrap_err();
         assert_eq!(refused.0, StatusCode::FORBIDDEN, "{}", refused.1);
+    }
+
+    /// The built-in Designer's Member level also holds 90 messages in 7 days: with 90 counted over the week and only
+    /// 29 of them in the last 24 hours (so the daily 30 is not what refuses), the next one is refused by the weekly
+    /// limit; with 89 it is let in.
+    #[tokio::test]
+    async fn the_designers_91st_message_in_a_week_is_refused() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_configuration::designer::AGENT;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        let at = crate::now();
+        // `counted` messages: 29 in the last hour, the rest spread over two to six days ago.
+        let counted = |member: App, counted: u64| async move {
+            for n in 0..counted {
+                let when = if n < 29 {
+                    at - 60 * n
+                } else {
+                    at - 2 * 86_400 - (n - 29) * 5_000
+                };
+                member
+                    .store
+                    .put(&format!("turn:{AGENT}:{when:012}:m{n}"), &json!(when))
+                    .await
+                    .unwrap();
+            }
+        };
+        let (allowed, identity, mine) = member_with_agent(&app, "designerweek89").await;
+        counted(allowed.clone(), 89).await;
+        create_with(&allowed, &identity, AGENT, &body(&mine))
+            .await
+            .expect("the 90th message in 7 days is still let in");
+        let (refused, identity, mine) = member_with_agent(&app, "designerweek90").await;
+        counted(refused.clone(), 90).await;
+        let error = create_with(&refused, &identity, AGENT, &body(&mine))
+            .await
+            .unwrap_err();
+        assert_eq!(error.0, StatusCode::FORBIDDEN, "{}", error.1);
+        assert!(
+            error.1.contains("90 messages per 7 days"),
+            "the weekly limit refuses: {}",
+            error.1
+        );
+        assert!(hidden_ids(&refused).await.is_empty(), "no session was made");
     }
 
     /// A start whose Designer cannot be made goes on: the failure is logged and nothing else changes. The next

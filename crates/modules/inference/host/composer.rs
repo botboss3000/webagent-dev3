@@ -269,7 +269,7 @@ fn overlay_document(owner: &str) -> Option<&'static str> {
 pub(crate) async fn web_record(caller: &App, page: &str) -> Option<Value> {
     let agent = page.strip_prefix("agent:")?;
     let Ok(Json(record)) = crate::chat_config::get(
-        State(caller.clone()),
+        Extension(caller.clone()),
         Path((agent.to_owned(), WEB_DOCUMENT.to_owned())),
     )
     .await
@@ -326,7 +326,7 @@ async fn current(
                 None => {
                     let agent = page.trim_start_matches("agent:").to_owned();
                     let Json(record) = crate::chat_config::get(
-                        State(app.clone()),
+                        Extension(app.clone()),
                         Path((agent, document.clone())),
                     )
                     .await?;
@@ -988,7 +988,7 @@ pub(crate) async fn apply(
             let document = overlay_document(owner).unwrap_or_default().to_owned();
             saved = Some(
                 crate::chat_config::patch(
-                    State(caller.clone()),
+                    Extension(caller.clone()),
                     Path((agent, document)),
                     Json(body),
                 )
@@ -1035,7 +1035,7 @@ pub(crate) async fn apply(
             let document = overlay_document(owner).unwrap_or_default().to_owned();
             saved = Some(
                 crate::chat_config::patch(
-                    State(caller.clone()),
+                    Extension(caller.clone()),
                     Path((agent, document)),
                     Json(body),
                 )

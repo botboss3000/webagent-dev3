@@ -1235,6 +1235,26 @@ pub(crate) fn router() -> Router<App> {
         .route("/user/status", get(user_status))
         .route("/sessions", get(sessions).post(create_session))
         .route("/designer", get(crate::api::designer::status))
+        // The Chat designer page's own documents and pictures, for anyone who manages the agent; the
+        // handlers refuse the model documents to everyone but an administrator (`chat_config::managed`).
+        .route(
+            "/agents/{id}/chat-config/{document}",
+            get(crate::chat_config::get)
+                .patch(crate::chat_config::patch)
+                .delete(crate::chat_config::reset),
+        )
+        .route(
+            "/agents/{id}/chat-images",
+            get(crate::chat_images::list)
+                .post(crate::chat_images::add)
+                .layer(axum::extract::DefaultBodyLimit::max(
+                    webagent_webapp::chat_images::BODY_LIMIT,
+                )),
+        )
+        .route(
+            "/agents/{id}/chat-images/{image}",
+            axum::routing::delete(crate::chat_images::remove),
+        )
         .route("/designer/sessions", post(crate::api::designer::create))
         .route("/storage", get(storage))
         .route("/storage/cleanup", post(storage_cleanup))

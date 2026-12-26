@@ -422,7 +422,10 @@ check, and the same merge patch (a patch `null` deletes a key).
 | `PATCH …/web` body `{patch, expected_revision}` | merge patch, same response; `400` with the reason when invalid, `409` when the revision moved |
 | `DELETE …/web` body `{expected_revision}` | reset the overlay |
 
-A caller who cannot manage the agent gets `404`. `effective` is `{components: {<name>:
+A caller who cannot manage the agent gets `404`. These routes, and the pictures' routes below, are open to every
+signed-in manager of the agent, not only administrators (the Chat designer page); guests and test sign-ins are
+refused, and the model documents `levels` and the backup models answer `404` to everyone but an administrator.
+`effective` is `{components: {<name>:
 {common, desktop, mobile, widget}}, styles}` — for each component and layer, the values its
 keys resolve to — and `inherited` is the same without the agent's overlay, so an editor shows
 the app's value beside the agent's. The tool `manage_agent_chat_config` takes `document:

@@ -7,6 +7,7 @@ use crate::{
     bad, conflict, json, Api, ApiError, App, Deserialize, HeaderValue, IntoResponse, Json, Path,
     Response, Result, State, StatusCode, Value,
 };
+use axum::Extension;
 use base64::Engine as _;
 use std::path::PathBuf;
 use webagent_chat::agent_config::WEB_DOCUMENT;
@@ -90,7 +91,7 @@ fn view(agent: &str, picture: &Stored, looks: &str) -> Value {
     })
 }
 
-pub(crate) async fn list(State(app): State<App>, Path(agent): Path<String>) -> Api {
+pub(crate) async fn list(Extension(app): Extension<App>, Path(agent): Path<String>) -> Api {
     crate::chat_config::managed(&app, &agent, WEB_DOCUMENT).await?;
     let looks = looks(&app, &agent).await?;
     let pictures: Vec<Value> = stored(&app, &agent)
@@ -139,7 +140,7 @@ async fn attached(
 }
 
 pub(crate) async fn add(
-    State(app): State<App>,
+    Extension(app): Extension<App>,
     Path(agent): Path<String>,
     Json(picture): Json<NewPicture>,
 ) -> Api {
@@ -278,7 +279,7 @@ async fn keep(
 
 /// Remove a picture no saved look or avatar names, so neither loses one it shows.
 pub(crate) async fn remove(
-    State(app): State<App>,
+    Extension(app): Extension<App>,
     Path((agent, id)): Path<(String, String)>,
 ) -> Api {
     crate::chat_config::managed(&app, &agent, WEB_DOCUMENT).await?;
@@ -353,7 +354,7 @@ mod tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let agent = || Path("shared_default".to_owned());
         let added = add(
-            State(app.clone()),
+            Extension(app.clone()),
             agent(),
             Json(NewPicture::Svg(SVG.into())),
         )
@@ -377,16 +378,16 @@ mod tests {
         let save = |patch: Value, revision: i64| {
             let body = json!({"patch": patch, "expected_revision": revision});
             crate::chat_config::patch(
-                State(app.clone()),
+                Extension(app.clone()),
                 Path(("shared_default".to_owned(), WEB_DOCUMENT.to_owned())),
                 Json(serde_json::from_value(body).unwrap()),
             )
         };
         let _ = save(look(json!(src)), 0).await.unwrap();
-        let listed = list(State(app.clone()), agent()).await.unwrap().0;
+        let listed = list(Extension(app.clone()), agent()).await.unwrap().0;
         assert_eq!(listed["images"][0]["in_use"], true);
         let gone = || Path(("shared_default".to_owned(), id.clone()));
-        let refused = remove(State(app.clone()), gone()).await.unwrap_err();
+        let refused = remove(Extension(app.clone()), gone()).await.unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
         let _ = save(look(Value::Null), 1).await.unwrap();
         // The avatar keeps its picture the same way.
@@ -396,12 +397,12 @@ mod tests {
                 .execute(&app.store.agent_pool)
         };
         avatar(&src).await.unwrap();
-        let refused = remove(State(app.clone()), gone()).await.unwrap_err();
+        let refused = remove(Extension(app.clone()), gone()).await.unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
         avatar("").await.unwrap();
-        let _ = remove(State(app.clone()), gone()).await.unwrap();
+        let _ = remove(Extension(app.clone()), gone()).await.unwrap();
         assert_eq!(open(&app, &src).await.0, StatusCode::NOT_FOUND);
-        let listed = list(State(app.clone()), agent()).await.unwrap().0;
+        let listed = list(Extension(app.clone()), agent()).await.unwrap().0;
         assert_eq!(listed["images"], json!([]));
     }
 
@@ -434,7 +435,7 @@ mod tests {
         };
         let (shown, unused) = (made(1).await, made(2).await);
         let own = NewPicture::Svg(SVG.into());
-        let added = add(State(app.clone()), Path(agent.into()), Json(own)).await;
+        let added = add(Extension(app.clone()), Path(agent.into()), Json(own)).await;
         let added = added.unwrap().0["src"].clone();
         sqlx::query("UPDATE agents SET avatar_image=? WHERE id=?")
             .bind(shown.as_str())
@@ -486,7 +487,7 @@ mod tests {
         }
         let agent = || Path("shared_default".to_owned());
         let own = Json(NewPicture::Svg(SVG.into()));
-        let refused = add(State(app.clone()), agent(), own).await.unwrap_err();
+        let refused = add(Extension(app.clone()), agent(), own).await.unwrap_err();
         assert_eq!(refused.0, StatusCode::CONFLICT);
         let made = NewPicture::Svg(SVG.into());
         let refused = add_made(&app, "shared_default", "s", made, &"a".repeat(64)).await;
@@ -504,7 +505,7 @@ mod tests {
             NewPicture::AttachmentId("../secret".into()),
             NewPicture::AttachmentId(uuid::Uuid::new_v4().to_string()),
         ] {
-            let refused = add(State(app.clone()), agent(), Json(picture))
+            let refused = add(Extension(app.clone()), agent(), Json(picture))
                 .await
                 .unwrap_err();
             assert_eq!(refused.0, StatusCode::BAD_REQUEST, "{}", refused.1);
@@ -519,14 +520,14 @@ mod tests {
             .await
             .unwrap();
         let refused = add(
-            State(outsider.clone()),
+            Extension(outsider.clone()),
             agent(),
             Json(NewPicture::Svg(SVG.into())),
         )
         .await
         .unwrap_err();
         assert_eq!(refused.0, StatusCode::NOT_FOUND);
-        let refused = list(State(outsider), agent()).await.unwrap_err();
+        let refused = list(Extension(outsider), agent()).await.unwrap_err();
         assert_eq!(refused.0, StatusCode::NOT_FOUND);
     }
 }

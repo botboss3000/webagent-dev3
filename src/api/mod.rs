@@ -330,24 +330,6 @@ pub(super) fn router(app: App) -> Router {
             get(workflow_policy_get).put(workflow_policy_set),
         )
         .route("/agents/{id}/model", get(agent_model).put(agent_model_set))
-        .route(
-            "/agents/{id}/chat-config/{document}",
-            get(crate::chat_config::get)
-                .patch(crate::chat_config::patch)
-                .delete(crate::chat_config::reset),
-        )
-        .route(
-            "/agents/{id}/chat-images",
-            get(crate::chat_images::list)
-                .post(crate::chat_images::add)
-                .layer(DefaultBodyLimit::max(
-                    webagent_webapp::chat_images::BODY_LIMIT,
-                )),
-        )
-        .route(
-            "/agents/{id}/chat-images/{image}",
-            axum::routing::delete(crate::chat_images::remove),
-        )
         .route("/abilities", get(ability_catalog))
         .route("/provider/login", post(provider_start))
         .route("/provider/logout", post(provider_logout))
@@ -950,24 +932,6 @@ pub(crate) fn core_tools_router() -> Router<App> {
         .route(
             "/agents/{id}/slots/{name}",
             get(ability_admin::slot).put(ability_admin::slot_put),
-        )
-        .route(
-            "/agents/{id}/chat-config/{document}",
-            get(crate::chat_config::get)
-                .patch(crate::chat_config::patch)
-                .delete(crate::chat_config::reset),
-        )
-        .route(
-            "/agents/{id}/chat-images",
-            get(crate::chat_images::list)
-                .post(crate::chat_images::add)
-                .layer(DefaultBodyLimit::max(
-                    webagent_webapp::chat_images::BODY_LIMIT,
-                )),
-        )
-        .route(
-            "/agents/{id}/chat-images/{image}",
-            axum::routing::delete(crate::chat_images::remove),
         )
         // manage_widget_triggers: the same handlers (and manager check) as the settings page.
         .route(
