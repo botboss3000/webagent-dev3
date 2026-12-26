@@ -51,7 +51,7 @@ export function cardActions({job, task, jobs = [], phases = []}) {
   const claims = (task.scopes || []).length, asked = (task.requested || []).length;
   list.push({id: 'release', label: 'Release claims', about: claims || asked ? 'Frees ' + count(claims, 'claim') + '. The task and its edits stay.' : '',
     why: first || (claims || asked ? '' : 'This task holds no claims.'),
-    ask: 'Other tasks can use its files and areas. The task keeps its edits, and its session asks for the claims again to go on.',
+    ask: 'Other tasks can use its files and areas. The task keeps its edits, and its session asks for the claims again to go on. After 7 days without work the edits are deleted for good.',
     confirm: 'Release claims', reason: 'Claims released from the Builds page'});
   list.push({id: 'take', label: 'Take over', about: 'Moves the task to a new one of yours.',
     why: first || (['owned', 'validating', 'orphaned'].includes(task.state) ? '' : 'Not possible while the task is ' + String(task.state || 'unknown').replaceAll('_', ' ') + '.'),
