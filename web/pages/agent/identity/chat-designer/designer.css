@@ -214,6 +214,11 @@
   cursor: pointer; -webkit-tap-highlight-color: transparent;
 }
 .cd-pop .ac-btn:hover { background: var(--bg-tint); border-color: var(--border-strong); }
+/* A main button keeps its accent fill under the pointer: the plain hover above would put its light text on a light
+   tint (both themes). It dims a little instead, as .ac-btn does elsewhere. A waiting one keeps its own rule. */
+.cd-pop .ac-btn-primary:not(:disabled), .cd-pop .ac-btn-primary:not(:disabled):hover {
+  background: var(--accent); color: var(--on-accent, var(--bg-0)); border-color: var(--accent); }
+.cd-pop .ac-btn-primary:not(:disabled):hover { opacity: .88; }
 .cd-pop .ac-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cd-pop:focus { outline: none; }
 /* Native boxes and menus follow the app's theme, as #page-body does. */

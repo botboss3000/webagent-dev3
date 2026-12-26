@@ -181,6 +181,13 @@ try{
   let rid=await lastRun();
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:4}}}}},'Made the corners squarer.',['Rounder','Softer colour']),rid);
   await pop.locator('.cd-ask-result').waitFor();
+  // Under the pointer the Send button keeps its fill: its text stands out (desktop; a phone has no hover).
+  if(!touch){await pop.locator('.cd-ask-send').hover();await wait(250);
+   assert.ok(await pop.locator('.cd-ask-send').evaluate(n=>{const c=getComputedStyle(n);
+    const rgb=v=>(v.match(/[\d.]+/g)||[]).slice(0,3).map(Number).map(x=>{x/=255;return x<=.03928?x/12.92:((x+.055)/1.055)**2.4;});
+    const lum=v=>{const [r,g,b]=rgb(v);return .2126*r+.7152*g+.0722*b;};const [l1,l2]=[lum(c.color),lum(c.backgroundColor)].sort((x,y)=>y-x);
+    return !n.disabled&&n.matches(':hover')&&(l1+.05)/(l2+.05)>=3;}),'Send under the pointer is readable');
+   await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'ask-hover-desktop.png'):'/dev/null'}).catch(()=>{});}
   // On a phone the answer and its Undo stand clear of the page's Save bar, without a scroll by hand.
   if(touch)await until(()=>page.evaluate(()=>{const bar=document.querySelector('[data-chat-designer] .save-shelf');
    const undo=document.querySelector('.cd-pop .cd-ask-undo');if(!bar||bar.hidden||!undo)return false;
