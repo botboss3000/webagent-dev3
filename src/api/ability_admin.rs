@@ -46,10 +46,27 @@ fn update_error(error: anyhow::Error) -> ApiError {
     } else if message.contains(" above it") {
         // A ladder-order refusal names the two levels and what clashes.
         bad(&message)
+    } else if REASONS.iter().any(|reason| message.starts_with(reason)) {
+        // A refusal of the request itself says which part and why (#737): these come only from
+        // the maps' and levels' own checks, never from storage.
+        bad(&format!("Invalid ability policy update: {message}"))
     } else {
         bad("Invalid ability policy update")
     }
 }
+
+/// The request checks whose own words a refusal passes on.
+const REASONS: &[&str] = &[
+    "Invalid permission",
+    "Permission map",
+    "Invalid agent ability permissions",
+    "Invalid agent permission update",
+    "Invalid permission maps",
+    "Invalid capability",
+    "Capability order",
+    "Capability level identity",
+    "Invalid new capability level",
+];
 fn map_permission(
     map: &Value,
     id: &str,

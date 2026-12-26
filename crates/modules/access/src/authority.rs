@@ -24,14 +24,20 @@ pub fn permission_map(value: &Value) -> Result<()> {
     }
     for (name, mode) in map {
         if name != "*" && !access::valid_id(name) {
-            return Err(anyhow!("Invalid permission name"));
+            return Err(anyhow!("Invalid permission name: {}", shown(name)));
         }
         Permission::from_policy(
             mode.as_str()
-                .ok_or_else(|| anyhow!("Invalid permission mode"))?,
-        )?;
+                .ok_or_else(|| anyhow!("Invalid permission mode for {}", shown(name)))?,
+        )
+        .map_err(|_| anyhow!("Invalid permission mode for {}", shown(name)))?;
     }
     Ok(())
+}
+
+/// A name from a request, shown in a refusal: quoted and at most 64 characters.
+fn shown(name: &str) -> String {
+    format!("{:?}", name.chars().take(64).collect::<String>())
 }
 
 pub fn caller_map(value: &Value) -> Result<()> {

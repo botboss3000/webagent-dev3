@@ -35,6 +35,110 @@ mod tests {
         )
         .is_err());
     }
+    /// #737: saving a level keeps the agent-wide tool and ability maps, so a tool the owner
+    /// switched off for the whole agent stays off after the Operator and Member levels are saved.
+    #[tokio::test]
+    async fn a_level_save_keeps_the_agent_wide_maps() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .create_admin_account("admin", "hash", "generation")
+            .await
+            .unwrap();
+        crate::runtime_tests::grant_fixture_levels(&store, "shared_default").await;
+        let revision = store
+            .agent_tool_permissions("shared_default")
+            .await
+            .unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        store
+            .set_agent_permissions(
+                "shared_default",
+                revision,
+                json!({"web_access":"off"}),
+                json!({"file_write":"off"}),
+            )
+            .await
+            .unwrap();
+        let off = |access: &crate::access_policy::LiveAccess| {
+            access.tool_decision("file_write", true, true).permission == Permission::Off
+        };
+        assert!(off(&store
+            .live_access("admin", "shared_default")
+            .await
+            .unwrap()));
+        let mut saved = store.capability_levels("shared_default").await.unwrap();
+        for id in ["operator", "member"] {
+            let level = saved.levels[id].clone();
+            saved = store
+                .save_capability_level("shared_default", level, saved.revision)
+                .await
+                .unwrap();
+        }
+        let maps = store
+            .agent_tool_permissions("shared_default")
+            .await
+            .unwrap();
+        assert_eq!(maps["tool_permissions"]["file_write"], "off", "{maps}");
+        let abilities = store
+            .agent_ability_permissions("shared_default")
+            .await
+            .unwrap();
+        assert_eq!(
+            abilities["ability_permissions"]["web_access"], "off",
+            "{abilities}"
+        );
+        assert!(off(&store
+            .live_access("admin", "shared_default")
+            .await
+            .unwrap()));
+        // Turned back on agent-wide, they apply again: the level saves above did not copy the
+        // agent-wide Offs into the stored levels.
+        let revision = maps["revision"].as_u64().unwrap();
+        store
+            .set_agent_permissions(
+                "shared_default",
+                revision,
+                json!({"web_access":"auto"}),
+                json!({"file_write":"auto"}),
+            )
+            .await
+            .unwrap();
+        let access = store.live_access("admin", "shared_default").await.unwrap();
+        assert!(!off(&access));
+        let raw: Vec<u8> =
+            sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
+                .fetch_one(&store.agent_pool)
+                .await
+                .unwrap();
+        let metadata = store.unseal_agent(&raw).unwrap();
+        let operator = &metadata["capability_levels"]["levels"]["operator"];
+        assert_ne!(
+            operator["tool_permissions"]["file_write"], "off",
+            "{operator}"
+        );
+        assert_ne!(
+            access
+                .tool_decision_for_abilities("web_fetch", &["web_access".into()], true, true)
+                .permission,
+            Permission::Off
+        );
+    }
+
+    /// #737: a refused permission map names the entry and why.
+    #[test]
+    fn a_refused_map_names_its_entry() {
+        let error = crate::access::authority::permission_map(&json!({"file_read":"sometimes"}))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "Invalid permission mode for \"file_read\"");
+        let error = crate::access::authority::permission_map(&json!({"../x":"auto"}))
+            .unwrap_err()
+            .to_string();
+        assert_eq!(error, "Invalid permission name: \"../x\"");
+    }
+
     #[tokio::test]
     async fn capability_changes_narrow_access_and_survive_reopen() {
         let root = tempfile::tempdir().unwrap();

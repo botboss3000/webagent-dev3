@@ -380,30 +380,10 @@ impl CapabilityLevels {
             );
             value.order.extend(["member".into(), "visitor".into()]);
         }
-        // Fold the retired base policy into the Operator ceiling without expanding access.
-        let operator = value
-            .levels
-            .get_mut("operator")
-            .ok_or_else(|| anyhow!("Operator level missing"))?;
-        for (field, ability) in [("ability_permissions", true), ("tool_permissions", false)] {
-            if let Some(base) = metadata.get(field).filter(|v| !v.is_null()) {
-                let mut map: BTreeMap<String, Permission> = serde_json::from_value(base.clone())?;
-                map.entry("*".into()).or_insert(Permission::Auto);
-                meet_permissions(
-                    if ability {
-                        &mut operator.ability_permissions
-                    } else {
-                        &mut operator.tool_permissions
-                    },
-                    &map,
-                    if ability {
-                        Permission::Off
-                    } else {
-                        Permission::Auto
-                    },
-                );
-            }
-        }
+        // The agent-wide tool and ability maps are not folded in here: live access meets them
+        // with the level itself (`LiveAccess::tool_decision`), and levels read here are also
+        // served to the pages and saved back, so a fold would make the agent-wide Offs stick in
+        // the stored levels (#737).
         // Retired: per-level ability grants and the tool wildcard overrode tool.json.
         // Specific tool overrides stay; the rest is dropped on read and on the next save.
         for level in value.levels.values_mut() {
@@ -862,11 +842,12 @@ impl<C: RecordCodec> Repository<'_, C> {
         // Levels below follow this one, so turning something off here is not refused.
         levels.follow_upper(&before, &level.id);
         levels.check_order(&before)?;
-        metadata
-            .as_object_mut()
-            .ok_or_else(|| anyhow!("Invalid agent metadata"))?
-            .remove("ability_permissions");
-        metadata.as_object_mut().unwrap().remove("tool_permissions");
+        // The agent-wide tool and ability maps (the Abilities page's agent ceiling, saved by
+        // `set_agent_permissions` and read by live access) are their own record: a level save
+        // keeps them. Removing them here turned tools the owner had switched off back on (#737).
+        if !metadata.is_object() {
+            bail!("Invalid agent metadata");
+        }
         metadata["capability_levels"] = serde_json::to_value(&levels)?;
         sqlx::query("UPDATE agents SET metadata=?,revision=revision+1,updated_at=strftime('%s','now') WHERE id=?")
             .bind(self.seal_agent(&metadata)?).bind(agent).execute(&mut *tx).await?;

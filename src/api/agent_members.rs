@@ -307,11 +307,10 @@ async fn ladder(
         .expected_revision
         .checked_add(1)
         .ok_or_else(|| bad("Ladder revision overflow"))?;
-    metadata
-        .as_object_mut()
-        .ok_or_else(|| anyhow!("Invalid agent metadata"))?
-        .remove("ability_permissions");
-    metadata.as_object_mut().unwrap().remove("tool_permissions");
+    // The agent-wide tool and ability maps stay: they are their own record (#737).
+    if !metadata.is_object() {
+        return Err(anyhow!("Invalid agent metadata").into());
+    }
     metadata["capability_levels"] =
         serde_json::to_value(&body.ladder).map_err(anyhow::Error::from)?;
     sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id=?")
@@ -1012,6 +1011,56 @@ mod reassignment_tests {
             Some(700)
         );
     }
+    /// #737: a ladder save keeps the agent-wide tool map: a tool the owner switched off for the
+    /// whole agent stays off, and turned back on agent-wide it applies again.
+    #[tokio::test]
+    async fn a_ladder_save_keeps_the_agent_wide_maps() {
+        use crate::access::Permission;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let identity = json!({"_user_id":"admin"});
+        let agent = "shared_default";
+        let set = |tool: &'static str| {
+            let app = app.clone();
+            async move {
+                let revision = app.store.agent_tool_permissions(agent).await.unwrap()["revision"]
+                    .as_u64()
+                    .unwrap();
+                app.store
+                    .set_agent_permissions(agent, revision, json!({}), json!({"file_write": tool}))
+                    .await
+                    .unwrap();
+            }
+        };
+        let decision = || async {
+            app.store
+                .live_access("admin", agent)
+                .await
+                .unwrap()
+                .tool_decision("file_write", true, true)
+                .permission
+        };
+        set("off").await;
+        let levels = app.store.capability_levels(agent).await.unwrap();
+        let _ = ladder(
+            State(app.clone()),
+            Extension(identity),
+            Path(agent.into()),
+            Json(LadderUpdate {
+                expected_revision: levels.revision,
+                ladder: levels,
+                confirm_expansion: true,
+                reassignments: BTreeMap::new(),
+            }),
+        )
+        .await
+        .unwrap();
+        let maps = app.store.agent_tool_permissions(agent).await.unwrap();
+        assert_eq!(maps["tool_permissions"]["file_write"], "off", "{maps}");
+        assert_eq!(decision().await, Permission::Off);
+        set("auto").await;
+        assert_ne!(decision().await, Permission::Off);
+    }
+
     #[tokio::test]
     async fn deleting_a_level_reassigns_visitor_relationship_without_unblocking_or_restoring_removed_users(
     ) {
