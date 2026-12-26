@@ -105,10 +105,10 @@ the administrator included, cannot read the session.
   The run loop also refuses any other call of a run marked `designer_hidden` (`designer_tool`,
   `crates/modules/engine/src/tools/dispatch.rs`), whatever an access read says. Other tools on for the agent are left
   out, not refused; session creation logs their names for the owner (`tools_beyond`).
-- **No unsandboxed harness for someone else.** A hidden session's model call for a person who does not own the bridge
-  link goes only to a sandboxed client, never through a route acknowledged to run unsandboxed (`bridge_sandbox_only`,
-  `may_take` in `crates/modules/models/host/harness_bridge.rs`): such a harness has tools of its own the list cannot
-  bind. Without a sandboxed client the call fails at once ("No sandboxed bridge client is running for this model").
+- **Bridge models follow the ordinary rules.** A hidden session's call to a bridge model goes where any other chat
+  of that person would: a sandboxed client, or a route its owner acknowledged as running unsandboxed (`may_take` in
+  `crates/modules/models/host/harness_bridge.rs`, docs/recovery-policy.md). The Designer-only rule that kept these
+  chats off acknowledged routes was removed by user decision on 2026-12-26.
 - **One mode per task.** `task` is `element` (also when left out) or `picture`; anything else is refused. The session
   starts in the Designer's mode of that name, set on the agent's Identity page (instructions) and Model page (its
   model; blank is the default). Without that mode it uses the agent's default one, and the server logs it. A mode
@@ -130,6 +130,17 @@ the administrator included, cannot read the session.
   - `expire_hidden_sessions` (store-host) erases each session as an agent deletion would, then purges its
     tombstone. A failed visit keeps its row, so the next minute retries.
 - **Erasing gives no limit back.** Message counters are separate `turn:<agent>:…` docs that erasing never touches.
+- **Message review, when switched on.** The agent's "Review incoming messages" (manager gate) judges a person's
+  message before any run. The turn is counted when the message is sent, so a rejected message and one whose review
+  failed (`review_error`) each still count toward the daily and weekly limits; acceptance does not count it twice.
+  The review's record (`manager_review:<id>`, `manager_pending:<session>`) belongs to the hidden session and is erased
+  with it after 24 hours. The judge uses the Manager role of the agent owner's models. `review_staff` false spares the
+  owner and members added by hand; everyone else is reviewed. The Ask tab waits on a held message (`review_id`), then
+  watches the accepted run, or shows a plain line when it is rejected and keeps the typed text when the review fails.
+  Cancel and leaving the page send the cancel of the id the run would take (`POST /runs/{review_id}/cancel`): while
+  the message is held, that withdraws the review (`withdraw_manager_review`, status `cancelled`, no run ever starts);
+  a review accepted just before is stopped as its run. Only the sender, or the owner of the store the chat is in, can
+  withdraw it; anyone else gets "Run not found".
 
 ## Tools (ability Core › Designer, `abilities/Core/designer/`)
 

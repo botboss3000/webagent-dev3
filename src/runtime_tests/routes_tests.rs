@@ -2978,3 +2978,62 @@ async fn a_member_uses_a_designer_chat_for_their_own_agent_through_the_router() 
     .await;
     assert_eq!(status, StatusCode::OK, "{stopped}");
 }
+
+/// A member who owns an agent reads and saves its chat-look settings through the settings rows: another owner's agent
+/// is refused through the router before anything is read, and the chat configuration the rows read and save with
+/// (`web_record`, `chat_config::patch` with the request's own `App`) answers the member for their own agent. The
+/// rows' setting list itself is read from the checkout (`/code`), which tests do not have, so the save is driven at the
+/// calls `/config/apply` makes.
+#[tokio::test]
+async fn a_member_saves_their_own_agents_chat_look_through_the_settings_rows() {
+    let (_root, app) = fixture().await;
+    let user_id = crate::plus_tier_moved_tests::member(&app, "routelook", "free").await;
+    let mine = crate::plus_tier_moved_tests::owned_agent(&app, &user_id).await;
+    let token = uuid();
+    let generation =
+        app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
+    app.store
+        .put(
+            &format!("auth:{}", digest(&json!(token))),
+            &json!({"user_id": user_id, "generation": generation, "csrf": "member-csrf", "expires": now() + 3600}),
+        )
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .method("POST")
+        .uri("/api/v3/config/apply")
+        .header("content-type", "application/json")
+        .header("cookie", format!("v3_session={token}"))
+        .header("x-csrf-token", "member-csrf")
+        .body(Body::from(
+            json!({"page": "agent:shared_default", "setting": "web.composer.style",
+                "params": {"layer": "common"}, "value": "flat"})
+            .to_string(),
+        ))
+        .unwrap();
+    let response = router(app.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    // The request's own App, as the sign-in layer builds it for the member.
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&user_id).await.unwrap();
+    let page = format!("agent:{mine}");
+    let record = crate::api::composer::web_record(&caller, &page)
+        .await
+        .expect("the member reads their own agent's chat look");
+    let body = serde_json::from_value(
+        json!({"patch": {"composer": {"common": {"surface": {"style": "flat"}}}},
+        "expected_revision": record["revision"]}),
+    )
+    .unwrap();
+    let Json(saved) = crate::chat_config::patch(
+        State(caller.clone()),
+        Path((mine.clone(), "web".to_owned())),
+        Json(body),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        saved["overlay"]["composer"]["common"]["surface"]["style"], "flat",
+        "{saved}"
+    );
+}

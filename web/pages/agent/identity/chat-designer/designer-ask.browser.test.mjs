@@ -55,7 +55,10 @@ try{
     setTimeout(()=>{if(!state.hold&&state.status[rid]==='running')state.status[rid]='completed';},300);
     const want=Object.keys(ANSWERS.proposal).sort().join(),have=Object.keys(state.proposals[sid]).sort().join();
     if(want!==have)throw Error('the fixture proposal differs from the server\'s: '+have+' vs '+want);};
-   state.runOf={};state.elementOf={};
+   state.runOf={};state.elementOf={};state.reviews={};
+   // The review's verdict on a held message; an accepted one starts its run under the review's id.
+   window.verdict=(rid,status)=>{const r=state.reviews[rid];if(r.status==='cancelled')return;r.status=status;
+    if(status==='acceptable'){state.runOf[rid]=r.sid;state.status[rid]='running';}};
    const request=async(url,method='GET',body)=>{
     await new Promise(r=>setTimeout(r,10));
     state.calls.push({url,method,body:structuredClone(body)});
@@ -80,12 +83,20 @@ try{
      state.queueNext=false;const rid='r'+(++state.runs);const sid=m[1];
      setTimeout(()=>{state.runOf[rid]=sid;state.status[rid]='running';},400);
      return {run_id:null,delivery_state:'queued',message:{role:'user'}};}
+    if(m&&method==='POST'&&state.reviewNext){
+     // Held by the agent's message review: no run yet; once accepted the run takes the review's id (message_admission.rs).
+     state.reviewNext=false;const rid='r'+(++state.runs);state.reviews[rid]={sid:m[1],status:'pending_review'};
+     return {run_id:null,review_id:rid,admission:{review_id:rid,gate:'incoming_message',status:'pending_review',run_id:null},message:{role:'user'}};}
     if(m&&method==='POST'){const rid='r'+(++state.runs);state.runOf[rid]=m[1];state.status[rid]='running';return {run_id:rid,message:{role:'user'}};}
     m=url.match(/^\/sessions\/([^/?]+)\?tail=1$/);
     if(m){const during=state.during;state.during=null;during?.();const sid=m[1];const runs=Object.entries(state.runOf).filter(([,s])=>s===sid).map(([id])=>({id,status:state.status[id],error:state.errors[id],component_pause:state.pauses[id]??null,resumes:state.resumes?.[id]===true}));
      // As the server sends it: the key only when a fresh proposal exists.
-     const snap={id:sid,runs,messages:[]};if(state.proposals[sid])snap.designer_proposal=state.proposals[sid];return snap;}
+     const messages=Object.entries(state.reviews).filter(([,r])=>r.sid===sid).map(([id,r])=>({role:'user',
+      admission:{review_id:id,gate:'incoming_message',status:r.status,verdict:null,error:null,usage:null,run_id:r.status==='acceptable'?id:null}}));
+     const snap={id:sid,runs,messages};if(state.proposals[sid])snap.designer_proposal=state.proposals[sid];return snap;}
     m=url.match(/^\/runs\/([^/]+)\/cancel$/);
+    // As the server does: a cancel of a held message's id withdraws the review, so no verdict starts its run.
+    if(m&&method==='POST'&&state.reviews[m[1]]&&!state.runOf[m[1]]){state.reviews[m[1]].status='cancelled';return {status:'cancelled',review_id:m[1]};}
     if(m&&method==='POST'){state.status[m[1]]='cancelled';return {status:'cancelled'};}
     throw Object.assign(Error('Unscoped route '+url),{status:404});
    };
@@ -344,6 +355,62 @@ try{
   await pop.locator('.cd-ask-send').click();
   await until(()=>pop.locator('.cd-ask-error').textContent().then(t=>t===ANSWERS.refusals.unassigned.message),'the message refusal shows');
   assert.equal(await pop.locator('.cd-ask-busy').count(),0,'an error unlocks');
+
+  // A message held by the agent's review: the page waits (never "did not start"), then a rejection is one plain line,
+  // a failed review keeps the typed text, an accepted one is watched like any run, and Cancel stops the run it starts.
+  await field().fill('');
+  await page.evaluate(()=>{stub.reviewNext=true;});
+  await sendText('Write me a poem');
+  rid=await lastRun();
+  await wait(300);
+  assert.equal(await pop.locator('.cd-ask-error').count(),0,'a held message is not an error');
+  await page.evaluate(r=>verdict(r,'unacceptable'),rid);
+  await until(()=>pop.locator('.cd-ask-error').textContent().then(t=>t.startsWith('I can only change how this chat looks.')),'the rejection line');
+  assert.equal(await pop.locator('.cd-ask-busy').count(),0,'a rejection unlocks');
+  await page.evaluate(()=>{stub.reviewNext=true;});
+  await sendText('Darker header');
+  rid=await lastRun();
+  await page.evaluate(r=>verdict(r,'review_error'),rid);
+  await until(()=>pop.locator('.cd-ask-error').textContent().then(t=>t==='Your request could not be checked. Try again.'),'the failed review line');
+  assert.equal(await field().inputValue(),'Darker header','a failed review keeps the text');
+  await field().fill('');
+  await page.evaluate(()=>{stub.reviewNext=true;});
+  await sendText('Darker header');
+  rid=await lastRun();
+  await page.evaluate(r=>verdict(r,'acceptable'),rid);
+  await wait(1200);
+  await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:5}}}}},'Darker.'),rid);
+  await pop.locator('.cd-ask-undo').waitFor();
+  await page.evaluate(()=>{stub.reviewNext=true;stub.hold=true;});
+  await sendText('Even darker header');
+  rid=await lastRun();
+  await pop.getByRole('button',{name:/Cancel/}).click();
+  assert.equal(await field().inputValue(),'Even darker header','Cancel keeps the text');
+  await until(()=>calls('^/runs/'+rid+'/cancel$'),'Cancel withdraws the held message (the cancel of the id its run would take)');
+  // The review's verdict comes after the withdraw: it starts nothing.
+  await page.evaluate(r=>verdict(r,'acceptable'),rid);
+  assert.equal(await page.evaluate(r=>stub.runOf[r]??null,rid),null,'a withdrawn message never starts a run');
+  // The other order: accepted first, then cancelled: its run is stopped.
+  await page.evaluate(()=>{stub.reviewNext=true;});
+  await field().fill('');
+  await sendText('Darker header again');
+  rid=await lastRun();
+  await page.evaluate(r=>verdict(r,'acceptable'),rid);
+  await until(()=>page.evaluate(r=>stub.status[r]==='running',rid),'the accepted run started');
+  await pop.getByRole('button',{name:/Cancel/}).click();
+  await until(()=>page.evaluate(r=>stub.status[r]==='cancelled',rid),'the accepted run is stopped');
+  await page.evaluate(()=>{stub.hold=false;});
+  // Leaving the page while held: the keepalive cancel of that id withdraws it on the server.
+  await page.evaluate(()=>{stub.reviewNext=true;});
+  await field().fill('');
+  await sendText('Lighter header');
+  rid=await lastRun();
+  const held=[];page.on('request',r=>{if(r.url().endsWith('/api/v3/runs/'+rid+'/cancel'))held.push(r);});
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide')));
+  await until(()=>held.length>=1,'leaving while held withdraws the message');
+  await pop.getByRole('button',{name:/Cancel/}).click();
+  await page.evaluate(()=>{stub.hold=false;});
+  await field().fill('');
 
   // Decision 9: back on an element after another was clicked, a new session starts and hears the recent changes.
   await openPart('Your messages');await askTab().click();

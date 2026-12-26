@@ -11,6 +11,8 @@
 /** Seconds before a request's element unlocks by itself while the Designer works. */
 export const UNLOCK_SECONDS = 15;
 const POLL_MS = 1000;
+// What the Ask tab says when the agent's message review turns a request away (the review judges only the person's words).
+const REJECTED = 'I can only change how this chat looks. Try asking about colors, sizes, layout or pictures.';
 /** How many unlock times a follow-up waits for the session's last run to end before giving up (its text is kept). */
 export const SETTLE_UNLOCKS = 4;
 // A paused run is over for the page too, unless the server says it goes on by itself (`resumes`: a missing engine
@@ -77,13 +79,19 @@ function changedPaths(draft, patch) {
   }).filter(path => !seen.has(path.join('\u0000')) && seen.add(path.join('\u0000')));
 }
 
-/** `draft` with each path set back to its recorded value (undefined removes it). */
+/** `draft` with each path set back to its recorded value (undefined removes it). A removal also drops the parents it
+ *  leaves empty, so undoing a change to a value the draft never had leaves the draft as it was, not "1 unsaved change". */
 export function restore(draft, values) {
   const out = structuredClone(draft);
   for (const [path, value] of values) {
-    let node = out;
-    for (const key of path.slice(0, -1)) node = isPlain(node[key]) ? node[key] : (node[key] = {});
-    if (value === undefined) delete node[path.at(-1)]; else node[path.at(-1)] = structuredClone(value);
+    const chain = [out];
+    for (const key of path.slice(0, -1)) {
+      const node = chain.at(-1);
+      chain.push(isPlain(node[key]) ? node[key] : (node[key] = {}));
+    }
+    if (value !== undefined) { chain.at(-1)[path.at(-1)] = structuredClone(value); continue; }
+    delete chain.at(-1)[path.at(-1)];
+    for (let depth = path.length - 2; depth >= 0 && !Object.keys(chain[depth + 1]).length; depth -= 1) delete chain[depth][path[depth]];
   }
   return out;
 }
@@ -271,10 +279,13 @@ export function createAsk(host) {
       mine.rid = sent.run_id || '';
       if (mine.rid) lastRun.set(mine.sid, mine.rid);
       mine.queued = !mine.rid && sent.delivery_state === 'queued';
+      // Held for the agent's message review: no run yet. Once accepted the run takes the review's id; watch() reads the
+      // verdict from the message's `admission`.
+      mine.review = (!mine.rid && sent.review_id) || '';
       // Cancelled or left while the message was sent: stop what it started (pagehide had no run id yet).
       if (gone(mine)) { if (mine.cancelled || !host.alive()) (mine.queued ? stopQueued(mine) : stopRun(mine)); return; }
       // Accepted but queued (a run was still going): it runs next, so it is watched, never sent again.
-      if (!mine.rid && sent.delivery_state !== 'queued') throw Error('The Designer did not start.');
+      if (!mine.rid && !mine.review && sent.delivery_state !== 'queued') throw Error('The Designer did not start.');
       watch(mine);
     } catch (failure) {
       if (gone(mine)) return;
@@ -331,13 +342,29 @@ export function createAsk(host) {
     mine.poll = setTimeout(async () => {
       if (pending !== mine) return;
       // Leaving the page (or switching to another agent) drops the request here: a lock is never stored.
-      if (!host.alive()) { pending = null; mine.rid ? stopRun(mine) : stopQueued(mine); return; }
+      if (!host.alive()) { pending = null; mine.rid || mine.review ? stopRun(mine) : stopQueued(mine); return; }
       try {
         const snapshot = await host.request('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
         if (pending !== mine) return;
-        if (!host.alive()) { pending = null; mine.rid ? stopRun(mine) : stopQueued(mine); return; }
+        if (!host.alive()) { pending = null; mine.rid || mine.review ? stopRun(mine) : stopQueued(mine); return; }
+        // A held request: the review's verdict, on the message it holds.
+        if (!mine.rid && mine.review) {
+          const admission = (snapshot.messages || []).map(item => item.admission).find(item => item?.review_id === mine.review);
+          if (admission?.status === 'acceptable') { mine.rid = admission.run_id || mine.review; lastRun.set(mine.sid, mine.rid); }
+          if (admission?.status === 'unacceptable') {
+            results.set(mine.key, {error: REJECTED});
+            end();
+            return;
+          }
+          if (admission?.status === 'review_error') {
+            results.set(mine.key, {error: 'Your request could not be checked. Try again.'});
+            if (!mine.fromChip) typed.set(mine.key, mine.text);
+            end();
+            return;
+          }
+        }
         // A queued request takes the first run that was not there when it was sent.
-        if (!mine.rid) {
+        if (!mine.rid && !mine.review) {
           const started = (snapshot.runs || []).find(item => !mine.known?.has(item.id) && item.id !== lastRun.get(mine.sid));
           if (started) { mine.rid = started.id; lastRun.set(mine.sid, mine.rid); }
         }
@@ -402,9 +429,12 @@ export function createAsk(host) {
     if (recent.length > RECENT) recent.shift();
   }
 
+  /** Stops the request's run. A message still held for review has the id its run would take: the same cancel withdraws
+   *  it on the server, so the review can never start a run (a review accepted just before is stopped as a run). */
   function stopRun(mine) {
-    if (!mine.rid || mine.cancelSent) return;
-    const once = () => host.request('/runs/' + encodeURIComponent(mine.rid) + '/cancel', 'POST', {client_request_id: 'designer-cancel:' + mine.rid})
+    const id = mine.rid || mine.review;
+    if (!id || mine.cancelSent) return;
+    const once = () => host.request('/runs/' + encodeURIComponent(id) + '/cancel', 'POST', {client_request_id: 'designer-cancel:' + id})
       .then(() => { mine.cancelSent = true; }, () => { if (!navigator.onLine) addEventListener('online', once, {once: true}); });
     once();
   }
@@ -442,10 +472,12 @@ export function createAsk(host) {
   const offline = () => { if (!host.alive()) { removeEventListener('offline', offline); removeEventListener('pagehide', leave); return; }
     if (pending?.locked) { lock(false); host.onChange(); } };
   // Leaving the page stops the run; the request survives the page unload (keepalive).
+  // A message held for review is withdrawn by the same cancel (its id is the run's to be).
   const leave = () => {
-    if (!pending?.rid) return;
-    fetch('/api/v3/runs/' + encodeURIComponent(pending.rid) + '/cancel', {method: 'POST', keepalive: true, credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'x-csrf-token': token}, body: JSON.stringify({client_request_id: 'designer-cancel:' + pending.rid})})
+    const id = pending?.rid || pending?.review;
+    if (!id) return;
+    fetch('/api/v3/runs/' + encodeURIComponent(id) + '/cancel', {method: 'POST', keepalive: true, credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', 'x-csrf-token': token}, body: JSON.stringify({client_request_id: 'designer-cancel:' + id})})
       .catch(() => {});
   };
   addEventListener('offline', offline);

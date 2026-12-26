@@ -629,3 +629,111 @@ async fn a_review_judged_again_on_a_bridge_starts_fresh() {
     }
     assert_ne!(seen[0].1, seen[1].1);
 }
+
+/// The sender's cancel of a message still held for review withdraws it: the judge is never asked, no run starts, the
+/// session pointer is gone and a second cancel says it was already decided.
+#[tokio::test]
+async fn a_held_message_is_withdrawn_by_its_senders_cancel() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
+    let sid = session(&app).await;
+    let id = submit(&app, &sid, "held", "Do you have a medium?").await["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert_eq!(
+        super::cancel_held(&app, &id).await.unwrap().unwrap()["status"],
+        "cancelled"
+    );
+    super::scheduler::process(app.clone(), id.clone())
+        .await
+        .unwrap();
+    assert!(calls.lock().await.is_empty(), "the judge was never asked");
+    assert!(app.store.get(&format!("run:{id}")).await.unwrap().is_none());
+    assert!(app
+        .store
+        .get(&format!("manager_pending:{sid}"))
+        .await
+        .unwrap()
+        .is_none());
+    let review = app
+        .store
+        .get(&format!("manager_review:{id}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(review["status"], "cancelled");
+    assert_eq!(
+        super::cancel_held(&app, &id).await.unwrap_err().0,
+        axum::http::StatusCode::CONFLICT
+    );
+    server.abort();
+}
+
+/// A cancel racing the verdict: withdrawn while the judge works, the verdict finds nothing to admit; accepted first,
+/// the cancel leaves it to the ordinary run cancel (its run exists under the same id).
+#[tokio::test]
+async fn a_cancel_racing_the_verdict_never_leaves_a_run_unstopped() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, _calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
+    let sid = session(&app).await;
+    let id = submit(&app, &sid, "race", "Do you have a medium?").await["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let repository = app.store.manager_repository();
+    let claimed = repository.claim_manager_review(&id).await.unwrap().unwrap();
+    assert_eq!(claimed["status"], "reviewing");
+    assert!(super::cancel_held(&app, &id).await.unwrap().is_some());
+    let mut observed = claimed.clone();
+    observed["usage"] = json!(null);
+    assert!(!repository
+        .finish_manager_review(&observed, "acceptable", Some(Verdict::Acceptable))
+        .await
+        .unwrap());
+    assert!(
+        app.store.get(&format!("run:{id}")).await.unwrap().is_none(),
+        "the late verdict made no run"
+    );
+    // Accepted first: the cancel hands over to the run cancel.
+    let sid = session(&app).await;
+    let id = submit(&app, &sid, "first", "Do you have a large?").await["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    super::scheduler::process(app.clone(), id.clone())
+        .await
+        .unwrap();
+    assert!(app.store.get(&format!("run:{id}")).await.unwrap().is_some());
+    assert!(super::cancel_held(&app, &id).await.unwrap().is_none());
+    server.abort();
+}
+
+/// Someone who did not send the message and does not own the chat's store cannot withdraw it: it looks absent.
+#[tokio::test]
+async fn someone_else_cannot_withdraw_a_held_message() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, _calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
+    let sid = session(&app).await;
+    let id = submit(&app, &sid, "theirs", "Do you have a medium?").await["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let mut intruder = app.clone();
+    intruder.chat_actor = Some("someone-else".into());
+    assert_eq!(
+        super::cancel_held(&intruder, &id).await.unwrap_err().0,
+        axum::http::StatusCode::NOT_FOUND
+    );
+    let review = app
+        .store
+        .get(&format!("manager_review:{id}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(review["status"], "pending_review");
+    server.abort();
+}

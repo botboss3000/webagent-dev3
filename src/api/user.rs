@@ -1053,8 +1053,23 @@ async fn command(
     Path((id, action)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Response {
-    let app = match run_app(app, &id).await {
+    let app = match run_app(app.clone(), &id).await {
         Ok(app) => app,
+        // No run yet: a cancel may be for a message still held for review, whose run would take this id.
+        Err(error) if action == "cancel" && error.0 == axum::http::StatusCode::NOT_FOUND => {
+            if let Err(error) = guard_access(&app, true, false) {
+                return error.into_response();
+            }
+            match crate::manager::cancel_held(&app, &id).await {
+                Ok(Some(done)) => return Json(done).into_response(),
+                // Accepted meanwhile: its run exists now, so it is stopped like any other.
+                Ok(None) => match run_app(app, &id).await {
+                    Ok(app) => app,
+                    Err(error) => return error.into_response(),
+                },
+                Err(error) => return error.into_response(),
+            }
+        }
         Err(error) => return error.into_response(),
     };
     if let Err(error) = guard_access(&app, true, false) {

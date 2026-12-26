@@ -89,7 +89,6 @@ enum ReadyTransport<'a> {
         link: &'a str,
         clients: Vec<String>,
         owner_chat: bool,
-        sandbox_only: bool,
         route: Option<String>,
         agent_id: String,
     },
@@ -485,7 +484,6 @@ impl<'a> ValidatedCall<'a> {
                     .collect(),
                 // Set by `tokens_for` only when the requester owns the link; fails closed.
                 owner_chat: tokens["bridge_owner_chat"] == true,
-                sandbox_only: tokens["bridge_sandbox_only"] == true,
                 route: tokens["bridge_route"].as_str().map(str::to_owned),
                 agent_id: tokens["bridge_agent"].as_str().unwrap_or("").to_owned(),
             },
@@ -534,7 +532,6 @@ impl Provider {
                 link,
                 clients,
                 owner_chat,
-                sandbox_only,
                 route,
                 agent_id,
             } => {
@@ -568,7 +565,6 @@ impl Provider {
                         body,
                         fork,
                         owner_chat,
-                        sandbox_only,
                         route,
                         agent_id,
                         cancel,

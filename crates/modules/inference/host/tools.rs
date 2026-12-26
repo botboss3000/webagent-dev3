@@ -131,9 +131,23 @@ pub async fn execute(
     body["page"] = json!(page);
     let answer = match name {
         "find_setting" => {
-            api::composer::propose(State(caller), Extension(identity), Json(body)).await
+            api::composer::propose(
+                State(caller.clone()),
+                Extension(caller),
+                Extension(identity),
+                Json(body),
+            )
+            .await
         }
-        _ => api::composer::apply(State(caller), Extension(identity), Json(body)).await,
+        _ => {
+            api::composer::apply(
+                State(caller.clone()),
+                Extension(caller),
+                Extension(identity),
+                Json(body),
+            )
+            .await
+        }
     };
     Ok(match answer {
         Ok(Json(output)) => json!({"status": "success", "output": output}),

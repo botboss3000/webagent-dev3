@@ -263,11 +263,13 @@ fn overlay_document(owner: &str) -> Option<&'static str> {
 }
 
 /// The agent's web overlay record for an agent page, read once per request: its overlay, the
-/// resolved and inherited views, the revision a save checks and any contrast warnings.
-async fn web_record(app: &App, page: &str) -> Option<Value> {
+/// resolved and inherited views, the revision a save checks and any contrast warnings. `caller` is
+/// the request's own `App` (scoped to the signed-in person): chat configuration checks the right to
+/// manage the agent with its current user, and the router's state is the default user's.
+pub(crate) async fn web_record(caller: &App, page: &str) -> Option<Value> {
     let agent = page.strip_prefix("agent:")?;
     let Ok(Json(record)) = crate::chat_config::get(
-        State(app.clone()),
+        State(caller.clone()),
         Path((agent.to_owned(), WEB_DOCUMENT.to_owned())),
     )
     .await
@@ -565,6 +567,7 @@ fn resolved(current: &Value, change: &Value) -> Option<Value> {
 /// the proposed value and the revision `apply` must send back.
 pub(crate) async fn propose(
     State(app): State<App>,
+    Extension(caller): Extension<App>,
     Extension(identity): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
@@ -601,7 +604,7 @@ pub(crate) async fn propose(
     }
     let agents = app.store.agent_ids().await.unwrap_or_default();
     // The styles an agent invented are not in the catalog: the matcher needs them by name.
-    let web = web_record(&app, page).await;
+    let web = web_record(&caller, page).await;
     let styles: Vec<String> = web
         .as_ref()
         .and_then(|record| record["overlay"]["styles"].as_object())
@@ -816,6 +819,7 @@ fn combinations(parameters: &Value) -> Vec<Map<String, Value>> {
 /// send back, or the reason it can't be changed here (`unavailable`).
 pub(crate) async fn settings(
     State(app): State<App>,
+    Extension(caller): Extension<App>,
     Extension(identity): Extension<Value>,
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Api {
@@ -825,7 +829,7 @@ pub(crate) async fn settings(
         .ok_or_else(|| bad("Page required"))?;
     let layer = page_layer(&app, &identity, page).await?;
     // One web overlay read serves every row of the page.
-    let web = web_record(&app, page).await;
+    let web = web_record(&caller, page).await;
     let mut out = Vec::new();
     for (setting, descriptor, owner) in descriptors()? {
         if !setting.layers.iter().any(|l| l == layer) {
@@ -880,6 +884,7 @@ pub(crate) async fn settings(
 /// `"reset": true` instead of a value removes an agent's chat override.
 pub(crate) async fn apply(
     State(app): State<App>,
+    Extension(caller): Extension<App>,
     Extension(identity): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
@@ -894,7 +899,7 @@ pub(crate) async fn apply(
         return Err(bad("This setting isn't changed on this page"));
     }
     let params = body["params"].as_object().cloned().unwrap_or_default();
-    let web = web_record(&app, page).await;
+    let web = web_record(&caller, page).await;
     let pointer = pointer(descriptor, layer, &params)?;
     let now = current(
         &app,
@@ -980,7 +985,12 @@ pub(crate) async fn apply(
             let agent = page.trim_start_matches("agent:").to_owned();
             let document = overlay_document(owner).unwrap_or_default().to_owned();
             saved = Some(
-                crate::chat_config::patch(State(app), Path((agent, document)), Json(body)).await?,
+                crate::chat_config::patch(
+                    State(caller.clone()),
+                    Path((agent, document)),
+                    Json(body),
+                )
+                .await?,
             );
         }
         // A model row value saves through the live roster at the revision it was read at.
@@ -1022,7 +1032,12 @@ pub(crate) async fn apply(
             let agent = page.trim_start_matches("agent:").to_owned();
             let document = overlay_document(owner).unwrap_or_default().to_owned();
             saved = Some(
-                crate::chat_config::patch(State(app), Path((agent, document)), Json(body)).await?,
+                crate::chat_config::patch(
+                    State(caller.clone()),
+                    Path((agent, document)),
+                    Json(body),
+                )
+                .await?,
             );
         }
         "app" => {

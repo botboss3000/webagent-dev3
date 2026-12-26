@@ -116,3 +116,13 @@ test('the shared files are the agreed versions', async () => {
     assert.equal(createHash('sha256').update(text).digest('hex'), sha, name + ' changed: update it beside the server too, then both hash lists');
   }
 });
+
+test('undoing a change to a value the draft never had leaves the draft exactly as it was', () => {
+  const draft = {header: {common: {band: 'b'}}};
+  const patch = {'bubble.user': {common: {user: {surface: {radius_px: 24}}}}};
+  const after = mergePatch(draft, patch);
+  assert.deepEqual(restore(after, valuesAt(draft, patch)), draft);
+  // A sibling the draft already had keeps its parents.
+  const kept = {'bubble.user': {common: {user: {surface: {fill: 'tint'}}}}};
+  assert.deepEqual(restore(mergePatch(kept, patch), valuesAt(kept, patch)), kept);
+});
