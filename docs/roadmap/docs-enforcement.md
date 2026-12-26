@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Roadmap, partly shipped. Shipped so far - covers front matter and a docs reviewer launched after each release and daily (docs/build-audit.md "Docs reviewer launches"). In progress - the one-off cleanup (broker task docs-cleanup-top). Not built yet - the docs decision at finish, the release-time pointer check with follow-ups, and the daily review of busy docs.
+summary: Roadmap, partly shipped. Shipped so far - covers front matter and a docs reviewer launched after each release and daily (docs/build-audit.md "Docs reviewer launches"). The pre-build auditor checks covering pages before a release, and 61 pages have covers. Not built - the docs decision at finish, the release-time pointer check with follow-ups, and the daily review of busy docs.
 ---
 
 # Docs enforcement and cleanup (roadmap)
@@ -99,46 +99,24 @@ In progress (broker task `docs-cleanup-top`), one broker task per docs area:
 
 1. Give every doc flat front matter with `status` and `summary` (docs relying on inline
    `Status:` lines move to front matter). Done except `docs/improvements/README.md`.
-2. Add `covers` to each current back-end doc. Each release whose changed code matches any
-   doc's `covers` queues one docs reviewer run, which runs on the docs agent's own model. On
-   the last 200 commits, the 14 docs that have `covers` would have started a run for 40
-   releases. `docs-cleanup-top` adds it only where the covered code changes rarely
-   (`chat-scrolling`, `drop-in-abilities`, `feedback`, `main-chat-main-notes`,
-   `public-pages`, `diagnostics-background-issues`, `ui-pages`): 46 of 200. The docs below
-   wait for a decision; together they would raise it to 70 of 200. "Load" is how many of the
-   last 200 commits changed a file their proposed `covers` would match (proposed globs:
-   `proposed-covers.json` in the control project's `work/roadmap-prs/docs-cleanup-pass/`).
-
-   | Doc | Load | Doc | Load |
-   | --- | --- | --- | --- |
-   | host-administrator | 11 | broker-steward | 3 |
-   | agent-chat-templates | 5 | removable-modules | 3 |
-   | capacity | 5 | security-spec | 3 |
-   | person-limits | 5 | chat-widget | 2 |
-   | manager | 4 | live-activity | 1 |
-   | outbound-notifications | 4 | logging | 0 |
-   | widget-triggers | 4 | web-chat-config | 0 |
-   |  |  | workflow-foundation | 0 |
-
-   Reviewing these once a day instead of after each release is planned below (**Daily
-   review of busy docs**).
+2. Add `covers` to each current back-end doc. Done: 61 pages have it. The others are plans,
+   history, improvement notes, restore records and rules for new work, which no code change
+   makes wrong. While the docs reviewer is on, each release whose changed code matches any
+   `covers` also queues one reviewer run, so more pages mean more runs.
 3. Fix dead pointers found by a dry run of the pointer check.
 4. Mark shipped roadmap docs current or archive them; flip `Planned` marks whose code
    has released.
 
 ### Daily review of busy docs
 
-Planned, with the broker part of the docs rules. Today the daily run only fixes open docs
-follow-up issues and is given no docs, and each release whose code matches any `covers`
-queues its own reviewer run (launches are never merged). Measured on the last 200 commits:
-46 of 200 releases start a run with the docs that have `covers` now, 70 of 200 if the busy
-docs above get it too.
+Not built, and only useful if the docs reviewer stays. The pre-build auditor checks the covering
+pages before each release (`docs/build-audit.md` "Docs check before a release"); both run for a
+while so they can be compared, and the reviewer can then be switched off on the Builds page.
 
-The change: a second front matter key, `covers_daily`, in the same form as `covers`.
-Release launches skip it; the daily request lists the docs whose `covers_daily` matches a
-path changed since the previous daily run, and the reviewer checks those in the same run that
-fixes open follow-up issues. Busy docs then cost one run a day however many releases touch
-their code.
+If it stays, a second front matter key, `covers_daily`, in the same form as `covers`, would cut
+its runs. Release launches skip it; the daily request lists the docs whose `covers_daily` matches
+a path changed since the previous daily run, and the reviewer checks those in the same run that
+fixes open follow-up issues.
 
 ## Open questions
 
