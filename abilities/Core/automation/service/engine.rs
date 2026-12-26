@@ -57,6 +57,10 @@ struct Definition {
     /// runs go on for that agent and end with its connection. The person's own change clears it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin_outside: Option<Value>,
+    /// The person wrote this prompt, or the call that saved it was theirs to approve and passed
+    /// (the host's mark): only then does it speak for them to the critical tool guard.
+    #[serde(default)]
+    endorsed: bool,
     #[serde(default)]
     creation_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -98,6 +102,10 @@ struct Occurrence {
     /// The outside agent that asked for this one run, as in [`Definition`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     origin_outside: Option<Value>,
+}
+/// Whether the person makes this request on the page, or accepted the call that makes it.
+fn endorsed(context: &Value) -> bool {
+    context["interactive_user"] == true || context["endorsed"] == true
 }
 /// The outside agent whose run makes this request, if one does.
 fn outside(context: &Value) -> Option<Value> {
@@ -582,6 +590,8 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     destination: json!({"type":"existing_chat","session_id":sid}),
                     origin_session_id: None,
                     origin_outside: None,
+                    // The app's own prompt, not the person's words.
+                    endorsed: false,
                     creation_digest: "main-notes-review-v1".into(),
                     main_notes_intent: None,
                     trigger: json!({"kind":"main_notes","source":"main_notes.updated"}),
@@ -689,6 +699,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                 destination: destination(a, &r.context, reminder)?,
                 origin_session_id: r.context["session_id"].as_str().map(str::to_owned),
                 origin_outside: outside(&r.context),
+                endorsed: endorsed(&r.context),
                 trigger: t,
                 status: if cfg["require_approval"] == true {
                     "paused"
@@ -848,6 +859,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     }
                     if !a["prompt"].is_null() {
                         d.prompt = string(a, "prompt")?;
+                        d.endorsed = endorsed(&r.context);
                     }
                     if !a["destination"].is_null() {
                         d.destination = destination(a, &r.context, false)?;
@@ -1304,7 +1316,7 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
         } else {
             d.prompt.clone()
         };
-        admissions.push(json!({"occurrence_id":o.id,"automation_id":d.id,"revision":d.revision,"agent_id":d.agent_id,"session_id":d.destination["session_id"],"prompt":prompt,"reminder":d.reminder,"destination":d.destination,"memory":d.memory,"event":o.event,"causal_chain":o.causal_chain,"attempt":o.attempt,"origin_outside":o.origin_outside}));
+        admissions.push(json!({"occurrence_id":o.id,"automation_id":d.id,"revision":d.revision,"agent_id":d.agent_id,"session_id":d.destination["session_id"],"prompt":prompt,"reminder":d.reminder,"destination":d.destination,"memory":d.memory,"event":o.event,"causal_chain":o.causal_chain,"attempt":o.attempt,"origin_outside":o.origin_outside,"endorsed":d.endorsed}));
     }
     let next = state
         .definitions
@@ -2034,6 +2046,43 @@ mod removal_and_retry_tests {
             mark,
         )["state"]
             .clone()
+    }
+    #[test]
+    fn only_a_prompt_the_person_wrote_or_accepted_is_endorsed() {
+        let run = |state: Value, op: &str, args: Value, context: Value| {
+            let mut base = json!({"user_id":"u","agent_id":"a","session_id":"s"});
+            for (key, value) in context.as_object().unwrap() {
+                base[key] = value.clone();
+            }
+            dispatch(
+                json!({"protocol":1,"operation":op,"args":args,"state":state,
+                "now_ms":100000,"context":base}),
+            )
+        };
+        let args = json!({"request_id":"job","prompt":"p","trigger":{"kind":"once","at_ms":99999},
+            "destination":{"kind":"silent"}});
+        for (context, endorsed) in [
+            (json!({}), false),
+            (json!({"endorsed":true}), true),
+            (json!({"interactive_user":true}), true),
+        ] {
+            let made = run(json!({}), "schedule_task", args.clone(), context);
+            assert_eq!(made["state"]["definitions"]["job"]["endorsed"], endorsed);
+        }
+        // The model cannot claim it through its arguments.
+        let mut claimed = args.clone();
+        claimed["endorsed"] = json!(true);
+        let made = run(json!({}), "schedule_task", claimed, json!({}));
+        assert_eq!(made["state"]["definitions"]["job"]["endorsed"], false);
+        // New words need a new acceptance.
+        let made = run(json!({}), "schedule_task", args, json!({"endorsed":true}));
+        let changed = run(
+            made["state"].clone(),
+            "update_automation",
+            json!({"id":"job","expected_revision":1,"prompt":"q"}),
+            json!({}),
+        );
+        assert_eq!(changed["state"]["definitions"]["job"]["endorsed"], false);
     }
     #[test]
     fn an_automation_stays_tied_to_the_outside_agent_until_the_person_changes_it() {

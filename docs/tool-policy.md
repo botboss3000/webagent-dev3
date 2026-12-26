@@ -307,15 +307,23 @@ asked for this action and which of their messages did
 (`crates/modules/engine/src/runtime/critical_guard.rs`, rules in
 `crates/modules/engine/src/tools/critical_guard.rs`).
 
-- **What it sees:** the user's newest requests by label (`u1`, ...; for a scheduled task's
-  run, its stored instruction as `task`, shown as "The user set up this scheduled task and
-  asked: ..."; never another agent's message) and the call's
-  short arguments. A string longer than `guard.argument_max_chars` is shown only as its
-  size, so text the agent read (a page, an email body) cannot argue for the call. It never
-  sees tool results or the agent's reasoning.
+- **What it sees:** the user's newest own messages in order, the last marked newest, each with
+  its label (`u1`, ...), and the call's arguments. A message longer than
+  `guard.message_max_chars` is shown by its start and end. Messages of other agents and
+  automations are never shown (`typed_by_person`). It never sees tool results or the agent's
+  reasoning.
+- **Not shown whole:** an argument longer than `guard.argument_max_chars` (20,000 characters
+  when the tool's `guard.show` names it) is shown only as its size, and the call is held
+  whatever the model answers. So is a call whose linked message, or a later one, had its middle
+  left out. A `guard.hide` argument never holds a call: the tool declares it does not matter.
+- **Automations:** the prompt of an automation is shown in its own runs as `task` ("The user set
+  up this scheduled task and asked: ...") only when it is `endorsed`: the person wrote it on the
+  Automation page, or the call that saved it passed the guard or was approved by the person
+  (`accepted_call`). It is listed first, so what the person typed counts as newer. New words need a new acceptance. Without it the run's critical calls wait
+  for the person; saving the automation on its page endorses it.
 - **Rule:** one universal rule. A tool's `tool.json` may add a `guard` object: `check`
-  (details that must match, at most 300 characters), `show` and `hide` (parameters always
-  shown in full, or never shown). Only a critical tool may have one, and it cannot loosen
+  (details that must match, at most 300 characters), `show` (parameters shown up to 20,000
+  characters) and `hide` (never shown). Only a critical tool may have one, and it cannot loosen
   the rule.
 - **Runs of an outside agent** (`run.outside`, docs/outside-agents.md; no address
   starts one yet): no model is asked and the call never passes, because words an outside agent sent are not
@@ -323,9 +331,10 @@ asked for this action and which of their messages did
   recorded and the execution mode decides (`outside::guard_record`).
 - **Models:** the agent's Decision model (a System One decision model such as TypeSafe
   Jev; the request goes to `{base_url}/v1/systemone` from its provider file), then that
-  model's aliases in order, which may be decision or text models. An agent with no
-  Decision model uses its System default (else its Modes default) and that model's aliases. A text model answers in
-  one line (`requested u3`). Each model gets `guard.model_seconds`, all together
+  model's aliases in order, which may be decision or text models, then the System default (else
+  the Modes default) and that model's aliases. The next model is asked only when the one before
+  gave no answer; an answer, also "unclear", is final. A text model answers in one line
+  (`requested u3`). Each model gets `guard.model_seconds`, all together
   `guard.total_seconds`. Every question carries an `instructions` text.
 - **Local models:** self-hosted decision models (Laya, Kev on the sidekick) are the `local`
   provider ("Local models"). The containers cannot reach the private network, so the
@@ -342,8 +351,8 @@ asked for this action and which of their messages did
   critical calls of a parallel turn are asked together. The answer is saved on the run, bound to
   the call and its arguments, and the step starts again with every check made afresh. A run
   stopped or taken over meanwhile drops the answer, and a missing answer never counts as passed.
-- **Outcome:** a `requested` answer at or above `guard.pass_confidence` (a text model's
-  answer has no confidence and counts at face value) lets the call continue. Anything
+- **Outcome:** a `requested` answer that names the message asking for the call, at or above
+  `guard.pass_confidence` (a text model's answer has no confidence), lets the call continue. Anything
   else, including no model answering, holds the call for the user's approval
   (`pending.guard_hold`): Auto mode does not convert it and only a human approval
   dispatches it. The approval card shows the verdict line. An approved call is not checked
@@ -366,7 +375,7 @@ asked for this action and which of their messages did
   the agent's ability settings. When the caller's capability level turns the guard off,
   `enforce` acts as `record`.
 - **Settings:** the `guard` section of `config/access/policy.json` (defaults: 0.85, 12
-  messages, 300 characters each, 120 characters per argument, 5 s per model, 10 s in total).
+  messages, 4,000 characters each, 8,000 characters per argument, 5 s per model, 10 s in total).
 
 ## 9. Tool guidance layers (intended design)
 

@@ -253,9 +253,9 @@ impl Catalog {
 
     /// The critical tool guard's models in the order it tries them, each as a one-model plan:
     /// the agent's guard model (else its Decision default) and that model's aliases (an alias
-    /// may be a decision or a text model), or with neither assigned its System default (else,
-    /// for an agent that has none yet, its Modes default) and that model's aliases. A model this agent
-    /// cannot use is skipped; no usable model is an error.
+    /// may be a decision or a text model), then its System default (else, for an agent that has
+    /// none yet, its Modes default) and that model's aliases. A model this agent cannot use is
+    /// skipped; no usable model is an error.
     pub fn resolve_guard(&self, agent_id: &str) -> Result<Vec<SelectionPlan>> {
         let roster = self
             .agent_models
@@ -265,34 +265,39 @@ impl Catalog {
             .roles
             .get(&ModelRole::Decision)
             .or_else(|| roster.roles.get(&ModelRole::DecisionDefault));
-        let (role, appointment) = match decision {
-            Some(appointment) => (ModelRole::Decision, appointment),
-            None => (
-                ModelRole::Standard,
-                roster
-                    .roles
-                    .get(&ModelRole::SystemDefault)
-                    .or_else(|| roster.roles.get(&ModelRole::Standard))
-                    .ok_or_else(|| anyhow::anyhow!("Guard model required"))?,
-            ),
-        };
-        let aliases = roster
-            .aliases
-            .get(&appointment.entry_id)
-            .map_or(&[][..], Vec::as_slice);
+        let text = roster
+            .roles
+            .get(&ModelRole::SystemDefault)
+            .or_else(|| roster.roles.get(&ModelRole::Standard));
+        if decision.is_none() && text.is_none() {
+            bail!("Guard model required");
+        }
         let mut plans = Vec::new();
-        for id in std::iter::once(&appointment.entry_id).chain(aliases) {
-            let decision = self
-                .entries
-                .get(id)
-                .is_some_and(|entry| ModelRole::Decision.supported_by(entry));
-            let role = match role {
-                ModelRole::Decision if !decision => ModelRole::Standard,
-                role => role,
+        let mut seen = BTreeSet::new();
+        for (role, appointment) in [(ModelRole::Decision, decision), (ModelRole::Standard, text)] {
+            let Some(appointment) = appointment else {
+                continue;
             };
-            if let Ok(mut plan) = self.resolve_roster(roster, role, id, None) {
-                plan.candidates.truncate(1);
-                plans.push(plan);
+            let aliases = roster
+                .aliases
+                .get(&appointment.entry_id)
+                .map_or(&[][..], Vec::as_slice);
+            for id in std::iter::once(&appointment.entry_id).chain(aliases) {
+                let decision = self
+                    .entries
+                    .get(id)
+                    .is_some_and(|entry| ModelRole::Decision.supported_by(entry));
+                let role = match role {
+                    ModelRole::Decision if !decision => ModelRole::Standard,
+                    role => role,
+                };
+                if !seen.insert(id) {
+                    continue;
+                }
+                if let Ok(mut plan) = self.resolve_roster(roster, role, id, None) {
+                    plan.candidates.truncate(1);
+                    plans.push(plan);
+                }
             }
         }
         if plans.is_empty() {
@@ -1466,7 +1471,7 @@ mod tests {
         );
     }
     #[test]
-    fn the_guard_tries_decision_then_its_aliases_or_falls_back_to_default() {
+    fn the_guard_tries_decision_then_its_aliases_then_the_default() {
         let mut c = catalog_fixture();
         // No Decision model: the Default model and its aliases.
         let plans = c.resolve_guard("agent-a").unwrap();
@@ -1501,9 +1506,21 @@ mod tests {
             order,
             [
                 ("b".to_owned(), ModelRole::Decision),
-                ("a".to_owned(), ModelRole::Standard)
+                ("a".to_owned(), ModelRole::Standard),
+                ("c".to_owned(), ModelRole::Standard)
             ]
         );
+        // Without an alias of its own, the decision model still has the System default behind it.
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.aliases.remove("b");
+        roster.roles.insert(ModelRole::SystemDefault, role("c"));
+        let order: Vec<String> = c
+            .resolve_guard("agent-a")
+            .unwrap()
+            .into_iter()
+            .map(|p| p.candidates[0].entry_id.clone())
+            .collect();
+        assert_eq!(order, ["b", "c"]);
         let probe = c.resolve_guard_entry("agent-a", "b").unwrap();
         assert_eq!(
             (probe.role, probe.candidates.len()),

@@ -33,18 +33,19 @@ fn lane_error(error: LaneError) -> anyhow::Error {
 }
 
 /// What the guard shows a model for call `name(args)`: the state (rule, the newest messages,
-/// the shortened arguments) and the messages it offers to link.
+/// the arguments), the messages it offers to link and the arguments too long to show.
 fn guard_input(
     definition: &webagent_abilities::tool_definitions::ToolDefinition,
     name: &str,
     args: &Value,
     messages: &[Message],
     policy: &Policy,
-) -> (Value, Vec<Message>) {
+) -> (Value, Vec<Message>, Vec<String>) {
     let messages = rules::recent(messages, policy);
     let guard = definition.guard.as_ref();
-    let shown = rules::shown_arguments(args, guard, policy.argument_max_chars);
-    (rules::state(name, shown, guard, &messages), messages)
+    let (shown, too_long) = rules::shown_arguments(args, guard, policy.argument_max_chars);
+    let state = rules::state(name, shown, guard, &messages);
+    (state, messages, too_long)
 }
 
 /// One critical call for the guard to judge, in the mode that applies to it.
@@ -167,14 +168,23 @@ impl<
             .await
             .unwrap_or_default()
             .into_iter()
-            .map(|(label, text)| Message { label, text })
+            .map(|(label, text)| Message {
+                label,
+                text,
+                cut: false,
+            })
             .collect();
-        let (state, messages) = guard_input(&definition, name, args, &messages, &policy);
+        let (state, messages, too_long) = guard_input(&definition, name, args, &messages, &policy);
         let (verdict, error) = match self.guard_verdict(run, &state, &messages, &policy).await {
-            Ok(verdict) => (Some(verdict), None),
+            Ok(verdict) => {
+                let unchecked = rules::unchecked(&too_long, &messages, verdict.message.as_deref());
+                (Some(verdict), unchecked)
+            }
             Err(error) => (None, Some(error.to_string())),
         };
-        let passed = verdict.as_ref().is_some_and(|v| v.passes(&policy));
+        let passed = verdict
+            .as_ref()
+            .is_some_and(|v| v.passes(&policy, error.as_deref()));
         let mut record = rules::record(verdict.as_ref(), error.as_deref(), mode, passed);
         record["line"] = json!(rules::approval_line(&record));
         record
@@ -196,7 +206,7 @@ impl<
             .ok_or_else(|| anyhow!("Unknown tool"))?;
         let agent = self.chat.agent_id(self.store.records(), sid).await?;
         let policy = Policy::live();
-        let (state, messages) = guard_input(&definition, name, args, &messages, &policy);
+        let (state, messages, too_long) = guard_input(&definition, name, args, &messages, &policy);
         let mut plan = self
             .models()
             .agent_model_catalog(&agent)
@@ -209,9 +219,13 @@ impl<
         let answer = self.guard_ask(&run, plan, &state, &messages).await;
         let elapsed = started.elapsed().as_millis() as u64;
         Ok(match answer {
-            Ok(verdict) => json!({"verdict":verdict.asked.as_str(),"confidence":verdict.confidence,
-                "message":verdict.message,"model":verdict.model,
-                "passes":verdict.passes(&policy),"elapsed_ms":elapsed}),
+            Ok(verdict) => {
+                let unchecked = rules::unchecked(&too_long, &messages, verdict.message.as_deref());
+                json!({"verdict":verdict.asked.as_str(),"confidence":verdict.confidence,
+                    "message":verdict.message,"model":verdict.model,
+                    "passes":verdict.passes(&policy, unchecked.as_deref()),
+                    "unchecked":unchecked,"elapsed_ms":elapsed})
+            }
             Err(error) => json!({"error":error.to_string(),"elapsed_ms":elapsed}),
         })
     }

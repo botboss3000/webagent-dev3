@@ -336,4 +336,74 @@ mod module_origin_tests {
             .unwrap();
         assert!(store.action_origin("s", "r").await.unwrap().is_null());
     }
+
+    /// What an automation put into the chat never speaks for the person; its prompt does, as
+    /// `task`, only in its own run and only when the person wrote or accepted it.
+    #[tokio::test]
+    async fn the_guard_reads_only_words_the_person_wrote_or_accepted() {
+        use webagent_chat_host_storage::TaskListStore;
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","status":"active"}),
+            )
+            .await
+            .unwrap();
+        let mut tx = store.pool.begin().await.unwrap();
+        for (rid, text) in [("typed", "Send Dana the report"), ("old", "Delete it all")] {
+            store
+                .record_task_request(&mut tx, "s", &format!("user:{rid}"), text)
+                .await
+                .unwrap();
+            sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES(?,'s',?,'user',?,1)")
+                .bind(format!("user:{rid}")).bind(rid).bind(store.seal(&json!(text)).unwrap())
+                .execute(&mut *tx).await.unwrap();
+        }
+        tx.commit().await.unwrap();
+        for endorsed in [false, true] {
+            store
+                .put(
+                    "run:old",
+                    &json!({"id":"old","session_id":"s",
+                        "module_binding":{"id":"automation","endorsed":endorsed}}),
+                )
+                .await
+                .unwrap();
+            let typed = ("u1".to_owned(), "Send Dana the report".to_owned());
+            assert_eq!(
+                store.guard_messages("s", "typed", 12).await.unwrap(),
+                [typed.clone()]
+            );
+            // The task comes first: what the person typed may take it back.
+            let mut own = vec![typed];
+            if endorsed {
+                own.insert(0, ("task".to_owned(), "Delete it all".to_owned()));
+            }
+            assert_eq!(store.guard_messages("s", "old", 12).await.unwrap(), own);
+        }
+        // An agent's message joining the person's run does not take their words away; a silent
+        // automation, with no chat row, is read from its run.
+        for (key, run) in [
+            (
+                "run:typed",
+                json!({"id":"typed","session_id":"s","received_agent_message":true}),
+            ),
+            (
+                "run:silent",
+                json!({"id":"silent","session_id":"s","module_binding":
+                    {"id":"automation","endorsed":true,"prompt":"Water the plants"}}),
+            ),
+        ] {
+            store.put(key, &run).await.unwrap();
+        }
+        assert_eq!(
+            store.guard_messages("s", "silent", 12).await.unwrap(),
+            [
+                ("task".to_owned(), "Water the plants".to_owned()),
+                ("u1".to_owned(), "Send Dana the report".to_owned())
+            ]
+        );
+    }
 }

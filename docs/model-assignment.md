@@ -32,7 +32,7 @@ Roles (`ModelRole`) and the capability each needs:
 | Role (UI label) | Capability | Used for |
 | --- | --- | --- |
 | Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice and Dictation. |
-| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager, Helper, and the critical tool guard when no Decision default is set. |
+| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager, Helper, and the critical tool guard when no decision model is set or none answers. |
 | DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard and Scout. Also asked first by the turn-end flag check (`runtime/turn_flag.rs`), which uses the Run status model when it is unset or gives no sure answer. |
 | Compaction | text | Summaries the running model may not write itself. |
 | Admission ("Message admission") | text | Incoming-message review gate. |
@@ -175,7 +175,8 @@ incoming-message review gate; enabling review (`agents/host/api.rs`) requires th
 resolve and pin.
 
 **Critical tool guard.** `resolve_guard`: the Decision appointment (else the Decision default)
-and its aliases, or with neither the System default (else the Modes default) and its aliases. A text-model alias answers as text. Unusable models are
+and its aliases, then the System default (else the Modes default) and its aliases. The later ones are
+asked only when no earlier one answered: an answer, also "unclear", is final. A text-model alias answers as text. Unusable models are
 skipped; each plan holds one model (no failover inside a plan). Each model gets
 `guard.model_seconds`, all together `guard.total_seconds` (details:
 [tool-policy.md](tool-policy.md)). `decide_with_jev` uses `resolve_role(Decision)`.

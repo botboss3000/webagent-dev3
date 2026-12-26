@@ -340,7 +340,7 @@ fn request(
     scope: &Value,
 ) -> Value {
     json!({"protocol":1,"operation":op,"args":args,"state":state,"now_ms":now()*1000,
-        "context":{"user_id":app.store.current_user_id(),"agent_id":scope["agent_id"],"session_id":scope["session_id"],"settings":scope["settings"],"startup":scope["startup"],"origin_occurrence":scope["origin_occurrence"],"interactive_user":scope["interactive_user"],"time_zone":scope["time_zone"],"generation":gen,"administrator":admin,"dispatch_authorized":dispatch,"module_id":id,"latest_event_seq":scope["latest_event_seq"],"event_scan_cursor":scope["event_scan_cursor"],"readable_agents":scope["readable_agents"],"origin_outside":scope["origin_outside"]}})
+        "context":{"user_id":app.store.current_user_id(),"agent_id":scope["agent_id"],"session_id":scope["session_id"],"settings":scope["settings"],"startup":scope["startup"],"origin_occurrence":scope["origin_occurrence"],"interactive_user":scope["interactive_user"],"time_zone":scope["time_zone"],"generation":gen,"administrator":admin,"dispatch_authorized":dispatch,"module_id":id,"latest_event_seq":scope["latest_event_seq"],"event_scan_cursor":scope["event_scan_cursor"],"readable_agents":scope["readable_agents"],"origin_outside":scope["origin_outside"],"endorsed":scope["endorsed"]}})
 }
 // Caller input never supplies this read authority. Filter before package pagination.
 fn scoped_read_operation(op: &str) -> bool {
@@ -804,6 +804,7 @@ pub(crate) async fn tool_call(
     let run = app.run(rid).await?;
     // An automation that an outside agent's run makes or changes stays tied to its connection.
     scope["origin_outside"] = webagent_outside_agents::child(&run["outside"]);
+    scope["endorsed"] = json!(accepted_call(&run, pending_id));
     if name == "remember_automation_state" {
         if run["module_binding"]["id"] != "automation"
             || run["requester_user_id"] != shared_chat::actor(app)
@@ -865,6 +866,23 @@ fn is_lasting_refusal(error: &anyhow::Error) -> bool {
     ]
     .iter()
     .any(|known| text.starts_with(known))
+}
+/// Whether the person accepted call `pending_id` of `run`: they approved it, or the critical
+/// tool guard matched it to a message of theirs. An automation saved by such a call speaks for
+/// them later; one the agent saved without it does not.
+fn accepted_call(run: &Value, pending_id: &str) -> bool {
+    std::iter::once(&run["pending"])
+        .chain(
+            run["batch"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|item| &item["pending"]),
+        )
+        .any(|call| {
+            call["id"] == pending_id
+                && (call["human_approved"] == true || call["guard"]["passed"] == true)
+        })
 }
 async fn execution_scope(
     app: &App,
@@ -1296,7 +1314,11 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Admi
         return Err(anyhow!("Destination agent inactive"));
     }
     separate_automation_message(&mut prepared, prompt, &text);
-    let binding = json!({"id":id,"generation":gen,"occurrence_id":oid,"automation_id":admission["automation_id"],"definition_revision":admission["revision"],"causal_chain":admission["causal_chain"],"attempt":attempt,"reminder":admission["reminder"]==true});
+    let mut binding = json!({"id":id,"generation":gen,"occurrence_id":oid,"automation_id":admission["automation_id"],"definition_revision":admission["revision"],"causal_chain":admission["causal_chain"],"attempt":attempt,"reminder":admission["reminder"]==true,"endorsed":definition["endorsed"]==true});
+    if kind == "silent" && binding["endorsed"] == true {
+        // No chat row holds it, and the critical tool guard needs it whole.
+        binding["prompt"] = json!(prompt);
+    }
     for (key, record) in &mut prepared.docs {
         if key.starts_with("run:") {
             record["module_binding"] = binding.clone();
@@ -2484,6 +2506,15 @@ mod automation_evidence_privacy_tests {
         assert!(json!(app.store.context(sid).await.unwrap())
             .to_string()
             .contains(SECRET));
+    }
+    #[test]
+    fn a_call_is_accepted_only_by_approval_or_a_passed_guard() {
+        let run = json!({"pending":{"id":"a","guard":{"passed":false},"human_approved":false},
+            "batch":[{"pending":{"id":"b","guard":{"passed":true}}},
+                {"pending":{"id":"c","human_approved":true}}, {"pending":null}]});
+        for (id, accepted) in [("a", false), ("b", true), ("c", true), ("d", false)] {
+            assert_eq!(accepted_call(&run, id), accepted, "{id}");
+        }
     }
     #[tokio::test]
     async fn immediate_and_queued_admission_preserve_private_context() {

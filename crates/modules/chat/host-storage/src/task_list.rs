@@ -364,16 +364,45 @@ async fn task_list_commit(
     Ok(output)
 }
 
+/// Count a message as the next request of `sid` (see [`TaskListStore::record_task_request`]).
+async fn record_request(
+    store: &StorageStore,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    sid: &str,
+    message_id: &str,
+    text: &str,
+    automated: bool,
+) -> Result<()> {
+    if webagent_chat::is_auditor_note(text) {
+        return Ok(());
+    }
+    let mut requests = requests_in(store, tx, sid).await?;
+    if !requests.add(message_id, text, webagent_host_core::now()) {
+        return Ok(());
+    }
+    if let Some(added) = requests.items.last_mut() {
+        added.automated = automated;
+    }
+    let document = json!({"schema_version":1,"session_id":sid,"requests":requests});
+    sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .bind(requests_key(sid)?)
+        .bind(store.encode_user_record(&document)?)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// Session task lists, their revisions and the task gate. Methods on the storage handle; import the trait to call them on `Store`.
 pub trait TaskListStore {
     /// [`Store::record_task_request`] for a user message as it is stored (see
-    /// [`RECORD_MESSAGE_REQUESTS`]).
+    /// [`RECORD_MESSAGE_REQUESTS`]); `automated` when no person typed it.
     async fn record_message_request(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
         message_id: &str,
         text: &str,
+        automated: bool,
     ) -> Result<()>;
     /// Count message `message_id` of session `sid` as the next user request, inside the
     /// transaction that stores the message; a message already counted is left alone, and a
@@ -512,11 +541,12 @@ impl TaskListStore for StorageStore {
         sid: &str,
         message_id: &str,
         text: &str,
+        automated: bool,
     ) -> Result<()> {
         if !RECORD_MESSAGE_REQUESTS.load(std::sync::atomic::Ordering::Relaxed) {
             return Ok(());
         }
-        self.record_task_request(tx, sid, message_id, text).await
+        record_request(self, tx, sid, message_id, text, automated).await
     }
     async fn record_task_request(
         &self,
@@ -525,20 +555,7 @@ impl TaskListStore for StorageStore {
         message_id: &str,
         text: &str,
     ) -> Result<()> {
-        if webagent_chat::is_auditor_note(text) {
-            return Ok(());
-        }
-        let mut requests = requests_in(self, tx, sid).await?;
-        if !requests.add(message_id, text, webagent_host_core::now()) {
-            return Ok(());
-        }
-        let document = json!({"schema_version":1,"session_id":sid,"requests":requests});
-        sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
-            .bind(requests_key(sid)?)
-            .bind(self.encode_user_record(&document)?)
-            .execute(&mut **tx)
-            .await?;
-        Ok(())
+        record_request(self, tx, sid, message_id, text, false).await
     }
     fn task_requests<'a>(
         &'a self,

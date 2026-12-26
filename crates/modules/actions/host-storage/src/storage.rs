@@ -32,6 +32,33 @@ async fn request_text(
     Ok(text.unwrap_or_else(|| request.text.clone()))
 }
 
+/// Whether user request `request` is a person's own message, not one an automation, another
+/// agent or an outside agent put into the chat.
+async fn typed_by_person(
+    store: &StorageStore,
+    request: &webagent_chat::task_list::Request,
+) -> Result<bool> {
+    if request.automated {
+        return Ok(false);
+    }
+    // Requests stored before that mark existed, and another agent's message.
+    let id = request
+        .message
+        .strip_prefix("user:")
+        .unwrap_or(&request.message);
+    if store
+        .get(&format!("run:{id}"))
+        .await?
+        .is_some_and(|run| intent::started_by_another(&run))
+    {
+        return Ok(false);
+    }
+    Ok(!store
+        .get(&format!("message_meta:{id}"))
+        .await?
+        .is_some_and(|meta| intent::agent_message(&meta)))
+}
+
 /// Action ledger records on the storage handle; import the trait to call them on `Store`.
 pub trait ActionStore {
     /// Native receipt `id`, read in the caller's agent transaction.
@@ -87,9 +114,9 @@ pub trait ActionStore {
         guarded: Option<&'a str>,
     ) -> impl std::future::Future<Output = Result<(String, Vec<Value>)>> + Send + 'a;
     /// The critical tool guard's view of what the user asked in session `sid`: the newest
-    /// `count` requests by label, oldest first, then for an automated run `rid` the
-    /// instruction it was started with (a scheduled task's prompt), labelled `task`. Messages
-    /// from other agents are never included.
+    /// `count` requests by label, oldest first; ahead of them, for a run `rid` of an automation
+    /// whose prompt the person wrote or accepted (`endorsed`), that prompt as `task`. Messages
+    /// from other agents and automations are never included.
     fn guard_messages<'a>(
         &'a self,
         sid: &'a str,
@@ -336,29 +363,40 @@ impl ActionStore for StorageStore {
     ) -> impl std::future::Future<Output = Result<Vec<(String, String)>>> + Send + 'a {
         webagent_boundary::future(async move {
             let requests = self.task_requests(sid).await?;
-            let skip = requests.items.len().saturating_sub(count);
             let mut messages = Vec::new();
-            for request in &requests.items[skip..] {
-                messages.push((request.id.clone(), request_text(self, sid, request).await?));
+            for request in requests.items.iter().rev() {
+                if messages.len() == count {
+                    break;
+                }
+                if typed_by_person(self, request).await? {
+                    messages.push((request.id.clone(), request_text(self, sid, request).await?));
+                }
             }
-            let automation = self
-                .get(&format!("run:{rid}"))
-                .await?
-                .is_some_and(|run| run["module_binding"].is_object());
-            if automation {
-                let stored: Option<Vec<u8>> = sqlx::query_scalar(
-                "SELECT content FROM chat WHERE session_id=? AND run_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
-            )
-            .bind(sid)
-            .bind(rid)
-            .fetch_optional(&self.pool)
-            .await?;
-                if let Some(text) = stored
-                    .map(|raw| self.unseal(&raw))
-                    .transpose()?
-                    .and_then(|value| value.as_str().map(str::to_owned))
-                {
-                    messages.push(("task".to_owned(), text));
+            messages.reverse();
+            let run = self.get(&format!("run:{rid}")).await?.unwrap_or_default();
+            let binding = &run["module_binding"];
+            if binding["endorsed"] == true {
+                // A silent automation's prompt is not in the chat; its run keeps it.
+                let prompt = match binding["prompt"].as_str() {
+                    Some(prompt) => Some(prompt.to_owned()),
+                    None => {
+                        let stored: Option<Vec<u8>> = sqlx::query_scalar(
+                            "SELECT content FROM chat WHERE session_id=? AND run_id=? AND role='user' ORDER BY seq DESC LIMIT 1",
+                        )
+                        .bind(sid)
+                        .bind(rid)
+                        .fetch_optional(&self.pool)
+                        .await?;
+                        stored
+                            .map(|raw| self.unseal(&raw))
+                            .transpose()?
+                            .and_then(|value| value.as_str().map(str::to_owned))
+                    }
+                };
+                // First, so that it never counts as newer than what the person typed: they may
+                // have taken it back since it was saved.
+                if let Some(prompt) = prompt {
+                    messages.insert(0, ("task".to_owned(), prompt));
                 }
             }
             Ok(messages)

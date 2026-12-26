@@ -485,6 +485,7 @@ impl ParticipationStoreExt for Store {
                 requests::resumed_in(tx, row, rid).await?;
             }
         }
+        let automated = crate::store::started_by_automation(&docs);
         let mut retained = Vec::new();
         for (key, mut value) in docs {
             if key.starts_with("receipt:message:") || key.starts_with("receipt:module:") {
@@ -507,7 +508,7 @@ impl ParticipationStoreExt for Store {
             let text = message["content"]
                 .as_str()
                 .map_or_else(|| message["content"].to_string(), str::to_owned);
-            self.record_message_request(tx, sid, &format!("user:{rid}"), &text)
+            self.record_message_request(tx, sid, &format!("user:{rid}"), &text, automated)
                 .await?;
         }
         if queued {

@@ -1247,6 +1247,7 @@ impl StoreExt for Store {
             .iter()
             .find(|(key, _)| key.starts_with("receipt:"))
             .map(|(key, _)| key.clone());
+        let automated = started_by_automation(&docs);
         for (key, value) in docs {
             self.write_document(&mut tx, &key, &value).await?;
             if key.starts_with("run:") {
@@ -1269,7 +1270,8 @@ impl StoreExt for Store {
                     .await?;
             }
             // Every user request (a silent automation's trigger too) gets a task gate label.
-            self.record_message_request(&mut tx, sid, &format!("user:{run_id}"), text)
+            let request = format!("user:{run_id}");
+            self.record_message_request(&mut tx, sid, &request, text, automated)
                 .await?;
             self.write_document(&mut tx,&format!("message_meta:{run_id}"),
                 &json!({"author_id":payload["author_id"].as_str().unwrap_or(self.current_user_id()),"context_eligible":kind=="message","queued":false})).await?;
@@ -1586,6 +1588,20 @@ impl webagent_webapp::preferences::RecordCodec for Store {
     fn unseal(&self, value: &[u8]) -> Result<Value> {
         StoreCore::unseal(self, value)
     }
+}
+
+/// Whether the run among `docs`, which a message is stored with, is an automation's, another
+/// agent's or an outside agent's: that message is not the person's own words.
+pub(crate) fn started_by_automation(docs: &[(String, Value)]) -> bool {
+    docs.iter().any(|(key, value)| {
+        let run = if key.starts_with("manager_review:") {
+            &value["run"]
+        } else {
+            value
+        };
+        (key.starts_with("run:") || key.starts_with("manager_review:"))
+            && webagent_actions::intent::started_by_another(run)
+    })
 }
 
 /// Whether `run` has just ended `failed` and not yet been filed: marks it (`failure_filed`, saved

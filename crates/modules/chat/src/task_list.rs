@@ -1032,6 +1032,10 @@ pub struct Request {
     /// Its first words, to name it.
     pub text: String,
     pub at: u64,
+    /// An automation or another agent put the message there, so it is never the person's own
+    /// word to the critical tool guard.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub automated: bool,
 }
 
 /// A session's counted user requests, oldest first.
@@ -1064,6 +1068,7 @@ impl Requests {
             message: message.to_owned(),
             text: preview,
             at,
+            automated: false,
         });
         let skip = self.items.len().saturating_sub(MAX_REQUESTS);
         self.items.drain(..skip);

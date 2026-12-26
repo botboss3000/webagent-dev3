@@ -717,6 +717,7 @@ impl FollowupQueueStoreExt for Store {
                         .ok_or_else(|| anyhow!("Invalid follow-up record"))?
                 ),
                 &text,
+                e["agent_message"].is_object(),
             )
             .await?;
         }
