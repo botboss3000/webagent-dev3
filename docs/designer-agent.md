@@ -70,12 +70,7 @@ keeps the draft. Save's own merge is unchanged.
 
 `POST /api/v3/designer/sessions {target_agent, element, task?}` (`crates/modules/chat/host/api/designer.rs`) refuses:
 - guests;
-- callers who do not manage `target_agent`;
-- a Designer that can use tools beyond its own (`designer_propose`, `designer_read_element`, `designer_add_picture`,
-  `list_skills`, `load_skill`, `generate_image`), as for Broker Steward runs. The listing is read as the
-  Designer's owner whoever asks, and only for this check; runtime controls (`publish_main_message`, the run loop's
-  locked reply) are not tools and are not counted. The same check runs again at every message to a hidden session
-  (`admit_tools`, from message admission), so a tool turned on after the session was made stops it there too (503).
+- callers who do not manage `target_agent`.
 
 It then creates a session with the Designer marked `designer_hidden`, with `designer_target`, `designer_element`,
 `designer_order` and `conversation_privacy: private`. After making it, the route erases the account's unused hidden
@@ -84,6 +79,18 @@ seconds, whose first message may still be on its way. Newest goes by `designer_o
 increasing for every session the API makes, so sessions made in the same second or millisecond still have a certain
 order. A record made before the field counts as made at the start of its second; equal orders fall back to the id. That privacy is fixed whatever the agent's own setting, so its operators,
 the administrator included, cannot read the session.
+- **Only the Designer's own tools.** A hidden session decides no tool beyond `DESIGNER_RUN_TOOLS`
+  (`designer_propose`, `designer_read_element`, `designer_add_picture`, `list_skills`, `load_skill`,
+  `generate_image`; `crates/modules/access/src/authority.rs`). The chat's `live_access` reads the session's mark and
+  sets `only_tools`, and the one tool decision that serves discovery, schemas, previews and dispatch then answers Off
+  for every other tool before any other rule, so it only narrows: an owner's or a level's Off still holds for these.
+  The run loop also refuses any other call of a run marked `designer_hidden` (`designer_tool`,
+  `crates/modules/engine/src/tools/dispatch.rs`), whatever an access read says. Other tools on for the agent are left
+  out, not refused; session creation logs their names for the owner (`tools_beyond`).
+- **No unsandboxed harness for someone else.** A hidden session's model call for a person who does not own the bridge
+  link goes only to a sandboxed client, never through a route acknowledged to run unsandboxed (`bridge_sandbox_only`,
+  `may_take` in `crates/modules/models/host/harness_bridge.rs`): such a harness has tools of its own the list cannot
+  bind. Without a sandboxed client the call fails at once ("No sandboxed bridge client is running for this model").
 - **One mode per task.** `task` is `element` (also when left out) or `picture`; anything else is refused. The session
   starts in the Designer's mode of that name, set on the agent's Identity page (instructions) and Model page (its
   model; blank is the default). Without that mode it uses the agent's default one, and the server logs it. A mode
@@ -91,7 +98,7 @@ the administrator included, cannot read the session.
   it back to the default for people who may not choose modes, as it does in other chats.
 - **Nothing waits for an approval.** Nobody could answer one here. The route marks the session's mode record
   `unattended`, and `for_execution_mode` then runs a tool set to Require approval, as Auto does, whatever the mode. A
-  tool that is off stays off, tools beyond the Designer's own still stop the session, and the paid picture limit
+  tool that is off stays off, no tool beyond the Designer's own is decided at all, and the paid picture limit
   holds. Only this route writes the mark; choosing a mode by hand or forking a chat writes a record without it.
 - **Never listed or counted.** `FLAG_HIDDEN` in the session facts, together with module-silent (`UNLISTED`), keeps
   these sessions out of:
@@ -194,10 +201,9 @@ chosen as Designer needs the same:
 
 - **Access** (Identity): app-login members off, visitor access off, share link off, conversations private. Its
   only member is its owner. Who may use it from the Ask tab is checked by `live_access` (docs above).
-- **Tools**: only its own six are on: `designer_propose`, `designer_read_element`, `designer_add_picture`,
-  `generate_image`, `list_skills`, `load_skill`. Any other tool on refuses every member's session
-  (`tools_beyond`, 503). Saving a capability level resets the agent's tool permissions, so set the tool
-  permissions after the levels and read them back.
+- **Tools**: hidden sessions use only its own six (`designer_propose`, `designer_read_element`,
+  `designer_add_picture`, `generate_image`, `list_skills`, `load_skill`), whatever else is on for the agent; those
+  six must be on. Other tools on are left out and named in the log.
 - **Abilities** (Operator and Member levels): Designer always loaded, Image Generation on request, Task Progress
   off (no request filed as a task, no turn-end reminders, no task tools), Main Notes off.
 - **Limits** (Member level): 30 messages a day, 90 a week, one run at a time; every level `runtime.max_steps` 6.
@@ -212,7 +218,7 @@ chosen as Designer needs the same:
 ## Message and picture limits
 
 Each member level has `weekly_turns` (rolling 7 days) beside the 24-hour and 30-day ones (docs/person-limits.md).
-The Designer's levels are set to 30 a day and 90 a week, with one run at a time (step 3). Chips are messages and
+The Designer's Member level is set to 30 a day and 90 a week, with one run at a time (step 3). Chips are messages and
 count. Limits are checked when the message is admitted, before any model call.
 
 Paid pictures: 3 requests per rolling 24 hours and 9 per 7 days for each person, over all their agents

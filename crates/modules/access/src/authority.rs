@@ -114,6 +114,18 @@ pub enum AccessBlock {
     OwnerNotActive,
 }
 
+/// Every tool a hidden Chat designer session may have: the Designer's own, the skill readers and
+/// picture making (docs/designer-agent.md). Its access decides no other tool, and the run loop
+/// refuses any other call as well; the agent's and level's settings still apply to these.
+pub const DESIGNER_RUN_TOOLS: &[&str] = &[
+    "designer_propose",
+    "designer_read_element",
+    "designer_add_picture",
+    "list_skills",
+    "load_skill",
+    "generate_image",
+];
+
 #[derive(Clone, Debug)]
 pub struct LiveAccess {
     pub principal: Principal,
@@ -156,6 +168,10 @@ pub struct LiveAccess {
     /// The caller is a visitor of an outside agent. It takes none of the agent's places for
     /// people, wherever its run starts; the daily number of new ones is its limit.
     pub outside_visitor: bool,
+    /// Set for a hidden Chat designer session (by the chat's `live_access`, from the session's
+    /// server-written mark): the only tools this access may decide on. Every other tool is Off
+    /// before any other rule, so it only narrows; the rules below still apply to these.
+    pub only_tools: Option<&'static [&'static str]>,
     tool_permissions: Value,
     ability_permissions: Value,
     tool_callers: Value,
@@ -189,7 +205,8 @@ impl LiveAccess {
             self.tool_permissions,
             self.ability_permissions,
             self.tool_callers,
-            self.blocked
+            self.blocked,
+            self.only_tools
         ])
     }
 
@@ -456,10 +473,23 @@ impl LiveAccess {
         })
     }
 
+    /// Off for a tool outside [`Self::only_tools`], when that is set.
+    fn beyond_only_tools(&self, name: &str) -> Option<ToolDecision> {
+        self.only_tools
+            .is_some_and(|only| !only.contains(&name))
+            .then_some(ToolDecision {
+                permission: Permission::Off,
+                reason: access::Reason::AgentDenied,
+            })
+    }
+
     /// `available` must come from the installed tool catalog; `visible`
     /// must come from the agent and session visibility state. Neither grants
     /// access over a Deny in the tier, role or agent permission plane.
     pub fn tool_decision(&self, name: &str, available: bool, visible: bool) -> ToolDecision {
+        if let Some(off) = self.beyond_only_tools(name) {
+            return off;
+        }
         if !self.tool_role_allowed(name, &[]) {
             return ToolDecision {
                 permission: Permission::Off,
@@ -476,6 +506,9 @@ impl LiveAccess {
         available: bool,
         visible: bool,
     ) -> ToolDecision {
+        if let Some(off) = self.beyond_only_tools(name) {
+            return off;
+        }
         if matches!(
             name,
             "prompt_slot_write" | "edit_own_prompt" | "save_own_skill" | "remove_own_skill"
@@ -872,6 +905,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             refusal,
             blocked: None,
             outside_visitor,
+            only_tools: None,
             tool_permissions,
             ability_permissions,
             tool_callers,

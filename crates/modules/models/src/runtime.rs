@@ -73,6 +73,32 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         }
         Ok(tokens)
     }
+    /// Whether `run` serves a hidden Chat designer session: its own mark, or the session's record
+    /// as the chat's access reads it (`only_tools`), so a call built from a copy of the run that
+    /// dropped the mark (compaction, closing status, naming, keep-alive) is judged the same.
+    async fn hidden_designer<A: SessionAuthority>(
+        &self,
+        run: &Value,
+        authority: &A,
+    ) -> Result<bool> {
+        let sid = run["session_id"].as_str().unwrap_or("");
+        if run["designer_hidden"] == true {
+            return Ok(true);
+        }
+        if sid.is_empty() {
+            return Ok(false);
+        }
+        let requester = run["requester_user_id"]
+            .as_str()
+            .unwrap_or(self.store.current_user_id());
+        let agent = run["agent_id"].as_str().unwrap_or("");
+        Ok(authority
+            .live_access(requester, sid, agent)
+            .await?
+            .only_tools
+            .is_some())
+    }
+
     pub async fn tokens_for<A: SessionAuthority>(
         &self,
         selection: &provider::ProviderSelection,
@@ -111,6 +137,10 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 .await?;
             if selection.provider.is_bridge() {
                 tokens["bridge_agent"] = run["agent_id"].clone();
+                // A platform call is never the link owner's own chat, so a hidden Chat designer
+                // run always needs a sandboxed client (as below).
+                let hidden = self.hidden_designer(run, authority).await?;
+                tokens["bridge_sandbox_only"] = serde_json::json!(sandbox_only(hidden, false));
             }
             return Ok(tokens);
         }
@@ -167,8 +197,10 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             // a run without a recorded requester is not the owner's (fail closed).
             if selection.provider.is_bridge() {
                 let requester = run["requester_user_id"].as_str().unwrap_or("");
-                tokens["bridge_owner_chat"] =
-                    serde_json::json!(candidate.as_ref().is_some_and(|c| c.owner_chat(requester)));
+                let owner_chat = candidate.as_ref().is_some_and(|c| c.owner_chat(requester));
+                tokens["bridge_owner_chat"] = serde_json::json!(owner_chat);
+                let hidden = self.hidden_designer(run, authority).await?;
+                tokens["bridge_sandbox_only"] = serde_json::json!(sandbox_only(hidden, owner_chat));
                 // A route that lists agents answers only those.
                 tokens["bridge_agent"] = run["agent_id"].clone();
             }
@@ -675,6 +707,47 @@ mod ownership_tests {
         }
     }
 
+    /// The fixture's access, narrowed as the chat's `live_access` narrows a hidden Chat designer
+    /// session (`only_tools`), for session "hidden" only.
+    struct HiddenAuthority<'a>(&'a Fixture);
+    impl SessionAuthority for HiddenAuthority<'_> {
+        fn live_access<'a>(
+            &'a self,
+            user: &'a str,
+            session: &'a str,
+            agent: &'a str,
+        ) -> impl Future<Output = Result<webagent_access::authority::LiveAccess>> + Send + 'a
+        {
+            async move {
+                let mut access = self.0.repo().live_access(user, agent).await?;
+                if session == "hidden" {
+                    access.only_tools = Some(webagent_access::authority::DESIGNER_RUN_TOOLS);
+                }
+                Ok(access)
+            }
+        }
+    }
+
+    /// A call built from a copy of a hidden Designer run that lost its mark (compaction, closing
+    /// status, naming, keep-alive) is still judged hidden, from the session's own record.
+    #[tokio::test]
+    async fn a_hidden_designer_session_is_read_from_its_record_not_only_the_run() {
+        let f = Fixture::new().await;
+        let provider = provider::Provider::new();
+        let gate = Arc::new(webagent_gate::Gate::new());
+        let refresh = Arc::new(Mutex::new(()));
+        let login = Arc::new(RwLock::new(None));
+        let stop = CancellationToken::new();
+        let runtime = Runtime::new(f.repo(), &provider, &gate, &refresh, &login, &stop);
+        let authority = HiddenAuthority(&f);
+        let copy = json!({"agent_id":"shared_default","session_id":"hidden"});
+        let other = json!({"agent_id":"shared_default","session_id":"plain"});
+        let marked = json!({"agent_id":"shared_default","session_id":"","designer_hidden":true});
+        assert!(runtime.hidden_designer(&copy, &authority).await.unwrap());
+        assert!(!runtime.hidden_designer(&other, &authority).await.unwrap());
+        assert!(runtime.hidden_designer(&marked, &authority).await.unwrap());
+    }
+
     /// RUN-CREDENTIAL GUARD: another user's chat on a shared agent runs on the agent owner's
     /// key, read from the owner's model database; a credential of the same name in the
     /// chatting user's database is never used, and a plan naming a connection outside the
@@ -767,5 +840,23 @@ mod ownership_tests {
             .tokens_for(&selection, &run, &authority)
             .await
             .is_err());
+    }
+}
+
+/// Someone else's hidden Chat designer chat never reaches an unsandboxed bridge client, not even
+/// through an acknowledged route: the Designer's tool list does not bind the harness's own tools
+/// there. `designer_hidden` on a run is set only by message admission (prepare_message).
+fn sandbox_only(hidden: bool, owner_chat: bool) -> bool {
+    !owner_chat && hidden
+}
+
+#[cfg(test)]
+mod sandbox_only_tests {
+    /// Platform calls pass `owner_chat` false, so every hidden Designer run on them is confined.
+    #[test]
+    fn a_hidden_designer_run_needs_a_sandbox_unless_it_is_the_owners() {
+        assert!(super::sandbox_only(true, false));
+        assert!(!super::sandbox_only(true, true));
+        assert!(!super::sandbox_only(false, false));
     }
 }

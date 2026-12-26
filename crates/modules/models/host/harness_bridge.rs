@@ -357,7 +357,8 @@ impl Route {
 
 /// Bridge hardening (2026-11-24): someone else's chat (a member's, a website visitor's) goes only
 /// to a process that runs the call's harness in the sandbox, or (user decision 2026-12-04)
-/// through a route whose owner acknowledged it runs unsandboxed; only the link owner's own chats
+/// through a route whose owner acknowledged it runs unsandboxed, except someone else's hidden Chat
+/// designer chat (`sandbox_only`, docs/designer-agent.md); only the link owner's own chats
 /// may reach any other. A call without the mark is not the owner's (fail closed). `route` is
 /// None for a process that reports no routes (an older client).
 fn may_take(call: &Value, route: Option<&Route>, confined: &[String]) -> bool {
@@ -366,7 +367,8 @@ fn may_take(call: &Value, route: Option<&Route>, confined: &[String]) -> bool {
     call["owner_chat"] == true
         || match route {
             Some(route) => {
-                route.sandbox == "off-acknowledged" || (route.sandbox == "on" && sandboxed)
+                (route.sandbox == "off-acknowledged" && call["sandbox_only"] != true)
+                    || (route.sandbox == "on" && sandboxed)
             }
             None => sandboxed,
         }
@@ -574,7 +576,7 @@ impl BridgeQueue for Queue {
             // never take it.
             if !call.owner_chat
                 && !confined_recently(&seen, provider, now(), &bridge())
-                && !open_recently(&seen, provider, now(), &bridge())
+                && (call.sandbox_only || !open_recently(&seen, provider, now(), &bridge()))
             {
                 return Err(typed_failure(
                     FailureKind::ModelUnavailable,
@@ -596,7 +598,8 @@ impl BridgeQueue for Queue {
             patient(|| db.put(&body_at, &body)).await?;
             let mut pending = json!({"id":id,"link":link,"session":call.session,"provider":provider,
                 "route":call.route,"agent_id":call.agent_id,"fork":call.fork,
-                "owner_chat":call.owner_chat,"clients":call.clients,"state":"pending","created":now()});
+                "owner_chat":call.owner_chat,"sandbox_only":call.sandbox_only,"clients":call.clients,
+                "state":"pending","created":now()});
             // Once stored, a client may take the call, so only a refused write is repeated.
             patient(|| {
                 pending["created"] = json!(now());
@@ -1995,6 +1998,7 @@ mod body_tests {
                         body: json!({"messages":[{"role":"user","content":"large request"}]}),
                         fork: false,
                         owner_chat: true,
+                        sandbox_only: false,
                         route: Some("main".into()),
                         agent_id: "shared_default".into(),
                         cancel: tokio_util::sync::CancellationToken::new(),
@@ -2305,6 +2309,27 @@ mod tests {
         assert!(kind(json!({"error":"crash"}))
             .2
             .starts_with("Bridge client failed"));
+    }
+
+    /// Someone else's hidden Chat designer chat (`sandbox_only`) is refused by an acknowledged
+    /// unsandboxed route that takes other people's chats, and taken by a sandboxed one.
+    #[test]
+    fn a_hidden_designer_chat_of_someone_else_never_reaches_an_acknowledged_route() {
+        let route = |sandbox: &str| super::Route {
+            id: "claude".into(),
+            provider: "claude_bridge".into(),
+            sandbox: sandbox.into(),
+            agents: vec![],
+            models: vec![],
+            facts: vec![],
+        };
+        let member = json!({"provider":"claude_bridge","owner_chat":false});
+        let designer = json!({"provider":"claude_bridge","owner_chat":false,"sandbox_only":true});
+        let open = route("off-acknowledged");
+        assert!(super::may_take(&member, Some(&open), &[]));
+        assert!(!super::may_take(&designer, Some(&open), &[]));
+        let confined = vec!["claude_bridge".to_owned()];
+        assert!(super::may_take(&designer, Some(&route("on")), &confined));
     }
 
     /// Bridge hardening: another person's chat goes only to a process that reported the sandbox

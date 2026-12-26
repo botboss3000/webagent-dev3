@@ -7,9 +7,6 @@ use axum::Extension;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
 use webagent_engine::due;
 
-/// The refusal when the assigned Designer could use a tool beyond its own.
-const TOOLS_BEYOND: &str = "Designer unavailable: it has tools beyond its own";
-
 /// What the page refuses to start a Designer session for.
 pub(crate) const NOT_HERE: &str = "This agent is used from the Chat designer";
 
@@ -76,17 +73,15 @@ async fn create_for(
     if identity["_role"] == "guest" {
         return Err(absent());
     }
-    // As for Broker Steward runs: a Designer that can use any tool beyond its own starts nothing.
+    // A hidden session's runs decide only the Designer's own tools (`DESIGNER_RUN_TOOLS`, read
+    // from the session's mark), so other tools on for the agent are left out, not refused. The
+    // log names them for the owner, who may want them off anyway.
     let beyond = tools_beyond(app, &designer).await?;
     if !beyond.is_empty() {
-        tracing::warn!(
-            count = beyond.len(),
-            "Designer agent has tools beyond its own; no session started"
+        tracing::info!(
+            tools = beyond.join(","),
+            "Designer agent: tools beyond its own are left out of its hidden sessions"
         );
-        return Err(ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            TOOLS_BEYOND.into(),
-        ));
     }
     create_with(app, identity, &designer, body).await
 }
@@ -209,7 +204,7 @@ async fn create_with(
                 value["execution_mode"] = json!(mode);
             }
             // Nobody can answer an approval here, so tools set to ask run, as in Auto (`for_execution_mode`). Off
-            // tools stay off, `tools_beyond` still holds, and `may_generate` limits the paid one.
+            // tools stay off, only `DESIGNER_RUN_TOOLS` are decided at all, and `may_generate` limits the paid one.
             value["unattended"] = json!(true);
         }
         if key.starts_with("session:") {
@@ -419,26 +414,6 @@ pub(crate) fn refuses_session(assigned: Option<&str>, agent: &str, designer_rout
 /// Whether an agent list shows `agent`: the assigned Designer only to those who manage it (owner, administrators).
 pub(crate) fn listed(assigned: Option<&str>, agent: &str, can_manage: bool) -> bool {
     can_manage || assigned != Some(agent)
-}
-
-/// Checks the Designer's tools again at each message to a hidden session, as at its creation: a tool turned on for
-/// the Designer afterwards stops it there too. Other sessions are not read.
-pub(crate) async fn admit_tools(
-    app: &App,
-    agent: &str,
-    session: &Value,
-) -> std::result::Result<(), ApiError> {
-    if session["designer_hidden"] != true {
-        return Ok(());
-    }
-    if !tools_beyond(app, agent).await?.is_empty() {
-        tracing::warn!("Designer agent has tools beyond its own; message refused");
-        return Err(ApiError(
-            StatusCode::SERVICE_UNAVAILABLE,
-            TOOLS_BEYOND.into(),
-        ));
-    }
-    Ok(())
 }
 
 fn admit_with(
@@ -809,8 +784,6 @@ pub(crate) mod tests {
             (status.as_u16(), message.as_str()),
             (404, refusal("unassigned")["message"].as_str().unwrap())
         );
-        assert_eq!(refusal("tools_beyond")["status"], 503);
-        assert_eq!(TOOLS_BEYOND, refusal("tools_beyond")["message"]);
         let record = proposal_record(
             "p",
             "r",
@@ -1529,11 +1502,11 @@ pub(crate) mod tests {
         assert!(check_proposal(&base, &json!({}), &propose(patch)).is_ok());
     }
 
-    /// The real Abilities page handler, read as the Designer's owner: an agent with other tools on is caught.
-    /// Through the real create route (the tool check included), as a Free member: a Designer with only its own
-    /// tools on makes a session, and the same Designer with one more tool on refuses with 503.
+    /// The real Abilities page handler, read as the Designer's owner: an agent with other tools on is caught for
+    /// the log. Through the real create and message routes, as a Free member: a Designer with one more tool on
+    /// still makes a session and takes its message, and that session's access decides the extra tool Off.
     #[tokio::test]
-    async fn a_member_gets_a_session_only_while_the_designer_has_only_its_own_tools() {
+    async fn a_hidden_session_leaves_out_tools_beyond_the_designers_own() {
         use webagent_access_host_storage::AccessPolicyStore;
         let (_root, app) = crate::runtime_tests::fixture().await;
         let (other, identity, mine) = member_with_agent(&app, "designerroute").await;
@@ -1581,31 +1554,34 @@ pub(crate) mod tests {
         .0;
         assert_eq!(made["agent_id"], "shared_default", "{made}");
         set(only_own(Some("file_read"))).await;
-        let refused = create_for(
+        assert_eq!(
+            tools_beyond(&other, "shared_default").await.unwrap(),
+            vec!["file_read".to_owned()]
+        );
+        let again = create_for(
             &other,
             &identity,
             Some("shared_default".into()),
             &body(&mine),
         )
-        .await
-        .unwrap_err();
-        assert_eq!(
-            (refused.0, refused.1.as_str()),
-            (StatusCode::SERVICE_UNAVAILABLE, TOOLS_BEYOND)
-        );
-        // The session made before the tool was turned on takes no message now either.
+        .await;
+        assert!(again.is_ok(), "{:?}", again.err().map(|e| e.1));
         let sid = made["id"].as_str().unwrap().to_owned();
         let message = || json!({"text": "warmer", "client_message_id": crate::uuid()});
-        let refused = crate::api::chat::send_message(other.clone(), sid.clone(), message())
-            .await
-            .unwrap_err();
-        assert_eq!(
-            (refused.0, refused.1.as_str()),
-            (StatusCode::SERVICE_UNAVAILABLE, TOOLS_BEYOND)
-        );
-        set(only_own(None)).await;
-        let sent = crate::api::chat::send_message(other.clone(), sid, message()).await;
+        let sent = crate::api::chat::send_message(other.clone(), sid.clone(), message()).await;
         assert!(sent.is_ok(), "{:?}", sent.err().map(|e| e.1));
+        let user = identity["_user_id"].as_str().unwrap();
+        let access = crate::shared_chat::live_access(&other.store, user, &sid, "shared_default")
+            .await
+            .unwrap();
+        assert_eq!(
+            access.only_tools,
+            Some(crate::access::authority::DESIGNER_RUN_TOOLS)
+        );
+        assert_eq!(
+            access.tool_decision("file_read", true, true).permission,
+            crate::access::Permission::Off
+        );
         let unassigned = create_for(&other, &identity, None, &body(&mine))
             .await
             .unwrap_err();

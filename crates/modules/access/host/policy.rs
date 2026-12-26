@@ -74,6 +74,63 @@ mod tests {
         assert!(store.live_access("admin", "shared_default").await.is_err());
     }
 
+    /// A hidden Chat designer session's access decides only the Designer's tools: every other
+    /// is Off even on an agent with every tool on, and a listed tool the owner turned off stays
+    /// off, also under the unattended mark.
+    #[tokio::test]
+    async fn a_hidden_designer_access_decides_only_its_list() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .create_admin_account("admin", "hash", "generation")
+            .await
+            .unwrap();
+        crate::runtime_tests::grant_fixture_levels(&store, "shared_default").await;
+        let mut open = store.live_access("admin", "shared_default").await.unwrap();
+        assert_ne!(
+            open.tool_decision("file_write", true, true).permission,
+            Permission::Off
+        );
+        open.only_tools = Some(crate::access::authority::DESIGNER_RUN_TOOLS);
+        let unattended = serde_json::json!({"execution_mode":"element","unattended":true});
+        for name in ["file_write", "publish_main_message", "task_list_write"] {
+            let decision = open.tool_decision(name, true, true);
+            assert_eq!(decision.permission, Permission::Off, "{name}");
+            assert_eq!(decision.reason, Reason::AgentDenied, "{name}");
+            let by_ability = open.tool_decision_for_abilities(name, &["base".into()], true, true);
+            assert_eq!(by_ability.permission, Permission::Off, "{name}");
+            assert_eq!(
+                by_ability.for_execution_mode(&unattended).permission,
+                Permission::Off,
+                "{name}"
+            );
+        }
+        assert_ne!(
+            open.tool_decision("load_skill", true, true).permission,
+            Permission::Off
+        );
+        let revision = store
+            .agent_tool_permissions("shared_default")
+            .await
+            .unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let off = [("load_skill".to_owned(), Permission::Off)].into();
+        store
+            .set_agent_tool_permissions("shared_default", revision, off)
+            .await
+            .unwrap();
+        let mut tightened = store.live_access("admin", "shared_default").await.unwrap();
+        tightened.only_tools = Some(crate::access::authority::DESIGNER_RUN_TOOLS);
+        assert_eq!(
+            tightened
+                .tool_decision("load_skill", true, true)
+                .for_execution_mode(&unattended)
+                .permission,
+            Permission::Off
+        );
+    }
+
     #[tokio::test]
     async fn live_access_restricts_pending_and_rechecks_revisions() {
         let root = tempfile::tempdir().unwrap();

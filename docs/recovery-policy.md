@@ -187,6 +187,8 @@ is offered only to a client that, within `client_online_seconds`, reported the s
 provider or a route its owner added as running without one (`"sandbox": "off-acknowledged"`); with none online it fails at once as "model unavailable" (so it moves to
 the backup model). The link owner's own chats go to any client. Claude, Gemini and Muse clients
 never report a sandbox, so they answer only their owner's chats unless their route is acknowledged that way.
+Someone else's hidden Chat designer chat is the exception: it goes only to a client reporting the
+sandbox, never through an acknowledged route (`bridge_sandbox_only`, docs/designer-agent.md).
 
 What the sandbox does not cover (residual risks):
 - It shares the computer's network: services listening on localhost, the local network and the

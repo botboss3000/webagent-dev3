@@ -106,7 +106,7 @@ test('a merge patch gives what the server gives (shared cases)', async () => {
 const SHARED_FILES = {
   'merge-patch.cases.json': '2f1e71b0d3709358f5b207f5c074ed678e6d84d4b68c829a4f907ac6a0d5a29c',
   'removed-controls.cases.json': 'd75643e32cf1b1bb6aae53de17b2757fa7377f4b238f9bbd15b195e81a52cae8',
-  'designer-answers.json': '575109af073767e4e38f42e987d64c5c9753dab06c953743a5e9ff1a9e54a0a0',
+  'designer-answers.json': '735442a5136f992af65ff0400e49b5a969050a8e5ee589dfd48fbc391b28a580',
 };
 test('the shared files are the agreed versions', async () => {
   const {readFile} = await import('node:fs/promises');

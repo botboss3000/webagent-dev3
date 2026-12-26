@@ -15,10 +15,6 @@
    "status": 404,
    "message": "Designer unavailable"
   },
-  "tools_beyond": {
-   "status": 503,
-   "message": "Designer unavailable: it has tools beyond its own"
-  },
   "over_limit": {
    "status": 403,
    "message_starts": "Message limit reached: "

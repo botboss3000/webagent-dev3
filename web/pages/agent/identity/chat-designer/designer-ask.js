@@ -13,8 +13,13 @@ export const UNLOCK_SECONDS = 15;
 const POLL_MS = 1000;
 /** How many unlock times a follow-up waits for the session's last run to end before giving up (its text is kept). */
 export const SETTLE_UNLOCKS = 4;
-// A paused run is over for the page too: nobody can continue a hidden session.
+// A paused run is over for the page too, unless it resumes by itself: a missing engine component (the server sends
+// `component_pause`), or an error that says so after the server's `public_error` (an app update, a provider retry, a
+// usage reset, a bridge client coming back). Nobody else can continue a hidden session.
 const TERMINAL = ['completed', 'failed', 'cancelled', 'interrupted', 'paused'];
+const RESUMES = /resumes automatically|automatic resume|retries automatically|retry is scheduled/i;
+const resumes = run => run.status === 'paused' && (run.component_pause != null || RESUMES.test(run.error || ''));
+const over = run => TERMINAL.includes(run.status) && !resumes(run);
 const RECENT = 3;
 const GROUP_NAMES = {mine: 'under your messages', replies: 'under replies', menu: 'sessions menu', swipe: 'session swipe', launcher: 'widget launcher'}; // results passed on to a new element's session
 
@@ -296,7 +301,7 @@ export function createAsk(host) {
         lost = false;
         mine.known = new Set((snapshot.runs || []).map(item => item.id));
         // Any run still working, also one this page never saw start (a queued message of a cancelled request).
-        const busy = (snapshot.runs || []).some(item => !TERMINAL.includes(item.status));
+        const busy = (snapshot.runs || []).some(item => !over(item));
         if (!busy) return true;
       } catch (failure) {
         if (gone(mine)) return false;
@@ -348,10 +353,11 @@ export function createAsk(host) {
           return;
         }
         const run = (snapshot.runs || []).find(item => item.id === mine.rid);
-        if (run && TERMINAL.includes(run.status)) {
+        if (run && over(run)) {
           results.set(mine.key, {error: run.status === 'completed' ? 'The Designer made no change. Try saying it another way.'
-            : ['failed', 'paused'].includes(run.status) ? 'The Designer could not finish this; try a simpler request.'
-              : 'The Designer could not finish (' + run.status + ').'});
+            : run.status === 'paused' && run.error ? 'The Designer stopped: ' + run.error
+              : ['failed', 'paused'].includes(run.status) ? 'The Designer could not finish this; try a simpler request.'
+                : 'The Designer could not finish (' + run.status + ').'});
           typed.set(mine.key, mine.text);
           end();
           return;

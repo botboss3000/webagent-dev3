@@ -604,6 +604,15 @@ impl<
                     // once, after its other inputs, and hands that one read to the visibility,
                     // the tool decision and the model grant. It read the same caller, session and
                     // agent three times before (inside the controls, here, inside the grant).
+                    // A hidden Chat designer run calls only the Designer's tools, whatever any
+                    // access read says: a second wall beside the access's own narrowing.
+                    // `designer_hidden` on a run is set only by message admission (prepare_message).
+                    if run["designer_hidden"] == true
+                        && !designer_tool(name, crate::tools::scout::judged_as(name, args))
+                    {
+                        tracing::warn!(tool = name, "hidden Chat designer run: tool refused");
+                        return Ok(false);
+                    }
                     let (mode_revision, mut visibility, state) =
                         app.ability_controls_parts(sid).await?;
                     let mode = app.session_mode(sid).await?;
@@ -683,5 +692,30 @@ impl<
             }
         };
         Ok(authorized)
+    }
+}
+
+/// Whether a hidden Chat designer run may call `name` (judged as `judged`).
+fn designer_tool(name: &str, judged: &str) -> bool {
+    let listed = webagent_access::authority::DESIGNER_RUN_TOOLS;
+    listed.contains(&name) && listed.contains(&judged)
+}
+
+#[cfg(test)]
+mod designer_tests {
+    use super::designer_tool;
+
+    /// A hidden Chat designer run calls only the Designer's list, also when a call is judged as
+    /// another tool.
+    #[test]
+    fn a_hidden_designer_run_calls_only_its_list() {
+        assert!(designer_tool("designer_propose", "designer_propose"));
+        assert!(designer_tool("load_skill", "load_skill"));
+        assert!(!designer_tool("file_write", "file_write"));
+        assert!(!designer_tool("designer_propose", "file_write"));
+        assert!(!designer_tool(
+            "publish_main_message",
+            "publish_main_message"
+        ));
     }
 }

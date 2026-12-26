@@ -807,7 +807,6 @@ async fn prepare_message_inner_body(
         .unwrap_or("shared_default")
         .to_owned();
     crate::api::designer::admit(&agent_id, &session)?;
-    crate::api::designer::admit_tools(app, &agent_id, &session).await?;
     let access =
         crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), id, &agent_id)
             .await

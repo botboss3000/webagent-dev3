@@ -281,6 +281,9 @@ pub struct BridgeCall {
     /// harness outside the bridge sandbox (personal-use mode); every other call is offered only
     /// to clients reporting the sandbox for the call's provider. Unknown means false.
     pub owner_chat: bool,
+    /// Someone else's hidden Chat designer chat: it goes only to a sandboxed client, never through
+    /// a route acknowledged to run unsandboxed (docs/designer-agent.md). Unknown means false.
+    pub sandbox_only: bool,
     /// The route of those clients that answers; None = any route of `provider`.
     pub route: Option<String>,
     /// The agent the call runs for: a route that lists agents answers only those.

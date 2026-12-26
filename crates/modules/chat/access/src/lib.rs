@@ -109,7 +109,25 @@ pub async fn live_access(
             access.refusal = None;
         }
     }
+    // Only the designer route writes the mark, and every session update keeps it as it was
+    // (crates/modules/chat/src/session.rs), so no person, fork or mode change sets or drops it.
+    if hidden_designer(store, sid).await? {
+        access.only_tools = Some(webagent_access::authority::DESIGNER_RUN_TOOLS);
+    }
     Ok(access)
+}
+
+/// Whether `sid` is a hidden Chat designer session, by its own record.
+pub async fn hidden_designer(store: &Store, sid: &str) -> Result<bool> {
+    if sid.is_empty() {
+        return Ok(false);
+    }
+    // The kept copy the run's other reads use (#503): asked at every tool decision.
+    Ok(
+        webagent_host_core::StoreCore::get_shared(store, &key("session", sid))
+            .await?
+            .is_some_and(|session| session["designer_hidden"] == true),
+    )
 }
 
 /// Whether the outside agent that started `run` (`run.outside`) may still have it done, read
