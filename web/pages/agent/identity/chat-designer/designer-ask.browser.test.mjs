@@ -146,6 +146,9 @@ try{
   await askTab().click();
   assert.equal(await calls('^/designer/sessions$'),0,'opening parts and the Ask tab makes no session');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
+  // The request box shows two lines of its example text, not one cut-off line.
+  assert.ok(await field().evaluate(n=>{const c=getComputedStyle(n);const line=parseFloat(c.lineHeight)||parseFloat(c.fontSize)*1.4;
+   return n.clientHeight-parseFloat(c.paddingTop)-parseFloat(c.paddingBottom)>=2*line-1;}),'the request box is two lines tall');
 
   // The first Send makes the hidden session for this element, with its component name, and locks the element.
   await sendText('Squarer corners please');
@@ -156,6 +159,11 @@ try{
   const madeShape=await page.evaluate(()=>stub.made);
   assert.deepEqual(sorted(madeShape),sorted(ANSWERS.session_made),'a made session has the server\'s keys');
   await pop.locator('.cd-ask-busy').waitFor();
+  // A waiting Send stays readable: not faded, and its text stands out from its background.
+  assert.ok(await pop.locator('.cd-ask-send').evaluate(n=>{const c=getComputedStyle(n);
+   const rgb=v=>(v.match(/[\d.]+/g)||[]).slice(0,3).map(Number).map(x=>{x/=255;return x<=.03928?x/12.92:((x+.055)/1.055)**2.4;});
+   const lum=v=>{const [r,g,b]=rgb(v);return .2126*r+.7152*g+.0722*b;};const [l1,l2]=[lum(c.color),lum(c.backgroundColor)].sort((x,y)=>y-x);
+   return n.disabled&&Number(c.opacity)===1&&(l1+.05)/(l2+.05)>=3;}),'the waiting Send is readable');
   await until(()=>page.locator('.cd-host [data-designer-busy]').count(),'the sample marks the element as busy');
   await optionsTab().click();
   await until(()=>pop.locator('.cd-pop-body').evaluate(n=>n.inert),'the options rest while the Designer works');
@@ -173,6 +181,10 @@ try{
   let rid=await lastRun();
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:4}}}}},'Made the corners squarer.',['Rounder','Softer colour']),rid);
   await pop.locator('.cd-ask-result').waitFor();
+  // On a phone the answer and its Undo stand clear of the page's Save bar, without a scroll by hand.
+  if(touch)await until(()=>page.evaluate(()=>{const bar=document.querySelector('[data-chat-designer] .save-shelf');
+   const undo=document.querySelector('.cd-pop .cd-ask-undo');if(!bar||bar.hidden||!undo)return false;
+   return undo.getBoundingClientRect().bottom<=bar.getBoundingClientRect().top+1&&undo.getBoundingClientRect().top>=0;}),'the answer and Undo are above the Save bar');
   assert.match(await pop.locator('.cd-ask-summary').textContent(),/squarer/);
   assert.match(await pop.locator('.cd-ask-changed').textContent(),/^Changed: .+/);
   assert.equal(await pop.locator('.cd-ask-chip').count(),2);

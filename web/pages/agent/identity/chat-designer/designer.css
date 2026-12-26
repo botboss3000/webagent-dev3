@@ -163,6 +163,10 @@
 .cd-pop-titles { flex: 1; min-width: 0; }
 .cd-pop-titles .ac-hint { margin: 2px 0 0; }
 .cd-pop-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
+/* On a phone the page's Save bar sits over the sheet's foot: room to scroll past it, and a scrolled-to answer
+   stops above it (save-shelf.js keeps --save-shelf-room). */
+.cd-pop.is-sheet .cd-pop-body { padding-bottom: calc(16px + var(--save-shelf-room, 0px));
+  scroll-padding-bottom: calc(12px + var(--save-shelf-room, 0px)); }
 .cd-pop.is-sheet { left: 0 !important; right: 0 !important; top: auto !important; width: 100%; max-height: none;
   border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom);
   box-shadow: 0 -10px 30px color-mix(in srgb, var(--bg-0) 45%, transparent); }
@@ -374,7 +378,11 @@ body.light-mode .cd-pop { color-scheme: light; }
 /* ---- the Ask tab (designer-ask.js) */
 .cd-ask { display: grid; gap: var(--space-2, 8px); padding: var(--space-2, 8px) 0; }
 .cd-ask-form { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2, 8px); align-items: end; }
-.cd-ask-field { width: 100%; resize: vertical; font: inherit; box-sizing: border-box; }
+/* Tall enough for its two-line example text at every width; .ac-input alone sets one line's height. */
+.cd-ask-field { width: 100%; resize: vertical; font: inherit; box-sizing: border-box; height: auto; min-height: calc(3 * 1.4em + 16px);
+  line-height: 1.4; }
+/* A waiting Send stays readable: no faded white-on-grey, the usual muted button colours instead. */
+.cd-pop .cd-ask-send:disabled { opacity: 1; background: var(--bg-2); color: var(--fg-3); border-color: var(--border-strong); }
 .cd-ask-busy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2, 8px);
   padding: var(--space-2, 8px); border: 1px solid var(--border-color, rgba(127, 127, 127, .35)); border-radius: 8px; }
 .cd-ask-task { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2, 8px); }

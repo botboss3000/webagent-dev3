@@ -621,6 +621,11 @@ export function createAsk(host) {
       for (const chip of result.chips || []) actions.append(button(chip, () => send(part, sub, chip, {fromChip: true}), 'ac-btn ac-btn-sm cd-ask-chip'));
       line.append(actions);
       box.append(line);
+      // A new answer is brought into view once, above a phone's Save bar (the sheet's scroll-padding).
+      if (!result.shown) {
+        result.shown = true;
+        requestAnimationFrame(() => { if (line.isConnected) line.scrollIntoView({block: 'nearest'}); });
+      }
     }
     return box;
   }
