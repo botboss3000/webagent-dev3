@@ -17,7 +17,7 @@
     }
   },
   "outside_agents": {
-    "enabled": false
+    "enabled": true
   },
   "pages": {
     "app": {
@@ -36,10 +36,10 @@
     "guest_archive_days": 365,
     "guest_archive_percent": 10,
     "guest_expiry_dry_run": false,
+    "guest_issue_reports_per_agent_per_day": 30,
+    "guest_issue_reports_per_day": 3,
     "guest_log_days": 90,
     "guests_per_address_per_day": 20,
-    "guest_issue_reports_per_day": 3,
-    "guest_issue_reports_per_agent_per_day": 30,
     "guests_per_browser_per_day": 5,
     "new_accounts_per_day": 50,
     "pairing_failures_per_minute": 20,
