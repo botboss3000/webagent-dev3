@@ -184,6 +184,7 @@
         "agent_users": 500,
         "agent_users_at_once": 9,
         "automations": 50,
+        "catalog_models": true,
         "compute_seconds_per_day": 18000,
         "guest_retention_days": 365,
         "new_guests_per_agent_per_day": 200,
