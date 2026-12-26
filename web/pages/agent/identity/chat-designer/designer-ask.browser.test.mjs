@@ -69,6 +69,8 @@ try{
      throw Object.assign(Error(state.goneAnswer.message),{status:state.goneAnswer.status});
     // `stub.stall` never answers one matching call, as a server that stopped answering.
     if(state.stall&&new RegExp(state.stall.url).test(url)&&method===state.stall.method){state.stall=null;return new Promise(()=>{});}
+    // `stub.slow` answers one matching call after `ms`, as a slow server.
+    if(state.slow&&new RegExp(state.slow.url).test(url)&&method===state.slow.method){const ms=state.slow.ms;state.slow=null;await new Promise(r=>setTimeout(r,ms));}
     if(state.fail&&new RegExp(state.fail.url).test(url)&&method===state.fail.method){const f=state.fail;state.fail=null;throw Object.assign(Error(f.message),{status:f.status});}
     if(url.endsWith('/chat-config/web')){
      if(method==='GET')return webView();
@@ -433,6 +435,48 @@ try{
   assert.equal(await pop.locator('.cd-ask-busy').count(),0,'the unanswered send unlocks');
   await wait(2500);
   assert.equal(await calls('/messages$'),posts+1,'an unanswered message is never sent again');
+  // The send's own time starts with the POST: after a follow-up waited longer than the unlock time for the last run,
+  // a slow but answered POST is no "could not confirm", and an unanswered one still gets its full time first.
+  await field().fill('');
+  await page.evaluate(()=>{stub.hold=true;});
+  await sendText('Rounder corners');
+  rid=await lastRun();
+  await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:7}}}}},'Rounder.'),rid);
+  await pop.locator('.cd-ask-undo').waitFor();
+  const before=await calls('/messages$');
+  await field().fill('A bit rounder');await pop.locator('.cd-ask-send').click();
+  await wait(2600); // the follow-up waits for the held run past one unlock time
+  assert.equal(await calls('/messages$'),before,'the follow-up waits for the last run');
+  await page.evaluate(r=>{stub.slow={url:'/messages$',method:'POST',ms:1500};stub.hold=false;stub.status[r]='completed';},rid);
+  await until(()=>calls('/messages$').then(n=>n===before+1),'the follow-up is sent once the run ended');
+  await wait(1800);
+  assert.equal(await pop.locator('.cd-ask-error').count(),0,'a slow, answered send after a long wait is no error');
+  const followed=await lastRun();
+  await page.evaluate(r=>propose(r,{},'Already round.'),followed);
+  await until(()=>pop.locator('.cd-ask-summary').textContent().then(t=>t==='Already round.'),'the follow-up is answered');
+  // A slow send: the element unlocks at the unlock time while the message is still on its way, and the request still
+  // finishes (an edit by hand after an early unlock puts the result behind Apply: the offline step above).
+  // The send starts late (it waits 1.2 s for the last run), so the element's time (2 s) ends while it is pending and
+  // its own time (2 s from the POST) does not.
+  await page.evaluate(()=>{stub.hold=true;});
+  await field().fill('');
+  await sendText('Pill first');
+  const heldRun=await lastRun();
+  await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:22}}}}},'Rounder first.'),heldRun);
+  await pop.locator('.cd-ask-undo').waitFor();
+  const slowStart=await page.evaluate(()=>stub.runs);
+  await field().fill('Make it pill shaped');await pop.locator('.cd-ask-send').click();
+  await wait(1200);
+  await page.evaluate(r=>{stub.slow={url:'/messages$',method:'POST',ms:1500};stub.hold=false;stub.status[r]='completed';},heldRun);
+  await wait(1100);
+  assert.equal(await page.evaluate(n=>stub.runs===n,slowStart),true,'the send is still pending');
+  assert.equal(await page.locator('.cd-host [data-designer-busy]').count(),0,'unlocked on time while the send is pending');
+  assert.equal(await pop.locator('.cd-ask-error').count(),0,'a pending send is no error at the unlock time: '+await pop.locator('.cd-ask-error').allTextContents());
+  await until(()=>page.evaluate(n=>stub.runs>n,slowStart),'the slow send arrives');
+  rid=await lastRun();
+  await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:30}}}}},'Pill shaped.'),rid);
+  await until(()=>pop.locator('.cd-ask-summary').textContent().then(t=>t==='Pill shaped.'),'the slow request still finishes');
+  assert.equal(await pop.locator('.cd-ask-error').count(),0,'no "could not confirm" for an answered send');
   await page.evaluate(()=>{stub.designer.unlock_seconds=1;});
   await field().fill('');
 

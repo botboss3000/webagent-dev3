@@ -228,6 +228,7 @@ export function createAsk(host) {
   function end() {
     if (!pending) return;
     clearTimeout(pending.timer);
+    clearTimeout(pending.postTimer);
     clearTimeout(pending.poll);
     pending = null;
     host.onLock(null);
@@ -264,15 +265,9 @@ export function createAsk(host) {
     if (!fromChip) typed.set(key, '');
     results.delete(key);
     mine.timer = setTimeout(() => {
+      // The element unlocks on time also while the message is still being sent; the send's own timer decides when
+      // to say it could not confirm it.
       if (pending !== mine) return;
-      // The message POST has not answered: it may or may not have arrived. Stop it if it does, and say so.
-      if (mine.posting) {
-        mine.cancelled = true;
-        results.set(key, {error: 'Could not confirm the request was sent. If it arrives it is cancelled; send again.'});
-        if (!fromChip) typed.set(key, text);
-        end();
-        return;
-      }
       // Making the element's session has not answered: nothing was sent yet.
       if (mine.making) {
         results.set(key, {error: 'The server did not answer. Check the connection and send again.'});
@@ -296,7 +291,20 @@ export function createAsk(host) {
       const message = isFresh => ({text: requestText(text, host.about(part, sub), isFresh ? recent : []), attachment_ids: [],
         client_message_id: crypto.randomUUID()});
       let sent;
-      mine.posting = true;
+      // The message POST gets a full unlock time of its own from when it starts (a wait for the last run may have used
+      // up the element's). Unanswered by then, it may or may not have arrived: say so, and stop it if it does.
+      const posting = () => {
+        clearTimeout(mine.postTimer);
+        mine.posting = true;
+        mine.postTimer = setTimeout(() => {
+          if (pending !== mine) return;
+          mine.cancelled = true;
+          results.set(key, {error: 'Could not confirm the request was sent. If it arrives it is cancelled; send again.'});
+          if (!fromChip) typed.set(key, text);
+          end();
+        }, (host.unlockSeconds?.() || UNLOCK_SECONDS) * 1000);
+      };
+      posting();
       try {
         sent = await host.request('/sessions/' + encodeURIComponent(sid) + '/messages', 'POST', message(fresh));
       } catch (failure) {
@@ -306,9 +314,11 @@ export function createAsk(host) {
         const again = await ensureSession(key, part);
         if (gone(mine)) return;
         mine.sid = again.sid;
+        posting();
         sent = await host.request('/sessions/' + encodeURIComponent(again.sid) + '/messages', 'POST', message(true));
       }
       mine.posting = false;
+      clearTimeout(mine.postTimer);
       mine.rid = sent.run_id || '';
       if (mine.rid) lastRun.set(mine.sid, mine.rid);
       mine.queued = !mine.rid && sent.delivery_state === 'queued';
@@ -325,6 +335,7 @@ export function createAsk(host) {
       watch(mine);
     } catch (failure) {
       mine.posting = false;
+      clearTimeout(mine.postTimer);
       if (gone(mine)) return;
       results.set(key, {error: failure.message || 'The request failed.'});
       if (!fromChip) typed.set(key, text);

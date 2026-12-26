@@ -29,7 +29,9 @@ stops the run; going offline unlocks the element and stops it once back online.
 A proposal arrives while its run is still finishing. A follow-up or chip to the same session therefore waits, with
 the element shown as working, until that run has ended; sent earlier, it would join that run and never be answered.
 A run that does not end within four unlock times gives up with "still finishing" and the typed text kept, and a
-cancel during the wait sends nothing, so neither counts a message. A message the server still queues is watched, not
+cancel during the wait sends nothing, so neither counts a message. Snapshot reads give up after one unlock time.
+The message itself is sent once and never again; it gets a full unlock time from when it is sent, and unanswered by
+then the page says it could not confirm the request was sent, keeps the text and cancels the request if it arrives. A message the server still queues is watched, not
 sent again: the first new run in the session is taken as its answer.
 
 A result enters the draft as one Undo step. Undo puts back only values still as the request set them. If the person
