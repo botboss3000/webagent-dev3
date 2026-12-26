@@ -298,11 +298,11 @@ The chat's files are loaded only after "Open". The transport sets `keepCopy: fal
 When the chat cannot be loaded, the page says so and offers "Try again", which reloads it: the link is not needed again.
 A reload in the same tab continues; closing the tab ends access. Above the chat a bar shows "Waiting for you: NEED", then "Nothing is waiting for you now. You can go back to NAME."
 
-Person with an account: the card says "An assistant you connected needs you. Open the chat to see what it needs." (no name: nobody has signed in yet) with "Open the chat". After the press the page goes to `/app?session_id=…`. The app already
-keeps that address for someone who is signed out and opens the chat after sign-in (`web/chat/chat.js`, `attach`; `web/shell/open-chat.js`), so no return address and no new `/app` parameter are
-needed. The step through our own page also avoids a trap: the sign-in cookie is SameSite=Strict and is not sent when another site opens `/app` directly; coming from `/handover` it is.
+Person with an account: the card says "An assistant you connected needs you. Open the chat to see what it needs." (no name: nobody has signed in yet) with "Open the chat". Somebody who is signed out, or a guest, signs in on this page first: the app would open them on the onboarding agent's chat, with the link spent. The link waits in this tab's
+storage meanwhile, and the page goes on by itself afterwards. Then it goes to `/app?session_id=…`; no new `/app` parameter is needed. The step through our own page also avoids a trap: the sign-in cookie is SameSite=Strict and is not sent when another site opens `/app` directly; coming from `/handover` it is.
 
 The three cards that say "Tell the agent …" (`chat-action-panel.js:197, 233, 311`) are corrected in F1 for every chat. The composer of a direct chat says "Message NAME" with the line "NAME reads this with its next step."
+A direct call writes no message, so its question and its line of tool calls belong to no message of the chat. The page shows a question after what the person had typed when it was asked, else first of all (`web/chat/transcript/placement.js`), and the calls after what the person had typed when they began (`web/chat/elements/index.js`, for administrators as everywhere; the newest 2,000 journal steps when the page opens). `web/chat/session/outside-chat.js` marks the list (`data-direct`).
 
 ### 6.3 The page credential on the existing chat routes
 

@@ -430,6 +430,30 @@ async fn a_cancelled_call_did_not_run_and_a_finished_one_keeps_its_result() {
     assert!(answer.result.unwrap().text.contains("saved"));
 }
 
+/// The question that a call asked is taken back with the call: the caller reads that it was
+/// cancelled, and the person no longer sees it open.
+#[tokio::test]
+async fn a_cancelled_question_is_closed_for_the_person_too() {
+    let (_root, app, from, sid) = direct().await;
+    let question = json!({"component_id":"colour","type":"choice","title":"Colour",
+        "expected_revision":0,"data":{"prompt":"Which one?",
+            "options":[{"id":"a","label":"Blue"},{"id":"b","label":"Red"}]}});
+    let call = start(&app, &from, &sid, "ask_user_form", &question).await;
+    execute(&app, &call.run_id).await;
+    let asked = read(&app, &from, &call.run_id, "1").await;
+    assert_eq!(asked.state, Stand::WaitingForPerson, "{asked:?}");
+    let answer = cancel(&app, &Tools, &from, &call.run_id, "2").await;
+    let answer = answer.unwrap().unwrap();
+    assert_eq!((answer.state, answer.result), (Stand::NotRun, None));
+    assert_eq!(
+        answer.text.unwrap(),
+        "It was cancelled before the person answered."
+    );
+    let card = app.store.base_component(&sid, "colour").await.unwrap();
+    let state = &card.unwrap()["artifact"]["lifecycle"]["user_state"];
+    assert_eq!(state, "dismissed");
+}
+
 /// The list holds what the agent has, less what makes no sense outside, and says of each tool
 /// what a caller has to know.
 #[tokio::test]

@@ -12,8 +12,8 @@ mod wait;
 
 pub use admit::{start_call, Call, NotStarted, Reason, Started};
 pub use wait::{
-    cancel, follow_call, glance, is_call, stop_call, wait_call, waits_for, Answer, Glance, Part,
-    State,
+    cancel, follow_call, glance, is_call, stop_call, take_back, wait_call, waits_for, Answer,
+    Glance, Part, State,
 };
 
 use serde_json::Value;

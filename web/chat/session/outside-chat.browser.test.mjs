@@ -3,6 +3,7 @@
 //   - a direct chat says who reads the message; an unread one is marked until it is delivered;
 //   - Stop goes to the server's whole-chat stop, never run by run; "Let NAME continue" ends it;
 //   - the agent's name is text, also when it is markup, and nothing is wider than the page;
+//   - a question of a direct call shows, although its run has no message, and calls stand by time;
 //   - an ask chat has the card only, and an ordinary chat has none of this.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -42,7 +43,7 @@ const access = { can_send: true, can_control: true, can_manage_queue: true };
 // What the server holds, changed by the page's own requests.
 window.server = null;
 const snapshot = () => ({ session: server.session, messages: server.messages, runs: server.runs,
-  last_seq: server.messages.length, history_revision: 0, access, components: [], queue: [], ...(server.outside ? { outside: server.outside } : {}) });
+  last_seq: server.messages.length, history_revision: 0, access, components: server.components || [], queue: [], ...(server.outside ? { outside: server.outside } : {}) });
 const request = async (url, method = 'GET', body) => {
   if (method !== 'GET') calls.push({ url, method, body });
   if (url === '/auth/me') return { user_id: 'u1' };
@@ -181,6 +182,26 @@ for (const width of [390, 1280]) for (const light of [false, true]) {
     assert.deepEqual(presses, [{ request_id: 'request-1' }, { request_id: 'request-1' }]);
   }));
 }
+
+for (const width of [390, 1280]) test(`a question of a direct call shows at ${width} px, in a chat without a message and after one`, () => withPage(width, false, async (page, shot) => {
+  const question = { after_seq: 0, run_id: 'r1', created_at: 1766599990500, revision: 1, component: { id: 'colour', type: 'choice', authority: 'user_reply',
+    placement: 'inline', title: 'Colour', lifecycle: {}, data: { prompt: 'Which colour?', options: [{ id: 'option-1', label: 'Blue' }, { id: 'option-2', label: 'Red' }] } } };
+  const run = { id: 'r1', session_id: 's1', status: 'completed', created_at: 1766600050 };
+  const label = { name: 'Claude', way: 'mcp_tools' };
+  await page.evaluate((state) => openChat(state), chat(label, { messages: [], runs: [run], components: [question] }));
+  await page.getByText('Which colour?').waitFor();
+  const blue = page.getByText('Blue', { exact: true });
+  assert.ok(await blue.isVisible() && await fits(page));
+  await shot('question');
+  const order = () => page.evaluate(() => [...document.querySelectorAll('#chat-messages-inner > *')].map((node) => node.dataset.componentId || node.dataset.publicId).filter(Boolean));
+  // What the person types later stands under it, also after the page is opened anew.
+  const later = chat(label).messages;
+  await page.evaluate((messages) => { server.messages = messages; return poll(); }, later);
+  await page.evaluate((state) => openChat(state), chat(label, { runs: [run], components: [question, { ...question, created_at: 1766600050500, component: { ...question.component, id: 'second' } }] }));
+  await page.getByText('And keep the old file.').waitFor();
+  await page.waitForFunction(() => [...document.querySelectorAll('[data-component-id]')].every((node) => !node.hidden));
+  assert.deepEqual(await order(), ['colour', 'm1', 'second', 'm2']);
+}));
 
 test('a long name that is markup stays text on a phone', () => withPage(390, false, async (page, shot) => {
   const name = '<img src=x onerror="window.hacked=1">' + 'W'.repeat(60);

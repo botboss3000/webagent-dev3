@@ -15,7 +15,8 @@ use webagent_files_host_storage::attachments::AttachmentStoreExt;
 use webagent_host_core::{digest, key, now, uuid, ApiError};
 use webagent_outside_agents::{Connection, Standing, Way};
 use webagent_outside_agents_host_storage::still_open;
-use webagent_person_requests::requests::{cancel_waiting, followed, TaskView, Waiting};
+use webagent_outside_run::take_back;
+use webagent_person_requests::requests::{followed, TaskView, Waiting};
 use webagent_storage::revisions::unlisted;
 
 /// Bytes of one message.
@@ -426,7 +427,7 @@ pub async fn cancel<P: ChatPort>(
             .await?;
     }
     // A run that ended may still wait for the person's answer, which would start the next one.
-    if has_ended(app, &run).await? && cancel_waiting(&app.store, &run).await? {
+    if has_ended(app, &run).await? && take_back(app, chat, &run).await? {
         store::set_state(pool, &row, State::Cancelled, None).await?;
     }
     read(app, chats, from, id).await

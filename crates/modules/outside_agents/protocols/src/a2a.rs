@@ -108,7 +108,7 @@ impl Call {
             json.as_deref(),
             Some("application/json" | "application/a2a+json")
         ) {
-            let fault = Fault::plain(INVALID_REQUEST, "Send Content-Type: application/json");
+            let fault = Fault::content("Send Content-Type: application/json");
             return Err((StatusCode::UNSUPPORTED_MEDIA_TYPE, fault));
         }
         let body = to_bytes(body, MAX_BODY).await.map_err(|_| {

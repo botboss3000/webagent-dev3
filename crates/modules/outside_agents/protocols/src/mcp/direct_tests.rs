@@ -30,7 +30,7 @@ fn a_tool_is_described_with_what_a_caller_has_to_know_and_nothing_else() {
         ["annotations", "description", "inputSchema", "name", "title"]
     );
 
-    let bare = entry(json!({"name":"get_time","description":"The time.","effect":"read"}));
+    let bare = entry(json!({"name":"get_time","description":"The time","effect":"read"}));
     assert_eq!(bare["description"], "The time.");
     assert_eq!(bare["annotations"], hints(true, false, false, true));
     assert_eq!(bare["inputSchema"]["type"], "object");

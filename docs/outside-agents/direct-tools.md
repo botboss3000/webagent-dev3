@@ -243,6 +243,7 @@ Per-run command limits (2 at once, 3,600 s) mean nothing with one call per run; 
 | `completed` with row `tool:{call_id}` in `interactions` | `finished` | the tool's own result; `is_error` true when its status is denied, rejected, error, failed or held |
 | `completed` without that row | `not_run` | "The app was changed before this ran. Send it again." (only after a rollback) |
 | `cancelled` (or `stopped` / `failed` left by an older release), nothing dispatched | `not_run` | the saved reason (connection ended, switched off, stopped by the person) |
+| `completed`, and `cancel_request` took back what it had asked the person | `not_run` | "It was cancelled before the person answered." |
 | the run's saved status is `recovery` with `uncertain: true` (a write was going when it was cancelled or cut off; `command` in `src/api/chat.rs` ~:626 saves that, and the index shows it as `parked`) | `outcome_unknown` | "It may have taken effect. Check before sending it again." |
 
 For index `parked` the saved run is read once to tell a waiting card from `recovery`. **The row `tool:{call_id}` is looked for first in every end state**: a cancel that lands after the result was saved still gives `finished` with that result, and the text "It had already finished when the cancel arrived."

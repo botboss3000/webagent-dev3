@@ -207,6 +207,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const outside = mountOutsideChat({
     composer, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
     sessionId: session.id, request, canControl: () => access.canControl(), refresh: () => progress.poll(),
+    placePanels: () => transcript.placeCards(),
   });
   // The Chat options details rows: sub-agents, tasks, builds, artifacts, actions and Main Notes.
   const details = mountDetails({

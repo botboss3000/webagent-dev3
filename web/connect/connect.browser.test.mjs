@@ -112,7 +112,6 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['deskto
 
   test(`${name}: signed out, the sign-in screen opens without a guest button`, async (t) => {
     const page = await open(t, { signedIn: false, shown: { state: 'sign_in', way: 'mcp_agent', client: SHOWN.client } });
-    await page.locator('[data-private-access-reveal]').click();
     await page.locator('#login-username').waitFor();
     await page.waitForLoadState('networkidle');
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sign-in-${name}.png` });
@@ -193,7 +192,6 @@ for (const [name, viewport] of [['phone', { width: 390, height: 844 }], ['deskto
       await page.getByRole('alert').getByText('This agent is busy, try later').waitFor();
       if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/busy-${name}-${theme}.png`, fullPage: true });
       await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-      await page.locator('[data-private-access-reveal]').click();
       await page.locator('#login-username').waitFor();
       await page.waitForLoadState('networkidle');
       assert.ok(await page.locator('#guest-login').isHidden());

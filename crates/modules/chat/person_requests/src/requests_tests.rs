@@ -444,8 +444,13 @@ async fn a_late_answer_starts_nothing_for_cancelled_work() {
     let opened = crate::open_panel(&store, "s", &panel("r")).await.unwrap();
     assert_eq!(opened, crate::Opened::Opened);
     let id = request_id("r");
-    assert!(cancel_waiting(&store, "r").await.unwrap());
-    assert!(!cancel_waiting(&store, "r").await.unwrap());
+    assert_eq!(cancel_waiting(&store, "r").await.unwrap(), [id.clone()]);
+    assert!(cancel_waiting(&store, "r").await.unwrap().is_empty());
+    let view = task_view(&store, "r").await.unwrap();
+    let Some(TaskView::Finished { outcome, .. }) = view else {
+        panic!("{view:?}")
+    };
+    assert_eq!(outcome.unwrap()["cancelled"], true);
     let mut tx = store.pool.begin().await.unwrap();
     assert_eq!(outside_of(&mut tx, &store, &id).await.unwrap(), None);
     assert!(!form_answered_in(&mut tx, &store, &id).await.unwrap());

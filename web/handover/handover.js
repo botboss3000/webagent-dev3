@@ -1,8 +1,10 @@
 // The page behind an outside agent's link (docs/outside-agents/handover.md 6.2). The link's secret
 // stands after `#`, so it reaches no server log; it leaves the address bar before this page asks
 // the server anything. A visitor's link opens the one chat it is for, in this tab only. The link
-// of a person with an account only names the chat, and the app's own sign-in decides.
-const sent = window.location.hash.slice(1);
+// of a person with an account only names the chat, and the app's own sign-in decides: this page
+// asks for it first, as the app would open a signed-out browser on another agent's chat.
+const LINK = 'webagent.handover.link';
+const sent = window.location.hash.slice(1) || beforeSignIn();
 window.history.replaceState(null, '', window.location.pathname);
 
 import { requestTouchVibration } from '../components/vibrate/vibrate.js';
@@ -23,6 +25,19 @@ document.documentElement.style.colorScheme = light ? 'light' : 'dark';
 
 // Another link opened in this same tab changes only the part after `#`.
 window.addEventListener('hashchange', () => window.location.reload());
+
+/** The link that waited in this tab for a finished sign-in, which reloads the page. */
+function beforeSignIn() {
+  try { return sessionStorage.getItem(LINK) || ''; } catch { return ''; }
+}
+
+function keepLink(link) {
+  try {
+    if (link) sessionStorage.setItem(LINK, link);
+    else sessionStorage.removeItem(LINK);
+    return true;
+  } catch { return false; }
+}
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -92,12 +107,31 @@ function visitorCard(shown) {
   }), node('p', 'Only open this if you asked your assistant to do something.', 'handover-quiet'));
 }
 
-function accountCard() {
-  card.replaceChildren(node('h1', 'An assistant you connected needs you'), node('p', 'Open the chat to see what it needs.'),
-    ...action('Open the chat', async () => {
-      const { session_id: id } = await step('open');
-      window.location.assign('/app?session_id=' + encodeURIComponent(id));
-    }));
+/** Whether somebody with an account is signed in here; a guest has none. */
+async function hasAccount() {
+  try {
+    return (await call('/auth/me', { credentials: 'same-origin' })).role !== 'guest';
+  } catch (error) {
+    if (error.status === 401) return false;
+    throw error;
+  }
+}
+
+async function accountCard() {
+  const [status, button] = action('Open the chat', async () => {
+    // The link works once, so it is not spent before the sign-in. Without storage the app asks.
+    if (!await hasAccount() && keepLink(sent)) {
+      const { showSignIn } = await import('../shell/sign-in/sign-in.js');
+      await showSignIn({ guest: false });
+      return;
+    }
+    const { session_id: id } = await step('open');
+    keepLink('');
+    window.location.assign('/app?session_id=' + encodeURIComponent(id));
+  });
+  card.replaceChildren(node('h1', 'An assistant you connected needs you'), node('p', 'Open the chat to see what it needs.'), status, button);
+  // Back from the sign-in: the button was pressed before it.
+  if (beforeSignIn() && await hasAccount()) button.click();
 }
 
 /** Whether the page has ended or could not show its chat: nothing asks the server any more. */
@@ -195,10 +229,12 @@ async function showChat(page) {
 async function start() {
   if (sent) {
     try {
+      if (sent !== beforeSignIn()) keepLink('');
       const shown = await step('inspect');
       if (shown.who === 'visitor') visitorCard(shown);
-      else accountCard();
+      else await accountCard();
     } catch (error) {
+      keepLink('');
       closed('This link cannot be opened', error.message);
     }
     return;

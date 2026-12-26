@@ -20,6 +20,8 @@ pub const HUMAN: &str = "human";
 /// How long a panel, form or help request waits, in seconds: as long as an approval does by
 /// default (`tools.approval_expiry_seconds`).
 const WAITS: u64 = 86_400;
+/// How a request ended that its outside agent took back.
+const CANCELLED: &str = "It was cancelled before the person answered.";
 /// Runs one piece of work is followed over at most.
 const FOLLOWED: usize = 32;
 /// How long a settled row is kept, in seconds.
@@ -344,9 +346,9 @@ async fn stored(
         .transpose()
 }
 
-/// End what run `run_id` still waits for because its outside agent cancelled the work. True when
-/// something waited.
-pub async fn cancel_waiting(store: &StoreCore, run_id: &str) -> Result<bool> {
+/// End what run `run_id` still waits for because its outside agent cancelled the work. The ids
+/// of the requests that waited.
+pub async fn cancel_waiting(store: &StoreCore, run_id: &str) -> Result<Vec<String>> {
     let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
     let ids: Vec<String> =
         sqlx::query_scalar("SELECT id FROM person_requests WHERE run_id=? AND state='waiting'")
@@ -354,10 +356,11 @@ pub async fn cancel_waiting(store: &StoreCore, run_id: &str) -> Result<bool> {
             .fetch_all(&mut *tx)
             .await?;
     for id in &ids {
-        settle_in(&mut tx, store, id, State::Cancelled, &json!({})).await?;
+        let outcome = json!({"text":CANCELLED,"cancelled":true});
+        settle_in(&mut tx, store, id, State::Cancelled, &outcome).await?;
     }
     tx.commit().await?;
-    Ok(!ids.is_empty())
+    Ok(ids)
 }
 
 /// Whether the outside agent cancelled the work request `id` belongs to: what the person still

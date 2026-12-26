@@ -53,6 +53,9 @@ fn entry(mut tool: Value) -> Value {
         first.make_ascii_uppercase();
     }
     let mut description = tool["description"].as_str().unwrap_or_default().to_owned();
+    if !description.is_empty() && !description.ends_with(['.', '!', '?', ')']) {
+        description.push('.');
+    }
     for (field, text) in [
         ("has_guide", " Has a guide."),
         ("asks_person", " A person is asked first."),

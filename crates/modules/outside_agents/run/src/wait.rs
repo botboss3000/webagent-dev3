@@ -12,7 +12,8 @@ use webagent_host_core::{key, ApiError, StoreCore};
 use webagent_outside_agents::{Connection, Standing};
 use webagent_outside_agents_host_storage::still_open;
 use webagent_person_requests::messages::{take, Message};
-use webagent_person_requests::requests::{cancel_waiting, task_view, TaskView, Waiting};
+use webagent_person_requests::requests::{cancel_waiting, form_row, task_view, TaskView, Waiting};
+use webagent_person_requests::{close_panel, Outcome};
 
 /// How often a waiting call looks, at first and once most calls would be over.
 const LOOK: Duration = Duration::from_millis(200);
@@ -76,7 +77,7 @@ pub struct Answer {
 pub struct Glance {
     pub request_id: String,
     pub state: State,
-    /// It ended before its tool ran because somebody cancelled it.
+    /// It ended before its tool ran, or before the person answered, because somebody cancelled it.
     pub cancelled: bool,
     pub waiting: Option<Waiting>,
     /// In Unix seconds, like `changed_at`.
@@ -100,6 +101,8 @@ pub(crate) struct Seen {
     pub run: Value,
     pub state: State,
     text: Option<String>,
+    /// Somebody cancelled it before it was done.
+    cancelled: bool,
     /// The whole result, and whether it is an error.
     result: Option<(String, bool)>,
     waiting: Option<Waiting>,
@@ -157,7 +160,7 @@ pub async fn glance(
     Ok(seen.map(|seen| Glance {
         request_id: run_id.to_owned(),
         state: seen.state,
-        cancelled: seen.state == State::NotRun && seen.run["status"] == "cancelled",
+        cancelled: seen.cancelled,
         waiting: seen.waiting,
         created_at: seen.run["created_at"].as_i64().unwrap_or_default(),
         changed_at: seen.run["updated_at"].as_i64().unwrap_or_default(),
@@ -260,15 +263,39 @@ pub async fn stop_call<P: ToolPort>(
         return Ok(false);
     };
     if matches!(seen.state, State::Running | State::WaitingForPerson) {
+        let chat = seen.run["session_id"].as_str().unwrap_or_default();
         if !has_ended(&seen.run) {
-            let chat = seen.run["session_id"].as_str().unwrap_or_default();
             let request = format!("outside-cancel-{run_id}");
             tools.stop_run(app, chat, run_id, &request).await?;
         }
         // A tool that asked the person has ended by then; its request must not stay open.
         let run = app.store.run_fields(&key("run", run_id)).await?;
         if run.is_some_and(|run| has_ended(&run)) {
-            cancel_waiting(&app.store, run_id).await?;
+            take_back(app, chat, run_id).await?;
+        }
+    }
+    Ok(true)
+}
+
+/// Take back what run `run_id` of chat `chat` still asks the person for, and close it on their
+/// screen. True when something waited.
+pub async fn take_back(app: &App, chat: &str, run_id: &str) -> anyhow::Result<bool> {
+    let store = &app.store;
+    let asked = cancel_waiting(store, run_id).await?;
+    if asked.is_empty() {
+        return Ok(false);
+    }
+    for id in &asked {
+        close_panel(store, chat, id, &Outcome::Closed).await?;
+    }
+    for card in store.base_chat_components(chat).await? {
+        let id = card["component"]["id"].as_str().unwrap_or_default();
+        let revision = card["revision"].as_u64().unwrap_or_default();
+        if asked.contains(&form_row(chat, id, revision)) {
+            let note = "The outside agent took this question back.";
+            store
+                .base_component_settle(chat, id, &Value::Null, note)
+                .await?;
         }
     }
     Ok(true)
@@ -387,6 +414,7 @@ pub(crate) async fn look(store: &StoreCore, run_id: &str) -> anyhow::Result<Opti
                 run,
                 state: State::WaitingForPerson,
                 text: None,
+                cancelled: false,
                 result: None,
                 waiting: Some(waiting),
             }));
@@ -424,6 +452,7 @@ fn unfinished(run: Value, waits: bool) -> Seen {
             }
             .to_owned(),
         ),
+        cancelled: false,
         result: None,
         waiting: None,
     }
@@ -450,6 +479,17 @@ async fn output(store: &StoreCore, run_id: &str, call_id: &str) -> anyhow::Resul
 /// A run that is over. A stored result counts before everything else: the tool ran, however
 /// the run ended afterwards. `outcome` is how the person settled what the call had asked for.
 fn ended(run: Value, output: Option<String>, outcome: Option<&Value>) -> Seen {
+    // It asked the person, and that question was taken back: its result only says that it asked.
+    if let Some(outcome) = outcome.filter(|outcome| outcome["cancelled"] == true) {
+        return Seen {
+            text: outcome["text"].as_str().map(str::to_owned),
+            run,
+            state: State::NotRun,
+            cancelled: true,
+            result: None,
+            waiting: None,
+        };
+    }
     let (state, text, result) = match output {
         Some(output) => {
             let value: Value = serde_json::from_str(&output).unwrap_or_default();
@@ -485,6 +525,7 @@ fn ended(run: Value, output: Option<String>, outcome: Option<&Value>) -> Seen {
         None => (State::NotRun, Some(why_not_run(&run)), None),
     };
     Seen {
+        cancelled: state == State::NotRun && run["status"] == "cancelled",
         run,
         state,
         text,
@@ -634,6 +675,14 @@ mod tests {
         assert_eq!(
             seen.result,
             Some(("The person connected the account.".to_owned(), false))
+        );
+        let asked = json!({"status":"success","output":"opened"}).to_string();
+        let outcome = json!({"text":"It was cancelled.","cancelled":true});
+        let seen = ended(run("completed"), Some(asked), Some(&outcome));
+        assert_eq!((seen.state, seen.cancelled), (State::NotRun, true));
+        assert_eq!(
+            (seen.text.as_deref(), seen.result),
+            (Some("It was cancelled."), None)
         );
     }
 

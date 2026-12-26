@@ -78,24 +78,37 @@ async fn follow<P: ChatPort>(
         _ => String::new(),
     };
     for (ask, connection) in asks {
-        let Some(caller) = Caller::stored(app, origin.to_owned(), &connection).await? else {
-            store::drop_connection(pool, &connection).await?;
-            continue;
-        };
-        // One ask that cannot be read holds up no other.
-        match read(&caller.app, chats, &caller.connection, &ask).await {
-            Ok(Some(found)) => {
-                // Told once for each request to the person, also for a second one while the
-                // state stays the same.
-                if let Some(waiting) = &found.waiting {
-                    let mut db = pool.acquire().await?;
-                    let event = format!("waiting:{}", waiting.id);
-                    store::stage(&mut db, &ask, &event, seconds()).await?;
-                }
-            }
-            Ok(None) => {}
-            Err(error) => tracing::warn!(status = %error.0, "An ask with a call-back not read"),
+        // One ask, or one account that does not open, holds up no other.
+        if let Err(error) = follow_one(app, chats, origin, &ask, &connection).await {
+            tracing::warn!(%error, "An ask with a call-back not followed");
         }
+    }
+    Ok(())
+}
+
+async fn follow_one<P: ChatPort>(
+    app: &App,
+    chats: &P,
+    origin: &str,
+    ask: &str,
+    connection: &str,
+) -> Result<()> {
+    let pool = &app.store.app_pool;
+    let Some(caller) = Caller::stored(app, origin.to_owned(), connection).await? else {
+        return store::drop_connection(pool, connection).await;
+    };
+    match read(&caller.app, chats, &caller.connection, ask).await {
+        Ok(Some(found)) => {
+            // Told once for each request to the person, also for a second one while the state
+            // stays the same.
+            if let Some(waiting) = &found.waiting {
+                let mut db = pool.acquire().await?;
+                let event = format!("waiting:{}", waiting.id);
+                store::stage(&mut db, ask, &event, seconds()).await?;
+            }
+        }
+        Ok(None) => {}
+        Err(error) => tracing::warn!(status = %error.0, "An ask with a call-back not read"),
     }
     Ok(())
 }

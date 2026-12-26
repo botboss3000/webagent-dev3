@@ -59,8 +59,8 @@ export async function showSignIn({ guest = true } = {}) {
     reveal.setAttribute('aria-expanded', 'true');
     $('login-username').focus({ preventScroll: true });
   };
-  // A sign-out reason is shown at once: the form opens instead of waiting for Sign in.
-  if (status.textContent) reveal.onclick();
+  // Opened after a press on Sign in (no guests), or with a sign-out reason: the form shows at once.
+  if (status.textContent || !guest) reveal.onclick();
 
   const passwordError = (message = '') => {
     const field = $('login-password');

@@ -1,12 +1,12 @@
 ---
-status: planned
+status: current
 summary: Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, releases
 ---
 
 # Build plan: outside agents use a WebAgent agent (MCP and A2A)
 
-Approved by the user on 2026-12-24 for building in small releases. **The switch for the whole app is off, so nothing can be used yet.** Each release marks its row in section 6 when it is done, and the
-last one changes this document's status. Statements about the app were checked by reading source at `9deb54c68` and `30a753214`, not by running it.
+Approved by the user on 2026-12-24 for building in small releases. **All parts are live. The switch for the whole app is off until the user turns it on**, except while a test runs. Each release marked its row in section 6 when it was done.
+Clients that work: section 7.1. Statements about the app were checked by reading source at `9deb54c68` and `30a753214`, not by running it.
 
 | Document | Holds |
 | --- | --- |
@@ -320,6 +320,21 @@ have a level switch on. The sidekick's test app is not used, except that a small
 | 5. Direct calls | guide loaded, long result in parts, same call sent twice, switch off during a call, an app restart by an ordinary release while a card waits |
 | 6. Clients | MCP conformance suite, MCP Inspector, Claude Code, `a2a-sdk`, A2A compatibility kit, call-back receiver. **By the user in their own accounts:** claude.ai and ChatGPT |
 | 7. Pages | consent, handover, lists, Abilities card, chip: phone width and desktop |
+
+### 7.1 Clients tried on the development app (2026-12-25)
+
+| Client | Way | Seen |
+| --- | --- | --- |
+| Claude Code (`claude -p`, address and token in an MCP configuration file) | both MCP ways | asks and gets the answer in the call; loads a guide, reads, corrects a refused form, hands the person the link |
+| MCP Inspector 2.20.0, command line | tools directly | lists and calls tools |
+| MCP conformance suite 0.2.0, versions 2026-07-28 and 2025-11-25 | tools directly | every failed scenario needs a sample tool, prompt or resource of the suite's own test server, which this app does not have. `resources/*` and `prompts/*` answer "Method not found" on purpose |
+| `a2a-sdk` 1.4.1 (Python) | A2A | card, send, stream, get, list, the signed-in card |
+| A2A test kit (`a2a-tck` at `5e6f37c`), rules marked "must", JSON-RPC | A2A | 51 passed, 12 failed: five need the kit's own sample agent, four send one `messageId` for different messages, which this app refuses; one reports the refused unknown `contextId` that its own text asks for; one stream timed out behind the test's buffering stand-in for sign-in, and streams were seen working with `a2a-sdk`. The last, the error code for a wrong `Content-Type`, was corrected to `-32005` |
+| A receiver made for the test | A2A call-backs | refused without the code; then "working" and "completed", signed |
+| claude.ai, ChatGPT | MCP | not tried yet: only the user can add them, in their own accounts |
+
+Seen by hand, at phone width: a visitor connects, answers over the link in another browser, writes a message, says "stop"; the same browser comes back as the same visitor and another one cannot; an account link signed out and
+signed in; the list under Manage account with Cancel. Also renewing, revoking, one level's switch off, five equal writes at once (one ran). Pressing Approve, entering a credential and "Let NAME continue" are left to the user, as only a person may decide those.
 
 ## 8. Switching everything off
 

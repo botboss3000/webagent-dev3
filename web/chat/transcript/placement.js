@@ -6,6 +6,8 @@
 // it then sits just before that row. An answered form keeps a short note in its place; its
 // completed copy stands in for the answer message (left out of the transcript), so the copy sits
 // just before the first row of the answer's run, and stays hidden until that row is drawn.
+// A chat of an outside agent's direct calls (`list.dataset.direct`, session/outside-chat.js) has
+// rows only for what the person typed: a panel stands after what they had typed by then, else first.
 
 // Whether the field with focus sits inside this card (false where there is no document).
 const holdsFocus = (card) => {
@@ -22,6 +24,9 @@ const placedAfter = (anchor, card) => {
   }
   return false;
 };
+
+// The same at the top of the list.
+const placedFirst = (list, card) => list.children[0] === card || placedAfter({ nextElementSibling: list.children[0] }, card);
 
 /** Moves every panel card in `list` to its place. `hasEarlier()` tells whether older rows are undrawn. */
 export function placeCards(list, hasEarlier = () => false) {
@@ -43,6 +48,19 @@ export function placeCards(list, hasEarlier = () => false) {
     after ||= rows.at(-1);
     if (!after && afterSeq > 0) {
       for (const node of list.children) if (!node.dataset.componentId && Number(node.dataset.seq) <= afterSeq) after = node;
+    }
+    if (!after && list.dataset?.direct) {
+      const shown = Number(card.dataset.componentCreated || 0) / 1000;
+      for (const node of list.children) if (node.dataset.publicId && Number(node.dataset.created) <= shown) after = node;
+    }
+    if (!after && list.dataset?.direct && !hasEarlier()) {
+      card.hidden = false;
+      const above = chained.get(null);
+      if (above ? !placedAfter(above, card) : !placedFirst(list, card)) {
+        if (!holdsFocus(card)) { if (above) above.after(card); else list.prepend(card); }
+      }
+      chained.set(null, card);
+      continue;
     }
     if (!after) {
       const next = afterSeq > 0 && !hasEarlier()

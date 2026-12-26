@@ -48,7 +48,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
-| [Build plan: outside agents use a WebAgent agent (MCP and A2A)](outside-agents.md) | Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, releases | planned |
+| [Build plan: outside agents use a WebAgent agent (MCP and A2A)](outside-agents.md) | Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, releases | current |
 | [Page previews at their own address](page-previews.md) | The separate web address for page previews (built, switched off - no address connected) — what it answers, how a preview is opened, its sample data and its settings. | current |
 | [Per-person message limits with an agent](person-limits.md) | Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Public pages: landing page and search tags](public-pages.md) | Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings | living |

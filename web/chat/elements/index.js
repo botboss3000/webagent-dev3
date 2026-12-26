@@ -130,6 +130,8 @@ async function refresh() {
   busy=true;const epoch=generation,id=session,before=error;let changed=false;
   try {
     const drawn=[...container?.children||[]].map(node=>node.dataset.publicId).filter(value=>value && !requested.has(value));
+    // Direct calls of an outside agent belong to no message: the newest of them are asked for.
+    if(cursor===null && container?.dataset.direct){const page=await get(base(id)+'/activity?view=summary&boundaries=');if(epoch!==generation)return;cursor=Math.max(0,page.cursor-DIRECT_STEPS);}
     // An empty window still needs a cursor for live changes.
     if(cursor===null && !drawn.length){const page=await get(base(id)+'/activity?view=summary&boundaries=');if(epoch!==generation)return;cursor=page.cursor;}
     for(let index=0;index<drawn.length;index+=100) {
@@ -164,6 +166,8 @@ async function refresh() {
 // activity seq (v3:activity-seq from the chat client). A changed seq, a reconnect, a run starting or
 // ending, or the tab becoming visible asks for the groups after the cursor, at most once per
 // PUSH_MIN_MS per tab and never while the tab is hidden. A failed read retries after RETRY_MS.
+// Journal steps back from the newest that a direct chat reads when it opens.
+const DIRECT_STEPS=2000;
 const PUSH_MIN_MS=2000,RETRY_MS=5000,ENDED=new Set(['completed','failed','cancelled']);
 function poke() {
   clearTimeout(timer);timer=0;
@@ -261,8 +265,12 @@ function paint() {
   const ordered=[...summaries.values()].sort((a,b)=>a.first_seq-b.first_seq);
   const lastGroup=ordered.at(-1), keep=new Set(), tails=new Map(), shown=new Map();
   for(const summary of ordered) {
-    const boundary=rows.get(summary.boundary_item_id);
-    if(!boundary) continue; // Its message is outside the drawn window.
+    const direct=container.dataset.direct&&!rows.has(summary.boundary_item_id);
+    // Its message is outside the drawn window, or there is none: a direct call stands after what the
+    // person had typed by then, or first of all.
+    const boundary=direct?typedBefore(summary):rows.get(summary.boundary_item_id);
+    if(!boundary && !direct) continue;
+    const place=direct?boundary:summary.boundary_item_id;
     keep.add(summary.id);
     let entry=nodes.get(summary.id);
     if(!entry) {
@@ -272,15 +280,15 @@ function paint() {
       watchOpening(entry.element);
       nodes.set(id,entry);
     }
-    const node=entry.element,group=displayed(summary,publicState.runs||[]);
+    const node=entry.element,group=displayed(direct?{...summary,boundary_quality:'recorded'}:summary,publicState.runs||[]);
     entry.update(group,{error:summary===lastGroup?error:'',active:progressActive && summary===lastGroup});shown.set(node,group);
-    const anchor=tails.get(summary.boundary_item_id) || boundary;
+    const anchor=tails.get(place) || boundary;
     // Moving a node out and back resets every scroller inside it, so leave placed nodes alone;
     // a folded cluster drawn between the message and its first group does not count as a gap.
-    const next=anchor.nextSibling;
+    const next=anchor?anchor.nextSibling:container.firstChild;
     const placed=next===node || (next?.classList?.contains('v3-activity-cluster') && next.nextSibling===node);
-    if(!placed) container.insertBefore(node,anchor.nextSibling);
-    tails.set(summary.boundary_item_id,node);
+    if(!placed) container.insertBefore(node,next);
+    tails.set(place,node);
   }
   // A group whose message left the drawn window goes, and so do the steps it downloaded.
   for(const [id,entry] of nodes) if(!keep.has(id)) {far?.unobserve(entry.element);entry.dispose();nodes.delete(id);forget(id);}
@@ -289,6 +297,11 @@ function paint() {
   app._reLandAnchor?.();
   // Newly drawn messages (window scroll, live replies) fetch their summaries right away.
   if([...rows.keys()].some(value=>value && !requested.has(value)))void refresh();
+}
+/** The last message the person had typed when this direct call began, or null. */
+function typedBefore(summary) {
+  const began=Number(publicState.runs?.find(run=>run.id===summary.run_id)?.created_at)||0;
+  return [...container.children].filter(node=>node.dataset.publicId&&Number(node.dataset.created)<=began).at(-1)||null;
 }
 // Folds each unbroken run of activity groups and background notice rows (until the agent's next
 // visible message) under one summary; members stay in place and show when it is expanded.

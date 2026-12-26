@@ -64,6 +64,8 @@ async function serve(request, response) {
     state.calls.push({ method: request.method, route, body: text ? JSON.parse(text) : null, bearer: request.headers.authorization });
     if (route === '/handover/inspect') return json(state.status, state.shown);
     if (route === '/handover/open') return json(200, { session_id: SESSION });
+    if (route === '/auth/me' && 'signedIn' in state) return state.signedIn ? json(200, { role: 'user', csrf_token: 'x' }) : json(401, { error: 'Sign in' });
+    if (route === '/auth/login') { state.signedIn = true; return json(200, { csrf_token: 'x' }); }
     if (route === '/handover/visit') {
       return json(200, {
         credential: 'wahp_test', expires_at: 1900000000, user_id: 'guest', session_id: SESSION, agent_id: 'helper', request_id: 'r1',
@@ -158,13 +160,29 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     });
 
     test(`${name}, ${colorScheme}: a person with an account is sent to the app`, async (t) => {
-      const page = await open(t, { shown: { who: 'account', state: 'waiting' } });
+      const page = await open(t, { shown: { who: 'account', state: 'waiting' }, signedIn: true });
       const button = page.getByRole('button', { name: 'Open the chat' });
       await button.waitFor();
       await shot(page, 'account');
       await button.click();
       await page.waitForURL(`${origin}/app?session_id=${SESSION}`);
-      assert.deepEqual(routes(), ['/handover/inspect', '/handover/open']);
+      assert.deepEqual(routes(), ['/handover/inspect', '/auth/me', '/handover/open']);
+    });
+
+    test(`${name}, ${colorScheme}: a signed-out person signs in first, and the link is spent after that`, async (t) => {
+      const page = await open(t, { shown: { who: 'account', state: 'waiting' }, signedIn: false });
+      await page.getByRole('button', { name: 'Open the chat' }).click();
+      const user = page.locator('#login-username');
+      await user.waitFor();
+      await shot(page, 'sign-in');
+      assert.ok(!routes().includes('/handover/open'));
+      assert.ok(!page.url().includes('#'));
+      await user.fill('someone');
+      await page.locator('#login-password').fill('any words');
+      await page.locator('#login-submit').click();
+      await page.waitForURL(`${origin}/app?session_id=${SESSION}`);
+      assert.equal(routes().filter((route) => route === '/handover/open').length, 1);
+      assert.equal(await page.evaluate(() => sessionStorage.getItem('webagent.handover.link')), null);
     });
 
     test(`${name}, ${colorScheme}: a refused link says why and offers nothing`, async (t) => {

@@ -6,7 +6,7 @@ import { createChatAction } from '../core/chat-action-panel.js';
 
 const STYLES = new URL('./outside-chat.css', import.meta.url).href;
 
-export function mountOutsideChat({ composer, band, list, sessionId, request, canControl, refresh }) {
+export function mountOutsideChat({ composer, band, list, sessionId, request, canControl, refresh, placePanels }) {
   let name = '', direct = false, unread = new Set(), held = '', card = null, plain = null, line = null;
   const field = () => composer.querySelector('.composer-input');
   // In a direct chat no agent of this app answers: the field and the line under it say who does.
@@ -70,6 +70,9 @@ export function mountOutsideChat({ composer, band, list, sessionId, request, can
           band.append(line);
           follow.observe(composer, { childList: true, subtree: true });
           address();
+          // Its questions and calls belong to no message (transcript/placement.js, elements/index.js).
+          list.dataset.direct = 'true';
+          placePanels?.();
         }
       }
       unread = new Set(data.outside.unread || []);
@@ -79,6 +82,7 @@ export function mountOutsideChat({ composer, band, list, sessionId, request, can
     paint,
     destroy() {
       follow.disconnect();
+      delete list.dataset.direct;
       card?.remove();
       line?.remove();
       if (plain !== null && field()) field().placeholder = plain;

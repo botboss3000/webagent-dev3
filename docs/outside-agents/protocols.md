@@ -150,7 +150,7 @@ The agent's name is in the tool's title. Its description goes into the descripti
 
 ### 4.3 `check_request` and `cancel_request`
 - `check_request` waits up to `WAIT` until the ask ended or the person is asked something new, then returns the same table. With `new_link` it answers at once. An id of another line, or an unknown one, answers isError "Unknown request_id". Asking again after the end returns the same answer for as long as the chat exists.
-- `cancel_request` calls the port's `stop_run`, which is `command(run, "cancel")` (`src/api/chat.rs:569`) with `client_request_id` = `outside-cancel-{ask id}`. Only this run stops, not the person's background work. An open waiting request is ended too. Already ended: ordinary result "Already finished", with the answer.
+- `cancel_request` calls the port's `stop_run`, which is `command(run, "cancel")` (`src/api/chat.rs:569`) with `client_request_id` = `outside-cancel-{ask id}`. Only this run stops, not the person's background work. An open waiting request is ended too, and its card in the chat is closed (`take_back` in the run crate). Already ended: ordinary result "Already finished", with the answer.
 
 ## 5. MCP "act as the agent"
 

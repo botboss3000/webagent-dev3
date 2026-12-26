@@ -52,6 +52,7 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
   row.className = `bubble-row bubble-row-${role}`;
   // publicId is the key the ported activity groups anchor to (web/chat/elements).
   if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
+  if (message.created_at) row.dataset.created = String(message.created_at);
   // Presented panels (chat/panels) follow the last row of the run that made them.
   if (message.run_id || message.turn_id) row.dataset.runId = message.run_id || message.turn_id;
   if (message.seq) row.dataset.seq = String(message.seq);
