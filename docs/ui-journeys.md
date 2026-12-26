@@ -185,6 +185,10 @@ container configuration provenance. Reference functions remain pending in
   destination, one-shot/cron creation, revisioned editing, pause/resume, run now,
   history, recycle/restore, partial-batch feedback, both themes and narrow screens.
   Reload exact approval-waiting conversation after a deliberate restart.
+  With an automation that has approved tools, its row offers "Remove tool approvals". In a chat,
+  ask for an automation that needs a critical tool: the card "Approve this automation" lists each
+  tool, its purpose and its fixed values, and, when the guard judged the call, "Save this check for
+  training", ticked. Approve it: the automation's runs use that tool without a card.
 - Outbound notifications: /app?tab=outbound_notifications, administrator only with
   the package available. Verify paused creation, explicit receiver signing-key
   provisioning, enable/pause, rotation and bounded receipt history. Keep test

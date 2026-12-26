@@ -37,3 +37,5 @@ answered the tool guard's questions in about a second but was never confident, s
 - Training and data stay on our own computers.
 
 The labelled data, the training script and the evaluation tool are shared with the tool guard's Laya idea.
+Since 2026-12-26 a person can keep a guard check and their own answer as an example, from the approval card
+(`docs/tool-policy.md` section 8, "Training examples"). Nothing collects or trains on them yet.

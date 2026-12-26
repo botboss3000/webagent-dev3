@@ -63,10 +63,15 @@ finished runs below recovers with its next change:
 - GET /api/v3/modules/{id}/status returns bounded availability.
 - POST /api/v3/modules/{id}/call accepts action, args and client_request_id.
 - Package UI assets are authenticated fixed local files.
-- Automation tools use the normal model capability and approval path.
+- Automation tools use the normal model capability and approval path. Critical tools an
+  automation needs are approved once, on the card of the call that sets it up
+  ([tool-policy.md](tool-policy.md) section 8, "Tools approved at setup").
+- An automation call the package refuses returns `rejected` with `no_effect: true` and its
+  reason: nothing was stored, so the agent can correct the call.
 
 The modules use revisioned operations and request receipts. Destinations
-are explicit; remind_me names its originating chat. Cron uses five fields and an
+are explicit; `existing_chat` without a `session_id` is the chat of the call, and remind_me names
+its originating chat. Cron uses five fields and an
 IANA timezone. Repeated DST times fire once; nonexistent times are skipped.
 Missed recurring ticks during downtime are skipped. Overdue one-shots fire once
 unless expired. Work serializes per definition; distinct event occurrences use
