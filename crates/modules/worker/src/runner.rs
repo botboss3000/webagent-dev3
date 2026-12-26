@@ -459,10 +459,8 @@ pub(crate) type Resource = libc::c_int;
 
 /// The kernel limits of a command: a Sandbox command's per-process limits, and for every
 /// command the process limit, so a fork bomb is refused at once rather than at the next
-/// measurement. The kernel's process limit counts every task of this user on the host,
-/// which a container's `/proc` may not show, so it is applied (the user's visible count
-/// plus the command's allowance) only when a probe child can still fork under it. The
-/// supervisor also counts the command's processes either way.
+/// measurement, where [`process_limit`] can give one. The supervisor also counts the
+/// command's processes either way.
 pub(crate) fn resource_limits(
     strict: Option<crate::sandbox_tools::Confinement>,
     processes: u64,
@@ -477,16 +475,37 @@ pub(crate) fn resource_limits(
         ],
         None => Vec::new(),
     };
-    let processes = user_tasks()?.saturating_add(processes);
-    if forks_under(processes) {
-        limits.push((libc::RLIMIT_NPROC, processes));
+    if let Some(limit) = process_limit(processes, user_tasks, forks_under)? {
+        limits.push((libc::RLIMIT_NPROC, limit));
     }
     Ok(limits)
 }
 
-/// Whether a child that sets `RLIMIT_NPROC` to `limit` can still start one process: false
-/// when this user runs tasks this `/proc` does not show. The supervisor is single-threaded,
-/// so forking here is sound.
+/// The kernel process limit for a command that may run `processes` tasks: the user's tasks
+/// (`count`) plus that allowance. The kernel counts every task of this user on the host,
+/// also those this `/proc` does not show (a build's test container shares its user with
+/// other containers). Hidden tasks use up the allowance and change while the command runs,
+/// so there the kernel would refuse a command its first fork: None, when they take more
+/// than a quarter of the allowance. `forks_under` tells whether a fork works under a limit.
+/// Counted again a few times, because tasks that start during a count look hidden too.
+fn process_limit(
+    processes: u64,
+    count: impl Fn() -> io::Result<u64>,
+    forks_under: impl Fn(libc::rlim_t) -> bool,
+) -> io::Result<Option<libc::rlim_t>> {
+    // The probe itself needs two tasks.
+    let margin = (processes / 4).max(2).min(processes);
+    for _ in 0..3 {
+        let visible = count()?;
+        if forks_under(visible.saturating_add(margin)) {
+            return Ok(Some(visible.saturating_add(processes)));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a child that sets `RLIMIT_NPROC` to `limit` can still start one process. The
+/// supervisor is single-threaded, so forking here is sound.
 fn forks_under(limit: libc::rlim_t) -> bool {
     // SAFETY: fork in a single-threaded process; the child only makes raw system calls
     // and leaves with _exit.
@@ -633,5 +652,29 @@ mod tests {
             .any(|path| path == &code || path.ends_with("data") || path.ends_with("build-jobs")));
         let ungranted = read_paths(dir.path(), &code, false);
         assert_eq!(ungranted, [dir.path().join("usr")]);
+    }
+
+    #[test]
+    fn the_kernel_process_limit_is_left_out_beside_hidden_tasks() {
+        // A kernel that counts `total` tasks of this user; the probe adds itself and a child.
+        let kernel = |total: u64| move |limit: libc::rlim_t| total + 2 <= limit;
+        let limit = |visible: u64, total: u64| {
+            process_limit(256, || Ok(visible), kernel(total)).expect("count")
+        };
+        // All tasks visible (the live worker), or a few started since the count.
+        assert_eq!(limit(18, 18), Some(18 + 256));
+        assert_eq!(limit(18, 40), Some(18 + 256));
+        // Build container: 105 hidden tasks leave room now, but builds beside it take it.
+        assert_eq!(limit(1, 1 + 105), None);
+        assert_eq!(limit(1, 1 + 250), None);
+
+        // Tasks missed by one count are found by the next.
+        let counts = std::cell::Cell::new(0);
+        let count = || {
+            counts.set(counts.get() + 1);
+            Ok(if counts.get() == 1 { 10 } else { 200 })
+        };
+        let found = process_limit(256, count, kernel(200)).expect("count");
+        assert_eq!(found, Some(200 + 256));
     }
 }

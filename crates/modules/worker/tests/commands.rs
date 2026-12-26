@@ -108,8 +108,8 @@ impl Worker {
 /// parent sleep) until something stops it, so the supervisor's measurement always sees it:
 /// a burst that ended between two measurements made the outcome depend on load. In the
 /// build's test containers the kernel limit is not applied (root ignores `RLIMIT_NPROC`, and
-/// for the service user it would count host tasks the container cannot see), so there only
-/// the supervisor stops the tree.
+/// for the service user it would count host tasks the container cannot see: `process_limit`
+/// in `runner.rs`), so there only the supervisor stops the tree.
 const FORKS: &str = "import os, time\npids = []\ntry:\n for i in range(100):\n  pid = os.fork()\n  if pid == 0:\n   time.sleep(600)\n   os._exit(0)\n  pids.append(pid)\n print('uncapped', flush=True)\nexcept OSError as e:\n print('capped', len(pids), e.errno, flush=True)\nif len(pids) >= 16:\n time.sleep(600)\nfor pid in pids:\n os.kill(pid, 9)";
 
 /// The [`FORKS`] command never ran more than 16 processes unstopped: the supervisor stopped
