@@ -197,7 +197,7 @@ export function schedulerPanel() {
       // abandon drops the task. The broker refuses both while a job is queued or running.
       const held = scopes.length || task.requested?.length;
       for (const [text, action, question] of [
-        ['Suspend (free claims)', 'suspend', {title: 'Free every claim of ' + task.label + '?', text: 'Its edits stay; its owner reapplies to continue.', approveLabel: 'Suspend'}],
+        ['Suspend (free claims)', 'suspend', {title: 'Free every claim of ' + task.label + '?', text: 'Its owner reapplies to continue. After 7 days without work its edits are deleted for good.', approveLabel: 'Suspend'}],
         ['Abandon task', 'abandon', {title: 'Abandon ' + task.label + '?', text: 'Its claims, queued requests and unfinished edits are dropped.', approveLabel: 'Abandon', danger: true}]
       ]) button(controls, text, async () => {
         const reason = await promptDialog({...question, label: 'Reason, sent to the owning chat'});

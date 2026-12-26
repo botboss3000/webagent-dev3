@@ -169,8 +169,9 @@ mounts, including stopped rollback mounts, are preserved; the broad live checkou
 mount does not pin rebuildable caches.
 
 Failed, interrupted, stale and uncertain task source/job artifacts require an
-explicit local operator investigation before automatic deletion, except a working copy
-idle for 7 days, which the pass under "Retained task reminder post-process" deletes. Preserve unique
+explicit local operator investigation before automatic deletion. The exception is the working
+copy of an open or failed-release task idle for 7 days: the pass under "Retained task reminder
+post-process" deletes it, but never one with an uncertain job or marked keep. Preserve unique
 edits elsewhere and reconcile external effects first. Read the current reminder
 identity and use `buildctl.py clear-retention NOTICE_ID --unique-work-preserved
 --effects-reconciled` only when both assertions are true. This records exact source

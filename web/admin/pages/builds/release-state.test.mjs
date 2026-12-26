@@ -159,7 +159,7 @@ test('a suspended task says Paused with its last real work, whatever its checks 
   for (const jobs of [[check('ui_test')], [check('ui_test', 'failed')], []]) {
     const [tone, word, text] = of({task: task({suspended: true, state: 'waiting'}), jobs});
     assert.deepEqual([tone, word], ['idle', 'paused']);
-    assert.match(text, /^Last worked on at T-600\. Its draft is kept/);
+    assert.match(text, /^Last worked on at T-600\. Its draft is deleted for good after 7 days without work\./);
   }
   assert.equal(of({task: task({suspended: false}), jobs: []})[1], 'draft');
 });
