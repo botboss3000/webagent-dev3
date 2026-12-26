@@ -6,7 +6,7 @@ export function renderManager(content, agent, persist) {
   if(!settings)return;
   const {body,toggle,setExpanded}=createSubpage(content,{id:'review-incoming-messages',title:'Review incoming messages',toggleLabel:'Enable incoming-message review'});
   toggle.disabled=!agent.can_manage;
-  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the prompt with review on or off. Uses this agent’s assigned System model when enabled.';
+  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the prompt with review on or off. Uses the model of the Manager and scheduler job on this agent’s Model page.';
   // The prompt and staff switch save together with Save prompt; the header switch saves them with the new state.
   const form=createConfigForm(body,{saveLabel:'Save prompt',onSave:()=>commit(saved.enabled)});
   const list=createConfigList(body,{label:'Incoming-message review settings'});

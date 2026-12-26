@@ -61,6 +61,8 @@ impl<E: RecordEffects> Repository<'_, E> {
                 .ok_or_else(|| anyhow!("Missing review session"))?
                 .to_owned();
             let pointer = format!("manager_pending:{sid}");
+            crate::runtime::send_future(self.effects.review_refused_in(&mut tx, &sid, id, &record))
+                .await?;
             record["status"] = json!("cancelled");
             record["generation"] = Value::Null;
             record["updated_at"] = json!(now());
@@ -204,7 +206,10 @@ impl<E: RecordEffects> Repository<'_, E> {
                 if record["deadline"].as_u64().unwrap_or(0) <= now() {
                     return Err(anyhow!("Manager review lease expired"));
                 }
-                let mut run = record["run"].clone();
+                let mut run = crate::runtime::send_future(
+                    self.effects.review_accepted_in(&mut tx, sid, id, &record),
+                )
+                .await?;
                 run["run_revision"] = json!(1);
                 crate::runtime::send_future(self.effects.admit_message_in(
                     &mut tx,
@@ -215,6 +220,11 @@ impl<E: RecordEffects> Repository<'_, E> {
                     &format!("manager:{id}"),
                 ))
                 .await?;
+            } else {
+                crate::runtime::send_future(
+                    self.effects.review_refused_in(&mut tx, sid, id, &record),
+                )
+                .await?;
             }
             record["status"] = json!(state);
             record["verdict"] = json!(verdict);
@@ -224,6 +234,8 @@ impl<E: RecordEffects> Repository<'_, E> {
                 Value::Null
             };
             record["usage"] = observed["usage"].clone();
+            // Why it failed, in fixed words; private like the rest of the record.
+            record["failure"] = observed["failure"].clone();
             record["updated_at"] = json!(now());
             // Retain submission and criteria as private audit evidence; public views expose only status.
             crate::runtime::send_future(self.effects.write_document_in(&mut tx, &key, &record))

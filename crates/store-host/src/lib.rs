@@ -68,6 +68,7 @@ pub mod message_admission;
 pub mod module_records;
 pub mod naming;
 pub mod participation;
+pub mod review_outcome;
 pub mod run_observation;
 pub mod session;
 pub mod session_messaging;

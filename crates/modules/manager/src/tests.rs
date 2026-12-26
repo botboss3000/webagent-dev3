@@ -149,6 +149,30 @@ impl RecordEffects for Fixture {
         .await?;
         Ok(())
     }
+    async fn review_refused_in<'a, 'c>(
+        &'a self,
+        _: &'a mut Transaction<'c, Sqlite>,
+        _: &'a str,
+        _: &'a str,
+        _: &'a Value,
+    ) -> Result<()>
+    where
+        'c: 'a,
+    {
+        Ok(())
+    }
+    async fn review_accepted_in<'a, 'c>(
+        &'a self,
+        _: &'a mut Transaction<'c, Sqlite>,
+        _: &'a str,
+        _: &'a str,
+        record: &'a Value,
+    ) -> Result<Value>
+    where
+        'c: 'a,
+    {
+        Ok(record["run"].clone())
+    }
     async fn admit_message_in<'a, 'c>(
         &'a self,
         tx: &'a mut Transaction<'c, Sqlite>,
@@ -503,6 +527,30 @@ mod independent_runtime_io {
             .execute(&mut **tx)
             .await?;
             Ok(())
+        }
+        async fn review_refused_in<'a, 'c>(
+            &'a self,
+            _: &'a mut Transaction<'c, Sqlite>,
+            _: &'a str,
+            _: &'a str,
+            _: &'a Value,
+        ) -> Result<()>
+        where
+            'c: 'a,
+        {
+            Ok(())
+        }
+        async fn review_accepted_in<'a, 'c>(
+            &'a self,
+            _: &'a mut Transaction<'c, Sqlite>,
+            _: &'a str,
+            _: &'a str,
+            record: &'a Value,
+        ) -> Result<Value>
+        where
+            'c: 'a,
+        {
+            Ok(record["run"].clone())
         }
         async fn admit_message_in<'a, 'c>(
             &'a self,

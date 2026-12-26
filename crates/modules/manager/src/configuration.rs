@@ -12,6 +12,15 @@ pub struct IncomingMessage {
     pub review_staff: bool,
 }
 impl IncomingMessage {
+    /// Reads settings from a stored record, leaving out keys this version does not know: a later
+    /// version may have saved them before the app went back to this one. New input stays strict.
+    pub fn stored(value: &serde_json::Value) -> Result<Self> {
+        let mut known = value.clone();
+        if let Some(fields) = known.as_object_mut() {
+            fields.retain(|key, _| ["enabled", "criteria", "review_staff"].contains(&key.as_str()));
+        }
+        Ok(serde_json::from_value(known)?)
+    }
     pub fn validate(&self) -> Result<()> {
         if self.criteria.len() > 8192 || (self.enabled && self.criteria.trim().is_empty()) {
             bail!("Acceptance criteria are required when enabled and must be at most 8192 bytes");
@@ -48,6 +57,10 @@ mod tests {
         }
         .validate()
         .is_err());
+        let later = serde_json::json!({"enabled":true,"criteria":"allowed","review_staff":true,"other":true});
+        let stored = IncomingMessage::stored(&later).unwrap();
+        assert!(stored.enabled && stored.review_staff);
+        assert!(IncomingMessage::stored(&serde_json::json!({"enabled":"yes"})).is_err());
         assert!(serde_json::from_str::<IncomingMessage>(
             r#"{"enabled":true,"criteria":"allowed","other":true}"#
         )

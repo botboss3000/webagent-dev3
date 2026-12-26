@@ -51,6 +51,12 @@ test('cancelled entries remain visible with no actions and uncertain writes reus
  const f=await fixture();f.setWrite(()=>{throw Error('connection lost');});await f.buttons()[1].onclick();await f.buttons()[1].onclick();assert.equal(f.calls[0][2].client_request_id,f.calls[1][2].client_request_id);assert.equal(f.calls[0][2].choice,'cancel');
  f.queue.update({queue:[{id:'a',message_id:'user:a',status:'cancelled',choice:'cancel'}],queue_state:{revision:5}});assert.match(flatten(f.row),/Cancelled/);assert.equal(f.row.querySelector('.followup-delivery-actions'),null);assert.equal(f.queue.pending,false);
 });
+test('a refused message and a failed review end with their own words and no actions',async()=>{
+ const f=await fixture();const ended=(review_status,revision)=>f.queue.update({queue:[{id:'a',message_id:'user:a',status:'rejected',choice:'steer',review_status}],queue_state:{revision}});
+ ended('unacceptable',5);assert.match(flatten(f.row),/Not sent — rejected/);
+ ended('review_error',6);assert.match(flatten(f.row),/review could not be completed\. Send it again/);
+ assert.equal(f.row.querySelector('.followup-delivery-actions'),null);assert.equal(f.queue.pending,false);
+});
 // The shared access projection permits queue mutation only to its canonical owner.
 test('read-only queue projection keeps status visible and blocks every mutation',async()=>{
  let allowed=false;const f=await fixture(()=>allowed);

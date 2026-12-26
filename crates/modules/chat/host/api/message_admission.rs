@@ -554,26 +554,27 @@ pub(crate) async fn prepare_message(
     body: &Value,
     supplied_session: Option<&Value>,
 ) -> std::result::Result<PreparedMessage, ApiError> {
-    prepare_message_inner(app, id, body, supplied_session, false, true).await
+    prepare_message_inner(app, id, body, supplied_session, false, true, true).await
 }
 pub(crate) async fn prepare_followup(
     app: &App,
     id: &str,
     body: &Value,
 ) -> std::result::Result<PreparedMessage, ApiError> {
-    prepare_message_inner(app, id, body, None, true, true).await
+    prepare_message_inner(app, id, body, None, true, true, true).await
 }
 /// A background notice admitted like a follow-up. With `answers_request` it carries the person's
 /// answer to a request of the agent (`webagent_person_requests`): it belongs to the message that
 /// led to the request, so the message limits do not hold it back. Access, plan and daily usage
-/// are still checked, and the run goes on with the steps of the run that asked.
+/// are still checked, and the run goes on with the steps of the run that asked. The server wrote
+/// its text, so incoming-message review does not judge it.
 pub(crate) async fn prepare_notice(
     app: &App,
     id: &str,
     body: &Value,
     answers_request: bool,
 ) -> std::result::Result<PreparedMessage, ApiError> {
-    prepare_message_inner(app, id, body, None, true, !answers_request).await
+    prepare_message_inner(app, id, body, None, true, !answers_request, false).await
 }
 /// The catalogue a chat's own model is chosen from, for this person's member level, and what that
 /// level may use. A saved pick the level lost stays stored but does not apply, and its effort comes
@@ -766,6 +767,7 @@ fn prepare_message_inner<'a>(
     supplied_session: Option<&'a Value>,
     followup: bool,
     limited: bool,
+    reviewable: bool,
 ) -> impl std::future::Future<Output = std::result::Result<PreparedMessage, ApiError>> + Send + 'a {
     webagent_boundary::future(prepare_message_inner_body(
         app,
@@ -774,6 +776,7 @@ fn prepare_message_inner<'a>(
         supplied_session,
         followup,
         limited,
+        reviewable,
     ))
 }
 async fn prepare_message_inner_body(
@@ -783,6 +786,7 @@ async fn prepare_message_inner_body(
     supplied_session: Option<&Value>,
     followup: bool,
     limited: bool,
+    reviewable: bool,
 ) -> std::result::Result<PreparedMessage, ApiError> {
     let text = body["text"]
         .as_str()
@@ -960,7 +964,7 @@ async fn prepare_message_inner_body(
             .await
             .is_ok_and(|settings| !settings.review_staff);
     // A compaction-only run carries no request for the agent, so review has nothing to judge.
-    let manager = if staff_exempt || body["compaction_only"] == true {
+    let manager = if !reviewable || staff_exempt || body["compaction_only"] == true {
         None
     } else {
         crate::manager::prepare(&app, &agent_id)
@@ -1334,7 +1338,18 @@ async fn prepare_message_inner_body(
         workflow::Decision::Pass,
     )?;
     if let Some(manager) = manager {
-        let record = json!({"id":run_id,"session_id":id,"agent_id":agent_id,
+        // What this message uses up, given back if it is refused (`store-host/src/review_outcome.rs`).
+        let mut restores = json!({"notes":panel_notes,"stop":stop_delivery.is_some()});
+        if let Some((key, answered)) = &panel_doc {
+            let before = app
+                .store
+                .base_component(id, answered["id"].as_str().unwrap_or(""))
+                .await?
+                .ok_or_else(|| conflict("Panel not found"))?;
+            restores["panel"] = json!({"key":key,"lifecycle":before["artifact"]["lifecycle"]});
+            restores["form"] = json!(webagent_person_requests::requests::answered_form(answered));
+        }
+        let record = json!({"restores":restores,"id":run_id,"session_id":id,"agent_id":agent_id,
             "status":"pending_review","generation":"","deadline":0,"verdict":null,"error":null,
             "settings":manager["settings"],"settings_revision":manager["settings_revision"],"selection_plan":manager["selection_plan"],
             "failover_state":manager["failover_state"],"message":message,"run":run,

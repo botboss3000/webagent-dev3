@@ -7,7 +7,7 @@ use webagent_person_requests::requests;
 
 const MAX_ARTIFACT_BYTES: usize = 24 * 1024;
 /// Undelivered panel notes kept per session; older ones drop first.
-const MAX_PANEL_NOTES: usize = 8;
+pub const MAX_PANEL_NOTES: usize = 8;
 /// Cards one chat keeps and shows. Open ones are never removed, so more can be stored.
 const MAX_CARDS: usize = 64;
 

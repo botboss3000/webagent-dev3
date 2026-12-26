@@ -22,7 +22,7 @@ pub async fn snapshot(
     let settings: IncomingMessage = if value.is_null() {
         IncomingMessage::default()
     } else {
-        serde_json::from_value(value.clone())?
+        IncomingMessage::stored(value)?
     };
     settings.validate()?;
     Ok((

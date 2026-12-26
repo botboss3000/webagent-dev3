@@ -237,7 +237,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 .ok_or_else(|| anyhow!("Missing agent"))?
                 .to_owned();
             let pinned: crate::configuration::IncomingMessage =
-                serde_json::from_value(record["settings"].clone())?;
+                crate::configuration::IncomingMessage::stored(&record["settings"])?;
             let settings_revision = record["settings_revision"].as_u64().unwrap_or(0);
             let (current_settings, current_revision) =
                 settings::snapshot(&self.repository(), &agent).await?;

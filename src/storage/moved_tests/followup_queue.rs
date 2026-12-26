@@ -519,4 +519,88 @@ mod tests {
         assert!(s.model_chat_page("s", 0, 50).await.unwrap()["messages"][0]["content"].is_null());
         assert!(s.context("s").await.unwrap().is_empty());
     }
+    /// A queued message whose review refuses it or fails ends there, gives its panel back, and the
+    /// chat whose agent sent it is told, because no run ever starts to report.
+    #[tokio::test]
+    async fn a_refused_queued_message_ends_and_tells_its_sender() {
+        for (review_status, told) in [
+            ("unacceptable", "not_accepted"),
+            ("review_error", "review_failed"),
+        ] {
+            let (_root, s) = fixture().await;
+            let mut e = entry("a", "off topic", "steer");
+            e["status"] = json!("reviewing");
+            e["review_status"] = json!("pending_review");
+            e["review"] = json!({"id":"a","status":"pending_review","restores":{
+                "panel":{"key":"base_component:s:p1","lifecycle":null},"notes":null,"stop":false}});
+            e["agent_message"] = json!({"source_session_id":"sender"});
+            let answered = json!({"id":"p1","session_id":"s","kind":"component","revision":2,
+                "artifact":{"lifecycle":{"user_state":"answered","message_run_id":"a"}}});
+            s.followup_submit(
+                "s",
+                e.clone(),
+                vec![("base_component:s:p1".into(), answered)],
+                "a",
+                "a",
+                &json!({"submission_id":"a"}),
+            )
+            .await
+            .unwrap();
+            assert!(s.task_requests("s").await.unwrap().items.is_empty());
+            let mut review = e["review"].clone();
+            review["status"] = json!(review_status);
+            assert!(s
+                .followup_review_cas("s", "a", 0, "rejected", Some(&review))
+                .await
+                .unwrap());
+            let panel = s.get("base_component:s:p1").await.unwrap().unwrap();
+            assert!(panel["artifact"]["lifecycle"].is_null());
+            assert_eq!(panel["revision"], 3);
+            let notices = s
+                .list(webagent_chat::messaging::NOTICE_PREFIX)
+                .await
+                .unwrap();
+            assert_eq!(notices.len(), 1);
+            assert_eq!(notices[0]["session_id"], "sender");
+            assert_eq!(notices[0]["child_session_id"], "s");
+            assert_eq!(notices[0]["status"], told);
+            let q = s.followup_queue("s").await.unwrap();
+            assert!(webagent_chat::followup::idle_ledger(&q));
+        }
+    }
+    /// Cancelling a chat's whole queue (archive, deactivation, Stop and undo) gives back what a
+    /// message still under review used up, and an accepted one's answer stands.
+    #[tokio::test]
+    async fn cancelling_the_queue_gives_back_only_undecided_messages() {
+        for (status, given_back) in [("reviewing", true), ("acceptable", false)] {
+            let (_root, s) = fixture().await;
+            let mut e = entry("a", "answer", "steer");
+            e["status"] = json!("reviewing");
+            e["review_status"] = json!(status);
+            e["review"] = json!({"id":"a","status":status,"restores":{
+                "panel":{"key":"base_component:s:p1","lifecycle":null},"notes":["closed"],"stop":true}});
+            let answered = json!({"id":"p1","session_id":"s","kind":"component","revision":2,
+                "artifact":{"lifecycle":{"user_state":"answered","message_run_id":"a"}}});
+            let docs = vec![
+                ("base_component:s:p1".into(), answered),
+                ("session_stopped:s".into(), json!({"delivered":true})),
+            ];
+            s.followup_submit("s", e, docs, "a", "a", &json!({"submission_id":"a"}))
+                .await
+                .unwrap();
+            let mut tx = s.pool.begin().await.unwrap();
+            s.cancel_session_followups(&mut tx, "s").await.unwrap();
+            tx.commit().await.unwrap();
+            let q = s.followup_queue("s").await.unwrap();
+            assert_eq!(q["entries"][0]["status"], "cancelled");
+            let panel = s.get("base_component:s:p1").await.unwrap().unwrap();
+            assert_eq!(
+                panel["artifact"]["lifecycle"]["user_state"].is_null(),
+                given_back
+            );
+            let stop = s.get("session_stopped:s").await.unwrap().unwrap();
+            assert_eq!(stop["delivered"] == false, given_back);
+            assert_eq!(s.get("panel_notes:s").await.unwrap().is_some(), given_back);
+        }
+    }
 }

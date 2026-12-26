@@ -47,6 +47,26 @@ pub trait RecordEffects: Sync {
     ) -> impl Future<Output = Result<()>> + Send + 'a
     where
         'c: 'a;
+    /// The message of `record` never reaches the agent: gives back what sending it used up.
+    fn review_refused_in<'a, 'c>(
+        &'a self,
+        tx: &'a mut Transaction<'c, Sqlite>,
+        sid: &'a str,
+        id: &'a str,
+        record: &'a Value,
+    ) -> impl Future<Output = Result<()>> + Send + 'a
+    where
+        'c: 'a;
+    /// The message of `record` was accepted: settles what waited for that and returns its run.
+    fn review_accepted_in<'a, 'c>(
+        &'a self,
+        tx: &'a mut Transaction<'c, Sqlite>,
+        sid: &'a str,
+        id: &'a str,
+        record: &'a Value,
+    ) -> impl Future<Output = Result<Value>> + Send + 'a
+    where
+        'c: 'a;
     fn admit_message_in<'a, 'c>(
         &'a self,
         tx: &'a mut Transaction<'c, Sqlite>,

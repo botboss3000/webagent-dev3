@@ -3,8 +3,32 @@ use crate::runtime::*;
 use crate::storage::RecordEffects;
 use crate::{settings, Verdict};
 use anyhow::{anyhow, Result};
+use serde_json::json;
 use std::{future::Future, sync::atomic::Ordering, time::Duration};
 use webagent_models::{model_selection, storage::RuntimeStorage};
+/// Logs why review `record` failed and returns the reason. Only fixed words: other errors can quote
+/// the message, the criteria or the model, so they are named by kind.
+pub fn note_failure(record: &serde_json::Value, error: &anyhow::Error) -> &'static str {
+    const KNOWN: [&str; 9] = [
+        "Manager operation timed out",
+        "Manager response is not a verdict",
+        "Manager response exceeds protocol limit",
+        "Manager settings or authority changed",
+        "Manager model assignment changed",
+        "Manager admission authority changed",
+        "Provider component or authority changed",
+        "System model required",
+        "Manager review was interrupted",
+    ];
+    let text = error.to_string();
+    let reason = KNOWN
+        .into_iter()
+        .find(|known| *known == text)
+        .unwrap_or("The review model call or its access check failed");
+    tracing::warn!(review = %record["id"].as_str().unwrap_or(""), reason, "Message review failed");
+    reason
+}
+
 pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine>(
     app: Runtime<C, A, P>,
     id: String,
@@ -16,7 +40,8 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
         };
         let app = match app.review_scope(&record).await {
             Ok(scoped) => scoped,
-            Err(_) => {
+            Err(error) => {
+                record["failure"] = json!(note_failure(&record, &error));
                 app.repository()
                     .finish_manager_review(&record, "review_error", None)
                     .await?;
@@ -33,7 +58,7 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
             Ok(Verdict::Acceptable) => {
                 let agent = record["agent_id"].as_str().unwrap_or("");
                 let pinned: crate::configuration::IncomingMessage =
-                    serde_json::from_value(record["settings"].clone())?;
+                    crate::configuration::IncomingMessage::stored(&record["settings"])?;
                 let plan: model_selection::SelectionPlan =
                     serde_json::from_value(record["selection_plan"].clone())?;
                 let live = app
@@ -62,7 +87,10 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
         let (status, verdict) = match result {
             Ok(Verdict::Acceptable) => ("acceptable", Some(Verdict::Acceptable)),
             Ok(Verdict::Unacceptable) => ("unacceptable", Some(Verdict::Unacceptable)),
-            Err(_) => ("review_error", None),
+            Err(error) => {
+                record["failure"] = json!(note_failure(&record, &error));
+                ("review_error", None)
+            }
         };
         app.repository()
             .finish_manager_review(&record, status, verdict)
@@ -114,7 +142,7 @@ pub async fn scheduler<
                                     break;
                                 }
                                 if let Some(id) = pointer["id"].as_str() {
-                                    let record = match user
+                                    let mut record = match user
                                         .storage
                                         .read_document(&format!("manager_review:{id}"))
                                         .await
@@ -132,6 +160,9 @@ pub async fn scheduler<
                                         && record["deadline"].as_u64().unwrap_or(0) <= now()
                                     {
                                         // An interrupted provider call may have incurred usage. Never replay it.
+                                        let interrupted = anyhow!("Manager review was interrupted");
+                                        record["failure"] =
+                                            json!(note_failure(&record, &interrupted));
                                         let _ = user
                                             .repository()
                                             .finish_manager_review(&record, "review_error", None)

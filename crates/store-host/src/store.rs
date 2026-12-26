@@ -1092,9 +1092,14 @@ impl StoreExt for Store {
             let mut tx = self.pool.begin().await?;
             let outside = requests::outside_of(&mut tx, self, row).await?;
             tx.commit().await?;
-            let run = docs.iter_mut().find(|(key, _)| key.starts_with("run:"));
-            if let (Some(outside), Some((_, run))) = (outside, run) {
-                run["outside"] = outside;
+            if let Some(outside) = outside {
+                for (key, record) in &mut docs {
+                    if key.starts_with("run:") {
+                        record["outside"] = outside.clone();
+                    } else if key.starts_with("manager_review:") {
+                        record["run"]["outside"] = outside.clone();
+                    }
+                }
             }
         }
         if matches!(kind, "message" | "manager_submission") && payload["role"] == "user" {
@@ -1233,7 +1238,8 @@ impl StoreExt for Store {
             }
             run["run_revision"] = json!(expected + 1);
         }
-        if let Some(row) = &form {
+        // A reviewed message settles its form when it is accepted (`review_outcome`).
+        if let Some(row) = form.as_ref().filter(|_| kind != "manager_submission") {
             let goes_on = requests::form_answered_in(&mut tx, self, row).await?;
             let run = docs.iter().find(|(key, _)| key.starts_with("run:"));
             if let Some(rid) = run
@@ -1269,10 +1275,13 @@ impl StoreExt for Store {
                 self.insert_chat(&mut tx, sid, run_id, "user", &json!(text))
                     .await?;
             }
-            // Every user request (a silent automation's trigger too) gets a task gate label.
-            let request = format!("user:{run_id}");
-            self.record_message_request(&mut tx, sid, &request, text, automated)
-                .await?;
+            // Every user request (a silent automation's trigger too) gets a task gate label; one
+            // under review gets it when it is accepted.
+            if kind != "manager_submission" {
+                let request = format!("user:{run_id}");
+                self.record_message_request(&mut tx, sid, &request, text, automated)
+                    .await?;
+            }
             self.write_document(&mut tx,&format!("message_meta:{run_id}"),
                 &json!({"author_id":payload["author_id"].as_str().unwrap_or(self.current_user_id()),"context_eligible":kind=="message","queued":false})).await?;
             if kind == "message" {
@@ -1538,6 +1547,43 @@ impl webagent_manager::storage::RecordEffects for Store {
         'c: 'a,
     {
         self.write_document(tx, key, value).await
+    }
+    async fn review_refused_in<'a, 'c>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
+        sid: &'a str,
+        id: &'a str,
+        record: &'a Value,
+    ) -> Result<()>
+    where
+        'c: 'a,
+    {
+        crate::review_outcome::refused_in(self, tx, sid, id, record).await
+    }
+    async fn review_accepted_in<'a, 'c>(
+        &'a self,
+        tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
+        sid: &'a str,
+        id: &'a str,
+        record: &'a Value,
+    ) -> Result<Value>
+    where
+        'c: 'a,
+    {
+        let mut run = record["run"].clone();
+        let text = &record["message"]["content"];
+        let automated = webagent_actions::intent::started_by_another(&run);
+        let row =
+            crate::review_outcome::accepted_in(self, tx, sid, id, text, automated, record).await?;
+        if let Some(row) = &row {
+            requests::resumed_in(tx, row, id).await?;
+        } else if record["restores"]["form"].is_string() {
+            // The outside agent took its request back meanwhile: the run is not for it.
+            if let Some(run) = run.as_object_mut() {
+                run.remove("outside");
+            }
+        }
+        Ok(run)
     }
     async fn admit_message_in<'a, 'c>(
         &'a self,

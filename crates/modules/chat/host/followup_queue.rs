@@ -186,7 +186,16 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     let (state, review_status) = match verdict {
         Ok(Ok(crate::manager::Verdict::Acceptable)) => ("pending", "acceptable"),
         Ok(Ok(crate::manager::Verdict::Unacceptable)) => ("rejected", "unacceptable"),
-        _ => ("held", "review_error"),
+        // Nothing sends a failed review again, so it ends here instead of waiting forever.
+        Ok(Err(error)) => {
+            r["failure"] = json!(webagent_manager::scheduler::note_failure(&r, &error));
+            ("rejected", "review_error")
+        }
+        Err(_) => {
+            let late = anyhow!("Manager operation timed out");
+            r["failure"] = json!(webagent_manager::scheduler::note_failure(&r, &late));
+            ("rejected", "review_error")
+        }
     };
     r["status"] = json!(review_status);
     // Choice changes during review must survive; a fresh revision only changes the
@@ -257,12 +266,14 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
         {
             let mut r = e["review"].clone();
             r["status"] = json!("review_error");
+            let interrupted = anyhow!("Manager review was interrupted");
+            r["failure"] = json!(webagent_manager::scheduler::note_failure(&r, &interrupted));
             app.store
                 .followup_review_cas(
                     &s,
                     e["id"].as_str().unwrap(),
                     e["revision"].as_u64().unwrap_or(0),
-                    "held",
+                    "rejected",
                     Some(&r),
                 )
                 .await?;

@@ -737,3 +737,75 @@ async fn someone_else_cannot_withdraw_a_held_message() {
     assert_eq!(review["status"], "pending_review");
     server.abort();
 }
+
+/// The server's own background notices reach the agent without review, also when staff messages
+/// are reviewed; what a person sends is still reviewed.
+#[tokio::test]
+async fn background_notices_are_not_reviewed() {
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let sid = session(&app).await;
+    let reviewed = |prepared: &crate::api::chat::PreparedMessage| {
+        prepared
+            .docs
+            .iter()
+            .any(|(key, _)| key.starts_with("manager_review:"))
+    };
+    let body = json!({"text":"Build finished.","client_message_id":uuid()});
+    let notice = crate::api::chat::prepare_notice(&app, &sid, &body, false)
+        .await
+        .unwrap_or_else(|error| panic!("{}", error.1));
+    assert!(!reviewed(&notice));
+    let person = crate::api::chat::prepare_followup(&app, &sid, &body)
+        .await
+        .unwrap_or_else(|error| panic!("{}", error.1));
+    assert!(reviewed(&person));
+}
+
+/// The reason of a failed review is stored in fixed words, never the model's text.
+#[tokio::test]
+async fn a_failed_review_keeps_its_reason_without_model_text() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, _) = provider(&mut app, "SECRET model words", false).await;
+    let sid = session(&app).await;
+    let sent = submit(&app, &sid, "request", "What sizes?").await;
+    let id = sent["review_id"].as_str().unwrap().to_owned();
+    super::scheduler::process(app.clone(), id.clone())
+        .await
+        .unwrap();
+    let record = app
+        .store
+        .get(&format!("manager_review:{id}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record["status"], "review_error");
+    assert_eq!(record["failure"], "Manager response is not a verdict");
+    server.abort();
+}
+
+/// A withdrawn message gives back the stop reminder it carried, as a refused one does.
+#[tokio::test]
+async fn a_withdrawn_message_gives_back_what_it_used_up() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, _calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
+    let sid = session(&app).await;
+    let stop = format!("session_stopped:{sid}");
+    app.store
+        .put(&stop, &json!({"delivered":false}))
+        .await
+        .unwrap();
+    let id = submit(&app, &sid, "held", "Do you have a medium?").await["review_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let delivered = |app: App, stop: String| async move {
+        app.store.get(&stop).await.unwrap().unwrap()["delivered"] == true
+    };
+    assert!(delivered(app.clone(), stop.clone()).await);
+    assert!(super::cancel_held(&app, &id).await.unwrap().is_some());
+    assert!(!delivered(app.clone(), stop).await);
+    server.abort();
+}

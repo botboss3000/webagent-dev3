@@ -588,6 +588,21 @@ pub async fn form_answered_in(
     Ok(!direct)
 }
 
+/// The message that answered form `row` never reached the agent and the panel is open again, shown
+/// at the revision of `shown`: the request waits on under that id. One that ended stays ended.
+pub async fn form_reopened_in(
+    tx: &mut Transaction<'_, Sqlite>,
+    row: &str,
+    shown: &str,
+) -> Result<()> {
+    sqlx::query("UPDATE person_requests SET id=? WHERE id=? AND state='waiting'")
+        .bind(shown)
+        .bind(row)
+        .execute(&mut **tx)
+        .await?;
+    Ok(())
+}
+
 /// Call `pending_id` of run `run_id` asked for a team member as help request `help` of chat `sid`.
 pub async fn help_asked_in(
     tx: &mut Transaction<'_, Sqlite>,

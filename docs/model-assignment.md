@@ -35,10 +35,10 @@ Roles (`ModelRole`) and the capability each needs:
 | SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager, Helper, and the critical tool guard when no decision model is set or none answers. |
 | DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard and Scout. Also asked first by the turn-end flag check (`runtime/turn_flag.rs`), which uses the Run status model when it is unset or gives no sure answer. |
 | Compaction | text | Summaries the running model may not write itself. |
-| Admission ("Message admission") | text | Incoming-message review gate. |
+| Admission ("Message admission") | text | Pinned with each run (`system_selection_plan`), but no model call uses it. Not the incoming-message review. |
 | SessionNaming ("Session naming") | text | Chat titles. |
 | RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list, and up to three next-prompt suggestions after a completed run (same call). |
-| Manager | text | Manager runtime and scheduler. |
+| Manager ("Manager and scheduler") | text | Incoming-message review ([manager.md](manager.md)). |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
 | Scout | decision | Picks the parts of a large file, search or log that match a tool call's `focus`. |
 | Helper | text | Writes the short Scout summary with line references; also answers Scout's pick for an agent with no Scout model or Decision default. |
@@ -56,7 +56,8 @@ a cheaper text model (by the provider's published price), the Model page names i
 possible System default after a save; it never moves the default itself. Publish is refused while either default does not name a text model of
 the roster (`ModesDefaultMissing`, `SystemDefaultMissing` in `publish_problems`). The
 retired `system` role below is unrelated to the System default. When a saved roster loads,
-`roles_without_retired` drops `premium` and `vision`, and a saved `system` appointment fills
+`roles_without_retired` drops `premium`, `vision` and any role name this version does not know (a later version
+may have saved it), and a saved `system` appointment fills
 Session naming, Message admission and Manager where those have none. Role-level
 `backup_entry_ids` and `limits` are ignored. The run fields `system_selection_plan` and
 `system_failover_state` keep their old names but hold the **Message admission** plan.

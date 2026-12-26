@@ -116,6 +116,42 @@ mod tests {
             assert_eq!(run["outside"], outside);
         }
     }
+    /// Models and tools may read a shared chat's message only after its review accepted it.
+    #[tokio::test]
+    async fn a_message_under_review_is_not_readable_yet() {
+        let (_root, store) = fixture().await;
+        let (docs, message) = envelope("asked", "alice");
+        let run = docs[0].1.clone();
+        let docs = vec![
+            (
+                "manager_review:asked".to_owned(),
+                json!({"id":"asked","session_id":"s","status":"pending_review","run":run,"message":message}),
+            ),
+            ("manager_pending:s".to_owned(), json!({"id":"asked"})),
+            docs[1].clone(),
+        ];
+        store
+            .admit_shared_message(docs, "s", "manager_submission", &message)
+            .await
+            .unwrap();
+        let readable = |store: Store| async move {
+            store.get("message_meta:asked").await.unwrap().unwrap()["context_eligible"] == true
+        };
+        assert!(!readable(store.clone()).await);
+        assert!(!json!(store.shared_model_context("s").await.unwrap())
+            .to_string()
+            .contains("sentinel-asked"));
+        let record = store.claim_manager_review("asked").await.unwrap().unwrap();
+        store
+            .finish_manager_review(
+                &record,
+                "acceptable",
+                Some(crate::manager::Verdict::Acceptable),
+            )
+            .await
+            .unwrap();
+        assert!(readable(store).await);
+    }
     #[tokio::test]
     async fn eligible_attachment_context_is_shared_but_withdrawn_attachment_never_reappears() {
         let (_root, store) = fixture().await;

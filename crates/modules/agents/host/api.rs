@@ -644,8 +644,8 @@ async fn identity_put(
                 .await
                 .map_err(|_| crate::bad("System model is unavailable"))?;
         }
-        // Criteria are per agent and stay in its encrypted record.
-        let next = json!({"enabled":settings.enabled,"criteria":settings.criteria});
+        // The settings are per agent and stay in its encrypted record.
+        let next = json!(settings);
         // Prompt edits also withdraw any review pinned to the earlier Identity revision.
         if manager_prompt.is_some() {
             metadata["manager_incoming_message_revision"] = json!(metadata
@@ -3144,7 +3144,7 @@ mod manager_disabled_prompt_tests {
         .unwrap()
         .0;
         let body=serde_json::from_value::<IdentityUpdate>(json!({
-            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions"}})).unwrap();
+            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions","review_staff":true}})).unwrap();
         let saved = identity_put(
             State(app.clone()),
             Extension(identity.clone()),
@@ -3156,7 +3156,7 @@ mod manager_disabled_prompt_tests {
         .0;
         assert_eq!(
             saved["manager_incoming_message"],
-            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":false})
+            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":true})
         );
         let reload = identity_get(
             State(app.clone()),
@@ -3171,6 +3171,7 @@ mod manager_disabled_prompt_tests {
             "Clothing store questions"
         );
         assert_eq!(reload["manager_incoming_message"]["enabled"], false);
+        assert_eq!(reload["manager_incoming_message"]["review_staff"], true);
         let store = app.store.for_agent("shared_default").await.unwrap();
         let raw: Vec<u8> =
             sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")

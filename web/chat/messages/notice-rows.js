@@ -4,7 +4,7 @@ import { fillText } from './text.js';
 import { contextRemedyCard } from './context-remedy.js';
 import { createChatActionButton } from '../core/chat-action-panel.js';
 
-const NOTICE_STATE = { completed: 'finished', waiting_approval: 'waiting for approval', slow: 'running slow', stalled: 'stalled', failed: 'failed', cancelled: 'failed' };
+const NOTICE_STATE = { completed: 'finished', waiting_approval: 'waiting for approval', slow: 'running slow', stalled: 'stalled', failed: 'failed', cancelled: 'failed', not_accepted: 'message not accepted', review_failed: 'message not reviewed' };
 const SAFE_ID = /^[-A-Za-z0-9_]{1,128}$/;
 
 /* A quiet row for a message that is not a conversation turn: a background update (one expandable

@@ -1,5 +1,6 @@
 //! Durable encrypted followups, serialized against publication in the user file.
 use super::{anyhow, json, Result, Store, Value};
+use crate::review_outcome;
 use crate::session::SessionMessagingStoreExt;
 use crate::StoreExt;
 use sqlx::Row;
@@ -163,6 +164,12 @@ impl FollowupQueueStoreExt for Store {
             .ok_or_else(|| anyhow!("Invalid follow-up queue"))?
         {
             if matches!(e["status"].as_str(), Some("pending" | "reviewing" | "held")) {
+                if review_outcome::undecided(&e["review"]) {
+                    let id = e["id"]
+                        .as_str()
+                        .ok_or_else(|| anyhow!("Invalid follow-up record"))?;
+                    review_outcome::refused_in(self, t, s, id, &e["review"]).await?;
+                }
                 self.legacy_message_meta(t, e, false).await?;
                 e["status"] = json!("cancelled");
                 e["choice"] = json!("cancel");
@@ -258,6 +265,9 @@ impl FollowupQueueStoreExt for Store {
                         e["messaging_route"] = Value::Null;
                     }
                     e["choice"] = json!("cancel");
+                    if review_outcome::undecided(&e["review"]) {
+                        review_outcome::refused_in(self, &mut t, s, id, &e["review"]).await?;
+                    }
                     self.legacy_message_meta(&mut t, e, false).await?;
                     e["status"] = json!("cancelled");
                 }
@@ -345,8 +355,32 @@ impl FollowupQueueStoreExt for Store {
         e["revision"] = json!(expected + 1);
         e["status"] = json!(status);
         if let Some(r) = review {
+            let undecided = review_outcome::undecided(&e["review"]);
             e["review"] = r.clone();
             e["review_status"] = r["status"].clone();
+            match r["status"].as_str() {
+                Some("acceptable") if undecided => {
+                    let automated = e["agent_message"].is_object();
+                    let row = review_outcome::accepted_in(
+                        self,
+                        &mut t,
+                        s,
+                        id,
+                        &e["content"],
+                        automated,
+                        r,
+                    )
+                    .await?;
+                    if let Some(row) = row {
+                        e["request_rows"] = json!([row]);
+                    }
+                }
+                Some("unacceptable" | "review_error") if undecided => {
+                    review_outcome::refused_in(self, &mut t, s, id, r).await?;
+                    self.stage_refused_notice(&mut t, s, e).await?;
+                }
+                _ => {}
+            }
         }
         self.queue_write_tx(&mut t, &mut q).await?;
         t.commit().await?;
@@ -690,8 +724,11 @@ impl FollowupQueueStoreExt for Store {
         {
             return Err(anyhow!("Followup queue is full"));
         }
+        // A message that is reviewed first settles the form and becomes a request only when it is
+        // accepted (`followup_review_cas`).
+        let reviewed = e["review"].is_object();
         for (k, v) in docs {
-            if let Some(row) = requests::answered_form(&v) {
+            if let Some(row) = requests::answered_form(&v).filter(|_| !reviewed) {
                 if requests::form_answered_in(&mut t, self, &row).await? {
                     e["request_rows"] = json!([row]);
                 }
@@ -703,7 +740,7 @@ impl FollowupQueueStoreExt for Store {
             .await?;
         // A message the user sends while the agent works is a request too; a background
         // notice (build result, board note) is not.
-        if !e["platform_notice"].is_object() {
+        if !e["platform_notice"].is_object() && !reviewed {
             let text = e["content"]
                 .as_str()
                 .map_or_else(|| e["content"].to_string(), str::to_owned);

@@ -1,6 +1,7 @@
 //! Persistent participation and follow-up admission share the conversation writer.
 use super::*;
 use crate::naming::SessionNamingStoreExt;
+use crate::review_outcome;
 use crate::session::ChatSessionStoreExt;
 use crate::session::FollowupQueueStoreExt;
 use webagent_person_requests::requests;
@@ -232,6 +233,15 @@ impl ParticipationStoreExt for Store {
                 if let Some(queue) = session["message_queue"].as_array() {
                     for item in queue {
                         if let Some(rid) = item["message"]["run_id"].as_str() {
+                            for pair in item["docs"].as_array().into_iter().flatten() {
+                                let reviewed = pair[0]
+                                    .as_str()
+                                    .is_some_and(|key| key.starts_with("manager_review:"));
+                                if reviewed {
+                                    review_outcome::refused_in(self, &mut tx, sid, rid, &pair[1])
+                                        .await?;
+                                }
+                            }
                             self.write_document(&mut tx,&format!("message_meta:{rid}"),&json!({"author_id":item["message"]["author_id"],"context_eligible":false,"queued":false})).await?;
                         }
                     }
@@ -319,6 +329,9 @@ impl ParticipationStoreExt for Store {
                                 .await?
                         {
                             let mut review = self.unseal(&raw)?;
+                            if review_outcome::undecided(&review) {
+                                review_outcome::refused_in(self, &mut tx, sid, id, &review).await?;
+                            }
                             review["status"] = json!("cancelled");
                             self.write_document(&mut tx,&format!("message_meta:{id}"),&json!({"author_id":review["message"]["author_id"],"context_eligible":false,"queued":false})).await?;
                             review["generation"] = json!(uuid::Uuid::new_v4().to_string());
@@ -471,9 +484,20 @@ impl ParticipationStoreExt for Store {
         let form = docs
             .iter()
             .find_map(|(_, document)| requests::answered_form(document));
+        // A message that is reviewed first settles the form and becomes a request only when it is
+        // accepted (`review_outcome`).
+        let reviewed = eligible
+            && !to_outside_agent
+            && docs
+                .iter()
+                .any(|(key, _)| key.starts_with("manager_review:"));
         if let Some(row) = &form {
             let outside = requests::outside_of(tx, self, row).await?;
-            let ended = requests::form_answered_in(tx, self, row).await?;
+            let ended = if reviewed {
+                outside.is_some()
+            } else {
+                requests::form_answered_in(tx, self, row).await?
+            };
             if ended && eligible && !to_outside_agent {
                 for (key, record) in &mut docs {
                     if key.starts_with("run:") {
@@ -482,7 +506,9 @@ impl ParticipationStoreExt for Store {
                         record["run"]["outside"] = json!(outside);
                     }
                 }
-                requests::resumed_in(tx, row, rid).await?;
+                if !reviewed {
+                    requests::resumed_in(tx, row, rid).await?;
+                }
             }
         }
         let automated = crate::store::started_by_automation(&docs);
@@ -504,7 +530,7 @@ impl ParticipationStoreExt for Store {
             .await?;
         // A participant's or another session's message is a request; a notice is not, nor is a
         // message no model of this app reads.
-        if !message["platform_notice"].is_object() && !to_outside_agent {
+        if !message["platform_notice"].is_object() && !to_outside_agent && !reviewed {
             let text = message["content"]
                 .as_str()
                 .map_or_else(|| message["content"].to_string(), str::to_owned);
@@ -574,7 +600,8 @@ impl ParticipationStoreExt for Store {
         self.write_document(
             tx,
             &format!("message_meta:{rid}"),
-            &json!({"author_id":message["author_id"],"context_eligible":true,"queued":false}),
+            // A message under review stays unreadable to models and tools until it is accepted.
+            &json!({"author_id":message["author_id"],"context_eligible":kind == "message","queued":false}),
         )
         .await?;
         if kind == "message" {

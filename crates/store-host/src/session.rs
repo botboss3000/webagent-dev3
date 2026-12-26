@@ -917,6 +917,9 @@ impl ChatSessionStoreExt for Store {
                 record["status"].as_str(),
                 Some("pending_review" | "reviewing")
             ) {
+                if let Some(id) = record["id"].as_str() {
+                    crate::review_outcome::refused_in(self, tx, sid, id, &record).await?;
+                }
                 record["status"] = json!("cancelled");
                 record["generation"] = Value::Null;
                 self.write_document(tx, &key, &record).await?;

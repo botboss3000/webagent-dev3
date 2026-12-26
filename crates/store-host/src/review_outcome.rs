@@ -1,0 +1,125 @@
+//! What a reviewed message used up when it was sent, settled in the transaction of its verdict.
+//!
+//! Sending a message can answer a chat panel, carry the outcomes of panels closed without a
+//! message, and carry the one reminder that work was stopped. With incoming-message review on,
+//! the agent may never read that message, so its review record keeps `restores` and a refusal
+//! gives them back: `panel` (`key`, the `lifecycle` before the answer), `form` (the request row
+//! the answer settles), `notes` (panel notes it carried) and `stop` (it carried the reminder).
+//! What an accepted message means to others (the task-list request, the outside agent's form)
+//! waits for the acceptance.
+use super::{anyhow, json, Result, Store, Value};
+use sqlx::{Sqlite, Transaction};
+use webagent_chat_host_storage::TaskListStore;
+use webagent_person_requests::requests;
+
+async fn document(
+    store: &Store,
+    tx: &mut Transaction<'_, Sqlite>,
+    key: &str,
+) -> Result<Option<Value>> {
+    sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(|raw| store.unseal(&raw))
+        .transpose()
+}
+
+/// Whether the review `record` still waits for its verdict.
+pub fn undecided(record: &Value) -> bool {
+    matches!(
+        record["status"].as_str(),
+        Some("pending_review" | "reviewing")
+    )
+}
+
+/// The message of review `record` was accepted and goes to the agent as message `id` of chat
+/// `sid`: its text is a request of the task list, and a form it answers is settled. `automated` says that it is not the person's own words. Returns that
+/// form's request row when an outside agent's run asked for it.
+pub async fn accepted_in(
+    store: &Store,
+    tx: &mut Transaction<'_, Sqlite>,
+    sid: &str,
+    id: &str,
+    text: &Value,
+    automated: bool,
+    record: &Value,
+) -> Result<Option<String>> {
+    let text = text
+        .as_str()
+        .map_or_else(|| text.to_string(), str::to_owned);
+    store
+        .record_message_request(tx, sid, &format!("user:{id}"), &text, automated)
+        .await?;
+    let Some(row) = record["restores"]["form"].as_str() else {
+        return Ok(None);
+    };
+    let goes_on = requests::form_answered_in(tx, store, row).await?;
+    Ok(goes_on.then(|| row.to_owned()))
+}
+
+/// The message `id` of review `record` never reaches the agent: gives back what it used up.
+pub async fn refused_in(
+    store: &Store,
+    tx: &mut Transaction<'_, Sqlite>,
+    sid: &str,
+    id: &str,
+    record: &Value,
+) -> Result<()> {
+    let restores = &record["restores"];
+    let form = restores["form"].as_str();
+    if let Some(key) = restores["panel"]["key"].as_str() {
+        let mut reopened = false;
+        if let Some(mut panel) = document(store, tx, key).await? {
+            let lifecycle = &panel["artifact"]["lifecycle"];
+            // Redrawn by the agent meanwhile, it is a different question and stays as it is.
+            if lifecycle["user_state"] == "answered" && lifecycle["message_run_id"] == id {
+                let answered = panel["revision"]
+                    .as_u64()
+                    .ok_or_else(|| anyhow!("Invalid chat panel"))?;
+                // Open chats redraw a panel only for a higher revision.
+                panel["revision"] = json!(answered + 1);
+                panel["artifact"]["lifecycle"] = restores["panel"]["lifecycle"].clone();
+                store.write_document(tx, key, &panel).await?;
+                sqlx::query(
+                    "INSERT INTO events(session_id,kind,payload) VALUES(?,'base_task_artifact',?)",
+                )
+                .bind(sid)
+                .bind(store.encode_user_record(
+                    &json!({"kind":"component","id":panel["id"],"revision":answered + 1}),
+                )?)
+                .execute(&mut **tx)
+                .await?;
+                if let (Some(row), Some(panel_id)) = (form, panel["id"].as_str()) {
+                    let next = requests::form_row(sid, panel_id, answered + 1);
+                    requests::form_reopened_in(tx, row, &next).await?;
+                }
+                reopened = true;
+            }
+        }
+        if let Some(row) = form.filter(|_| !reopened) {
+            requests::settle_in(tx, store, row, requests::State::Replaced, &json!({})).await?;
+        }
+    }
+    if let Some(notes) = restores["notes"].as_array().filter(|n| !n.is_empty()) {
+        let key = format!("panel_notes:{sid}");
+        let mut all = notes.clone();
+        if let Some(later) = document(store, tx, &key).await? {
+            all.extend(later["notes"].as_array().into_iter().flatten().cloned());
+        }
+        let skip = all
+            .len()
+            .saturating_sub(webagent_storage_host::base_task::MAX_PANEL_NOTES);
+        store
+            .write_document(tx, &key, &json!({"notes":all[skip..]}))
+            .await?;
+    }
+    if restores["stop"] == true {
+        let key = format!("session_stopped:{sid}");
+        if let Some(mut stop) = document(store, tx, &key).await? {
+            stop["delivered"] = json!(false);
+            store.write_document(tx, &key, &stop).await?;
+        }
+    }
+    Ok(())
+}

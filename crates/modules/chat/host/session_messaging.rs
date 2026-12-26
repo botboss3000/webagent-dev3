@@ -886,6 +886,12 @@ fn session_notice_text(n: &Value, spawn: bool) -> String {
             "{who} is waiting for the user to approve {}. Tell the user; its result follows in a later notice.",
             n["tool"].as_str().unwrap_or("a tool call")
         ),
+        "not_accepted" => format!(
+            "{who} did not take your message: incoming-message review found it outside what that agent accepts. Its agent never saw it and no run started. Do not send the same message again; tell the user."
+        ),
+        "review_failed" => format!(
+            "{who} did not take your message: its incoming-message review could not be completed. Its agent never saw it and no run started. You can send it once more, or tell the user."
+        ),
         status => {
             let mut text = format!("{who} ended its run: {status}.");
             if let Some(reason) = n["reason"].as_str() {

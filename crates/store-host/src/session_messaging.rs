@@ -51,6 +51,13 @@ pub trait SessionMessagingStoreExt {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         run: &Value,
     ) -> Result<()>;
+    /// Tell the sending chat that its queued message was not taken by chat `sid`.
+    async fn stage_refused_notice(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        entry: &Value,
+    ) -> Result<()>;
 }
 impl SessionMessagingStoreExt for Store {
     /// [`Store::live_session_count`] on the caller's connection only (here the commit's own
@@ -387,6 +394,10 @@ impl SessionMessagingStoreExt for Store {
                 && e["agent_message"].is_object()
                 && matches!(e["status"].as_str(), Some("pending" | "reviewing" | "held"))
         }) {
+            if crate::review_outcome::undecided(&e["review"]) {
+                let review = &e["review"];
+                crate::review_outcome::refused_in(self, &mut tx, sid, id, review).await?;
+            }
             e["status"] = json!("cancelled");
             e["choice"] = json!("cancel");
             e["revision"] = json!(revision + 1);
@@ -397,6 +408,46 @@ impl SessionMessagingStoreExt for Store {
         }
         tx.commit().await?;
         Ok(())
+    }
+    /// Tell the chat whose agent sent queued message `entry` that chat `sid` did not take it: no run
+    /// ever starts there, so no other notice would.
+    async fn stage_refused_notice(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        entry: &Value,
+    ) -> Result<()> {
+        let (Some(source), Some(id)) = (
+            entry["agent_message"]["source_session_id"].as_str(),
+            entry["id"].as_str(),
+        ) else {
+            return Ok(());
+        };
+        let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(format!("session:{sid}"))
+            .fetch_optional(&mut **tx)
+            .await?;
+        let session = raw
+            .map(|raw| self.unseal(&raw))
+            .transpose()?
+            .unwrap_or_default();
+        let event = format!("review:{id}");
+        let marker = format!(
+            "{}{source}:{event}",
+            webagent_chat::messaging::NOTICE_PREFIX
+        );
+        let spawn = session["parent_session_id"] == source;
+        let status = if entry["review_status"] == "unacceptable" {
+            "not_accepted"
+        } else {
+            "review_failed"
+        };
+        let record = json!({"key":marker,"event_key":event,"session_id":source,
+            "source":if spawn {"sub_agent"} else {"session"},"child_session_id":sid,
+            "child_title":session["title"],"child_agent_id":session["agent_id"],"spawn":spawn,
+            "status":status,"run_id":null,"reply":null,"attachments":[],"tool":null,
+            "reason":null,"created_at":webagent_host_core::now()});
+        self.write_document(tx, &marker, &record).await
     }
     /// Revision-fenced revocation and its retry receipt share the owner transaction.
     async fn revoke_messaging_route(

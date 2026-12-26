@@ -845,6 +845,7 @@ pub struct AgentModels {
 /// Saved rosters may still appoint the retired Premium and Vision roles, dropped on load (a
 /// vision-capable running model reads images itself), or the retired
 /// System role, which fills the session naming, admission and manager slots it does not name.
+/// Names this version does not know are dropped too.
 fn roles_without_retired<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> std::result::Result<BTreeMap<ModelRole, RoleAssignment>, D::Error> {
@@ -852,14 +853,16 @@ fn roles_without_retired<'de, D: serde::Deserializer<'de>>(
     raw.remove("premium");
     raw.remove("vision");
     let system = raw.remove("system");
+    // A job this version does not know was saved by a later one: without it the agent keeps its
+    // other models instead of losing them all.
     let mut roles = raw
         .into_iter()
-        .map(|(role, appointment)| {
+        .filter_map(|(role, appointment)| {
             serde_json::from_value(serde_json::Value::String(role))
+                .ok()
                 .map(|role| (role, appointment))
-                .map_err(serde::de::Error::custom)
         })
-        .collect::<std::result::Result<BTreeMap<_, _>, _>>()?;
+        .collect::<BTreeMap<_, _>>();
     if let Some(system) = system {
         for slot in [
             ModelRole::SessionNaming,
@@ -1611,12 +1614,13 @@ mod tests {
         roles["system"] = json!({"entry_id":"b"});
         roles["manager"] = json!({"entry_id":"c"});
         roles["vision"] = json!({"entry_id":"a"});
+        roles["from_a_later_version"] = json!({"entry_id":"a"});
         let loaded: Catalog = serde_json::from_value(saved).unwrap();
         let roles = &loaded.agent_models["agent-a"].roles;
         assert_eq!(roles[&ModelRole::SessionNaming].entry_id, "b");
         assert_eq!(roles[&ModelRole::Admission].entry_id, "b");
         assert_eq!(roles[&ModelRole::Manager].entry_id, "c");
-        // The retired Vision role is dropped.
+        // The retired Vision role and a job this version does not know are dropped.
         assert_eq!(roles.len(), c.agent_models["agent-a"].roles.len() + 3);
     }
     #[test]

@@ -42,7 +42,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Live session activity](live-activity.md) | Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity, including the composer's progress control | living |
 | [Logging](logging.md) | Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, the loop gate's two lines, a model step's read-only windows and step hold counters, standard-error output | living |
 | [Main Chat and Main Notes](main-chat-main-notes.md) | Main chat / main notes settings, one per user per agent | spec |
-| [V3 session manager — incoming-message gate](manager.md) | Manager review states, claims, scheduler | spec |
+| [V3 session manager — incoming-message gate](manager.md) | Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler | spec |
 | [Message policy: sending, stopping, undoing and forking](message-policy.md) | How a tool or chat message is sent, stopped, undone or forked | living |
 | [Model assignment](model-assignment.md) | Which model serves each kind of call, backups, pinning, Claude API wire format | living |
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time | living |
@@ -156,6 +156,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Engine: dedup_prepare input clone (parked 2026-12-03)](roadmap/engine-dedup-prepare-clone.md) | dedup_prepare copies the whole input once per model call (parked 2026-12-03, left as is) | planned |
 | [Guest limits: scheduled follow-ups (2026-12-23)](roadmap/guest-limits-followups.md) | Guest limits follow-ups scheduled 2026-12-23 - real visitor addresses, one account per owner | planned |
 | [User consent for issue reports (2026-12-19)](roadmap/issue-report-consent.md) | User consent for issue reports - Panel 1 (asking a non-administrator before their agent's issue report is filed) is built (docs/issue-reporting.md); Panel 2 (sharing the conversation data an investigation needs) is planned | planned |
+| [Training Laya for incoming-message review (roadmap)](roadmap/laya-message-review-training.md) | Train the local Laya model on the sidekick computer to review incoming messages, measured first against Jev and a text model | planned |
 | [Cheaper pickup of live ability file edits (2026-11-27)](roadmap/live-ability-edit-pickup.md) | Cheaper pickup of live ability file edits (2026-11-27) - about 10-13% of loop processor time; watcher-change gate or pickup at publish undecided | planned |
 | [Long runs: read only the new part of a run (open, 2026-12-03)](roadmap/long-runs-incremental.md) | Long runs read and save only the new part of a run (open 2026-12-03) - stage 0 counters shipped; the 12-23 tester level built no further stage (the gate waits are burst queueing, saves are a third of the hold); next candidate fewer saves per step | planned |
 | [Long runs: drop the per-save whole-run copy (option (a), parked 2026-12-03)](roadmap/long-runs-save-copy.md) | Long runs - drop the per-save whole-run copy by using the held copy as proof (option (a), parked 2026-12-03); would change the write-counter proof (N2) | planned |
