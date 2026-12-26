@@ -16,11 +16,10 @@ pub fn unix_now() -> i64 {
         })
 }
 
-/// Each admitted user message is logged in the sender's own records, so limits
-/// also count messages posted in other users' shared conversations.
-fn turn_prefix(agent: &str) -> String {
-    format!("turn:{agent}:")
-}
+// Each admitted user message is logged in the sender's own records, so limits
+// also count messages posted in other users' shared conversations.
+use webagent_store_host::review_outcome::turn_prefix;
+
 pub async fn turns_since(view: &Store, agent: &str, since: i64) -> anyhow::Result<i64> {
     // `;` sorts right after `:`, closing this agent's key range.
     Ok(

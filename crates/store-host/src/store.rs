@@ -1548,6 +1548,16 @@ impl webagent_manager::storage::RecordEffects for Store {
     {
         self.write_document(tx, key, value).await
     }
+    async fn earlier_messages<'a>(
+        &'a self,
+        sid: &'a str,
+        id: &'a str,
+    ) -> Result<Vec<webagent_manager::incoming_message::Earlier>> {
+        crate::review_context::earlier(self, sid, id).await
+    }
+    async fn review_uncounted<'a>(&'a self, record: &'a Value) -> Result<()> {
+        crate::review_outcome::uncount(self, record).await
+    }
     async fn review_refused_in<'a, 'c>(
         &'a self,
         tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,

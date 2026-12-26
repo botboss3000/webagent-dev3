@@ -1349,7 +1349,11 @@ async fn prepare_message_inner_body(
             restores["panel"] = json!({"key":key,"lifecycle":before["artifact"]["lifecycle"]});
             restores["form"] = json!(webagent_person_requests::requests::answered_form(answered));
         }
-        let record = json!({"restores":restores,"id":run_id,"session_id":id,"agent_id":agent_id,
+        // The reviewer sees what the visitor attached, not the lines the app adds for the agent.
+        let attached = (!prepared.metadata.is_empty())
+            .then(|| prepared.context_content(""))
+            .transpose()?;
+        let record = json!({"restores":restores,"attachment_context":attached,"id":run_id,"session_id":id,"agent_id":agent_id,
             "status":"pending_review","generation":"","deadline":0,"verdict":null,"error":null,
             "settings":manager["settings"],"settings_revision":manager["settings_revision"],"selection_plan":manager["selection_plan"],
             "failover_state":manager["failover_state"],"message":message,"run":run,

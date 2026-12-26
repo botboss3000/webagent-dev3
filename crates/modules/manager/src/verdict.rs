@@ -16,14 +16,47 @@ pub fn parse(text: &str) -> Result<Verdict> {
     if text.len() > 256 {
         bail!("Manager response exceeds protocol limit");
     }
+    // Some models put the object in a Markdown code block whatever they are told.
+    let text = text.trim();
+    let text = text
+        .strip_prefix("```")
+        .and_then(|inner| inner.strip_suffix("```"))
+        .map_or(text, |inner| inner.strip_prefix("json").unwrap_or(inner));
     // The parser's own error quotes the model's text, which must not reach a log.
     serde_json::from_str::<Answer>(text)
         .map(|answer| answer.verdict)
         .map_err(|_| anyhow!("Manager response is not a verdict"))
 }
+/// The verdict in a completed model `response`.
+pub fn read(response: &serde_json::Value) -> Result<Verdict> {
+    let items = response["output"]
+        .as_array()
+        .ok_or_else(|| anyhow!("Manager output missing"))?;
+    if items.iter().any(|v| v["type"] == "function_call") {
+        bail!("Manager attempted a tool call");
+    }
+    let text = items
+        .iter()
+        .filter(|v| v["type"] == "message")
+        .flat_map(|v| v["content"].as_array().into_iter().flatten())
+        .filter_map(|v| v["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("");
+    parse(&text)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_verdict_in_a_code_block_is_read() {
+        for text in [
+            "```json\n{\"verdict\":\"unacceptable\"}\n```",
+            "```\n{\"verdict\":\"unacceptable\"}\n```\n",
+        ] {
+            assert_eq!(parse(text).unwrap(), Verdict::Unacceptable);
+        }
+        assert!(parse("Here it is: ```{\"verdict\":\"acceptable\"}```").is_err());
+    }
     #[test]
     fn exact_protocol_only() {
         assert_eq!(

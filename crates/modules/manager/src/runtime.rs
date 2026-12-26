@@ -25,6 +25,14 @@ use webagent_models::{
 pub(crate) fn send_future<F: Future + Send>(future: F) -> impl Future<Output = F::Output> + Send {
     future
 }
+/// All model calls of one review, inside the 45 seconds its callers allow.
+const REVIEW_TIME: Duration = Duration::from_secs(38);
+/// One model, while a backup is left to ask.
+const MODEL_TIME: Duration = Duration::from_secs(17);
+/// The longest wait before asking the same model again.
+const RETRY_WAIT: Duration = Duration::from_secs(4);
+/// No further call starts with less time left than this.
+const LEAST_TIME: Duration = Duration::from_secs(3);
 pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -226,197 +234,256 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             json!({"settings":settings,"settings_revision":settings_revision,"selection_plan":plan,"failover_state":model_selection::FailoverState::default()}),
         ))
     }
+    /// The review's settings are still the agent's, and its sender may still write.
+    pub(crate) async fn unchanged(&self, record: &Value) -> Result<()> {
+        self.participation_authorized(record).await?;
+        let pinned = crate::configuration::IncomingMessage::stored(&record["settings"])?;
+        let (current, revision) = settings::snapshot(
+            &self.repository(),
+            record["agent_id"].as_str().unwrap_or(""),
+        )
+        .await?;
+        if self.shutoff().await?
+            || current != pinned
+            || revision != record["settings_revision"].as_u64().unwrap_or(0)
+        {
+            return Err(anyhow!("Manager settings or authority changed"));
+        }
+        Ok(())
+    }
+    /// The model the review now asks still serves the job; other Models page edits do not matter.
+    pub(crate) async fn assigned(&self, record: &Value) -> Result<()> {
+        let agent = record["agent_id"].as_str().unwrap_or("");
+        let plan: model_selection::SelectionPlan =
+            serde_json::from_value(record["selection_plan"].clone())?;
+        let state: model_selection::FailoverState =
+            serde_json::from_value(record["failover_state"].clone())?;
+        let live = self
+            .model_repository()
+            .agent_model_catalog(agent)
+            .await?
+            .resolve_role(agent, model_selection::ModelRole::Manager)?;
+        let asked = plan.candidates.get(state.candidate_index);
+        if asked.is_none_or(|asked| {
+            live.candidates
+                .iter()
+                .all(|now| now.entry_id != asked.entry_id)
+        }) {
+            return Err(anyhow!("Manager model assignment changed"));
+        }
+        Ok(())
+    }
+    /// Asks the job's model about the message, then its backups when one gives no usable verdict.
+    /// `record` keeps the model asked last (`failover_state`) and the usage of every answer.
     pub fn judge<'a>(
         &'a self,
         record: &'a mut Value,
     ) -> impl Future<Output = Result<Verdict>> + Send + 'a + use<'a, C, A, P> {
         async move {
-            self.participation_authorized(record).await?;
-            let agent = record["agent_id"]
-                .as_str()
-                .ok_or_else(|| anyhow!("Missing agent"))?
-                .to_owned();
-            let pinned: crate::configuration::IncomingMessage =
-                crate::configuration::IncomingMessage::stored(&record["settings"])?;
-            let settings_revision = record["settings_revision"].as_u64().unwrap_or(0);
-            let (current_settings, current_revision) =
-                settings::snapshot(&self.repository(), &agent).await?;
-            if current_settings != pinned
-                || current_revision != settings_revision
-                || self.shutoff().await?
-            {
-                return Err(anyhow!("Manager settings or authority changed"));
-            }
-            let proxy = self.system_proxy(record);
-            let candidate = self
-                .run_candidate(&proxy)
-                .await?
-                .ok_or_else(|| anyhow!("System model required"))?;
-            // A role removal/reassignment withdraws the pending gate even if its connection survives.
-            let live = self
-                .model_repository()
-                .agent_model_catalog(&agent)
-                .await?
-                .resolve_role(&agent, model_selection::ModelRole::Manager)?;
-            let pinned_plan: model_selection::SelectionPlan =
+            let until = tokio::time::Instant::now() + REVIEW_TIME;
+            self.unchanged(record).await?;
+            let plan: model_selection::SelectionPlan =
                 serde_json::from_value(record["selection_plan"].clone())?;
-            if live.roster_revision != pinned_plan.roster_revision
-                || live.candidates.first().map(|c| &c.entry_id) != Some(&candidate.entry_id)
-            {
-                return Err(anyhow!("Manager model assignment changed"));
-            }
-            let selection = provider::ProviderSelection {
-                provider: candidate.transport.provider_id(),
-                model: candidate.upstream_model.clone(),
-            };
-            let tokens = self.tokens_for(&selection, &proxy).await?;
-            let cancel = self.stop.child_token();
-            let (tx, mut rx) = tokio::sync::mpsc::channel(8);
-            // Deltas are private and discarded; a judge cannot publish a working message.
-            let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-            // A folder name on a bridge computer, so it has no `:`.
-            let call_id = format!("manager-{}", record["id"].as_str().unwrap_or(""));
+            let mut state: model_selection::FailoverState =
+                serde_json::from_value(record["failover_state"].clone())?;
+            let mut policy = plan.policy();
+            policy.same_model_retries = policy.same_model_retries.min(1);
+            let pinned = crate::configuration::IncomingMessage::stored(&record["settings"])?;
             let instructions = incoming_message::instructions(&pinned.criteria);
-            let result = {
-                let call_record = &*record;
-                let call_pinned = &pinned;
-                let call_agent = &agent;
-                let call_live = &live;
-                let call_candidate = &candidate;
-                let call_proxy = &proxy;
-                let call_cancel = &cancel;
-                let call = async move {
-                    let record = call_record;
-                    let pinned = call_pinned;
-                    let agent = call_agent;
-                    let live = call_live;
-                    let candidate = call_candidate;
-                    let proxy = call_proxy;
-                    let selection = &selection;
-                    let tokens = &tokens;
-                    let cancel = call_cancel.clone();
-                    // Complete pure projection before the final admission fence and network poll.
-                    let engine_snapshot = self.engine.snapshot()?;
-                    let prepared = CallDraft::new(
-                        selection,
-                        incoming_message::input(&record["message"]),
-                        Vec::new(),
-                        &call_id,
-                        &instructions,
-                    )
+            let input = {
+                let id = record["id"].as_str().unwrap_or("");
+                let sid = record["session_id"].as_str().unwrap_or("");
+                let earlier = send_future(self.storage.earlier_messages(sid, id)).await?;
+                incoming_message::input(record, &earlier)
+            };
+            let mut calls = 0;
+            loop {
+                record["failover_state"] = json!(state);
+                let left = until.saturating_duration_since(tokio::time::Instant::now());
+                let backup = state.candidate_index + 1 < plan.candidates.len();
+                let limit = if backup { left.min(MODEL_TIME) } else { left };
+                // A folder name on a bridge computer, so it has no `:`.
+                let mut call_id = format!("manager-{}", record["id"].as_str().unwrap_or(""));
+                if calls > 0 {
+                    call_id.push_str(&format!("-{calls}"));
+                }
+                calls += 1;
+                let answer = {
+                    let asked = &*record;
+                    let call = self.ask(asked, input.clone(), &instructions, &call_id);
+                    tokio::time::timeout(limit, Box::pin(send_future(call))).await
+                };
+                // Why this model gave no verdict, when the answer itself says so.
+                let mut unreadable = None;
+                // Which failures end the review, and which let another call try.
+                let (kind, asked_wait, wait) = match answer {
+                    Ok(Ok(response)) => {
+                        self.storage.record_usage(record, &response);
+                        match verdict::read(&response) {
+                            Err(error) => unreadable = Some(error),
+                            Ok(verdict) => {
+                                // A late result never grants access after revocation or a criteria edit.
+                                self.unchanged(record).await?;
+                                self.assigned(record).await?;
+                                self.run_candidate(&self.system_proxy(record)).await?;
+                                if verdict == Verdict::Acceptable {
+                                    self.run_candidate(&record["run"]).await?;
+                                }
+                                return Ok(verdict);
+                            }
+                        }
+                        record["answered"] = json!(true);
+                        (model_selection::FailureKind::Transient, None, false)
+                    }
+                    Ok(Err(error)) => {
+                        use model_selection::FailureKind as Kind;
+                        let failure = error
+                            .downcast_ref::<webagent_models::transport::ProviderFailure>()
+                            .map(|failure| match (failure.kind, failure.http_status) {
+                                // The account may not use this model. No model read the message.
+                                (Kind::PolicyRejected, Some(403)) => {
+                                    (Kind::InvalidCredentials, failure.retry_after)
+                                }
+                                (kind, _) => {
+                                    // It started to answer and broke off, as at its output limit.
+                                    if kind == Kind::Protocol && failure.response_started {
+                                        record["answered"] = json!(true);
+                                    }
+                                    (kind, failure.retry_after)
+                                }
+                            });
+                        match failure {
+                            // Access, settings or the app changed.
+                            None => return Err(error),
+                            Some((Kind::PolicyRejected, _)) => {
+                                record["answered"] = json!(true);
+                                return Err(error);
+                            }
+                            Some((Kind::Cancelled, _)) => return Err(error),
+                            // Another model may read what this one could not.
+                            Some((
+                                Kind::Protocol | Kind::MalformedRequest | Kind::ContextLimit,
+                                _,
+                            )) => (Kind::ModelUnavailable, None, false),
+                            Some((kind, retry_after)) => (kind, retry_after, true),
+                        }
+                    }
+                    Err(_) => (model_selection::FailureKind::ModelUnavailable, None, false),
+                };
+                let mut pause = Duration::ZERO;
+                let mut next = state.failed(&plan, kind, &policy);
+                if next == model_selection::NextAction::Retry && wait {
+                    pause = Duration::from_secs(policy.delay(state.retries, asked_wait, now()));
+                    if pause > RETRY_WAIT {
+                        // Too long for someone waiting for a verdict: on to a backup.
+                        pause = Duration::ZERO;
+                        next = state.failed(&plan, kind, &policy);
+                    }
+                }
+                let left = until.saturating_duration_since(tokio::time::Instant::now());
+                if next == model_selection::NextAction::Terminal || left < pause + LEAST_TIME {
+                    return Err(
+                        unreadable.unwrap_or_else(|| anyhow!("No review model gave a verdict"))
+                    );
+                }
+                tokio::time::sleep(pause).await;
+            }
+        }
+    }
+    /// One call to the model `record` now points at.
+    async fn ask(
+        &self,
+        record: &Value,
+        input: Vec<Value>,
+        instructions: &str,
+        call_id: &str,
+    ) -> Result<Value> {
+        let proxy = self.system_proxy(record);
+        // A role removal/reassignment withdraws the pending gate even if its connection survives.
+        self.assigned(record).await?;
+        let candidate = self
+            .run_candidate(&proxy)
+            .await?
+            .ok_or_else(|| anyhow!("System model required"))?;
+        let selection = provider::ProviderSelection {
+            provider: candidate.transport.provider_id(),
+            model: candidate.upstream_model.clone(),
+        };
+        let tokens = self.tokens_for(&selection, &proxy).await?;
+        let cancel = self.stop.child_token();
+        // Ends the provider call when this one is dropped by its time limit.
+        let _ended = cancel.clone().drop_guard();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(8);
+        // Deltas are private and discarded; a judge cannot publish a working message.
+        let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+        let result = {
+            let call_candidate = &candidate;
+            let call_selection = &selection;
+            let call_tokens = &tokens;
+            let call_proxy = &proxy;
+            let call_cancel = &cancel;
+            let call = async move {
+                let candidate = call_candidate;
+                let selection = call_selection;
+                let tokens = call_tokens;
+                let proxy = call_proxy;
+                let cancel = call_cancel.clone();
+                // Complete pure projection before the final admission fence and network poll.
+                let engine_snapshot = self.engine.snapshot()?;
+                let prepared = CallDraft::new(selection, input, Vec::new(), call_id, instructions)
                     .with_fresh_history()
                     .prepare(&self.engine, &cancel)
                     .await?;
-                    let dispatch_guard = self.gate.lock().await;
-                    self.participation_authorized(record).await?;
-                    let current_candidate = self
-                        .run_candidate(&proxy)
-                        .await?
-                        .ok_or_else(|| anyhow!("System model required"))?;
-                    let current_selection = provider::ProviderSelection {
-                        provider: current_candidate.transport.provider_id(),
-                        model: current_candidate.upstream_model.clone(),
-                    };
-                    let (current_settings, current_revision) =
-                        settings::snapshot(&self.repository(), &agent).await?;
-                    let current_role = self
-                        .model_repository()
-                        .agent_model_catalog(&agent)
-                        .await?
-                        .resolve_role(&agent, model_selection::ModelRole::Manager)?;
-                    if self.shutoff().await?
-                        || current_settings != *pinned
-                        || current_revision != settings_revision
-                        || current_selection != *selection
-                        || current_candidate.entry_id != candidate.entry_id
-                        || current_role.roster_revision != live.roster_revision
-                        || current_role.candidates != live.candidates
+                let dispatch_guard = self.gate.lock().await;
+                self.unchanged(record).await?;
+                self.assigned(record).await?;
+                let current = self
+                    .run_candidate(proxy)
+                    .await?
+                    .ok_or_else(|| anyhow!("System model required"))?;
+                if current.transport.provider_id() != selection.provider
+                    || current.upstream_model != selection.model
+                    || current.entry_id != candidate.entry_id
+                {
+                    return Err(anyhow!("Manager settings or authority changed"));
+                }
+                if cancel.is_cancelled() || !self.engine.current(&engine_snapshot)? {
+                    return Err(anyhow!("Provider component or authority changed"));
+                }
+                // Poll the actual transport once while authority writers remain fenced.
+                let mut completion = Box::pin(async {
+                    let ready = prepared
+                        .bind_credentials(tokens, &cancel)?
+                        .with_response_start(
+                            webagent_models::backup_policy::response_start_seconds(proxy),
+                        );
+                    self.provider.dispatch(ready, tx, cancel).await
+                });
+                let mut immediate = None;
+                futures_util::future::poll_fn(|cx| {
+                    if let std::task::Poll::Ready(result) =
+                        std::future::Future::poll(completion.as_mut(), cx)
                     {
-                        return Err(anyhow!("Manager settings or authority changed"));
+                        immediate = Some(result);
                     }
-                    if cancel.is_cancelled() || !self.engine.current(&engine_snapshot)? {
-                        return Err(anyhow!("Provider component or authority changed"));
-                    }
-                    // Poll the actual transport once while authority writers remain fenced.
-                    let mut completion = Box::pin(async {
-                        let ready = prepared
-                            .bind_credentials(tokens, &cancel)?
-                            .with_response_start(
-                                webagent_models::backup_policy::response_start_seconds(proxy),
-                            );
-                        self.provider.dispatch(ready, tx, cancel).await
-                    });
-                    let mut immediate = None;
-                    futures_util::future::poll_fn(|cx| {
-                        if let std::task::Poll::Ready(result) =
-                            std::future::Future::poll(completion.as_mut(), cx)
-                        {
-                            immediate = Some(result);
-                        }
-                        std::task::Poll::Ready(())
-                    })
-                    .await;
-                    drop(dispatch_guard);
-                    match immediate {
-                        Some(result) => result,
-                        None => completion.await,
-                    }
-                };
-                let call = send_future(call);
-                tokio::time::timeout(
-                    Duration::from_secs(40),
-                    send_future(self.authority.session_operation(
-                        record["session_id"].as_str().unwrap_or(""),
-                        cancel.clone(),
-                        call,
-                    )),
-                )
-                .await
+                    std::task::Poll::Ready(())
+                })
+                .await;
+                drop(dispatch_guard);
+                match immediate {
+                    Some(result) => result,
+                    None => completion.await,
+                }
             };
-            cancel.cancel();
-            drain.abort();
-            let response = result.map_err(|_| anyhow!("Manager review timed out"))??;
-            self.storage.record_usage(record, &response);
-            let items = response["output"]
-                .as_array()
-                .ok_or_else(|| anyhow!("Manager output missing"))?;
-            if items.iter().any(|v| v["type"] == "function_call") {
-                return Err(anyhow!("Manager attempted a tool call"));
-            }
-            let text = items
-                .iter()
-                .filter(|v| v["type"] == "message")
-                .flat_map(|v| v["content"].as_array().into_iter().flatten())
-                .filter_map(|v| v["text"].as_str())
-                .collect::<Vec<_>>()
-                .join("");
-            let verdict = verdict::parse(&text)?;
-            self.participation_authorized(record).await?;
-            // A late result never grants access after revocation or a criteria edit.
-            let (current_settings, current_revision) =
-                settings::snapshot(&self.repository(), &agent).await?;
-            if self.shutoff().await?
-                || current_settings != pinned
-                || current_revision != settings_revision
-            {
-                return Err(anyhow!("Manager settings or authority changed"));
-            }
-            self.run_candidate(&proxy).await?;
-            let current = self
-                .model_repository()
-                .agent_model_catalog(&agent)
-                .await?
-                .resolve_role(&agent, model_selection::ModelRole::Manager)?;
-            if current.roster_revision != live.roster_revision
-                || current.candidates != live.candidates
-            {
-                return Err(anyhow!("Manager model assignment changed"));
-            }
-            if verdict == Verdict::Acceptable {
-                self.run_candidate(&record["run"]).await?;
-            }
-            Ok(verdict)
-        }
+            send_future(self.authority.session_operation(
+                record["session_id"].as_str().unwrap_or(""),
+                cancel.clone(),
+                send_future(call),
+            ))
+            .await
+        };
+        drain.abort();
+        result
     }
 
     pub(crate) async fn pending(&self) -> Result<Vec<Value>> {

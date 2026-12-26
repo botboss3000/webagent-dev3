@@ -47,6 +47,18 @@ pub trait RecordEffects: Sync {
     ) -> impl Future<Output = Result<()>> + Send + 'a
     where
         'c: 'a;
+    /// The newest approved visitor messages of chat `sid` and the agent's closing replies before
+    /// message `id`, oldest first and shortened for the reviewer.
+    fn earlier_messages<'a>(
+        &'a self,
+        sid: &'a str,
+        id: &'a str,
+    ) -> impl Future<Output = Result<Vec<crate::incoming_message::Earlier>>> + Send + 'a;
+    /// The review of `record` failed: its message does not count toward its sender's limit.
+    fn review_uncounted<'a>(
+        &'a self,
+        record: &'a Value,
+    ) -> impl Future<Output = Result<()>> + Send + 'a;
     /// The message of `record` never reaches the agent: gives back what sending it used up.
     fn review_refused_in<'a, 'c>(
         &'a self,

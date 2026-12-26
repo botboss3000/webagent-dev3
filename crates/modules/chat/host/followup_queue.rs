@@ -138,6 +138,12 @@ pub(crate) async fn submit(
     api::chat::record_admitted_turn(app, &agent, &message_id).await;
     Ok(result)
 }
+/// A failed review does not use up one of its sender's messages.
+async fn uncount(app: &App, review: &Value) {
+    if let Err(error) = webagent_store_host::review_outcome::uncount(&app.store, review).await {
+        tracing::warn!("Failed review stays counted as a message: {error}");
+    }
+}
 async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     static REVIEW_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
     let Ok(_permit) = REVIEW_LIMIT.try_acquire() else {
@@ -198,6 +204,9 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
         }
     };
     r["status"] = json!(review_status);
+    if review_status == "review_error" {
+        uncount(&app, &r).await;
+    }
     // Choice changes during review must survive; a fresh revision only changes the
     // gate result, and cancellation always wins over a late provider verdict.
     let current = app.store.followup_queue(&s).await?;
@@ -268,6 +277,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
             r["status"] = json!("review_error");
             let interrupted = anyhow!("Manager review was interrupted");
             r["failure"] = json!(webagent_manager::scheduler::note_failure(&r, &interrupted));
+            uncount(app, &r).await;
             app.store
                 .followup_review_cas(
                     &s,

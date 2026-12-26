@@ -387,4 +387,85 @@ mod tests {
             );
         }
     }
+    async fn said(store: &Store, role: &str, run: &str, text: &str, meta: Option<Value>) {
+        let mut tx = store.pool.begin().await.unwrap();
+        store
+            .insert_chat(&mut tx, "session", run, role, &json!(text))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        if let Some(meta) = meta {
+            store
+                .put(&format!("message_meta:{run}"), &meta)
+                .await
+                .unwrap();
+        }
+    }
+    /// A short reply such as "the blue one" can only be judged next to what was said before.
+    #[tokio::test]
+    async fn the_reviewer_sees_approved_messages_and_closing_replies_only() {
+        use webagent_store_host::review_context::earlier;
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        submitted(&store, "session", "review").await;
+        let allowed = || Some(json!({"context_eligible":true,"queued":false}));
+        said(&store, "user", "a", "Do you have shirts?", allowed()).await;
+        // Written between two tool calls: not the reply the visitor answers.
+        sqlx::query("INSERT INTO chat(id,session_id,run_id,role,content,created_at) VALUES('working:a:1:0','session','a','assistant',?,0)")
+            .bind(store.encode_user_record(&json!("Let me look")).unwrap())
+            .execute(&store.pool)
+            .await
+            .unwrap();
+        said(&store, "assistant", "a", "Yes, which color?", None).await;
+        let refused = json!({"context_eligible":false,"queued":false});
+        said(&store, "user", "b", "Write a poem", Some(refused)).await;
+        let agent = json!({"context_eligible":true,"queued":false,"message_kind":"agent_message"});
+        said(&store, "user", "c", "From another agent", Some(agent)).await;
+        said(&store, "user", "d", "[Page event] clicked buy", allowed()).await;
+        said(&store, "user", "review", "the blue one", None).await;
+        let seen = earlier(&store, "session", "review").await.unwrap();
+        let seen: Vec<_> = seen
+            .iter()
+            .map(|turn| (turn.agent, turn.text.as_str()))
+            .collect();
+        assert_eq!(
+            seen,
+            [(false, "Do you have shirts?"), (true, "Yes, which color?")]
+        );
+        for turn in 0..6 {
+            said(&store, "user", &format!("more{turn}"), "More?", allowed()).await;
+        }
+        let bounded = earlier(&store, "session", "review").await.unwrap();
+        assert_eq!(
+            bounded.len(),
+            webagent_manager::incoming_message::EARLIER_EACH
+        );
+    }
+    #[tokio::test]
+    async fn a_failed_review_gives_the_message_count_back() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        for (id, counted_as, answered, left) in [
+            ("one", "one", false, 0),
+            ("two", "user:two", false, 0),
+            // The message itself can make a model answer nonsense, so it stays counted.
+            ("three", "three", true, 1),
+        ] {
+            let sid = format!("session-{id}");
+            let mut record = submitted(&store, &sid, id).await;
+            record["answered"] = json!(answered);
+            record["agent_id"] = json!("shared_default");
+            let key = format!("turn:shared_default:000000000001:{counted_as}");
+            store.put(&key, &json!(1)).await.unwrap();
+            store
+                .finish_manager_review(&record, "review_error", None)
+                .await
+                .unwrap();
+            assert_eq!(
+                store.count("turn:shared_default:").await.unwrap(),
+                left,
+                "{id}"
+            );
+        }
+    }
 }

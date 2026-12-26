@@ -149,6 +149,19 @@ impl RecordEffects for Fixture {
         .await?;
         Ok(())
     }
+    async fn earlier_messages<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> Result<Vec<crate::incoming_message::Earlier>> {
+        Ok(vec![crate::incoming_message::Earlier {
+            agent: false,
+            text: "Approved before".into(),
+        }])
+    }
+    async fn review_uncounted<'a>(&'a self, _: &'a Value) -> Result<()> {
+        Ok(())
+    }
     async fn review_refused_in<'a, 'c>(
         &'a self,
         _: &'a mut Transaction<'c, Sqlite>,
@@ -284,7 +297,7 @@ mod independent_runtime_io {
     };
     use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
     use anyhow::{anyhow, bail, Result};
-    use axum::{routing::post, Json, Router};
+    use axum::{response::IntoResponse, routing::post, Json, Router};
     use serde_json::{json, Value};
     use sqlx::{Sqlite, SqlitePool, Transaction};
     use std::{
@@ -528,6 +541,19 @@ mod independent_runtime_io {
             .await?;
             Ok(())
         }
+        async fn earlier_messages<'a>(
+            &'a self,
+            _: &'a str,
+            _: &'a str,
+        ) -> Result<Vec<crate::incoming_message::Earlier>> {
+            Ok(vec![crate::incoming_message::Earlier {
+                agent: false,
+                text: "Approved before".into(),
+            }])
+        }
+        async fn review_uncounted<'a>(&'a self, _: &'a Value) -> Result<()> {
+            Ok(())
+        }
         async fn review_refused_in<'a, 'c>(
             &'a self,
             _: &'a mut Transaction<'c, Sqlite>,
@@ -725,12 +751,22 @@ mod independent_runtime_io {
         let router = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
             let requests = captures.clone(); let arrived = signal.clone(); let release = gate.clone(); let answer = answer.clone();
             async move {
+                // The backup model always gives a usable verdict.
+                let answer = if body["model"] == "fixture-backup" {r#"{"verdict":"acceptable"}"#.to_owned()} else {answer};
                 requests.lock().await.push(body); arrived.notify_one();
                 if held { release.notified().await; }
+                if answer == "denied" {
+                    return axum::http::StatusCode::FORBIDDEN.into_response();
+                }
+                if let Some(reason) = answer.strip_prefix("incomplete:") {
+                    let event = json!({"type":"response.incomplete","response":{
+                        "output":[{"type":"reasoning"}],"incomplete_details":{"reason":reason}}});
+                    return ([("content-type", "text/event-stream")], format!("data: {event}\n\n")).into_response();
+                }
                 let event = json!({"type":"response.completed","response":{"status":"completed",
                     "usage":{"input_tokens":12,"output_tokens":4},"output":[{"type":"message","role":"assistant",
                     "content":[{"type":"output_text","text":answer}]}]}});
-                ([("content-type", "text/event-stream")], format!("data: {event}\n\n"))
+                ([("content-type", "text/event-stream")], format!("data: {event}\n\n")).into_response()
             }
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1054,9 +1090,9 @@ mod independent_runtime_io {
             assert!(calls.iter().any(|(kind, _, _, _)| kind == "modules"));
         }
     }
-    async fn assert_request(server: &MockProvider) {
+    async fn assert_request(server: &MockProvider, calls: usize) {
         let requests = server.requests.lock().await;
-        assert_eq!(requests.len(), 1);
+        assert_eq!(requests.len(), calls);
         assert_eq!(requests[0]["model"], "fixture-model");
         assert!(requests[0]
             .get("tools")
@@ -1067,12 +1103,133 @@ mod independent_runtime_io {
             .unwrap()
             .contains(CRITERIA));
         assert!(requests[0]["input"].to_string().contains(MESSAGE));
+        assert!(requests[0]["input"].to_string().contains("Approved before"));
+    }
+    impl Fixture {
+        /// Saves a Models page edit of the fixture agent.
+        async fn edit_models(&self, edit: impl FnOnce(&mut Catalog)) {
+            let mut catalog = self.storage.models().model_catalog_of(OWNER).await.unwrap();
+            edit(&mut catalog);
+            let revision = catalog.revision;
+            self.storage
+                .models()
+                .save_model_catalog(&catalog, revision)
+                .await
+                .unwrap();
+        }
+        async fn add_backup(&self) {
+            self.edit_models(|catalog| {
+                let mut backup = catalog.entries["fixture-model"].clone();
+                backup.id = "fixture-backup".into();
+                backup.upstream_model = "fixture-backup".into();
+                backup.revision = 1;
+                catalog.entries.insert(backup.id.clone(), backup);
+                let roster = catalog.agent_models.get_mut(AGENT).unwrap();
+                roster.entry_ids.push("fixture-backup".into());
+                roster
+                    .aliases
+                    .insert("fixture-model".into(), vec!["fixture-backup".into()]);
+            })
+            .await;
+        }
+    }
+    #[tokio::test]
+    async fn a_backup_model_decides_when_the_first_gives_no_verdict() {
+        let server = mock_provider("I think this is fine", false).await;
+        let fixture = Fixture::new(server.endpoint.clone()).await;
+        fixture.add_backup().await;
+        fixture.submit().await;
+        crate::scheduler::process(fixture.initial_runtime.clone(), REVIEW.into())
+            .await
+            .unwrap();
+        assert_eq!(fixture.record().await["status"], "acceptable");
+        assert_eq!(fixture.admissions().await, 1);
+        let models: Vec<_> = server
+            .requests
+            .lock()
+            .await
+            .iter()
+            .map(|request| request["model"].clone())
+            .collect();
+        assert_eq!(models, ["fixture-model", "fixture-model", "fixture-backup"]);
+        // Every answer cost something.
+        assert_eq!(fixture.storage.usage.load(Ordering::SeqCst), 3);
+    }
+    /// Which failures ask the backup model, and which keep the message counted.
+    #[tokio::test]
+    async fn only_a_content_refusal_ends_the_review_before_the_backup() {
+        // (first model, status with a backup, models asked, counted without a backup)
+        for (answer, status, asked, counted) in [
+            ("denied", "acceptable", 2, false),
+            ("incomplete:max_output_tokens", "acceptable", 2, true),
+            ("incomplete:content_filter", "review_error", 1, true),
+        ] {
+            for backup in [true, false] {
+                let server = mock_provider(answer, false).await;
+                let fixture = Fixture::new(server.endpoint.clone()).await;
+                if backup {
+                    fixture.add_backup().await;
+                }
+                fixture.submit().await;
+                crate::scheduler::process(fixture.initial_runtime.clone(), REVIEW.into())
+                    .await
+                    .unwrap();
+                let record = fixture.record().await;
+                let calls = server.requests.lock().await.len();
+                if backup {
+                    assert_eq!(
+                        (record["status"].as_str(), calls),
+                        (Some(status), asked),
+                        "{answer}"
+                    );
+                } else {
+                    assert_eq!(
+                        (record["status"].as_str(), calls),
+                        (Some("review_error"), 1),
+                        "{answer}"
+                    );
+                    assert_eq!(record["answered"] == true, counted, "{answer}");
+                }
+            }
+        }
+    }
+    #[tokio::test]
+    async fn only_a_change_of_the_review_model_withdraws_a_running_review() {
+        for (reassigned, status) in [(false, "acceptable"), (true, "review_error")] {
+            let server = mock_provider(r#"{"verdict":"acceptable"}"#, true).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            fixture.submit().await;
+            let pending = tokio::spawn(crate::scheduler::process(
+                fixture.initial_runtime.clone(),
+                REVIEW.into(),
+            ));
+            tokio::time::timeout(Duration::from_secs(5), server.arrived.notified())
+                .await
+                .unwrap();
+            // Both change the roster's revision; only the second changes who reviews.
+            fixture.add_backup().await;
+            if reassigned {
+                fixture
+                    .edit_models(|catalog| {
+                        let roster = catalog.agent_models.get_mut(AGENT).unwrap();
+                        roster.aliases.clear();
+                        roster
+                            .roles
+                            .insert(ModelRole::Manager, RoleAssignment::new("fixture-backup"));
+                    })
+                    .await;
+            }
+            server.release.notify_one();
+            pending.await.unwrap().unwrap();
+            assert_eq!(fixture.record().await["status"], status);
+        }
     }
     #[tokio::test]
     async fn process_uses_real_system_transport_and_rejects_malformed_verdict() {
-        for (answer, status, admitted) in [
-            (r#"{"verdict":"acceptable"}"#, "acceptable", 1),
-            ("acceptable", "review_error", 0),
+        // An unreadable verdict is asked for once more.
+        for (answer, status, admitted, calls) in [
+            (r#"{"verdict":"acceptable"}"#, "acceptable", 1, 1),
+            ("acceptable", "review_error", 0, 2),
         ] {
             let server = mock_provider(answer, false).await;
             let fixture = Fixture::new(server.endpoint.clone()).await;
@@ -1080,7 +1237,7 @@ mod independent_runtime_io {
             crate::scheduler::process(fixture.initial_runtime.clone(), REVIEW.into())
                 .await
                 .unwrap();
-            assert_request(&server).await;
+            assert_request(&server, calls).await;
             let record = fixture.record().await;
             assert_eq!(record["status"], status);
             assert_eq!(fixture.admissions().await, admitted);
@@ -1099,7 +1256,7 @@ mod independent_runtime_io {
                 .await
                 .unwrap()
                 .is_none());
-            assert_eq!(fixture.storage.usage.load(Ordering::SeqCst), 1);
+            assert_eq!(fixture.storage.usage.load(Ordering::SeqCst), calls as u64);
             assert!(!fixture
                 .runtime
                 .repository()
@@ -1110,7 +1267,7 @@ mod independent_runtime_io {
             crate::scheduler::process(fixture.initial_runtime.clone(), REVIEW.into())
                 .await
                 .unwrap();
-            assert_eq!(server.requests.lock().await.len(), 1);
+            assert_eq!(server.requests.lock().await.len(), calls);
             assert_eq!(fixture.admissions().await, admitted);
         }
     }
@@ -1132,7 +1289,7 @@ mod independent_runtime_io {
         fixture.update_criteria(CRITERIA, 3).await;
         server.release.notify_one();
         pending.await.unwrap().unwrap();
-        assert_request(&server).await;
+        assert_request(&server, 1).await;
         let record = fixture.record().await;
         assert_eq!(record["status"], "review_error");
         assert_eq!(fixture.admissions().await, 0);

@@ -35,9 +35,20 @@ failed, its queue entry ends as `rejected`; it is never held for a later try.
 
 A separate manager scheduler in the existing loop process claims pending reviews.
 There are at most two concurrent reviews, independent of agent run concurrency.
-The tool-free call to the Manager model sees only the submitted text and prepared attachment
-context, with administrator criteria in trusted instructions. It must return
-exactly {"verdict":"acceptable"} or {"verdict":"unacceptable"}.
+The tool-free call to the Manager model has the administrator's criteria in its trusted
+instructions and sees, as untrusted data (`incoming_message::input`):
+
+- the submitted text and what the visitor attached, without the lines the app adds for the agent;
+- whether the message answers a panel the agent showed;
+- the approved conversation before it (`store-host/src/review_context.rs`): the visitors' last four
+  messages the agent may read and the agent's closing replies between them, at most four, each
+  shortened. Refused and undecided messages, what the agent wrote between tool calls, other
+  agents' messages, notices and page events are left out, and so are the replies a forked chat copied.
+
+A message is acceptable when it meets the criteria itself or directly continues the approved
+conversation ("yes", "the blue one"); a new subject must meet the criteria itself. A greeting,
+thanks or goodbye passes unless the criteria exclude it. The model must return
+exactly {"verdict":"acceptable"} or {"verdict":"unacceptable"}, bare or in one Markdown code block.
 It never receives the working agent's tools or publishes assistant text.
 
 Acceptance atomically creates the queued agent run and its user interaction,
@@ -64,8 +75,21 @@ Public message snapshots expose only safe admission status, verdict, sanitized
 error and provider-reported usage. Manager inputs and provider response text are
 not public. The chat refreshes review badges while a review is pending.
 
+When a model gives no usable verdict (an outage, a limit, a time-out, an unreadable answer), it is
+asked once more if that can help soon, then the job's backup models from the Models page are asked,
+all within 38 seconds and at most 17 seconds for a model that has a backup left (`Runtime::judge`).
+A provider that denies the account access to the model (HTTP 403) counts as such a failure. A content
+refusal by the provider ends the review. The usage of every answer is recorded.
+
+Only a change that takes the asked model away from the job withdraws a review; other edits on the
+Models page do not.
+
+A failed review does not count toward the sender's message limit, unless a model did answer and
+the answer was refused, unreadable or broken off (as at its output limit): a message can cause that itself, and could otherwise be sent without
+limit (`review_outcome::uncount`). A rejected message counts.
+
 Criteria/model assignment changes, revocation, global shutoff, malformed responses,
-timeouts and provider failures do not admit a message. A claimed review expires
+timeouts and provider failures never admit a message. A claimed review expires
 after 50 seconds, with a 45-second total operation deadline; interrupted calls become review_error and are never automatically
 replayed because provider usage may already have occurred. A user may submit a
 new message after an error. Why a review failed is logged and kept in the private record

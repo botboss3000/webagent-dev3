@@ -236,6 +236,8 @@ impl<E: RecordEffects> Repository<'_, E> {
             record["usage"] = observed["usage"].clone();
             // Why it failed, in fixed words; private like the rest of the record.
             record["failure"] = observed["failure"].clone();
+            // Whether a model answered at all, which keeps a failed review counted.
+            record["answered"] = observed["answered"].clone();
             record["updated_at"] = json!(now());
             // Retain submission and criteria as private audit evidence; public views expose only status.
             crate::runtime::send_future(self.effects.write_document_in(&mut tx, &key, &record))
@@ -252,6 +254,11 @@ impl<E: RecordEffects> Repository<'_, E> {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
+            if state == "review_error" {
+                if let Err(error) = self.effects.review_uncounted(observed).await {
+                    tracing::warn!("Failed review stays counted as a message: {error}");
+                }
+            }
             if state != "acceptable" {
                 self.effects.reconcile_requester_slots().await?;
             }

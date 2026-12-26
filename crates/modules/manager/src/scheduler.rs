@@ -1,16 +1,17 @@
 //! A separate bounded review queue inside the V3 loop process.
 use crate::runtime::*;
 use crate::storage::RecordEffects;
-use crate::{settings, Verdict};
+use crate::Verdict;
 use anyhow::{anyhow, Result};
 use serde_json::json;
 use std::{future::Future, sync::atomic::Ordering, time::Duration};
-use webagent_models::{model_selection, storage::RuntimeStorage};
+use webagent_models::storage::RuntimeStorage;
 /// Logs why review `record` failed and returns the reason. Only fixed words: other errors can quote
 /// the message, the criteria or the model, so they are named by kind.
 pub fn note_failure(record: &serde_json::Value, error: &anyhow::Error) -> &'static str {
-    const KNOWN: [&str; 9] = [
+    const KNOWN: [&str; 10] = [
         "Manager operation timed out",
+        "No review model gave a verdict",
         "Manager response is not a verdict",
         "Manager response exceeds protocol limit",
         "Manager settings or authority changed",
@@ -56,24 +57,8 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
         let _guard = app.gate.lock().await;
         let result = match result {
             Ok(Verdict::Acceptable) => {
-                let agent = record["agent_id"].as_str().unwrap_or("");
-                let pinned: crate::configuration::IncomingMessage =
-                    crate::configuration::IncomingMessage::stored(&record["settings"])?;
-                let plan: model_selection::SelectionPlan =
-                    serde_json::from_value(record["selection_plan"].clone())?;
-                let live = app
-                    .model_repository()
-                    .agent_model_catalog(agent)
-                    .await?
-                    .resolve_role(agent, model_selection::ModelRole::Manager);
-                let (current_settings, current_revision) =
-                    settings::snapshot(&app.repository(), agent).await?;
-                if app.participation_authorized(&record).await.is_err()
-                    || app.shutoff().await?
-                    || current_settings != pinned
-                    || current_revision != record["settings_revision"].as_u64().unwrap_or(0)
-                    || live.is_err()
-                    || live.is_ok_and(|current| current.roster_revision != plan.roster_revision)
+                if app.unchanged(&record).await.is_err()
+                    || app.assigned(&record).await.is_err()
                     || app.run_candidate(&record["run"]).await.is_err()
                     || app.run_candidate(&app.system_proxy(&record)).await.is_err()
                 {

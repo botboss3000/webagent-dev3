@@ -58,6 +58,36 @@ pub async fn accepted_in(
     Ok(goes_on.then(|| row.to_owned()))
 }
 
+/// Key prefix of the messages one account sent to `agent`, in that account's own records.
+pub fn turn_prefix(agent: &str) -> String {
+    format!("turn:{agent}:")
+}
+
+/// A review that failed through no fault of the message does not use up one of its sender's
+/// messages. An answer the model gave but nobody could read stays counted (`answered`): the
+/// message itself can cause that, and could otherwise be sent without limit.
+pub async fn uncount(store: &Store, record: &Value) -> Result<()> {
+    let (Some(id), Some(agent)) = (record["id"].as_str(), record["agent_id"].as_str()) else {
+        return Ok(());
+    };
+    if record["answered"] == true {
+        return Ok(());
+    }
+    let sender = record["run"]["requester_user_id"]
+        .as_str()
+        .unwrap_or(store.current_user_id());
+    let prefix = turn_prefix(agent);
+    // A queued follow-up is counted as `user:<id>`; both forms end the same.
+    sqlx::query("DELETE FROM docs WHERE substr(key,1,?)=? AND substr(key,-?)=?")
+        .bind(prefix.len() as i64)
+        .bind(&prefix)
+        .bind(id.len() as i64 + 1)
+        .bind(format!(":{id}"))
+        .execute(&store.for_user(sender).await?.pool)
+        .await?;
+    Ok(())
+}
+
 /// The message `id` of review `record` never reaches the agent: gives back what it used up.
 pub async fn refused_in(
     store: &Store,
