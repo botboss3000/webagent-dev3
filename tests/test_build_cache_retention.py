@@ -282,3 +282,19 @@ class CacheRetentionTests(unittest.TestCase):
             removed=self.broker.prune_check_caches()["removed"]
         self.assertEqual({r["kind"]for r in removed},{"superseded_ui_release"})
         self.assertEqual(sorted(p.name for p in (assets/"releases").iterdir()),[names[1],names[2],names[4],names[5]])
+    def test_page_release_stays_a_day_from_its_replacement(self):
+        from unittest.mock import patch
+        assets=self.state/"ui-assets";names=["%08d-0000-0000-0000-000000000000"%n for n in range(1,7)];now=time.time()
+        for index,name in enumerate(names):
+            (assets/"releases"/name/"v3").mkdir(parents=True);os.utime(assets/"releases"/name,(1000+index,)*2)
+            self.broker.jobs[name]={"job_id":name,"status":"completed","finished_at":1000+index}
+        # Both were published long ago; the first was replaced 23 hours ago, the second 25 hours ago.
+        self.broker.jobs[names[2]].update(asset_previous=names[0],finished_at=now-23*3600)
+        self.broker.jobs[names[3]].update(asset_previous=names[1],finished_at=now-25*3600)
+        self.runner.current_asset_id=lambda:names[5]
+        def left():
+            with patch.object(fixtures.host,"ASSET_ROOT",assets):self.broker.prune_check_caches()
+            return {p.name for p in (assets/"releases").iterdir()}
+        self.assertEqual(left(),{names[0],names[2],names[4],names[5]})  # names[3] itself finished 25 hours ago
+        self.broker.jobs[names[2]]["finished_at"]=now-25*3600
+        self.assertEqual(left(),{names[4],names[5]})

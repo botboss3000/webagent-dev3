@@ -2970,7 +2970,7 @@ keeps that release's job folder and task tree (its report lists them under
 
 A closed task whose release was cancelled can be reopened, so the artifact pruner keeps its draft (the task tree, not
 the job folder) for `scheduler.cancelled_draft_keep_seconds` (default 691200, 8 days from the cancel; 2 hours to 30
-days). That is a day longer than the stale-task archive (#398) waits, so the archive still finds the draft. When a draft
+days). That is a day longer than the stale-task deletion (#398) waits, so that pass still finds the draft and can log its files. When a draft
 is gone, `reopen` says so and leaves the task closed (#561). A failed release's job folder is kept for the same time and
 until its task is abandoned, forgotten, or completed by a later release whose closeout is settled; uncertain and interrupted releases are never removed by age. A completed release whose late audit waits or runs
 (`late_audit` on its job) keeps its draft too, at most 26 hours after it finished (`docs/build-audit.md` "Late audit").
@@ -3190,7 +3190,8 @@ refused (`Scheduler.idle_refusal`) and the sending loop ends. The task then laps
 draft kept; `recover` (or `take_over`) counts as work and continues it; start its heartbeat again then. What the broker itself writes
 (a release moving an open draft onto the new source, a suspend, the notices of a session that is gone) leaves the task's
 `last_activity_at` as it was (`BROKER_FIELDS`), so the waits below count from real work.
-To keep a paused draft for good, `suspend` it: the Builds page then shows it as Paused (`suspended` on its row).
+A paused draft can be marked with `suspend`: the Builds page then shows it as Paused (`suspended` on its row). It is
+deleted after `delete_after_seconds` without work like any other.
 
 Every 10 minutes the leftover loop (`reconcile_leftovers`, `prune_stale_tasks`) looks at each ownership row
 `waiting` or `orphaned` with no heartbeat for `stale_after_seconds` (leftover policy, default 1 day) and decides:
@@ -3208,14 +3209,10 @@ Every 10 minutes the leftover loop (`reconcile_leftovers`, `prune_stale_tasks`) 
   protect (a path claim's file; a module claim's folder: `module:backend:X` crates/modules/X, `module:crate:P` P,
   `module:asset:P` P, `module:ability:A` abilities/A, `module:general` src, `module:broker` build-service); a claim
   whose folder cannot be named keeps them all, and says so;
-- a draft that cannot be read safely (a path outside the build allowlist, an odd tree): after `archive_after_seconds`
-  its differing files are saved raw (`base/`, `draft/`, checksums in `meta.json`, re-read and checked), marked
-  `restore: by hand`, then closed; when even that fails (a symlink, no baseline) it stays;
-- unpublished edits idle for `archive_after_seconds` (7 days): **archive** to `coordination/archived-tasks/<task>-<sha>/`
-  (`patch.diff` as a git binary patch, `baseline.tar`, `meta.json` with summary, owner, claims and paths), checked with
-  `git apply --check` against the full base, then close and free the working copy. The folder appears in one rename
-  with `verified.json` inside, so a crash leaves no half archive, and a pass after a crash between archive and close
-  finds it and only closes. Nothing deletes archives;
+- unpublished edits idle for `delete_after_seconds` (7 days): **delete** the working copy and close the task (user decision
+  12-26: nothing stays for ever and nothing is archived). One line in `coordination/deleted-tasks.jsonl` is all that
+  stays: time, task, summary with its session, reason, number of files and the first 50 paths. A draft that cannot be read
+  safely (a path outside the build allowlist, a symlink, no baseline) goes the same way, without its file list;
 - otherwise, claims held with no heartbeat for `orphan_release_seconds` (1 day): **release the claims**, keep the draft.
 
 Before closing, under the broker lock, the working copy's stat fingerprint must equal the one taken before it was
@@ -3223,21 +3220,17 @@ read; an edit in between makes the task wait for the next pass, and the close in
 A task kept with no end in sight (a reason other than keep, pinned, suspended, a job in flight or a wait still running)
 becomes a leftover notice with status `kept` and its reason, on the Builds page and in `buildctl leftovers`.
 
-Left alone: any queued, running, parked, needs-decision or uncertain job; a suspended task; a label in the policy's
+Left alone: any queued, running, parked, needs-decision or uncertain job; a task suspended for less than
+`delete_after_seconds`; a label in the policy's
 `keep` list (or `keep: true` on the work item); the pinned recovery job; a closed task whose release ended any other
 way; anything whose check fails. The owner's chat gets a passive note. Policy keys, all in
 `coordination/leftover-notice-policy.json`: `stale_after_seconds` (required when the file exists), `mode`
-(`report`, the default: decide and report only, or `on`), `orphan_release_seconds`, `archive_after_seconds`, `keep`.
-Each pass writes `coordination/stale-task-report.json`; `buildctl leftovers` shows it (`stale_tasks`) with the archives
-of the last 14 days (`archived_tasks`, also on the dashboard answer). `buildctl restore-task ID` opens a new task
-`<task>-rN` for the caller and applies the archived patch to it (once: while that task is open, restoring the same
-archive again returns it; it holds no claims, and a chat continues it with `build_work take_over task_id <task>-rN`;
-left alone it is judged again from the restore time, so archived 7 days later); before any task is opened the patch is checked against the source a new task would start from;
-when it no longer fits, no task is opened and the answer names the saved patch (`patch_path`) so a chat can redo the change.
-The archive list (`archived_tasks`) holds every archive, newest first, with `restored_open` (the restored task is still
-open; otherwise Restore is offered again) and `older` (archived over 14 days ago; the page shows those behind Show older).
-`buildctl archive-task TASK` makes the same verified archive of one open (or failed-release) task by hand and
-leaves the task, its claims and its working copy as they are.
+(`report`, the default: decide and report only, or `on`), `orphan_release_seconds`, `delete_after_seconds`, `keep`.
+Each pass writes `coordination/stale-task-report.json`; `buildctl leftovers` shows it (`stale_tasks`) with the
+archives made by hand (`archived_tasks`, also on the dashboard answer). `buildctl archive-task TASK` saves one open (or
+failed-release) task's draft as a verified archive and leaves the task as it is; nothing makes archives by itself.
+`buildctl restore-task ID` opens a new task `<task>-rN` holding that patch when it still fits the current source, else it
+opens none and names the saved patch (`patch_path`).
 
 ## Heartbeats and the ownership database's write-ahead log
 
@@ -3288,6 +3281,9 @@ jobs, at most two a pass, and leaves an `execution/` folder that still holds out
 executions. A pass during builds ends after two sizing timeouts; those folders are tried last from then on. An ended job is a completed or cancelled one, or a
 failed or stale one after `scheduler.failed_scratch_retention_seconds` (1 day). It used to wait for an empty queue, and
 a queue that never emptied stopped it for 22 hours (12-25).
+
+A replaced page release (`ui-assets/releases`) is deleted `scheduler.page_release_keep_seconds` (1 day) after the release that
+replaced it finished: a tool call waiting for approval, at most a day, still runs from the release it was made on.
 
 It holds the broker lock only for its idle check and
 for each folder's last step: under the lock it rechecks that no job started since a full pass began and that the folder was not

@@ -109,7 +109,7 @@ class CancelledDraftTests(unittest.TestCase):
     def test_only_the_draft_is_kept_until_the_configured_time_ends(self):
         rest={"0845a771-30b4-4e94-9149-ec723040144f","checks/"+"a"*64};draft="coordination/trees/"+"a"*64
         self.assertEqual(self.plan(7300),rest)
-        self.assertEqual(self.plan(604801),rest)  # the stale-task archive (seven days) still needs it
+        self.assertEqual(self.plan(604801),rest)  # the stale-task deletion (seven days) still reads it
         self.assertEqual(self.plan(691201),rest|{draft})
         self.assertEqual(self.plan(691201,cancelled_at=3600),rest)  # counted from the cancel
         self.assertEqual(self.plan(8000,draft_keep=7600),rest|{draft})

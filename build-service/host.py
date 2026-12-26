@@ -6884,7 +6884,7 @@ class Broker:
                 or isinstance(seconds, bool) or not isinstance(seconds, int) or not 60 <= seconds <= 30 * 86400):
             raise ValueError("Invalid leftover notice policy")
         # The stale-task keys (#398): mode report|on, the two waits in seconds, and task labels to keep.
-        for name in ("orphan_release_seconds", "archive_after_seconds"):
+        for name in ("orphan_release_seconds", "delete_after_seconds"):
             if name in value and (isinstance(value[name], bool) or not isinstance(value[name], int) or not 3600 <= value[name] <= 90 * 86400):
                 raise ValueError("Invalid leftover notice policy")
         if value.get("mode", "report") not in {"report", "on"}:
@@ -6999,15 +6999,21 @@ class Broker:
         raise ValueError("Leftover notice changed; refresh before reviewing")
 
     # Stale broker tasks (#398, build-service/README.md "Stale tasks"): reuses the leftover policy file and runs from reconcile_leftovers.
-    STALE_DEFAULTS = {"mode": "report", "orphan_release_seconds": 86400, "archive_after_seconds": 7 * 86400, "keep": []}
+    STALE_DEFAULTS = {"mode": "report", "orphan_release_seconds": 86400, "delete_after_seconds": 7 * 86400, "keep": []}
     STALE_ARCHIVE_SHOWN = 14 * 86400
 
     def _stale_policy(self, policy):
         """The leftover policy with the stale-task keys filled in from STALE_DEFAULTS."""
         return {**self.STALE_DEFAULTS, **policy}
 
-    def _stale_skip(self, item, policy):
-        """Why stale-task pruning leaves this task alone, or None. When unsure, it is left alone."""
+    @staticmethod
+    def _stale_idle(item, now):
+        """Seconds since the last real work on a task."""
+        return now - max(item.get("last_activity_at") or 0, item.get("created_at") or 0)
+
+    def _stale_skip(self, item, policy, now):
+        """Why stale-task pruning leaves this task alone, or None. When unsure, it is left alone. A suspended task is
+        left alone only until delete_after_seconds, like any other (user decision 12-26: no build work stays for ever)."""
         if item["task_id"] in policy["keep"] or item.get("keep"):
             return "marked keep"
         if PINNED_JOB in json.dumps([item.get("job_id"), item.get("previous_jobs"), item.get("failed_jobs")]):
@@ -7015,7 +7021,7 @@ class Broker:
         if self.scheduler.unsettled(item):
             return "a job is queued, running, parked, waiting on a decision or has an uncertain effect"
         try:
-            if self._suspended(item):
+            if self._suspended(item) and self._stale_idle(item, now) < policy["delete_after_seconds"]:
                 return "suspended on purpose by its owner or an administrator"
         except Exception:  # noqa: BLE001 - when unsure, leave it
             return "suspension could not be read"
@@ -7043,13 +7049,13 @@ class Broker:
                          and not release.inspection_path(p) and base.get(p) != draft.get(p))
         return tree, base, draft, changed, fingerprint
 
-    def _stale_precheck(self, row, item, policy):
+    def _stale_precheck(self, row, item, policy, now):
         """Under the broker lock: (action, reason) when the task's records decide it, else None (its draft decides)."""
         if item is None:
-            return "close", "no work record left; nothing to archive"
+            return "close", "no work record left; nothing to delete"
         if item.get("status") == "abandoned":
             return "close", "task already abandoned; its ownership row was left open"
-        skip = self._stale_skip(item, policy)
+        skip = self._stale_skip(item, policy, now)
         if skip:
             return "keep", skip
         if item.get("mode") != "isolated":
@@ -7189,28 +7195,32 @@ class Broker:
 
     def _stale_from_draft(self, row, item, policy, now, live):
         """Outside the lock: (action, reason, draft) from the task's working copy. live() reads the checkout once a pass."""
-        idle = now - max(item.get("last_activity_at") or 0, item.get("created_at") or 0)
+        idle = self._stale_idle(item, now)
         try:
             draft = self._stale_draft(item)
         except ValueError as error:
-            # The draft cannot be read safely: after the 7 days its files are saved raw instead of as a patch.
-            if idle >= policy["archive_after_seconds"]:
-                return "archive_raw", "draft cannot be read safely (" + str(error)[:120] + "); idle " + str(int(idle // 86400)) + " d", None
-            return "keep", "draft cannot be read safely (" + str(error)[:120] + "); saved raw and closed after " + \
-                str(policy["archive_after_seconds"] // 86400) + " d", None
+            # The draft cannot be compared, so its files cannot be listed in the log; the same 7 days apply.
+            reason = "draft cannot be read safely (" + str(error)[:120] + ")"
+            if idle < policy["delete_after_seconds"]:
+                return "keep", reason + "; deleted after " + str(policy["delete_after_seconds"] // 86400) + " d", None
+            workspace = Path(item["workspace_path"])
+            if workspace.parent.parent != self.work_dir / "trees" or workspace.parent.is_symlink() or workspace.is_symlink():
+                return "keep", reason + "; its folder is not a working copy, so it is not deleted", None
+            return "delete", reason + "; idle " + str(int(idle // 86400)) + " d", \
+                (workspace.parent, None, None, None, self._draft_fingerprint(workspace.parent))
         if draft is None:
-            return "close", "working copy gone; nothing to archive", None
+            return "close", "working copy gone; nothing to delete", None
         checkout = live()
         unpublished = [p for p in draft[3] if draft[2].get(p) != checkout.get(p)]
         if not unpublished:
             return "close", ("no edits" if not draft[3] else "every edit is already in the published source"), draft
-        if idle >= policy["archive_after_seconds"]:
-            return "archive", str(len(unpublished)) + " unpublished file(s), idle " + str(int(idle // 86400)) + " d", draft
+        if idle >= policy["delete_after_seconds"]:
+            return "delete", str(len(unpublished)) + " unpublished file(s), idle " + str(int(idle // 86400)) + " d", draft
         heartbeat_idle = now - row["heartbeat"]
         if row["scopes"] and heartbeat_idle >= policy["orphan_release_seconds"]:
             return "release_claims", "session gone " + str(int(heartbeat_idle // 3600)) + " h; draft kept", draft
-        return "keep", str(len(unpublished)) + " unpublished file(s), idle " + str(int(idle // 3600)) + " h (archived after " + \
-            str(policy["archive_after_seconds"] // 86400) + " d)", draft
+        return "keep", str(len(unpublished)) + " unpublished file(s), idle " + str(int(idle // 3600)) + " h (deleted after " + \
+            str(policy["delete_after_seconds"] // 86400) + " d)", draft
 
     def _stale_stamp(self, key, item):
         """What must not change between a pass's look and its action (else the task waits for the next pass)."""
@@ -7222,8 +7232,8 @@ class Broker:
                           row and [row["state"], row["heartbeat"], row["epoch"]]])
 
     def prune_stale_tasks(self, now=None):
-        """Release, close or archive stale broker tasks (brief 12 part B). Candidates are ownership rows waiting or orphaned
-        with no heartbeat for stale_after_seconds. Records are read and changed under the broker lock; snapshots, archives
+        """Release, close or delete stale broker tasks (brief 12 part B). Candidates are ownership rows waiting or orphaned
+        with no heartbeat for stale_after_seconds. Records are read and changed under the broker lock; snapshots
         and working-copy removal run outside it. In mode "report" nothing changes; every pass writes
         coordination/stale-task-report.json either way."""
         now = time.time() if now is None else now
@@ -7244,7 +7254,7 @@ class Broker:
                     continue
                 item = self.work.get(key)
                 try:
-                    pre = self._stale_precheck(row, item, policy)
+                    pre = self._stale_precheck(row, item, policy, now)
                 except Exception as error:  # noqa: BLE001 - kept when unsure
                     pre = ("keep", "left alone after an error: " + type(error).__name__)
                 plan.append((key, dict(row), item, pre, self._stale_stamp(key, item)))
@@ -7263,31 +7273,28 @@ class Broker:
                     if action == "close" and Path(item.get("workspace_path") or "/nonexistent").exists() \
                             and not self._stale_draft_is_release(item):
                         # The draft holds edits made after the release (or the release's files are gone, so that cannot
-                        # be told): they decide as for any open draft, kept and archived after the 7 days.
+                        # be told): they decide as for any open draft, kept and deleted after the 7 days.
                         draft_action, draft_reason, draft = self._stale_from_draft(row, item, policy, now, live)
                         if draft_action != "close":
                             action, reason = ("keep" if draft_action == "release_claims" else draft_action), reason + "; but " + draft_reason
                 else:
                     action, reason, draft = (*pre, None) if pre else self._stale_from_draft(row, item, policy, now, live)
-                if draft is not None:
-                    entry["files"] = len([p for p in draft[3] if draft[2].get(p) != live().get(p)])
+                unpublished = None
+                if draft is not None and draft[3] is not None:
+                    unpublished = [p for p in draft[3] if draft[2].get(p) != live().get(p)]
+                    entry["files"] = len(unpublished)
                 entry.update(action=action, reason=reason)
                 if policy["mode"] == "on" and action != "keep":
-                    archive = None
-                    if action == "archive":
-                        archive = self._stale_archive(key, item, draft, now)
-                    elif action == "archive_raw":
-                        archive, draft = self._stale_raw_archive(key, item, now)
                     with self.lock:
                         current = self.work.get(key)
-                        # The draft must be byte-for-byte what was looked at (and archived): an edit since then waits for the
+                        # The draft must be byte-for-byte what was looked at: an edit since then waits for the
                         # next pass. Edits go through the broker lock, and the close below happens under it, so none lands between.
                         moved = draft is not None and (not draft[0].is_dir() or self._draft_fingerprint(draft[0]) != draft[4])
-                        if moved or self._stale_stamp(key, current) != stamp or (current is not None and self._stale_skip(current, policy)):
+                        if moved or self._stale_stamp(key, current) != stamp or (current is not None and self._stale_skip(current, policy, now)):
                             entry.update(action="keep", reason="changed during the pass; looked at again on the next one")
                         else:
-                            entry["done"] = self._stale_apply(key, row, item, action, reason, archive, now)
-                    if entry.get("done") in {"archive", "archive_raw"} and item.get("workspace_path"):
+                            entry["done"] = self._stale_apply(key, row, item, action, reason, unpublished, now)
+                    if entry.get("done") == "delete" and item.get("workspace_path"):
                         shutil.rmtree(item["workspace_path"], ignore_errors=True)
             except Exception as error:  # noqa: BLE001 - one task's failure leaves it alone; the rest go on
                 entry.update(action="keep", reason="left alone after an error: " + type(error).__name__ + ": " + str(error)[:200])
@@ -7295,7 +7302,7 @@ class Broker:
             # Kept with no end in sight: shown as a leftover notice until someone looks (_leftover_state "kept").
             entry["stuck"] = entry["action"] == "keep" and not entry["reason"].startswith(
                 ("marked keep", "pinned", "suspended on purpose", "a job is", "changed during")) and not any(
-                wait in entry["reason"] for wait in ("h (archived after", "saved raw and closed after", "claims checked after a day"))
+                wait in entry["reason"] for wait in ("h (deleted after", "; deleted after", "claims checked after a day"))
             report.append(entry)
         with self.lock:
             stuck = {entry["key"]: entry["reason"] for entry in report if entry["stuck"]}
@@ -7305,10 +7312,16 @@ class Broker:
         write({"at": int(now), "mode": policy["mode"], "tasks": report})
         return {"mode": policy["mode"], "tasks": report}
 
-    def _stale_apply(self, key, row, item, action, reason, archive, now):
-        """Under the broker lock: carry out one decision. The caller frees an archived task's working copy afterwards."""
-        if archive:
-            reason += "; archived as " + archive + (" (restore by hand)" if action == "archive_raw" else "")
+    def _stale_apply(self, key, row, item, action, reason, files, now):
+        """Under the broker lock: carry out one decision. The caller deletes a "delete" task's working copy afterwards;
+        one line in coordination/deleted-tasks.jsonl, written first, is all that stays of its edits."""
+        if action == "delete":
+            line = {"at": int(now), "task": row["label"], "summary": item.get("summary", ""), "reason": reason,
+                    "file_count": None if files is None else len(files), "files": (files or [])[:50]}
+            with (self.work_dir / "deleted-tasks.jsonl").open("a") as log:
+                log.write(json.dumps(line) + "\n")
+                log.flush()
+                os.fsync(log.fileno())
         if action == "release_claims":
             self.scheduler.store.retire(key, "Stale task: " + reason)
             text = ("Automatic: task " + row["label"] + " has had no heartbeat for over a day, so its claims were released. "
@@ -7316,13 +7329,10 @@ class Broker:
         else:
             if item is not None and (item.get("status") == "open" or self.scheduler.failed_release(item)):
                 item["abandoned_by"] = {"broker": "stale-task pruning", "reason": reason[:300]}
-                if archive:
-                    item["archived"] = {"id": archive, "at": int(now)}
                 self.mark_abandoned(item)
             self.scheduler.store.retire(key, "Stale task closed: " + reason[:400], abandon=True)
             text = "Automatic: stale task " + row["label"] + " was closed (" + reason + ")." + (
-                "" if not archive else " Its files are saved raw in coordination/archived-tasks/" + archive + " (restore by hand)."
-                if action == "archive_raw" else " Restore it with: buildctl restore-task " + archive)
+                " Its unreleased edits were deleted and cannot be restored; start a new task to redo them." if action == "delete" else "")
         if row["scopes"]:
             self.scheduler.notify_waiters(row["label"], row["scopes"], "Stale task " + row["label"] + ": claims released")
         if item is not None:
@@ -7410,78 +7420,6 @@ class Broker:
         finally:
             shutil.rmtree(staging, ignore_errors=True)
 
-    def _stale_raw_archive(self, key, item, now):
-        """Save an unreadable draft raw: every regular file that differs from baseline.tar, both sides, with checksums
-        re-read and checked; meta says restore by hand. Returns (name, draft) where draft carries the tree fingerprint
-        taken first, for the locked close. Raises (task kept) on a symlink, a missing baseline or any unsafe name."""
-        workspace = Path(item.get("workspace_path") or "")
-        tree = workspace.parent
-        if tree.parent != self.work_dir / "trees" or tree.is_symlink() or workspace.is_symlink() or not workspace.is_dir() \
-                or not (tree / "baseline.tar").is_file():
-            raise ValueError("no readable working copy and baseline to save raw")
-        fingerprint = self._draft_fingerprint(tree)
-        def safe(name):
-            parts = Path(name).parts
-            if not name.startswith("v3/") or Path(name).is_absolute() or ".." in parts:
-                raise ValueError("unsafe path in draft")
-            return name
-        base = {}
-        with tarfile.open(tree / "baseline.tar") as archive:
-            for member in archive:
-                name = member.name.removeprefix("./")
-                # Other archive namespaces (ui/ ...) are not part of the draft; only v3/ is compared.
-                if member.isfile() and name.startswith("v3/"):
-                    base[safe(name)] = archive.extractfile(member).read()
-        draft = {}
-        for folder, dirs, names in os.walk(workspace):
-            for name in dirs + names:
-                path = os.path.join(folder, name)
-                if os.path.islink(path):
-                    raise ValueError("working copy holds a symlink")
-                if name in names:
-                    draft[safe(os.path.relpath(path, tree))] = Path(path).read_bytes()
-        changed = sorted(p for p in set(base) | set(draft) if not p.startswith("v3/data/") and base.get(p) != draft.get(p))
-        sums = {p: {"base": hashlib.sha256(base[p]).hexdigest() if p in base else None,
-                    "draft": hashlib.sha256(draft[p]).hexdigest() if p in draft else None} for p in changed}
-        digest = hashlib.sha256(canonical(sums)).hexdigest()
-        name = re.sub(r"[^A-Za-z0-9._-]", "-", item["task_id"])[:80] + "-raw-" + digest[:12]
-        root = self.work_dir / "archived-tasks"
-        root.mkdir(mode=0o700, exist_ok=True)
-        if ((root / name) / "verified.json").is_file():
-            return name, (tree, None, None, None, fingerprint)
-        staging = Path(tempfile.mkdtemp(prefix=".partial-", dir=root))
-        try:
-            for side, files in (("base", base), ("draft", draft)):
-                for path in changed:
-                    if path in files:
-                        target = staging / side / path
-                        target.parent.mkdir(parents=True, exist_ok=True)
-                        target.write_bytes(files[path])
-            for path, pair in sums.items():
-                for side in ("base", "draft"):
-                    target = staging / side / path
-                    found = hashlib.sha256(target.read_bytes()).hexdigest() if target.is_file() else None
-                    if found != pair[side]:
-                        raise ValueError("raw copy of " + path + " does not match its checksum")
-            meta = {"id": name, "task": item["task_id"], "summary": item.get("summary", ""), "user_id": item.get("user_id"),
-                    "workspace": item.get("workspace"), "session": (item.get("provenance") or {}).get("session_id"),
-                    "changed_paths": changed, "checksums": sums, "restore": "by hand", "archived_at": int(now),
-                    "last_activity_at": item.get("last_activity_at")}
-            (staging / "meta.json").write_text(json.dumps(meta, indent=1))
-            (staging / "verified.json").write_text(json.dumps({"checksums_sha256": digest, "verified_at": int(now)}))
-            self._stale_sync(staging)
-            if (root / name).exists():
-                shutil.rmtree(root / name)
-            os.replace(staging, root / name)
-            descriptor = os.open(root, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(descriptor)
-            finally:
-                os.close(descriptor)
-            return name, (tree, None, None, None, fingerprint)
-        finally:
-            shutil.rmtree(staging, ignore_errors=True)
-
     @staticmethod
     def _stale_sync(folder):
         """fsync every file and folder under an archive before its rename, then the parent after it is in place (the
@@ -7521,7 +7459,7 @@ class Broker:
 
     def archive_task(self, args, trusted, workspace):
         """Archive one open task's draft (verified) without closing it (buildctl archive-task TASK): a manual safety copy
-        and the trial of the stale-task archive on a real draft. The task, its claims and its working copy stay."""
+        kept until someone removes it. The task, its claims and its working copy stay."""
         if not self.administrator(trusted):
             raise PermissionError("Administrator or local operator archive required")
         if set(args) != {"task_id"} or not isinstance(args["task_id"], str):
@@ -7706,10 +7644,15 @@ class Broker:
                             add((folder, {}, "unused_cargo_downloads"))
                 # Superseded UI asset releases. Keep the current one, the one it replaced, any an
                 # unfinished job could restore and the two newest.
-                releases = ASSET_ROOT / "releases"
+                releases, replaced = ASSET_ROOT / "releases", {}
                 if releases.is_dir() and not releases.is_symlink():
                     current = self.runner.current_asset_id()
                     keep = {current, (jobs.get(current) or {}).get("asset_previous")}
+                    # A tool call waiting for approval (at most a day) still runs from the release it was made on, so a
+                    # release stays page_release_keep_seconds from the moment another one replaced it.
+                    for j in jobs.values():
+                        if j.get("asset_previous"):
+                            replaced[j["asset_previous"]] = max(replaced.get(j["asset_previous"], 0), j.get("finished_at") or 0)
                     keep.update(j.get("asset_previous") for j in jobs.values()
                         if j.get("status") not in TERMINAL_JOB_STATUS)
                     folders = sorted((f for f in releases.iterdir() if f.is_dir() and not f.is_symlink()),
@@ -7761,6 +7704,8 @@ class Broker:
                         job = jobs.get(cache.name) or {}
                         newest = max(cache.stat().st_mtime, job.get("finished_at", 0),
                             item.get("last_activity_at", 0))
+                        if kind == "superseded_ui_release":
+                            newest = max(newest, replaced.get(cache.name, 0))
                         entries = 1
                     else:
                         newest = max(cache.stat().st_mtime, item.get("last_activity_at", 0))
@@ -7774,7 +7719,8 @@ class Broker:
                                     newest = now
                             if entries > 100000 or now - newest < 7200:
                                 break
-                    if entries > 100000 or now - newest < 7200:
+                    keep_seconds = policy.get("page_release_keep_seconds", 86400) if kind == "superseded_ui_release" else 7200
+                    if entries > 100000 or now - newest < keep_seconds:
                         continue
                     # Recheck external activity immediately before deletion.
                     processes = self.runner.command(["ps", "-eo", "comm="], timeout=5)

@@ -1,4 +1,4 @@
-"""Stale broker tasks (#398, build-service/README.md "Stale tasks"): real task trees, archives and git patches on disk."""
+"""Stale broker tasks (#398, build-service/README.md "Stale tasks"): real task trees on disk."""
 import json
 import subprocess
 import time
@@ -63,50 +63,45 @@ class StaleTaskTests(unittest.TestCase):
         self.assertEqual(rows["published"]["reason"], "every edit is already in the published source")
         self.assertEqual(item["status"], "abandoned")
 
-    def test_unpublished_edits_kept_then_archived_verified_and_restored(self):
+    def deleted_log(self):
+        path = self.broker.work_dir / "deleted-tasks.jsonl"
+        return [json.loads(line) for line in path.read_text().splitlines()] if path.exists() else []
+
+    def test_unpublished_edits_kept_then_deleted_with_one_log_line(self):
         tree, key, item = self.begin("unique-work")
         (tree / "README.md").write_text("unique change\n")
         (tree / "src" / "new.bin").write_bytes(b"\x00\x01binary")
         (tree / "src" / "a.txt").unlink()
         item["last_activity_at"] = time.time()
-        rows = self.prune(3)
+        rows = self.prune(6.9)
         self.assertEqual(rows["unique-work"]["action"], "keep")
-        self.assertEqual(item["status"], "open")
-        self.assertEqual(self.archives(), [])
+        self.assertFalse(rows["unique-work"]["stuck"])
+        self.assertEqual((item["status"], self.deleted_log()), ("open", []))
+        self.assertTrue(tree.is_dir())
         rows = self.prune(8)
-        self.assertEqual(rows["unique-work"]["action"], "archive")
-        [folder] = self.archives()
-        meta = json.loads((folder / "meta.json").read_text())
-        self.assertEqual(meta["changed_paths"], ["v3/README.md", "v3/src/a.txt", "v3/src/new.bin"])
-        self.assertTrue((folder / "verified.json").is_file() and (folder / "baseline.tar").is_file())
+        self.assertEqual((rows["unique-work"]["action"], rows["unique-work"]["done"]), ("delete", "delete"))
+        self.assertEqual((item["status"], self.row(key)["state"]), ("abandoned", "abandoned"))
+        self.assertFalse(tree.exists())
+        self.assertEqual(self.archives(), [])
+        [line] = self.deleted_log()
+        self.assertEqual((line["task"], line["summary"], line["file_count"]), ("unique-work", "fixture unique-work", 3))
+        self.assertEqual(line["files"], ["v3/README.md", "v3/src/a.txt", "v3/src/new.bin"])
+        self.assertIn("idle 8 d", line["reason"])
+        self.assertIn("deleted and cannot be restored", self.notices[0])
+        self.prune(9)
+        self.assertEqual(len(self.deleted_log()), 1)
+
+    def test_suspended_task_is_deleted_after_the_same_seven_days(self):
+        tree, key, item = self.begin("paused-task")
+        (tree / "README.md").write_text("paused edit\n")
+        with patch.object(self.broker, "_suspended", return_value=True):
+            row = self.prune(6.9)["paused-task"]
+            self.assertEqual(row["action"], "keep")
+            self.assertIn("suspended", row["reason"])
+            self.assertTrue(tree.is_dir())
+            self.assertEqual(self.prune(8)["paused-task"]["action"], "delete")
         self.assertEqual(item["status"], "abandoned")
-        self.assertEqual(item["archived"]["id"], folder.name)
-        self.assertFalse(tree.exists())  # working copy freed only after the verified archive
-        self.assertIn("buildctl restore-task " + folder.name, self.notices[0])
-        listed = self.call("v3_build_leftovers", trusted=dict(self.trusted, local_caller=True))
-        self.assertEqual(listed["archived_tasks"][0]["id"], folder.name)
-        self.assertEqual(listed["stale_tasks"]["tasks"][0]["action"], "archive")
-        # Restore: a new open task whose tree holds the archived edits.
-        restored = self.call("v3_build_task_restore", {"archive_id": folder.name}, trusted=dict(self.trusted, local_caller=True))
-        self.assertTrue(restored["restored"], restored)
-        self.assertEqual(restored["task_id"], "unique-work-r1")
-        new = Path(restored["workspace_path"])
-        self.assertEqual((new / "README.md").read_text(), "unique change\n")
-        self.assertEqual((new / "src" / "new.bin").read_bytes(), b"\x00\x01binary")
-        self.assertFalse((new / "src" / "a.txt").exists())
-        self.assertEqual(json.loads((folder / "meta.json").read_text())["restored_as"], "unique-work-r1")
-        again = self.call("v3_build_task_restore", {"archive_id": folder.name}, trusted=dict(self.trusted, local_caller=True))
-        self.assertEqual((again["task_id"], again.get("already_restored")), ("unique-work-r1", True))
-        self.assertEqual(sum(i["task_id"].startswith("unique-work-r") for i in self.broker.work.values()), 1)
-        # Restored today: the next passes neither archive nor close it (its time counts from the restore).
-        for days in (0.5, 3):
-            rows = self.prune(days)
-            self.assertNotIn(rows.get("unique-work-r1", {}).get("action"), ("archive", "close", "archive_raw"))
-        self.assertEqual(new.is_dir(), True)
-        with self.assertRaises(PermissionError):
-            self.call("v3_build_task_restore", {"archive_id": folder.name})
-        with self.assertRaises(ValueError):
-            self.call("v3_build_task_restore", {"archive_id": "../x"}, trusted=dict(self.trusted, local_caller=True))
+        self.assertFalse(tree.exists())
 
     def test_restore_that_does_not_fit_opens_no_task(self):
         tree, key, item = self.begin("misfit-task")
@@ -156,32 +151,16 @@ class StaleTaskTests(unittest.TestCase):
                                                 "reason": "From the Builds page", "request_id": "page-87654321"}, trusted=admin)
         self.assertNotIn("unsupported", json.dumps(suspended))
 
-    def test_crash_between_archive_and_close_finishes_on_next_pass(self):
+    def test_failure_while_closing_keeps_the_copy_and_finishes_on_next_pass(self):
         tree, key, item = self.begin("crashy-task")
         (tree / "README.md").write_text("unpublished\n")
         with patch.object(self.broker, "mark_abandoned", side_effect=RuntimeError("power cut")):
             rows = self.prune(8)
         self.assertEqual(rows["crashy-task"]["action"], "keep")  # the error left it alone
-        [folder] = self.archives()
-        self.assertTrue((folder / "verified.json").is_file())
-        self.assertTrue(tree.is_dir())  # not freed: the task was not closed
-        self.assertEqual(item["status"], "open")
-        rows = self.prune(8)
-        self.assertEqual(rows["crashy-task"]["action"], "archive")
-        self.assertEqual(self.archives(), [folder])  # the same verified archive, not a second one
+        self.assertTrue(tree.is_dir())
+        self.assertEqual(self.prune(8)["crashy-task"]["action"], "delete")
         self.assertEqual(item["status"], "abandoned")
         self.assertFalse(tree.exists())
-
-    def test_crash_before_verified_leaves_no_archive_and_keeps_the_copy(self):
-        tree, key, item = self.begin("unverified")
-        (tree / "README.md").write_text("unpublished\n")
-        with patch.object(self.broker, "_stale_verify", side_effect=ValueError("does not apply")):
-            rows = self.prune(8)
-        self.assertEqual(rows["unverified"]["action"], "keep")
-        self.assertEqual(self.archives(), [])
-        self.assertEqual(list((self.broker.work_dir / "archived-tasks").iterdir()), [])  # no partial folder left
-        self.assertTrue(tree.is_dir())
-        self.assertEqual(item["status"], "open")
 
     def test_session_gone_releases_claims_after_a_day_and_keeps_the_draft(self):
         tree, key, item = self.begin("gone-task")
@@ -200,9 +179,9 @@ class StaleTaskTests(unittest.TestCase):
         (tree / "README.md").write_text("unpublished\n")
         self.policy({"mode": "report"})
         rows = self.prune(8)
-        self.assertEqual(rows["reported"]["action"], "archive")
+        self.assertEqual(rows["reported"]["action"], "delete")
         self.assertNotIn("done", rows["reported"])
-        self.assertEqual((item["status"], self.archives(), self.notices), ("open", [], []))
+        self.assertEqual((item["status"], self.deleted_log(), self.notices), ("open", [], []))
         self.assertTrue(tree.is_dir())
         report = json.loads((self.broker.work_dir / "stale-task-report.json").read_text())
         self.assertEqual(report["mode"], "report")
@@ -218,7 +197,7 @@ class StaleTaskTests(unittest.TestCase):
         with patch.object(self.broker.scheduler, "unsettled", return_value=[{"status": "queued"}]):
             self.assertEqual(self.prune(8)["kept-task"]["action"], "keep")
         with patch.object(self.broker, "_suspended", return_value=True):
-            self.assertIn("suspended", self.prune(8)["kept-task"]["reason"])
+            self.assertIn("suspended", self.prune(3)["kept-task"]["reason"])
         self.assertEqual(item["status"], "open")
 
     def test_missing_working_copy_and_failed_release(self):
@@ -226,7 +205,7 @@ class StaleTaskTests(unittest.TestCase):
         import shutil
         shutil.rmtree(tree)
         rows = self.prune(1.1)
-        self.assertEqual(rows["no-copy-task"]["reason"], "working copy gone; nothing to archive")
+        self.assertEqual(rows["no-copy-task"]["reason"], "working copy gone; nothing to delete")
         self.assertEqual(item["status"], "abandoned")
         tree, key, item = self.begin("failed-release")
         (tree / "README.md").write_text("unpublished\n")
@@ -234,7 +213,7 @@ class StaleTaskTests(unittest.TestCase):
         self.broker.jobs[job_id] = {"job_id": job_id, "status": "failed", "created_at": 1, "finished_at": 2}
         item.update(status="closed", job_id=job_id)
         rows = self.prune(8)
-        self.assertEqual(rows["failed-release"]["action"], "archive")
+        self.assertEqual(rows["failed-release"]["action"], "delete")
         self.assertEqual(item["status"], "abandoned")
 
     def test_archive_task_by_hand_keeps_the_task(self):
@@ -249,20 +228,33 @@ class StaleTaskTests(unittest.TestCase):
         restored = self.call("v3_build_task_restore", {"archive_id": done["archive_id"]}, trusted=local)
         self.assertEqual(Path(restored["workspace_path"], "README.md").read_text(), "draft\n")
 
-    def test_odd_working_copies_and_failed_closeout_are_kept(self):
+    def test_unreadable_working_copies_are_deleted_after_seven_days_too(self):
         tree, key, item = self.begin("no-baseline")
-        (tree / "README.md").write_text("unpublished\n")
         (tree.parent / "baseline.tar").unlink()
+        linked, _, linked_item = self.begin("symlinked")
+        outside = Path(self.temp.name) / "outside"
+        outside.mkdir()
+        (outside / "kept.txt").write_text("not ours\n")
+        (linked / "link").symlink_to(outside)
+        rows = self.prune(3)
+        for name in ("no-baseline", "symlinked"):
+            self.assertEqual(rows[name]["action"], "keep")
+            self.assertFalse(rows[name]["stuck"])  # waits for the 7 days
         rows = self.prune(8)
-        self.assertEqual(rows["no-baseline"]["action"], "keep")
-        self.assertIn("save raw", rows["no-baseline"]["reason"])  # past 7 days: raw save tried, impossible, kept
-        self.assertEqual(item["status"], "open")
-        tree, key, item = self.begin("symlinked")
-        (tree / "link").symlink_to("README.md")
-        rows = self.prune(8)
-        self.assertEqual(rows["symlinked"]["action"], "keep")
-        self.assertIn("symlink", rows["symlinked"]["reason"])
-        self.assertEqual(item["status"], "open")
+        for name, copy, work in (("no-baseline", tree, item), ("symlinked", linked, linked_item)):
+            self.assertEqual(rows[name]["action"], "delete", rows[name])
+            self.assertFalse(copy.exists())
+            self.assertEqual(work["status"], "abandoned")
+        self.assertEqual((outside / "kept.txt").read_text(), "not ours\n")
+        self.assertEqual([line["file_count"] for line in self.deleted_log()], [None, None])
+
+    def test_folder_outside_the_task_trees_is_never_deleted(self):
+        tree, key, item = self.begin("moved-copy")
+        elsewhere = Path(self.temp.name) / "elsewhere" / "v3"
+        elsewhere.mkdir(parents=True)
+        item["workspace_path"] = str(elsewhere)
+        self.assertEqual(self.prune(8)["moved-copy"]["action"], "keep")
+        self.assertTrue(elsewhere.is_dir())
 
     def test_bad_policy_is_reported_and_nothing_done(self):
         self.begin("policy-task")
@@ -283,25 +275,19 @@ class StaleTaskTests(unittest.TestCase):
         self.assertEqual(rows["racing-task"]["action"], "keep")
         self.assertEqual(item["status"], "open")
 
-    def test_edit_between_snapshot_and_close_is_not_lost(self):
+    def test_edit_between_snapshot_and_close_waits_for_the_next_pass(self):
         tree, key, item = self.begin("late-edit-task")
         (tree / "README.md").write_text("first\n")
-        real = self.broker._stale_archive
-        def archive_then_edit(*args):
-            name = real(*args)
-            (tree / "README.md").write_text("late edit\n")  # lands after the snapshot, without touching the work item
-            return name
-        with patch.object(self.broker, "_stale_archive", side_effect=archive_then_edit):
+        real = self.broker._stale_from_draft
+        def look_then_edit(*args):
+            found = real(*args)
+            (tree / "README.md").write_text("late edit\n")  # lands after the look, without touching the work item
+            return found
+        with patch.object(self.broker, "_stale_from_draft", side_effect=look_then_edit):
             rows = self.prune(8)
         self.assertEqual(rows["late-edit-task"]["action"], "keep")
-        self.assertEqual(item["status"], "open")
+        self.assertEqual((item["status"], self.deleted_log()), ("open", []))
         self.assertEqual((tree / "README.md").read_text(), "late edit\n")
-        rows = self.prune(8)  # the next pass archives the edit too, then closes
-        self.assertEqual(rows["late-edit-task"]["action"], "archive")
-        archived = [f for f in self.archives() if json.loads((f / "meta.json").read_text())["task"] == "late-edit-task"
-                    and (f / "patch.diff").read_bytes().count(b"late edit")]
-        self.assertEqual(len(archived), 1)
-        self.assertFalse(tree.exists())
 
     def released(self, task_id, files, scopes=()):
         """A closed task whose release completed but whose close-out failed, with its published files on disk."""
@@ -356,13 +342,13 @@ class StaleTaskTests(unittest.TestCase):
             kept = [n for n in listed["notices"] if n["task_id"] == "uncommitted-release"]
             self.assertEqual(kept[0]["status"], "kept")
             self.assertIn("not committed (src/a.txt)", kept[0]["notification"])
-            # Released and committed, but the draft was edited afterwards: those edits keep it (archived after 7 days).
+            # Released and committed, but the draft was edited afterwards: those edits keep it (deleted after 7 days).
             key6, item6 = self.released("edited-after-release", {"v3/src/a.txt": "published\n"})
             Path(item6["workspace_path"], "README.md").write_text("edited after release\n")
             row = self.prune(1.1)["edited-after-release"]
             self.assertEqual(row["action"], "keep")
             self.assertIn("but 1 unpublished", row["reason"])
-            self.assertEqual(self.prune(8)["edited-after-release"]["action"], "archive")
+            self.assertEqual(self.prune(8)["edited-after-release"]["action"], "delete")
             # A later commit changing the file again does not stop it closing.
             (root / "src" / "a.txt").write_text("newer\n")
             subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.test", "-C", str(root), "commit", "-qam", "later"], check=True)
@@ -400,12 +386,12 @@ class StaleTaskTests(unittest.TestCase):
             import shutil
             shutil.rmtree(item7["workspace_path"])
             self.assertEqual(self.prune(1.1)["nothing-held-release"]["action"], "close")
-            # Release files gone but a working copy with edits: the 7-day archive rule, never a direct close.
+            # Release files gone but a working copy with edits: the 7-day rule, never a direct close.
             key9, item9 = self.released("copy-left-release", {"v3/README.md": "readme\n"})
             (self.broker.state / item9["job_id"] / "candidate.tar").unlink()
             Path(item9["workspace_path"], "README.md").write_text("draft edit\n")
             self.assertEqual(self.prune(1.1)["copy-left-release"]["action"], "keep")
-            self.assertEqual(self.prune(8)["copy-left-release"]["action"], "archive")
+            self.assertEqual(self.prune(8)["copy-left-release"]["action"], "delete")
             # Replaced by later commits while the working copy still holds the released bytes: closes.
             key10, item10 = self.released("copy-is-release", {"v3/src/b.txt": "released b\n"})
             Path(item10["workspace_path"], "src", "b.txt").write_text("released b\n")
@@ -419,30 +405,8 @@ class StaleTaskTests(unittest.TestCase):
             shutil.rmtree(item8["workspace_path"])
             with patch.object(self.broker, "_stale_git", return_value=subprocess.CompletedProcess([], 128, b"", b"")):
                 self.assertEqual(self.prune(1.1)["git-error-release"]["action"], "keep")
-    def test_unreadable_draft_saved_raw_verified_then_closed(self):
-        tree, key, item = self.begin("unreadable-task")
-        (tree / "README.md").write_text("raw edit\n")
-        (tree / "empty.py").write_text("")
-        (tree / "src" / "a.txt").unlink()
-        with patch.object(self.broker, "_stale_draft", side_effect=ValueError("snapshot escaped build allowlist")):
-            rows = self.prune(3)
-            self.assertEqual(rows["unreadable-task"]["action"], "keep")
-            self.assertFalse(rows["unreadable-task"]["stuck"])  # waits for the 7 days
-            rows = self.prune(8)
-        self.assertEqual(rows["unreadable-task"]["action"], "archive_raw", rows["unreadable-task"])
-        [folder] = self.archives()
-        meta = json.loads((folder / "meta.json").read_text())
-        self.assertEqual((meta["restore"], meta["changed_paths"]), ("by hand", ["v3/README.md", "v3/empty.py", "v3/src/a.txt"]))
-        self.assertEqual((folder / "draft" / "v3" / "README.md").read_text(), "raw edit\n")
-        self.assertEqual((folder / "base" / "v3" / "src" / "a.txt").read_text(), "a\n")
-        self.assertFalse((folder / "draft" / "v3" / "src" / "a.txt").exists())
-        self.assertEqual(item["status"], "abandoned")
-        self.assertFalse(tree.exists())
-        with self.assertRaises(ValueError):
-            self.call("v3_build_task_restore", {"archive_id": folder.name}, trusted=dict(self.trusted, local_caller=True))
-
     def test_policy_validation(self):
-        for invalid in ({"mode": "delete"}, {"archive_after_seconds": 5}, {"keep": "x"}, {"orphan_release_seconds": True}):
+        for invalid in ({"mode": "delete"}, {"delete_after_seconds": 5}, {"archive_after_seconds": 7 * DAY}, {"keep": "x"}, {"orphan_release_seconds": True}):
             self.policy(invalid)
             with self.assertRaises(ValueError):
                 self.broker._leftover_policy()
