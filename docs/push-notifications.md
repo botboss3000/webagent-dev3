@@ -144,8 +144,8 @@ owner (the owner of the credential the tool uses) is neither the chat's owner no
 check 6 drops the job (`no_access`), as for anyone else who cannot see the chat. A content-free
 "an approval waits" was not built: the app has no approvals place outside the chat where that
 person could decide it, so the notice could only lead to a chat they may not open. They see the
-card only if they are added to the chat. Notices for an agent's owner and operators are planned:
-`docs/roadmap/owner-approval-notices.md`.
+card only if they are added to the chat. Notices to an agent's owner and operators about requests from customers are planned:
+`docs/roadmap/staff-request-notices.md`.
 
 **Usage limits.** `limit_wait` names an open limit wait (`begin_limit_wait`: where a provider
 limit's resume is scheduled and where the daily limit pauses the run; `limit_waits` counts
