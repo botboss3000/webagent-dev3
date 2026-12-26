@@ -125,6 +125,8 @@ Index: docs/index.md — generated at release from this file's front matter; set
 
 A broker change goes live only through `broker_install`, and it must not break or block other sessions: the new broker is tried beside the running one first (frozen release copy, one real UI fixture, a deploy dry run) and refused on failure; an install over another task's uncommitted install merges it in instead of waiting; the installing task's own release goes to the front of the queue; and the broker reverts the install by itself when its own release fails or never comes, or when releases of two tasks fail the same new way in the same stage right after it. A refused or queued install waits without draining anything and starts by itself when the task ahead commits or is abandoned. Repeating an install request for the same task and tree returns the request already made, so a rerun reports where it stands, and the installing task gets a board note when its install goes live. A release paused on a decision before any deployment effect gives up its queue place and stops holding installs after `decision_hold_seconds`, and gets its place back when decided. Settings: `scheduler.install_safety`. Details: `build-service/README.md` "Install trial, stacking and automatic rollback".
 
+A documentation, ability or page release may start while an application build runs. It waits only when both changed the same lines of a file, because publishing it first would make the finished build fail when it merges onto the live source; its waiting reason names that build and the files.
+
 ## Where the code is
 
 - `build-service/scheduler.py`: `Scheduler` (queue order, start decisions, the Rust check pool via

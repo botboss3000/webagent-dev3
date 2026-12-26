@@ -4504,6 +4504,14 @@ ranges in `base_lines` (also for other text files), and the task keeps the rest 
 to fix those lines and finish again. `docs/index.md` is never merged: when live changed it,
 live wins and the broker regenerates it (below).
 
+One exception to starting at once (12-26): a page or plugin release (`HOT_OPERATIONS`) whose edits
+change the same lines as a running `build_deploy` waits until that build ends (`Broker._build_clash`,
+kept on the receipt as `build_clash`; its waiting reason names the build and the files). Published
+first, it would make the finished build fail its re-merge: 7218a5ce lost 37 minutes to a one-page docs
+release. A merged build is asked for every member. Edits of one file that merge cleanly still start at
+once, and so does a broker release, whose bytes are already installed. Once the build is live, the
+waiting release meets the conflict at its own admission, before anything is built.
+
 ## Release-time docs index
 
 At release the broker regenerates `docs/index.md` from the candidate's documents. The

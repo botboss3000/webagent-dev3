@@ -9634,6 +9634,31 @@ class Broker:
         if not own or not left:return None
         left=min(max(left),since+60*int(CONFIG.get("scheduler",{}).get("park_after_minutes")or 15)-now)
         return {**mark,"usual_seconds":round(own[1]),"wait_left_seconds":round(left)}if own[1]<left else None
+    def _build_clash(self,job,candidate,changed):
+        """The running image build this page or plugin release must wait for, as {"build", "task", "files"}, else None: both
+        changed the same lines, so publishing now would make the finished build fail its re-merge (12-26: 7218a5ce lost 37
+        minutes to a one-page docs release). Edits of one file that merge cleanly wait for nothing (12-21: a docs release
+        had waited a whole build). candidate is this release merged onto live source, changed its files."""
+        if job.get("operation")not in HOT_OPERATIONS:return None
+        mine=set(changed)-{docs_index.INDEX_PATH}
+        for key in sorted(self.active_jobs):
+            build=self.jobs.get(key)or{}
+            if build.get("operation")!="build_deploy"or not mine.intersection(build.get("changed_paths")or()):continue
+            merged=candidate
+            try:
+                # The build's own re-merge before it publishes (_rebase_after_ui), with this release already live.
+                for part in build.get("merge_members")or(key,*build.get("batch_members",())):
+                    folder=self.state/part
+                    merged,_=release.candidate((folder/"base.tar").read_bytes(),(folder/"task.tar").read_bytes(),merged,
+                                               context_digest,allow_empty=True,checkout=merged)
+            except release.SourceConflict as conflict:
+                files=sorted(row["path"]for row in conflict.conflicts if "v3/"+row["path"]in mine)
+                if files:return {"build":key,"task":build.get("task_id"),"files":files[:20]}
+            except (OSError,ValueError):continue  # cannot tell: starts as before
+        return None
+    def _build_clash_reason(self,clash):
+        build=self.jobs.get(clash["build"])or{"job_id":clash["build"]}
+        return "waits for "+self._holder_name(build)+": both changed the same lines of "+", ".join(clash["files"][:3])
     def _release_held(self,job,owners=None):
         """Why a queued release must not start yet, else None (12-21): a pending install's hold, or another task's broker
         install that is live and uncommitted - its own release publishes first (page and plugin releases too), while
@@ -10515,6 +10540,12 @@ class Broker:
                 self._waiting(job,reason);continue
             if job.get("bump_request"):self._bump_drop(job,"the job came back to the queue another way")
             below=chain[:chain.index(job.get("task_id"))] if job.get("operation")=="host_service_deploy" and job.get("task_id") in first else ()
+            clash=job.get("build_clash")
+            if clash:
+                # Remembered, so its candidate is not worked out again at every queue pass while that build runs.
+                if clash["build"]in self.active_jobs:
+                    self._waiting(job,self._build_clash_reason(clash));continue
+                job.pop("build_clash")
             if releasing.intersection(below):
                 job["waiting_reason"]="waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")";continue
             if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
@@ -10566,6 +10597,13 @@ class Broker:
                         self._waiting(job, "broker install pending (task " + str(install) + "): new releases wait so the install finds a gap")
                         continue
                     job["install_wait_start"] = fits
+                clash = self._build_clash(job, candidate, changed)
+                if clash is not None:
+                    job["build_clash"] = clash
+                    if resuming:
+                        job["sync_resume"] = True  # taken off above: it still resumes from its own candidate
+                    self._waiting(job, self._build_clash_reason(clash))
+                    continue
                 if not self._sync_job(job, live, candidate, changed, report=ready and ready["report"]):
                     continue
                 members = [self.jobs[jid] for jid in job.get("batch_members", ())] if resuming else []
