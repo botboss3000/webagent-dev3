@@ -1297,13 +1297,6 @@ footer.foot nav a:hover{background:rgba(255,255,255,.08)}
 .s-dev .dlog time{color:#5f8a72;margin-right:8px}
 .s-dev .dlog li.new{color:#3ddc84;animation:sgin .4s}
 .s-dev .evl{background:#0f1714;color:#3ddc84}
-.s-dev .apv{display:grid;gap:8px;padding:10px;border-radius:8px;background:#fff8e6;box-shadow:0 0 0 1.5px #e9b949;font-size:13.5px;animation:sgin .5s}
-.s-dev .apv b{font:500 12.5px "JetBrains Mono",monospace}
-.s-dev .apv div{display:flex;gap:6px}
-.s-dev .apv button{min-height:34px;border-radius:6px;border:0;padding:0 12px;font:600 13px Inter,sans-serif;background:#0f1714;color:#3ddc84}
-.s-dev .apv button.no{background:transparent;color:inherit;box-shadow:inset 0 0 0 1.5px currentColor}
-.s-dev .apv.dn{background:#e2f7ea;box-shadow:0 0 0 1.5px var(--gr)}
-.s-dev .apv.dny{background:#f1f1f1;box-shadow:0 0 0 1.5px #aaa}
 
 /* ===== v13 minimize buttons, behind panels, openings ===== */
 .s-trail .ch-h .mini{background:var(--or);color:#1f3a2c;border-radius:8px}
@@ -1499,9 +1492,7 @@ footer.foot nav a:hover{background:rgba(255,255,255,.08)}
   .s-dev .card{background:#0f1714;box-shadow:0 0 0 1px rgba(61,220,132,.2)}
   .s-dev .devs span{background:#17241d;box-shadow:0 0 0 1px rgba(61,220,132,.15)}
   .s-dev .devs span.ok{background:#123622}.s-dev .devs span.bad{background:#3a1a14}
-  .s-dev .apv{background:#2f2710;color:#ffe9b0}
-  .s-dev .apv.dn{background:#123622;color:#c9f2d8}.s-dev .apv.dny{background:#222;color:#bbb}
-  .s-dev .behind{background:#0b120e}
+      .s-dev .behind{background:#0b120e}
 }
 
 
@@ -1679,6 +1670,8 @@ body.rm .step{display:none}
 .stf.solo .sta{max-width:97%;padding:9px 10px 10px 12px;gap:12px}
 .stf.solo .sta p{flex:1}.stf.solo .sta b{display:block;font-size:12.5px;line-height:16px}
 .stf .sta b,.stf .stq b{font-weight:700}
+/* the small copy of the app's approval card in a street: its title and the tool's name */
+.stf .stk{font:600 .85em 'JetBrains Mono',monospace;overflow-wrap:anywhere}.stf.solo .stk{display:inline}
 .stf button{pointer-events:auto;flex:none;min-height:40px;padding:0 16px;border:0;border-radius:999px;background:var(--sb,#27235f);color:var(--sf,#fff);font:700 14px/1 Inter,sans-serif;position:relative;transition:transform .35s cubic-bezier(.3,1.7,.5,1),background .3s}
 .stf:not(.a) button{pointer-events:none}
 .stf button:not(:disabled)::after{content:"";position:absolute;inset:0;border-radius:inherit;box-shadow:0 0 0 0 var(--sb);animation:wait 2.2s ease-out infinite}
@@ -1833,10 +1826,6 @@ body.rm .step{display:none}
 .sf-flow li.in .dt.no{animation:bar .5s}
 @keyframes land{from{transform:scale(.6)}}
 @keyframes bar{20%{transform:translateX(-5px)}45%{transform:translateX(5px)}70%{transform:translateX(-3px)}}
-.lim{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:2px 12px;padding:14px 18px 8px;border-radius:18px;background:color-mix(in srgb,var(--brand) 7%,var(--bg))}
-.lim label{font-weight:600;font-size:15px}
-.lim output{font-weight:700;font-size:20px;font-variant-numeric:tabular-nums;color:var(--brand)}
-.lim input{grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:var(--brand)}
 .plb{display:grid;gap:6px;align-content:start;width:100%;height:100%;padding:0;border:0;background:none;text-align:left}
 .plb .ic{transition:transform .7s cubic-bezier(.3,1.5,.4,1),background .3s,color .3s}
 .plb:hover .ic{transform:translateY(-3px) rotate(-5deg)}
@@ -1905,8 +1894,7 @@ body.rm .step{display:none}
 @media (max-width:860px){#strings{margin-left:calc(max(5vw,16px)*-1)}}
 
 @media (prefers-color-scheme:dark){
-  .lim output,#fq-note a{color:var(--brt)}
-  .lim{background:var(--srf)}
+  #fq-note a{color:var(--brt)}
   .vg,.fq-ask{background:var(--srf)}
   .tiles button,.rs{background:rgba(255,255,255,.06)}
   .tiles button[aria-pressed=true]{background:var(--brand)}
@@ -1917,10 +1905,10 @@ body.rm .step{display:none}
 @media (prefers-reduced-motion:reduce){.wds .ul path{stroke-dashoffset:0}.cords .fl{stroke-dasharray:none;stroke-width:2.5}}
 
 /* ===== the four lower sections, kept low enough to be seen whole on a laptop ===== */
-.safe,.steps,.price,.faq{padding-top:0;padding-bottom:clamp(64px,11vh,130px)}
+.safe,.steps,.price,.faq,.gsec{padding-top:0;padding-bottom:clamp(64px,11vh,130px)}
 /* the last one ends the page, with the loose silk at its foot */
 .price{padding-bottom:0;display:flex;flex-direction:column;min-height:calc(100vh - var(--hh));min-height:calc(100svh - var(--hh))}.price .wrap{width:100%;flex:1 0 auto}
-.safe .wrap,.steps .wrap,.price .wrap,.faq .wrap{padding-top:clamp(46px,calc((100vh - 770px)/2),110px)}
+.safe .wrap,.steps .wrap,.price .wrap,.faq .wrap,.gsec .wrap{padding-top:clamp(46px,calc((100vh - 770px)/2),110px)}
 /* each one has a screen to itself, with clear space before the next, and rests there for a moment */
 .keep>.wrap{position:sticky;top:var(--pin,var(--hh));min-height:calc(100vh - var(--hh));min-height:calc(100svh - var(--hh))}
 .keep::after{content:"";display:block;height:clamp(180px,38vh,360px)}
@@ -1935,7 +1923,7 @@ body.rm .step{display:none}
 @media (max-width:860px){.seam{left:calc(max(5vw,16px)*-1)}.fq-ask{margin-top:0}.faq .hdr{grid-column:auto}.row{gap:30px}.pl-h{margin-top:28px}}
 @media (min-width:1000px){
   .sf-q{gap:7px}.sf-q button{padding:8px 16px 9px;border-radius:16px;font-size:20px}.sf-q button small{margin-bottom:2px}
-  .sf-l{gap:10px}.lim{padding:9px 16px 3px}.lim input{height:30px}
+  .sf-l{gap:10px}
   .sf-flow{padding:20px 26px}.sf-flow .q{font-size:26px;margin-bottom:16px}.sf-flow .q small{margin-top:3px}.sf-flow li{padding-bottom:12px}
   .pl-h{margin-top:14px}.safe .pl{margin-top:8px}
   .plb{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px 11px}.plb .ic{width:36px;height:36px;border-radius:12px}.plb b{margin:0;font-size:15.5px;line-height:1.25}.plb .x{grid-column:1/-1;font-size:14px;align-self:start}
@@ -1963,7 +1951,7 @@ body.rm .step{display:none}
 /* ===== on a computer each lower section is exactly one screen: its content sits in the middle of a
  * large monitor, and the silk at the foot of the page lies behind Pricing instead of adding length ===== */
 @media (min-width:1000px){
-  .safe .wrap,.steps .wrap,.price .wrap,.faq .wrap{padding-top:clamp(10px,3vh,46px);padding-bottom:clamp(10px,3vh,46px);align-content:safe center}
+  .safe .wrap,.steps .wrap,.price .wrap,.faq .wrap,.gsec .wrap{padding-top:clamp(10px,3vh,46px);padding-bottom:clamp(10px,3vh,46px);align-content:safe center}
   .price{position:relative}.price .wrap{position:relative;z-index:1;pointer-events:none}.price .wrap>*{pointer-events:auto}
   #strings{position:absolute;left:50%;bottom:0;margin:0 0 0 -50vw;height:clamp(120px,24vh,300px)}
 }
@@ -2054,3 +2042,32 @@ body.rm .mw{height:650px}
 /* a small phone: the site keeps only its name, and the room goes to the chat */
 @media (max-width:999px) and (max-height:700px){.mw{--bar:0px}.adr{display:none}.s-salon .sides{height:118px}.plc p{display:none}.s-salon .sides .plc .og button{padding:6px 2px 5px;gap:4px;font-size:12px}}
 @media (prefers-color-scheme:dark){.mw{--mbg:#12251f;--mln:rgba(227,244,232,.16)}}
+
+/* ===== "Did they ask for this?": the person's own messages beside the app's real approval card ===== */
+.gsec{background:linear-gradient(180deg,#f4f8ff,#fff)}
+.gd{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:clamp(18px,3vw,40px);margin-top:clamp(20px,2vw,28px);align-items:start}
+.gd-q{display:flex;flex-wrap:wrap;gap:8px}
+.gd-q button{border:0;background:#fff;border-radius:999px;min-height:40px;padding:0 16px;font-weight:600;font-size:14.5px;color:var(--ink);box-shadow:0 0 0 1.5px var(--line);-webkit-tap-highlight-color:transparent;transition:box-shadow .2s,transform .2s}
+.gd-q button:active{transform:scale(.97)}
+.gd-q button[aria-selected=true]{box-shadow:0 0 0 2px var(--brand);color:var(--brand)}
+.gd-c{margin-top:16px;display:grid;gap:8px;justify-items:start}
+.gd-c small{font:600 11.5px/1.3 Inter,sans-serif;letter-spacing:.07em;text-transform:uppercase;color:var(--soft)}
+.gd-m{margin:0 0 6px;padding:10px 14px;border-radius:16px 16px 16px 4px;background:var(--brand);color:#fff;font-size:15.5px;max-width:100%}
+.gd-m i{font:600 11px/1 'JetBrains Mono',monospace;opacity:.75;margin-right:8px;font-style:normal}
+.gd-x{background:transparent;color:var(--ink);border:1.5px dashed var(--line);border-radius:12px;font-style:italic}
+.gd-b{min-height:150px}
+.gd-b .gc .chat-action{margin:0;max-width:440px}
+.gd-w{margin:10px 0 0;color:var(--soft);font-size:15px;max-width:440px}
+.gd-ok{display:grid;grid-template-columns:40px minmax(0,1fr);gap:14px;margin:0;padding:16px 18px;border-radius:18px;background:#fff;box-shadow:0 0 0 1px var(--line);max-width:440px}
+.gd-ok .dt{width:40px;height:40px;border-radius:50%;display:grid;place-items:center;background:#e9f7ee;color:#1d6b3e}
+.gd-ok .dt svg.i{width:19px;height:19px}
+.gd-ok b{display:block;font:600 13.5px/1.4 'JetBrains Mono',monospace;margin-bottom:4px}
+.gd-ok span{color:var(--soft);font-size:15px}
+.gd-n{margin:clamp(14px,2vw,22px) 0 0;color:var(--soft);font-size:14px}
+@media (max-width:860px){.gd{grid-template-columns:minmax(0,1fr)}.gd-b{min-height:0}}
+@media (prefers-color-scheme:dark){
+  .gsec{background:linear-gradient(180deg,#0e1530,var(--bg))}
+  .gd-q button,.gd-ok{background:var(--srf)}
+  .gd-q button[aria-selected=true]{color:var(--brt);box-shadow:0 0 0 2px var(--brt)}
+  .gd-ok .dt{background:#173826;color:#7fd8a4}
+}

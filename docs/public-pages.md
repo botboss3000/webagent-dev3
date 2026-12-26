@@ -1,7 +1,7 @@
 ---
 status: living
-summary: Landing page files and fonts, search and link-preview tags, the `search` descriptions in the app settings
-covers: crates/modules/webapp/src/pages.rs, crates/modules/webapp/src/configuration.rs, config/webapp/app-settings.json
+summary: Landing page files and fonts, its real approval cards, search and link-preview tags, the `search` descriptions in the app settings
+covers: crates/modules/webapp/src/pages.rs, crates/modules/webapp/src/configuration.rs, config/webapp/app-settings.json, web/landing/**, web/chat/core/approval-card.js
 ---
 
 # Public pages: landing page and search tags
@@ -14,7 +14,7 @@ tags to each as it sends it. Code: `crates/modules/webapp/src/pages.rs` (`routes
 
 ## Landing page
 
-`web/landing/` holds the page as nine files. The scripts are files of their own because
+`web/landing/` holds the page as eleven files. The scripts are files of their own because
 the app's Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks
 inline scripts, and they load in this order:
 
@@ -28,6 +28,7 @@ inline scripts, and they load in this order:
 | `motion.js` | The interactive pieces in Safety, How it works, FAQ and Pricing |
 | `streets.js` | The other nine businesses of the street; loads with `defer` and uses the tools `hero.js` shares in `window.WebAgentStreet`, so the first view never waits for it |
 | `app-ahead.js` | Fetches the app's files in the background, so Proceed to app opens from the browser's cache |
+| `guard-cards.js`, `guard-cards.css` | The app's real approval card, from sample data (below); loaded the first time a card shows |
 
 If `streets.js` fails to load, the street has the first three businesses. The Content
 Security Policy is also why the page loads no fonts from other sites. Inter and
@@ -37,7 +38,7 @@ Archivo, Bricolage Grotesque, IBM Plex Sans, IBM Plex Mono, Libre Baskerville, C
 Prime) come from `web/vendor/fonts/display.css`, which only the landing page loads. They
 are latin subsets vendored from `@fontsource` 5.3.x under the SIL Open Font License 1.1.
 
-The page runs in this order: the street, the demos, Safety, How it works, FAQ, Pricing. The
+The page runs in this order: the street, the demos, Safety, Did they ask for this?, How it works, FAQ, Pricing. The
 header links Demos, Safety, FAQ and Pricing.
 
 - **Street:** twelve sample businesses, each with its own heading, a question that types
@@ -54,7 +55,7 @@ header links Demos, Safety, FAQ and Pricing.
   (floating, side panel, in the page) open the full demo with the chat in that place.
 - **Demos:** the first one is already in place under the street. Skip the demos goes to
   Safety. Sample dates count from today (`DT` in `landing.js`).
-- **Lower sections:** Safety, How it works and FAQ each rest in place for about a third of a
+- **Lower sections:** Safety, Did they ask for this?, How it works and FAQ each rest in place for about a third of a
   screen before the next one (`.keep`, `rests()`). From 1000 px wide, each of them and Pricing
   is one screen high with its content in the middle, so no other section shows beside it and
   nothing is left to scroll after Pricing. A window too short for a section scrolls through it.
@@ -95,6 +96,29 @@ The demo chats, the role switches and each demo's minimize button and launcher a
 scripted previews: nothing on the page calls the app API or sends data, including what a
 visitor types in the street or the FAQ box. The header's Proceed to app button (and the
 pricing buttons) point to `/app`; the page has no footer and no early-access form.
+**Approval cards.** Where the page shows an approval, it shows the app's own card: `buildApprovalCard` in
+`web/chat/core/approval-card.js` builds it, the same function the chat's composer panel
+(`chat-action-panel.js`) uses, fed here by sample approval data, so its markup and words are the app's.
+`guard-cards.js` wraps it: Approve or Deny only shows the answer on the card and lets the demo go on, and
+sends nothing. `landing.js` loads `guard-cards.js` and `guard-cards.css` the first time a card is shown
+(`gcLoad()`). `guard-cards.css` imports the app's `web/chat/panels/panels.css` in a lower cascade layer
+(`app-card`), whose rules name only app classes and ids, so they reach only the cards (`.gc`); it sets the
+colours the card reads, light and dark. Cards show in:
+
+- **Did they ask for this?** (`#guard`, after Safety): the critical tool guard (docs/tool-policy.md,
+  section 8) in three cases. A clear request goes ahead with no card; an unsure one and an email asking for a
+  payment wait on a "Did you ask for this?" card with the guard's line and "Save this check for training",
+  which only this section shows. The guard reads only what the person typed.
+- **Local shop:** the refund card Rosa answers because she asked for the refund (Staff, "Show the waiting refund"). A customer's refund goes to staff, who join the chat.
+- **Bookkeeper:** "Chase missing receipts every Monday" (Bookkeeper) waits on the automation setup card that
+  lists the tool its runs may use without asking again.
+- **Web studio:** the publish card in the Approvals box, answered only as Developer, who asked for the publish; a client's publish request asks a developer to join the chat.
+
+In the street a staff message that waits for a yes shows a small copy instead: the card's title, the tool's
+name and Approve (`tool` in a scene's `staff`). The page names only the app's three tool permissions (Off,
+Ask first, Automatic) and who answers a card: the person in the chat who asked. In Auto mode Ask first does not ask;
+the guard's holds still do. Commerce tools are not implemented yet, so the refund and payment examples show only the card.
+
 The wheel shows six demos and Admin first (Apartments, with message review and a follow-up that is accepted because of the conversation before it, is one of them; Tutoring is in More demos); a "More demos" slide after Admin opens the other
 six one at a time or all at once, below Admin. A UI-only change to these files releases
 through the broker's `ui_deploy` lane with no Rust build.

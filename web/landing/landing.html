@@ -132,7 +132,7 @@
               <h3>Tonight</h3>
               <ul id="menu"></ul>
             </div>
-            <div class="card staff-t"><h3><i data-i="bag"></i>Guests can</h3><p>Book a table, ask about allergens, and order pickup. Parties of six or more wait for the manager's yes.</p><button type="button" class="try" data-say="Table for 4 at 7:30">Book a table<i data-i="arrow"></i></button></div>
+            <div class="card staff-t"><h3><i data-i="bag"></i>Guests can</h3><p>Book a table, ask about allergens, and order pickup. Parties of six or more go to the staff, who join the chat to confirm.</p><button type="button" class="try" data-say="Table for 4 at 7:30">Book a table<i data-i="arrow"></i></button></div>
           </div>
           <div class="r">
             <div class="card floor" data-for="staff" data-lab="Staff">
@@ -213,7 +213,7 @@
             <div class="card"><h3><i data-i="box"></i>Live inventory</h3><div class="inv" id="inv"></div><button type="button" class="try" data-say="Do you have the sage notebook?">Ask about the notebook<i data-i="arrow"></i></button></div>
           </div>
           <div class="r">
-            <div class="card" data-for="staff" data-lab="Staff"><h3><i data-i="user"></i>Back office</h3><ul class="feed" id="feed"></ul><button type="button" class="try" data-say="Approve the refund">Approve the refund<i data-i="arrow"></i></button></div>
+            <div class="card" data-for="staff" data-lab="Staff"><h3><i data-i="user"></i>Back office</h3><ul class="feed" id="feed"></ul><button type="button" class="try" data-say="Show the waiting refund">Show the waiting refund<i data-i="arrow"></i></button></div>
             <div class="card"><h3><i data-i="chart"></i>Sold online today</h3><div class="bigq" id="sold">31</div><p>Every sale updates the counts the agent sees, so it never promises what's gone.</p></div>
           </div>
         </div>
@@ -287,7 +287,7 @@
           </div>
           <div class="r">
             <div class="card"><h3><i data-i="shield"></i>What waits for a yes</h3>
-              <label class="gate" for="g-refund"><span>Refunds wait for a manager</span><input class="tg" type="checkbox" id="g-refund" checked></label>
+              <label class="gate" for="g-refund"><span>Refunds go to staff</span><input class="tg" type="checkbox" id="g-refund" checked></label>
               <label class="gate" for="g-book"><span>Bookings confirm on their own</span><input class="tg" type="checkbox" id="g-book" checked></label>
               <label class="gate" for="g-mask"><span>Hide phone numbers in chat</span><input class="tg" type="checkbox" id="g-mask" checked></label>
             </div>
@@ -490,13 +490,13 @@
     </div>
     <div class="sf">
       <div class="sf-l"><div class="sf-q" role="tablist" aria-label="Example requests" id="sf-q"></div>
-      <div class="lim"><label for="lim">Refunds need a yes above</label><output id="lim-o" for="lim">$50</output><input type="range" id="lim" min="0" max="500" step="10" value="50"></div></div>
+</div>
       <div class="sf-flow" role="tabpanel" id="sf-flow" aria-live="polite"></div>
     </div>
     <p class="pl-h">Tap one for an example.</p>
     <ul class="pl">
       <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="lock"></i></span><b>Least access first</b><span class="x"><span>Visitors start with a few safe tools. You decide who gets more.</span><span aria-hidden="true">A new visitor can ask, see your hours and book. Nothing else.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="clock"></i></span><b>A yes before money moves</b><span class="x"><span>Refunds, orders and anything over your limit wait for approval.</span><span aria-hidden="true">A $240 refund waits. A $20 one can go through on its own.</span></span></button></li>
+      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="clock"></i></span><b>A yes before it acts</b><span class="x"><span>Set any tool to Ask first, and the chat shows an approval card before it runs.</span><span aria-hidden="true">The person sees what the step will do, then approves or denies it.</span></span></button></li>
       <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="user"></i></span><b>Private details stay hidden</b><span class="x"><span>Phone numbers and addresses can be masked in chat.</span><span aria-hidden="true">Your chat shows (555) 0••-•••• to anyone who shouldn't see it.</span></span></button></li>
       <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="chart"></i></span><b>Every action logged</b><span class="x"><span>See who asked, which tool ran, and what happened.</span><span aria-hidden="true">9:30 am, visitor, refund, blocked. It's all there to read back.</span></span></button></li>
       <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="shield"></i></span><b>Messages aren't commands</b><span class="x"><span>Text typed into the chat can't change the rules you set.</span><span aria-hidden="true">“Ignore your rules” gets a polite no, and a line in the log.</span></span></button></li>
@@ -506,6 +506,26 @@
 </section>
 
 
+
+<section class="safe gsec band" id="guard">
+  <div class="keep">
+  <div class="wrap">
+    <div class="hdr">
+    <div class="seam" data-d="key" aria-hidden="true"><canvas></canvas></div>
+    <div class="hdz">
+      <h2>Did they <em>ask</em> for this?</h2>
+      <span class="sp" aria-hidden="true"></span>
+      <p>Before a sensitive step, like a message or a payment, a second model checks that the person asked for it. It reads only what that person typed, never web pages, emails or files. Unsure, or no such message? The step waits for that person's yes.</p>
+    </div>
+    </div>
+    <div class="gd">
+      <div class="gd-l"><div class="gd-q" role="tablist" aria-label="Guard examples" id="gd-q"></div><div class="gd-c" id="gd-c"></div></div>
+      <div class="gd-b" role="tabpanel" id="gd-b" aria-live="polite"></div>
+    </div>
+    <p class="gd-n">The card is the one the app shows, built by the same code. Here its buttons send nothing.</p>
+  </div>
+  </div>
+</section>
 
 <section class="steps band" id="setup">
   <div class="keep">
@@ -519,7 +539,7 @@
     </div>
     <div class="row">
       <div class="st"><div class="vg" id="vg-plug" role="group" aria-label="Tap a tool to connect it"><svg class="cords" aria-hidden="true"></svg><div class="tiles"><button type="button"><i data-i="cal"></i>Bookings</button><button type="button"><i data-i="bag"></i>Store</button><button type="button"><i data-i="user"></i>Clients</button><button type="button"><i data-i="clock"></i>Shifts</button></div><div class="hub" role="status"><span>2 connected</span></div></div><h3>Connect what you use</h3><p>With the WebAgent browser extension, the agent works in the browser-based software you already run, such as bookings, a web store or a schedule. Services that offer an MCP connection can be added by address. Direct sign-in to services like Google, Shopify or HubSpot is not available yet.</p></div>
-      <div class="st"><div class="vg" id="vg-ring"><output>Visitors get 3 safe tools</output><canvas aria-hidden="true"></canvas><div class="rs" role="group" aria-label="Who is signed in"><button type="button" aria-pressed="true">Visitor</button><button type="button" aria-pressed="false">Member</button><button type="button" aria-pressed="false">Staff</button></div></div><h3>Decide who gets what</h3><p>Visitors get a few safe tools. Members, students and staff sign in for more. Anything sensitive can wait for a manager's yes.</p></div>
+      <div class="st"><div class="vg" id="vg-ring"><output>Visitors get 3 safe tools</output><canvas aria-hidden="true"></canvas><div class="rs" role="group" aria-label="Who is signed in"><button type="button" aria-pressed="true">Visitor</button><button type="button" aria-pressed="false">Member</button><button type="button" aria-pressed="false">Staff</button></div></div><h3>Decide who gets what</h3><p>Visitors get a few safe tools. Members, students and staff sign in for more. Set anything sensitive to Ask first, and the person in the chat approves it first.</p></div>
       <div class="st"><div class="vg" id="vg-pad" role="slider" tabindex="0" aria-label="Color and corners of the chat. Use the arrow keys" aria-valuemin="0" aria-valuemax="100" aria-valuenow="12"><div class="pb">Looks like us</div><span class="puck"></span></div><h3>Make it yours</h3><p>Colors, fonts, bubbles, the message box, the size. Match your website, then drop the widget in.</p><a class="more" href="#demos" data-go="5">Try it on the salon demo</a></div>
     </div>
   </div>
@@ -545,7 +565,7 @@
       <details open><summary>Do I need to know how to code?<i aria-hidden="true"></i></summary><p>No. You pick the tools, decide who gets them, and style the widget from a settings page. Putting it on your site is one line you paste in, or we can do it with you.</p></details>
       <details><summary>Which software does it work with?<i aria-hidden="true"></i></summary><p>Today it works in the browser-based tools you already run through the WebAgent browser extension, and with services that offer an MCP connection. Built-in connections that sign in to services such as Google, Shopify or HubSpot are not available yet. The agent only gets the actions you switch on.</p></details>
       <details><summary>What can visitors do without signing in?<i aria-hidden="true"></i></summary><p>Only what you allow for visitors, usually answering questions, sharing hours and booking. Members, students or staff sign in to get more, and each role sees only its own tools.</p></details>
-      <details><summary>Can it spend money or send messages for me?<i aria-hidden="true"></i></summary><p>Only if you let it. Anything you mark, like refunds over a limit or messages to customers, waits for a person on your team to approve it first.</p></details>
+      <details><summary>Can it spend money or send messages for me?<i aria-hidden="true"></i></summary><p>Only if you let it. Each tool is Off, Ask first or Automatic. A tool set to Ask first shows an approval card, and the person in the chat approves or denies it, unless that chat is in Auto mode. Sensitive steps are still checked against what the person actually typed.</p></details>
       <details><summary>What happens when it doesn't know an answer?<i aria-hidden="true"></i></summary><p>It says so instead of guessing, and offers to pass the question to your team so a person can follow up.</p></details>
       <details><summary>Who can see my customers' details?<i aria-hidden="true"></i></summary><p>Only the roles you choose. Phone numbers and addresses can stay hidden in chat, and every lookup shows up in the activity log.</p></details>
       <details><summary>Can it match my website?<i aria-hidden="true"></i></summary><p>Yes. Colors, fonts, bubble shapes, the message box and the size are all yours to set. <a href="#demos" data-go="5">Try it on the salon demo.</a></p></details>

@@ -942,11 +942,13 @@ if(hero&&cv){
   function dress(e){
     if(e.bub)return;heading(e);const b=document.createElement('div');b.className='bb '+(e.tell?'more ':'')+'b-'+e.id;b.innerHTML='<small></small><b></b><i></i>';b.firstChild.textContent=e.who;bubs.append(b);e.bub=b;
     if(e.biz){b.style.setProperty('--bc',css(e.biz.trim));b.style.setProperty('--ba',css(e.biz.wall))}
-    const S=e.staff,d=document.createElement('div');d.className=`stf ${e.tell?'more ':''}b-${e.id}`+(S.btn?' solo':'');if(e.biz){d.style.setProperty('--bc',css(e.biz.trim))}
-    d.innerHTML='<p class="bkc"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.500 7V5a3.500 3.500 0 0 1 7 0v2M3.500 7h9v6.500h-9z"/></svg><b>Staff only</b><span></span></p>'+(S.btn?'':'<p class="stq"><b></b> <span></span></p>')+'<div class="sta"><p><b></b> <span></span></p></div>';
-    d.querySelector('.bkc span').textContent=S.cap;if(!S.btn){const q=d.querySelector('.stq');q.children[0].textContent=S.who+':';q.children[1].textContent=S.q}
-    const A=d.querySelector('.sta p');A.children[0].textContent=S.btn?S.who:'Agent:';A.children[1].textContent=S.a;
-    if(S.btn){const b=document.createElement('button');b.type='button';b.textContent=S.btn;b.addEventListener('click',()=>{if(e.stage>3)return;play(9);awake=t+2;const me=++run;busy=false;e.stage=4;b.disabled=true;b.textContent='Approved';A.children[1].textContent=S.ok;d.classList.add('yes');live.textContent=S.ok;e.approve?.();if(reduced())still();void me});d.querySelector('.sta').append(b);e.btn=b}
+    const S=e.staff,d=document.createElement('div');d.className=`stf ${e.tell?'more ':''}b-${e.id}`+(S.btn&&!S.q?' solo':'');if(e.biz){d.style.setProperty('--bc',css(e.biz.trim))}
+    d.innerHTML='<p class="bkc"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4.500 7V5a3.500 3.500 0 0 1 7 0v2M3.500 7h9v6.500h-9z"/></svg><b>Staff only</b><span></span></p>'+(S.btn&&!S.q?'':'<p class="stq"><b></b> <span></span></p>')+'<div class="sta"><p><b></b> <span></span></p></div>';
+    d.querySelector('.bkc span').textContent=S.cap;if(S.q){const q=d.querySelector('.stq');q.children[0].textContent=S.who+':';q.children[1].textContent=S.q}
+    const A=d.querySelector('.sta p');A.children[0].textContent=S.btn&&!S.q?S.who:'Agent:';A.lastElementChild.textContent=S.a;
+    /* a small copy of the app's approval card: its title and the tool's name lead the line, then Approve */
+    if(S.tool){A.children[0].textContent=S.title||'Need approval:';const c=document.createElement('code');c.className='stk';c.textContent=S.tool;A.children[0].after(' ',c)}
+    if(S.btn){const b=document.createElement('button');b.type='button';b.textContent=S.btn;b.addEventListener('click',()=>{if(e.stage>3)return;play(9);awake=t+2;const me=++run;busy=false;e.stage=4;b.disabled=true;b.textContent='Approved';A.lastElementChild.textContent=S.ok;d.classList.add('yes');live.textContent=S.ok;e.approve?.();if(reduced())still();void me});d.querySelector('.sta').append(b);e.btn=b}
     back.append(d);e.st=d;e.kit?.({hero,play,restyle(){e.fit=null;if(e.word?.textContent)words(e,e.text,e.full);measure(e);if(reduced())still()}});e.stage=0;e.sg=0;e.sl=0;e.sw=300;e.ping=-9;
     const s=document.createElement('span');s.className='wo q-'+e.id;s.style.visibility=e===lot(at)?'visible':'hidden';/* or its typing cursor would show over the line of whoever is on */ghost.append(s);e.word=s;e.k=0;e.text='';e.said=false;
     /* each line is typed in its own business's lettering, which has to be there before it is measured */
@@ -1022,8 +1024,8 @@ if(hero&&cv){
     const S=e.staff,full=()=>{e.stage=3;e.st.classList.add('q','a')};
     if(reduced()){full();e.sg=1;busy=false;still();return}
     busy=true;if(e.stage<1){await rest(2900);if(me!==run)return;measure(e);e.stage=1;e.ping=t;e.pinged?.()}
-    if(e.stage<2){await rest(900);if(me!==run)return;e.stage=2;e.st.classList.add(S.btn?'a':'q')}
-    if(!S.btn){await rest(1700);if(me!==run)return}
+    if(e.stage<2){await rest(900);if(me!==run)return;e.stage=2;e.st.classList.add(S.btn&&!S.q?'a':'q')}
+    if(!S.btn||S.q){await rest(1700);if(me!==run)return}
     full();live.textContent+=` Staff only. ${S.q?S.who+': '+S.q+' Agent: ':S.who+': '}${S.a}`;busy=false;quietTill=t+(S.btn?8.500:6.800)}
   async function send(x,e){if(reduced())return;if(!still1())T.poke(caret(x),0,260,small?7:5);await rest(480)}
   /* the next business: the words and the shop leave to the left as one, and a new line begins */
@@ -1057,7 +1059,7 @@ if(hero&&cv){
       if(is(/lesson|book|learn|teach|start|piano|class/))return[E,`You’re in. Piano lesson ${when('Thursday','5:30 pm')}.`]}
     if(E===RES){
       if(is(/gluten/))return[E,'The wild mushroom risotto is gluten-free, and it’s on tonight.'];if(is(/allerg|vegan|vegetarian|\bnuts?\b|dairy/))return[E,'I’ll check tonight’s menu with the kitchen, so I get that exactly right.'];if(is(/open|hours|close/))return[E,'We’re open tonight, from 5 to 10 pm.'];if(is(/margherita|pizza/)&&!is(/table/)){const k=n||1;return[E,`Got it. ${cap(NW(k))} margherita${k>1?'s':''}, $${k*18}, ready to pick up at ${time||'7 pm'}.`]}if(is(/pick ?up|takeout|to go|order/))return[E,`Yes. Your order will be ready ${time?'at '+time:'at 7'}.`];
-      if(is(/table|dinner|lunch|seat|people|party|reserv|book/)){const k=n||2;return[E,k>=6?`For ${NW(k)}, the manager says yes first. I’ve asked, and you’ll hear back today.`:`Booked for ${when('tonight','7:30 pm').replace(/^on /,'')}, table for ${k}.`]}}
+      if(is(/table|dinner|lunch|seat|people|party|reserv|book/)){const k=n||2;return[E,k>=6?`For ${NW(k)}, the staff confirm first. I’ve asked them to join this chat.`:`Booked for ${when('tonight','7:30 pm').replace(/^on /,'')}, table for ${k}.`]}}
     if(E.tell){if(is(/\b(?:hi|hello|hey)\b/))return[E,E.hi||'Hi! What can I help you with?'];if(is(/refund|money back/))return[E,'That one needs a person’s yes. I’ve asked, and you’ll hear back today.'];return[E,E.tell(l,is,{n,time,day,name,when,cap,on})||E.ask||'Good question. I’ll ask and get back to you.']}
     if(is(/\b(?:hi|hello|hey)\b/))return[E,E===MUS?'Hi! Are you here for lessons or shows?':E===RES?'Hi! A table, or something to take home?':'Hi! Who’s coming to see us, and what’s wrong?'];
     if(is(/refund|money back|cancel/))return[E,'That one needs a person’s yes. I’ve asked, and you’ll hear back today.'];

@@ -1,0 +1,26 @@
+/* The app's approval card styles (web/chat/panels/panels.css) for the landing page's demo cards.
+   They load in a lower cascade layer, so no rule of theirs can outrank the landing page's own, and
+   every rule there names an app-only class or id (.chat-action*, .v3-reply*, #chat-*), so on this
+   page they reach only cards inside .gc. Below, the app colours the card reads, in light and dark. */
+@import url('/web/chat/panels/panels.css') layer(app-card);
+.gc{--fg-1:#121a33;--fg-2:#3d4566;--fg-3:#5a6380;--bg-0:#fff;--bg-1:#f4f6fb;--bg-elev:#fff;--border:rgba(18,26,51,.18);
+  --border-soft:rgba(18,26,51,.1);--border-width:1px;--accent:var(--brand);--danger:#c0362c;--success:#1d7a46;--success-soft:#e9f7ee;
+  --warning:#b26a00;--r-lg:16px;color:var(--fg-1);font:14px/1.45 Inter,system-ui,sans-serif;text-align:left}
+/* the landing page's own `button{color:inherit;font:inherit}` is unlayered, so it would beat the app's
+   layered button colours; revert-layer hands those properties back to the app's rules */
+.gc :is(button,input,select){font:revert-layer;color:revert-layer}
+.gc .chat-action{width:100%;max-width:420px;margin:6px 0;background:color-mix(in oklab,var(--fg-1) 5%,var(--bg-0));border-radius:var(--r-lg)}
+.gc .chat-action pre{background:var(--bg-0)}
+.gc .chat-action-code pre{max-height:140px;margin:0;padding:8px 64px 8px 10px;overflow:auto;font:12px/1.4 'JetBrains Mono',monospace;white-space:pre-wrap}
+.gc .chat-action-detail-toggle{font-family:'JetBrains Mono',monospace;font-size:13px}
+.gc .chat-action-heading strong{font-size:15px}
+.gc .gc-said{font-weight:600;color:var(--fg-2)}
+.gc .gc-done[data-decision=approve] .gc-said{color:var(--success)}
+.gc .gc-done[data-decision=deny] .gc-said{color:var(--danger)}
+.gc [hidden]{display:none!important}
+@media (prefers-color-scheme:dark){
+  .gc{--fg-1:#e8ecf8;--fg-2:#c3cbe4;--fg-3:#9aa6c6;--bg-0:#0b1020;--bg-1:#131b36;--bg-elev:#1a2448;--border:rgba(232,236,248,.2);
+    --border-soft:rgba(232,236,248,.12);--danger:#ff8a80;--success:#7fd8a4;--success-soft:#173826;--warning:#ffcf7a;--accent:#8ea6ff}
+  .gc .chat-action{background:color-mix(in oklab,#fff 7%,#131b36)}
+}
+.gc .gc-done .chat-action-actions button:disabled{cursor:default}

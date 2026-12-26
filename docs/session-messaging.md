@@ -187,7 +187,8 @@ this approval" (saved approvals, docs/tool-policy.md), which fixes the target an
 delivery but not the text, and is never offered or used in a run an agent message
 started. Existing routes stay delivery checks for queued messages and stay revocable.
 
-`web/chat/core/chat-action-panel.js` shows the approval binding and the Remember
+The approval card (`buildApprovalCard` in `web/chat/core/approval-card.js`, shown by
+`chat-action-panel.js`) shows the approval binding and the Remember
 picker, with a link to the agent's saved approvals, where a saved one is listed and revoked.
 The app no longer creates routes and no page lists the old ones: they never skip an approval,
 and the routes above still list and revoke them. `web/chat/messages/bubble.js`

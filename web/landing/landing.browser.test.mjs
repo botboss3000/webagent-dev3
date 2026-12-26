@@ -26,7 +26,7 @@ test.after(async () => { await browser.close(); await new Promise((resolve) => s
 
 const VIEWS = ['street',
   ...['Musician', 'Restaurant', 'Vet clinic', 'Apartments', 'Local shop', 'Hair salon', 'Admin'].flatMap((name) => [name, `${name}, minimized`]),
-  'More demos', 'safety', 'setup', 'faq', 'pricing'];
+  'More demos', 'safety', 'guard', 'setup', 'faq', 'pricing'];
 
 async function open(width, height, context) {
   const page = context ? await context.newPage() : await browser.newPage({ viewport: { width, height } });
@@ -87,7 +87,7 @@ test('A second press during a jump goes on to the view after it', { timeout: 600
     scrollTo({ top: safety.getBoundingClientRect().top + scrollY - document.querySelector('.nav').offsetHeight, behavior: 'instant' });
   });
   await rest('safety');
-  for (const [key, view] of [['ArrowDown', 'faq'], ['ArrowUp', 'safety'], ['ArrowDown', 'faq'], ['ArrowUp', 'safety']]) {
+  for (const [key, view] of [['ArrowDown', 'setup'], ['ArrowUp', 'safety'], ['ArrowDown', 'setup'], ['ArrowUp', 'safety']]) {
     await page.keyboard.press(key);
     await page.waitForFunction(() => document.getAnimations().some((animation) => animation.effect?.target?.matches?.('body > section') && animation.currentTime > 200));
     await page.keyboard.press(key);
@@ -371,3 +371,76 @@ for (const [width, height, fit] of [[1440, 900, 'side'], [1280, 720, 'side'], [8
     await page.close();
   });
 }
+
+// The guard section and the demos show the app's own approval card: built by
+// web/chat/core/approval-card.js, which the chat panel imports too, loaded only when one is shown,
+// its buttons answering on the page alone, and the app's card styles reaching nothing else.
+test('The approval card is the app\'s own, loads when needed, sends nothing and keeps its styles to itself', { timeout: 60000 }, async () => {
+  const shared = await readFile(path.join(WEB, 'chat/core/approval-card.js'), 'utf8');
+  const panel = await readFile(path.join(WEB, 'chat/core/chat-action-panel.js'), 'utf8');
+  const landing = await readFile(path.join(WEB, 'landing/guard-cards.js'), 'utf8');
+  assert.match(shared, /export function buildApprovalCard\(/);
+  assert.match(panel, /import \{[^}]*buildApprovalCard[^}]*\} from '\.\/approval-card\.js'/, 'the app builds its card there');
+  assert.match(landing, /import \{buildApprovalCard\} from '\/web\/chat\/core\/approval-card\.js'/, 'the landing page builds it there too');
+  assert.doesNotMatch(landing, /chat-action-(heading|approve)|Did you ask for this|label:'Approve/, 'no copy of its markup or words');
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } }), asked = [], sent = [];
+  page.on('request', (request) => {
+    const where = new URL(request.url()).pathname;
+    asked.push(where);
+    // The page fetches the app's files ahead in the background (app-ahead.js); anything else is a send.
+    if (request.method() !== 'GET' || !/^\/(web\/.*|app)?$/.test(where)) sent.push(request.method() + ' ' + where);
+  });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForTimeout(600);
+  assert.ok(!asked.includes('/web/landing/guard-cards.js') && !asked.includes('/web/landing/guard-cards.css'), 'not loaded with the page');
+  await page.evaluate(() => scrollTo(0, document.querySelector('#guard').offsetTop));
+  await page.waitForSelector('#gd-b .gc .chat-action');
+  for (const file of ['/web/landing/guard-cards.js', '/web/chat/core/approval-card.js', '/web/landing/guard-cards.css', '/web/chat/panels/panels.css']) assert.ok(asked.includes(file), `${file} is loaded when the card shows`);
+  assert.equal(await page.textContent('#gd-b .chat-action-heading strong'), 'Did you ask for this?');
+  assert.ok(await page.isVisible('#gd-b .chat-action-example'), 'the training choice shows in the guard section');
+  // Approve: the card shows the answer and nothing goes out.
+  const before = sent.length;
+  await page.click('#gd-b .chat-action-approve');
+  await page.waitForTimeout(800);
+  assert.deepEqual(sent.slice(before), [], 'pressing Approve makes no request');
+  assert.match(await page.textContent('#gd-b .gc-said'), /^Approved\. /);
+  assert.ok(await page.isDisabled('#gd-b .chat-action-deny'), 'an answered card takes no second answer');
+  await page.click('#gd-t2');
+  await page.waitForSelector('#gd-b .chat-action-deny:not([disabled])');
+  await page.click('#gd-b .chat-action-deny');
+  await page.waitForTimeout(500);
+  assert.deepEqual(sent, [], 'pressing Deny makes no request, and nothing was ever sent');
+  // Every element an app card rule matches sits inside a demo card.
+  const stray = await page.evaluate(() => {
+    const host = [...document.styleSheets].find((s) => s.href?.endsWith('/web/landing/guard-cards.css'));
+    const sheet = [...host.cssRules].find((r) => r.href?.endsWith('panels.css')).styleSheet;
+    const out = new Set();
+    const walk = (rules) => { for (const rule of rules) { if (rule.cssRules?.length && !rule.selectorText) walk(rule.cssRules); else if (rule.selectorText) {
+      let hits = []; try { hits = [...document.querySelectorAll(rule.selectorText)]; } catch {}
+      for (const el of hits) if (!el.closest('.gc')) out.add(rule.selectorText.slice(0, 80)); } } };
+    walk(sheet.cssRules);
+    return [...out];
+  });
+  assert.deepEqual(stray, [], 'the app card styles reach nothing outside the cards');
+  await page.close();
+});
+
+// Asking for the same approval again replaces the unanswered card, so one refund cannot be approved twice.
+test('A demo shows one open card per approval, and an answered refund is not offered again', { timeout: 60000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const say = (text) => page.evaluate((text) => { const s = document.querySelector('.slide[data-name="Local shop"]'); const f = s.querySelector('.comp'); f.querySelector('input').value = text; f.requestSubmit(); }, text);
+  await page.evaluate(() => document.querySelector('.slide[data-name="Local shop"] .seg button[data-role="staff"]').click());
+  await say('Show the waiting refund');
+  await say('approve');
+  // Both replies have played (each says why it waits) before the card is answered.
+  await page.waitForFunction(() => (document.querySelector('.slide[data-name="Local shop"] .log').textContent.match(/so it waits for your yes/g) || []).length === 2 && document.querySelector('.slide[data-name="Local shop"] .gcm .chat-action'), null, { timeout: 30000 });
+  assert.equal(await page.locator('.slide[data-name="Local shop"] .gcm').count(), 1, 'one card');
+  await page.evaluate(() => document.querySelector('.slide[data-name="Local shop"] .gcm .chat-action-approve').click());
+  await page.waitForFunction(() => /Approved\. The customer gets an email/.test(document.querySelector('.slide[data-name="Local shop"] .log').textContent), null, { timeout: 30000 });
+  await say('approve');
+  await page.waitForFunction(() => /Nothing is waiting right now\./.test(document.querySelector('.slide[data-name="Local shop"] .log').textContent), null, { timeout: 30000 });
+  assert.equal(await page.locator('.slide[data-name="Local shop"] .gcm').count(), 1, 'no new card once it is answered');
+  assert.match(await page.textContent('.slide[data-name="Local shop"] .log'), /Nothing is waiting right now\./);
+  await page.close();
+});

@@ -21,10 +21,12 @@ class E {
 }
 const flat=n=>[n.textContent,...n.children.map(flat)].join(' ');
 const tick=()=>new Promise(setImmediate);
+// The panel imports its card primitives from approval-card.js; run both as one script.
+const panelSource=()=>['approval-card.js','chat-action-panel.js'].map(f=>fs.readFileSync(path.join(__dirname,f),'utf8')).join('\n').replace(/^(import|export) \{[^}]*\}( from '[^']*')?;$/gm,'').replaceAll('export function','function');
 async function moduleAt(file,host){
  const document={createElement:t=>new E(t),createTextNode:text=>Object.assign(new E('#text'),{textContent:text})};
  const context=vm.createContext({document,crypto:require('node:crypto').webcrypto,Set,Map,URL});
- vm.runInContext(fs.readFileSync(path.join(__dirname,file),'utf8').replaceAll('export function','function'),context);
+ vm.runInContext(file==='chat-action-panel.js'?panelSource():fs.readFileSync(path.join(__dirname,file),'utf8').replaceAll('export function','function'),context);
  return {api:context,root:{querySelector:()=>host}};
 }
 test('paused and stopped runs stay quiet while observer and recovery notices retain guarded actions',async()=>{
@@ -87,7 +89,7 @@ test('shared notices float without a visible composer, replace by key and close 
  const document={body,createElement:t=>new E(t),getElementById:id=>byId[id]||all().find(n=>n.id===id)||null,
   querySelectorAll:s=>all().filter(n=>s==='[data-notification-key]'&&n.dataset.notificationKey)};
  const context=vm.createContext({document,setTimeout,clearTimeout});
- vm.runInContext(fs.readFileSync(path.join(__dirname,'chat-action-panel.js'),'utf8').replaceAll('export function','function'),context);
+ vm.runInContext(panelSource(),context);
  let undone=0,fail=true;
  context.showNotification({key:'usage',title:'First',timeout:0});
  context.showNotification({key:'usage',title:'Cleared',message:'Hidden',timeout:0,actions:[{label:'Undo',run:async()=>{if(fail)throw Error('Nothing to undo');undone++;}}]});
