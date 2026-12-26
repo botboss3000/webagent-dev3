@@ -547,6 +547,40 @@ class ResourceTests(unittest.TestCase):
         for held in("check-a","first","check-b","second","check-c"):
             self.until(lambda:held in self.scheduler.rows);order.append(held);self.scheduler.rows[held]["state"]="running";time.sleep(.05)
             self.assertEqual([held],[n for n,r in self.scheduler.rows.items()if r["state"]!="finished"]);self.end(held)
+    def beside_scene(self,free,most=2,room=10):
+        """One page test (1 GiB) runs with free GiB above the reserve; returns start(name, GiB, ...)."""
+        start=self.line_scene(free,[1]);s=self.scheduler;s.rows["check0"].update(component=m.PAGE_TESTS);s.page_tests=lambda:(most,room*G)
+        return lambda name,size=2,operation="check":start(name,size,operation,"ui_test")
+    def alone(self,name):
+        self.until(lambda:self.scheduler.waiters.get(name,{}).get("for_slot"));time.sleep(.6);self.assertNotIn(name,self.scheduler.rows)
+    def test_a_second_page_test_runs_only_with_room_left_for_a_compile(self):
+        page=self.beside_scene(13);job=page("second");self.until(lambda:"second"in self.scheduler.rows)
+        self.assertTrue(job["page_test_beside"]);self.assertTrue(self.scheduler.rows["second"]["beside"])
+        self.scheduler.rows["second"]["state"]="running";page("third",.1);self.alone("third")
+    def test_a_second_page_test_waits_when_a_compile_would_no_longer_fit(self):
+        page=self.beside_scene(12.9);page("second");self.alone("second")
+        self.end("check0");self.until(lambda:"second"in self.scheduler.rows);self.assertFalse(self.scheduler.rows["second"]["beside"])
+    def test_a_second_page_test_waits_for_a_release_about_to_compile_and_for_who_waits_for_memory(self):
+        page=self.beside_scene(40);s=self.scheduler;s.release_priority=lambda:{**m.PRIORITY_OFF,"weight":8};s.release_compile_pending=lambda:True
+        page("second");self.alone("second")
+        with s.condition:s.waiters["big"]={**s.waiters["second"],"job_id":"big","component":"big","for_slot":False,"for_memory":True,"seen":time.monotonic()+30}
+        s.release_compile_pending=lambda:False;time.sleep(.6);self.assertNotIn("second",s.rows)
+        with s.condition:s.waiters.pop("big")
+        self.until(lambda:"second"in s.rows)
+    def test_beside_a_release_the_second_page_test_gets_a_checks_share(self):
+        given={};s=self.scheduler;s.release_priority=lambda:{**m.PRIORITY_OFF,"weight":8,"other_release_weight":4,"check_floor_millis":300}
+        s.cpu_budget=10;s.cpu_capacity=lambda:10000;s.allocate_cpu=lambda name,millis:given.update({name:millis})
+        row={"job_id":"j","phase":"ui_test","state":"running","priority":0,"started":s.clock(),"estimate":G,"metrics":{},"release":True}
+        s.rows={"first":dict(row),"second":{**row,"beside":True}};s.rebalance_cpu()
+        self.assertGreater(given["first"],4*given["second"]);self.assertGreaterEqual(given["second"],1000)
+    def test_the_page_test_settings_are_bounded_and_read_live(self):
+        config=module("config");self.assertEqual((2,10*G),config.page_tests(config.scheduler_defaults()));self.assertEqual(1,config.page_tests({})[0])
+        self.assertLessEqual({"page_tests_max","page_tests_free_bytes"},config.LIVE_KEYS)
+        for bad in({"page_tests_max":0},{"page_tests_max":True},{"page_tests_free_bytes":G}):
+            with self.assertRaisesRegex(ValueError,"page_tests_max"):config.page_tests(bad)
+    def test_one_page_test_at_a_time_when_switched_off_or_unreadable(self):
+        page=self.beside_scene(40,most=1);page("second");self.alone("second")
+        self.scheduler.page_tests=lambda:1/0;self.alone("second")
     def test_a_page_test_that_waits_for_something_else_holds_nobody_up(self):
         page,following=self.page_scene();s=self.scheduler;page("release","build_deploy");check=page("check")
         with s.condition:s.waiters["release"]["for_slot"]=False

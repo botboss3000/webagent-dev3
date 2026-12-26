@@ -28,6 +28,8 @@ STOP_SECONDS=20
 # Page tests run one at a time. When their slot comes free, a waiting release goes first; a check that has waited this long
 # gets the next turn, then a release again.
 PAGE_TESTS="ui-browser";PAGE_TEST_TURN_SECONDS=900
+# (page tests at once, free bytes a further one must leave) unless the broker set the live reader: one at a time.
+PAGE_TESTS_ALONE=(1,0)
 ESTIMATES={"ui_test":1024**3,"index":1024**3,"engine":4*1024**3,"plugin":2*1024**3,"test":512*1024**2,"package":512*1024**2,"dependency":512*1024**2}
 def host_sample():
     """Observe host headroom and pressure without reading any application state."""
@@ -404,7 +406,7 @@ class Resources:
         first=self.release_first()if any(r.get("release")or r.get("other_release")for r in running.values())else None
         if first and first["weight"]==first["other_release_weight"]==1 and first["check_floor_millis"]<=100:first=None  # off
         def check(row):
-            return first is not None and not row.get("release")and not row.get("other_release")
+            return first is not None and(row.get("beside")or not row.get("release")and not row.get("other_release"))
         def floor(row):
             return max(self.cpu_floor(row["phase"]),first["check_floor_millis"])if check(row)else self.cpu_floor(row["phase"])
         reserved=sum(floor(r)for r in active.values())
@@ -465,6 +467,19 @@ class Resources:
         return sorted((w for w in self.waiters.values()if w["job_id"]!=job["job_id"]and w["for_memory"]
                        and now-w["seen"]<WAITER_LOST_SECONDS and(w["release"]or w["check"]and(not w.get("again"),w["since"])<(not again,since))),
                       key=lambda w:(not w["release"],not w.get("again"),w["since"]))
+    def page_test_beside(self,job,estimate):
+        """Whether a page test may start beside the one that runs (README "Release priority"): below the limit, with room
+        left for a full compile above the reserve and above all that runs or waits for memory, and no release about to compile."""
+        reader=getattr(self,"page_tests",None)
+        try:most,room=reader()if callable(reader)else PAGE_TESTS_ALONE
+        except Exception:return False  # an unreadable setting: one at a time
+        active=[r for r in self.rows.values()if r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}]
+        pages=[r for r in active if r.get("component")==PAGE_TESTS]
+        if len(pages)>=most or any(r["state"]!="running"for r in pages)or self.release_compile_ahead(job):return False
+        now=time.monotonic()
+        if any(w["for_memory"]and w["job_id"]!=job["job_id"]and now-w["seen"]<WAITER_LOST_SECONDS for w in self.waiters.values()):return False
+        remaining=sum(max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))for r in active)
+        return self.host["available"]-self.reserve()-remaining>=estimate+room
     def page_test_rank(self,waiter):
         """The order for the page test slot: a check whose turn it is, releases, other checks; the longest waiting first."""
         turn=waiter["check"]and not self.check_had_turn and time.time()-waiter["since"]>=PAGE_TEST_TURN_SECONDS
@@ -508,7 +523,7 @@ class Resources:
         disk_wait=None;cpu_wait=False;wait_started=time.monotonic();wait_since=time.time();asked=set();asked_at=None;slice_refused=False;release_ahead=False
         # A check keeps to the line of phases waiting for memory (README "Release priority"): the longest-waiting first.
         # A check queued again after a wait that timed out keeps the time it first waited since (line_since).
-        in_line=job.get("operation")=="check"and not self.for_release(job);line=[];ahead={};other_wait=False;slot_line=[];for_slot=False
+        in_line=job.get("operation")=="check"and not self.for_release(job);line=[];ahead={};other_wait=False;slot_line=[];for_slot=beside=False
         line_since=min(wait_since,(job.get("line_since")or{}).get(profile,wait_since))if in_line else wait_since
         me={"check":in_line,"release":self.for_release(job),"since":line_since,"again":in_line and bool(job.get("preemptions"))}
         cancel_event=getattr(getattr(self.runner,"job_context",None),"event",None)
@@ -529,6 +544,9 @@ class Resources:
                 """Require an available component and sufficient measured global headroom."""
                 # Phases of one job may overlap deliberately; other jobs still serialize per component.
                 conflict=component not in SHARED_COMPONENTS and any(r.get("component")==component and r["job_id"]!=job["job_id"]and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
+                nonlocal beside
+                beside=bool(conflict and component==PAGE_TESTS and self.page_test_beside(job,estimate))
+                if beside:conflict=False
                 task_id=job.get("task_id")
                 task_conflict=any(r.get("task_id")==task_id and task_id is not None and(ram_packaging or r.get("ram_packaging"))and r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}for r in self.rows.values())
                 nonlocal disk_wait,cpu_wait,slice_refused,release_ahead,line,other_wait,slot_line,for_slot
@@ -629,6 +647,7 @@ class Resources:
             value=job.pop("resource_waiting",None)
             if value:job["last_resource_wait"]={**value,"state":"admitted","elapsed_seconds":round(time.monotonic()-wait_started,3)}
             if kind=="ui_test":job["phase"]="frontend_tests"
+            if beside:job["page_test_beside"]=True
             if in_line and profile in(job.get("line_since")or{}):
                 job["line_since"].pop(profile)
                 if not job["line_since"]:job.pop("line_since")
@@ -638,7 +657,7 @@ class Resources:
                 elif self.page_test_rank(me)[0]==0:self.check_had_turn=True
             now=self.clock()
             stops=job.get("preemptions")or[]
-            self.rows[name]={"stops":len(stops),"work_before":self.work_before(job),"job_id":job["job_id"],"task_id":job.get("task_id"),"ram_packaging":ram_packaging,"phase":phase,"profile":profile,"kind":kind,"component":component,"estimate":estimate,"hard_cap":hard_cap,"priority":job.get("priority",0)-(1 if early else 0),"early":early,"release":job.get("operation")in RELEASE_OPERATIONS,"other_release":job.get("operation")in OTHER_RELEASE_OPERATIONS,"check":job.get("operation")=="check","state":"admitted","revision":0,"started_at":time.time(),"started":now,"paused_seconds":0.,"paused_at":None,"metrics":{},"container_id":None}
+            self.rows[name]={"stops":len(stops),"work_before":self.work_before(job),"job_id":job["job_id"],"task_id":job.get("task_id"),"ram_packaging":ram_packaging,"phase":phase,"profile":profile,"kind":kind,"component":component,"estimate":estimate,"hard_cap":hard_cap,"priority":job.get("priority",0)-(1 if early else 0),"early":early,"beside":beside,"release":job.get("operation")in RELEASE_OPERATIONS,"other_release":job.get("operation")in OTHER_RELEASE_OPERATIONS,"check":job.get("operation")=="check","state":"admitted","revision":0,"started_at":time.time(),"started":now,"paused_seconds":0.,"paused_at":None,"metrics":{},"container_id":None}
             if kind=="index"and job.get("internal_index"):
                 self.rows[name].update(internal_index=True,owner_user=job["user_id"],owner_workspace=job["workspace"])
             try:self.persist();report()

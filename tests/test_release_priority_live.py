@@ -2,7 +2,6 @@
 parsed again only when the installed settings file changes, and a bad file keeps the start values."""
 import os
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
@@ -20,7 +19,7 @@ class LiveReadTests(unittest.TestCase):
             calls = []
             on = {"scheduler": {"release_priority": {"weight": 6, "other_release_weight": 3, "check_shares": 64,
                                                      "check_floor_millis": 200, "preempt_checks": True, "compiler_margin_percent": 20}}}
-            broker = types.SimpleNamespace()
+            broker = host.Broker.__new__(host.Broker)
             with patch.dict(os.environ, {"WEBAGENT_BUILD_CONFIG": path}), \
                     patch.object(host._config_module, "load", lambda p=None: calls.append(p) or on):
                 self.assertEqual(6, host.Broker._release_priority(broker)["weight"])
@@ -33,7 +32,7 @@ class LiveReadTests(unittest.TestCase):
             with patch.dict(os.environ, {"WEBAGENT_BUILD_CONFIG": path}), \
                     patch.object(host._config_module, "load", side_effect=ValueError("Configuration raced an edit")):
                 os.utime(path, ns=(1, 1))
-                fallback = host.Broker._release_priority(types.SimpleNamespace())
+                fallback = host.Broker._release_priority(host.Broker.__new__(host.Broker))
                 self.assertEqual(host._config_module.release_priority(host.CONFIG.get("scheduler", {})), fallback)
 
 

@@ -6213,6 +6213,7 @@ class Broker:
         # The release in the compile slot comes first (README "Release priority"), read live at each decision.
         self.resources.release_priority=self.runner.executor.release_priority=self._release_priority
         self.resources.preempt_checks=self._preempt_checks
+        self.resources.page_tests=self._page_tests
         self.resources.release_compile_pending=self._release_compile_pending
         self.resources.stopped_checks=lambda release:{job["job_id"] for job in list(self.jobs.values()) if self._stopped_by(job)==release}
         self.runner.early_release_join=self._early_join
@@ -11775,22 +11776,30 @@ class Broker:
 
     def _release_priority(self):
         """scheduler.release_priority from the installed settings file, read live like _merge_policy so tuning
-        it needs no install or restart; parsed again only when the file's inode, size or mtime changed, since
-        every CPU rebalance asks. An unreadable or invalid file keeps the values the broker started with."""
+        it needs no install or restart. An unreadable or invalid file keeps the values the broker started with."""
+        return dict(self._live_setting("_priority_cache", _config_module.release_priority))
+
+    def _page_tests(self):
+        """(page tests at once, free bytes a further one must leave), read live the same way."""
+        return self._live_setting("_page_tests_cache", _config_module.page_tests)
+
+    def _live_setting(self, cache, read):
+        """read(scheduler settings), parsed again only when the file's inode, size or mtime changed, since every
+        admission and CPU rebalance asks."""
         path = os.environ.get("WEBAGENT_BUILD_CONFIG")
         try:
             if not path:
-                return _config_module.release_priority(CONFIG.get("scheduler", {}))
+                return read(CONFIG.get("scheduler", {}))
             info = os.stat(path)
             stamp = (info.st_ino, info.st_size, info.st_mtime_ns)
-            cached = self.__dict__.get("_priority_cache")
+            cached = self.__dict__.get(cache)
             if cached and cached[0] == stamp:
-                return dict(cached[1])
-            value = _config_module.release_priority(_config_module.load(path)["scheduler"])
-            self._priority_cache = (stamp, value)
-            return dict(value)
+                return cached[1]
+            value = read(_config_module.load(path)["scheduler"])
+            setattr(self, cache, (stamp, value))
+            return value
         except Exception:  # noqa: BLE001 - a bad live edit never stops admission
-            return _config_module.release_priority(CONFIG.get("scheduler", {}))
+            return read(CONFIG.get("scheduler", {}))
 
     def _release_compile_pending(self):
         """Whether a running Rust release has not reached its release compile yet (README "Release priority"):

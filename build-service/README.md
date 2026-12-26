@@ -603,12 +603,19 @@ release run held 775 open, one held back by other work 872, and check 8962a814 f
 passed when run alone. So many open files hint at tests that close their databases late. The highest count of a run is on its phase record
 (`execution_history[].open_files_peak`, looked at every 5 s), so that a real leak still shows.
 
-Page tests run one at a time (`ui-browser`), and their slot has an order too (12-24: a full build waited 83 s and a page
+Page tests share one slot (`ui-browser`), and it has an order (12-24: a full build waited 83 s and a page
 release 252 s for a check's page test; whoever looked first got the slot). When it comes free, a waiting release goes
 before a waiting check, among equals the longest waiting first (`Resources.page_tests_ahead`). A check that has waited
 `PAGE_TEST_TURN_SECONDS` (900) gets the next turn, the oldest first, and after it a waiting release goes again. A running page
 test is never stopped, and one that waits for memory, a CPU floor or disk holds nobody up. The receipt says `waiting_in_line` for
 `ui-browser` with the jobs that go first (`owners`).
+
+A second page test may run beside the first (12-26: in two days 40 jobs waited over 3 hours for that slot, mostly with memory
+free), but only on memory no build needs (`Resources.page_test_beside`): fewer than `scheduler.page_tests_max` (default 2, 1-4;
+1 is one at a time) run, no phase waits for memory, no running release still has its compile ahead, and above the
+reserve and everything booked `scheduler.page_tests_free_bytes` (default 10 GiB, a full compile) stay free after its
+own estimate. While a release runs it gets a check's processor share, also when it is a release's own page test. Its receipt
+says `page_test_beside`. Both settings are read live. A page test peaks at 1.5-2.2 GB, a full compile at 5-10 GB.
 
 Waiting for memory has an order (12-24: check c133a4e4 waited 1,329 s while three checks that began waiting later got in;
 whoever looked first after memory came free took it). A check phase lets go first every phase of another job that waits
