@@ -1,3 +1,4 @@
+import { agentWideOff, toolOnForAgent } from './agent-wide.js';
 import { buildSourceControlControls } from "./source-control.js";
 import { buildAuthorizedAccess } from "./authorized-access.js";
 // V3 data adapter for the v2 Abilities composition, prompts group, and ability rows.
@@ -462,9 +463,26 @@ export async function renderAbilities(host, send, options) {
         locked: tool.locked === true || tool.mode === 'core',
         role_blocked: tool.role_blocked === true || effectiveTool.role_blocked === true,
         tierBlocked: effectiveTool.effective?.reason === 'tier_denied',
+        agentOff: !!data.capability_levels?.levels?.[levelId] &&
+          agentWideOff(data.permissions?.tool_permissions, tool.name),
       }, {
         canEdit: canManage,
         showPerm: true,
+        // Clears the agent-wide Off; the level's own choice then applies again.
+        onAgentOn: async () => {
+          const tools = toolOnForAgent(data.permissions?.tool_permissions, tool.name);
+          try {
+            const saved = await request(scope + '/ability-permissions', 'PUT', {
+              expected_revision: data.permissions.revision,
+              ability_permissions: data.permissions.ability_permissions || {},
+              tool_permissions: tools,
+            });
+            data.permissions = { ...data.permissions, ...saved, tool_permissions: tools };
+            return await rerender({ administratorNotice: 'Turned on for the whole agent. Press Save to keep it.' });
+          } catch (error) {
+            status.textContent = error.status === 409 ? 'Settings changed. Reload before saving: ' + error.message : error.message;
+          }
+        },
         onExecutionChange: async (_, settings) => {
           try {
             const saved = await request(scope + '/abilities/' + encodeURIComponent(ability.id) +

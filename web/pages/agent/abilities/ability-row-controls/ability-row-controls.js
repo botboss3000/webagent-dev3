@@ -177,6 +177,7 @@ export function _buildToolRow(toolMeta, opts) {
       onVisibilityChange,
       onExecutionChange: opts?.onExecutionChange,
       onResultDeduplicationChange: opts?.onResultDeduplicationChange,
+      onAgentOn: opts?.onAgentOn,
     }));
   }
   return row;
@@ -195,6 +196,7 @@ function _buildToolStateControl(toolMeta, opts) {
     onVisibilityChange = _noop,
     onExecutionChange,
     onResultDeduplicationChange,
+    onAgentOn,
   } = opts || {};
 
   const ORDER = ['off', 'require_approval', 'allow'];   // least → most permissive
@@ -206,6 +208,9 @@ function _buildToolStateControl(toolMeta, opts) {
   // the tool is back on.
   const permMode = toolMeta.permMode === 'deny' ? 'off' : toolMeta.permMode;
   let perm = ORDER.includes(permMode) ? permMode : 'allow';
+  // Off for the whole agent (#737): that Off wins over this level's choice, so it is shown, but
+  // the level's own approval and availability stay as saved and are what a pick changes.
+  const agentOff = !!toolMeta.agentOff;
   let vis = ['off', 'loaded'].includes(toolMeta.mode) ? toolMeta.mode : 'on_request';
   let execution = toolMeta.execution ? { ...toolMeta.execution } : null;
   let savingExecution = false;
@@ -232,10 +237,10 @@ function _buildToolStateControl(toolMeta, opts) {
 
   function paint() {
     const approval = perm === 'require_approval' ? 'Approval' : 'Allowed';
-    if (perm === 'off' || (showVisibility && vis === 'off')) flag._show('Off', 'off');
+    if (agentOff || perm === 'off' || (showVisibility && vis === 'off')) flag._show('Off', 'off');
     else if (!showVisibility) flag._show(approval, perm === 'allow' ? 'loaded' : 'request');
     else flag._show((vis === 'loaded' ? 'Loaded' : 'On request') + '/' + approval, vis === 'loaded' ? 'loaded' : 'request');
-    const tip = (showVisibility && vis === 'off' && perm !== 'off' ? 'Off · Approval when on: ' : 'Approval: ')
+    const tip = (agentOff ? 'Off for the whole agent · ' : '') + (showVisibility && vis === 'off' && perm !== 'off' ? 'Off · Approval when on: ' : 'Approval: ')
       + _permText(perm)
       + (showVisibility && vis !== 'off' ? ' · Visibility: ' + _visText(vis) : '')
       + ' — click to choose';
@@ -316,14 +321,14 @@ function _buildToolStateControl(toolMeta, opts) {
     if (showVisibility) {
       out.push({ info: true, className: 'ac-tool-state-head', label: 'Availability' });
       out.push({
-        iconHtml: _EYE_OFF_SVG, label: 'Off', checked: perm === 'off' || vis === 'off',
+        iconHtml: _EYE_OFF_SVG, label: 'Off', checked: agentOff || perm === 'off' || vis === 'off',
         disabled: !canEdit || roleBlocked, keepOpen: true, action: () => _save('vis', 'off'),
       });
       for (const v of ['on_request', 'loaded']) {
         out.push({
           iconHtml: v === 'on_request' ? _DOWNLOAD_SVG : _EYE_ON_SVG,
           label: _visText(v),
-          checked: perm !== 'off' && vis === v,
+          checked: !agentOff && perm !== 'off' && vis === v,
           disabled: !canEdit || roleBlocked,
           keepOpen: true,
           // An `off` permission saved on this layer clears to Require approval, the safe one.
@@ -347,6 +352,12 @@ function _buildToolStateControl(toolMeta, opts) {
     }
     // Settings stay editable; the owner's tier decides whether the agent can use them.
     if (roleBlocked) out.push({ info: true, className: 'v3-role-note', label: 'Not available to this level' });
+    if (agentOff) {
+      out.push({ info: true, className: 'v3-agent-off-note',
+        label: 'Off for the whole agent: no level can use it until it is turned back on here.' });
+      if (canEdit && typeof onAgentOn === 'function') out.push({ label: 'Turn on for the whole agent',
+        action: onAgentOn });
+    }
     if (toolMeta.tierBlocked) out.push({ info: true, className: 'v3-tier-note',
       label: 'Unavailable on the agent owner’s tier: the agent sees this tool, but calls fail until the owner upgrades.' });
     if (showResultDeduplication) {

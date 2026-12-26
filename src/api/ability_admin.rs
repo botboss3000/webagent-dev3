@@ -72,11 +72,20 @@ fn map_permission(
     id: &str,
     default: Permission,
 ) -> std::result::Result<Permission, ApiError> {
-    match map.get(id).or_else(|| map.get("*")) {
-        Some(v) => Permission::from_policy(v.as_str().ok_or_else(|| bad("Invalid permission"))?)
-            .map_err(Into::into),
-        None => Ok(default),
-    }
+    let Some(value) = map.get(id).or_else(|| map.get("*")) else {
+        return Ok(default);
+    };
+    // A refused mode names its entry, as the store's own check does (#737); it used to surface
+    // as an unexplained server error.
+    value
+        .as_str()
+        .and_then(|mode| Permission::from_policy(mode).ok())
+        .ok_or_else(|| {
+            let name: String = id.chars().take(64).collect();
+            bad(&format!(
+                "Invalid ability policy update: Invalid permission mode for {name:?}"
+            ))
+        })
 }
 pub(super) async fn grant_ceiling(
     app: &App,
@@ -1253,6 +1262,29 @@ mod tests {
             ));
         }
     }
+    /// #737 follow-up: a bad mode reaching the ceiling check is a named 400, not a 500.
+    #[tokio::test]
+    async fn a_bad_mode_is_refused_by_name_before_the_store() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let identity = json!({"_user_id":"admin"});
+        let error = grant_ceiling(
+            &app,
+            &identity,
+            &json!({}),
+            &json!({"file_read":"sometimes"}),
+            &json!({}),
+            &json!({}),
+            false,
+        )
+        .await
+        .unwrap_err();
+        let text = format!("{error:?}");
+        assert!(
+            text.contains("Invalid permission mode for") && text.contains("file_read"),
+            "{text}"
+        );
+    }
+
     #[tokio::test]
     async fn delegated_ceiling_follows_the_editors_tier_access() {
         let (_root, app) = crate::runtime_tests::fixture().await;
