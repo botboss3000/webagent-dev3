@@ -67,6 +67,8 @@ try{
     // A refusal the next matching call answers with, worded as the server words it.
     if(state.gone&&(url==='/sessions/'+state.gone+'?tail=1'||url==='/sessions/'+state.gone+'/messages'))
      throw Object.assign(Error(state.goneAnswer.message),{status:state.goneAnswer.status});
+    // `stub.stall` never answers one matching call, as a server that stopped answering.
+    if(state.stall&&new RegExp(state.stall.url).test(url)&&method===state.stall.method){state.stall=null;return new Promise(()=>{});}
     if(state.fail&&new RegExp(state.fail.url).test(url)&&method===state.fail.method){const f=state.fail;state.fail=null;throw Object.assign(Error(f.message),{status:f.status});}
     if(url.endsWith('/chat-config/web')){
      if(method==='GET')return webView();
@@ -410,6 +412,28 @@ try{
   await until(()=>held.length>=1,'leaving while held withdraws the message');
   await pop.getByRole('button',{name:/Cancel/}).click();
   await page.evaluate(()=>{stub.hold=false;});
+  await field().fill('');
+
+  // A snapshot read that never answers: after the unlock time the request ends with the plain error, the typed text is
+  // kept, the element unlocks and its run is stopped. A message POST that never answers is never resent: the page says
+  // it could not confirm it, and a later arrival is cancelled.
+  await page.evaluate(()=>{stub.designer.unlock_seconds=2;stub.hold=true;});
+  await sendText('Rounder corners');
+  rid=await lastRun();
+  await page.evaluate(()=>{stub.stall={url:'\\?tail=1$',method:'GET'};});
+  await until(()=>pop.locator('.cd-ask-error').textContent().then(t=>t==='The server stopped answering. Check the connection and send again.'),'a read that never answers ends with the plain error');
+  assert.equal(await field().inputValue(),'Rounder corners','the stalled read keeps the text');
+  assert.equal(await pop.locator('.cd-ask-busy').count(),0,'the stalled read unlocks');
+  await until(()=>page.evaluate(r=>stub.status[r]==='cancelled',rid),'the stalled request\'s run is stopped');
+  await page.evaluate(()=>{stub.hold=false;stub.stall={url:'/messages$',method:'POST'};});
+  const posts=await calls('/messages$');
+  await pop.locator('.cd-ask-send').click();
+  await until(()=>pop.locator('.cd-ask-error').textContent().then(t=>t.startsWith('Could not confirm the request was sent.')),'an unanswered send says it could not confirm');
+  assert.equal(await field().inputValue(),'Rounder corners','the unanswered send keeps the text');
+  assert.equal(await pop.locator('.cd-ask-busy').count(),0,'the unanswered send unlocks');
+  await wait(2500);
+  assert.equal(await calls('/messages$'),posts+1,'an unanswered message is never sent again');
+  await page.evaluate(()=>{stub.designer.unlock_seconds=1;});
   await field().fill('');
 
   // Decision 9: back on an element after another was clicked, a new session starts and hears the recent changes.

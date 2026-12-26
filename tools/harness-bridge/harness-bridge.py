@@ -2605,9 +2605,18 @@ def answer(call):
         GONE.discard(call["id"])
 
 
-def claude_command(body, stub):
+def claude_settings(folder):
+    """The per-call `--settings`: no auto memory, and Read only inside the chat folder (where the call's images are
+    saved). dontAsk refuses every other tool use instead of asking, so a file outside the folder cannot be read."""
+    return json.dumps({"autoMemoryEnabled": False,
+                       "permissions": {"defaultMode": "dontAsk",
+                                       "allow": [f"Read(/{Path(folder).resolve()}/**)"]}})
+
+
+def claude_command(body, stub, folder=None):
     """`claude -p` for one call. The MCP stub serves the tools in stub/tools.json and records calls in
-    stub/calls.jsonl; checkpoints and forks pass the same arguments, so the cached prefix matches."""
+    stub/calls.jsonl; checkpoints and forks pass the same arguments, so the cached prefix matches. folder is
+    the chat folder the call runs in (the stub's by default); Read reaches only that folder."""
     # The CLI reserves the server name "webagent" and silently skips it.
     mcp = {"mcpServers": {"harness": {"command": sys.executable,
                                       "args": ["-B", str(Path(__file__).resolve()), "mcp", str(stub)]}}}
@@ -2616,7 +2625,9 @@ def claude_command(body, stub):
                "--system-prompt", AUTO_PROMPT,
                "--tools", "Read", "--max-turns", "1",
                "--mcp-config", json.dumps(mcp), "--allowedTools", "mcp__harness", "--model", body.get("model", ""),
-               *BARE]
+               *BARE, "--permission-mode", "dontAsk"]
+    # BARE holds one --settings value; this call's, with the folder's Read rule, replaces it in place.
+    command[command.index("--settings") + 1] = claude_settings(folder or stub)
     if body.get("reasoning_effort"):
         command += ["--effort", body["reasoning_effort"]]
     return command
@@ -2881,7 +2892,7 @@ def fork_claude(call):
     stub.mkdir(parents=True, exist_ok=True)
     try:
         (stub / "tools.json").write_text(json.dumps([t["function"] for t in tools_of(body).values()]))
-        output = run_claude(claude_command(body, stub) + ["--resume", session, "--fork-session"],
+        output = run_claude(claude_command(body, stub, folder) + ["--resume", session, "--fork-session"],
                             prompt_for(call, delta, False, listed=False, prefix=CLAUDE_TOOL_PREFIX), folder, stub)
         calls = stub_calls(stub)
     finally:
@@ -3582,6 +3593,14 @@ def selftest():
         {"type": "stream_event", "event": {"type": "message_stop"}}, {"type": "result"}])
     assert stopped_text(streamed, "claude") == "Done\n\n1. Alps"
     folder = Path(tempfile.mkdtemp(prefix="harness-bridge-selftest-"))  # fresh: earlier runs leave state
+    # Claude reads only inside the chat folder, also from a fork's stub; nothing else is allowed without asking.
+    command = claude_command({"model": "m"}, folder / "forks" / "f", folder)
+    settings = json.loads(command[command.index("--settings") + 1])
+    assert command.count("--settings") == 1 and command[command.index("--permission-mode") + 1] == "dontAsk"
+    assert settings["permissions"] == {"defaultMode": "dontAsk", "allow": [f"Read(/{folder.resolve()}/**)"]}
+    assert settings["autoMemoryEnabled"] is False
+    # A pre-allowed Read (--allowedTools) would bypass the folder rule: only WebAgent's own tools are listed there.
+    assert command[command.index("--allowedTools") + 1] == "mcp__harness"
     global SESSIONS
     SESSIONS = folder
     body = {"model": "m", "messages": [{"role": "system", "content": "be brief"}, {"role": "user", "content": "hi"}],

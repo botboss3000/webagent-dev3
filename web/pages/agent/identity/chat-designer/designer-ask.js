@@ -234,6 +234,17 @@ export function createAsk(host) {
     host.onChange();
   }
 
+  /** A snapshot read that gives up after the unlock time: a read that never answers fails like a lost connection,
+   *  so no wait hangs on it. Only reads: the message POST has no time limit (it is never sent twice). */
+  const read = path => {
+    let timer;
+    const limit = new Promise((_, fail) => {
+      timer = setTimeout(() => fail(Object.assign(Error('The server did not answer.'), {timedOut: true})),
+        (host.unlockSeconds?.() || UNLOCK_SECONDS) * 1000);
+    });
+    return Promise.race([host.request(path), limit]).finally(() => clearTimeout(timer));
+  };
+
   async function ensureSession(key, part) {
     // Decision 9: one session per clicked element; another element's click ends the last one (forget()).
     if (sessions.has(key)) return {sid: sessions.get(key), fresh: false};
@@ -252,11 +263,31 @@ export function createAsk(host) {
     const mine = pending;
     if (!fromChip) typed.set(key, '');
     results.delete(key);
-    mine.timer = setTimeout(() => { if (pending === mine) { lock(false); host.onChange(); } }, (host.unlockSeconds?.() || UNLOCK_SECONDS) * 1000);
+    mine.timer = setTimeout(() => {
+      if (pending !== mine) return;
+      // The message POST has not answered: it may or may not have arrived. Stop it if it does, and say so.
+      if (mine.posting) {
+        mine.cancelled = true;
+        results.set(key, {error: 'Could not confirm the request was sent. If it arrives it is cancelled; send again.'});
+        if (!fromChip) typed.set(key, text);
+        end();
+        return;
+      }
+      // Making the element's session has not answered: nothing was sent yet.
+      if (mine.making) {
+        results.set(key, {error: 'The server did not answer. Check the connection and send again.'});
+        if (!fromChip) typed.set(key, text);
+        end();
+        return;
+      }
+      lock(false);
+      host.onChange();
+    }, (host.unlockSeconds?.() || UNLOCK_SECONDS) * 1000);
     host.onLock(key);
     host.onChange();
     try {
-      const {sid, fresh} = await ensureSession(key, part);
+      mine.making = true;
+      const {sid, fresh} = await ensureSession(key, part).finally(() => { mine.making = false; });
       if (gone(mine)) return;
       mine.sid = sid;
       // A message sent while the last run still finishes would join that run and never be answered: wait for it.
@@ -265,6 +296,7 @@ export function createAsk(host) {
       const message = isFresh => ({text: requestText(text, host.about(part, sub), isFresh ? recent : []), attachment_ids: [],
         client_message_id: crypto.randomUUID()});
       let sent;
+      mine.posting = true;
       try {
         sent = await host.request('/sessions/' + encodeURIComponent(sid) + '/messages', 'POST', message(fresh));
       } catch (failure) {
@@ -276,6 +308,7 @@ export function createAsk(host) {
         mine.sid = again.sid;
         sent = await host.request('/sessions/' + encodeURIComponent(again.sid) + '/messages', 'POST', message(true));
       }
+      mine.posting = false;
       mine.rid = sent.run_id || '';
       if (mine.rid) lastRun.set(mine.sid, mine.rid);
       mine.queued = !mine.rid && sent.delivery_state === 'queued';
@@ -283,11 +316,15 @@ export function createAsk(host) {
       // verdict from the message's `admission`.
       mine.review = (!mine.rid && sent.review_id) || '';
       // Cancelled or left while the message was sent: stop what it started (pagehide had no run id yet).
-      if (gone(mine)) { if (mine.cancelled || !host.alive()) (mine.queued ? stopQueued(mine) : stopRun(mine)); return; }
+      if (gone(mine) || mine.cancelled) {
+        if (mine.cancelled || !host.alive()) (mine.queued ? stopQueued(mine) : stopRun(mine));
+        return;
+      }
       // Accepted but queued (a run was still going): it runs next, so it is watched, never sent again.
       if (!mine.rid && !mine.review && sent.delivery_state !== 'queued') throw Error('The Designer did not start.');
       watch(mine);
     } catch (failure) {
+      mine.posting = false;
       if (gone(mine)) return;
       results.set(key, {error: failure.message || 'The request failed.'});
       if (!fromChip) typed.set(key, text);
@@ -304,7 +341,7 @@ export function createAsk(host) {
       // The person left the page meanwhile: nothing is posted, so nothing is counted.
       if (gone(mine)) return false;
       try {
-        const snapshot = await host.request('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
+        const snapshot = await read('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
         // Also when they left during this read.
         if (gone(mine)) return false;
         lost = false;
@@ -344,7 +381,7 @@ export function createAsk(host) {
       // Leaving the page (or switching to another agent) drops the request here: a lock is never stored.
       if (!host.alive()) { pending = null; mine.rid || mine.review ? stopRun(mine) : stopQueued(mine); return; }
       try {
-        const snapshot = await host.request('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
+        const snapshot = await read('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
         if (pending !== mine) return;
         if (!host.alive()) { pending = null; mine.rid || mine.review ? stopRun(mine) : stopQueued(mine); return; }
         // A held request: the review's verdict, on the message it holds.
@@ -386,8 +423,16 @@ export function createAsk(host) {
           end();
           return;
         }
-      } catch {
-        // A failed read is retried; the timed unlock already lets the person edit.
+      } catch (failure) {
+        // A read that never answered: end with the plain error, keep the text and stop what may run. Other failed
+        // reads are retried; the timed unlock already lets the person edit.
+        if (failure?.timedOut && pending === mine) {
+          results.set(mine.key, {error: 'The server stopped answering. Check the connection and send again.'});
+          if (!mine.fromChip) typed.set(mine.key, mine.text);
+          end();
+          mine.queued && !mine.rid ? stopQueued(mine) : stopRun(mine);
+          return;
+        }
       }
       watch(mine);
     }, POLL_MS);
@@ -445,7 +490,7 @@ export function createAsk(host) {
     const until = Date.now() + (host.unlockSeconds?.() || UNLOCK_SECONDS) * SETTLE_UNLOCKS * 1000;
     const look = async () => {
       try {
-        const snapshot = await host.request('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
+        const snapshot = await read('/sessions/' + encodeURIComponent(mine.sid) + '?tail=1');
         const started = (snapshot.runs || []).find(item => !mine.known?.has(item.id) && item.id !== lastRun.get(mine.sid));
         if (started) { mine.rid = started.id; lastRun.set(mine.sid, mine.rid); stopRun(mine); return; }
       } catch {
