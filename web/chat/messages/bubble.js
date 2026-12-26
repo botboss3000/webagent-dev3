@@ -79,7 +79,9 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
       textContent: message.after === 'undo' ? 'Completed after the undo request · not shown to the agent' : 'Completed after the stop request · not shown to the agent',
     }));
   }
-  updateAdmission(bubble, message.admission);
+  // Files already sent cannot be sent again, so such a message must be written anew.
+  const resend = role === 'user' && text && !message.attachments?.length && surface?.chatResend;
+  updateAdmission(bubble, message.admission, resend ? () => resend(text) : null);
   row.append(bubble);
   // The gutter and its actions come from the session this transcript belongs to.
   const gutter = createGutter({

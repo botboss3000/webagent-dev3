@@ -296,3 +296,22 @@ test('only the newest 50 held notice cards are named', async () => {
     assert.deepEqual(named, many.slice(10).map((m) => m.id));
   } finally { client.disconnect(); }
 });
+
+test('a waiting review is read again until its verdict, which redraws only that message', async () => {
+  const row = (status) => ({ ...opened, messages: [{ id: 'm1', seq: 7, admission: { status, error: null } }, { id: 'm2', seq: 8 }], last_seq: 8 });
+  const timers = [], drawn = [];
+  const answers = [row('pending_review'), row('pending_review'), row('unacceptable')];
+  let reads = 0;
+  const request = async (path) => path.includes('?') ? answers[Math.min(reads++, 2)] : {};
+  const client = createChatClient({ request, note() {}, createStream: () => ({ addEventListener() {}, close() {} }), EventSourceClass: class {}, cacheUser: () => '',
+    setTimeoutFn: (run, ms) => timers.push({ run, ms }), clearTimeoutFn() {} });
+  const step = async () => { timers.shift().run(); for (let i = 0; i < 20; i += 1) await new Promise(setImmediate); };
+  try {
+    await client.open('s1', () => {}, (item) => { drawn.push(item.id + ':' + item.admission?.status); });
+    assert.deepEqual(timers.map((timer) => timer.ms), [2000]);
+    await step();
+    assert.deepEqual([drawn, timers.length], [[], 1], 'an unchanged status draws nothing and is read again');
+    await step();
+    assert.deepEqual([drawn, timers.length], [['m1:unacceptable'], 0], 'the verdict is drawn once and the reads stop');
+  } finally { client.disconnect(); }
+});

@@ -6,9 +6,9 @@ import { mountFollowupQueue } from '../core/followup-queue.js';
 
 const STYLES = new URL('./followups.css', import.meta.url).href;
 
-export function mountFollowups({ list, client, getSession, canWrite, guard, note, keys, onSnapshot }) {
+export function mountFollowups({ list, client, getSession, canWrite, guard, note, keys, onSnapshot, resend }) {
   if (!document.querySelector(`link[href="${STYLES}"]`)) {
     document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: STYLES }));
   }
-  return mountFollowupQueue({ root: list, client, getSession, canWrite, guard, note, keyId: keys.keyId, forgetKey: keys.forgetKey, onSnapshot });
+  return mountFollowupQueue({ root: list, client, getSession, canWrite, guard, note, keyId: keys.keyId, forgetKey: keys.forgetKey, onSnapshot, resend });
 }

@@ -7,7 +7,7 @@
  * The generation fence prevents late reads/writes from repainting a newly selected session.
  * Returns update/reset/paint, pending state, and destroy for the owning panel lifecycle.
  */
-export function mountFollowupQueue({root,client,getSession,guard,note,keyId,forgetKey,onSnapshot,canWrite=()=>true}) {
+export function mountFollowupQueue({root,client,getSession,guard,note,keyId,forgetKey,onSnapshot,canWrite=()=>true,resend=null}) {
   let generation=0,revision=-1,entries=[],held=false,reason=null;
   const busy=new Set();
   // "Delivered" shows for 2s after a queued message joins the run, then hides; entries in
@@ -39,6 +39,11 @@ export function mountFollowupQueue({root,client,getSession,guard,note,keyId,forg
       box.queuePaintKey=paintKey;box.replaceChildren();row.dataset.deliveryStatus=entry.status;
       const status=document.createElement('p');status.className='followup-delivery-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.textContent=label(entry);box.append(status);
       if(entry.reason){const reason=document.createElement('p');reason.textContent=entry.reason;box.append(reason);}
+      // A message whose review failed is sent again as a new one; files already sent cannot be.
+      if(entry.status==='rejected'&&entry.review_status==='review_error'&&resend&&canWrite()&&entry.content&&!entry.attachments?.length){
+        const again=makeButton('Try again',async()=>{if(again.disabled)return;again.disabled=true;try{await resend(entry.content);}finally{again.disabled=false;}});
+        again.className='message-admission-retry';box.append(again);
+      }
       if(terminal.has(entry.status)){if(focused){status.tabIndex=-1;status.focus({preventScroll:true});}continue;}
       const actions=document.createElement('div');actions.className='followup-delivery-actions';actions.setAttribute('aria-label','Message delivery');
       // A held queue is resumed from its pending message; there is no separate banner.

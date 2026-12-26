@@ -73,7 +73,11 @@ private chat search retain the submitted message as conversation evidence.
 States: pending_review, reviewing, acceptable, unacceptable, review_error.
 Public message snapshots expose only safe admission status, verdict, sanitized
 error and provider-reported usage. Manager inputs and provider response text are
-not public. The chat refreshes review badges while a review is pending.
+not public. While a review is pending the chat (and the website widget) shows "Checking your message…" and
+reads again every 2 seconds, then every 15 seconds after the first minute (`watchReviews` in
+`web/chat/core/client.js`). An accepted message shows no line. A failed review offers "Try again" on
+the newest message, which sends the same words as a new message; a message with files must be
+written anew, because a sent file cannot be sent twice.
 
 When a model gives no usable verdict (an outage, a limit, a time-out, an unreadable answer), it is
 asked once more if that can help soon, then the job's backup models from the Models page are asked,

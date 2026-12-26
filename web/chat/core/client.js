@@ -45,6 +45,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     ++epoch;
     if (current && current.retry !== null) clearTimeoutFn(current.retry);
     if (current?.reopen) clearTimeoutFn(current.reopen);
+    if (current?.reviewTimer) { clearTimeoutFn(current.reviewTimer); current.reviewTimer = null; }
     current = null; loaded = null; paused = null;
     administratorNotices.stop(); source?.close(); source = null; setConnecting(false);
   }
@@ -119,13 +120,30 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   function deliver(state, item, recovered = false) {
     if (!Number.isSafeInteger(item.seq) || item.seq <= 0 || typeof item.id !== 'string')
       throw Error('Invalid chat event');
-    if (state.seen.has(item.id)) return;
+    // A drawn message comes again only when its review moved on (it changes without a new seq).
+    const review = item.admission ? item.admission.status + ':' + (item.admission.error || '') : '';
+    if (state.seen.has(item.id) && (!recovered || (state.reviews.get(item.id) || '') === review)) return;
     // The browser can commit Last-Event-ID before rendering. Recover failures
     // through a snapshot rather than relying on stream replay alone.
     if (state.publish(item, {recovered}) === false) throw Error('Chat message was not rendered');
     state.seen.add(item.id);
+    if (review) state.reviews.set(item.id, review); else state.reviews.delete(item.id);
     if (isNotice(item.id)) state.notices.add(item.id);
     state.last = Math.max(state.last, item.seq);
+    watchReviews(state);
+  }
+  // The stream does not announce a review's verdict, so while a message waits for one the chat
+  // reads again: every 2 s for the first minute, then every 15 s (the sender's limit can hold it).
+  function watchReviews(state) {
+    const waiting = [...state.reviews.values()].some((review) => /^(pending_review|reviewing):/.test(review));
+    if (!waiting) { state.reviewReads = 0; return; }
+    if (state.reviewTimer) return;
+    state.reviewTimer = setTimeoutFn(() => {
+      state.reviewTimer = null;
+      if (!valid(state)) return;
+      state.reviewReads += 1;
+      void recover(state).then(() => { if (valid(state)) watchReviews(state); });
+    }, state.reviewReads < 30 ? 2000 : 15000);
   }
   /** Fills message gaps from a session snapshot, coalescing concurrent recovery requests. */
   async function recover(state) {
@@ -214,8 +232,10 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     const state = current = {id, epoch:turn, publish, metadataChanged, snapshotChanged, historyRevision:data.session?.history_revision||0,historyChanged:false,last:data.last_seq || 0,
       componentRevision:data.component_revision||0,appViewRevision:data.app_view?.revision||0,lookVersion:data.look_version||'',liveUpdate:data.live_update||null,lookChanged,seen:new Set(data.messages.map(item => item.id)),
       notices:new Set(data.messages.map(item => item.id).filter(isNotice)), runs:new Map((data.runs || []).map(run => [run.id,run.status])),
-      runList:new Map(), runCursor:null, inFlight:null, again:false, retry:null, failures:0};
+      runList:new Map(), runCursor:null, inFlight:null, again:false, retry:null, failures:0, reviewTimer:null, reviewReads:0,
+      reviews:new Map(data.messages.filter(item => item.admission).map(item => [item.id, item.admission.status + ':' + (item.admission.error || '')]))};
     mergeRuns(state, data);
+    watchReviews(state);
     administratorNotices.start(id);
     // Opening counts as a visit for the experimental keep-alive; reconnects do not.
     void request('/sessions/' + encodeURIComponent(id) + '/visit', 'POST', {}).catch(() => {});
@@ -238,7 +258,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     current = state; loaded = hold;
     administratorNotices.start(state.id);
     connect(state);
-    void recover(state);
+    void recover(state).then(() => { if (valid(state)) watchReviews(state); });
     return true;
   }
   /** Opens the live stream after `state.last` and wires its events to the state's callbacks. */

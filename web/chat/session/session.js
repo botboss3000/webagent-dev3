@@ -203,7 +203,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const followups = mountFollowups({
     list: transcript.querySelector('#chat-messages-inner') || transcript, client, getSession: () => session.id,
     canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
+    resend: (text) => surface.chatResend?.(text),
   });
+  // Sends a message whose review failed again, as a new one; deliver() adds the page context anew.
+  surface.chatResend = (text) => sendSuggestion(text.split('\n\n[Untrusted page context selected by user]\n')[0]);
   const outside = mountOutsideChat({
     composer, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
     sessionId: session.id, request, canControl: () => access.canControl(), refresh: () => progress.poll(),
@@ -508,7 +511,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     details.destroy();
     if (surface.chatDetails === details) surface.chatDetails = null;
     void import('./details.js').then(({ closeDetails }) => closeDetails());
-    surface.chatHistory = surface.chatRuns = surface.chatRefreshMessage = null;
+    surface.chatHistory = surface.chatRuns = surface.chatRefreshMessage = surface.chatResend = null;
     idle.destroy();
     history.destroy();
     followups.destroy();

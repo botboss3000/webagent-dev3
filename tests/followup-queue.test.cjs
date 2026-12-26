@@ -20,11 +20,11 @@ async function fixture(canWrite=()=>true){
  const timers=[];const context=vm.createContext({document,Set,Number,setTimeout:fn=>timers.push(fn)});
  const mod=new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,'../web/chat/core/followup-queue.js'),'utf8'),{context});await mod.link(()=>new vm.SourceTextModule(fs.readFileSync(path.join(__dirname,'../web/chat/core/chat-action-panel.js'),'utf8'),{context}));await mod.evaluate();
  let session='one',data={queue:[{id:'a',message_id:'user:a',revision:2,choice:'steer',status:'pending'}],queue_state:{revision:3,held:false}};
- const calls=[],errors=[],keys=new Map();let write=null;
+ const calls=[],errors=[],keys=new Map(),resent=[];let write=null;
  const client={snapshot:async()=>data,delivery:async(...args)=>{calls.push(args);if(write)return write();data={queue:[{...data.queue[0],choice:args[2].choice,revision:3}],queue_state:{revision:4}};},resumeQueue:async(...args)=>calls.push(args)};
- const queue=mod.namespace.mountFollowupQueue({root,client,getSession:()=>session,canWrite,guard:fn=>async()=>{try{await fn();}catch(e){errors.push(e.message);}},note:()=>{},keyId:k=>{if(!keys.has(k))keys.set(k,'request-'+keys.size);return keys.get(k);},forgetKey:k=>keys.delete(k),onSnapshot:d=>queue.update(d)});
+ const queue=mod.namespace.mountFollowupQueue({root,client,getSession:()=>session,canWrite,resend:text=>resent.push(text),guard:fn=>async()=>{try{await fn();}catch(e){errors.push(e.message);}},note:()=>{},keyId:k=>{if(!keys.has(k))keys.set(k,'request-'+keys.size);return keys.get(k);},forgetKey:k=>keys.delete(k),onSnapshot:d=>queue.update(d)});
  queue.update(data);
- return {queue,row,host,calls,errors,document,timers,buttons:()=>row.querySelector('.followup-delivery-actions').children,setData:d=>data=d,setWrite:fn=>write=fn,session:s=>session=s};
+ return {resent,queue,row,host,calls,errors,document,timers,buttons:()=>row.querySelector('.followup-delivery-actions').children,setData:d=>data=d,setWrite:fn=>write=fn,session:s=>session=s};
 }
 test('send now forces the pending steer with revision and request identity',async()=>{
  const f=await fixture();assert.match(flatten(f.row),/next step/);assert.deepEqual(f.buttons().map(b=>b.textContent),['Send now','Cancel']);await f.buttons()[0].onclick();
@@ -66,4 +66,12 @@ test('read-only queue projection keeps status visible and blocks every mutation'
  f.queue.update(held);const resume=f.buttons()[0];assert.equal(resume.textContent,'Resume');assert.ok(resume.disabled);
  await resume.onclick();assert.equal(f.calls.length,0);
  allowed=true;f.queue.update(held);assert.ok(f.buttons().every(b=>!b.disabled));
+});
+
+test('a queued message whose review failed can be sent again, unless it had files or was refused',async()=>{
+ const f=await fixture(),show=(entry,revision)=>f.queue.update({queue:[{id:'a',message_id:'user:a',revision:3,status:'rejected',content:'the blue one',...entry}],queue_state:{revision}});
+ show({review_status:'review_error'},5);const again=f.row.querySelector('button');assert.equal(again.textContent,'Try again');
+ await again.onclick();assert.deepEqual(f.resent,['the blue one']);
+ show({review_status:'review_error',attachments:[{id:'x'}]},6);assert.equal(f.row.querySelector('button'),null);
+ show({review_status:'unacceptable'},7);assert.equal(f.row.querySelector('button'),null);
 });
