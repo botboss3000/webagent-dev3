@@ -1,6 +1,6 @@
 ---
 status: planned
-summary: Scheduled 2026-12-23. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site.
+summary: Scheduled 2026-12-23. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site; opening product pages and filling the visitor's cart follow after the first shop release, which uses links only.
 ---
 
 # Advanced widget: acting on the host site (roadmap)
@@ -65,6 +65,28 @@ site owner sets.
 Alternatives considered: a browser extension (visitors would have to install it; rejected);
 letting the agent send selectors or scripts (arbitrary code on a third-party site; rejected).
 
+## Shop actions (after the first shop release)
+
+Asked for by the user on 2026-12-26 and out of scope for the first shop release, which only sends links: a product's page
+and the shop's payment page. The other direction exists: the site can tell the widget what the visitor does, such as
+adding to the cart (`docs/widget-triggers.md`).
+
+- **`open_product(product)`** opens that product's page in the visitor's own tab. The address comes from the connected
+  shop, never from the agent, and must be on the site the widget is embedded in or another address the owner listed.
+  The chat has to be there again on the new page.
+- **`choose_option(product, option)`** picks a size or color on the product page.
+- **`cart_add`, `cart_change`, `cart_remove`** work on the visitor's own cart on the site. They take a product, option and
+  quantity known to the connected shop, never a price or a discount.
+- **`show_cart`** opens the site's cart. Paying always stays the visitor's own step on the shop's page: no action pays or
+  places an order.
+
+How: the loader script runs in the page, so it can use the shop's own cart functions where Shopify or WooCommerce offers
+them. For other sites the owner's page would register its own functions for these names. The agent sends only a name and
+checked values. Which cart functions each shop offers a page script, and what they need, is still to be checked.
+
+The visitor sees what was added in the chat, with Undo. Open question: whether adding to the cart needs a yes each time or
+only when the visitor did not clearly ask for it. If an action isn't available on a page, the agent sends the link instead.
+
 ## Acceptance
 
 - With no actions enabled the loader ignores every action message.
@@ -72,6 +94,9 @@ letting the agent send selectors or scripts (arbitrary code on a third-party sit
   message from any other origin is refused with a reason.
 - A `fill_field` requires visitor confirmation unless marked silent.
 - Phone and desktop host pages, both themes.
+
+- Shop actions: a product goes into the visitor's own cart once, also when the message arrives twice; an unknown product, a
+  price in the arguments or an address outside the owner's list is refused; without a connected shop none are offered.
 
 ## Release lane
 

@@ -144,7 +144,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 
 | Document | Summary | Status |
 | --- | --- | --- |
-| [Advanced widget: acting on the host site (roadmap)](roadmap/advanced-widget.md) | Scheduled 2026-12-23. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site. | planned |
+| [Advanced widget: acting on the host site (roadmap)](roadmap/advanced-widget.md) | Scheduled 2026-12-23. Let an embedded chat widget act on the host site through named actions (scroll, point, fill, follow a link) declared by the site; opening product pages and filling the visitor's cart follow after the first shop release, which uses links only. | planned |
 | [Android app: own the edge swipes (2026-12-03)](roadmap/android-edge-swipes.md) | Android app (scheduled 2026-12-23) - owns the left and right edge swipes, first-start server choice, installable test file | planned |
 | [Auto-plus](roadmap/auto-plus.md) | Auto-plus (scheduled 2026-12-23) - an execution mode with Auto's permissions and a stronger model, moved into by the app after repeated failures, gated per owner plan | wip |
 | [Boot host paused state is invisible (parked 2026-12-22)](roadmap/boot-host-paused-visibility.md) | Show the boot host's paused state (component_paused) on the Builds page's boot recovery card or health status, so a refused planner does not switch off recovery silently | planned |
