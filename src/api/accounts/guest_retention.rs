@@ -41,14 +41,17 @@ pub(crate) async fn guest_created(app: &App, user: &str, now: u64) -> anyhow::Re
 
 /// Gives every guest without a visit one now: guests from before this pass existed, and any
 /// whose creation's row was lost. Candidates come from plain columns (a guest's username is
-/// its id); each visit re-checks the record before changing anything.
+/// its id); each visit re-checks the record before changing anything, so a guest that is
+/// deleted or upgraded between the two statements only gets a visit that drops its row.
 async fn backfill(app: &App, now: u64) -> anyhow::Result<u64> {
+    let guests = app.store.accounts_repository().guest_ids().await?;
     Ok(sqlx::query(
-        "INSERT OR IGNORE INTO account_due(user_id,kind,next_due_at) SELECT user_id,?,? \
-         FROM user_accounts WHERE username=user_id AND is_test_account=0 AND user_id<>'admin'",
+        "INSERT OR IGNORE INTO account_due(user_id,kind,next_due_at) SELECT value,?,? \
+         FROM json_each(?)",
     )
     .bind(GUEST_EXPIRY_DUE)
     .bind(i64::try_from(now).unwrap_or(i64::MAX))
+    .bind(serde_json::to_string(&guests)?)
     .execute(&app.store.app_pool)
     .await?
     .rows_affected())

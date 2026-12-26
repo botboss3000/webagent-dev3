@@ -289,6 +289,7 @@ pub(crate) async fn auth_epoch(pool: &SqlitePool, user_id: &str) -> Result<Optio
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
     use std::path::{Path, PathBuf};
 
     /// Statement prefixes that write a table (followed by the table name).
@@ -300,13 +301,168 @@ mod tests {
         "REPLACE INTO ",
     ];
     /// Account tables and the one file allowed to write each outside tests.
-    const OWNERS: [(&str, &str); 6] = [
+    const OWNERS: [(&str, &str); 7] = [
         ("user_accounts", "account_rows.rs"),
+        ("account_tiers", "account_tiers.rs"),
         ("account_tokens", "account_tokens.rs"),
         ("account_factors", "account_factors.rs"),
         ("account_passkeys", "account_passkeys.rs"),
         ("auth_ceremonies", "auth_ceremonies.rs"),
         ("password_reset_requests", "password_reset.rs"),
+    ];
+
+    /// Tables that hold account records. No code outside this crate names one, except [`OUTSIDE`].
+    const TABLES: [&str; 12] = [
+        "user_accounts",
+        "user_profiles",
+        "account_instance",
+        "account_tokens",
+        "account_factors",
+        "account_passkeys",
+        "auth_ceremonies",
+        "password_reset_requests",
+        "guest_creations",
+        "guest_creation_days",
+        "account_tiers",
+        "push_device",
+    ];
+    /// Repository functions that take a caller's own app.db transaction, so each use mixes
+    /// account rows with the caller's.
+    const BORROWED: [&str; 4] = [
+        "account_state_in",
+        "initialize_admin_assignment_in",
+        "initialize_tier_assignment_in",
+        "create_admin_in",
+    ];
+    /// Account records reached through the generic document store or the audit log.
+    const TEXTS: [&str; 6] = [
+        "\"auth:",
+        "'auth:",
+        ".get(&auth_key)",
+        ".get(\"admin\")",
+        ".delete(\"admin\")",
+        "'account_created'",
+    ];
+    /// `docs` statements of a file that also names `auth_key`: sign-in records read by SQL.
+    const DOCS_BY_AUTH_KEY: &str = "docs by auth_key";
+
+    /// Every use of account records outside this crate: file, what it uses, how often (`None`:
+    /// any number) and why it may.
+    const OUTSIDE: &[(&str, &str, Option<usize>, &str)] = &[
+        (
+            "crates/modules/access/src/authority.rs",
+            "user_accounts",
+            Some(1),
+            "the access decision reads account and directory owner in one snapshot",
+        ),
+        (
+            "crates/modules/access/src/repository.rs",
+            "user_accounts",
+            Some(1),
+            "foreign key of the legacy app.db agent_memberships",
+        ),
+        (
+            "crates/modules/access/src/repository.rs",
+            "initialize_admin_assignment_in",
+            Some(1),
+            "start-up repair: assignment, app.db membership and marker commit together",
+        ),
+        (
+            "crates/modules/access/src/repository.rs",
+            "'account_created'",
+            Some(1),
+            "the audit list mixes account and other events in one order",
+        ),
+        (
+            "crates/modules/access/host-storage/src/accounts.rs",
+            "create_admin_in",
+            Some(1),
+            "first-run setup commits the administrator and its app.db membership together",
+        ),
+        (
+            "crates/modules/access/host-storage/src/accounts.rs",
+            "\"auth:",
+            Some(1),
+            "the legacy registration policy document, not a sign-in record",
+        ),
+        (
+            "crates/modules/engine/host/services.rs",
+            "account_state_in",
+            Some(1),
+            "the administrator check runs under the write lock of the setting it guards",
+        ),
+        (
+            "crates/modules/storage/host/src/account_levels.rs",
+            "initialize_tier_assignment_in",
+            Some(1),
+            "one-time repair that commits with its app.db marker",
+        ),
+        (
+            "crates/modules/storage/src/revisions.rs",
+            "user_accounts",
+            Some(8),
+            "revision vector: one statement and one snapshot per model step",
+        ),
+        (
+            "crates/modules/storage/src/revisions.rs",
+            "account_instance",
+            Some(12),
+            "Storage owns this table and its triggers",
+        ),
+        (
+            "crates/modules/notifications/src/push/store.rs",
+            "push_device",
+            None,
+            "the table's declared writer; accounts depends on this crate",
+        ),
+        (
+            "crates/modules/notifications/src/push/store.rs",
+            DOCS_BY_AUTH_KEY,
+            Some(3),
+            "a device exists only while its sign-in does",
+        ),
+        (
+            "crates/modules/notifications/src/push/jobs.rs",
+            "push_device",
+            None,
+            "push jobs are queued by joining their devices",
+        ),
+        (
+            "crates/modules/notifications/src/push/jobs.rs",
+            DOCS_BY_AUTH_KEY,
+            Some(1),
+            "the clean-up ends devices whose sign-in is gone",
+        ),
+        (
+            "src/api/chat.rs",
+            "\"auth:",
+            Some(1),
+            "prefix check that sends sign-ins to the repository",
+        ),
+        (
+            "src/api/chat.rs",
+            ".get(&auth_key)",
+            Some(1),
+            "website widget credentials only",
+        ),
+        (
+            "src/api/embed.rs",
+            ".get(&auth_key)",
+            Some(1),
+            "a website widget credential",
+        ),
+        (
+            "crates/modules/browser/host/browser.rs",
+            "\"auth:",
+            Some(1),
+            "prefix check only",
+        ),
+        (
+            "crates/modules/administration/host/api/supply_chain.rs",
+            "\"auth:",
+            Some(2),
+            "test module behind a combined cfg, which production_part keeps",
+        ),
     ];
 
     fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -366,6 +522,44 @@ mod tests {
         Some(kept)
     }
 
+    /// How often `code` names `needle` as a whole word where the needle begins or ends like one
+    /// (`user_accounts_email` does not name `user_accounts`). A table's name right after `::` or
+    /// `fn ` is a Rust function's, not the table's.
+    fn mentions(code: &str, needle: &str) -> usize {
+        let word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        let opens_word = needle.starts_with(word);
+        let closes_word = needle.ends_with(word);
+        let table = TABLES.contains(&needle);
+        code.match_indices(needle)
+            .filter(|(at, found)| {
+                let (before, after) = (&code[..*at], &code[at + found.len()..]);
+                !(opens_word && before.ends_with(word)
+                    || closes_word && after.starts_with(word)
+                    || table && (before.ends_with("::") || before.ends_with("fn ")))
+            })
+            .count()
+    }
+
+    /// What `code` (production part, comments dropped, whitespace collapsed) uses of the account
+    /// records, with counts.
+    fn uses(code: &str) -> Vec<(&'static str, usize)> {
+        let mut found: Vec<(&'static str, usize)> = TABLES
+            .into_iter()
+            .chain(BORROWED)
+            .chain(TEXTS)
+            .map(|needle| (needle, mentions(code, needle)))
+            .collect();
+        if mentions(code, "auth_key") > 0 {
+            let statements: usize = ["FROM docs", "INTO docs", "UPDATE docs"]
+                .into_iter()
+                .map(|statement| mentions(code, statement))
+                .sum();
+            found.push((DOCS_BY_AUTH_KEY, statements));
+        }
+        found.retain(|(_, count)| *count > 0);
+        found
+    }
+
     #[test]
     fn test_items_are_removed_and_production_code_kept() {
         let text = "#[cfg(test)]\nmod a;\nfn keep1() {}\n#[cfg(test)]\nmod tests {\n fn x() { if y { } }\n}\nfn keep2() {}\n";
@@ -413,6 +607,96 @@ mod tests {
             offenders.is_empty(),
             "account tables written outside their one writer (user_accounts: auth_epoch would \
              not move): {offenders:?}"
+        );
+    }
+
+    #[test]
+    fn the_boundary_guard_sees_reads_joins_and_borrowed_transactions() {
+        for (code, needle) in [
+            (
+                "SELECT 1 FROM agent_directory d, user_accounts u",
+                "user_accounts",
+            ),
+            ("JOIN user_accounts u", "user_accounts"),
+            (".account_state_in(&mut tx", "account_state_in"),
+        ] {
+            assert_eq!(mentions(code, needle), 1, "{code}");
+        }
+        for (code, needle) in [
+            ("ON user_accounts_email", "user_accounts"),
+            ("push_device_mail", "push_device"),
+            ("queue_account_state_input", "account_state_in"),
+            ("pub async fn guest_creations(", "guest_creations"),
+            ("api::guest_creations(", "guest_creations"),
+        ] {
+            assert_eq!(mentions(code, needle), 0, "{code}");
+        }
+        assert_eq!(
+            uses("bind(&device.auth_key) SELECT 1 FROM docs WHERE key=?"),
+            [(DOCS_BY_AUTH_KEY, 1)]
+        );
+        assert!(uses("SELECT 1 FROM docs WHERE key=?").is_empty());
+    }
+
+    /// Account records are reached through [`crate::Repository`], so they can move to their own
+    /// database without a search through the app. This search compares every other use with
+    /// [`OUTSIDE`] in both directions: a new use, one more use and an entry no longer needed all
+    /// fail. Account transactions need no search: [`crate::AccountTransaction`] keeps its
+    /// connection private.
+    ///
+    /// It cannot see a table name put together at run time, a sign-in key held under another
+    /// variable name and passed to the generic document store, which pool a push route opens its
+    /// transaction on, or mixed transactions inside this crate.
+    #[test]
+    fn account_records_are_reached_only_through_accounts() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+        let mut files = Vec::new();
+        for dir in ["src", "crates", "abilities"] {
+            rust_files(&root.join(dir), &mut files);
+        }
+        assert!(files.len() > 100, "workspace sources not found");
+        let mut found: BTreeMap<(String, &str), usize> = BTreeMap::new();
+        for path in files {
+            let name = path
+                .strip_prefix(&root)
+                .unwrap()
+                .to_string_lossy()
+                .into_owned();
+            // `*_tests` folders hold test code that carries no cfg marker of its own.
+            if name.starts_with("crates/modules/accounts/") || name.contains("_tests/") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            let Some(code) = production_part(&path, &text) else {
+                continue;
+            };
+            let code = code
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .flat_map(str::split_whitespace)
+                .collect::<Vec<_>>()
+                .join(" ");
+            for (needle, count) in uses(&code) {
+                found.insert((name.clone(), needle), count);
+            }
+        }
+        let mut wrong = Vec::new();
+        for (file, needle, allowed, reason) in OUTSIDE {
+            let count = found.remove(&((*file).to_owned(), *needle)).unwrap_or(0);
+            if count == 0 || allowed.is_some_and(|allowed| allowed != count) {
+                wrong.push(format!(
+                    "{file}: {needle}: {count} uses, listed {allowed:?} ({reason})"
+                ));
+            }
+        }
+        for ((file, needle), count) in found {
+            wrong.push(format!("{file}: {needle}: {count} uses, not listed"));
+        }
+        assert!(
+            wrong.is_empty(),
+            "account records are reached through webagent_accounts::Repository; add a function \
+             there, or list the exception with its reason (docs/workflow-foundation.md): \
+             {wrong:#?}"
         );
     }
 }

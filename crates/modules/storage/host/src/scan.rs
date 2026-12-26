@@ -320,10 +320,7 @@ impl StorageStore {
     /// statement instead of listing every account on each scan and slot reconcile). In a loop
     /// process, only the accounts it serves (see `webagent_engine::partition`).
     pub async fn account_ids(&self) -> Result<Vec<String>> {
-        let version: (i64, i64) =
-            sqlx::query_as("SELECT count(*),coalesce(max(rowid),0) FROM user_accounts")
-                .fetch_one(&self.app_pool)
-                .await?;
+        let version = self.accounts_repository().account_list_version().await?;
         if let Some(cached) = ACCOUNTS
             .lock()
             .map_err(registry_error)?

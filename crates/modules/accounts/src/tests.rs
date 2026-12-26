@@ -826,7 +826,7 @@ async fn status_handoff_is_transactional_and_revision_guarded() {
         .as_str()
         .unwrap()
         .to_owned();
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.apply_access_in(
         &mut tx,
         &id,
@@ -842,13 +842,13 @@ async fn status_handoff_is_transactional_and_revision_guarded() {
     )
     .await
     .unwrap();
-    tx.rollback().await.unwrap();
+    tx.0.rollback().await.unwrap();
     assert!(r
         .authenticate_session(&session.token, 100, RegistrationMode::Restricted)
         .await
         .unwrap()
         .is_some());
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     assert!(r
         .apply_access_in(
             &mut tx,
@@ -865,8 +865,8 @@ async fn status_handoff_is_transactional_and_revision_guarded() {
         )
         .await
         .is_err());
-    tx.rollback().await.unwrap();
-    let mut tx = f.pool.begin().await.unwrap();
+    tx.0.rollback().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.apply_access_in(
         &mut tx,
         &id,
@@ -918,7 +918,7 @@ async fn access_handoff_preserves_credentials_and_rolls_back_with_caller() {
     let id = f.active("handoff").await;
     let r = f.repo();
     let before = r.account_by_id(&id).await.unwrap().unwrap();
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     let result = r
         .apply_access_in(
             &mut tx,
@@ -938,9 +938,9 @@ async fn access_handoff_preserves_credentials_and_rolls_back_with_caller() {
     assert_eq!(result["status"], "disabled");
     assert!(result.get("password_hash").is_none());
     assert_ne!(result["generation"], before["generation"]);
-    tx.rollback().await.unwrap();
+    tx.0.rollback().await.unwrap();
     assert_eq!(r.account_by_id(&id).await.unwrap().unwrap(), before);
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     assert!(r
         .apply_access_in(
             &mut tx,
@@ -957,8 +957,8 @@ async fn access_handoff_preserves_credentials_and_rolls_back_with_caller() {
         )
         .await
         .is_err());
-    tx.rollback().await.unwrap();
-    let mut tx = f.pool.begin().await.unwrap();
+    tx.0.rollback().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.apply_access_in(
         &mut tx,
         &id,
@@ -1499,12 +1499,7 @@ impl crate::api::Host for AuthHost<'_> {
     }
     async fn activate_registered_user<'a>(&'a self, id: &'a str) -> crate::api::Result<()> {
         let repo = self.fixture.repo();
-        let mut tx = self
-            .fixture
-            .pool
-            .begin()
-            .await
-            .map_err(anyhow::Error::from)?;
+        let mut tx = repo.begin().await?;
         repo.apply_access_in(
             &mut tx,
             id,
@@ -1519,7 +1514,7 @@ impl crate::api::Host for AuthHost<'_> {
             },
         )
         .await?;
-        tx.commit().await.map_err(anyhow::Error::from)?;
+        tx.commit().await?;
         Ok(())
     }
 }
@@ -2366,8 +2361,8 @@ async fn every_identity_change_raises_auth_epoch_and_a_missing_account_has_none(
     .await
     .unwrap();
     raised(epoch(a.clone()).await, "password change");
-    let mut tx = f.pool.begin().await.unwrap();
-    let revision = r.account_state_in(&mut tx, &a).await.unwrap().unwrap()["access_revision"]
+    let mut tx = r.begin().await.unwrap();
+    let revision = r.lock_account_in(&mut tx, &a).await.unwrap().unwrap()["access_revision"]
         .as_u64()
         .unwrap();
     r.apply_access_in(
@@ -2390,7 +2385,7 @@ async fn every_identity_change_raises_auth_epoch_and_a_missing_account_has_none(
         epoch(a.clone()).await,
         "status, role, tier or approval change",
     );
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.bump_access_version_in(&mut tx, &a, revision + 1)
         .await
         .unwrap();
@@ -2403,7 +2398,7 @@ async fn every_identity_change_raises_auth_epoch_and_a_missing_account_has_none(
     tx.commit().await.unwrap();
     raised(epoch(a.clone()).await, "tier repair");
     // A rolled-back change leaves the epoch where it was.
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.bump_access_version_in(&mut tx, &a, revision + 3)
         .await
         .unwrap();
@@ -2667,7 +2662,7 @@ async fn a_test_account_keeps_its_tier_and_is_never_an_administrator() {
         .unwrap()
         .unwrap();
     for (role, tier) in [("administrator", "administrator"), ("user", "pro")] {
-        let mut tx = f.pool.begin().await.unwrap();
+        let mut tx = r.begin().await.unwrap();
         let refused = r
             .apply_access_in(
                 &mut tx,
@@ -2677,10 +2672,10 @@ async fn a_test_account_keeps_its_tier_and_is_never_an_administrator() {
             .await
             .unwrap_err();
         assert!(refused.to_string().contains("never an administrator"));
-        tx.rollback().await.unwrap();
+        tx.0.rollback().await.unwrap();
     }
     // Allowed: a status change that keeps the tier (an administrator may disable it).
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     let disabled = r
         .apply_access_in(
             &mut tx,
@@ -2693,7 +2688,7 @@ async fn a_test_account_keeps_its_tier_and_is_never_an_administrator() {
     assert_eq!(disabled["status"], "disabled");
     // A person's tier and role still change as before.
     let member = f.active("member").await;
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     let promoted = r
         .apply_access_in(
             &mut tx,
@@ -5714,4 +5709,227 @@ async fn the_users_page_refuses_an_administrators_own_new_username_and_warns_oth
                 .to_owned()
         )]
     );
+}
+
+/// An index row as Access writes it, with both end times.
+fn fixture_tier_row(user_id: &str) -> TierRow {
+    TierRow {
+        user_id: user_id.to_owned(),
+        tier_id: "pro".to_owned(),
+        admin_tier: "free".to_owned(),
+        grant_until: Some(200),
+        paid_until: Some(300),
+    }
+}
+
+/// How many `tier_changed` audit rows there are.
+async fn tier_audits(f: &Fixture) -> i64 {
+    sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE kind='tier_changed'")
+        .fetch_one(&f.pool)
+        .await
+        .unwrap()
+}
+
+/// Stores a sealed document the way any part of the app could.
+async fn store_document(f: &Fixture, key: &str, value: &Value) {
+    sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+        .bind(key)
+        .bind(f.codec.seal(value).unwrap())
+        .execute(&f.pool)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn the_tier_index_writes_reads_and_removes_in_the_callers_transaction() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    // Nothing creates the table before the first tier change; the Plan panel reads that as no plan.
+    assert!(r.tier_row("member").await.is_err());
+    let row = fixture_tier_row("member");
+    let mut tx = r.begin().await.unwrap();
+    r.index_tier_in(&mut tx, "member", Some(&row))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(r.tier_row("member").await.unwrap(), Some(row.clone()));
+    assert_eq!(r.accounts_above_free().await.unwrap(), [row.clone()]);
+    // A second write replaces the row.
+    let changed = TierRow {
+        grant_until: None,
+        ..row
+    };
+    let mut tx = r.begin().await.unwrap();
+    r.index_tier_in(&mut tx, "member", Some(&changed))
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(r.accounts_above_free().await.unwrap(), [changed.clone()]);
+    // A dropped transaction neither adds nor removes.
+    let mut tx = r.begin_immediate().await.unwrap();
+    r.index_tier_in(&mut tx, "member", None).await.unwrap();
+    r.index_tier_in(&mut tx, "other", Some(&fixture_tier_row("other")))
+        .await
+        .unwrap();
+    drop(tx);
+    assert_eq!(r.accounts_above_free().await.unwrap(), [changed]);
+    let mut tx = r.begin().await.unwrap();
+    r.index_tier_in(&mut tx, "member", None).await.unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(r.tier_row("member").await.unwrap(), None);
+    assert!(r.accounts_above_free().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_account_transaction_commits_whole_or_not_at_all() {
+    let f = Fixture::new().await;
+    let id = f.active("member").await;
+    let r = f.repo();
+    // The table exists before the first attempt, so only the rows tell the two outcomes apart.
+    assert!(r.accounts_above_free().await.unwrap().is_empty());
+    let before = r.account_by_id(&id).await.unwrap().unwrap();
+    for commit in [false, true] {
+        let mut tx = r.begin().await.unwrap();
+        let locked = r.lock_account_in(&mut tx, &id).await.unwrap().unwrap();
+        assert_eq!(locked["user_id"], id.as_str());
+        assert_eq!(locked["access_revision"], 1);
+        assert!(locked.get("password_hash").is_none());
+        assert!(r
+            .lock_account_in(&mut tx, "nobody")
+            .await
+            .unwrap()
+            .is_none());
+        r.apply_access_in(
+            &mut tx,
+            &id,
+            test_access(AccountStatus::Active, "user", "pro"),
+        )
+        .await
+        .unwrap();
+        r.index_tier_in(&mut tx, &id, Some(&fixture_tier_row(&id)))
+            .await
+            .unwrap();
+        r.audit_in(&mut tx, "tier_changed", &json!({"tier_id":"pro"}))
+            .await
+            .unwrap();
+        if commit {
+            tx.commit().await.unwrap();
+            let after = r.account_by_id(&id).await.unwrap().unwrap();
+            assert_eq!(after["tier_id"], "pro");
+            assert_eq!(after["access_revision"], 2);
+            assert_eq!(r.tier_row(&id).await.unwrap(), Some(fixture_tier_row(&id)));
+            assert_eq!(tier_audits(&f).await, 1);
+        } else {
+            drop(tx);
+            assert_eq!(r.account_by_id(&id).await.unwrap().unwrap(), before);
+            assert_eq!(r.tier_row(&id).await.unwrap(), None);
+            assert_eq!(tier_audits(&f).await, 0);
+        }
+    }
+}
+
+#[tokio::test]
+async fn sign_in_record_and_exists_answer_only_for_sign_in_keys() {
+    let f = Fixture::new().await;
+    let id = f.active("member").await;
+    let r = f.repo();
+    let session = r.fixture_session(&id, 100, "browser").await.unwrap();
+    let key = session_key(&session.token).unwrap();
+    let record = r.sign_in_record(&key).await.unwrap().unwrap();
+    assert_eq!(record["user_id"], id.as_str());
+    assert!(r.sign_in_exists(&key).await.unwrap());
+    // An ended sign-in is still returned: the caller compares its end.
+    let mut ended = record;
+    ended["expires"] = json!(1);
+    store_document(&f, &key, &ended).await;
+    assert_eq!(r.sign_in_record(&key).await.unwrap(), Some(ended));
+    assert!(r.sign_in_exists(&key).await.unwrap());
+    r.logout(&session.token).await.unwrap();
+    assert_eq!(r.sign_in_record(&key).await.unwrap(), None);
+    assert!(!r.sign_in_exists(&key).await.unwrap());
+    // Other documents stay out of reach, even when the row exists.
+    for other in ["embed:credential:x", "admin", ""] {
+        store_document(&f, other, &json!({"expires":1})).await;
+        assert_eq!(r.sign_in_record(other).await.unwrap(), None);
+        assert!(!r.sign_in_exists(other).await.unwrap());
+    }
+}
+
+#[tokio::test]
+async fn guest_ids_leave_out_people_test_accounts_and_the_administrator() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let guest = r.fixture_guest().await.unwrap();
+    let upgraded = r.fixture_guest().await.unwrap();
+    r.upgrade_guest(
+        upgraded["user_id"].as_str().unwrap(),
+        upgraded["generation"].as_str().unwrap(),
+        "upgraded",
+        &"x".repeat(40),
+        "Visitor",
+        fixture_user_access(),
+    )
+    .await
+    .unwrap();
+    let test_guest = r
+        .create_test_guest_account(InitialAccess {
+            role: "guest",
+            tier_id: "anonymous",
+            profile_is_admin: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(test_guest["is_test_account"], true);
+    f.active("member").await;
+    // The administrator's username may equal its id, so the id itself is left out.
+    let mut tx = f.pool.begin().await.unwrap();
+    r.fixture_admin_in(
+        &mut tx,
+        "admin",
+        "fixture-password-hash-placeholder",
+        "generation",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(
+        r.guest_ids().await.unwrap(),
+        [guest["user_id"].as_str().unwrap()]
+    );
+}
+
+#[tokio::test]
+async fn the_account_list_version_moves_when_an_account_is_added() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let empty = r.account_list_version().await.unwrap();
+    assert_eq!(empty, (0, 0));
+    let id = f.active("member").await;
+    let one = r.account_list_version().await.unwrap();
+    assert_ne!(one, empty);
+    // A change to an existing account does not move it.
+    r.update_user_profile(&id, "renamed", "Member")
+        .await
+        .unwrap();
+    assert_eq!(r.account_list_version().await.unwrap(), one);
+    r.fixture_guest().await.unwrap();
+    assert_ne!(r.account_list_version().await.unwrap(), one);
+}
+
+#[tokio::test]
+async fn the_bootstrap_credential_without_a_generation_is_removed_and_a_real_one_kept() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    // No document: nothing to do.
+    r.retire_bootstrap_credential().await.unwrap();
+    let temporary = json!({"username":"operator","password_hash":"fixture-hash"});
+    store_document(&f, "admin", &temporary).await;
+    assert!(r.legacy_admin_exists().await.unwrap());
+    r.retire_bootstrap_credential().await.unwrap();
+    assert!(!r.legacy_admin_exists().await.unwrap());
+    r.retire_bootstrap_credential().await.unwrap();
+    let real = json!({"username":"operator","password_hash":"fixture-hash","generation":"kept"});
+    store_document(&f, "admin", &real).await;
+    r.retire_bootstrap_credential().await.unwrap();
+    assert!(r.legacy_admin_exists().await.unwrap());
 }

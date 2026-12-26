@@ -286,6 +286,65 @@ async fn sse_last_event_id_replays_only_chat_after_reconnect_cursor() {
     drop(stream);
 }
 
+/// The recheck reads the sign-in record again: the stream outlives a recheck while the sign-in
+/// lives and ends at the first one after it is gone.
+#[tokio::test]
+async fn an_open_event_stream_ends_with_its_sign_in() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let token = uuid();
+    let auth_key = format!("auth:{}", digest(&json!(token)));
+    app.store
+        .put(
+            &auth_key,
+            &json!({"csrf":"fixture","expires":now()+3600,"generation":"fixture-generation"}),
+        )
+        .await
+        .unwrap();
+    let request = Request::builder()
+        .uri(format!("/api/v3/sessions/{sid}/events"))
+        .header("cookie", format!("v3_session={token}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = router(app.clone()).oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut stream = response.into_body().into_data_stream();
+    // The first frame describes the chat; a rename arrives only after a later recheck.
+    for title in ["Test", "Renamed"] {
+        if title == "Renamed" {
+            let session = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
+            let patch = crate::store::session::SessionPatch {
+                client_request_id: uuid(),
+                expected_revision: session["metadata_revision"].as_u64().unwrap_or(0),
+                title: Some(title.into()),
+                pinned: None,
+                flag_dismissed: None,
+                flag_run_id: None,
+            };
+            app.store.patch_session(&sid, &patch).await.unwrap();
+        }
+        tokio::time::timeout(TEST_TIMEOUT, async {
+            loop {
+                let chunk = stream.next().await.expect("the stream ended").unwrap();
+                let text = std::str::from_utf8(&chunk).unwrap();
+                if text.contains("event: session_updated") && text.contains(title) {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+    }
+    app.store.delete(&auth_key).await.unwrap();
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        while let Some(chunk) = stream.next().await {
+            chunk.unwrap();
+        }
+    })
+    .await
+    .expect("the stream stayed open without its sign-in");
+}
+
 #[tokio::test]
 async fn expired_and_revoked_sessions_cannot_open_authenticated_routes() {
     let (_root, app) = fixture().await;

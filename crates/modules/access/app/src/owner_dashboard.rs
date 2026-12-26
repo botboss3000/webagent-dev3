@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
+use webagent_accounts_host::AccountsStore;
 use webagent_engine::usage_ledger as ledger;
 
 /// The caller as a person with their own account: no guest, widget or agent browser.
@@ -38,27 +39,27 @@ fn person(identity: &Value) -> Result<String, ApiError> {
 /// plain `account_tiers` index. Accounts on Free (or not yet indexed) have no end.
 async fn plan_of(app: &App, user: &str, tier: &str) -> anyhow::Result<Value> {
     let policy = app.store.read_access_policy()?;
-    let row: Option<(String, String, Option<i64>, Option<i64>)> = sqlx::query_as(
-        "SELECT tier_id,admin_tier,grant_until,paid_until FROM account_tiers WHERE user_id=?",
-    )
-    .bind(user)
-    .fetch_optional(&app.store.app_pool)
-    .await
-    .unwrap_or(None);
-    let now = i64::try_from(crate::now()).unwrap_or(i64::MAX);
-    let (until, source) = match row.filter(|row| row.0 == tier) {
-        Some((tier, admin_tier, grant_until, paid_until)) => {
-            let paid = paid_until.filter(|until| *until > now);
+    // Until the first tier change the index does not exist; that reads as no plan.
+    let row = app
+        .store
+        .accounts_repository()
+        .tier_row(user)
+        .await
+        .unwrap_or(None);
+    let now = crate::now();
+    let (until, source) = match row.filter(|row| row.tier_id == tier) {
+        Some(row) => {
+            let paid = row.paid_until.filter(|until| *until > now);
             // The administrator's choice gives this tier: no end, or its end (a paid grant
             // running longer keeps the tier until then).
-            let until = if admin_tier == tier {
-                grant_until.map(|grant| grant.max(paid.unwrap_or(0)))
+            let until = if row.admin_tier == tier {
+                row.grant_until.map(|grant| grant.max(paid.unwrap_or(0)))
             } else {
                 paid
             };
             (
                 until,
-                crate::access::repository::source_of(&admin_tier, paid.is_some()),
+                crate::access::repository::source_of(&row.admin_tier, paid.is_some()),
             )
         }
         None => (None, "none"),

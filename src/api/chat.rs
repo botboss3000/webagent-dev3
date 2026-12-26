@@ -276,7 +276,16 @@ pub(crate) async fn events(
                     }
                     let doc = if auth_key.starts_with(webagent_outside_agents_host::PAGE_KEY) {
                         webagent_outside_agents_host::page_record(&app.store, &auth_key).await
+                    } else if auth_key.starts_with("auth:") {
+                        // The sign-in this stream was opened under, read again from Accounts.
+                        app.store
+                            .accounts_repository()
+                            .sign_in_record(&auth_key)
+                            .await
+                            .ok()
+                            .flatten()
                     } else {
+                        // A website widget's credential.
                         app.store.get(&auth_key).await.ok().flatten()
                     };
                     let account = app.store.account_by_id(&user_id).await.ok().flatten();

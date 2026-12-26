@@ -712,15 +712,10 @@ pub(crate) async fn run_process() -> Result<()> {
     context_compaction::Config::configured()?;
     crate::engine_components::initialize(&root)?;
     store.configure_cache(runtime.cache.context_budget_bytes);
-    // The temporary development bootstrap credential had no generation. Retire it
-    // once so this installation follows the same first-run setup flow as v2.
-    if store
-        .get("admin")
-        .await?
-        .is_some_and(|v| v["generation"].is_null())
-    {
-        store.delete("admin").await?;
-    }
+    store
+        .accounts_repository()
+        .retire_bootstrap_credential()
+        .await?;
     for (k, v) in [
         ("settings", json!({"model":DEFAULT_AGENT_MODEL})),
         ("control", json!({"shutoff":false})),

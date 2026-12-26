@@ -149,11 +149,11 @@ indexes needed for lookup may remain clear. No v2 data or credentials are import
 
 | Record family | Authority and current location | Sensitivity | Lifecycle |
 | --- | --- | --- | --- |
-| Accounts, profiles, role, status, tier assignment, agent catalog membership | Application; `db/app.db` | Private identity and access | Create or revise by administration; retain audit of changes |
+| Accounts, profiles, role, status, tier assignment | Application; `db/app.db` | Private identity and access | Create or revise by administration; retain audit of changes |
 | Global shutoff, workflow/tool policy, installation policy and grants | Application; `db/app.db` | Security configuration | Revisioned; recheck at dispatch and recovery |
 | Model Catalog (platform roster and keys); each account's own models and keys | `db/models.db`; `user_data/<user>/models.db` (its own data key) | Security configuration and credentials | Revisioned; recheck at dispatch and recovery |
 | Provider credentials, machine tokens, auth sessions, encryption key | Secrets interface backed by application documents and `v3/data/encryption.key` | Secret | Never expose through chat, receipts, logs, or migration from v2; rotate/revoke explicitly |
-| Agent definition, prompt slots, ability visibility, connections and gate configuration | Agent; `agent_data/<agent>/<agent>.db` | Private agent configuration | Revisioned; delete/disable after reference checks |
+| Agent definition, prompt slots, ability visibility, connections, gate configuration and agent catalog membership | Agent; `agent_data/<agent>/<agent>.db` | Private agent configuration | Revisioned; delete/disable after reference checks |
 | Conversation, public chat, run, private interaction, approval, receipt, context checkpoint, attachment, memory, user artifact | User; `user_data/<user>/<user>.db` and bounded workspace/upload storage | Private user content | Owned by one user; preserve ordering and encryption; apply explicit retention |
 | Operational events, diagnostics and measurements | Telemetry; existing app/user event streams and runtime logs | Redacted operational metadata | Bounded retention; no credentials, raw tool arguments, or provider payloads |
 | Issue tracker features, entries, occurrences and comments | Application; `db/issues.db` (see [issue-reporting.md](issue-reporting.md)) | Private operational content: the symptoms, evidence and error text a session reported | Append and revise while open; resolved, wontfix and duplicate entries retained with their comments; shared by every session, never per-user |
@@ -164,8 +164,8 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 
 | Table or key family | Plane and authority type | Sensitivity | Lifecycle |
 | --- | --- | --- | --- |
-| `user_accounts`, `user_profiles` | App; canonical identity/profile | Private | Revisioned account lifecycle |
-| `agent_memberships` | App; canonical caller relationships (tiers live in `config/access/policy.json`) | Private security configuration | Revisioned; changes rotate account generation and recheck running work |
+| `user_accounts`, `user_profiles`, `account_tiers` and the sign-in records (`docs` keys `auth:` plus a digest) | App; canonical identity, profile and sign-ins; `account_tiers` is a projection. Reached only through `webagent_accounts::Repository`: account transactions are its `AccountTransaction`, and every exception is listed with its reason in the `OUTSIDE` list of the guard in `crates/modules/accounts/src/account_rows.rs` | Private | Revisioned account lifecycle; a sign-in ends at its expiry or when it is revoked |
+| `agent_memberships` | Agent; canonical caller relationships (tiers live in `config/access/policy.json`). The table of the same name in `db/app.db` is a legacy import source with the first administrator's row; it does not decide access | Private security configuration | Revisioned; changes rotate account generation and recheck running work |
 | `agent_directory` | App; canonical agent ID and owner index | Private identity metadata | Add after validated agent storage; check each referenced agent file |
 | `agent_stops`, `agent_stop_removals` (and the files `db/agent_stops/<agent>`) | App; canonical mark of agents stopped by the safety check, and memberships to remove before they return | Private security state | Set by the check; removed only after a passed full check |
 | `started_programs`, `agent_stop_times` | App; programs that completed a start, and when and why each agent was last stopped | Operational; no content | Written by the start; a time outlives the agent's return |

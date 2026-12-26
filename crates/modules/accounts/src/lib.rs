@@ -3,6 +3,7 @@
 mod account_factors;
 mod account_passkeys;
 mod account_rows;
+mod account_tiers;
 mod account_tokens;
 mod address_lookup;
 mod auth_ceremonies;
@@ -196,7 +197,10 @@ pub use protection::{
 mod bootstrap;
 
 mod access_records;
-pub use access_records::{AccessMutation, InitialAccess, PaidGrant, TierSources};
+pub use access_records::{
+    AccessMutation, AccountTransaction, InitialAccess, PaidGrant, TierSources,
+};
+pub use account_tiers::TierRow;
 
 pub mod api;
 pub mod email;

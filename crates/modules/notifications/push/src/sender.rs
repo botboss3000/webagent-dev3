@@ -244,9 +244,9 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
     };
     // 1 to 5, decided by `gate` over facts read fresh for this send.
     let account = storage.account_by_id(&job.person).await?;
-    let signed_in: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs WHERE key=?)")
-        .bind(&device.auth_key)
-        .fetch_one(&core.app_pool)
+    let signed_in = storage
+        .accounts_repository()
+        .sign_in_exists(&device.auth_key)
         .await?;
     let key = keys::current(&core.app_pool, core).await?;
     let facts = Gate {

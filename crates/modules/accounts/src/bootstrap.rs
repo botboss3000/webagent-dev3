@@ -69,6 +69,21 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn legacy_admin_exists(&self) -> Result<bool> {
         Ok(self.legacy_admin_record().await?.is_some())
     }
+    /// Deletes the original administrator's document when it has no generation: the temporary
+    /// development bootstrap credential had none. Retiring it once lets this installation
+    /// follow the same first-run setup flow as v2.
+    pub async fn retire_bootstrap_credential(&self) -> Result<()> {
+        if self
+            .legacy_admin_record()
+            .await?
+            .is_some_and(|legacy| legacy["generation"].is_null())
+        {
+            sqlx::query("DELETE FROM docs WHERE key='admin'")
+                .execute(self.app_pool)
+                .await?;
+        }
+        Ok(())
+    }
     /// Existing idempotent startup import; keep the encrypted legacy document as rollback material.
     pub async fn import_original_admin(&self) -> Result<()> {
         let Some(legacy) = self.legacy_admin_record().await? else {

@@ -5,6 +5,7 @@ use crate::{self as access, AccountStatus, Principal, Relationship, Role, Tier};
 use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
+pub use webagent_accounts::TierRow;
 
 fn account_view(value: &Value) -> Result<Value> {
     let principal = Principal::from_account(value)?;
@@ -17,8 +18,6 @@ fn account_view(value: &Value) -> Result<Value> {
         "access_revision":principal.access_revision}),
     )
 }
-/// The plain index of accounts above Free: ids, tier ids and times only.
-const ACCOUNT_TIERS_SCHEMA: &str = "CREATE TABLE IF NOT EXISTS account_tiers(user_id TEXT PRIMARY KEY,tier_id TEXT NOT NULL,admin_tier TEXT NOT NULL,grant_until INTEGER,paid_until INTEGER) WITHOUT ROWID";
 fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -92,29 +91,6 @@ pub fn source_of(admin_tier: &str, paid_active: bool) -> &'static str {
         (false, true) => "paid",
         (false, false) => "none",
     }
-}
-
-/// One row of the plain `account_tiers` index: an account above Free and where it comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TierRow {
-    pub user_id: String,
-    pub tier_id: String,
-    pub admin_tier: String,
-    pub grant_until: Option<u64>,
-    pub paid_until: Option<u64>,
-}
-async fn audit(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    store: &Repository<'_, impl RecordCodec>,
-    kind: &str,
-    payload: &Value,
-) -> Result<()> {
-    sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES('',?,?)")
-        .bind(kind)
-        .bind(store.seal(payload)?)
-        .execute(&mut **tx)
-        .await?;
-    Ok(())
 }
 
 impl<C: RecordCodec> Repository<'_, C> {
@@ -308,11 +284,10 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         let policy = self.read_access_policy()?;
         let now = unix_now();
-        let mut tx = self.app_pool.begin().await?;
-        self.accounts().lock_account_in(&mut tx, id).await?;
+        let mut tx = self.accounts().begin().await?;
         let account = self
             .accounts()
-            .account_state_in(&mut tx, id)
+            .lock_account_in(&mut tx, id)
             .await?
             .ok_or_else(|| anyhow!("Account not found"))?;
         let revision = Principal::from_account(&account)?.access_revision;
@@ -367,32 +342,26 @@ impl<C: RecordCodec> Repository<'_, C> {
                 },
             )
             .await?;
-        sqlx::query(ACCOUNT_TIERS_SCHEMA).execute(&mut *tx).await?;
-        if tier_id == access::FREE_TIER || role == Role::Guest {
-            sqlx::query("DELETE FROM account_tiers WHERE user_id=?")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        } else {
-            sqlx::query("INSERT INTO account_tiers(user_id,tier_id,admin_tier,grant_until,paid_until) VALUES(?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET tier_id=excluded.tier_id,admin_tier=excluded.admin_tier,grant_until=excluded.grant_until,paid_until=excluded.paid_until")
-                .bind(id)
-                .bind(&tier_id)
-                .bind(&sources.admin_tier)
-                .bind(sources.admin_until.and_then(|until| i64::try_from(until).ok()))
-                .bind(sources.paid.as_ref().and_then(|paid| i64::try_from(paid.until).ok()))
-                .execute(&mut *tx)
-                .await?;
-        }
-        audit(
-            &mut tx,
-            self,
-            "account_access_changed",
-            &json!({"user_id":id,
+        let row = (tier_id != access::FREE_TIER && role != Role::Guest).then(|| TierRow {
+            user_id: id.to_owned(),
+            tier_id: tier_id.clone(),
+            admin_tier: sources.admin_tier.clone(),
+            grant_until: sources.admin_until,
+            paid_until: sources.paid.as_ref().map(|paid| paid.until),
+        });
+        self.accounts()
+            .index_tier_in(&mut tx, id, row.as_ref())
+            .await?;
+        self.accounts()
+            .audit_in(
+                &mut tx,
+                "account_access_changed",
+                &json!({"user_id":id,
             "status":status,"role":role,"tier_id":tier_id,"tier_until":sources.admin_until,
             "granted_tier":granted,"paid_until":sources.paid.as_ref().map(|paid| paid.until),
             "catalog_models":sources.catalog_models,"access_revision":revision+1}),
-        )
-        .await?;
+            )
+            .await?;
         tx.commit().await?;
         Ok((account_view(&written)?, TierSources::of(&written)?))
     }
@@ -400,24 +369,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// decrypted), for the billing service. An account changed before this index existed
     /// appears at its next tier change.
     pub async fn accounts_above_free(&self) -> Result<Vec<TierRow>> {
-        sqlx::query(ACCOUNT_TIERS_SCHEMA)
-            .execute(self.app_pool)
-            .await?;
-        let rows: Vec<(String, String, String, Option<i64>, Option<i64>)> = sqlx::query_as(
-            "SELECT user_id,tier_id,admin_tier,grant_until,paid_until FROM account_tiers ORDER BY user_id",
-        )
-        .fetch_all(self.app_pool)
-        .await?;
-        Ok(rows
-            .into_iter()
-            .map(|(user_id, tier_id, admin_tier, grant, paid)| TierRow {
-                user_id,
-                tier_id,
-                admin_tier,
-                grant_until: grant.and_then(|v| u64::try_from(v).ok()),
-                paid_until: paid.and_then(|v| u64::try_from(v).ok()),
-            })
-            .collect())
+        self.accounts().accounts_above_free().await
     }
     pub async fn entitlement_tier(&self, id: &str) -> Result<Option<Tier>> {
         if !access::valid_id(id) {
@@ -478,7 +430,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         // File authority is published first; runtime tier revisions invalidate old grants.
         // Immediate: it reads before it writes (see `migrate_access_v1`).
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let mut tx = self.accounts().begin_immediate().await?;
         for (id, account) in self.accounts().all_account_states_in(&mut tx).await? {
             if account["tier_id"] != tier.id {
                 continue;
@@ -488,13 +440,13 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .bump_access_version_in(&mut tx, &id, revision)
                 .await?;
         }
-        audit(
-            &mut tx,
-            self,
-            "tier_changed",
-            &json!({"tier_id":tier.id,"revision":tier.revision}),
-        )
-        .await?;
+        self.accounts()
+            .audit_in(
+                &mut tx,
+                "tier_changed",
+                &json!({"tier_id":tier.id,"revision":tier.revision}),
+            )
+            .await?;
         tx.commit().await?;
         Ok(tier)
     }
@@ -940,14 +892,8 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// from its tier. Idempotent; an account already consistent is left untouched.
     pub async fn migrate_tiers_v2(&self) -> Result<()> {
         // Immediate: it reads before it writes (see `migrate_access_v1`).
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
-        let ids: Vec<String> = sqlx::query_scalar("SELECT user_id FROM user_accounts")
-            .fetch_all(&mut *tx)
-            .await?;
-        for id in ids {
-            let Some(account) = self.accounts().account_state_in(&mut tx, &id).await? else {
-                continue;
-            };
+        let mut tx = self.accounts().begin_immediate().await?;
+        for (id, account) in self.accounts().all_account_states_in(&mut tx).await? {
             let Some(tier) = account["tier_id"].as_str() else {
                 continue;
             };

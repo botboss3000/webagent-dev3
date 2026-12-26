@@ -1,8 +1,19 @@
-//! Borrowed transaction operations for Accounts records; Access supplies validated grants.
+//! Transaction operations for Accounts records; Access supplies validated grants.
 use crate::{AccountStatus, RecordCodec, Repository};
 use anyhow::{anyhow, ensure, Result};
 use serde_json::{json, Value};
 use sqlx::{Sqlite, Transaction};
+
+/// A write transaction on the database that holds the accounts. Its connection is private to this
+/// crate, so nothing but account records can be written in it. No `Deref` and no public field:
+/// either would let a caller put app.db statements here. Dropping it undoes its writes.
+#[must_use]
+pub struct AccountTransaction(pub(crate) Transaction<'static, Sqlite>);
+impl AccountTransaction {
+    pub async fn commit(self) -> Result<()> {
+        Ok(self.0.commit().await?)
+    }
+}
 
 /// Persisted authorization assignment supplied by Access, never evaluated by Accounts.
 pub struct AccessMutation<'a> {
@@ -61,6 +72,24 @@ pub(crate) fn state(value: &Value) -> Value {
     Value::Object(result)
 }
 impl<C: RecordCodec> Repository<'_, C> {
+    pub async fn begin(&self) -> Result<AccountTransaction> {
+        Ok(AccountTransaction(self.app_pool.begin().await?))
+    }
+    /// Takes the write lock first: for a transaction that reads before it writes (#743).
+    pub async fn begin_immediate(&self) -> Result<AccountTransaction> {
+        Ok(AccountTransaction(
+            self.app_pool.begin_with("BEGIN IMMEDIATE").await?,
+        ))
+    }
+    /// One account audit row in the caller's account transaction.
+    pub async fn audit_in(
+        &self,
+        tx: &mut AccountTransaction,
+        kind: &str,
+        payload: &Value,
+    ) -> Result<()> {
+        crate::repository::audit(&mut tx.0, self, kind, payload).await
+    }
     /// [`Self::account_state`] of a record the caller read itself (the `value` column of
     /// `user_accounts`), so that read can share one statement with other reads.
     pub fn account_state_of(&self, blob: &[u8]) -> Result<Value> {
@@ -85,6 +114,25 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .await?,
         )
     }
+    /// Changes when an account row is added (row count, highest rowid): a cache version for
+    /// [`Self::all_user_ids`].
+    pub async fn account_list_version(&self) -> Result<(i64, i64)> {
+        Ok(
+            sqlx::query_as("SELECT count(*),coalesce(max(rowid),0) FROM user_accounts")
+                .fetch_one(self.app_pool)
+                .await?,
+        )
+    }
+    /// Ids of accounts whose plain columns say guest (a guest's username is its id; not a test
+    /// account, not `admin`), without decrypting; the caller re-checks each record.
+    pub async fn guest_ids(&self) -> Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT user_id FROM user_accounts \
+             WHERE username=user_id AND is_test_account=0 AND user_id<>'admin'",
+        )
+        .fetch_all(self.app_pool)
+        .await?)
+    }
     pub async fn list_account_states(&self) -> Result<Vec<Value>> {
         Ok(self
             .list_account_records()
@@ -102,6 +150,8 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .await?;
         blobs.iter().map(|blob| self.unseal(blob)).collect()
     }
+    /// The account's state inside a caller's own app.db transaction (engine/host/services.rs).
+    /// An account transaction uses [`Self::lock_account_in`].
     pub async fn account_state_in(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
@@ -116,16 +166,22 @@ impl<C: RecordCodec> Repository<'_, C> {
             .map(|blob| Ok(state(&self.unseal(blob)?)))
             .transpose()
     }
-    pub async fn lock_account_in(&self, tx: &mut Transaction<'_, Sqlite>, id: &str) -> Result<()> {
-        crate::account_rows::lock(tx, id).await
+    /// Locks the account row and returns its state (`None`: no such account).
+    pub async fn lock_account_in(
+        &self,
+        tx: &mut AccountTransaction,
+        id: &str,
+    ) -> Result<Option<Value>> {
+        crate::account_rows::lock(&mut tx.0, id).await?;
+        self.account_state_in(&mut tx.0, id).await
     }
     pub async fn all_account_states_in(
         &self,
-        tx: &mut Transaction<'_, Sqlite>,
+        tx: &mut AccountTransaction,
     ) -> Result<Vec<(String, Value)>> {
         let rows: Vec<(String, Vec<u8>)> =
             sqlx::query_as("SELECT user_id,value FROM user_accounts")
-                .fetch_all(&mut **tx)
+                .fetch_all(&mut *tx.0)
                 .await?;
         rows.into_iter()
             .map(|(id, blob)| Ok((id, state(&self.unseal(&blob)?))))
@@ -134,7 +190,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// Caller retains its transaction until the Access audit/assignment work also succeeds.
     pub async fn apply_access_in(
         &self,
-        tx: &mut Transaction<'_, Sqlite>,
+        tx: &mut AccountTransaction,
         id: &str,
         update: AccessMutation<'_>,
     ) -> Result<Value> {
@@ -143,10 +199,10 @@ impl<C: RecordCodec> Repository<'_, C> {
             "Invalid account update"
         );
         ensure!(crate::valid_id(update.role), "Invalid account role");
-        self.lock_account_in(tx, id).await?;
+        crate::account_rows::lock(&mut tx.0, id).await?;
         let blob: Vec<u8> = sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(id)
-            .fetch_optional(&mut **tx)
+            .fetch_optional(&mut *tx.0)
             .await?
             .ok_or_else(|| anyhow!("Account not found"))?;
         let mut account = self.unseal(&blob)?;
@@ -215,30 +271,30 @@ impl<C: RecordCodec> Repository<'_, C> {
             account["generation"] = json!(uuid::Uuid::new_v4().to_string());
         }
         account["is_approved"] = json!(update.status == AccountStatus::Active);
-        crate::account_rows::update(tx, id, None, &self.seal(&account)?).await?;
+        crate::account_rows::update(&mut tx.0, id, None, &self.seal(&account)?).await?;
         let blob: Vec<u8> = sqlx::query_scalar("SELECT value FROM user_profiles WHERE user_id=?")
             .bind(id)
-            .fetch_one(&mut **tx)
+            .fetch_one(&mut *tx.0)
             .await?;
         let mut profile = self.unseal(&blob)?;
         profile["is_admin"] = json!(update.profile_is_admin);
         sqlx::query("UPDATE user_profiles SET value=? WHERE user_id=?")
             .bind(self.seal(&profile)?)
             .bind(id)
-            .execute(&mut **tx)
+            .execute(&mut *tx.0)
             .await?;
         Ok(state(&account))
     }
     pub async fn bump_access_version_in(
         &self,
-        tx: &mut Transaction<'_, Sqlite>,
+        tx: &mut AccountTransaction,
         id: &str,
         expected: u64,
     ) -> Result<()> {
-        self.lock_account_in(tx, id).await?;
+        crate::account_rows::lock(&mut tx.0, id).await?;
         let blob: Vec<u8> = sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
             .bind(id)
-            .fetch_one(&mut **tx)
+            .fetch_one(&mut *tx.0)
             .await?;
         let mut account = self.unseal(&blob)?;
         ensure!(
@@ -252,7 +308,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         account["access_revision"] = json!(expected
             .checked_add(1)
             .ok_or_else(|| anyhow!("Account revision overflow"))?);
-        crate::account_rows::update(tx, id, None, &self.seal(&account)?).await?;
+        crate::account_rows::update(&mut tx.0, id, None, &self.seal(&account)?).await?;
         Ok(())
     }
     /// Existing startup import only: Access owns which initial grant is supplied.

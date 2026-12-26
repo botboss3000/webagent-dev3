@@ -450,6 +450,30 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await?;
         blob.as_ref().map(|blob| self.unseal(blob)).transpose()
     }
+    /// The stored sign-in record `key`, whatever its state (callers compare generation and
+    /// end); `None` for any key that is not `auth:`.
+    pub async fn sign_in_record(&self, key: &str) -> Result<Option<Value>> {
+        if !key.starts_with("auth:") {
+            return Ok(None);
+        }
+        let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_optional(self.app_pool)
+            .await?;
+        blob.as_ref().map(|blob| self.unseal(blob)).transpose()
+    }
+    /// Whether the sign-in record `key` exists (no decryption, no expiry check).
+    pub async fn sign_in_exists(&self, key: &str) -> Result<bool> {
+        if !key.starts_with("auth:") {
+            return Ok(false);
+        }
+        Ok(
+            sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM docs WHERE key=?)")
+                .bind(key)
+                .fetch_one(self.app_pool)
+                .await?,
+        )
+    }
 }
 
 impl RegistrationMode {
