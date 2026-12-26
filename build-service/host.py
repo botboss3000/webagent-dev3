@@ -2725,6 +2725,16 @@ def broker_gate_tests(root,changed):
     # it reaches their users too (#467).
     other=[p.rsplit("/",1)[1]for p in changed if re.fullmatch(r"v3/build-service/[^/]+",p)and not p.endswith(".py")]
     if"scheduler-defaults.json"in other:reach|={"config","lifecycle"}
+    # A broker module that loads a reached one (host loads config, release, lifecycle ...) is reached too, so its
+    # tests run (#467 note 3: a config.py change skipped host's tests).
+    # Only real loads count (a load line, or a path built for a later load), not a file name in a list (install.py
+    # and host.py list nearly every module).
+    def loads(text):
+        lines="\n".join(l for l in text.splitlines()if re.search(r"spec_from_file_location|sibling\(|import_module\(|\bload\(|with_name\(|_module_root\s*/",l))
+        return set(re.findall(r"(?:sibling|import_module)\(\s*[\"'](\w+)[\"']|[\"'/](\w+)\.py[\"']",lines))
+    mods={p.stem:{a or b for a,b in loads(p.read_text(errors="replace"))}for p in (Path(root)/"v3/build-service").glob("*.py")}
+    while more:={m for m,used in mods.items()if m not in reach and used&reach}:
+        reach|=more
     if not reach and not other:return[]
     refs={};readers=set()  # readers run themselves only: their importers do not read the changed file
     for path in sorted((Path(root)/"v3/tests").glob("test_*.py")):

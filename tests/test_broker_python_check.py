@@ -148,6 +148,25 @@ class ReleaseGateTests(unittest.TestCase):
             self.assertEqual(gate("scheduler-defaults.json"), ["test_cfg"])
             self.assertEqual(gate("compiler.Dockerfile"), [])
 
+    def test_a_module_loaded_by_another_reaches_the_loaders_tests(self):
+        # #467 note 3: host.py loads config.py by path, so a config.py change runs host's tests.
+        with tempfile.TemporaryDirectory() as temp:
+            service = Path(temp, "v3/build-service"); service.mkdir(parents=True)
+            (service / "host.py").write_text('config = load("config.py")\n')
+            (service / "config.py").write_text("X = 1\n")
+            tests = Path(temp, "v3/tests"); tests.mkdir(parents=True)
+            (tests / "test_host.py").write_text("host = load('host.py')\n")
+            (tests / "test_other.py").write_text("import json\n")
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/config.py"]), ["test_host"])
+            (service / "scheduler.py").write_text('ownership = sibling("ownership")\n')
+            (service / "ownership.py").write_text("X = 1\n")
+            (tests / "test_sched.py").write_text("scheduler = load('scheduler.py')\n")
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/ownership.py"]), ["test_sched"])
+            # The path built on one line and loaded on the next (host.py loads release.py so).
+            (service / "host.py").write_text('_f = _module_root / "release.py"\nspec = spec_from_file_location("r", _f)\n')
+            (service / "release.py").write_text("X = 1\n")
+            self.assertEqual(host.broker_gate_tests(Path(temp), ["v3/build-service/release.py"]), ["test_host"])
+
     # Tests that name build-service but need no broker gate, each with why. Keep it short.
     GATE_EXCEPTIONS = {}
 

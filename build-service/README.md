@@ -152,6 +152,9 @@ the live checkout or containers by hand. All commands below run **on the server*
    a test that lists the broker folder (`glob`, `rglob`, `iterdir`, `listdir`, `scandir`, `walk` on a line naming
    `build-service` or a name assigned it) runs for any broker module change, #467, and one that lists the folder of a
    named broker file (`folder = PATH.parent`) too, but without the tests that import it);
+   a broker module that loads a reached one (a `spec_from_file_location`, `sibling(`, `import_module(` or `load(` line
+   naming it, or a `with_name(` or `_module_root /` line building its path; a file name in a list does not count) is reached too, so an `ownership.py` change also runs the tests of
+   `scheduler.py` and `host.py`, #467 note 3, 12-25;
    a changed broker file that is not Python reaches the tests that name it (`reads_file`): `scheduler-defaults.json`
    also reaches the users of `config.py` and `lifecycle.py`, which read it, and `README.md` only the tests that read
    the broker's own README (`read_text`/`read_bytes`/`open` on a line naming `build-service/README.md`, a name
