@@ -290,8 +290,8 @@ function salon(){
     if((y<=-150||x<-62||x>164)&&y<-104&&y>-176&&x>-98&&x<200)return{tap(){WS.forEach(q=>{const d=abs(q.x-x);if(d<70)q.s.v+=(q.x<x?-1:1)*(1-d/70)*5})}};
     if(big){if(abs(x-462)<58&&y<4&&y>-96)return{tap(){foun=3.4}};}};
   E.moment=[12,-60];E.beats=[.8,2,2.9,4.1];
-  /* a small taste of the hair salon demo further down: the line is a chat input as the chat designer
-   * makes them, its look changes with the bubbles, and three little pages show where a chat can sit */
+  /* a small taste of the hair salon demo further down: the looks change the answer, the
+   * staff's messages and the lettering of the line, and three little pages show where a chat can sit */
   const LK=[['soft','Soft'],['playful','Playful'],['bold','Bold'],['minimal','Minimal']],AT=[['floating','Floating'],['panel','Side panel'],['page','In the page']];
   E.kit=({hero,play,restyle})=>{
     const D=document.createElement('div'),B=document.createElement('div');let k=0,picked=false,near=false,key='';D.className='desk';B.className='dk';B.setAttribute('role','group');B.setAttribute('aria-label','Marlow’s chat: its look, and where it sits');

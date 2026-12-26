@@ -984,7 +984,7 @@ if(hero&&cv){
 
   /* ---------- the story: a line types, travels, is answered, and makes way ---------- */
   /* f is the whole line, so that it has its final size from the first letter */
-  const words=(e,s,f=s)=>{dress(e);e.text=s;e.full=f;const k=f+(uz-ux),end=e.desk?52:6;if(k!==e.fit){e.fit=k;const z=e.word.style;z.setProperty('--z',1);e.word.textContent=f;z.setProperty('--z',clamp((uz-ux-end)/(e.word.offsetWidth||1),e.desk?.4:.5,1).toFixed(3))}e.word.textContent=s;if(e===lot(at)&&!mo)sky2()};
+  const words=(e,s,f=s)=>{dress(e);e.text=s;e.full=f;const k=f+(uz-ux);if(k!==e.fit){e.fit=k;const z=e.word.style;z.setProperty('--z',1);e.word.textContent=f;z.setProperty('--z',clamp((uz-ux-6)/(e.word.offsetWidth||1),.5,1).toFixed(3))}e.word.textContent=s;if(e===lot(at)&&!mo)sky2()};
   const wide2=e=>e.word?.offsetWidth||0;
   function walk(to,d,f){at=to;pins();if(reduced()){cam=to;f?.();still();return}
     /* on the still street one business fades away and the next fades in */
@@ -1000,7 +1000,7 @@ if(hero&&cv){
     if(cv.animate&&!reduced()){for(const e of [cv,h1,ghost,bubs,...hero.querySelectorAll('.desk')])e.animate([{opacity:0},{opacity:1}],{duration:600,easing:'ease-out'});
       sky.forEach((e,i)=>e.animate([{backgroundColor:was2[i]},{backgroundColor:getComputedStyle(e).backgroundColor}],{duration:600,easing:'ease-out'}))}
     f?.()}
-  const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+(form.dataset.at=lot(at).id)};
+  const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+lot(at).id};
   async function ask(e,me){
     const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);
     if(e.text!==q||!e.asked){words(e,'');await rest(120);if(me!==run)return;

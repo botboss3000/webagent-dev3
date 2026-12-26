@@ -343,10 +343,9 @@ for (const [width, height] of [[1440, 900], [390, 844]]) {
 }
 
 for (const [width, height, fit] of [[1440, 900, 'side'], [1280, 720, 'side'], [820, 1180, 'over'], [390, 844, 'over'], [390, 664, 'below']]) {
-  test(`On the street the hair salon has a styled chat input, looks to pick and three places at ${width}x${height}`, { timeout: 60000 }, async () => {
+  test(`On the street the hair salon has looks to pick and three places at ${width}x${height}`, { timeout: 60000 }, async () => {
     const page = await open(width, height), street = page.locator('.hero');
     await page.waitForFunction(() => document.querySelectorAll('.hd').length === 12);
-    assert.equal(await street.locator('.snd').isVisible(), false, 'the other businesses keep the plain line');
     await page.evaluate(() => document.querySelector('.lots').children[5].click());
     await page.waitForFunction(() => { const bubble = document.querySelector('.bb.b-salon'); return bubble && getComputedStyle(bubble).visibility === 'visible' && Number(bubble.style.opacity) === 1; }, null, { timeout: 15000 });
     await street.getByRole('button', { name: 'Bold look' }).click();
@@ -354,13 +353,17 @@ for (const [width, height, fit] of [[1440, 900, 'side'], [1280, 720, 'side'], [8
     const seen = await page.evaluate(() => {
       const box = (selector) => { const { left, top, right, bottom } = document.querySelector(selector).getBoundingClientRect(); return { left, top, right, bottom }; };
       return { look: document.querySelector('.hero').dataset.look, fit: document.querySelector('.desk').dataset.fit, bubble: box('.bb.b-salon'), desk: box('.dk'), line: box('.say'),
-        paper: ['.bb.b-salon', '.dk-p u'].map((selector) => getComputedStyle(document.querySelector(selector)).backgroundColor), wide: document.documentElement.scrollWidth };
+        paper: ['.bb.b-salon', '.dk-p u'].map((selector) => getComputedStyle(document.querySelector(selector)).backgroundColor), wide: document.documentElement.scrollWidth,
+        staff: getComputedStyle(document.querySelector('.stf.b-salon .sta')).backgroundColor, font: getComputedStyle(document.querySelector('.wo.q-salon')).fontFamily, plain: getComputedStyle(document.querySelector('.say'), '::before').content };
     });
     assert.equal(seen.look, 'bold', 'a picked look stays');
     assert.equal(seen.fit, fit);
     assert.equal(seen.paper[0], seen.paper[1], 'the bubble and the little pages wear the same look');
     assert.ok(seen.desk.left >= 0 && seen.desk.right <= width && seen.desk.bottom <= height && seen.desk.top >= seen.line.bottom, JSON.stringify(seen));
     assert.ok(seen.desk.right <= seen.bubble.left || seen.desk.left >= seen.bubble.right || seen.desk.bottom <= seen.bubble.top || seen.desk.top >= seen.bubble.bottom, `nothing overlaps: ${JSON.stringify(seen)}`);
+    assert.equal(seen.staff, seen.paper[0], 'and so do the staff messages');
+    assert.match(seen.font, /Space Grotesk/, 'the line takes the lettering');
+    assert.equal(seen.plain, 'none', 'and stays plain text, as in the other scenes');
     assert.equal(seen.wide, width);
     await street.getByRole('button', { name: 'In the page: see it in the demo' }).click();
     await page.waitForFunction(() => window.viewNow() === 'Hair salon', null, { timeout: 10000 });

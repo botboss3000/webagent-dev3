@@ -1695,34 +1695,22 @@ body.rm .step{display:none}
 .lots button::before{content:"";width:8px;height:8px;border-radius:9px;background:var(--ink);opacity:.32;transition:width .45s cubic-bezier(.3,1.3,.5,1),opacity .3s,background .3s}
 .lots button[aria-pressed=true]::before{width:24px;opacity:1;background:var(--sc)}
 @media (max-width:759px){.lots{display:none}}
-/* Marlow on the street: the line is a chat input from the chat designer, with its handles, and beside the
- * building are four looks and three little pages. --la accent, --lb paper, --lf ink, --ll line, --lr input corners */
-.hero{--la:#0e7c66;--lb:#fff;--lf:#13302a;--ll:#9ed3b4;--lr:28px;--lm:7px}
-.hero[data-look=playful]{--la:#c2255c;--lb:#fff3f7;--lf:#4a1230;--ll:#f0a3bf;--lr:28px;--lm:9px}
-.hero[data-look=bold]{--la:#c2410c;--lb:#15201d;--lf:#eef7f2;--ll:#c2410c;--lr:6px;--lm:1px}
-.hero[data-look=minimal]{--la:#3b5bdb;--lb:#fff;--lf:#1b2550;--ll:#c3cff6;--lr:14px;--lm:4px}
-.hero[data-look=playful] .b-salon{--ff:Nunito,Inter,sans-serif;--br:28px}
-.hero[data-look=bold] .b-salon{--ff:"Space Grotesk",Inter,sans-serif;--br:4px}
-.hero[data-look=minimal] .b-salon{--ff:Inter,sans-serif;--br:16px 16px 16px 3px}
+/* Marlow on the street: beside the building are four looks, which the bubbles wear and the line takes its
+ * lettering from, and three little pages. --la accent, --lb paper, --lf ink, --ll line, --lm corners in the little pages */
+.hero{--la:#0e7c66;--lb:#fff;--lf:#13302a;--ll:#9ed3b4;--lm:7px}
+.hero[data-look=playful]{--la:#c2255c;--lb:#fff3f7;--lf:#4a1230;--ll:#f0a3bf;--lm:9px}
+.hero[data-look=bold]{--la:#c2410c;--lb:#15201d;--lf:#eef7f2;--ll:#c2410c;--lm:1px}
+.hero[data-look=minimal]{--la:#3b5bdb;--lb:#fff;--lf:#1b2550;--ll:#c3cff6;--lm:4px}
+.hero[data-look=playful] .b-salon{--ff:Nunito,Inter,sans-serif;--qr:20px;--ar:20px;--br:28px}
+.hero[data-look=bold] .b-salon{--qr:3px;--ar:3px;--ff:"Space Grotesk",Inter,sans-serif;--br:4px}
+.hero[data-look=minimal] .b-salon{--qr:12px 12px 2px 12px;--ar:12px 12px 12px 2px;--ff:Inter,sans-serif;--br:16px 16px 16px 3px}
 .hero[data-look] .b-salon{--b1:var(--lb);--b2:var(--lf);--b3:var(--ll);--sb:var(--la);--sf:#fff;--rb:var(--lb);--rf:var(--lf)}
 .hero[data-look] .bb.b-salon,.hero[data-look] .stf.b-salon p{transition:background-color .4s,color .4s,border-radius .4s,box-shadow .4s}
-.hero[data-look] .stf.b-salon .stq,.hero[data-look] .stf.b-salon .sta{transition:opacity .35s,transform .6s cubic-bezier(.2,1.5,.4,1),background-color .4s,color .4s}
+.hero[data-look] .stf.b-salon .stq{border-radius:var(--qr,14px 14px 4px 14px)}.hero[data-look] .stf.b-salon .sta{border-radius:var(--ar,14px 14px 14px 4px);box-shadow:0 0 0 1.5px var(--ll)}
+.hero[data-look] .stf.b-salon .stq,.hero[data-look] .stf.b-salon .sta{transition:border-radius .4s,box-shadow .4s,opacity .35s,transform .6s cubic-bezier(.2,1.5,.4,1),background-color .4s,color .4s}
 .hero[data-look=playful] .q-salon{--qw:700;--qf:Nunito,Inter,sans-serif}
 .hero[data-look=bold] .q-salon{--qw:600;--qs:.84;--qf:"Space Grotesk",Inter,sans-serif}
 .hero[data-look=minimal] .q-salon{--qw:500;--qs:.82;--qf:Inter,sans-serif}
-.say::before,.say::after{content:"";position:absolute;pointer-events:none;opacity:0;transition:opacity .4s,background-color .4s,border-radius .4s,box-shadow .4s}
-.say::before{z-index:-1;inset:-5px -8px 3px -18px;border-radius:var(--lr);background:var(--lb);box-shadow:inset 0 0 0 1.5px var(--ll),0 16px 30px -20px rgba(20,40,60,.6)}
-/* the designer's frame round whatever is picked */
-.say::after{inset:-10px -13px -2px -23px;border:1.5px dashed var(--la);--k:linear-gradient(var(--la) 0 0);background:var(--k) 0 0/7px 7px,var(--k) 100% 0/7px 7px,var(--k) 0 100%/7px 7px,var(--k) 100% 100%/7px 7px;background-repeat:no-repeat;background-origin:border-box;background-clip:border-box}
-.say[data-at=salon]::before{opacity:1;transition-delay:.35s,0s,0s,0s}.say[data-at=salon]::after{opacity:.75;transition-delay:.35s,0s,0s,0s}
-.hero[data-look=minimal] .say::before{border-radius:3px;box-shadow:inset 0 -2px 0 var(--la);background:color-mix(in srgb,var(--lb) 72%,transparent)}
-.say[data-at=salon] input,.say[data-at=salon] .gh .wo.q-salon{color:var(--lf)}
-.say[data-at=salon] input{padding-right:52px;caret-color:var(--la)}
-.say[data-at=salon] .wo.q-salon::after{background:var(--la)}
-.say .snd{position:absolute;right:0;top:3px;width:40px;height:40px;display:none;place-items:center;padding:0;border:0;border-radius:var(--lr);background:var(--la);color:#fff;transition:background-color .4s,border-radius .4s}
-.say[data-at=salon] .snd{display:grid}
-.say .snd svg{width:20px;height:20px;fill:currentColor}
-.hero[data-look=minimal] .snd{background:none;color:var(--la)}
 .desk{position:absolute;inset:0;z-index:2;overflow:hidden;pointer-events:none;visibility:hidden}
 .dk{position:absolute;left:0;top:0;width:330px;display:grid;gap:10px;color:var(--ink);will-change:transform}
 .dk-l{display:flex;align-items:center;font:600 13px/1 Inter,sans-serif}
@@ -1749,11 +1737,11 @@ body.rm .step{display:none}
 .dk-p [data-at=page] b{display:none}.dk-p [data-at=page] b+b{display:block;width:44%}
 .dk button:active{transform:scale(.96)}
 @media (hover:hover){.dk-p button:hover{transform:translateY(-3px)}.dk-l button:hover i{transform:scale(1.12)}}
-.dk button:focus-visible,.snd:focus-visible{outline:2.5px solid var(--ink);outline-offset:2px;border-radius:10px}
+.dk button:focus-visible{outline:2.5px solid var(--ink);outline-offset:2px;border-radius:10px}
 /* no room beside the building: under the line, or below the building on a short screen, over the whole width */
 .desk:not([data-fit=side]) .dk{left:max(20px,calc(50% - 270px));width:min(calc(100% - 40px),430px)}
 .desk:not([data-fit=side]) .dk{gap:4px}
-@media (max-width:759px){.dk-p i{height:70px}.desk[data-fit=below] .dk{gap:0}.desk[data-fit=below] .dk-p i{height:52px}.desk[data-fit=below] .dk-p button{gap:5px}.desk[data-fit=below] .dk-p [data-at=floating] u{height:33px;width:34px}.desk[data-fit=below] .dk-p [data-at=page] u{height:27px;bottom:5px}.desk[data-fit=below] .dk-p s:nth-child(2){top:15px;height:5px}.desk[data-fit=below] .dk-p b{height:5px}.desk[data-fit=below] .dk-p u::before{height:6px}.desk[data-fit=below] .dk-l button{height:36px}.hero[data-desk-below] .stf.b-salon{display:none}.say::after{inset:-9px -7px -2px -16px}.say::before{inset:-5px -3px 3px -12px}}
+@media (max-width:759px){.dk-p i{height:70px}.desk[data-fit=below] .dk{gap:0}.desk[data-fit=below] .dk-p i{height:52px}.desk[data-fit=below] .dk-p button{gap:5px}.desk[data-fit=below] .dk-p [data-at=floating] u{height:33px;width:34px}.desk[data-fit=below] .dk-p [data-at=page] u{height:27px;bottom:5px}.desk[data-fit=below] .dk-p s:nth-child(2){top:15px;height:5px}.desk[data-fit=below] .dk-p b{height:5px}.desk[data-fit=below] .dk-p u::before{height:6px}.desk[data-fit=below] .dk-l button{height:36px}.hero[data-desk-below] .stf.b-salon{display:none}}
 @media (prefers-color-scheme:dark){
   .hero{--lb:#17352c;--lf:#e3f4e8;--ll:#4f9c82}
   .hero[data-look=playful]{--la:#e0457f;--lb:#3a1427;--lf:#ffe3ec;--ll:#a14468}
@@ -1761,7 +1749,7 @@ body.rm .step{display:none}
   .hero[data-look=minimal]{--la:#5b78ee;--lb:#1a2140;--lf:#e4e9ff;--ll:#4a5fb8}
   .dk-p i{background:#dfeee6}.dk-p s{background:#9dbcae}
 }
-@media (prefers-reduced-motion:reduce){.say::before,.say::after,.say .snd,.dk *,.hero[data-look] .b-salon,.hero[data-look] .b-salon p{transition:none!important}}
+@media (prefers-reduced-motion:reduce){.dk *,.hero[data-look] .b-salon,.hero[data-look] .b-salon p{transition:none!important}}
 @media (min-width:1000px){
   .counter{height:104px;margin-top:6px}
   .stf{width:min(100%,620px);font-size:15px}
