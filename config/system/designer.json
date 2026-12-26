@@ -1,6 +1,6 @@
 {
   "_instructions": "The Designer the Chat designer's Ask tab talks to (docs/designer-agent.md): the built-in agent shared_designer. enabled false hides the Ask tab.",
-  "enabled": false,
+  "enabled": true,
   "member_pictures_per_day": 3,
   "member_pictures_per_week": 9
 }
