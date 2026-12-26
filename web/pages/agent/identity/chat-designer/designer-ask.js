@@ -368,6 +368,13 @@ export function createAsk(host) {
 
   function arrive(mine, proposal) {
     const key = mine.key;
+    // A no-change answer (an empty patch): its reason is the one result line, with nothing to apply or undo.
+    if (!Object.keys(proposal.patch || {}).length) {
+      end();
+      results.set(key, {summary: proposal.summary || ''});
+      host.onChange();
+      return;
+    }
     // Other parts, templates, Reset and Undo stay usable during the lock, so the check runs every time.
     const late = editedSince(mine.before, host.draft(), proposal.patch);
     end();

@@ -171,14 +171,24 @@ try{
   await pop.locator('.cd-ask-undo').click();
   await until(()=>shelf.isHidden(),'Undo empties the draft again');
 
+  // A no-change answer (an empty patch): its reason is the one result line, with no Undo, no chips and no draft.
+  await sendText('Make the text blink');
+  rid=await lastRun();
+  await page.evaluate(r=>propose(r,{},'No setting makes text blink; nothing was changed.',['Rounder']),rid);
+  await pop.locator('.cd-ask-result').waitFor();
+  assert.match(await pop.locator('.cd-ask-summary').textContent(),/nothing was changed/);
+  assert.equal(await pop.locator('.cd-ask-undo, .cd-ask-chip, .cd-ask-changed').count(),0,'a no-change answer offers nothing to undo or follow');
+  assert.equal(await page.locator('.cd-host [data-designer-busy]').count(),0,'unlocked at the no-change answer');
+  assert.equal(await shelf.isHidden(),true,'a no-change answer leaves the draft as it was');
+
   // A follow-up continues the same session; a chip runs as a new request.
   await sendText('A bit more');
-  await until(()=>calls('^/sessions/d1/messages$').then(n=>n===2),'the follow-up goes to the same session');
+  await until(()=>calls('^/sessions/d1/messages$').then(n=>n===3),'the follow-up goes to the same session');
   rid=await lastRun();
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:2}}}}},'Squarer still.',['Rounder']),rid);
   await pop.locator('.cd-ask-chip').first().waitFor();
   await pop.locator('.cd-ask-chip').first().click();
-  await until(()=>calls('^/sessions/d1/messages$').then(n=>n===3),'the chip sends a new request');
+  await until(()=>calls('^/sessions/d1/messages$').then(n=>n===4),'the chip sends a new request');
   const chipText=await page.evaluate(()=>stub.calls.filter(c=>c.url==='/sessions/d1/messages').at(-1).body.text);
   assert.ok(chipText.startsWith('Rounder\n'),'the chip is the request: '+chipText.slice(0,40));
 

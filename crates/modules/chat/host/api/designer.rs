@@ -69,19 +69,26 @@ async fn create_for(
     designer: Option<String>,
     body: &DesignerSessionBody,
 ) -> Api {
-    let designer = designer.ok_or_else(absent)?;
+    let Some(designer) = designer else {
+        return Err(session_refused("off"));
+    };
     if identity["_role"] == "guest" {
-        return Err(absent());
+        return Err(session_refused("guest"));
     }
     // A hidden session's runs decide only the Designer's own tools (`DESIGNER_RUN_TOOLS`, read
     // from the session's mark), so other tools on for the agent are left out, not refused. The
     // log names them for the owner, who may want them off anyway.
-    let beyond = tools_beyond(app, &designer).await?;
-    if !beyond.is_empty() {
-        tracing::info!(
+    // Only for this log line: a failed read never refuses the person.
+    match tools_beyond(app, &designer).await {
+        Ok(beyond) if !beyond.is_empty() => tracing::info!(
             tools = beyond.join(","),
             "Designer agent: tools beyond its own are left out of its hidden sessions"
-        );
+        ),
+        Ok(_) => {}
+        Err(ApiError(status, _)) => tracing::warn!(
+            %status,
+            "Designer agent: its tool listing could not be read; the session is made anyway"
+        ),
     }
     create_with(app, identity, &designer, body).await
 }
@@ -110,6 +117,12 @@ fn absent() -> ApiError {
     ApiError(StatusCode::NOT_FOUND, "Designer unavailable".into())
 }
 
+/// [`absent`] for a session request, logging which check refused (never who asked or what they wrote).
+fn session_refused(check: &'static str) -> ApiError {
+    tracing::info!(check, "Designer session refused");
+    absent()
+}
+
 /// A strictly increasing millisecond stamp for each session made, so sessions made in the same millisecond still
 /// have a certain order (the API is one process; after a restart the clock is past the last stamp).
 fn next_order() -> i64 {
@@ -134,7 +147,7 @@ async fn create_with(
     body: &DesignerSessionBody,
 ) -> Api {
     if identity["_role"] == "guest" {
-        return Err(absent());
+        return Err(session_refused("guest"));
     }
     let element = body.element.trim();
     if element.is_empty()
@@ -152,7 +165,7 @@ async fn create_with(
         .await
         .is_ok_and(|r| r["can_manage"] == true);
     if !manages {
-        return Err(absent());
+        return Err(session_refused("manages"));
     }
     // The person's message limits with the Designer, before anything is made (no model call either).
     // The built-in Designer lets the person in at its Member level for their own hidden chats, which
@@ -162,10 +175,11 @@ async fn create_with(
     } else {
         app.store.live_access(&user, designer).await
     };
-    let access = access
-        .ok()
-        .filter(|access| access.admitted())
-        .ok_or_else(absent)?;
+    let access = match access {
+        Ok(access) if access.admitted() => access,
+        Ok(_) => return Err(session_refused("not_admitted")),
+        Err(_) => return Err(session_refused("access_error")),
+    };
     crate::api::agent_members::enforce_turn_limits(
         app,
         &user,
@@ -262,11 +276,11 @@ fn check_proposal(base: &Value, saved: &Value, args: &ProposeArgs) -> Result<Vec
     {
         return Err("A summary of at most 200 characters and up to 3 chips of 60".into());
     }
-    let patch = args
-        .patch
-        .as_object()
-        .filter(|patch| !patch.is_empty())
-        .ok_or("patch must be a non-empty object")?;
+    let patch = args.patch.as_object().ok_or("patch must be an object")?;
+    // An empty patch is a no-change answer: the summary says why, and the page shows only that line.
+    if patch.is_empty() {
+        return Ok(Vec::new());
+    }
     let mut merged = saved.as_object().cloned().unwrap_or_default();
     webagent_chat::agent_config::merge_design_patch(&mut merged, patch);
     let merged = Value::Object(merged);
@@ -905,7 +919,13 @@ pub(crate) mod tests {
                 "{outside}"
             );
         }
-        assert!(check_proposal(&base, &json!({}), &propose(json!({}))).is_err());
+        // An empty patch is a no-change answer (it needs a summary like any other); a patch that is not an
+        // object is still refused.
+        assert_eq!(
+            check_proposal(&base, &json!({}), &propose(json!({}))),
+            Ok(Vec::new())
+        );
+        assert!(check_proposal(&base, &json!({}), &propose(json!([]))).is_err());
         let mut long = propose(json!({"styles": {}}));
         long.chips = vec!["a".into(), "b".into(), "c".into(), "d".into()];
         assert!(check_proposal(&base, &json!({}), &long).is_err());
@@ -2064,6 +2084,12 @@ pub(crate) mod tests {
         app.store.ensure_designer_agent().await.unwrap();
         let (other, identity, mine) = member_with_agent(&app, "ondesigner").await;
         let user = identity["_user_id"].as_str().unwrap().to_owned();
+        // The tool listing `create_for` reads first, from the ordinary member's own scoped store: it must work
+        // there (before the fix, an error in it was the person's 404, with no log line).
+        assert!(
+            tools_beyond(&other, AGENT).await.is_ok(),
+            "the listing reads from a member's store"
+        );
         let made = create_for(&other, &identity, Some(AGENT.into()), &body(&mine))
             .await
             .unwrap()

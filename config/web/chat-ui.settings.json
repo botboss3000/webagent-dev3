@@ -131,7 +131,7 @@
     },
     {
       "id": "web.composer.radius_px",
-      "description": "Corner rounding of the message box in pixels.",
+      "description": "Corner rounding of the message box in pixels. One number for every corner (0 to 64), \"pill\", or four [top-left, top-right, bottom-right, bottom-left].",
       "type": "integer",
       "pointer": "/components/composer/{layer}/surface/radius_px",
       "overlay_pointer": "/composer/{layer}/surface/radius_px",
@@ -261,7 +261,7 @@
     },
     {
       "id": "web.composer.margin_px",
-      "description": "Gap in pixels between the message box and the chat panel edges.",
+      "description": "Gap in pixels between the message box and the chat panel edges: one number for every side, or four [top, right, bottom, left] (each 0 to 64). To change one side, keep the other three as they are.",
       "type": "integer",
       "pointer": "/components/composer/{layer}/surface/margin_px",
       "overlay_pointer": "/composer/{layer}/surface/margin_px",
@@ -735,7 +735,7 @@
     },
     {
       "id": "web.bubble.user_radius",
-      "description": "Corner rounding of my own message bubbles.",
+      "description": "Corner rounding of my own message bubbles. One number for every corner (0 to 64), \"pill\", or four [top-left, top-right, bottom-right, bottom-left].",
       "type": "integer",
       "pointer": "/components/bubble.user/{layer}/user/surface/radius_px",
       "overlay_pointer": "/bubble.user/{layer}/user/surface/radius_px",
@@ -766,7 +766,7 @@
     },
     {
       "id": "web.bubble.user_padding",
-      "description": "Space inside my own message bubbles, in pixels.",
+      "description": "Space inside my own message bubbles, in pixels: one number for every side, or two [top and bottom, left and right] (each 0 to 64).",
       "type": "integer",
       "pointer": "/components/bubble.user/{layer}/user/surface/padding_px",
       "overlay_pointer": "/bubble.user/{layer}/user/surface/padding_px",
@@ -890,7 +890,7 @@
     },
     {
       "id": "web.bubble.agent_radius",
-      "description": "Corner rounding of the agent's reply bubbles.",
+      "description": "Corner rounding of the agent's reply bubbles. One number for every corner (0 to 64), \"pill\", or four [top-left, top-right, bottom-right, bottom-left].",
       "type": "integer",
       "pointer": "/components/bubble.agent/{layer}/agent/surface/radius_px",
       "overlay_pointer": "/bubble.agent/{layer}/agent/surface/radius_px",
@@ -978,7 +978,7 @@
     },
     {
       "id": "web.header.sidebar_radius",
-      "description": "Corner rounding of the sidebar button in the chat header.",
+      "description": "Corner rounding of the sidebar button in the chat header. One number for every corner (0 to 64), \"pill\", or four [top-left, top-right, bottom-right, bottom-left].",
       "type": "integer",
       "pointer": "/components/header/{layer}/controls/sidebar/surface/radius_px",
       "overlay_pointer": "/header/{layer}/controls/sidebar/surface/radius_px",
@@ -1066,7 +1066,7 @@
     },
     {
       "id": "web.header.session_title_radius",
-      "description": "Corner rounding of the session title button in the chat header.",
+      "description": "Corner rounding of the session title button in the chat header. One number for every corner (0 to 64), \"pill\", or four [top-left, top-right, bottom-right, bottom-left].",
       "type": "integer",
       "pointer": "/components/header/{layer}/controls/session-title/surface/radius_px",
       "overlay_pointer": "/header/{layer}/controls/session-title/surface/radius_px",
@@ -1154,7 +1154,7 @@
     },
     {
       "id": "web.header.more_radius",
-      "description": "Corner rounding of the more button in the chat header.",
+      "description": "Corner rounding of the more button in the chat header. One number for every corner (0 to 64), \"pill\", or four [top-left, top-right, bottom-right, bottom-left].",
       "type": "integer",
       "pointer": "/components/header/{layer}/controls/more/surface/radius_px",
       "overlay_pointer": "/header/{layer}/controls/more/surface/radius_px",
@@ -1278,7 +1278,7 @@
     },
     {
       "id": "web.frame.radius_px",
-      "description": "Corner rounding of the chat panel card in pixels.",
+      "description": "Corner rounding of the chat panel card in pixels. One number for every corner (0 to 64), \"pill\", or four [top-left, top-right, bottom-right, bottom-left].",
       "type": "integer",
       "pointer": "/components/frame/{layer}/surface/radius_px",
       "overlay_pointer": "/frame/{layer}/surface/radius_px",
@@ -1310,7 +1310,7 @@
     },
     {
       "id": "web.frame.margin_px",
-      "description": "Gap in pixels between the chat panel card and the window, so the page shows round it.",
+      "description": "Gap in pixels between the chat panel card and the window, so the page shows round it: one number for every side, or four [top, right, bottom, left] (each 0 to 64). To change one side, keep the other three as they are.",
       "type": "integer",
       "pointer": "/components/frame/{layer}/surface/margin_px",
       "overlay_pointer": "/frame/{layer}/surface/margin_px",

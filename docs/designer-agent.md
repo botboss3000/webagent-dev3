@@ -139,6 +139,9 @@ the administrator included, cannot read the session.
   - `patch` is a JSON merge patch over the designed agent's saved `web` look. The saved look plus the patch must
     pass the same validator as a save. That document holds only components and styles, so rights (`controls`),
     prompts, abilities and models cannot be named.
+  - An empty patch `{}` is a no-change answer, for when no setting can do what was asked: the page shows only its
+    summary as the result line (no Undo, no chips) and unlocks the element. The instructions say to make a best guess
+    otherwise.
   - It saves nothing. It stores `module_state("designer:<sid>")` with
     `{proposal_id, request_id (the run id), element, actor_id, target_agent, session_id, patch, summary, chips,
     removes, expires_at (+300 s)}`.
@@ -218,6 +221,9 @@ The setup it is made with; an administrator may change it afterwards (except ope
 
 - **Access** (Identity): app-login members off, visitor access off, share link off, conversations private. Its
   only member is its owner. Who may use it from the Ask tab is checked by `live_access` (docs above).
+- **Refusals**: a session request refused for being off, a guest, not managing the designed agent, or not being let
+  in logs which check refused (`Designer session refused`, `check=…`), never who asked or what they wrote. Reading the
+  Designer's tool list is only for a log line: when it fails the session is still made.
 - **Tools**: hidden sessions use only its own six (`designer_propose`, `designer_read_element`,
   `designer_add_picture`, `generate_image`, `list_skills`, `load_skill`), whatever else is on for the agent; those
   six must be on. Other tools on are left out and named in the log.
