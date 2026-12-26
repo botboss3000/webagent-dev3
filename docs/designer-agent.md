@@ -156,9 +156,9 @@ the administrator included, cannot read the session.
   message before any run. The turn is counted when the message is sent; a rejected message stays counted toward the
   daily and weekly limits, and acceptance does not count it twice. A review that failed (`review_error`) gives the
   message back (`review_outcome::uncount`, docs/manager.md), unless a model did answer and that answer was refused,
-  unreadable or broken off: the message itself can cause that, so it stays counted.
+  unreadable, broken off or not sure: the message itself can cause that, so it stays counted.
   The review's record (`manager_review:<id>`, `manager_pending:<session>`) belongs to the hidden session and is erased
-  with it after 24 hours. The judge uses the Manager role of the agent owner's models. `review_staff` false spares the
+  with it after 24 hours. The judge uses the Message review job of the agent owner's models (its decision model, then its text model). `review_staff` false spares the
   owner and members added by hand; everyone else is reviewed. The Ask tab waits on a held message (`review_id`), then
   watches the accepted run, or shows a plain line when it is rejected and keeps the typed text when the review fails.
   Cancel and leaving the page send the cancel of the id the run would take (`POST /runs/{review_id}/cancel`): while

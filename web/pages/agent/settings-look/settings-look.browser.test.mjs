@@ -58,6 +58,12 @@ try{
     const comp=modelSection(cols.side,'Compaction','Who writes summaries, and how history folds.','look-jobs model-compaction-one');
     const compPicker=document.createElement('div');comp.append(compPicker);
     renderPickers(compPicker,draft,[['role','compaction','Compaction model','Starts on the System default.','text']],{canEdit:true});
+    // A job with two models keeps both pickers inside its own tile, under each other.
+    const {SYSTEM_SLOTS}=await import('/web/pages/agent/model/pickers.js');
+    const jobs=modelSection(cols.main,'App jobs','','look-jobs');
+    renderPickers(jobs,draft,SYSTEM_SLOTS.map(slot=>['role',...slot]),{canEdit:true});
+    const pair=(tile=>{const box=tile.getBoundingClientRect(),picks=[...tile.querySelectorAll('select')].map(s=>s.getBoundingClientRect());
+     return {count:picks.length,inside:picks.every(r=>r.left>=box.left&&r.right<=box.right+1),stacked:picks[1].top>=picks[0].bottom};})(jobs.querySelector('.model-job-pair'));
     const compHost=document.createElement('div');compHost.className='model-compaction-host';comp.append(compHost);
     compHost.innerHTML='<section class="card mt-card model-compaction-card"><div class="card-head"><h3 class="card-title">Context compaction</h3></div>'
      +'<div class="ac-list"><div class="ac-ability-row">Fold boundary</div></div></section>';
@@ -66,7 +72,7 @@ try{
     const rows=[...body.querySelectorAll('.look-job-list > .ac-ability-row')];
     const probe=document.createElement('div');probe.style.background='var(--bg-elev)';shell.append(probe);
     const tokenBg=getComputedStyle(probe).backgroundColor;probe.remove();
-    return {emptyHidden,isLook:shell.classList.contains('agent-look'),
+    return {pair,emptyHidden,isLook:shell.classList.contains('agent-look'),
      title:document.querySelector('.look-title').textContent,
      titleFont:getComputedStyle(document.querySelector('.look-title')).fontFamily,
      stats:[...hero.stats.children].map(li=>[li.textContent,li.className]),statsHidden:hero.stats.hidden,
@@ -94,6 +100,7 @@ try{
      overflow:document.documentElement.scrollWidth>innerWidth};
    });
    const where=label+(light?' light':' dark');
+   assert.deepEqual(facts.pair,{count:2,inside:true,stacked:true},label);
    assert.equal(facts.emptyHidden,true,where+': no chips, no chip row');
    assert.ok(facts.isLook,where+': host marked as a look page');
    assert.equal(facts.title,'Models');

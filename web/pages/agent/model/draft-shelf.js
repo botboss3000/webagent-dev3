@@ -6,7 +6,7 @@ import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { COMPACTION_TITLES } from './compaction.js';
 
 const ROLE_TITLES = {standard: 'Modes default', system_default: 'System default', compaction: 'Compaction', session_naming: 'Session naming', run_status: 'Run status', decision: 'Critical tool guard', decision_default: 'Decision default', scout: 'Scout', helper: 'Helper',
-  admission: 'Message admission', manager: 'Manager', voice: 'Voice', dictation: 'Dictation', image: 'Image generation'};
+  admission: 'Message admission', manager: 'Message review: text', review_decision: 'Message review: decision', voice: 'Voice', dictation: 'Dictation', image: 'Image generation'};
 // Per-model roster settings, keyed by entry ID.
 const PER_MODEL = [['efforts', 'effort'], ['aliases', 'aliases'], ['compaction', 'compaction limits']];
 // Roster fields that are bookkeeping, not settings.
@@ -48,12 +48,13 @@ export function draftChanges(view, name, entry = () => null) {
     const title = ROLE_TITLES[role] || role;
     // An empty default is none; an empty slot uses a default model.
     const unset = role === 'standard' || role === 'system_default' || role === 'decision_default' ? 'none' : 'default model';
+    const chosen = (value) => !value ? unset : value.entry_id ? name(value.entry_id) : 'none';
     const label = now?.entry_id !== before?.entry_id
-      ? title + ' model: ' + (before ? name(before.entry_id) : unset) + ' → ' + (now ? name(now.entry_id) : unset)
+      ? title + ' model: ' + chosen(before) + ' → ' + chosen(now)
       : title + ' role settings changed';
     changes.push({label, next: edit((r) => {
       r.roles = {...r.roles};
-      if (before) { r.roles[role] = structuredClone(before); if (!r.entry_ids.includes(before.entry_id)) r.entry_ids = [...r.entry_ids, before.entry_id]; }
+      if (before) { r.roles[role] = structuredClone(before); if (before.entry_id && !r.entry_ids.includes(before.entry_id)) r.entry_ids = [...r.entry_ids, before.entry_id]; }
       else delete r.roles[role];
     })});
   }
@@ -103,8 +104,8 @@ export function draftedEntries(view) {
   for (const id of Object.keys(draft.entries || {})) ids.add(id);
   for (const [key] of PER_MODEL) for (const id of keys(d[key], p[key])) if (!same(d[key]?.[id], p[key]?.[id])) ids.add(id);
   for (const role of keys(d.roles, p.roles)) if (!same(d.roles?.[role], p.roles?.[role])) {
-    if (d.roles?.[role]) ids.add(d.roles[role].entry_id);
-    if (p.roles?.[role]) ids.add(p.roles[role].entry_id);
+    if (d.roles?.[role]?.entry_id) ids.add(d.roles[role].entry_id);
+    if (p.roles?.[role]?.entry_id) ids.add(p.roles[role].entry_id);
   }
   for (const pending of view.pending_keys || []) for (const id of pending.entry_ids || []) ids.add(id);
   return ids;

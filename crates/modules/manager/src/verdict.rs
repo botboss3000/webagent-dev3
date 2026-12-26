@@ -27,6 +27,18 @@ pub fn parse(text: &str) -> Result<Verdict> {
         .map(|answer| answer.verdict)
         .map_err(|_| anyhow!("Manager response is not a verdict"))
 }
+/// The verdict of a decision model's answer, when it is as sure as `bars` ask.
+pub fn sure(
+    answer: &webagent_models::decision::Choice,
+    bars: &crate::decision_settings::Settings,
+) -> Option<Verdict> {
+    let (verdict, bar) = match answer.choice.as_str() {
+        "acceptable" => (Verdict::Acceptable, bars.accept_confidence),
+        "unacceptable" => (Verdict::Unacceptable, bars.refuse_confidence),
+        _ => return None,
+    };
+    (answer.confidence >= bar).then_some(verdict)
+}
 /// The verdict in a completed model `response`.
 pub fn read(response: &serde_json::Value) -> Result<Verdict> {
     let items = response["output"]
@@ -47,6 +59,27 @@ pub fn read(response: &serde_json::Value) -> Result<Verdict> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_unsure_decision_is_no_verdict() {
+        let bars = crate::decision_settings::Settings {
+            accept_confidence: 0.8,
+            refuse_confidence: 0.9,
+            ..Default::default()
+        };
+        for (choice, confidence, verdict) in [
+            ("acceptable", 0.8, Some(Verdict::Acceptable)),
+            ("acceptable", 0.79, None),
+            ("unacceptable", 0.9, Some(Verdict::Unacceptable)),
+            ("unacceptable", 0.85, None),
+            ("unclear", 1.0, None),
+        ] {
+            let answer = webagent_models::decision::Choice {
+                choice: choice.into(),
+                confidence,
+            };
+            assert_eq!(sure(&answer, &bars), verdict, "{choice} {confidence}");
+        }
+    }
     #[test]
     fn a_verdict_in_a_code_block_is_read() {
         for text in [

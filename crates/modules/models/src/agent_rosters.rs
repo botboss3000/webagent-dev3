@@ -108,7 +108,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         let listed = roster.entry_ids.clone();
         roster
             .roles
-            .retain(|_, role| listed.contains(&role.entry_id));
+            .retain(|_, role| role.is_none() || listed.contains(&role.entry_id));
         roster.prune_references();
         Ok(Some(roster))
     }

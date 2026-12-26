@@ -306,8 +306,9 @@ and rechecks live access and bundle validity around bounded prompt-slot reads.
 Incoming user messages can first pass the independent V3 manager in
 [crates/modules/manager/](../crates/modules/manager/src/lib.rs).
 With the Identity gate enabled, chat admission stores visible text and a durable
-review without creating an agent run. The manager uses a tool-free Manager
-model call (else the System default, else the Modes default); only acceptance commits the model-facing interaction and queued run.
+review without creating an agent run. The manager asks the Message review job's decision
+model (else the Decision default) and, when that leaves the message open, makes a tool-free call to its text
+model (else the System default, else the Modes default); only acceptance commits the model-facing interaction and queued run.
 See docs/manager.md for states, ownership and interruption behavior.
 
 Internal slots are omitted; locked slots and nonmanagers are reported read-only.

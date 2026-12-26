@@ -1435,7 +1435,7 @@ async fn prepare_message_inner_body(
         let record = json!({"restores":restores,"attachment_context":attached,"id":run_id,"session_id":id,"agent_id":agent_id,
             "status":"pending_review","generation":"","deadline":0,"verdict":null,"error":null,
             "settings":manager["settings"],"settings_revision":manager["settings_revision"],"selection_plan":manager["selection_plan"],
-            "failover_state":manager["failover_state"],"message":message,"run":run,
+            "failover_state":manager["failover_state"],"decision_plan":manager["decision_plan"],"message":message,"run":run,
             "created_at":now(),"updated_at":now()});
         let result = json!({"run_id":null,"review_id":run_id,"admission":crate::manager::public(&record),"attachments":prepared.metadata});
         let mut docs = prepared.records;

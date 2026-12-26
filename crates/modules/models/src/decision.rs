@@ -6,7 +6,8 @@
 //! (`build-service/local_models_relay.py`), which holds their addresses and keys. Failures
 //! carry a [`FailureKind`] so a caller can move on to its next model.
 use crate::model_selection::FailureKind;
-use crate::transport::typed_failure;
+use crate::provider::{ProviderId, ProviderSelection};
+use crate::transport::{typed_failure, Provider};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -14,7 +15,8 @@ use std::time::Instant;
 use std::{collections::BTreeMap, sync::Mutex, sync::OnceLock, time::Duration};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt};
 
-const MAX_REQUEST: usize = 64 * 1024;
+/// The largest request a decision model is sent, in bytes.
+pub const MAX_REQUEST: usize = 64 * 1024;
 const MAX_RESPONSE: usize = 512 * 1024;
 
 /// One answered `choice` question.
@@ -349,6 +351,30 @@ pub async fn local_input_limit(model: &str) -> Result<usize> {
                 "Local model not in the relay registry",
             )
         })
+}
+
+/// The largest request `selection` reads, in bytes: about four to a token for a self-hosted model.
+pub async fn request_limit(selection: &ProviderSelection) -> Result<usize> {
+    if selection.provider != ProviderId::Local {
+        return Ok(MAX_REQUEST);
+    }
+    let tokens = local_input_limit(&selection.model).await?;
+    Ok(tokens.saturating_mul(4).min(MAX_REQUEST))
+}
+
+/// Ask the model of `selection`, self-hosted or at its provider with the key in `tokens`.
+pub async fn ask_selected(
+    transport: &Provider,
+    selection: &ProviderSelection,
+    tokens: &Value,
+    body: &Value,
+    limit: Duration,
+) -> Result<BTreeMap<String, Choice>> {
+    if selection.provider == ProviderId::Local {
+        return ask_local(&selection.model, body, limit).await;
+    }
+    let address = transport.decision_address(selection.provider)?;
+    ask(&address, tokens["api_key"].as_str(), body, limit).await
 }
 
 #[cfg(test)]

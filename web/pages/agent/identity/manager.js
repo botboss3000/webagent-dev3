@@ -6,7 +6,7 @@ export function renderManager(content, agent, persist, request, agentId) {
   if(!settings)return;
   const {body,toggle,setExpanded}=createSubpage(content,{id:'review-incoming-messages',title:'Review incoming messages',toggleLabel:'Enable incoming-message review'});
   toggle.disabled=!agent.can_manage;
-  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the settings with review on or off. Uses the model of the Manager and scheduler job on this agent’s Model page. With letting through on, a message reaches the agent unreviewed when no review model answers because of an outage, a usage limit or a time-out.';
+  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the settings with review on or off. Uses the models of the Message review job on this agent’s Model page. With letting through on, a message reaches the agent unreviewed when no review model answers because of an outage, a usage limit or a time-out.';
   // The rows save together with the Save button; the header switch saves them with the new state.
   const form=createConfigForm(body,{saveLabel:'Save review settings',onSave:()=>commit(saved.enabled)});
   const list=createConfigList(body,{label:'Incoming-message review settings'});
@@ -37,6 +37,12 @@ export function renderManager(content, agent, persist, request, agentId) {
   }
   toggle.addEventListener('click',event=>{event.stopPropagation();commit(!saved.enabled).catch(()=>{});});
 }
+// Which of the job's two models gave the verdict; nothing when the job has no decision model.
+function decidedBy({verdict,decision}) {
+  if(!verdict||!decision)return '';
+  const said=decision.model?' '+decision.model+' was '+Math.round(decision.confidence*100)+'% sure of “'+decision.choice+'”.':'';
+  return decision.left_open?' The text model decided, because '+decision.left_open+'.'+said:' The decision model decided.'+said;
+}
 // Asks the agent's reviewer about a typed message, with the prompt above as it stands now. Nothing is sent to the agent or saved.
 function renderTrial(body, criteria, request, agentId) {
   const about=document.createElement('p');about.className='ac-hint review-trial-about';
@@ -54,9 +60,9 @@ function renderTrial(body, criteria, request, agentId) {
     const earlier=[['visitor',visitor.getValue()],['agent',reply.getValue()]].filter(([,text])=>text.trim()).map(([from,text])=>({from,text}));
     try {
       const result=await request('/models/agents/'+encodeURIComponent(agentId)+'/review-test','POST',{criteria:criteria(),message:message.getValue(),earlier});
-      outcome.textContent=result.verdict==='acceptable'?'Accepted: the agent would receive this message.'
+      outcome.textContent=(result.verdict==='acceptable'?'Accepted: the agent would receive this message.'
         :result.verdict==='unacceptable'?'Refused: the agent would not receive this message.'
-        :'No verdict: the review failed ('+(result.failure||'unknown reason')+').';
+        :'No verdict: the review failed ('+(result.failure||'unknown reason')+').')+decidedBy(result);
     } catch(error){outcome.textContent='';throw error;}
   }}]});
   body.append(outcome);

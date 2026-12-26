@@ -206,6 +206,9 @@ impl Catalog {
                 }
             }
             for (role, appointment) in &roster.roles {
+                if appointment.is_none() && role.may_be_none() {
+                    continue;
+                }
                 let entry = self
                     .entries
                     .get(&appointment.entry_id)
@@ -542,7 +545,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 }
             }
             for (role, appointment) in &roster.roles {
-                if previous_roster.and_then(|old| old.roles.get(role)) != Some(appointment) {
+                if !appointment.is_none()
+                    && previous_roster.and_then(|old| old.roles.get(role)) != Some(appointment)
+                {
                     // A changed appointment is a new use even of a model already on the roster.
                     if let Some(failure) =
                         grant_failure(&saved, id, &appointment.entry_id, Some(*role))
@@ -747,8 +752,11 @@ pub enum ModelRole {
     RunStatus,
     /// Classifies messages sent to a running chat.
     Admission,
-    /// Runs the manager runtime and scheduler.
+    /// Message review, the text model: decides what the review's decision model leaves open.
     Manager,
+    /// Message review, the decision model asked first. It may be set to none
+    /// ([`RoleAssignment::none`]): then only the text model reviews.
+    ReviewDecision,
 }
 impl ModelRole {
     pub fn label(self) -> &'static str {
@@ -766,7 +774,8 @@ impl ModelRole {
             Self::SessionNaming => "Session naming",
             Self::RunStatus => "Run status",
             Self::Admission => "Message admission",
-            Self::Manager => "Manager",
+            Self::Manager => "Message review (text)",
+            Self::ReviewDecision => "Message review (decision)",
         }
     }
     pub fn supported_by(self, entry: &ModelEntry) -> bool {
@@ -781,7 +790,9 @@ impl ModelRole {
             | Self::Helper => "text",
             Self::Image => "image",
             Self::Voice => "voice",
-            Self::Decision | Self::DecisionDefault | Self::Scout => "decision",
+            Self::Decision | Self::DecisionDefault | Self::Scout | Self::ReviewDecision => {
+                "decision"
+            }
             Self::Dictation => "transcription",
         })
     }
@@ -797,9 +808,13 @@ impl ModelRole {
             | Self::Admission
             | Self::Manager
             | Self::Helper => &[Self::SystemDefault, Self::Standard],
-            Self::Decision | Self::Scout => &[Self::DecisionDefault],
+            Self::Decision | Self::Scout | Self::ReviewDecision => &[Self::DecisionDefault],
             Self::Image | Self::Voice | Self::Dictation => &[Self::Standard],
         }
+    }
+    /// Whether the job may be appointed no model at all, not even its default.
+    pub fn may_be_none(self) -> bool {
+        self == Self::ReviewDecision
     }
 }
 
@@ -918,6 +933,10 @@ impl RoleAssignment {
             entry_id: entry_id.into(),
             retired_backups: Retired,
         }
+    }
+    /// "None" chosen for a job that may do without a model ([`ModelRole::may_be_none`]).
+    pub fn is_none(&self) -> bool {
+        self.entry_id.is_empty()
     }
 }
 
@@ -1605,6 +1624,29 @@ mod tests {
             ids(&c.resolve_role("agent-a", ModelRole::Manager).unwrap()),
             vec!["b"]
         );
+    }
+    /// The review's decision model: its own, else the Decision default, else none; and an
+    /// explicit none, which no other job may have.
+    #[test]
+    fn the_message_review_may_have_no_decision_model() {
+        let mut c = catalog_fixture();
+        let decision = |c: &Catalog| c.resolve_role("agent-a", ModelRole::ReviewDecision);
+        assert!(decision(&c).is_err());
+        let entry = c.entries.get_mut("b").unwrap();
+        entry.capabilities = BTreeSet::from(["decision".into()]);
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.roles.insert(ModelRole::DecisionDefault, role("b"));
+        c.validate().unwrap();
+        assert_eq!(ids(&decision(&c).unwrap()), vec!["b"]);
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.roles.insert(ModelRole::ReviewDecision, role(""));
+        c.validate().unwrap();
+        assert!(decision(&c).is_err());
+        let saved = serde_json::to_value(&c).unwrap();
+        assert_eq!(serde_json::from_value::<Catalog>(saved).unwrap(), c);
+        let roster = c.agent_models.get_mut("agent-a").unwrap();
+        roster.roles.insert(ModelRole::Decision, role(""));
+        assert!(c.validate().is_err());
     }
     #[test]
     fn saved_system_and_vision_roles_map_on_load() {

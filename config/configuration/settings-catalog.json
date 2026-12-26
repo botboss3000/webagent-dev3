@@ -18,6 +18,10 @@
       "descriptors": "config/chat/auto-plus.settings.json"
     },
     {
+      "config": "config/chat/message-review.json",
+      "descriptors": "config/chat/message-review.settings.json"
+    },
+    {
       "config": "config/webapp/app-settings.json",
       "descriptors": "config/webapp/app-settings.settings.json"
     },

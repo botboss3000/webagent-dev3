@@ -16,6 +16,7 @@ tokio-util="0.7"
 futures-util="0.3"
 tracing="0.1"
 webagent-models={path="../models"}
+webagent-configuration={path="../configuration"}
 webagent-provider-contracts={path="../../provider-contracts"}
 
 [dev-dependencies]

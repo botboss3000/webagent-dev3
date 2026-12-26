@@ -26,6 +26,10 @@
 .v3-reference-models > .model-jobs + .model-section { margin-top: var(--look-gap, 20px); }
 .model-section .cfr-stacked > .ac-config-control { width: 100%; min-width: 0; max-width: 100%; }
 .model-section .cfr-stacked > .ac-config-control > * { width: 100%; max-width: 100%; }
+/* A job with two models: both pickers in the job's own tile. */
+.model-section .model-job-pair { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.model-section .model-job-pair > .cfr-row { width: 100%; min-width: 0; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+.model-section .model-job-pair > .cfr-row .ac-ability-name { font-size: 12.5px; }
 .model-section .cfr-stacked .ac-ability-name { white-space: normal; overflow-wrap: anywhere; }
 .model-section .cfr-stacked .ac-ability-desc { -webkit-line-clamp: unset; overflow: visible; }
 

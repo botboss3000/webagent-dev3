@@ -561,6 +561,9 @@ pub(crate) async fn run_process() -> Result<()> {
         webagent_engine::runtime::auto_plus::validate_file(&std::fs::read_to_string(
             path.join(webagent_engine::runtime::auto_plus::FILE),
         )?)?;
+        webagent_manager::decision_settings::Settings::parse(&std::fs::read(
+            path.join(webagent_manager::decision_settings::FILE),
+        )?)?;
         let providers = webagent_models::providers::validate_folder(
             &path.join(webagent_models::providers::FOLDER),
         )?;

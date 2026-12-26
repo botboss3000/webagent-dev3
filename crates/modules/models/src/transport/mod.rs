@@ -659,6 +659,17 @@ impl Provider {
         provider
     }
 
+    /// Where decision requests for `provider` go: its file's address, or the fixture's server.
+    pub(crate) fn decision_address(&self, provider: ProviderId) -> Result<String> {
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(endpoint) = self.responses_endpoint.as_deref() {
+            return Ok(endpoint.trim_end_matches("/responses").to_owned());
+        }
+        Ok(crate::providers::load(provider)?
+            .ok_or_else(|| anyhow!("Decision provider file missing"))?
+            .base_url)
+    }
+
     /// Select the fixed subscription endpoint, allowing a local override only under cfg(test).
     fn responses_endpoint(&self) -> &str {
         #[cfg(any(test, feature = "test-support"))]

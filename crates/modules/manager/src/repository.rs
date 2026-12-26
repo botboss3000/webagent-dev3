@@ -244,6 +244,9 @@ impl<E: RecordEffects> Repository<'_, E> {
             record["failure"] = observed["failure"].clone();
             // Whether a model answered at all, which keeps a failed review counted.
             record["answered"] = observed["answered"].clone();
+            // Which model of the job decided, and what the decision model said.
+            record["by"] = observed["by"].clone();
+            record["decision"] = observed["decision"].clone();
             record["updated_at"] = json!(now());
             // Retain submission and criteria as private audit evidence; public views expose only status.
             crate::runtime::send_future(self.effects.write_document_in(&mut tx, &key, &record))

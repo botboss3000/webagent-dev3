@@ -37,7 +37,7 @@ try{
     if(url==='/models/agents/one/main-chat')throw Error('Main Chat outside fixture');
     if(url==='/agents/one/capability-ladder'&&method==='PUT'){fixture.ladder=body;return {capability_levels:body.ladder};}
     if(url==='/agents/one/chat-images'&&method==='GET')return {images:[{id:'1'.repeat(32),src:'/chat-images/one/'+'1'.repeat(32)+'.svg',in_use:false}]};
-    if(url==='/models/agents/one/review-test'&&method==='POST'){fixture.trial=body;if(body.message==='down')throw Error('Too many test messages today');return {verdict:body.message==='light blue'?'acceptable':body.message==='broken'?null:'unacceptable',failure:'No model gave a verdict'};}
+    if(url==='/models/agents/one/review-test'&&method==='POST'){fixture.trial=body;if(body.message==='down')throw Error('Too many test messages today');return {verdict:body.message==='light blue'?'acceptable':body.message==='broken'?null:'unacceptable',failure:'No model gave a verdict',decision:body.message==='broken'?undefined:body.message==='light blue'?{model:'jev',choice:'acceptable',confidence:0.97}:{model:'jev',choice:'unacceptable',confidence:0.61,left_open:'the decision model was not sure'}};}
     if(url==='/agents/one/shared-people')return {people:fixture.people||0,chats:2};
     const embed=url==='/agents/one/embed';if(!embed&&url!=='/models/agents/one/identity')throw Error('Unscoped route '+url);
     if(method==='GET')return structuredClone(embed?widget:agent);
@@ -115,7 +115,7 @@ try{
   await test.click();await page.getByText('Enter a message to test',{exact:true}).waitFor();
   await page.getByLabel('Earlier visitor message (optional)',{exact:true}).fill('Any shirts?');
   await page.getByLabel('The agent’s reply to it (optional)',{exact:true}).fill('Yes. Which colour?');
-  for(const [text,shown] of [['light blue',/^Accepted/],['a poem',/^Refused/],['broken',/^No verdict: the review failed \(No model gave a verdict\)/]]){
+  for(const [text,shown] of [['light blue',/^Accepted.*The decision model decided\. jev was 97% sure of “acceptable”\.$/],['a poem',/^Refused.*The text model decided, because the decision model was not sure\. jev was 61% sure/],['broken',/^No verdict: the review failed \(No model gave a verdict\)/]]){
    await page.getByLabel('Message to test',{exact:true}).fill(text);await test.click();
    await page.waitForFunction(source=>new RegExp(source).test(document.querySelector('.review-trial-outcome').textContent),shown.source);
   }

@@ -35,13 +35,14 @@ Roles (`ModelRole`) and the capability each needs:
 | Role (UI label) | Capability | Used for |
 | --- | --- | --- |
 | Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice and Dictation. |
-| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Manager, Helper, and the critical tool guard when no decision model is set or none answers. |
-| DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard and Scout. Also asked first by the turn-end flag check (`runtime/turn_flag.rs`), which uses the Run status model when it is unset or gives no sure answer. |
+| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Message review's text model, Helper, and the critical tool guard when no decision model is set or none answers. |
+| DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard, Scout and Message review's decision model. Also asked first by the turn-end flag check (`runtime/turn_flag.rs`), which uses the Run status model when it is unset or gives no sure answer. |
 | Compaction | text | Summaries the running model may not write itself. |
-| Admission ("Message admission") | text | Pinned with each run (`system_selection_plan`), but no model call uses it. Not the incoming-message review. |
+| Admission ("Message admission", no longer on the Model page) | text | Pinned with each run (`system_selection_plan`), but no model call uses it. Not the incoming-message review. |
 | SessionNaming ("Session naming") | text | Chat titles. |
 | RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list, and up to three next-prompt suggestions after a completed run (same call). |
-| Manager ("Manager and scheduler") | text | Incoming-message review ([manager.md](manager.md)). |
+| ReviewDecision ("Message review", decision model) | decision | Asked first for the incoming-message review ([manager.md](manager.md#the-decision-model)). May be "None", saved as an empty `entry_id` (`RoleAssignment::is_none`): then only the text model reviews. No other role may be empty. |
+| Manager ("Message review", text model) | text | Decides the incoming-message review when the decision model leaves it open. |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
 | Scout | decision | Picks the parts of a large file, search or log that match a tool call's `focus`. |
 | Helper | text | Writes the short Scout summary with line references; also answers Scout's pick for an agent with no Scout model or Decision default. |
@@ -109,9 +110,9 @@ Grok and Antigravity bridges pass text only, so the public catalog never adds im
 
 - `resolve_role(agent, role)`: the role's own appointment; else the first of
   `ModelRole::defaults` whose model has the role's capability; else the error "<role> model
-  required". System slots (Compaction, Session naming, Run status, Message admission, Manager) try the
+  required". System slots (Compaction, Session naming, Run status, Message admission, Message review's text model) try the
   System default, then the Modes default (an agent saved before the System default existed);
-  Helper tries the System default, then the Modes default; Decision and Scout try the Decision
+  Helper tries the System default, then the Modes default; Decision, Scout and ReviewDecision try the Decision
   default; Image, Voice and Dictation try the Modes default; the defaults have no stand-in,
   so a mode with no model of its own and no Modes default refuses to start.
 - `resolve_roster`: the chosen entry, then its backups in `backup_order` (sel): first the
@@ -163,8 +164,8 @@ model's first, then the Compaction model's, in chunks when one call cannot hold 
 **Message admission.** Pinned at admission in `system_selection_plan`: an explicit but
 unusable appointment refuses the message (409); otherwise it inherits the System default
 (else the Modes default) and is left
-out when that cannot resolve. The incoming-message review gate does not use it (see
-Manager below); the run-status call no longer uses it either; see Run status below.
+out when that cannot resolve. The incoming-message review does not use it
+([manager.md](manager.md)); the run-status call no longer uses it either; see Run status below.
 
 **Run status.** Pinned at admission in `run_status_selection_plan` with its own cursor
 `run_status_failover_state` (`role_plan`, `chat/host/api/chat_controls.rs`); the Run status
@@ -177,9 +178,9 @@ with no plan the fallback flag applies.
 **Session naming.** `prompts/session_naming.json` `model_role`: `session_naming` (default)
 or `standard`; a retired `system` value means Session naming. Resolved with `resolve_role`.
 
-**Manager.** `resolve_role(Manager)` in the manager runtime and scheduler. Use: the
-incoming-message review gate; enabling review (`agents/host/api.rs`) requires this role to
-resolve and pin.
+**Message review.** `resolve_role(ReviewDecision)`, then `resolve_role(Manager)`, in the manager
+runtime and scheduler, for the incoming-message review; enabling review (`agents/host/api.rs`) requires the
+text model (`Manager`) to resolve and pin.
 
 **Critical tool guard.** `resolve_guard`: the Decision appointment (else the Decision default)
 and its aliases, then the System default (else the Modes default) and its aliases. The later ones are

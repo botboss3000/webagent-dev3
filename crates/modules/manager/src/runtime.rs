@@ -1,6 +1,6 @@
 //! Manager reviews and scheduling compose concrete Models services with exact owner effects.
 use crate::{
-    incoming_message, settings,
+    decision_settings, incoming_message, settings,
     storage::{RecordEffects, Repository},
     verdict, Verdict,
 };
@@ -16,7 +16,7 @@ use std::{
 use tokio::sync::{Mutex, RwLock};
 use tokio_util::sync::CancellationToken;
 use webagent_models::{
-    model_selection, provider,
+    decision, model_selection, provider,
     runtime::{Runtime as Models, SessionAuthority},
     storage::{Repository as ModelRepository, RuntimeStorage},
     transport::{CallDraft, Projection, Provider},
@@ -36,6 +36,43 @@ const LEAST_TIME: Duration = Duration::from_secs(3);
 /// No model of the job answered; also the reason kept with the review.
 pub(crate) const NO_VERDICT: &str = "No review model gave a verdict";
 pub(crate) const TIMED_OUT: &str = "Manager operation timed out";
+/// `record["by"]`: which model of the job is asked now, and in the end which one decided.
+const BY_DECISION: &str = "decision";
+const BY_TEXT: &str = "text";
+/// The job `record` now asks, with the fields holding its pinned plan and the model asked. A
+/// record without `by` asks the text model.
+fn asked_job(record: &Value) -> (model_selection::ModelRole, &'static str, &'static str) {
+    if record["by"] == BY_DECISION {
+        (
+            model_selection::ModelRole::ReviewDecision,
+            "decision_plan",
+            "decision_state",
+        )
+    } else {
+        (
+            model_selection::ModelRole::Manager,
+            "selection_plan",
+            "failover_state",
+        )
+    }
+}
+/// Polls `call` once while `guard` still fences authority writers, then lets them go on.
+async fn start_under<G, T>(guard: G, call: impl Future<Output = T>) -> T {
+    let mut call = Box::pin(call);
+    let mut immediate = None;
+    futures_util::future::poll_fn(|cx| {
+        if let std::task::Poll::Ready(result) = call.as_mut().poll(cx) {
+            immediate = Some(result);
+        }
+        std::task::Poll::Ready(())
+    })
+    .await;
+    drop(guard);
+    match immediate {
+        Some(result) => result,
+        None => call.await,
+    }
+}
 pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -215,27 +252,41 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         self.review_scope(record).await?;
         Ok(())
     }
+    /// A model call's identity for the review model `record` now points at.
     pub fn system_proxy(&self, record: &Value) -> Value {
+        let (_, plan, state) = asked_job(record);
         json!({"agent_id":record["agent_id"],"session_id":record["session_id"],
-  "requester_user_id":record["run"]["requester_user_id"].as_str().unwrap_or(&self.actor),"participation_generation":record["run"]["participation_generation"],"selection_plan":record["selection_plan"],"failover_state":record["failover_state"]})
+  "requester_user_id":record["run"]["requester_user_id"].as_str().unwrap_or(&self.actor),"participation_generation":record["run"]["participation_generation"],"selection_plan":record[plan],"failover_state":record[state]})
     }
     pub async fn prepare(&self, agent: &str) -> Result<Option<Value>> {
         let (settings, settings_revision) = settings::snapshot(&self.repository(), agent).await?;
         if !settings.enabled {
             return Ok(None);
         }
-        let plan = self.pinned_plan(agent).await?;
+        let plan = self
+            .pinned_plan(agent, model_selection::ModelRole::Manager)
+            .await?;
         Ok(Some(
-            json!({"settings":settings,"settings_revision":settings_revision,"selection_plan":plan,"failover_state":model_selection::FailoverState::default()}),
+            json!({"settings":settings,"settings_revision":settings_revision,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"decision_plan":self.decision_plan(agent).await}),
         ))
     }
-    /// The model and backups `agent`'s reviews use now.
-    async fn pinned_plan(&self, agent: &str) -> Result<model_selection::SelectionPlan> {
+    /// The decision model and backups asked first; none when the job has none this review may use.
+    async fn decision_plan(&self, agent: &str) -> Option<model_selection::SelectionPlan> {
+        self.pinned_plan(agent, model_selection::ModelRole::ReviewDecision)
+            .await
+            .ok()
+    }
+    /// The model and backups `agent`'s reviews use now for `role`.
+    async fn pinned_plan(
+        &self,
+        agent: &str,
+        role: model_selection::ModelRole,
+    ) -> Result<model_selection::SelectionPlan> {
         let mut plan = self
             .model_repository()
             .agent_model_catalog(agent)
             .await?
-            .resolve_role(agent, model_selection::ModelRole::Manager)?;
+            .resolve_role(agent, role)?;
         self.models()
             .pin_model_plan(
                 &mut plan,
@@ -247,14 +298,15 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         Ok(plan)
     }
     /// What a review with `criteria` decides about `message` after the `trial` conversation, with
-    /// the live request, models, backups and time limits. Nothing is stored and no chat is read.
+    /// the live request, models, backups and time limits, and what its decision model said (see
+    /// [`Self::decide`]). Nothing is stored and no chat is read.
     pub async fn try_message(
         &self,
         agent: &str,
         id: &str,
         criteria: &str,
         message: &str,
-    ) -> Result<Verdict> {
+    ) -> Result<(Verdict, Value)> {
         if self.trial.is_none() {
             return Err(anyhow!("Not a trial review"));
         }
@@ -264,10 +316,13 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             ..Default::default()
         };
         settings.validate()?;
-        let plan = self.pinned_plan(agent).await?;
+        let plan = self
+            .pinned_plan(agent, model_selection::ModelRole::Manager)
+            .await?;
         let mut record = json!({"id":id,"agent_id":agent,"session_id":"","run":{"requester_user_id":self.actor},
-            "message":{"content":message},"settings":settings,"selection_plan":plan,"failover_state":model_selection::FailoverState::default()});
-        self.review(&mut record).await
+            "message":{"content":message},"settings":settings,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"decision_plan":self.decision_plan(agent).await});
+        let verdict = self.review(&mut record).await?;
+        Ok((verdict, record["decision"].take()))
     }
     /// The review's settings are still the agent's, and its sender may still write.
     pub(crate) async fn unchanged(&self, record: &Value) -> Result<()> {
@@ -295,15 +350,14 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
     /// The model the review now asks still serves the job; other Models page edits do not matter.
     pub(crate) async fn assigned(&self, record: &Value) -> Result<()> {
         let agent = record["agent_id"].as_str().unwrap_or("");
-        let plan: model_selection::SelectionPlan =
-            serde_json::from_value(record["selection_plan"].clone())?;
-        let state: model_selection::FailoverState =
-            serde_json::from_value(record["failover_state"].clone())?;
+        let (role, plan, state) = asked_job(record);
+        let plan: model_selection::SelectionPlan = serde_json::from_value(record[plan].clone())?;
+        let state: model_selection::FailoverState = serde_json::from_value(record[state].clone())?;
         let live = self
             .model_repository()
             .agent_model_catalog(agent)
             .await?
-            .resolve_role(agent, model_selection::ModelRole::Manager)?;
+            .resolve_role(agent, role)?;
         let asked = plan.candidates.get(state.candidate_index);
         if asked.is_none_or(|asked| {
             live.candidates
@@ -339,7 +393,8 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         record["not_reviewed"] = json!(true);
         Ok(Verdict::Acceptable)
     }
-    /// Asks the job's model about the message, then its backups when one gives no usable verdict.
+    /// Asks the job's decision model first ([`Self::decide`]). When that leaves the message open,
+    /// asks the text model, then its backups when one gives no usable verdict.
     /// `record` keeps the model asked last (`failover_state`) and the usage of every answer.
     pub fn judge<'a>(
         &'a self,
@@ -348,23 +403,26 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         async move {
             let until = tokio::time::Instant::now() + REVIEW_TIME;
             self.unchanged(record).await?;
+            let pinned = crate::configuration::IncomingMessage::stored(&record["settings"])?;
+            let earlier = {
+                let id = record["id"].as_str().unwrap_or("");
+                let sid = record["session_id"].as_str().unwrap_or("");
+                match &self.trial {
+                    Some(typed) => typed.clone(),
+                    None => send_future(self.storage.earlier_messages(sid, id)).await?,
+                }
+            };
+            if let Some(verdict) = self.decide(record, &pinned.criteria, &earlier).await {
+                return Ok(verdict);
+            }
             let plan: model_selection::SelectionPlan =
                 serde_json::from_value(record["selection_plan"].clone())?;
             let mut state: model_selection::FailoverState =
                 serde_json::from_value(record["failover_state"].clone())?;
             let mut policy = plan.policy();
             policy.same_model_retries = policy.same_model_retries.min(1);
-            let pinned = crate::configuration::IncomingMessage::stored(&record["settings"])?;
             let instructions = incoming_message::instructions(&pinned.criteria);
-            let input = {
-                let id = record["id"].as_str().unwrap_or("");
-                let sid = record["session_id"].as_str().unwrap_or("");
-                let earlier = match &self.trial {
-                    Some(typed) => typed.clone(),
-                    None => send_future(self.storage.earlier_messages(sid, id)).await?,
-                };
-                incoming_message::input(record, &earlier)
-            };
+            let input = incoming_message::input(record, &earlier);
             let mut calls = 0;
             loop {
                 record["failover_state"] = json!(state);
@@ -391,13 +449,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                         match verdict::read(&response) {
                             Err(error) => unreadable = Some(error),
                             Ok(verdict) => {
-                                // A late result never grants access after revocation or a criteria edit.
-                                self.unchanged(record).await?;
-                                self.assigned(record).await?;
-                                self.run_candidate(&self.system_proxy(record)).await?;
-                                if verdict == Verdict::Acceptable && self.trial.is_none() {
-                                    self.run_candidate(&record["run"]).await?;
-                                }
+                                self.still_valid(record, verdict).await?;
                                 return Ok(verdict);
                             }
                         }
@@ -460,7 +512,140 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             }
         }
     }
-    /// One call to the model `record` now points at.
+    /// A late result never grants access after revocation or a criteria edit.
+    async fn still_valid(&self, record: &Value, verdict: Verdict) -> Result<()> {
+        self.unchanged(record).await?;
+        self.assigned(record).await?;
+        self.run_candidate(&self.system_proxy(record)).await?;
+        if verdict == Verdict::Acceptable && self.trial.is_none() {
+            self.run_candidate(&record["run"]).await?;
+        }
+        Ok(())
+    }
+    /// The verdict of the job's decision model, or of its first backup that answers, when it is
+    /// sure enough; `None` leaves the message to the text model. `record["decision"]` keeps the
+    /// model, what it said and how sure it was, the milliseconds this took and, when the text
+    /// model has to decide, why.
+    async fn decide(
+        &self,
+        record: &mut Value,
+        criteria: &str,
+        earlier: &[incoming_message::Earlier],
+    ) -> Option<Verdict> {
+        let plan: model_selection::SelectionPlan =
+            serde_json::from_value(record["decision_plan"].clone()).ok()?;
+        let bars = decision_settings::Settings::live();
+        let started = tokio::time::Instant::now();
+        let until = started + Duration::from_secs(bars.seconds);
+        record["by"] = json!(BY_DECISION);
+        record["decision"] = json!({});
+        let mut open = "the decision model did not answer";
+        let mut decided = None;
+        for index in 0..plan.candidates.len() {
+            record["decision_state"] = json!(model_selection::FailoverState {
+                candidate_index: index,
+                ..Default::default()
+            });
+            let answer = {
+                let call = self.ask_decision(record, criteria, earlier, until);
+                tokio::time::timeout_at(until, Box::pin(send_future(call))).await
+            };
+            let choice = match answer {
+                Err(_) => {
+                    open = "the decision model took too long";
+                    break;
+                }
+                // Its backup may answer. What changed for the review stops the text model too.
+                Ok(Err(_)) => continue,
+                Ok(Ok(None)) => {
+                    open = "the message is too long for the decision model";
+                    continue;
+                }
+                Ok(Ok(Some(choice))) => choice,
+            };
+            // Read by a model: what follows is no outage that lets it pass unreviewed.
+            record["answered"] = json!(true);
+            record["decision"] = json!({"model":plan.candidates[index].upstream_model,
+                "choice":choice.choice,"confidence":choice.confidence});
+            decided = match verdict::sure(&choice, &bars) {
+                Some(verdict) if self.still_valid(record, verdict).await.is_ok() => Some(verdict),
+                Some(_) => {
+                    open = "the review's settings or access changed";
+                    None
+                }
+                None => {
+                    open = "the decision model was not sure";
+                    None
+                }
+            };
+            break;
+        }
+        record["decision"]["elapsed_ms"] = json!(started.elapsed().as_millis() as u64);
+        if decided.is_none() {
+            record["decision"]["left_open"] = json!(open);
+            record["by"] = json!(BY_TEXT);
+        }
+        decided
+    }
+    /// One question to the decision model `record` now points at; `None` when the message does
+    /// not fit it.
+    async fn ask_decision(
+        &self,
+        record: &Value,
+        criteria: &str,
+        earlier: &[incoming_message::Earlier],
+        until: tokio::time::Instant,
+    ) -> Result<Option<decision::Choice>> {
+        let proxy = self.system_proxy(record);
+        self.assigned(record).await?;
+        let candidate = self
+            .run_candidate(&proxy)
+            .await?
+            .ok_or_else(|| anyhow!("Decision model required"))?;
+        let selection = provider::ProviderSelection {
+            provider: candidate.transport.provider_id(),
+            model: candidate.upstream_model.clone(),
+        };
+        let tokens = self.tokens_for(&selection, &proxy).await?;
+        // May wait on the self-hosted models' relay, so before the app-wide gate is taken.
+        let reads = decision::request_limit(&selection).await?;
+        let Some(body) =
+            incoming_message::question(&selection.model, criteria, record, earlier, reads)
+        else {
+            return Ok(None);
+        };
+        let call = async {
+            let dispatch_guard = self.gate.lock().await;
+            self.unchanged(record).await?;
+            self.assigned(record).await?;
+            let current = self.run_candidate(&proxy).await?;
+            if current.is_none_or(|now| {
+                now.transport.provider_id() != selection.provider
+                    || now.upstream_model != selection.model
+            }) {
+                return Err(anyhow!("Manager settings or authority changed"));
+            }
+            let limit = until.saturating_duration_since(tokio::time::Instant::now());
+            let asked = decision::ask_selected(&self.provider, &selection, &tokens, &body, limit);
+            let mut choices = start_under(dispatch_guard, asked).await?;
+            choices
+                .remove(incoming_message::QUESTION)
+                .map(Some)
+                .ok_or_else(|| anyhow!("Decision answer missing"))
+        };
+        if self.trial.is_some() {
+            return send_future(call).await;
+        }
+        let cancel = self.stop.child_token();
+        let _ended = cancel.clone().drop_guard();
+        send_future(self.authority.session_operation(
+            record["session_id"].as_str().unwrap_or(""),
+            cancel.clone(),
+            send_future(call),
+        ))
+        .await
+    }
+    /// One call to the text model `record` now points at.
     async fn ask(
         &self,
         record: &Value,
@@ -520,30 +705,15 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 if cancel.is_cancelled() || !self.engine.current(&engine_snapshot)? {
                     return Err(anyhow!("Provider component or authority changed"));
                 }
-                // Poll the actual transport once while authority writers remain fenced.
-                let mut completion = Box::pin(async {
+                let completion = async {
                     let ready = prepared
                         .bind_credentials(tokens, &cancel)?
                         .with_response_start(
                             webagent_models::backup_policy::response_start_seconds(proxy),
                         );
                     self.provider.dispatch(ready, tx, cancel).await
-                });
-                let mut immediate = None;
-                futures_util::future::poll_fn(|cx| {
-                    if let std::task::Poll::Ready(result) =
-                        std::future::Future::poll(completion.as_mut(), cx)
-                    {
-                        immediate = Some(result);
-                    }
-                    std::task::Poll::Ready(())
-                })
-                .await;
-                drop(dispatch_guard);
-                match immediate {
-                    Some(result) => result,
-                    None => completion.await,
-                }
+                };
+                start_under(dispatch_guard, completion).await
             };
             if self.trial.is_some() {
                 send_future(call).await

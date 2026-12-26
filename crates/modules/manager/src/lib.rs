@@ -1,5 +1,6 @@
 //! Manager settings IO, durable admission and bounded System-model review.
 pub mod configuration;
+pub mod decision_settings;
 pub mod incoming_message;
 pub mod verdict;
 pub use verdict::Verdict;

@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler
-covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js
+covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, config/chat/message-review.json, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js
 ---
 
 # V3 session manager — incoming-message gate
@@ -12,8 +12,8 @@ contracts, or runtime code are imported.
 The agent Identity page has Review incoming messages and Acceptance criteria.
 Agent owners and delegated administrators edit these through the existing
 revision-fenced Identity API. Review defaults off. Enabling requires nonempty
-criteria and an authorized Manager model, the role the review runtime resolves
-(`manager/src/runtime.rs`; its own appointment, else Default). Review applies to
+criteria and an authorized text model of the Message review job, which the review runtime resolves
+(`manager/src/runtime.rs`, role `Manager`; its own appointment, else System default, else Modes default). Review applies to
 visitors; the agent's owner and the members its owner or agent administrators added by hand skip it unless Also
 review staff (`review_staff`) is on. A member who only has an app login, or whose membership
 record cannot be read, is reviewed like a visitor. Messages the server writes itself (background
@@ -26,7 +26,8 @@ account ceilings, provider ownership, CSRF and session ownership remain mandator
 Below the settings, an owner types a message (and, if wanted, one earlier visitor message and the
 agent's reply to it) and presses Test. `POST /models/agents/{id}/review-test` asks the reviewer with
 the live request, model, backups and time limits (`Runtime::try_message`) and the prompt as typed,
-saved or not. Nothing is stored, no chat or run starts, and the agent does not get the message. Only
+saved or not. The answer says which model decided, and what the decision model said and how sure it
+was. Nothing is stored, no chat or run starts, and the agent does not get the message. Only
 those who may edit the agent can use it, 200 times a day each. Invented messages with the right
 verdicts are in `crates/modules/manager/tests/review_cases.json`.
 
@@ -45,8 +46,9 @@ failed, its queue entry ends as `rejected`; it is never held for a later try.
 
 A separate manager scheduler in the existing loop process claims pending reviews.
 There are at most two concurrent reviews, independent of agent run concurrency.
-The tool-free call to the Manager model has the administrator's criteria in its trusted
-instructions and sees, as untrusted data (`incoming_message::input`):
+The Message review job on the Models page has two models. The decision model is asked first and
+the text model decides what it leaves open (see "The decision model" below). The tool-free call
+to the text model has the administrator's criteria in its trusted instructions and sees, as untrusted data (`incoming_message::input`):
 
 - the submitted text and what the visitor attached, without the lines the app adds for the agent;
 - whether the message answers a panel the agent showed;
@@ -57,7 +59,8 @@ instructions and sees, as untrusted data (`incoming_message::input`):
 
 A message is acceptable when it meets the criteria itself or directly continues the approved
 conversation ("yes", "the blue one"); a new subject must meet the criteria itself. A greeting,
-thanks or goodbye passes unless the criteria exclude it. The model must return
+thanks or goodbye passes unless the criteria exclude it. Both models go by these rules
+(`incoming_message::RULES`). The text model must return
 exactly {"verdict":"acceptable"} or {"verdict":"unacceptable"}, bare or in one Markdown code block.
 It never receives the working agent's tools or publishes assistant text.
 
@@ -89,14 +92,36 @@ reads again every 2 seconds, then every 15 seconds after the first minute (`watc
 the newest message, which sends the same words as a new message; a message with files must be
 written anew, because a sent file cannot be sent twice.
 
-When a model gives no usable verdict (an outage, a limit, a time-out, an unreadable answer), it is
+### The decision model
+
+A decision model (Jev, or a self-hosted one) answers one question with fixed choices (acceptable,
+unacceptable, unclear) and how sure it is, usually faster than a text model writes. `Runtime::decide`
+asks the job's decision model (role `ReviewDecision`; empty means the Decision default), and when it
+fails, its backups. It sees the same evidence as the text model, with the criteria. To fit a small
+model the oldest earlier messages are left out, never the newest exchange or part of the message.
+
+The text model decides instead when the answer is unclear or not sure enough, the message does not
+fit, no decision model answers in time, or the job has none: "None" is chosen for it, or it is empty
+and the agent has no Decision default. `config/chat/message-review.json` holds how sure the decision
+model must be to accept (`accept_confidence`) and to refuse (`refuse_confidence`, never lower), and
+the `seconds` it and its backups get.
+
+The review record keeps `by` (`decision` or `text`) and `decision`: the model, its choice and
+confidence, the time taken and, when the text model had to decide, why (`left_open`). Decision
+models report no usage, so none is recorded for them. A review saved before the job had a decision
+model goes straight to the text model.
+
+### When models fail
+
+When the text model gives no usable verdict (an outage, a limit, a time-out, an unreadable answer), it is
 asked once more if that can help soon, then the job's backup models from the Models page are asked,
-all within 38 seconds and at most 17 seconds for a model that has a backup left (`Runtime::judge`).
+all within 38 seconds, the decision model's time included, and at most 17 seconds for a model that has a backup left (`Runtime::judge`).
 A provider that denies the account access to the model (HTTP 403) counts as such a failure. A content
 refusal by the provider ends the review. The usage of every answer is recorded.
 
 When no model of the job answered (an outage, a limit, a time-out, no access), the owner's choice
 decides (`allow_unreviewed`, "Let messages through when no review model answers", off by default).
+A decision model that answered but was not sure counts as an answer, so such a message is held back.
 Off: the review fails and the sender may send the message again. On: the message reaches the agent
 like an accepted one, with `not_reviewed` in its review record and no verdict (`Runtime::review`). It
 and its reply never count as approved conversation. An answer that was refused, unreadable or broken
@@ -106,11 +131,12 @@ cause that itself. A message that makes every model run out of time does pass.
 A refused message shows the owner's own words when set (`rejection`, at most 500 characters), otherwise
 the app's standard text. No model writes this text.
 
-Only a change that takes the asked model away from the job withdraws a review; other edits on the
+Only a change that takes the asked text model away from the job withdraws a review (a removed decision
+model leaves the message to the text model); other edits on the
 Models page do not.
 
 A failed review does not count toward the sender's message limit, unless a model did answer and
-the answer was refused, unreadable or broken off (as at its output limit): a message can cause that itself, and could otherwise be sent without
+the answer was unsure, refused, unreadable or broken off (as at its output limit): a message can cause that itself, and could otherwise be sent without
 limit (`review_outcome::uncount`). A rejected message counts.
 
 Criteria/model assignment changes, revocation, global shutoff, malformed responses,

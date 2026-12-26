@@ -283,7 +283,8 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             model_selection::ModelRole::Voice => "voice",
             model_selection::ModelRole::Decision
             | model_selection::ModelRole::DecisionDefault
-            | model_selection::ModelRole::Scout => "decision",
+            | model_selection::ModelRole::Scout
+            | model_selection::ModelRole::ReviewDecision => "decision",
             model_selection::ModelRole::Dictation => "transcription",
             _ => "text",
         };

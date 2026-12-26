@@ -99,7 +99,8 @@ pub fn grant_problems(catalog: &Catalog, agent: &str, roster: &AgentModels) -> V
     // A changed role appointment is a new use even of a model already on the roster (the
     // catalog write checks it the same way); one problem per model.
     for (role, appointment) in &roster.roles {
-        if published.and_then(|old| old.roles.get(role)) == Some(appointment)
+        if appointment.is_none()
+            || published.and_then(|old| old.roles.get(role)) == Some(appointment)
             || named.contains(&appointment.entry_id)
         {
             continue;

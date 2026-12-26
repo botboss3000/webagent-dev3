@@ -94,7 +94,8 @@ pub async fn response<C: RuntimeStorage>(
         for a in view.agent_models.values_mut() {
             a.entry_ids.retain(|id| available.contains(id));
             a.efforts.retain(|id, _| available.contains(id));
-            a.roles.retain(|_, r| available.contains(&r.entry_id));
+            a.roles
+                .retain(|_, r| r.is_none() || available.contains(&r.entry_id));
             a.aliases.retain(|id, _| available.contains(id));
             for aliases in a.aliases.values_mut() {
                 aliases.retain(|id| available.contains(id));
@@ -349,7 +350,9 @@ pub async fn save_catalog<C: RuntimeStorage>(
             }
         }
         for (role, appointment) in &models.roles {
-            if previous.and_then(|r| r.roles.get(role)) != Some(appointment) {
+            if !appointment.is_none()
+                && previous.and_then(|r| r.roles.get(role)) != Some(appointment)
+            {
                 new_uses.insert(&appointment.entry_id);
             }
         }

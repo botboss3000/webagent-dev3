@@ -9,14 +9,15 @@ pub(crate) struct Trial {
     pub message: String,
     pub earlier: Vec<webagent_manager::incoming_message::Earlier>,
 }
-/// The verdict `agent`'s reviewer gives now for `trial`, or why it gave none. The caller has
+/// The verdict `agent`'s reviewer gives now for `trial` with what its decision model said, or why
+/// it gave none. The caller has
 /// checked that `user` manages the agent.
 pub(crate) async fn try_message(
     app: &App,
     user: &str,
     agent: &str,
     trial: Trial,
-) -> Result<std::result::Result<Verdict, &'static str>> {
+) -> Result<std::result::Result<(Verdict, Value), &'static str>> {
     let mut scoped = app.clone();
     scoped.store = app.store.for_user(user).await?.for_agent(agent).await?;
     scoped.chat_actor = Some(user.to_owned());

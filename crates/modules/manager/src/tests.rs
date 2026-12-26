@@ -744,6 +744,11 @@ mod independent_runtime_io {
         }
     }
     async fn mock_provider(answer: &str, held: bool) -> MockProvider {
+        mock_models("denied", answer, held).await
+    }
+    /// A text model that says `answer`, and a decision model that says `decision`: a choice and
+    /// its confidence ("acceptable 0.95"), "denied", or "slow" for no answer in time.
+    async fn mock_models(decision: &str, answer: &str, held: bool) -> MockProvider {
         let requests = Arc::new(Mutex::new(Vec::new()));
         let arrived = Arc::new(Notify::new());
         let release = Arc::new(Notify::new());
@@ -751,7 +756,31 @@ mod independent_runtime_io {
         let signal = arrived.clone();
         let gate = release.clone();
         let answer = answer.to_owned();
-        let router = Router::new().route("/responses", post(move |Json(body): Json<Value>| {
+        let decision = decision.to_owned();
+        let asked = requests.clone();
+        let decide = post(move |Json(body): Json<Value>| {
+            let (requests, decision) = (asked.clone(), decision.clone());
+            async move {
+                // The backup decision model is always sure.
+                let backup = body["model"] == "fixture-decider-backup";
+                requests.lock().await.push(body);
+                let decision = if backup {
+                    "unacceptable 0.99"
+                } else {
+                    &decision
+                };
+                if decision == "slow" {
+                    tokio::time::sleep(Duration::from_secs(60)).await;
+                }
+                let Some((choice, confidence)) = decision.split_once(' ') else {
+                    return axum::http::StatusCode::FORBIDDEN.into_response();
+                };
+                let confidence: f64 = confidence.parse().unwrap();
+                Json(json!({"answers":{"review":{"choice":choice,"confidence":confidence}}}))
+                    .into_response()
+            }
+        });
+        let router = Router::new().route("/v1/systemone", decide).route("/responses", post(move |Json(body): Json<Value>| {
             let requests = captures.clone(); let arrived = signal.clone(); let release = gate.clone(); let answer = answer.clone();
             async move {
                 // The backup model always gives a usable verdict.
@@ -1019,7 +1048,7 @@ mod independent_runtime_io {
                 "selection_plan":plan,"failover_state":FailoverState::default(),"status":"queued"});
             let record = json!({"id":REVIEW,"session_id":SESSION,"agent_id":AGENT,"status":"pending_review","run":run,
                 "message":{"role":"user","content":MESSAGE,"author_id":REQUESTER},"settings":prepared["settings"],"settings_revision":prepared["settings_revision"],
-                "selection_plan":prepared["selection_plan"],"failover_state":prepared["failover_state"],"usage":{}});
+                "selection_plan":prepared["selection_plan"],"failover_state":prepared["failover_state"],"decision_plan":prepared["decision_plan"],"usage":{}});
             self.storage
                 .put_user(&format!("manager_review:{REVIEW}"), &record)
                 .await
@@ -1151,6 +1180,157 @@ mod independent_runtime_io {
             .await;
         }
     }
+    impl Fixture {
+        /// Gives the fixture agent a Decision default, with a backup if wanted.
+        async fn add_decider(&self, with_backup: bool) {
+            self.edit_models(|catalog| {
+                let mut connection = catalog.connections["fixture-connection"].clone();
+                connection.id = "decision-connection".into();
+                connection.transport = Transport::Typesafe;
+                connection.credential_ref = "provider_credential:decider".into();
+                catalog
+                    .connections
+                    .insert(connection.id.clone(), connection);
+                for id in ["fixture-decider", "fixture-decider-backup"] {
+                    let mut entry = catalog.entries["fixture-model"].clone();
+                    entry.id = id.into();
+                    entry.upstream_model = id.into();
+                    entry.connection_id = "decision-connection".into();
+                    entry.capabilities = BTreeSet::from(["decision".into()]);
+                    catalog.entries.insert(id.into(), entry);
+                    let roster = catalog.agent_models.get_mut(AGENT).unwrap();
+                    roster.entry_ids.push(id.into());
+                }
+                let roster = catalog.agent_models.get_mut(AGENT).unwrap();
+                roster.roles.insert(
+                    ModelRole::DecisionDefault,
+                    RoleAssignment::new("fixture-decider"),
+                );
+                if with_backup {
+                    roster.aliases.insert(
+                        "fixture-decider".into(),
+                        vec!["fixture-decider-backup".into()],
+                    );
+                }
+            })
+            .await;
+            let key = json!({"api_key":concat!("synthetic-loc", "al-only-key")});
+            let models = self.storage.user_models(OWNER).await.unwrap();
+            models
+                .put("provider_credential:decider", &key)
+                .await
+                .unwrap();
+        }
+        /// Reviews the submitted message; the record and the models asked, in order.
+        async fn reviewed(&self, server: &MockProvider) -> (Value, Vec<String>) {
+            crate::scheduler::process(self.initial_runtime.clone(), REVIEW.into())
+                .await
+                .unwrap();
+            let asked = server.requests.lock().await;
+            let models = asked
+                .iter()
+                .map(|r| r["model"].as_str().unwrap().to_owned());
+            (self.record().await, models.collect())
+        }
+    }
+    /// The decision model decides when sure; otherwise the text model does, which here says the
+    /// opposite of a sure decision.
+    #[tokio::test]
+    async fn the_text_model_decides_only_what_the_decision_model_leaves_open() {
+        let (yes, no) = (
+            r#"{"verdict":"acceptable"}"#,
+            r#"{"verdict":"unacceptable"}"#,
+        );
+        for (decision, text, status, by, calls) in [
+            ("acceptable 0.99", no, "acceptable", "decision", 1),
+            ("unacceptable 0.99", yes, "unacceptable", "decision", 1),
+            ("acceptable 0.51", no, "unacceptable", "text", 2),
+            ("unacceptable 0.51", yes, "acceptable", "text", 2),
+            ("unclear 0.99", yes, "acceptable", "text", 2),
+            ("denied", yes, "acceptable", "text", 2),
+            ("slow", yes, "acceptable", "text", 2),
+        ] {
+            let server = mock_models(decision, text, false).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            fixture.add_decider(false).await;
+            fixture.submit().await;
+            let (record, asked) = fixture.reviewed(&server).await;
+            assert_eq!(record["status"], status, "{decision}");
+            assert_eq!(record["by"], by, "{decision}");
+            assert_eq!(asked.len(), calls, "{decision}");
+            assert_eq!(asked[0], "fixture-decider");
+            assert_eq!(record["decision"]["left_open"].is_null(), by == "decision");
+            assert!(record["decision"]["elapsed_ms"].is_u64());
+            assert_eq!(
+                fixture.admissions().await,
+                i64::from(status == "acceptable")
+            );
+            let body = server.requests.lock().await[0].to_string();
+            for part in [CRITERIA, MESSAGE, "Approved before"] {
+                assert!(body.contains(part), "{part}");
+            }
+        }
+    }
+    #[tokio::test]
+    async fn a_failing_decision_model_hands_over_to_its_own_backup() {
+        let server = mock_models("denied", r#"{"verdict":"acceptable"}"#, false).await;
+        let fixture = Fixture::new(server.endpoint.clone()).await;
+        fixture.add_decider(true).await;
+        fixture.submit().await;
+        let (record, asked) = fixture.reviewed(&server).await;
+        assert_eq!(asked, ["fixture-decider", "fixture-decider-backup"]);
+        assert_eq!(record["status"], "unacceptable");
+        assert_eq!(record["decision"]["model"], "fixture-decider-backup");
+    }
+    /// "None", a review from before this job had a decision model, and a model taken off the job
+    /// while the message waited: only the text model is asked.
+    #[tokio::test]
+    async fn without_a_decision_model_the_text_model_reviews_alone() {
+        for case in ["none", "older", "removed"] {
+            let server =
+                mock_models("unacceptable 0.99", r#"{"verdict":"acceptable"}"#, false).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            fixture.add_decider(false).await;
+            let choose_none = |catalog: &mut Catalog| {
+                let roster = catalog.agent_models.get_mut(AGENT).unwrap();
+                let none = RoleAssignment::new("");
+                roster.roles.insert(ModelRole::ReviewDecision, none);
+            };
+            if case == "none" {
+                fixture.edit_models(choose_none).await;
+            }
+            fixture.submit().await;
+            let key = format!("manager_review:{REVIEW}");
+            let mut record = fixture.record().await;
+            assert_eq!(record["decision_plan"].is_null(), case == "none");
+            if case == "older" {
+                record.as_object_mut().unwrap().remove("decision_plan");
+                fixture.storage.put_user(&key, &record).await.unwrap();
+            }
+            if case == "removed" {
+                fixture.edit_models(choose_none).await;
+            }
+            let (record, asked) = fixture.reviewed(&server).await;
+            assert_eq!(asked, ["fixture-model"], "{case}");
+            assert_eq!(record["status"], "acceptable", "{case}");
+        }
+    }
+    /// The decision model read the message, so an outage of the text model does not pass it on.
+    #[tokio::test]
+    async fn an_unsure_decision_is_not_an_unanswered_review() {
+        for (decision, passed) in [("unacceptable 0.6", false), ("denied", true)] {
+            let server = mock_models(decision, "denied", false).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            fixture.add_decider(false).await;
+            fixture
+                .edit_settings(|settings| settings["allow_unreviewed"] = json!(true))
+                .await;
+            fixture.submit().await;
+            let (record, _) = fixture.reviewed(&server).await;
+            assert_eq!(record["not_reviewed"] == true, passed, "{decision}");
+            assert_eq!(fixture.admissions().await, i64::from(passed), "{decision}");
+        }
+    }
     #[tokio::test]
     async fn a_backup_model_decides_when_the_first_gives_no_verdict() {
         let server = mock_provider("I think this is fine", false).await;
@@ -1268,7 +1448,11 @@ mod independent_runtime_io {
             let judged = runtime
                 .try_message(AGENT, "trial-1", "Typed criteria", "light blue")
                 .await;
-            assert_eq!(judged.ok(), expected, "{answer}");
+            assert_eq!(
+                judged.ok().map(|(verdict, _)| verdict),
+                expected,
+                "{answer}"
+            );
             let asked = server.requests.lock().await[0].to_string();
             for part in ["Typed criteria", "light blue", "Which color?"] {
                 assert!(asked.contains(part), "{part}");

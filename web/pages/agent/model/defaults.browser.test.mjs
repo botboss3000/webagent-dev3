@@ -34,11 +34,41 @@ try{
    return [el.dataset.modelSlot,first.trim()];
   }));
  });
- for(const slot of ['role:compaction','role:session_naming','role:run_status','role:admission','role:manager','role:helper'])
+ for(const slot of ['role:compaction','role:session_naming','role:run_status','role:manager','role:helper'])
   assert.match(labels[slot],/System default/,slot);
- for(const slot of ['role:decision','role:scout'])
+ for(const slot of ['role:decision','role:scout','role:review_decision'])
   assert.match(labels[slot],/Decision default/,slot);
  for(const slot of ['mode:ask','role:image','role:voice','role:dictation'])
   assert.match(labels[slot],/Modes default/,slot);
+ // Message review: one tile with two pickers; only its decision model offers None, which is saved as
+ // an empty entry and shown again, unlike the default, which removes the choice.
+ const review=await page.evaluate(async()=>{
+  const {renderPickers,SYSTEM_SLOTS}=await import('/web/pages/agent/model/pickers.js');
+  let roster={entry_ids:['m1'],roles:{},mode_models:{}};const saved=[];
+  const draft={roster:()=>roster,capabilities:()=>['text','decision'],modelName:id=>id,
+   view:()=>({draft:{roster}}),save:async next=>{roster=next.roster;saved.push(structuredClone(roster.roles));}};
+  const host=document.getElementById('host');
+  const paint=()=>renderPickers(host,draft,SYSTEM_SLOTS.map(s=>['role',...s]),{canEdit:true});paint();
+  const pick=key=>host.querySelector('[data-model-slot="role:'+key+'"]');
+  const noneOffers=[...host.querySelectorAll('select')].filter(s=>[...s.options].some(o=>/^None/.test(o.textContent))).map(s=>s.dataset.modelSlot);
+  const sameTile=pick('review_decision').closest('.model-job-pair')===pick('manager').closest('.model-job-pair');
+  const names=[pick('review_decision'),pick('manager')].map(s=>s.getAttribute('aria-label'));
+  const choose=async label=>{const s=pick('review_decision');s.value=[...s.options].find(o=>o.textContent.startsWith(label)).value;s.dispatchEvent(new Event('change',{bubbles:true}));await new Promise(r=>setTimeout(r,50));paint();return pick('review_decision').selectedOptions[0].textContent;};
+  const shown=[await choose('None'),await choose('m1'),await choose('Decision default')];
+  return {noneOffers,sameTile,names,shown,saved};
+ });
+ assert.deepEqual(review,{noneOffers:['role:review_decision'],sameTile:true,names:['Message review: decision model','Message review: text model'],
+  shown:['None (text model only)','m1','Decision default'],saved:[{review_decision:{entry_id:''}},{review_decision:{entry_id:'m1'}},{}]});
+ // The save bar names the choice, and undoing it brings no empty model into the list.
+ const undone=await page.evaluate(async()=>{
+  const {draftChanges,draftedEntries}=await import('/web/pages/agent/model/draft-shelf.js');
+  const setup=entry_id=>({roster:{entry_ids:['m1'],roles:{review_decision:{entry_id}}}});
+  const view={draft:setup('m1'),published:setup('')};
+  const back={draft:setup(''),published:setup('m1')};
+  const [change]=draftChanges(view,id=>id);
+  return {labels:[change.label,draftChanges(back,id=>id)[0].label],after:change.next().roster,tinted:[...draftedEntries(view)]};
+ });
+ assert.deepEqual(undone,{labels:['Message review: decision model: none → m1','Message review: decision model: m1 → none'],
+  after:{entry_ids:['m1'],roles:{review_decision:{entry_id:''}}},tinted:['m1']});
  assert.deepEqual(errors,[]);
 }finally{await browser?.close();server.close();}
