@@ -114,9 +114,10 @@ pub trait ActionStore {
         guarded: Option<&'a str>,
     ) -> impl std::future::Future<Output = Result<(String, Vec<Value>)>> + Send + 'a;
     /// The critical tool guard's view of what the user asked in session `sid`: the newest
-    /// `count` requests by label, oldest first; ahead of them, for a run `rid` of an automation
-    /// whose prompt the person wrote or accepted (`endorsed`), that prompt as `task`. Messages
-    /// from other agents and automations are never included.
+    /// `count` requests by label, oldest first. For a run `rid` of an automation whose prompt
+    /// the person wrote or accepted (`endorsed`): that prompt as `task`, then only requests
+    /// typed since, one more than `count` when some are left out. Messages from other agents
+    /// and automations are never included.
     fn guard_messages<'a>(
         &'a self,
         sid: &'a str,
@@ -362,10 +363,17 @@ impl ActionStore for StorageStore {
         count: usize,
     ) -> impl std::future::Future<Output = Result<Vec<(String, String)>>> + Send + 'a {
         webagent_boundary::future(async move {
+            let run = self.get(&format!("run:{rid}")).await?.unwrap_or_default();
+            let binding = &run["module_binding"];
+            // Only what the person typed since they accepted the prompt bears on it: one more
+            // than `count` tells the guard that some of it is left out.
+            let since = (binding["endorsed"] == true)
+                .then(|| binding["endorsed_ms"].as_u64().unwrap_or(0) / 1000);
+            let count = count + usize::from(since.is_some());
             let requests = self.task_requests(sid).await?;
             let mut messages = Vec::new();
             for request in requests.items.iter().rev() {
-                if messages.len() == count {
+                if messages.len() == count || since.is_some_and(|since| request.at < since) {
                     break;
                 }
                 if typed_by_person(self, request).await? {
@@ -373,9 +381,7 @@ impl ActionStore for StorageStore {
                 }
             }
             messages.reverse();
-            let run = self.get(&format!("run:{rid}")).await?.unwrap_or_default();
-            let binding = &run["module_binding"];
-            if binding["endorsed"] == true {
+            if since.is_some() {
                 // A silent automation's prompt is not in the chat; its run keeps it.
                 let prompt = match binding["prompt"].as_str() {
                     Some(prompt) => Some(prompt.to_owned()),

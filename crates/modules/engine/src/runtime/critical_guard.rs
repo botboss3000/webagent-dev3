@@ -172,6 +172,7 @@ impl<
                 label,
                 text,
                 cut: false,
+                newer_hidden: false,
             })
             .collect();
         let (state, messages, too_long) = guard_input(&definition, name, args, &messages, &policy);
@@ -294,9 +295,15 @@ impl<
             let choices = if selection.provider == ProviderId::Local {
                 // A self-hosted model reads little: show it only the newest messages that fit.
                 let reads = decision::local_input_limit(&selection.model).await?;
-                let (state, messages) = rules::fit(state, messages, reads);
-                let body = decision::request(&selection.model, state, &rules::questions(&messages));
-                decision::ask_local(&selection.model, &body, limit).await?
+                let (state, kept) = rules::fit(state, messages, reads);
+                let body = decision::request(&selection.model, state, &rules::questions(&kept));
+                let choices = decision::ask_local(&selection.model, &body, limit).await?;
+                let verdict = rules::from_choices(&choices, &selection.model)?;
+                if kept.len() < messages.len() && verdict.message.as_deref() == Some(rules::TASK) {
+                    // A message it could not read may take the task back: ask the next model.
+                    return Err(anyhow!("Guard model could not read every later message"));
+                }
+                return Ok(verdict);
             } else {
                 let provider = webagent_models::providers::load(selection.provider)?
                     .ok_or_else(|| anyhow!("Decision provider file missing"))?;

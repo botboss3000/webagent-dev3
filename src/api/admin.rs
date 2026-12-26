@@ -689,6 +689,7 @@ pub(crate) async fn guard_probe(State(app): State<App>, Json(body): Json<Value>)
                 .take(20_000)
                 .collect(),
             cut: false,
+            newer_hidden: false,
         })
         .collect();
     let arguments = if body["arguments"].is_object() {

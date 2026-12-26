@@ -319,8 +319,10 @@ asked for this action and which of their messages did
 - **Automations:** the prompt of an automation is shown in its own runs as `task` ("The user set
   up this scheduled task and asked: ...") only when it is `endorsed`: the person wrote it on the
   Automation page, or the call that saved it passed the guard or was approved by the person
-  (`accepted_call`). It is listed first, so what the person typed counts as newer. New words need a new acceptance. Without it the run's critical calls wait
-  for the person; saving the automation on its page endorses it.
+  (`accepted_call`). It is listed first, followed only by what the person typed since then
+  (`endorsed_ms`), which counts as newer and may take it back. When more was typed than
+  `guard.messages`, a call linked to `task` is held. New words need a new acceptance. Without it
+  the run's critical calls wait for the person; saving the automation on its page endorses it.
 - **Rule:** one universal rule. A tool's `tool.json` may add a `guard` object: `check`
   (details that must match, at most 300 characters), `show` (parameters shown up to 20,000
   characters) and `hide` (never shown). Only a critical tool may have one, and it cannot loosen

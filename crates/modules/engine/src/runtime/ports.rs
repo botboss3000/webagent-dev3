@@ -304,8 +304,9 @@ pub trait MainGuidance<S>: Clone + Send + Sync + 'static {
         of: u64,
     ) -> impl Future<Output = Result<Option<(String, String)>>> + Send + 'a;
     /// The user's newest `count` requests in session `sid` for the critical tool guard, oldest
-    /// first, as `(label, text)`; for an automated run `rid` (a scheduled task) its stored
-    /// instruction comes last, labelled `task`.
+    /// first, as `(label, text)`. For a run `rid` of an automation whose prompt the user wrote or
+    /// accepted, that prompt comes first, labelled `task`, then only requests typed since: one
+    /// more than `count` when some are left out.
     fn guard_messages<'a>(
         &'a self,
         store: &'a S,

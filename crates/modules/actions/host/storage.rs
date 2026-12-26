@@ -405,5 +405,32 @@ mod module_origin_tests {
                 ("u1".to_owned(), "Send Dana the report".to_owned())
             ]
         );
+        // Only what was typed since the prompt was accepted bears on it, and one more than the
+        // limit shows that some of it is left out.
+        let mut tx = store.pool.begin().await.unwrap();
+        store
+            .record_task_request(&mut tx, "s", "user:later", "Stop sending these")
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        let labels = |found: Vec<(String, String)>| -> Vec<String> {
+            found.into_iter().map(|(label, _)| label).collect()
+        };
+        let now = webagent_host_core::now();
+        for (accepted, shown) in [
+            (now - 60, &["task", "u1", "u3"][..]),
+            (now + 60, &["task"][..]),
+        ] {
+            store
+                .put(
+                    "run:silent",
+                    &json!({"id":"silent","session_id":"s","module_binding":{"id":"automation",
+                        "endorsed":true,"endorsed_ms":accepted * 1000,"prompt":"Water the plants"}}),
+                )
+                .await
+                .unwrap();
+            let found = store.guard_messages("s", "silent", 1).await.unwrap();
+            assert_eq!(labels(found), shown);
+        }
     }
 }

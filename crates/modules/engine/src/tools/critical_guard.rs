@@ -143,12 +143,14 @@ impl Mode {
 }
 
 /// One user message the guard may link: its task-gate label (`u7`) and text. `cut` when the
-/// text leaves out the middle of a long message.
+/// text leaves out the middle of a long message; `newer_hidden` on a saved task when messages
+/// typed after it are left out, any of which may take it back.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Message {
     pub label: String,
     pub text: String,
     pub cut: bool,
+    pub newer_hidden: bool,
 }
 
 /// The guard's answer to whether the user asked for the call.
@@ -204,7 +206,8 @@ impl Verdict {
 }
 
 /// What the guard needed to see but was not shown whole, if anything: an argument too long to
-/// show, or the middle of the linked message or of a later one, which may take it back.
+/// show, a message typed after the linked saved task, or the middle of the linked message or of
+/// a later one: any later message may take the request back.
 #[must_use]
 pub fn unchecked(
     too_long: &[String],
@@ -217,6 +220,9 @@ pub fn unchecked(
     let from = messages
         .iter()
         .position(|m| Some(m.label.as_str()) == linked)?;
+    if messages[from].newer_hidden {
+        return Some("messages typed after the saved task were left out".into());
+    }
     messages[from..]
         .iter()
         .find(|m| m.cut)
@@ -325,16 +331,19 @@ fn newest(messages: &[Message], count: usize) -> Vec<Message> {
     [task, &typed[skip..]].concat()
 }
 
-/// The saved task, if any, and the newest `policy.messages` typed messages, the middle of each left out past
-/// `policy.message_max_chars`.
+/// The saved task, if any, and the newest `policy.messages` typed messages, the middle of each
+/// left out past `policy.message_max_chars`. With a saved task, `messages` holds only what was
+/// typed since, so leaving any out marks the task.
 #[must_use]
 pub fn recent(messages: &[Message], policy: &Policy) -> Vec<Message> {
-    newest(messages, policy.messages)
-        .iter()
+    let kept = newest(messages, policy.messages);
+    let left_out = kept.len() < messages.len();
+    kept.iter()
         .map(|m| Message {
             label: m.label.clone(),
             text: cut(&m.text, policy.message_max_chars),
             cut: m.cut || m.text.chars().count() > policy.message_max_chars,
+            newer_hidden: left_out && m.label == TASK,
         })
         .collect()
 }
@@ -558,6 +567,7 @@ mod tests {
                 label: format!("u{n}"),
                 text: format!("message {n}"),
                 cut: false,
+                newer_hidden: false,
             })
             .collect()
     }
@@ -612,6 +622,7 @@ mod tests {
                 label: format!("u{n}"),
                 text: "x".repeat(300),
                 cut: false,
+                newer_hidden: false,
             })
             .collect();
         let state = state("send_email", json!({"to":"a@example.test"}), None, &long);
@@ -636,17 +647,24 @@ mod tests {
             label: TASK.into(),
             text: "Water the plants".into(),
             cut: false,
+            newer_hidden: false,
         }];
         messages.extend((1..=15).map(|n| Message {
             label: format!("u{n}"),
             text: "x".repeat(300),
             cut: false,
+            newer_hidden: false,
         }));
         let labels =
             |kept: &[Message]| -> Vec<String> { kept.iter().map(|m| m.label.clone()).collect() };
         let recent = recent(&messages, &Policy::default());
         assert_eq!(recent.len(), 13);
         assert_eq!(labels(&recent[..2]), ["task", "u4"]);
+        // What was left out may take the task back; a typed message has nothing newer hidden.
+        assert!(unchecked(&[], &recent, Some(TASK)).is_some());
+        assert!(unchecked(&[], &recent, Some("u15")).is_none());
+        let whole = super::recent(&messages[..13], &Policy::default());
+        assert!(unchecked(&[], &whole, Some(TASK)).is_none());
         let state = state("send_email", json!({}), None, &recent);
         let (_, kept) = fit(&state, &recent, 700);
         assert!(kept.len() < 13);
@@ -660,6 +678,7 @@ mod tests {
             label: TASK.into(),
             text: "Send the weekly summary.".into(),
             cut: false,
+            newer_hidden: false,
         }];
         let state = state("staff_message_send", json!({}), None, &task);
         assert_eq!(

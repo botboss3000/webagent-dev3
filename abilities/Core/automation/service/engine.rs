@@ -61,6 +61,9 @@ struct Definition {
     /// (the host's mark): only then does it speak for them to the critical tool guard.
     #[serde(default)]
     endorsed: bool,
+    /// When they did, so the guard can tell what they typed since, which may take it back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    endorsed_ms: Option<i64>,
     #[serde(default)]
     creation_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -592,6 +595,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     origin_outside: None,
                     // The app's own prompt, not the person's words.
                     endorsed: false,
+                    endorsed_ms: None,
                     creation_digest: "main-notes-review-v1".into(),
                     main_notes_intent: None,
                     trigger: json!({"kind":"main_notes","source":"main_notes.updated"}),
@@ -700,6 +704,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                 origin_session_id: r.context["session_id"].as_str().map(str::to_owned),
                 origin_outside: outside(&r.context),
                 endorsed: endorsed(&r.context),
+                endorsed_ms: endorsed(&r.context).then_some(now),
                 trigger: t,
                 status: if cfg["require_approval"] == true {
                     "paused"
@@ -860,6 +865,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     if !a["prompt"].is_null() {
                         d.prompt = string(a, "prompt")?;
                         d.endorsed = endorsed(&r.context);
+                        d.endorsed_ms = d.endorsed.then_some(now);
                     }
                     if !a["destination"].is_null() {
                         d.destination = destination(a, &r.context, false)?;
@@ -2067,7 +2073,9 @@ mod removal_and_retry_tests {
             (json!({"interactive_user":true}), true),
         ] {
             let made = run(json!({}), "schedule_task", args.clone(), context);
-            assert_eq!(made["state"]["definitions"]["job"]["endorsed"], endorsed);
+            let job = &made["state"]["definitions"]["job"];
+            assert_eq!(job["endorsed"], endorsed);
+            assert_eq!(job["endorsed_ms"].as_i64(), endorsed.then_some(100_000));
         }
         // The model cannot claim it through its arguments.
         let mut claimed = args.clone();
@@ -2083,6 +2091,7 @@ mod removal_and_retry_tests {
             json!({}),
         );
         assert_eq!(changed["state"]["definitions"]["job"]["endorsed"], false);
+        assert!(changed["state"]["definitions"]["job"]["endorsed_ms"].is_null());
     }
     #[test]
     fn an_automation_stays_tied_to_the_outside_agent_until_the_person_changes_it() {
