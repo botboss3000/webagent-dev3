@@ -1099,13 +1099,6 @@ async function boot() {
     if (roleHost) roleHost.textContent = 'Guest account';
     renderNav();
   });
-  // At the daily new-account cap the account section opens on Create account (phone: in the drawer).
-  window.addEventListener('v3-guest-cap', () => {
-    if (!window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
-      document.dispatchEvent(new CustomEvent('shell:sidebar'));
-    }
-    accountPanel?.open();
-  });
 
   // The content shell renders its own header: sidebar button left, chat button right.
   const { mountContentHeader } = await contentModule;

@@ -38,6 +38,8 @@ const server = createServer(async (request, response) => {
       guestBodies.push(JSON.parse(body || '{}'));
       // An agent at its own daily guest cap: the server's busy answer.
       if (guestBodies.at(-1).agent === 'agent-busy') return json(503, { error: 'This agent is busy, try later' });
+      // The app's own daily guest cap.
+      if (guestBodies.at(-1).agent === 'agent-capped') return json(429, { error: 'Guest chats are paused for today.' });
       guest = true;
       return json(200, { ok: true });
     }
@@ -346,15 +348,129 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     page.setDefaultTimeout(8000);
     await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-busy`);
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
-    await page.evaluate(() => window.addEventListener('v3-guest-cap', () => { window.__guestCap = true; }));
     const field = page.locator('.composer-input:visible').first();
     await field.fill('Hello');
     await page.locator('.composer-btn-send:visible').first().click();
     await page.getByText('This agent is busy, try later').first().waitFor({ state: 'visible' });
     assert.deepEqual(guestBodies, [{ agent: 'agent-busy' }], 'the guest sign-in names the agent');
     assert.equal(await page.evaluate(() => window.__webagentSignedOut !== null), true, 'no guest was made');
-    assert.equal(await page.evaluate(() => window.__guestCap === true), false, 'Create account is not opened');
+    assert.equal(await page.locator('[data-sign-in-card]').count(), 0, 'Create account is not opened');
     assert.equal(await field.inputValue(), 'Hello', 'the message stays in the composer');
     await closePage(page);
   });
 }
+
+// /login and /signup open the sidebar's form in the panel above the message box; nothing typed with
+// them is sent or kept, and at the app's own guest cap the chat opens Create account itself.
+for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
+  test(`/login and /signup open the sign-in form in the chat at ${viewport.name} width`, LIMIT, async () => {
+    guest = false;
+    apiCalls.length = 0;
+    guestBodies.length = 0;
+    registerBodies.length = 0;
+    const page = await browser.newPage({ viewport });
+    page.setDefaultTimeout(8000);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
+    await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+    const field = page.locator('.composer-input:visible').first();
+    const say = async (text) => { await field.fill(text); await page.locator('.composer-btn-send:visible').first().click(); };
+    const card = page.locator('#chat-action-panel [data-sign-in-card]');
+    const typed = ['fixture', 'words'].join('-');
+    await say(`/login someone ${typed}`);
+    await card.waitFor();
+    // A phone hides the message box while a field in the panel is typed in, so it is read where it is.
+    const draft = () => page.evaluate(() => [...document.querySelectorAll('.composer-input')].map((node) => node.value).join(''));
+    assert.equal(await draft(), '', 'the command leaves the message box');
+    assert.equal(await page.evaluate((word) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes(word), typed), false, 'nothing typed after it is kept');
+    assert.match(await card.locator('.chat-action-heading').innerText(), /^Sign in to chat with /);
+    assert.equal(await card.locator('.cfr-row:not([hidden]) input').count(), 2, 'username and password');
+    const box = await card.boundingBox();
+    const surface = page.locator('.composer-surface:visible');
+    const bar = await surface.count() ? await surface.first().boundingBox() : null;
+    assert.ok(box.x >= 0 && box.x + box.width <= viewport.width && box.y >= 0 && box.y + box.height <= viewport.height, `the card is on screen: ${JSON.stringify(box)}`);
+    assert.ok(!bar || box.y + box.height <= bar.y + 1, `the card sits above the message box: ${JSON.stringify({ box, bar })}`);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/chat-login-${viewport.name}.png` });
+    // A wrong password is said in the card, which stays.
+    const inputs = card.locator('.cfr-row:not([hidden]) input');
+    await inputs.nth(0).fill('someone');
+    await inputs.nth(1).fill(typed);
+    await inputs.nth(1).press('Enter');
+    await card.getByText('Incorrect username or password').waitFor();
+    // Forgot password? asks for the address there.
+    await card.getByRole('button', { name: 'Forgot password?' }).click();
+    assert.equal(await card.getByLabel('Email address of your account').isVisible(), true);
+    await card.getByRole('button', { name: 'Create account' }).click();
+    assert.match(await card.locator('.chat-action-heading').innerText(), /^Create an account to chat with /);
+    assert.equal(await card.getByRole('button', { name: 'Forgot password?' }).isVisible(), false);
+    await card.getByRole('button', { name: 'Dismiss' }).click();
+    assert.equal(await card.count(), 0);
+    // /signup opens on Create account; a second command replaces the card.
+    await say('/SignUp');
+    await card.waitFor();
+    assert.equal(await inputs.count(), 3, 'username and the password twice');
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/chat-signup-${viewport.name}.png` });
+    await inputs.nth(0).fill('new-person');
+    await inputs.nth(1).fill(typed);
+    await inputs.nth(2).fill(typed);
+    await card.locator('.cfr-form-bar .ac-btn-primary').click();
+    await card.getByText('Account created and waiting for administrator approval.').waitFor();
+    assert.deepEqual(registerBodies, [{ username: 'new-person', password: typed }]);
+    await card.getByRole('button', { name: 'Dismiss' }).click();
+    assert.deepEqual(guestBodies, [], 'no guest account is made for a command');
+    assert.equal(apiCalls.some((call) => call.startsWith('POST /api/v3/sessions')), false, 'no chat is started for a command');
+    await closePage(page);
+  });
+
+  test(`at the app's daily guest cap the chat offers Create account at ${viewport.name} width`, LIMIT, async () => {
+    guest = false;
+    const page = await browser.newPage({ viewport });
+    page.setDefaultTimeout(8000);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-capped`);
+    await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+    const field = page.locator('.composer-input:visible').first();
+    await field.fill('Hello');
+    await page.locator('.composer-btn-send:visible').first().click();
+    const card = page.locator('#chat-action-panel [data-sign-in-card]');
+    await card.getByText('Create an account to chat now.').waitFor();
+    assert.equal(await card.locator('.cfr-row:not([hidden]) input').count(), 3);
+    await page.getByText('Guest chats are paused for today.').first().waitFor();
+    await card.getByRole('button', { name: 'Dismiss' }).click();
+    assert.equal(await field.inputValue(), 'Hello', 'the message stays in the composer');
+    await closePage(page);
+  });
+}
+
+test('/login says who is signed in, and a guest who signs in comes back without the guest chat', LIMIT, async () => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(8000);
+  let me = { user: 'someone', display_name: 'Some One', role: 'user', csrf_token: 't' };
+  let signedIn = 0;
+  await page.route('**/api/v3/auth/me', (route) => route.fulfill({ json: me }));
+  await page.route('**/api/v3/auth/login', (route) => { signedIn += 1; return route.fulfill({ json: { ok: true } }); });
+  guest = true;
+  chats = { active: [], archived: [] };
+  const open = async () => {
+    await page.goto('about:blank');
+    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/agent-shared`);
+    await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+    await page.locator('.composer-input:visible').first().fill('/login');
+    await page.locator('.composer-btn-send:visible').first().click();
+  };
+  const card = page.locator('#chat-action-panel [data-sign-in-card]');
+  await open();
+  await card.getByText('Signed in as Some One').waitFor();
+  assert.equal(await card.locator('input').count(), 0);
+  assert.deepEqual(await card.getByRole('button').allTextContents(), ['Dismiss', 'Sign out']);
+  me = { user: 'guest-1', role: 'guest', csrf_token: 't' };
+  await open();
+  await card.locator('input').first().waitFor();
+  await page.evaluate(() => { const url = new URL(location.href); url.searchParams.set('session_id', 'guest-chat'); history.replaceState(history.state, '', url); });
+  await card.locator('input').nth(0).fill('someone');
+  await card.locator('input').nth(1).fill(['fixture', 'words'].join('-'));
+  await Promise.all([page.waitForEvent('load'), card.locator('.cfr-form-bar .ac-btn-primary').click()]);
+  assert.equal(signedIn, 1);
+  assert.equal(new URL(page.url()).searchParams.has('session_id'), false, 'the guest chat is not opened for the account');
+  assert.equal(new URL(page.url()).hash, '#/chat/agent-shared');
+  guest = false;
+  await closePage(page);
+});

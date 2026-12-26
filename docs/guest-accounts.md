@@ -1,7 +1,7 @@
 ---
 status: spec
-covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs, crates/modules/access/app/src/guest_archive.rs, crates/modules/storage/host/src/guest_archives.rs, web/pages/agent/guest-archive/*, web/chat/core/guest-notice.js
-summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep), the guest archive (expired chats kept for the agent owner, the guest notice, owner-only page, archive space, yearly clean-up) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
+covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs, crates/modules/access/app/src/guest_archive.rs, crates/modules/storage/host/src/guest_archives.rs, web/pages/agent/guest-archive/*, web/chat/core/guest-notice.js, web/chat/core/sign-in-panel.js, web/components/account-sign-in/*
+summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), `/login` and `/signup` in the chat, one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep), the guest archive (expired chats kept for the agent owner, the guest notice, owner-only page, archive space, yearly clean-up) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
 ---
 
 # Guest accounts
@@ -98,12 +98,32 @@ Create account never asks, and nothing looks the username up. It takes a usernam
 twice, says at once while typing when they differ, and sends nothing until both match; the display name starts as the username and can be changed in
 Manage account.
 
+## In the chat
+
+Typing `/login` or `/signup` in a chat opens the same form on a card in the panel above the message
+box, where approvals show (`web/chat/core/sign-in-panel.js`). Either command opens a card with both
+forms, `/login` on Sign in and `/signup` on Create account; it also has "Forgot password?". The
+command is never sent: nothing typed after it reaches the agent, a model or the stored draft, and it
+creates no guest account and no chat. Case does not matter, and one card replaces another.
+
+- **Signed-out visitor or guest:** the form, with the same guest-chats question as in the sidebar.
+  Creating an account keeps the open chat; a guest who signs in comes back on the same agent
+  without the guest's chat.
+- **Already signed in:** the card says who is signed in and offers Sign out, which ends the sign-in
+  for the whole app in this browser.
+- **Website widget:** the card holds no password field; its button opens sign-in in a popup at the
+  app's address (`docs/chat-widget.md`, "Authentication and limitations").
+
+The chat opens the card itself where an account is needed (Bounds below). Both forms use the app's
+own accounts.
+
 ## Bounds
 
 - Upgrades never apply to test personas, to guests whose session generation is stale, or in
   restricted mode.
-- A visitor refused by the app's own daily guest caps (429) is offered Create account instead
-  (`chat/session/session.js`, `v3-guest-cap`), which is the upgrade path above. An agent at its own
+- A visitor refused by the app's own daily guest caps (429) is offered Create account instead,
+  on the card in the chat (`chat/session/session.js`), which is the upgrade path above; the message
+  stays in the message box. An agent at its own
   cap (503) only says "This agent is busy, try later".
 
 ## Admission

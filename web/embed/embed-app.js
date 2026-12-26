@@ -7,7 +7,7 @@ import { mountChat } from '../chat/chat.js';
 import { mountWelcome, sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
 import { connectListener, watchAuthorization } from './auth-handoff.js';
-import { openSignInPanel } from '../chat/core/sign-in-panel.js';
+import { openWidgetSignIn, signInCommand } from '../chat/core/sign-in-panel.js';
 import { guestNoticeText, widgetShowsGuestNotice } from '../chat/core/guest-notice.js';
 import { createFetchStream } from '../chat/core/fetch-stream.js';
 import { createWikiReader } from './wiki-reader.js';
@@ -219,7 +219,7 @@ const transport = {
   request,
   createStream: (url) => createFetchStream(url, { headers: () => ({ Authorization: 'Bearer ' + credential }) }),
   resolveAsset,
-  onLogin: () => login(),
+  onLogin: (command) => login(command),
   onRuns: (items) => { noteFinishedRuns(items); runs = items; void drainAutoRuns(); },
   get me() { return identity; },
   // The owner's welcome (public, only while the widget is enabled); its starters join the
@@ -451,7 +451,7 @@ function refresh() {
 async function ensureAuthenticated() {
   if (credential && Date.now() / 1000 < expires) return;
   if (await refresh()) return;
-  if (!(access.guest_access && descriptor.config?.guest_access)) throw Error('Sign in to send your message');
+  if (!(access.guest_access && descriptor.config?.guest_access)) throw Object.assign(Error('Sign in to send your message'), { signIn: true });
   await guest();
 }
 
@@ -459,7 +459,7 @@ async function ensureAuthenticated() {
 // a one-use redemption. The popup gets the challenge only from this frame, and after consent hands
 // back the one-time code that redemption needs (auth-handoff.js). Only same-origin messages from
 // this popup count, and the popup closes once the credential is redeemed.
-const signIn = guard(async () => {
+const signIn = guard(async (register = false) => {
   if (authBusy) throw Error('Connection is pending');
   // A new window for each Connect, so its opener is always this frame.
   const opened = window.open('about:blank', '_blank', 'popup,width=580,height=720');
@@ -488,7 +488,7 @@ const signIn = guard(async () => {
       code = value;
       void authWatch.complete();
     }), { signal: abort.signal });
-    opened.location = '/app?embed_auth=connect';
+    opened.location = '/app?embed_auth=' + (register ? 'signup' : 'connect');
     note('Complete sign-in in the popup.');
   } catch (error) {
     authBusy = false;
@@ -497,24 +497,27 @@ const signIn = guard(async () => {
   }
 });
 
-function login() {
+function login(command = 'login') {
+  const register = command === 'signup';
   const live = credential && Date.now() / 1000 < expires;
-  openSignInPanel({
+  openWidgetSignIn(root, {
+    register,
     agent: descriptor.agent.name || 'WebAgent',
-    message: `Sign in on ${location.host} in a secure popup to use your account access on ${hostOrigin}. Your password is never entered on this website.`,
+    message: `${register ? 'Create your account' : 'Sign in'} on ${location.host} in a secure popup to use your account access on ${hostOrigin}. Your password is never entered on this website.`,
     identity: live ? (identity.is_guest ? 'Guest' : identity.user) : '',
-    signIn,
+    signIn: () => signIn(register),
     guest: !live && access.guest_access && descriptor.config?.guest_access ? guard(guest) : null,
   });
 }
 
 // Before a credential there is no session, so the chat has not wired Send yet: the first send
-// (button or Enter) connects a guest when allowed, then sends the draft; /login opens sign-in.
+// (button or Enter) connects a guest when allowed, then sends the draft; /login and /signup open sign-in.
 const firstSend = guard(async () => {
   const draft = root.querySelector('.composer-input')?.value.trim() || '';
-  if (draft.toLowerCase() === '/login') { setDraft(''); login(); return; }
+  const typed = signInCommand(draft);
+  if (typed) { setDraft(''); login(typed); return; }
   if (!draft) return;
-  await ensureAuthenticated();
+  await ensureAuthenticated().catch((error) => { if (error.signIn) login(); throw error; });
   await control().send();
 });
 root.addEventListener('click', (event) => {
@@ -579,7 +582,7 @@ async function action(command, args) {
     return { grown: Boolean(ok) };
   }
   if (command === 'setDraft') { setDraft(args.text); return { updated: true }; }
-  if (command === 'send' && typeof args.text === 'string' && args.text.trim().toLowerCase() === '/login') { login(); return { login: true }; }
+  if (command === 'send' && signInCommand(args.text)) { login(signInCommand(args.text)); return { login: true }; }
   if (command === 'setElementContext') {
     if (typeof args.text !== 'string' || args.text.length > 2000) throw Error('Invalid page context');
     root.elementContext = args.text;

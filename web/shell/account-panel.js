@@ -127,7 +127,8 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
 
   // A signed-out visitor (open registration) signs in or creates an account here, not on a full-page screen.
   if (signedOut) {
-    const signIn = createAccountSignIn();
+    // The website widget's /signup opens this page as its popup (embed/embed-app.js).
+    const signIn = createAccountSignIn({ register: new URLSearchParams(window.location.search).get('embed_auth') === 'signup' });
     items.append(signIn.element);
     // Why this browser was signed out, kept across the reload that followed.
     try {
@@ -137,8 +138,6 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
       // The shell opens the phone drawer so the reason is seen, on a chat page too.
       if (reason) window.__webagentSignedOutReason = true;
     } catch {}
-    // At the daily guest cap (chat/session/session.js) the form switches to Create account.
-    window.addEventListener('v3-guest-cap', () => signIn.setRegister(true));
   }
   items.append(
     manage,

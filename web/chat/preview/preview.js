@@ -67,19 +67,21 @@ export async function mountSample(host, mount, { agentId, meta = null, docs, pan
   host.querySelector('.chat-panel-head')?.append(badge);
 }
 
-// The widget's sign-in dialog (chat/core/sign-in-panel.js): its buttons only close it here.
-async function showSignIn(meta) {
-  const sheet = new URL('../core/confirm-panel.css', import.meta.url).href;
-  if (!document.querySelector(`link[href="${sheet}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: sheet }));
-  const { openSignInPanel } = await import('../core/sign-in-panel.js');
-  openSignInPanel({ agent: meta?.name || 'this agent', message: 'This is the sign-in panel. The website widget shows it when a visitor must sign in to continue.',
+// The widget's sign-in card (chat/core/sign-in-panel.js): its buttons only close it here.
+async function showSignIn(host, meta) {
+  // After the sample session has attached and drawn its own panel, as for the send-error card.
+  await host.chatAttaching?.catch(() => {});
+  await new Promise((done) => setTimeout(done, 300));
+  if (state?.panel !== 'signin') return;
+  const { openWidgetSignIn } = await import('../core/sign-in-panel.js');
+  openWidgetSignIn(host, { agent: meta?.name || 'this agent', message: 'This is the sign-in panel. The website widget shows it when a visitor must sign in to continue.',
     identity: '', signIn: () => {}, guest: () => {} });
 }
 
 async function draw() {
   const { host, mount, agentId, meta, docs } = state;
   await mountSample(host, mount, { agentId, meta, docs, panel: () => state?.panel || '' });
-  if (state?.panel === 'signin') await showSignIn(meta);
+  if (state?.panel === 'signin') await showSignIn(host, meta);
   if (state?.panel === 'send-error') {
     // The sample draws the panel a refused send raises, into the chat's own action panel slot.
     // After the sample session has attached and drawn its own panels, which clear this slot.

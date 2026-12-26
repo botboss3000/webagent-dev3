@@ -1,5 +1,5 @@
 // Sign in or create an account: the form in the sidebar's account section for a signed-out visitor,
-// and on Manage account for a guest. Styles in account-sign-in.css.
+// on Manage account for a guest, and in the chat for /login and /signup (chat/core/sign-in-panel.js). Styles in account-sign-in.css.
 
 import { api } from '../../shell/api.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
@@ -30,12 +30,34 @@ const LEAVE_GUEST_CHATS = {
   approveLabel: 'Sign in',
 };
 
+// "Forgot password?" and its address field, as on the full-page sign-in screen.
+function forgotPassword() {
+  const wrap = element('div', 'account-sign-in-forgot');
+  const toggle = element('button', 'btn', 'Forgot password?');
+  toggle.type = 'button';
+  toggle.setAttribute('aria-expanded', 'false');
+  const form = element('form');
+  form.hidden = true;
+  const address = element('input', 'ac-input');
+  Object.assign(address, { type: 'email', autocomplete: 'email', maxLength: 254, required: true, placeholder: 'Email address of your account' });
+  address.setAttribute('aria-label', 'Email address of your account');
+  const send = element('button', 'btn', 'Send link');
+  send.type = 'submit';
+  const status = element('p', 'account-sign-in-status');
+  status.setAttribute('role', 'status');
+  form.append(address, send, status);
+  wrap.append(toggle, form);
+  void import('../../shell/sign-in/email-link.js').then(({ mountForgotPassword }) => mountForgotPassword(toggle, form));
+  return wrap;
+}
+
 /**
  * The sign-in and create-account form in one: `register` opens it on Create account. A finished
- * sign-in reloads the page, and one that would leave guest chats behind asks first. Returns
+ * sign-in reloads the page (or calls `onSignedIn(register)`), and one that would leave guest chats
+ * behind asks first. `forgot` adds "Forgot password?"; `onMode(register)` hears a switch. Returns
  * {element, setRegister(on), say(text)}; `say` shows a line under the form.
  */
-export function createAccountSignIn({ register: startRegister = false } = {}) {
+export function createAccountSignIn({ register: startRegister = false, forgot = false, onMode = null, onSignedIn = () => window.location.reload() } = {}) {
   const box = element('div', 'account-sign-in');
   const list = createConfigList(box, { label: 'Sign in', plain: true });
   let register = false;
@@ -57,7 +79,7 @@ export function createAccountSignIn({ register: startRegister = false } = {}) {
   const save = form.element.querySelector('.ac-btn-primary');
   // Enter in any field signs in, as on any sign-in form.
   box.addEventListener('keydown', (event) => {
-    if (event.key === 'Enter' && event.target.matches('input') && !save.disabled) save.click();
+    if (event.key === 'Enter' && event.target.matches('.cfr-row input') && !save.disabled) save.click();
   });
   // While the second password is typed, a difference shows at once and goes when they match.
   // Runs after the form's own input handling, which clears the message.
@@ -81,10 +103,12 @@ export function createAccountSignIn({ register: startRegister = false } = {}) {
   const said = element('p', 'account-sign-in-status');
   said.setAttribute('role', 'status');
   box.append(passkey, said);
+  const reset = forgot ? forgotPassword() : null;
+  if (reset) box.append(reset);
   // No username field: the sidebar field is not marked for passkey autofill, so a background
   // request would bring nothing, use the passkey allowance all visitors share on every page view,
   // and block the passkey second step in Chrome and Edge. A challenge is asked only on a press.
-  mountPasskeyLogin(passkey, said, null, () => window.location.reload());
+  mountPasskeyLogin(passkey, said, null, () => onSignedIn(false));
   function setRegister(on) {
     if (register === on) return;
     register = on;
@@ -94,6 +118,8 @@ export function createAccountSignIn({ register: startRegister = false } = {}) {
     repeat.row.hidden = !register;
     clear(repeat, 'repeat_password');
     password.control.autocomplete = register ? 'new-password' : 'current-password';
+    if (reset) reset.hidden = register;
+    onMode?.(register);
   }
   toggle.addEventListener('click', () => setRegister(!register));
   setRegister(startRegister);
@@ -138,7 +164,7 @@ export function createAccountSignIn({ register: startRegister = false } = {}) {
         const { secondStep } = await import('../../shell/sign-in/email-link.js');
         // An error keeps the button ready, so Back from the second step can be tried again.
         if (!(await secondStep(result.step, result.methods))) throw Error('Sign-in was not finished. Please try again.');
-        window.location.reload();
+        onSignedIn(register);
         return;
       }
       if (result.pending_approval) {
@@ -146,7 +172,7 @@ export function createAccountSignIn({ register: startRegister = false } = {}) {
         clear(repeat, 'repeat_password');
         throw Error('Account created and waiting for administrator approval.');
       }
-      window.location.reload();
+      onSignedIn(register);
     }
   }
   return { element: box, setRegister, say: (text) => { said.textContent = text; } };

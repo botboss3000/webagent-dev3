@@ -152,9 +152,9 @@ const PANEL_PARTS = {
     components: [{ revision: 2, run_id: 'pr3', created_at: T, after_seq: 8, component: { id: 'p_host', type: 'status', authority: 'display_only',
       title: 'Host request', data: { sections: [{ label: 'Action', value: 'Restart webagent-dev-v3' }, { label: 'Status', value: 'Waiting for approval on Builds' }] }, lifecycle: {} } }],
   }),
-  // The sign-in panel itself is a dialog (preview.js opens it); the message sits behind it.
+  // The sign-in card is not part of a session: preview.js puts it in the panel above the composer.
   signin: () => ({
-    messages: [message(8, 'assistant', 'This message needs you signed in: the website widget asks with the sign-in panel in front of the chat.', { run_id: 'pr3' })],
+    messages: [message(8, 'assistant', 'This message needs you signed in: the website widget asks with the card above the message box.', { run_id: 'pr3' })],
   }),
   recovery: () => ({
     messages: [message(8, 'assistant', 'This message stopped partway: the card below offers to run again or end the run.', { run_id: 'pr3' })],

@@ -22,6 +22,7 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
         if (request.method !== 'GET') writes.push(url.pathname);
         if (url.pathname.endsWith('/descriptor')) return json(200, DESCRIPTOR);
         if (url.pathname.endsWith('/access-mode')) return json(200, { guest_access: true });
+        if (url.pathname.endsWith('/challenge')) return json(200, { challenge_id: 'c1', expires_at: Date.now() / 1000 + 300 });
         return json(404, {});
       }
       const name = url.pathname === '/embed/agent-a' ? '/web/embed/embed.html' : url.pathname;
@@ -54,6 +55,26 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
       assert.equal(await page.locator('.chat-welcome-starter').count(), 0, 'the starters stay in the suggestion row');
       assert.deepEqual(writes, [], 'no guest or chat is created');
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/widget-${width}.png` });
+      // /login and /signup show a card without a password field; its button opens the popup.
+      for (const [typed, title, button, popup] of [['/login me words', 'Sign in to Shop helper', 'Sign in', 'connect'], ['/signup', 'Create an account for Shop helper', 'Create account', 'signup']]) {
+        await page.fill('.composer-input', typed);
+        await page.click('.composer-btn-send');
+        const sign = page.locator('#chat-action-panel [data-sign-in-card]');
+        await sign.waitFor();
+        assert.equal(await sign.locator('.chat-action-heading').innerText(), title);
+        assert.equal(await sign.locator('input').count(), 0, 'no password is typed on the website');
+        assert.deepEqual(await sign.getByRole('button').allTextContents(), ['Dismiss', 'Continue as guest', button]);
+        const at = await sign.boundingBox();
+        assert.ok(at.x >= 0 && at.x + at.width <= width && at.y >= 0, `on screen: ${JSON.stringify(at)}`);
+        assert.equal(await page.inputValue('.composer-input'), '');
+        if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/widget${popup}-${width}.png` });
+        const [opened] = await Promise.all([page.waitForEvent('popup'), sign.getByRole('button', { name: button }).click()]);
+        await opened.waitForURL(`**/app?embed_auth=${popup}`);
+        assert.equal(await sign.count(), 0);
+        await opened.close();
+        await page.getByText('Sign-in ended').waitFor();
+      }
+      assert.ok(writes.every((path) => path.endsWith('/challenge')), 'no guest or chat is created: ' + writes);
     } finally {
       await browser?.close();
       await new Promise((resolve) => server.close(resolve));

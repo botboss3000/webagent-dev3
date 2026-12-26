@@ -22,6 +22,7 @@ import { mountOutsideChat } from './outside-chat.js';
 import { mountServerNotices } from './server-notices.js';
 import { createAppView } from './app-view.js';
 import { armNewSession } from './new-session.js';
+import { openChatSignIn, signInCommand } from '../core/sign-in-panel.js';
 import { createHistoryActions } from './history-actions.js';
 import { createRunCache } from '../gutter/run-cache.js';
 import { mountIdlePause } from './idle.js';
@@ -61,9 +62,8 @@ async function signInAsGuest(agentId) {
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
     const reason = data.error || data.message || `Could not start a guest chat (${response.status}).`;
-    // At the app's own daily guest caps the shell opens the sidebar's account section on Create account.
-    if (response.status === 429) window.dispatchEvent(new CustomEvent('v3-guest-cap'));
-    throw Error(response.status === 429 ? `${reason} Create an account in the sidebar to chat now.` : reason);
+    // At the app's own daily guest caps the chat offers Create account (the caller opens the panel).
+    throw Object.assign(Error(reason), { guestCap: response.status === 429 });
   }
   const me = await (await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' })).json().catch(() => ({}));
   window.dispatchEvent(new CustomEvent('v3-csrf-changed', { detail: { token: me.csrf_token || '' } }));
@@ -100,6 +100,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     : request('/agents/' + encodeURIComponent(welcomeAgent) + '/chat-config/welcome').then((data) => data?.welcome).catch(() => null))
     .then((welcome) => { if (transcript.isConnected) mountWelcome(transcript, welcome, surface, { chips: !transport.starterRow }); })
     .catch(() => {});
+  // /login and /signup: the widget has its own card, the app the sidebar's form.
+  const signIn = transport.onLogin
+    || ((command, say) => openChatSignIn(surface, { agentId: chosen?.agent_id || agentId, register: command === 'signup', say }));
   let me;
   try { me = transport.me || await request('/auth/me'); } catch {
     // Signed out in open registration with no session: the first send signs in as a guest.
@@ -112,7 +115,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     transcript.showTranscript([]);
     const notice = guestNoticeText(window.__webagentSignedOut.notice, 'this agent');
     if (notice) transcript.showNotice(notice);
-    return armNewSession({ surface, composer, agentId, request, before: () => signInAsGuest(agentId),
+    return armNewSession({ surface, composer, agentId, request, signIn,
+      before: () => signInAsGuest(agentId).catch((error) => {
+        if (error.guestCap) void signIn('signup', 'Create an account to chat now.').catch(() => {});
+        throw error;
+      }),
       attach: (item) => surface.attachChat(item), note: (message) => transcript.showNotice(message) });
   }
   await Promise.all(LIBRARIES.map(loadScript));
@@ -134,7 +141,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     delete surface.dataset.session;
     transcript.showTranscript([]);
     focusComposer(composer, focusSource, (await loadSessionConfig(surface.dataset.profile || 'desktop')).composer_focus?.new_session !== false);
-    return armNewSession({ surface, composer, agentId, request, attach: (item) => surface.attachChat(item), note: (message) => transcript.showNotice(message) });
+    return armNewSession({ surface, composer, agentId, request, signIn, attach: (item) => surface.attachChat(item), note: (message) => transcript.showNotice(message) });
   }
 
   transcript.showStatus('Opening…');
@@ -205,7 +212,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const post = (body) => postMessage(client, access, session.id,
     { ...body, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined });
   const notices = mountServerNotices({ band: progress.band, request, getAgentId: () => session.agent_id || agentId });
-  const appView = createAppView({ me, sessionId: session.id, panels, composer, request, note, navigate: !transport.request });
+  const appView = createAppView({ me, sessionId: session.id, panels, composer, note, signIn, navigate: !transport.request });
   const followups = mountFollowups({
     list: transcript.querySelector('#chat-messages-inner') || transcript, client, getSession: () => session.id,
     canWrite: () => access.canManageQueue(), guard, note, keys, onSnapshot: (data) => onSnapshot(data),
@@ -350,13 +357,14 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     const typed = field?.value.trim() || '';
     if (!typed && !attachments.count()) return;
     panels.clearSendError();
-    if (!access.canSend()) { showRefused(Error('You can only read this conversation.')); return; }
-    if (transport.onLogin && typed.toLowerCase() === '/login') {
+    const command = signInCommand(typed);
+    if (command) {
       field.value = '';
       field.dispatchEvent(new Event('input', { bubbles: true }));
-      transport.onLogin();
+      await Promise.resolve(signIn(command)).catch((error) => showRefused(error));
       return;
     }
+    if (!access.canSend()) { showRefused(Error('You can only read this conversation.')); return; }
     // "/compact [focus]" folds earlier context through its own endpoint; it is never sent to the agent.
     // A joined staff member's reply (#431) is plain text: no commands, no page context, no run.
     const operator = access.operatorReply();

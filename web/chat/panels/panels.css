@@ -242,3 +242,9 @@ body.light-mode :is(.chat-panel-card > .chat-action,.chat-action.v3-reply-panel,
 #chat-action-panel .chat-action-report-more[hidden]{display:none}
 #chat-action-panel .chat-action-report-card .chat-action-actions{flex-wrap:wrap;justify-content:flex-start;overflow:visible;margin-inline:0;padding-inline:0}
 #chat-action-panel .chat-action-report-card .chat-action-actions>:first-child{margin-left:0}
+/* /login and /signup (core/sign-in-panel.js): the sidebar's form on a card, scrolling inside it where the
+   room between the header and the message box is short, such as above a phone's keyboard. */
+#chat-action-panel .chat-action-sign-in{max-height:var(--chat-action-room,70dvh);overflow-y:auto}
+#chat-action-panel .chat-action-sign-in .account-sign-in{margin-top:4px}
+/* Room for the focus ring, which the row's sideways scrolling would cut off. */
+#chat-action-panel .chat-action-sign-in>.chat-action-actions{margin-top:6px;padding-block:6px}

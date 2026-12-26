@@ -700,8 +700,8 @@ message: tool approval (a run waiting for approval), messaging approval, a run w
 else, Git access removal, message not sent, credential, site access and Git access
 requests (`app_view.request`), an agent question and an agent form (`user_reply` components), a
 host request (decided on the Builds page, so in the chat it is the agent's message and a
-display-only status panel), the widget's sign-in panel (`core/sign-in-panel.js`, opened as its dialog;
-its buttons only close it), run recovery, a failed run, or the empty chat. The former surface levers
+display-only status panel), the widget's sign-in panel (`core/sign-in-panel.js`; its buttons only
+close it), run recovery, a failed run, or the empty chat. The former surface levers
 in this row were removed with the page.
 
 **Save to JSON** (app administrators only, from `/auth/me`): writes the draft look into the app's

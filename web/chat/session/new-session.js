@@ -4,12 +4,14 @@
 import { createChatClient } from '../core/client.js';
 import { enterSubmits } from '../core/composer-enter.js';
 import { saveDraft } from '../core/composer-draft.js';
+import { signInCommand } from '../core/sign-in-panel.js';
 
 /**
  * Arms `surface` to create a session on first send or attach; returns the disarm function.
- * `before` runs first on each send (a signed-out visitor's guest sign-in).
+ * `before` runs first on each send (a signed-out visitor's guest sign-in); `signIn(command)` answers
+ * a typed /login or /signup, which starts no session.
  */
-export function armNewSession({ surface, composer, agentId, request, attach, note, before }) {
+export function armNewSession({ surface, composer, agentId, request, attach, note, before, signIn }) {
   const client = createChatClient({ request, note, createStream: () => ({ addEventListener() {}, close() {} }) });
   let creating = false, disarmed = false;
   async function create(files = []) {
@@ -18,6 +20,13 @@ export function armNewSession({ surface, composer, agentId, request, attach, not
     if ((!text && !files.length) || creating) return;
     creating = true;
     try {
+      const command = signInCommand(text);
+      if (command) {
+        field.value = '';
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+        await signIn?.(command);
+        return;
+      }
       await before?.();
       const summary = await request(`/agents/${encodeURIComponent(agentId)}/access-summary`);
       const privacy = summary.conversation_privacy;

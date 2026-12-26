@@ -41,3 +41,25 @@
 .account-sign-in-passkey[hidden] {
   display: none;
 }
+
+/* "Forgot password?" (in the chat's panel): the address field opens under it. */
+.account-sign-in-forgot form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.account-sign-in-forgot form input {
+  flex: 1 1 12em;
+  min-width: 0;
+}
+
+.account-sign-in-forgot form p {
+  flex-basis: 100%;
+}
+
+.account-sign-in-forgot[hidden],
+.account-sign-in-forgot form[hidden] {
+  display: none;
+}
