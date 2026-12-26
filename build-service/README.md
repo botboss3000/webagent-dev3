@@ -1217,6 +1217,33 @@ newly protected bootstrap's supported --install --install-tree while drained
 and stopped, then verify exact bytes before resuming. Do not execute mutable
 source as privileged service code or bypass publication/classification gates.
 
+## Sleep when idle
+
+With `scheduler.idle_sleep_minutes` set (default 0: never; 5-1440; read live) the broker process ends once nobody has used it
+for that long, and starts again at the next request. Meanwhile only the supervisor remains, replaced by a fresh process
+image that holds the socket. `tests/test_idle_sleep.py` runs its real loop.
+
+- **When.** `Broker.sleep_blocker` asks once a minute (`sleep_tick`). It stays awake for: a request in the last N minutes; a
+  queued, running, parked or deciding job; an uncertain release; a drain, a broker install or one not yet released; a
+  release order; a task whose owner sent a heartbeat in the last 30 minutes; a production release under way; a waiting or
+  running auditor, docs or Steward chat; a publication step. The app's own background reads (`PASSIVE_REQUESTS`) are no use of
+  the broker. An open Builds page does not keep it awake either, but its next read wakes it.
+- **Going to sleep.** The broker tells the supervisor over a pipe, which publishes `asleep.json` beside `build.sock`. The app's
+  watches ask nothing while that file exists, so they never wake the broker; what a person, an agent or `buildctl` asks
+  always does. The broker goes on answering for a moment, stops accepting, finishes the open requests, checks once more and
+  ends with status 75 (`SLEEP_EXIT`). If anything came up it goes on, and the file is removed.
+- **No lost requests.** The listening socket belongs to the supervisor and never closes: requests that arrive meanwhile wait
+  in it (up to 128) and are answered by the next broker, after its usual start time.
+- **Waking.** On a waiting request, and at the latest after `scheduler.idle_wake_minutes` (default 60; 15-1440, read when the
+  supervisor starts to sleep) for the upkeep: pruning, cache refresh, journal checks. After such a timed wake it
+  may sleep again after 3 minutes. Nightly timers call `buildctl` and wake it like any request. `last-wake.json` in the
+  runtime directory holds the last cause.
+- **Failed starts.** A woken broker that does not start is tried 3 times (`WAKE_ATTEMPTS`) with the requests still waiting;
+  then the service ends with an error and systemd starts it anew with a new socket. A broker that ends by itself in any
+  other way also ends the service with an error, for the same restart.
+- **What it would give.** Also while the setting is 0, `coordination/idle-sleep.json` counts the minutes each reason kept the
+  broker awake and those it could have slept (`could sleep`, judged with 15 minutes).
+
 ## Broker timings
 
 The background cycle and request handler record content-free timings: step and

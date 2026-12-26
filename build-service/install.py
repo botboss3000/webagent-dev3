@@ -4,6 +4,7 @@ No /etc, sudoers, arbitrary paths, commands, source databases or workspace data.
 Review source, run --install as root, then --start the protected bootstrap copy.
 """
 import argparse
+import contextlib
 import importlib.util
 import ast
 import io
@@ -15,6 +16,7 @@ import os
 from pathlib import Path
 import pwd
 import re
+import select
 import shutil
 import signal
 import socket
@@ -655,7 +657,7 @@ def snapshot_server(listener, context, stopping):
                 blob=None
 
 
-def _drop_and_exec(host_fd, listener_fd):
+def _drop_and_exec(host_fd, listener_fd, sleep_fd=None):
     account=pwd.getpwnam(CONFIG["service_account"])
     if account.pw_uid!=CONFIG["service_uid"] or account.pw_gid!=CONFIG["service_gid"]:raise PermissionError("Service identity changed")
     os.initgroups(account.pw_name,account.pw_gid)
@@ -667,9 +669,12 @@ def _drop_and_exec(host_fd, listener_fd):
         raise OSError(ctypes.get_errno(), "broker no_new_privs failed")
     os.set_inheritable(host_fd, True)
     os.set_inheritable(listener_fd, True)
+    if sleep_fd is not None:
+        os.set_inheritable(sleep_fd, True)
     # fd pins the protected code inode even if a source author renames its
     # enclosing checkout directory. No root code is loaded after privilege drop.
-    os.execve("/usr/bin/python3", ["python3", "-I", "/proc/self/fd/" + str(host_fd), "--listener-fd", str(listener_fd), "--snapshot-socket", str(RUNTIME/"snapshot.sock")],
+    os.execve("/usr/bin/python3", ["python3", "-I", "/proc/self/fd/" + str(host_fd), "--listener-fd", str(listener_fd), "--snapshot-socket", str(RUNTIME/"snapshot.sock"),
+                                    *(() if sleep_fd is None else ("--sleep-fd", str(sleep_fd)))],
               {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": CONFIG["service_home"], "LANG": "C.UTF-8", "WEBAGENT_BUILD_CONFIG":os.environ["WEBAGENT_BUILD_CONFIG"], "WEBAGENT_BUILD_MODULE_ROOT":str(SERVICE)})
 
 
@@ -765,9 +770,68 @@ def record_start_success(runtime, now=None):
     publish(runtime, START_FAILURES, json.dumps(value, sort_keys=True).encode(), 0o644)
 
 
-def _supervisor(service, ready):
+# host.SLEEP_EXIT: the broker ended because it has nothing to do (README "Sleep when idle").
+SLEEP_EXIT = 75
+# Beside build.sock while the broker sleeps; the app's background watches then ask nothing (broker_sleep.rs).
+ASLEEP = "asleep.json"
+LAST_WAKE = "last-wake.json"
+
+
+def _remove(directory_fd, name):
+    try:
+        os.unlink(name, dir_fd=directory_fd)
+    except FileNotFoundError:
+        pass
+
+
+# Starts of a woken broker before the service gives up its socket and ends with an error (systemd then starts it anew).
+WAKE_ATTEMPTS = 3
+
+
+def _sleep(listener, attempt=1):
+    """Replace this supervisor by a fresh one that only holds the socket: same process ID, none of the memory or threads."""
+    os.set_inheritable(listener.fileno(), True)
+    os.execv("/usr/bin/python3", ["/usr/bin/python3", "-I", str(SERVICE / "bootstrap.py"), "--foreground",
+                                  "--asleep-listener", str(listener.fileno()), "--wake-attempt", str(attempt)])
+
+
+def _sleep_notices(pipe, runtime, seconds=.1):
+    """Wait up to `seconds` for the broker's word that it is about to sleep (b"s") or stays awake (b"w"), and publish or
+    remove the marker the app's watches look at. The broker's account cannot write in the runtime directory.
+    False once the broker's end is closed: it is ending."""
+    if not select.select([pipe], [], [], seconds)[0]:
+        return True
+    word = os.read(pipe, 64)
+    if word.endswith(b"s"):
+        publish(runtime, ASLEEP, json.dumps({"since": time.time()}).encode(), 0o644)
+    elif word:
+        _remove(runtime, ASLEEP)
+    else:
+        time.sleep(seconds)
+    return bool(word)
+
+
+def wait_asleep(listener, runtime, minutes, clock=time.monotonic):
+    """Hold the socket without a broker until a request waits in it ("request") or the longest sleep is over ("timer").
+    None: the service was stopped. The request stays in the listener for the broker that starts next."""
+    stopped = []
+    for signum in (signal.SIGTERM, signal.SIGINT):
+        signal.signal(signum, lambda *_: stopped.append(True))
+    deadline = clock() + minutes * 60
+    while not stopped:
+        cause = "request" if select.select([listener], [], [], 1)[0] else "timer" if clock() >= deadline else None
+        if cause:
+            publish(runtime, LAST_WAKE, json.dumps({"cause": cause, "at": time.time()}).encode(), 0o644)
+            return cause
+    _remove(runtime, ASLEEP)
+    publish(runtime, "ready.json", b'{"ready":false}')
+    return None
+
+
+def _supervisor(service, ready, listener=None, attempt=1):
+    """Bind the broker's socket, or go on with the one a sleep kept (listener), and run the broker behind it."""
     _COPY_STOP.clear()
-    stopping = False
+    stopping = sleeping = retry = False
     child = None
     def stop(_signum, _frame):
         nonlocal stopping
@@ -785,8 +849,10 @@ def _supervisor(service, ready):
     # Neither account can replace entries in this protected directory.
     runtime = protected_directory(runtime_parent,RUNTIME.name,0o751,gid=CONFIG["service_gid"])
     os.fchown(runtime,0,CONFIG["service_gid"])  # Also repair an existing protected directory.
-    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-    host_fd = None
+    kept = listener is not None
+    if not kept:
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    host_fd = sleep_read = sleep_write = None
     child = None
     snapshot_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     resource_listener = socket.socket(socket.AF_UNIX,socket.SOCK_STREAM)
@@ -795,17 +861,19 @@ def _supervisor(service, ready):
     try:
         # Bind through a retained directory descriptor, not a mutable path.
         sockname = "/proc/self/fd/" + str(runtime) + "/build.sock"
-        try:
-            old = os.stat("build.sock", dir_fd=runtime, follow_symlinks=False)
-            if not stat.S_ISSOCK(old.st_mode) or old.st_uid != CONFIG["app_uid"]:
-                raise PermissionError("unexpected broker socket")
-            os.unlink("build.sock", dir_fd=runtime)
-        except FileNotFoundError:
-            pass
-        listener.bind(sockname)
-        os.chown(sockname,CONFIG["app_uid"],CONFIG["service_gid"])
-        os.chmod(sockname, 0o660)
-        listener.listen(16)
+        if not kept:
+            try:
+                old = os.stat("build.sock", dir_fd=runtime, follow_symlinks=False)
+                if not stat.S_ISSOCK(old.st_mode) or old.st_uid != CONFIG["app_uid"]:
+                    raise PermissionError("unexpected broker socket")
+                os.unlink("build.sock", dir_fd=runtime)
+            except FileNotFoundError:
+                pass
+            listener.bind(sockname)
+            os.chown(sockname,CONFIG["app_uid"],CONFIG["service_gid"])
+            os.chmod(sockname, 0o660)
+            # Room for the requests that arrive while a sleeping broker starts.
+            listener.listen(128)
         # The retired v2 Python bridge socket (removed 12-20): clear a leftover from older brokers.
         remove_stale_socket(runtime,"python.sock",CONFIG["service_uid"])
         host_fd = os.open("host.py", os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=service)
@@ -834,13 +902,16 @@ def _supervisor(service, ready):
             os.close(error_fd)
             raise PermissionError("private broker error destination replaced")
         os.fchmod(error_fd, 0o600)
+        sleep_read, sleep_write = os.pipe()
         child = os.fork()
         if child == 0:
             os.setsid()
             os.dup2(error_fd, 2)
             os.close(error_fd)
-            _drop_and_exec(host_fd, listener.fileno())
+            _drop_and_exec(host_fd, listener.fileno(), sleep_write)
         os.close(error_fd)
+        os.close(sleep_write)
+        sleep_write = None
         threading.Thread(target=snapshot_server, args=(snapshot_listener, context, snapshot_stopping), daemon=True).start()
         threading.Thread(target=resource_namespace["serve"],args=(resource_listener,snapshot_stopping,CONFIG),daemon=True).start()
         publish(runtime, "supervisor.pid", str(os.getpid()).encode())
@@ -864,7 +935,8 @@ def _supervisor(service, ready):
                 if denial:
                     break
             except (OSError, TimeoutError):
-                time.sleep(.1)
+                # Beside waiting requests an unanswered probe takes a place in the socket's queue: probe slower.
+                time.sleep(1 if kept else .1)
         else:
             raise RuntimeError("broker did not become ready within " + str(ready_seconds) + " seconds (scheduler startup_ready_seconds)")
         publish(runtime, "ready.json", json.dumps({"ready": True, "supervisor_pid": os.getpid(), "broker_pid": child}).encode())
@@ -873,20 +945,26 @@ def _supervisor(service, ready):
         except Exception:  # noqa: BLE001 - the record never stops a good start
             pass
         started = True
+        _remove(runtime, ASLEEP)  # only now: the app's watches would only wait for the starting broker
         os.write(ready, b"ready\n")
         os.close(ready)
         ready = None
         while not stopping:
-            pid, _ = os.waitpid(child, os.WNOHANG)
+            pid, status = os.waitpid(child, os.WNOHANG)
             if pid:
                 child = None
+                if stopping:
+                    break
+                if os.waitstatus_to_exitcode(status) != SLEEP_EXIT:
+                    # Ends with an error, so systemd (Restart=on-failure) starts it again.
+                    raise RuntimeError("broker ended by itself")
+                sleeping = True
                 break
             report = archive_rollbacks()
             publish(runtime, "archive-status.json", json.dumps(report).encode())
             for _ in range(50):
-                if stopping:
+                if stopping or not _sleep_notices(sleep_read, runtime):
                     break
-                time.sleep(.1)
     except BaseException as error:
         # A start that failed before readiness (not a stop asked for): counted for the app's issue intake. The child's
         # traceback is read now, before the next start truncates broker-error.log.
@@ -895,7 +973,10 @@ def _supervisor(service, ready):
                 record_start_failure(runtime, start_failure_kind(error, _read_tail(runtime, "broker-error.log", 65536)))
             except Exception:  # noqa: BLE001
                 pass
-        raise
+            # Requests wait in the kept socket: try again behind it before they are given up.
+            retry = kept and attempt < WAKE_ATTEMPTS and isinstance(error, Exception)
+        if not retry:
+            raise
     finally:
         if child:
             try:
@@ -914,14 +995,30 @@ def _supervisor(service, ready):
         snapshot_stopping.set()
         snapshot_listener.close()
         resource_listener.close()
-        publish(runtime, "ready.json", b'{"ready":false}')
+        if (sleeping or retry) and not stopping:
+            publish(runtime, ASLEEP, json.dumps({"since": time.time()}).encode(), 0o644)
+            publish(runtime, "ready.json", json.dumps({"ready": True, "asleep": True, "supervisor_pid": os.getpid()}).encode())
+        else:
+            _remove(runtime, ASLEEP)
+            publish(runtime, "ready.json", b'{"ready":false}')
         if ready is not None:
             os.close(ready)
-        listener.close()
-        if host_fd is not None:
-            os.close(host_fd)
+        if not (sleeping or retry):
+            listener.close()
+        for descriptor in (host_fd, sleep_read, sleep_write):
+            if descriptor is not None:
+                os.close(descriptor)
         os.close(runtime)
         os.close(runtime_parent)
+    if stopping:
+        with contextlib.suppress(FileNotFoundError):  # a stop that came right after the lines above
+            (RUNTIME / ASLEEP).unlink()
+        return
+    if retry:
+        time.sleep(2)
+        _sleep(listener, attempt + 1)
+    if sleeping:
+        _sleep(listener)
 
 
 def start():
@@ -1000,19 +1097,31 @@ def main():
     actions.add_argument("--snapshot", action="store_true")
     actions.add_argument("--foreground",action="store_true")
     parser.add_argument("--install-tree",help="Reviewed isolated task tree hash; operator install only")
+    parser.add_argument("--asleep-listener",type=int,help="The kept broker socket; only the supervisor passes it to itself")
+    parser.add_argument("--wake-attempt",type=int,default=1,help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if args.asleep_listener is not None and not args.foreground:
+        parser.error("--asleep-listener requires --foreground")
     if args.install_tree and not args.install:
         parser.error("--install-tree requires --install")
     if args.foreground:
         root_only()
         if Path(__file__).resolve()!=SERVICE/"bootstrap.py":raise PermissionError("Installed bootstrap required")
+        listener=None
+        if args.asleep_listener is not None:
+            listener=socket.socket(fileno=args.asleep_listener);os.set_inheritable(args.asleep_listener,False)
+            if listener.family!=socket.AF_UNIX:raise PermissionError("Unix listener required")
+            runtime=directory(RUNTIME)
+            cause=wait_asleep(listener,runtime,_config_module.idle_sleep(CONFIG.get("scheduler"))[1])
+            os.close(runtime)
+            if cause is None:return
         service=directory(SERVICE)
         manifest=json.loads(read_regular(service,"installed.json",8192,owner=0))
         for name,key in (("host.py","host_sha256"),("bootstrap.py","bootstrap_sha256"),("release.py","release_sha256"),("performance.py","performance_sha256")):
             if hashlib.sha256(read_regular(service,name,MAX_MODULE_FILE,owner=0)).hexdigest()!=manifest[key]:raise ValueError("Installed code changed")
         for name,expected in manifest.get("modules",{}).items():
             if hashlib.sha256(read_regular(service,name,MAX_MODULE_FILE,owner=0)).hexdigest()!=expected:raise ValueError("Installed module changed")
-        ready=os.open("/dev/null",os.O_WRONLY);_supervisor(service,ready);return
+        ready=os.open("/dev/null",os.O_WRONLY);_supervisor(service,ready,listener,args.wake_attempt);return
     if args.snapshot:
         sys.stdout.buffer.write(snapshot())
         return

@@ -22729,6 +22729,92 @@ class Broker:
             job["reason"] = failure + note
             self._save(job)
 
+    # ---- Sleep when idle (README "Sleep when idle") ----------------------------------------------------------------
+    SLEEP_TASK_SECONDS = 1800  # a task's owner counts as gone after this long without a heartbeat (Scheduler.housekeeping)
+    SLEEP_TRIAL_MINUTES = 15   # what coordination/idle-sleep.json measures with while the setting is 0
+
+    def asked(self, label):
+        """Note a request as use of the broker; the app's own background reads (PASSIVE_REQUESTS) are not."""
+        if label not in PASSIVE_REQUESTS:
+            self._asked = (time.time(), label)
+
+    def sleep_blocker(self, minutes, now=None):
+        """Why the broker may not sleep now, in fixed words, else None. It sleeps only with nothing to build, watch, hand to
+        the app or wait for by the clock, so a sleep postpones nothing but the hourly upkeep."""
+        now = time.time() if now is None else now
+        at, label = self.__dict__.setdefault("_asked", (now, "start"))
+        if now - at < minutes * 60:
+            return "asked: " + label
+        with self.lock:
+            if self.active_jobs or any(job.get("status") in ("queued", "running", "parked", "needs_decision")
+                                       for job in self.jobs.values()):
+                return "a job is open"
+            if self._unresolved_releases():
+                return "an uncertain release"
+            if self._maintenance().get("drained") or self._install_hold() is not None or self._install_owner_times():
+                return "a broker install"
+            if any(item.get("then_release") or item.get("install_release") for item in self.work.values()):
+                return "a release order"
+            clock = self.scheduler.store.clock()
+            if any(row["state"] in ("owned", "validating", "waiting") and clock - row["heartbeat"] <= self.SLEEP_TASK_SECONDS
+                   for row in self.scheduler.tasks_snapshot().values()):
+                return "a task is kept alive"
+            if any(record.get("status") in ("approved", "running") for record in self.production.records()):
+                return "a production release"
+            if (self.audit.pending_launches() or self.audit.running_launches() or any(self._report_pending())
+                    or self._docs_store().pending() or self._docs_store().running()
+                    or (self.events is not None and self.events.pending_runs())):
+                return "an auditor or Steward chat"
+        if not self.deploy_lock.acquire(blocking=False):  # RLock.locked() needs Python 3.14
+            return "a publication step"
+        self.deploy_lock.release()
+        return None
+
+    def _sleep_state(self, now=None):
+        try:
+            after = _config_module.idle_sleep(self._merge_settings())[0]
+        except ValueError:
+            after = 0
+        return after, self.sleep_blocker(after or self.SLEEP_TRIAL_MINUTES, now)
+
+    def may_sleep(self):
+        after, why = self._sleep_state()
+        return bool(after) and why is None
+
+    def sleep_tick(self, now=None):
+        """Once a minute: whether to sleep now. Also counts the minutes each reason kept the broker awake, and those it could
+        have slept, in coordination/idle-sleep.json (also while the setting is 0, to see what a sleep would give)."""
+        now = time.time() if now is None else now
+        after, why = self._sleep_state(now)
+        path = self.work_dir / "idle-sleep.json"
+        try:
+            tally = json.loads(path.read_text())
+            minutes = {str(k): int(v) for k, v in tally["minutes"].items()}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            tally, minutes = {"since": round(now)}, {}
+        key = why or "could sleep"
+        if key not in minutes and len(minutes) >= 60:
+            key = "other"
+        minutes[key] = minutes.get(key, 0) + 1
+        temporary = path.with_suffix(".new")
+        temporary.write_text(json.dumps({"since": tally.get("since"), "at": round(now), "now": key,
+                                         "sleeps_after_minutes": after, "minutes": minutes}, sort_keys=True))
+        os.replace(temporary, path)
+        return bool(after) and why is None
+
+    def woken(self, now=None):
+        """After a start: a broker woken by the clock only does its upkeep, so it may sleep again SLEEP_UPKEEP_MINUTES
+        later instead of after the whole idle time."""
+        now = time.time() if now is None else now
+        self._asked = (now, "start")
+        try:
+            wake = json.loads((Path(CONFIG["runtime_root"]) / "last-wake.json").read_text())
+            if wake["cause"] == "timer" and now - wake["at"] < 300:
+                after = _config_module.idle_sleep(self._merge_settings())[0]
+                self._asked = (now - 60 * max(0, after - SLEEP_UPKEEP_MINUTES), "upkeep")
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+
     def stall_watch(self, now=None):
         """Log once per quiet spell each running job idle past STALL_SECONDS; progress shows the same reading."""
         now = time.time() if now is None else now
@@ -22816,14 +22902,48 @@ class Broker:
 
 
 SLOW_REQUEST_SECONDS = 10
+# The broker's exit status that tells its supervisor to keep the socket and start it again when needed (install.SLEEP_EXIT).
+SLEEP_EXIT = 75
+SLEEP_UPKEEP_MINUTES = 3
+SLEEP_SETTLE_SECONDS = 1
+# What the app reads by itself all day (audit_watch.rs, supply_chain.rs, host_admin.rs production_watch): no sign that
+# anybody uses the broker. The Builds page shares v3_build_dashboard; its next read wakes a sleeping broker.
+PASSIVE_REQUESTS = frozenset(("v3_build_audit.pending", "v3_build_audit.docs_pending", "v3_build_audit.steward_pending",
+                              "v3_build_audit.later_messages", "v3_production.list", "v3_supply_chain", "v3_opt_in_tests",
+                              "v3_build_dashboard"))
 # Read-only operations an operator caller may share with an identical in-flight request.
 COALESCED_READS = {"v3_build_status", "v3_build_progress", "v3_worker_job", "v3_build_leftovers",
                    "build_work.status", "build_work.reservations", "v3_build_work.status"}
 
 
-async def serve(broker, listener):
+def sleep_marker(descriptor):
+    """mark(on): ask the supervisor over its pipe to publish or remove asleep.json; whether it did within 30 s. The file
+    has to be there while the broker still answers, or the app's next background read would wake it at once."""
+    def mark(on, wait=30):
+        os.write(descriptor, b"s" if on else b"w")
+        path, deadline = Path(CONFIG["runtime_root"]) / "asleep.json", time.monotonic() + wait
+        while path.exists() is not on:
+            if time.monotonic() > deadline:
+                return False
+            time.sleep(0.1)
+        return True
+    return mark
+
+
+async def serve(broker, listener, quiet=None, mark=None):
+    """Answer requests until cancelled, or, once quiet (an asyncio.Event) is set and the broker may still sleep with no
+    request open, return. A connection that comes after that stays in the listener, which the supervisor holds: it is
+    answered by the next broker, never lost."""
     inflight = {}
+    open_requests = 0
     async def client(reader, writer):
+        nonlocal open_requests
+        open_requests += 1
+        try:
+            await answer(reader, writer)
+        finally:
+            open_requests -= 1
+    async def answer(reader, writer):
         request = None
         try:
             sock = writer.get_extra_info("socket")
@@ -22852,6 +22972,8 @@ async def serve(broker, listener):
                 raise ValueError("local authority cannot be supplied by the app")
             action = (request.get("arguments") or {}).get("action") if isinstance(request.get("arguments"), dict) else None
             label = request_key(request.get("name"), action)
+            if quiet is not None:
+                broker.asked(label)
             started, read, written = time.monotonic(), *_process_io()
             try:
                 # Operator tools retry after a timeout while the first read still runs; identical reads share it.
@@ -22903,10 +23025,40 @@ async def serve(broker, listener):
     # That /proc/self/fd address is not valid in the unprivileged child, and
     # Python 3.13+ socket cleanup tries to stat it. The supervisor owns cleanup.
     options = {"cleanup_socket": False} if "cleanup_socket" in inspect.signature(asyncio.get_running_loop().create_unix_server).parameters else {}
-    server = await asyncio.start_unix_server(
-        client, sock=listener, limit=2 * 1024 * 1024 + 8192, **options)
-    async with server:
-        await server.serve_forever()
+    if quiet is None:
+        server = await asyncio.start_unix_server(
+            client, sock=listener, limit=2 * 1024 * 1024 + 8192, **options)
+        async with server:
+            await server.serve_forever()
+    try:
+        while True:
+            # Closing a server closes its socket: each round serves on a copy, so a sleep called off goes on answering.
+            server = await asyncio.start_unix_server(
+                client, sock=listener.dup(), backlog=128, limit=2 * 1024 * 1024 + 8192, **options)
+            try:
+                while True:
+                    await quiet.wait()
+                    marked = await asyncio.to_thread(mark, True)
+                    await asyncio.sleep(SLEEP_SETTLE_SECONDS)  # reads the app began before it saw the marker
+                    if marked and await asyncio.to_thread(broker.may_sleep):
+                        break
+                    quiet.clear()
+                    await asyncio.to_thread(mark, False)
+            finally:
+                server.close()
+            # Accepted just before the close: let those requests begin, then end.
+            await asyncio.sleep(SLEEP_SETTLE_SECONDS)
+            while open_requests:
+                await asyncio.sleep(0.1)
+            if await asyncio.to_thread(broker.may_sleep):
+                return
+            quiet.clear()
+            await asyncio.to_thread(mark, False)
+    except asyncio.CancelledError:
+        # An ordinary stop: open requests still get their answers, within the supervisor's 10 s.
+        while open_requests:
+            await asyncio.sleep(0.05)
+        raise
 
 
 def main():
@@ -22916,7 +23068,10 @@ def main():
     parser.add_argument("--listener-fd", type=int, required=True)
     parser.add_argument("--snapshot-helper")
     parser.add_argument("--snapshot-socket")
+    parser.add_argument("--sleep-fd", type=int, help="The supervisor's pipe for asleep.json; without it the broker never sleeps")
     arguments = parser.parse_args()
+    if arguments.sleep_fd is not None:
+        os.set_inheritable(arguments.sleep_fd, False)
     if os.geteuid() != CONFIG["service_uid"]:
         raise SystemExit("broker must run as its configured service identity with a protected inherited listener")
     listener = socket.socket(fileno=arguments.listener_fd)
@@ -22953,8 +23108,11 @@ def main():
     threading.Thread(target=broker.scheduler.journal_rescan, name="journal-fill", daemon=True).start()
     # Closeouts the last restart cut off, listed while the broker was built; then the ones that had failed.
     threading.Thread(target=broker.closeouts_after_start, name="closeout-resume", daemon=True).start()
+    broker.woken()
     async def run():
-        task = asyncio.create_task(serve(broker, listener))
+        quiet = asyncio.Event()
+        task = asyncio.create_task(serve(broker, listener, quiet, sleep_marker(arguments.sleep_fd))
+                                   if arguments.sleep_fd is not None else serve(broker, listener))
         async def notice_postprocess():
             while True:
                 try:
@@ -23012,6 +23170,11 @@ def main():
                     await asyncio.to_thread(write_performance, broker.work_dir / "performance.json")
                 except Exception:
                     print("Broker timings unavailable", flush=True)
+                try:
+                    if await asyncio.to_thread(call_labelled, "sleep_tick", broker.sleep_tick) and arguments.sleep_fd is not None:
+                        quiet.set()
+                except Exception as error:
+                    print("Idle check deferred: " + type(error).__name__, flush=True)
                 await asyncio.sleep(60)
         notices = asyncio.create_task(notice_postprocess())
         def stop():
@@ -23022,16 +23185,21 @@ def main():
             loop.add_signal_handler(signum, stop)
         try:
             await task
+            return True
         except asyncio.CancelledError:
-            pass
+            return False
         finally:
             notices.cancel()
             await asyncio.gather(notices, return_exceptions=True)
+    asleep = False
     try:
-        asyncio.run(run())
+        asleep = asyncio.run(run())
     finally:
         broker.request_shutdown()
         broker.shutdown()
+    if asleep:
+        broker_log("nothing to do: the broker sleeps until the next request")
+        raise SystemExit(SLEEP_EXIT)
 
 
 if __name__ == "__main__":

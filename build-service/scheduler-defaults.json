@@ -3,6 +3,8 @@
   "orphan_after_seconds": 300,
   "park_after_minutes": 15,
   "startup_ready_seconds": 90,
+  "idle_sleep_minutes": 0,
+  "idle_wake_minutes": 60,
   "boot_read_seconds": 30,
   "closeout_grace_seconds": 604800,
   "cancelled_draft_keep_seconds": 691200,

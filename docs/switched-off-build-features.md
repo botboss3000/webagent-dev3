@@ -17,6 +17,7 @@ means no job record or note holds a number. "Receipts" are the 6,722 job records
 | [Early release work for the next release](#early-release-work-for-the-next-release) | `early_release_work: stacked` | `off` | Missed the pass bar twice |
 | [Ability components beside the compile](#ability-components-beside-the-compile) | `early_confined` | `false` | Never tried |
 | [Merge wait](#merge-wait) | `merge_wait_seconds` | `0` | Never tried |
+| [Sleep when idle](#sleep-when-idle) | `idle_sleep_minutes` | `0` (records only) | New 12-26, recording before it is switched on |
 | [Test-skip recording](#test-skip-recording) | `test_skip_shadow` | `false` | Two releases recorded, too few |
 | [Automatic settling of uncertain releases](#automatic-settling-of-uncertain-releases) | `uncertain_auto_resolve` | `observe` (records only) | Nothing recorded yet |
 | [Refusing unrecorded checkout edits](#refusing-unrecorded-checkout-edits) | `authorship_gate` | `report` (lists only) | Ready to decide |
@@ -86,6 +87,16 @@ All trial numbers: `work/broker-monitoring/early-release-stage2-trial.md`. How i
 | Cost when on | A release can wait up to 300 s for a check that then fails |
 | Worth a trial if | Merged builds become common. `coordination/merge-stats.json` counts two so far: compile group `1148968f` failed and cost 2 extra builds, test group `a4e01782` completed |
 | Waits for a user decision | Yes: switch on or remove (`docs/roadmap/build-speed-next.md`, item 10) |
+
+## Sleep when idle
+
+| | |
+|---|---|
+| Setting, live value | `scheduler.idle_sleep_minutes` `0`; the agreed value is 15. `scheduler.idle_wake_minutes` `60` |
+| Intent | Free the broker's memory (about 2.5 GB after its own memory reductions) while there is nothing to build |
+| Measured | Not yet: `coordination/idle-sleep.json` counts the minutes it could have slept |
+| Cost when on | The first request after a sleep waits for the broker to start |
+| Next step | Read a day of that count, then set it to 15. How it works: `build-service/README.md` "Sleep when idle" |
 
 ## Test-skip recording
 

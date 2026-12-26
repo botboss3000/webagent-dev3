@@ -153,6 +153,10 @@ waits up to 10 s, then SIGKILLs it and publishes `ready.json` as `{"ready": fals
 stderr is in `broker-error.log` under the runtime root. During `broker_install` that failure fails
 the health test, so the helper restores the previous release.
 
+With `scheduler.idle_sleep_minutes` set the broker process may be absent on purpose: `ready.json` then has
+`"asleep": true`, `asleep.json` lies beside `build.sock`, and any request (a drain or an install too) starts it again
+(`build-service/README.md` "Sleep when idle").
+
 Stale-tree guard (`broker_install` and `lifecycle.py install --install-tree`): `lifecycle.py`
 `install_conflict` refuses a tree that would revert installed broker bytes that are not in its
 base, not in git history and not carried forward from a recorded install. Each install records its
