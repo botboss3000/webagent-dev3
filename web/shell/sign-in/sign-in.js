@@ -112,6 +112,11 @@ export async function showSignIn({ guest = true } = {}) {
     $('login-password').minLength = registerMode ? 8 : 0;
     $('passkey-login').hidden = registerMode || !PASSKEY_SIGN_IN_OFFERED || !passkeysSupported();
   };
+  // The popup of the website widget's /signup opens on Create account (web/embed/embed-app.js).
+  if (new URL(window.location.href).searchParams.get('embed_auth') === 'signup') {
+    $('register-toggle').click();
+    reveal.onclick();
+  }
 
   form.onsubmit = async (event) => {
     event.preventDefault();

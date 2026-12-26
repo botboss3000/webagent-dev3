@@ -474,3 +474,15 @@ test('/login says who is signed in, and a guest who signs in comes back without 
   guest = false;
   await closePage(page);
 });
+
+test("the website widget's sign-up popup opens the sidebar form on Create account", LIMIT, async () => {
+  guest = false;
+  const page = await browser.newPage({ viewport: { width: 480, height: 700 } });
+  page.setDefaultTimeout(8000);
+  await page.goto(`http://127.0.0.1:${server.address().port}/app?embed_auth=signup`);
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+  const form = page.locator('.account-sign-in');
+  await form.getByRole('button', { name: 'Create account', exact: true }).waitFor();
+  assert.equal(await form.locator('.cfr-row:not([hidden]) input').count(), 3, 'username and the password twice');
+  await closePage(page);
+});

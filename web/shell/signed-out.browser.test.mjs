@@ -105,4 +105,17 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(await repeat.isVisible(), false, 'back at sign in the second password is gone');
     await page.close();
   });
+
+  test(`the website widget's sign-up popup opens on Create account at ${viewport.name} width`, async () => {
+    const page = await browser.newPage({ viewport });
+    page.setDefaultTimeout(8000);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app?embed_auth=signup`);
+    await page.getByLabel('Repeat password', { exact: true }).waitFor();
+    assert.equal(await page.locator('#login-submit').innerText(), 'Create account');
+    assert.equal(await page.getByLabel('Username', { exact: true }).isVisible(), true);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app?embed_auth=connect`);
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    assert.equal(await page.getByLabel('Repeat password', { exact: true }).isVisible(), false, 'signing in keeps the sign-in form');
+    await page.close();
+  });
 }
