@@ -82,6 +82,15 @@ impl IdentityUpdate {
                 .as_ref()
                 .unwrap_or(&metadata["execution_modes"]),
         )?;
+        // An empty default takes the agent's choice back: new chats follow the app-wide default.
+        if self.default_execution_mode.as_deref() == Some("") {
+            metadata["execution_modes"] = modes;
+            metadata["default_execution_mode"] = json!("ask");
+            metadata
+                .as_object_mut()
+                .map(|m| m.remove("default_execution_mode_saved"));
+            return Ok(());
+        }
         let requested = self
             .default_execution_mode
             .as_deref()
@@ -96,6 +105,15 @@ impl IdentityUpdate {
         } else {
             "ask".to_owned()
         };
+        // A default named in this save is the agent's explicit choice; one that fell back to
+        // "ask" because its mode was removed is not.
+        if self.default_execution_mode.is_some() {
+            metadata["default_execution_mode_saved"] = json!(true);
+        } else if default != requested {
+            metadata
+                .as_object_mut()
+                .map(|m| m.remove("default_execution_mode_saved"));
+        }
         metadata["execution_modes"] = modes;
         metadata["default_execution_mode"] = json!(default);
         Ok(())

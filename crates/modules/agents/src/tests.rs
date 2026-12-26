@@ -304,6 +304,62 @@ fn metadata_validation_and_mode_selection() {
     };
     remove.apply(&mut metadata).unwrap();
     assert_eq!(metadata["default_execution_mode"], "ask");
+    assert!(metadata.get("default_execution_mode_saved").is_none());
+    assert_eq!(
+        modes::config(&metadata).unwrap()["default_execution_mode_saved"],
+        false
+    );
+}
+#[test]
+fn only_a_default_someone_saved_counts_as_the_agents_choice() {
+    // Never chosen: the fallback "ask" is not a choice.
+    let mut metadata = json!({});
+    IdentityUpdate {
+        execution_modes: Some(json!([])),
+        ..Default::default()
+    }
+    .apply(&mut metadata)
+    .unwrap();
+    assert_eq!(
+        modes::config(&metadata).unwrap()["default_execution_mode_saved"],
+        false
+    );
+    // Saving Ask itself is a choice, and it stays one across later saves of other fields.
+    IdentityUpdate {
+        default_execution_mode: Some("ask".into()),
+        ..Default::default()
+    }
+    .apply(&mut metadata)
+    .unwrap();
+    IdentityUpdate {
+        execution_modes: Some(json!([])),
+        ..Default::default()
+    }
+    .apply(&mut metadata)
+    .unwrap();
+    assert_eq!(
+        modes::config(&metadata).unwrap()["default_execution_mode_saved"],
+        true
+    );
+    // Saved before the mark existed: anything but the fallback was chosen.
+    // An empty default takes the choice back, also of a stored non-Ask default.
+    let mut chosen = json!({"default_execution_mode":"plan"});
+    IdentityUpdate {
+        default_execution_mode: Some(String::new()),
+        ..Default::default()
+    }
+    .apply(&mut chosen)
+    .unwrap();
+    assert_eq!(chosen["default_execution_mode"], "ask");
+    assert_eq!(
+        modes::config(&chosen).unwrap()["default_execution_mode_saved"],
+        false
+    );
+    let legacy = json!({"default_execution_mode":"plan"});
+    assert_eq!(
+        modes::config(&legacy).unwrap()["default_execution_mode_saved"],
+        true
+    );
 }
 #[test]
 fn invalid_fields_and_mode_boundaries() {

@@ -692,3 +692,58 @@ async fn preferences_file_controls_new_session_default_and_auto_confirmation() {
         .unwrap();
     assert_eq!(next_mode["execution_mode"], "ask");
 }
+
+#[tokio::test]
+async fn an_agents_saved_default_mode_wins_over_the_app_wide_one() {
+    let (root, mut app) = fixture().await;
+    app.chat_preferences_path = root.path().join("config/chat.json");
+    std::fs::create_dir_all(app.chat_preferences_path.parent().unwrap()).unwrap();
+    std::fs::write(
+        &app.chat_preferences_path,
+        json!({"chat_common":{"execution_mode":{"default_mode":"auto"}}}).to_string(),
+    )
+    .unwrap();
+    let new_mode = |config: Value| {
+        let app = app.clone();
+        async move {
+            crate::chat_config::new_chat_mode(
+                &app.store,
+                &app.chat_preferences_path,
+                "shared_default",
+                &config,
+            )
+            .await
+            .unwrap()
+        }
+    };
+    let saved = |mode: &str, saved: bool| json!({"default_execution_mode":mode,"default_execution_mode_saved":saved});
+    assert_eq!(new_mode(saved("ask", true)).await, "ask");
+    assert_eq!(new_mode(saved("plan", true)).await, "plan");
+    // Never chosen: the app-wide preference decides, as before.
+    assert_eq!(new_mode(saved("ask", false)).await, "auto");
+    std::fs::write(&app.chat_preferences_path, json!({}).to_string()).unwrap();
+    assert_eq!(new_mode(saved("ask", false)).await, "ask");
+    std::fs::write(
+        &app.chat_preferences_path,
+        json!({"chat_common":{"execution_mode":{"default_mode":"auto"}}}).to_string(),
+    )
+    .unwrap();
+    // The agent's own chat setting comes before its saved default.
+    let record = crate::chat_config::record(&app.store, "shared_default", "chat")
+        .await
+        .unwrap();
+    let body = serde_json::from_value(json!({
+        "patch": {"chat_common": {"execution_mode": {"default_mode": "plan"}}},
+        "expected_revision": record["revision"]}))
+    .unwrap();
+    crate::chat_config::patch(
+        axum::Extension(app.clone()),
+        Path(("shared_default".to_owned(), "chat".to_owned())),
+        Json(body),
+    )
+    .await
+    .unwrap();
+    assert_eq!(new_mode(saved("ask", true)).await, "plan");
+    std::fs::write(&app.chat_preferences_path, json!({}).to_string()).unwrap();
+    assert_eq!(new_mode(saved("ask", false)).await, "plan");
+}

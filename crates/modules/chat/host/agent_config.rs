@@ -93,21 +93,38 @@ pub(crate) async fn preferences(app: &App, agent: &str) -> Result<ChatModePrefer
     parse_chat_preferences(&effective_chat(&app.store, &app.chat_preferences_path, agent).await?)
 }
 
-/// The id of the execution mode a new chat of `agent` starts in: the chat preferences' own
-/// default, else the one of its modes `config`.
+/// The id of the execution mode a new chat of `agent` starts in, in this order: the agent's own
+/// chat setting (its chat overlay's `default_mode`), a default explicitly saved on the agent
+/// (`default_execution_mode_saved` in its modes `config`), the app-wide chat preference, then
+/// the agent's stored default as before. An agent that never chose keeps the earlier behaviour.
 pub(crate) async fn new_chat_mode(
     store: &Store,
     preferences: &std::path::Path,
     agent: &str,
     config: &Value,
 ) -> Result<String> {
-    let chat = parse_chat_preferences(&effective_chat(store, preferences, agent).await?)?;
-    Ok(chat
-        .default_mode
+    let (own, app_wide) = mode_sources(store, preferences, agent).await?;
+    let stored = config["default_execution_mode"].as_str();
+    let saved = stored.filter(|_| config["default_execution_mode_saved"] == true);
+    Ok(own
         .as_deref()
-        .or_else(|| config["default_execution_mode"].as_str())
+        .or(saved)
+        .or(app_wide.as_deref())
+        .or(stored)
         .unwrap_or_default()
         .to_owned())
+}
+
+/// The two chat-preference defaults a new chat's mode may come from: the agent's own chat
+/// setting (its `chat` overlay) and the app-wide one (the installation file).
+pub(crate) async fn mode_sources(
+    store: &Store,
+    preferences: &std::path::Path,
+    agent: &str,
+) -> Result<(Option<String>, Option<String>)> {
+    let own = parse_chat_preferences(&record(store, agent, "chat").await?["overlay"])?.default_mode;
+    let app_wide = parse_chat_preferences(&read_chat_document(preferences).await?)?.default_mode;
+    Ok((own, app_wide))
 }
 
 async fn base(app: &App, document: &str) -> Result<Value> {

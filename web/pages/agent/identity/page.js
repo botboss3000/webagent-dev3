@@ -193,15 +193,25 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderToolOutputPolicy(stage, agent, persist);
   const {body:modeBody}=createSubpage(stage,{id:'chat-modes',title:'Chat modes'});
   const hint = document.createElement('p'); hint.className = 'ac-hint';
-  hint.textContent = 'Default mode applies to new conversations. Read-only modes cannot execute mutating tools. Each mode adds its own instruction before model calls; existing permissions and approvals still apply.'; modeBody.append(hint);
+  hint.textContent = 'Default mode applies to new conversations. A mode does not change what tools may do: permissions and approvals still apply, and Auto runs tools set to ask without asking.'; modeBody.append(hint);
+  const oneMode = document.createElement('p'); oneMode.className = 'ac-hint';
+  oneMode.textContent = 'To keep everyone else in one mode, choose it here and give the Mode control in the Chat designer\u2019s Controls to operators only.'; modeBody.append(oneMode);
   let modes = structuredClone(agent.execution_modes);
   const choices = () => modes.filter(m=>!m._deleted&&!m._new).map(m=>[m.id,m.label]);
+  const modeName = id => modes.find(m=>m.id===id)?.label || id;
+  // "" = no choice of this agent's own: new chats follow the app-wide default (saving "" takes a choice back).
+  const menu = () => [['', 'App-wide default'+(agent.app_default_mode?' ('+modeName(agent.app_default_mode)+')':'')], ...choices()];
+  const chosen = () => agent.default_execution_mode_saved ? agent.default_execution_mode : '';
   const notice = document.createElement('p'); notice.className = 'ac-hint'; notice.setAttribute('role','status');
-  const defaultRow = createSelectRow(createConfigList(modeBody,{label:'Default chat mode'}), {title:'Default mode', options:choices(), value:agent.default_execution_mode,
-    disabled:!agent.can_manage, onSave: async value => { notice.textContent=''; await persist({default_execution_mode:value}); notice.textContent='Default mode saved'; }});
+  // The agent's own chat setting comes before this menu; say so, or a save here would seem lost.
+  const overridden = document.createElement('p'); overridden.className = 'ac-hint'; overridden.dataset.field = 'own_chat_default_mode';
+  const paintOverridden = () => { const own=agent.own_chat_default_mode; overridden.hidden=!own; overridden.textContent=own?'This agent\u2019s chat settings start new chats in '+modeName(own)+', which comes before this choice.':''; };
+  const defaultRow = createSelectRow(createConfigList(modeBody,{label:'Default chat mode'}), {title:'Default mode', options:menu(), value:chosen(),
+    disabled:!agent.can_manage, onSave: async value => { notice.textContent=''; await persist({default_execution_mode:value}); paintOverridden(); notice.textContent=value?'Default mode saved':'New chats follow the app-wide default'; }});
   const select = defaultRow.control; select.dataset.field = 'default_execution_mode';
   // Saved mode edits can rename or remove modes, so the choices are rebuilt from the saved list.
-  const fill = () => { select.replaceChildren(...choices().map(([id,label])=>{ const option=document.createElement('option'); option.value=id; option.textContent=label; return option; })); defaultRow.setValue(agent.default_execution_mode); };
+  const fill = () => { select.replaceChildren(...menu().map(([id,label])=>{ const option=document.createElement('option'); option.value=id; option.textContent=label; return option; })); defaultRow.setValue(chosen()); };
+  paintOverridden(); modeBody.append(overridden);
   modeBody.append(notice);
   // Each saved mode may use its own text model from the agent's roster; a mode
   // without one uses the agent's Default model (Models page). Saved in the Model page's draft,

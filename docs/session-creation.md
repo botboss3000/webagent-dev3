@@ -68,7 +68,14 @@ owner's choices; someone who joins later starts from the agent's default mode an
 ([shared-conversations.md](shared-conversations.md)).
 Config: config/chat/chat-preferences.json -> /chat_common/execution_mode/default_mode and
 /chat_common/execution_mode/confirm_auto_mode affect initial mode/confirmation;
-they never authorize ownership changes. Recovery resets no Identity or connection.
+they never authorize ownership changes. A new chat's mode is, in order: the agent's own chat
+setting (its `chat` overlay's `default_mode`), a default explicitly saved on the agent's Identity
+page (`default_execution_mode_saved`, or any stored default other than the fallback `ask`), the
+app-wide `default_mode` above, then the agent's stored default (`new_chat_mode` in
+`crates/modules/chat/host/agent_config.rs`). People without the Mode control are held to the same
+mode. The Identity page's Default mode menu starts with "App-wide default (<mode>)" while the agent
+has made no choice; choosing it again saves an empty default, which clears the mark and stores
+`ask`. When the agent's own chat setting is set, the page says that it comes first. Recovery resets no Identity or connection.
 Persistence and authority remain host-owned; no supporting pure planner changed,
 so this fix adds no engine service, logical ID or history migration.
 

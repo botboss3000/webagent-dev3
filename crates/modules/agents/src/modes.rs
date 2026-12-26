@@ -110,7 +110,13 @@ pub fn config(metadata: &Value) -> Result<Value> {
     {
         bail!("Invalid default mode");
     }
-    Ok(json!({"execution_modes":modes,"default_execution_mode":default}))
+    // Saved explicitly: marked when a person saved it, or any default other than the fallback
+    // "ask", which only a save can set (agents saved before the mark existed).
+    let saved = metadata["default_execution_mode_saved"] == true || default != "ask";
+    Ok(
+        json!({"execution_modes":modes,"default_execution_mode":default,
+        "default_execution_mode_saved":saved}),
+    )
 }
 
 pub fn resolve(config: &Value, id: &str) -> Result<Value> {

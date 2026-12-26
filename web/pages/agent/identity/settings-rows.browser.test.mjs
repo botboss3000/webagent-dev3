@@ -30,7 +30,7 @@ try{
    const {consumeBack}=await import('/web/shell/history-back.js');
    window.__unclaimed=0;window.__alive=true;
    window.addEventListener('popstate',()=>{if(!consumeBack())window.__unclaimed+=1;});
-   const agent={name:'Fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,app_login_members:true,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
+   const agent={name:'Fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,app_login_members:true,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
    const widget={revision:5,config:{enabled:false,guest_access:false,allowed_origins:['https://example.com']}};
    window.fixture={agent,widget,writes:[],fail:false};
    const request=async(url,method='GET',body)=>{
@@ -43,7 +43,7 @@ try{
     if(method==='GET')return structuredClone(embed?widget:agent);
     fixture.writes.push({url,body:structuredClone(body)});if(fixture.fail){fixture.fail=false;throw Error('stale revision');}
     if(embed){if(body.expected_revision!==widget.revision)throw Error('wrong widget revision');Object.assign(widget,{revision:widget.revision+1,config:structuredClone(body.config)});return structuredClone(widget);}
-    if(body.revision!==agent.revision)throw Error('wrong agent revision');const {revision,...patch}=body;Object.assign(agent,structuredClone(patch));agent.revision++;return structuredClone(agent);
+    if(body.revision!==agent.revision)throw Error('wrong agent revision');const {revision,...patch}=body;Object.assign(agent,structuredClone(patch));if('default_execution_mode' in patch){agent.default_execution_mode_saved=patch.default_execution_mode!=='';if(!patch.default_execution_mode)agent.default_execution_mode='ask';}agent.revision++;return structuredClone(agent);
    };
    window.remount=async()=>{await renderIdentity(document.querySelector('#host'),request,{agentId:'one'});};await remount();
   },light);
@@ -164,7 +164,13 @@ try{
   await page.getByLabel('Conversation privacy',{exact:true}).selectOption('private');await page.waitForFunction(()=>fixture.agent.member_access.conversation_privacy==='private');
   await toList();
   await openRow('Chat modes');
-  await page.locator('[data-field="default_execution_mode"]').selectOption('auto');await page.waitForFunction(()=>fixture.agent.default_execution_mode==='auto');
+  // Never chosen: the menu shows the app-wide default by its mode's name, so choosing Ask really saves Ask.
+  const modeMenu=page.locator('[data-field="default_execution_mode"]');
+  assert.equal(await modeMenu.inputValue(),'');assert.equal(await modeMenu.locator('option').first().textContent(),'App-wide default (Auto)');
+  assert.equal(await page.locator('[data-field="own_chat_default_mode"]').isHidden(),true);
+  await modeMenu.selectOption('ask');await page.waitForFunction(()=>fixture.agent.default_execution_mode==='ask'&&fixture.agent.default_execution_mode_saved===true);
+  await modeMenu.selectOption('');await page.waitForFunction(()=>fixture.agent.default_execution_mode_saved===false&&fixture.writes.at(-1).body.default_execution_mode==='');
+  await modeMenu.selectOption('ask');await page.waitForFunction(()=>fixture.agent.default_execution_mode_saved===true);
   await page.locator('[data-mode-id="ask"] summary').click();await page.locator('[data-mode-id="ask"] [data-mode-field="prompt"]').fill('Updated prompt');await page.locator('[data-mode-id="ask"] [data-mode-card-save]').click();await page.waitForFunction(()=>fixture.agent.execution_modes[0].prompt==='Updated prompt');
   await toList();
   await openRow('Final response');
@@ -178,7 +184,11 @@ try{
   await page.locator('label:has([data-final-key="require_notification"]) .conn-toggle-track').click();await page.waitForFunction(()=>fixture.agent.closing_message.enabled===true&&fixture.agent.closing_message.require_notification===true);
   await page.evaluate(()=>remount());
   assert.equal(await page.locator('.spl-row').count(),titles.length);
-  await openRow('Chat modes');assert.equal(await page.locator('[data-field="default_execution_mode"]').inputValue(),'auto');await toList();
+  await openRow('Chat modes');assert.equal(await page.locator('[data-field="default_execution_mode"]').inputValue(),'ask');await toList();
+  // The agent's own chat setting comes first, and the page says so.
+  await page.evaluate(()=>{fixture.agent.own_chat_default_mode='auto';return remount();});
+  await openRow('Chat modes');assert.match(await page.locator('[data-field="own_chat_default_mode"]').textContent(),/start new chats in Auto, which comes before this choice/);await toList();
+  await page.evaluate(()=>{fixture.agent.own_chat_default_mode=null;return remount();});
   await openRow('Final response');assert.equal(await page.getByLabel('Notification guidance',{exact:true}).textContent(),'Updated closing');assert.equal(await page.locator('[data-final-key="require_flag"]').isChecked(),false);await toList();
   if(touch){
    const before=await page.evaluate(()=>pulses.length);
