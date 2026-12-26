@@ -20,6 +20,9 @@ const node = (tag, className = '', text = '') => {
   return element;
 };
 
+// Counts the opened dropdown lists, for ids of their own.
+let lists = 0;
+
 /** The on/off switch. onChange(checked). */
 export function createSwitch({label = '', value = false, disabled = false, onChange} = {}) {
   const element = node('label', 'conn-toggle-wrap');
@@ -41,8 +44,9 @@ export function createSwitch({label = '', value = false, disabled = false, onCha
  *  It stays a native <select> (callers and tests may set its value or refill its options), but
  *  pressing it opens the app's own list instead of the device picker: the list grows out of the
  *  field's bottom edge (or top, when there is no room below). Typing a letter, open or closed,
- *  highlights the next option starting with what was typed. */
-export function createSelect({label = '', options = [], value = '', disabled = false, small = true, onChange} = {}) {
+ *  highlights the next option starting with what was typed. With onRefused(value) a disabled option
+ *  can still be reached and pressed: the value stays and the caller says why it cannot be picked. */
+export function createSelect({label = '', options = [], value = '', disabled = false, small = true, onChange, onRefused} = {}) {
   const input = node('select', 'ac-input ctl-select' + (small ? ' ac-input-sm' : ''));
   for (const [optionValue, optionLabel] of options) {
     const option = node('option', '', optionLabel);
@@ -64,11 +68,14 @@ export function createSelect({label = '', options = [], value = '', disabled = f
     active = index;
     if (!panel) return;
     [...panel.children].forEach((row, i) => row.classList.toggle('is-active', i === index));
-    panel.children[index]?.scrollIntoView({block: 'nearest'});
+    const row = panel.children[index];
+    row?.scrollIntoView({block: 'nearest'});
+    // The focus stays on the field, so a screen reader is told which row the arrows reached.
+    if (row) input.setAttribute('aria-activedescendant', row.id);
   };
   const choose = index => {
     const option = items()[index];
-    if (option?.disabled) return;
+    if (option?.disabled) { if (onRefused) { close(true); onRefused(option.value); } return; }
     close(true);
     if (!option || option.value === input.value) return;
     input.value = option.value;
@@ -87,7 +94,7 @@ export function createSelect({label = '', options = [], value = '', disabled = f
     const start = repeat ? from + 1 : Math.max(from, 0);
     for (let step = 0; step < list.length; step += 1) {
       const index = (start + step) % list.length;
-      if (!list[index].disabled && list[index].textContent.trim().toLowerCase().startsWith(prefix)) {
+      if ((onRefused || !list[index].disabled) && list[index].textContent.trim().toLowerCase().startsWith(prefix)) {
         if (panel) highlight(index); else choose(index);
         return;
       }
@@ -139,12 +146,16 @@ export function createSelect({label = '', options = [], value = '', disabled = f
     if (panel || input.disabled) return;
     panel = node('div', 'ctl-select-panel' + (small ? ' ctl-select-panel-sm' : ''));
     panel.setAttribute('role', 'listbox');
-    if (label) panel.setAttribute('aria-label', label);
+    panel.setAttribute('aria-label', input.getAttribute('aria-label') || '');
+    panel.id = 'ctl-select-' + (lists += 1);
+    input.setAttribute('aria-controls', panel.id);
     items().forEach((option, index) => {
       const row = node('div', 'ctl-select-option', option.textContent);
       row.setAttribute('role', 'option');
       row.setAttribute('aria-selected', String(option.selected));
+      row.id = panel.id + '-' + index;
       if (option.disabled) row.setAttribute('aria-disabled', 'true');
+      if (option.disabled && onRefused) row.classList.add('is-explained');
       row.addEventListener('pointerdown', event => event.preventDefault());
       row.addEventListener('click', event => { requestTouchVibration(event); choose(index); });
       row.addEventListener('pointermove', () => highlight(index));
@@ -165,6 +176,8 @@ export function createSelect({label = '', options = [], value = '', disabled = f
     unjoin();
     delete input.dataset.open;
     input.setAttribute('aria-expanded', 'false');
+    input.removeAttribute('aria-controls');
+    input.removeAttribute('aria-activedescendant');
     document.removeEventListener('pointerdown', outside, true);
     window.removeEventListener('scroll', reflow, true);
     window.removeEventListener('resize', close);
@@ -183,7 +196,8 @@ export function createSelect({label = '', options = [], value = '', disabled = f
   input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) close(); }));
   input.addEventListener('keydown', event => {
     const count = items().length;
-    if (event.key === 'Escape' && panel) { close(true); event.preventDefault(); }
+    // Only the list closes, not also the subpage or drawer the field is in.
+    if (event.key === 'Escape' && panel) { close(true); event.preventDefault(); event.stopPropagation(); }
     else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
       event.preventDefault();
       if (!panel) { open(); return; }

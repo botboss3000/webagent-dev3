@@ -333,7 +333,7 @@ export const components = [
   {
     id: 'save-shelf',
     title: 'Save shelf',
-    summary: 'The bar that slides up from the bottom of a page with unsaved changes: the change list with undo, Reset and Save.',
+    summary: 'The bar that slides up from the bottom of a page with unsaved changes: the change list with undo, Reset and Save, and a member level picker that says why a greyed level cannot be edited.',
     css: 'save-shelf/save-shelf.css',
   },
   {

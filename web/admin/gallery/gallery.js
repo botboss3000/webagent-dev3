@@ -453,6 +453,8 @@ const SPECIMENS = {
   'save-shelf': (body) => live(body, '../../components/save-shelf/save-shelf.js', ({ mountSaveShelf }) => {
     const shelf = mountSaveShelf(body, { leavePrompt: null, onSave: async () => {}, onReset: async () => {} });
     shelf.set({ changes: [{ label: 'Added Specimen model', undo: async () => {} }, { label: 'Text model: A → B', undo: async () => {} }] });
+    shelf.setLevel({ value: 'member', onChange: () => {}, levels: [{ id: 'member', name: 'Member' }, { id: 'visitor', name: 'Visitor',
+      refusal: () => ({ text: 'A level that cannot be edited now says why here.', link: { label: 'Open Components', href: '#/admin/components' } }) }] });
   }),
   'search-field': `
     <div class="session-manage-search"><input type="search" placeholder="Search sessions" aria-label="Search sessions"></div>`,

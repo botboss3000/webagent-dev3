@@ -96,3 +96,7 @@
 .save-shelf-level[hidden], .save-shelf-bar > [hidden] { display: none; }
 .save-shelf-level select { min-width: 0; max-width: 200px; }
 @media (max-width: 620px) { .save-shelf-level { flex: 1 1 100%; } .save-shelf-level select { flex: 1 1 auto; max-width: none; } }
+/* Why a greyed level cannot be picked (in a components/popover panel), with the link to change that. */
+.save-shelf-refusal { display: grid; justify-items: start; gap: 4px; padding: 8px 10px; font-size: 13px; line-height: 1.45; }
+.save-shelf-refusal p { margin: 0; }
+.save-shelf-refusal a { display: inline-flex; align-items: center; min-height: 36px; color: var(--accent); font-weight: 600; -webkit-tap-highlight-color: transparent; }

@@ -10,6 +10,7 @@ import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { createRowCompaction } from './compaction.js';
 import { mountCompactionCard } from './compaction-slider.js';
 import { modelSection, renderPickers, SYSTEM_SLOTS } from './pickers.js';
+import { levelRefusal } from '../visitor-level.js';
 import { lookHero, lookColumns, count } from '../settings-look/settings-look.js';
 
 // Agent Models mount, in the settings look: a hero with summary chips, the Models list (one marked
@@ -98,7 +99,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
       const own=id===order[0];levelHost.hidden=own;
       for(const part of group.children)if(part!==hero.element&&part!==levelHost&&!part.classList.contains('save-shelf'))part.hidden=!own;
       levels.draw(id);
-      shelf.setLevel({levels:order.map(level=>({id:level,name:names[level]?.name||level})),value:id,onChange:showLevel});
+      shelf.setLevel({levels:order.map(level=>({id:level,name:names[level]?.name||level,refusal:()=>levelRefusal(agentId,access,embed.value?.config,level,names[level]?.name)})),value:id,onChange:showLevel});
     };
     levels.ready.then(()=>showLevel(order[0])).catch(()=>{});
     rowCompaction=createRowCompaction(bridge.draft);

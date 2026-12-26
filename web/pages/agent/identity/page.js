@@ -187,7 +187,8 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     loadTemplates().then(list => { for(const [value,label] of list) styleRow.control.add(new Option(label,value)); }).catch(()=>{});
   }
   renderMemberAccess(stage,agent,persist,request,{agentId,reload:()=>renderIdentity(host,request,{agentId,onSaved})});
-  if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId});
+  let widget = null; // the website widget's saved config, once read
+  if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId,onConfig:config=>{widget=config;}});
   renderSharedChat(stage, agent, persist, request, agentId);
   renderToolOutputPolicy(stage, agent, persist);
   const {body:modeBody}=createSubpage(stage,{id:'chat-modes',title:'Chat modes'});
@@ -270,7 +271,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
   // Whether the app has a Designer agent for the Ask tab; no answer means no tab.
   const designer = agent.can_manage ? request('/designer').catch(() => null) : null;
-  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent, designer});
+  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent, widget: () => widget, designer});
 
   await renderLifecycle(stage, request, {agentId});
   register.present();

@@ -1,20 +1,20 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
 import {createConfigForm,createConfigList,createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {renderWidgetLayout} from './widget-layout.js';
-/** Loads and saves per-agent embed enablement, guest access, and exact allowed origins; the layout and size rows are in widget-layout.js, colours and the chat button in the Chat configurator. */
-export async function renderEmbedSettings(host,request,{agentId}){
+/** Loads and saves per-agent embed enablement, guest access, and exact allowed origins (`onConfig` gets them as saved); the layout and size rows are in widget-layout.js, colours and the chat button in the Chat configurator. */
+export async function renderEmbedSettings(host,request,{agentId,onConfig=()=>{}}){
  const row=createSubpage(host,{id:'website-chat-widget',title:'Website chat widget',toggleLabel:'Enable website embedding'});
  const section=row.body;row.toggle.disabled=true;
  const status=document.createElement('p');status.className='ac-hint';status.setAttribute('role','status');section.append(status);
  // The owner's plan line: widget trial state and end date, refreshed after each save.
  const plan=document.createElement('p');plan.className='ac-hint';plan.dataset.widgetPlan='';section.prepend(plan);
  let current;try{current=await request('/agents/'+encodeURIComponent(agentId)+'/embed')}catch(error){status.textContent='Widget settings unavailable: '+error.message;return}
- showWidgetPlan(plan,current.widget_plan);
+ showWidgetPlan(plan,current.widget_plan);onConfig(current.config);
  const enabled=row.toggle;enabled.checked=!!current.config.enabled;enabled.disabled=false;
  // The header switch, guest switch and origins save together with one explicit Save.
  const form=createConfigForm(section,{saveLabel:'Save widget settings',onSave:async values=>{
   current=await request('/agents/'+encodeURIComponent(agentId)+'/embed','PUT',{expected_revision:current.revision,config:{enabled:values.enabled,guest_access:values.guest_access,allowed_origins:values.allowed_origins.split(/\s+/).filter(Boolean),new_guests_per_day:Number(values.new_guests_per_day)||undefined}});
-  status.textContent='Widget settings saved';showWidgetPlan(plan,current.widget_plan);
+  onConfig(current.config);status.textContent='Widget settings saved';showWidgetPlan(plan,current.widget_plan);
  }});
  form.register('enabled');form.set('enabled',enabled.checked,true);enabled.addEventListener('change',()=>form.set('enabled',enabled.checked));
  const guests=createToggleRow(createConfigList(section,{label:'Widget access'}),{title:'Allow guest chat when the app admits guests',value:!!current.config.guest_access,key:'guest_access',form});

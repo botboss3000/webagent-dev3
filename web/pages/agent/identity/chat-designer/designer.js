@@ -21,6 +21,7 @@ import {confirmDialog} from '../../../../components/confirm-dialog/confirm-dialo
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
 import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, redraft, setAt} from '../../../../components/appearance-rows/appearance-model.js';
 import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
+import {levelRefusal} from '../../visitor-level.js';
 import {createShelf} from '../../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
@@ -84,7 +85,7 @@ const describe = value => {
   return String(value);
 };
 
-export function renderChatDesigner(stage, request, {agentId, canManage, levels = null, identity = () => null, designer = null}) {
+export function renderChatDesigner(stage, request, {agentId, canManage, levels = null, identity = () => null, widget = () => null, designer = null}) {
   const {body} = createSubpage(stage, {id: 'chat-designer', title: 'Chat designer'});
   body.dataset.chatDesigner = agentId;
   body.append(node('p', 'ac-hint', 'Click any part of the sample chat to change how it looks. The Theme sets the look every part '
@@ -1573,7 +1574,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     content.element.hidden = !editing;
     canvas.hidden = themePanel.hidden = partPicker.hidden = clickTip.hidden = editing;
     layout.classList.toggle('is-content', editing);
-    shelf.setLevel(editing ? {levels: ladder.map(id => ({id, name: levelName(id)})), value: level, onChange: id => { level = id; content.draw(); }} : null);
+    shelf.setLevel(editing ? {levels: ladder.map(id => ({id, name: levelName(id), refusal: () => levelRefusal(agentId, identity()?.member_access, widget(), id, levelName(id))})), value: level, onChange: id => { level = id; content.draw(); }} : null);
     if (editing) content.draw(); else schedulePreview(0);
   }
 

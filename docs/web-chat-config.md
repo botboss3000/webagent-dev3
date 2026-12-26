@@ -1,7 +1,7 @@
 ---
 status: living (surface layer released)
 summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, background images behind any element, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
-covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-controls.json, config/web/chat-ui.settings.json, crates/modules/webapp/src/web_config.rs, crates/modules/webapp/src/chat_images.rs, crates/modules/chat/src/controls.rs, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/identity/chat-designer/designer-model.js, web/pages/agent/identity/chat-designer/arrangement.js
+covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-controls.json, config/web/chat-ui.settings.json, crates/modules/webapp/src/web_config.rs, crates/modules/webapp/src/chat_images.rs, crates/modules/chat/src/controls.rs, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/identity/chat-designer/designer-model.js, web/pages/agent/identity/chat-designer/arrangement.js, web/pages/agent/visitor-level.js, web/components/save-shelf/save-shelf.js
 ---
 
 # Web chat appearance and configuration
@@ -313,6 +313,15 @@ The Abilities page uses the same bar: its settings for every level wait for one 
 
 The Models page has the bar too: below Operator it shows the level's models, defaults and
 highest effort (docs/model-assignment.md, "Models per member level").
+
+**While an agent takes no visitors**, neither in the app (`member_access.visitor_access` is off) nor through a
+website widget that is on and allows guest chat, the picker on these three pages
+lists Visitor greyed. Pressing it by mouse, touch or keyboard leaves the level as it is and opens a small dialog
+that says so, with a link to the agent's Members page (it asks first when there are unsaved changes). The
+Visitor settings are kept and can be edited again once visitors are let in. When either setting cannot be read,
+Visitor stays open. This is guidance on the page only:
+the server still accepts a change to that level. The rule is `web/pages/agent/visitor-level.js`, the picker
+`setLevel` in `web/components/save-shelf/save-shelf.js`.
 
 ## Merge rules
 

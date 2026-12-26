@@ -34,6 +34,8 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 .ctl-select-panel[data-placement="above"] .ctl-select-option:first-child { border-top-left-radius: max(4px, calc(var(--ctl-select-radius-l, 6px) - 3px)); border-top-right-radius: max(4px, calc(var(--ctl-select-radius-r, 6px) - 3px)); }
 .ctl-select-option.is-active { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .ctl-select-option[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+/* Greyed, but pressing it says why. */
+.ctl-select-option.is-explained { cursor: pointer; }
 @keyframes ctl-select-in { from { opacity: 0; transform: scaleY(.9); } }
 @media (prefers-reduced-motion: reduce) { .ctl-select-panel { animation: none; } }
 

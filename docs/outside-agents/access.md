@@ -368,6 +368,7 @@ A switch is drafted until Save like the rest (`draft.js` names each change and s
 - **Tool guard line**, for all three ways, following the page as it is edited. On: critical tools always ask the person first. Off: they are treated like any other tool and in Auto mode nothing asks first; the line names what switched it off: this
   level, a level above it, or the agent's Task Progress setting. The card never changes that setting. A guard counts as `RuntimeLimits::meet` counts it.
 - **Visitor level**: "Anyone who has an address can use this agent without an account, within the guest limits.", or what has to be allowed first when visitors are not let in (the same check as Continue as visitor, without the level switch).
+  While the agent takes no visitors, in the app or as guests of its website widget, the page's picker does not open this level at all and says why ([web-chat-config.md](../web-chat-config.md), "Controls per member level").
 - **App-wide switch off**: the card stays, says so, and says that an administrator changes it under App → All Settings. Meanwhile a way can be switched off but not on, and no address is shown.
 - **Connect your assistant**: one address with a Copy button for each way that is on. At phone width the button is under the address; the address wraps.
 

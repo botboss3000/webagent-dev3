@@ -2,9 +2,13 @@
 // The save shelf: a bar that slides up from the bottom of a page while it has unsaved changes.
 // "N unsaved changes" opens the list of changes, each with its own undo; Reset drops them all
 // (a second press confirms) and Save keeps them. Problems that block Save show above the bar.
-// `setLevel` puts a member level picker in the bar, which then stays on screen without changes too.
+// `setLevel` puts a member level picker in the bar, which then stays on screen without changes too;
+// a level that cannot be edited now is greyed there, and pressing it says why.
 // While there are changes, closing or reloading the tab and in-app links ask before leaving.
+import { createSelect } from '../config-controls/config-controls.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
+import { openPopover } from '../popover/popover.js';
+import { popoverStyle } from '../popover/popover-style.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
 /** Asks `prompt` before leaving while `pending()` and `host` is on screen; stops itself once
@@ -31,6 +35,26 @@ function guardLeaving(host, prompt, pending) {
   return stop;
 }
 
+/** Opens the small dialog beside the level picker that says why level `name` cannot be picked, with
+ *  the link to where that is changed. Closing it, or leaving the page, puts the focus back. */
+function explainLevel(anchor, name, { text, link }) {
+  const box = document.createElement('div'); box.className = 'save-shelf-refusal';
+  const why = Object.assign(document.createElement('p'), {id: 'save-shelf-refusal-text', textContent: text});
+  const open = Object.assign(document.createElement('a'), {href: link.href, textContent: link.label});
+  open.addEventListener('click', requestTouchVibration);
+  box.append(why, open);
+  const popover = openPopover({anchor, content: box, label: name + ' level', width: 300, onClose() {
+    window.removeEventListener('hashchange', popover.close);
+    anchor.focus({preventScroll: true});
+  }});
+  popover.element.setAttribute('aria-describedby', why.id);
+  // The link is all there is to reach here, so Tab goes back to the picker.
+  popover.element.addEventListener('keydown', (event) => { if (event.key === 'Tab') { event.preventDefault(); popover.close(); } });
+  window.addEventListener('hashchange', popover.close);
+  popoverStyle().done.then(() => open.focus({preventScroll: true}), () => {});
+  return popover;
+}
+
 // How tall the shelf on screen is, for the app's round chat button, which stands above it
 // (chat/widget/window.css). A shelf on a hidden page measures 0, so the tallest one is the visible one.
 const heights = new Map();
@@ -54,10 +78,17 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'ac-btn ac-btn-ghost save-shelf-btn save-shelf-reset'; reset.textContent = 'Reset';
   const save = document.createElement('button'); save.type = 'button'; save.className = 'ac-btn ac-btn-primary save-shelf-btn'; save.textContent = 'Save';
   const levelBox = document.createElement('label'); levelBox.className = 'save-shelf-level'; levelBox.hidden = true;
-  const levelSelect = document.createElement('select'); levelSelect.className = 'ac-input';
+  let levels = [], refusal = null;
+  const levelSelect = createSelect({label: 'Member level to edit', small: false, onChange: (id) => onLevel?.(id), onRefused(id) {
+    const level = levels.find((one) => one.id === id), why = level?.refusal?.();
+    if (why) refusal = explainLevel(levelSelect, level.name, why);
+  }}).input;
+  // Greys the levels that cannot be edited now; asked again whenever the picker is used.
+  const greyLevels = () => { for (const option of levelSelect.options) option.disabled = Boolean(levels.find((level) => level.id === option.value)?.refusal?.()); };
+  levelSelect.addEventListener('focus', greyLevels);
+  for (const press of ['mousedown', 'touchstart']) levelSelect.addEventListener(press, () => refusal?.close(), {passive: true});
   levelBox.append(Object.assign(document.createElement('span'), {textContent: 'Level'}), levelSelect);
   let onLevel = null;
-  levelSelect.addEventListener('change', () => onLevel?.(levelSelect.value));
   bar.append(levelBox, count, reset, save);
   el.append(list, problems, result, bar);
   host.append(el);
@@ -130,17 +161,20 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   return {
     /** `changes`: [{label, undo}]; `problems`: messages that block Save; `result`: how the last Save ended. */
     set(next) { changes = next.changes || []; blocked = next.problems || []; if (next.result !== undefined) result.textContent = next.result; paint(); },
-    /** `{levels: [{id, name}], value, label, onChange}` shows the picker; null takes it away. */
+    /** `{levels: [{id, name, refusal}], value, label, onChange}` shows the picker; null takes it away.
+     *  `refusal()` answers `{text, link: {label, href}}` while that level cannot be edited, else null. */
     setLevel(next) {
       onLevel = next ? next.onChange : null;
       levelBox.hidden = !next;
       if (next) {
+        levels = next.levels;
         levelSelect.setAttribute('aria-label', next.label || 'Member level to edit');
         levelSelect.replaceChildren(...next.levels.map((level) => Object.assign(document.createElement('option'), {value: level.id, textContent: level.name})));
         levelSelect.value = next.value;
+        greyLevels();
       }
       paint();
     },
-    destroy() { clearTimeout(armTimer); clearTimeout(leaveTimer); stopGuard(); room.unobserve(el); heights.delete(el); publishRoom(); el.remove(); },
+    destroy() { refusal?.close(); clearTimeout(armTimer); clearTimeout(leaveTimer); stopGuard(); room.unobserve(el); heights.delete(el); publishRoom(); el.remove(); },
   };
 }
