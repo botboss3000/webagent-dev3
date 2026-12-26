@@ -165,6 +165,8 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       assert.ok(below.x >= 0 && below.x + below.width <= viewport.width && below.y + below.height <= viewport.height);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
       const files = await page.evaluate(() => performance.getEntriesByType('resource').map((one) => new URL(one.name).pathname).filter((file) => file.startsWith('/web/')));
+      assert.equal(new Set(files).size, files.length, 'every file is loaded once');
+      assert.ok(!files.some((file) => /widget\/window|launcher-look/.test(file)), 'the website widget is not loaded');
       assert.deepEqual(files.filter((file) => /chat\/chat\.|transcript\/transcript|composer|vendor\/(?!fonts)/.test(file)), [], 'none of the chat is loaded');
       assert.ok(files.length < 40, `${files.length} files`);
 
@@ -245,11 +247,12 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     });
   }
 
-  const visit = async (t, change) => {
+  const visit = async (t, change, prepare = () => {}) => {
     reset(change);
     const context = await browser.newContext({ viewport });
     t.after(() => context.close());
     const page = await context.newPage();
+    await prepare(page);
     await page.goto(`${origin}/handover#wahl_secret`);
     return page;
   };
@@ -271,8 +274,7 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
   // The page's own code, then a file of the whole chat.
   for (const [missing, press] of [['**/web/chat/session/outside-chat.js', 'Open'], ['**/web/chat/chat.html*', 'Open the full chat']]) {
     test(`${name}: a file that cannot be loaded (${missing}) is said and tried again without the link`, async (t) => {
-      const page = await visit(t);
-      await page.route(missing, (route) => route.abort());
+      const page = await visit(t, {}, (fresh) => fresh.route(missing, (route) => route.abort()));
       await page.getByRole('button', { name: 'Open' }).click();
       if (press !== 'Open') await page.getByRole('button', { name: press }).click();
       const again = page.getByRole('button', { name: 'Try again' });
@@ -284,6 +286,34 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       assert.equal(routes().filter((route) => route === '/handover/visit').length, 1);
     });
   }
+
+  test(`${name}: an account's page that cannot be loaded is tried again, and the link is spent once`, async (t) => {
+    const missing = '**/web/chat/panels/panels.js';
+    const page = await visit(t, { ...ACCOUNT, card: CARD }, (fresh) => fresh.route(missing, (route) => route.abort()));
+    await page.getByRole('heading', { name: 'The page could not be loaded' }).waitFor();
+    await page.unroute(missing);
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByText('Cat or dog?').waitFor();
+    assert.equal(routes().filter((route) => route === '/handover/open').length, 1);
+  });
+
+  test(`${name}: a page that ends while the chat's files load says so and shows no chat`, async (t) => {
+    const page = await visit(t);
+    let go;
+    const held = new Promise((resolve) => { go = resolve; });
+    await page.route('**/web/chat/chat.css*', async (route) => { await held; await route.continue(); });
+    await page.getByRole('button', { name: 'Open' }).click();
+    await page.getByRole('button', { name: 'Open the full chat' }).click();
+    state.over = true;
+    await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+    await page.getByText('This page has ended').waitFor();
+    const arrived = page.waitForResponse('**/web/chat/chat.css*');
+    go();
+    await arrived;
+    await page.waitForTimeout(500);
+    assert.equal(await page.getByText('This page has ended').isVisible(), true);
+    assert.equal(await page.locator('.handover-chat').isVisible(), false);
+  });
 
   test(`${name}: nothing waiting, and a chat of another account`, async (t) => {
     let page = await visit(t, ACCOUNT);

@@ -875,6 +875,7 @@ mod cache_policy_tests {
         for path in [
             "/web/chat/widget/window.js",
             "/web/chat/widget/launcher-look.js",
+            "/web/chat/widget/launcher-touch.js",
             "/web/vendor/fonts/lexend.woff2",
         ] {
             assert!(public_widget_file(path), "{path}");

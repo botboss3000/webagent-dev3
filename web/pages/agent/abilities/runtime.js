@@ -21,6 +21,18 @@ function el(tag, className, text) {
   return node;
 }
 
+/** What the levels above `levelId` make of guard `key`: {on, name} of the level that decides, or
+ *  {on: true} by default. As on the server, a level that says on wins, below it too. */
+export function guardAbove(ladder, levelId, key) {
+  const { order = [], levels = {} } = ladder || {};
+  const above = order.slice(0, Math.max(0, order.indexOf(levelId))).map(id => levels[id]).filter(Boolean);
+  for (const on of [true, false]) {
+    const decides = above.find(level => level.runtime?.[key] === on);
+    if (decides) return { on, name: decides.name || decides.id };
+  }
+  return { on: true };
+}
+
 function numberField(spec, value) {
   const label = el('label', 'v3-runtime-field');
   label.append(el('span', null, spec.label));
@@ -70,9 +82,16 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
     const box = el('input');
     box.type = 'checkbox';
     box.name = spec.key;
-    box.checked = runtime[spec.key] !== false;
-    label.append(box, el('span', null, spec.label), el('small', null, spec.hint));
-    guards[spec.key] = box;
+    const own = runtime[spec.key];
+    const above = guardAbove(data.capability_levels, levelId, spec.key);
+    const fixed = Boolean(above.name) && above.on;
+    box.checked = fixed || (own ?? above.on);
+    box.disabled = fixed;
+    const hint = !above.name ? spec.hint : fixed ? `Kept on by the ${above.name} level.`
+      : `The ${above.name} level switched it off. Tick it to keep it on for this level.`;
+    label.append(box, el('span', null, spec.label), el('small', null, hint));
+    // Only a choice of this level's own is saved, not what it takes over from above.
+    guards[spec.key] = () => (fixed || box.checked === own ? own : box.checked === above.on ? undefined : box.checked);
     card.append(label);
   }
   const saveButton = el('button', 'ac-btn ac-btn-sm', 'Save runtime');
@@ -84,7 +103,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
   const collect = () => {
     const next = {};
     for (const [key, read] of Object.entries(readers)) if (read() !== null) next[key] = read();
-    for (const [key, box] of Object.entries(guards)) if (!box.checked) next[key] = false;
+    for (const [key, read] of Object.entries(guards)) if (read() !== undefined) next[key] = read();
     const model = {};
     for (const [key, read] of Object.entries(backupReaders)) if (read() !== null) model[key] = read();
     const list = delayInput.value.split(',').map(item => item.trim()).filter(Boolean).map(Number);

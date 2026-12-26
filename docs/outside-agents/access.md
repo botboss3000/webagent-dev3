@@ -418,7 +418,7 @@ Built (A7): `crates/modules/outside_agents/host/src/connections.rs`.
 **Cancel, `end(app, id, reason)`**
 1. One transaction: `UPDATE … SET ended_at … WHERE ended_at IS NULL`, delete its token rows, audit. From here every check fails.
    The same transaction ends its handover links and pages.
-2. `stop_work`: `stop_connection_runs` cancels the runs carrying this connection id, and `requests::end_for_connection` ends what they still ask the person for. A person's Stop is no such request: it stays and holds the client when it connects again. An automation the connection made is paused when it is next due (`carried_on`).
+2. `stop_work`: `stop_connection_runs` cancels the runs carrying this connection id, and `requests::end_for_connection` ends what they still ask the person for and closes it on their screen (`close_on_screen`). A person's Stop is no such request: it stays and holds the client when it connects again. An automation the connection made is paused when it is next due (`carried_on`).
    Then `close_chats` closes terminals, browser and host jobs of the line's chats (`stop_session_runs`), not while another connection of the line is open, and not in a chat where the person has unfinished work of their own. Cancel waits for the runs, not for this.
 3. `stopped_at`. The minute pass (`service.rs`) does step 2 for every ended row without it, whatever ended it, writes `expired`, and prunes. So the runs of a connection that ended by itself, or was given up by its client, are stopped within about a minute; their next step is refused before that.
 

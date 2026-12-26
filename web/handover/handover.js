@@ -4,13 +4,15 @@
 // the whole chat is one press away. A visitor's link opens the one chat it is for, in this tab
 // only. The link of a person with an account only names the chat: this page asks for the app's
 // sign-in first.
+import { requestTouchVibration } from '../components/vibrate/vibrate.js';
+
 const LINK = 'webagent.handover.link';
 const sent = window.location.hash.slice(1) || beforeSignIn();
 window.history.replaceState(null, '', window.location.pathname);
 
-// The touch feedback comes with the website widget's file, so it is read after the page is there.
-let touched = () => {};
-window.addEventListener('load', () => void import('../components/vibrate/vibrate.js').then((feedback) => { touched = feedback.requestTouchVibration; }, () => {}));
+// Read at once, while the server is asked what the link is for. Who needs it hears of a failure.
+const panelPage = import('./panel-page.js');
+panelPage.catch(() => {});
 
 const KEPT = 'webagent.handover';
 const NOT_VALID = 'This link is not valid. Ask your assistant for a new one.';
@@ -73,7 +75,7 @@ function action(label, press, failed) {
   status.setAttribute('role', 'alert');
   const button = node('button', label, 'btn btn-primary');
   button.type = 'button';
-  button.addEventListener('click', (event) => touched(event));
+  button.addEventListener('click', requestTouchVibration);
   button.addEventListener('click', async () => {
     button.disabled = true;
     status.textContent = '';
@@ -132,7 +134,7 @@ const chatAddress = (id) => '/app?session_id=' + encodeURIComponent(id);
 
 /** What waits in chat `id` of the person signed in as `me`, over the app's own sign-in. */
 async function accountPage(id, me) {
-  const [{ showPanels }, { api }] = await Promise.all([import('./panel-page.js'), import('../shell/api.js')]);
+  const [{ showPanels }, { api }] = await Promise.all([panelPage, import('../shell/api.js')]);
   const full = node('a', 'Open the full chat', 'btn');
   full.href = chatAddress(id);
   showPanels(card, {
@@ -192,7 +194,13 @@ async function visitorPage(page) {
     const { showFullChat } = await import('./full-chat.js');
     const stopChat = await showFullChat({
       page, panel, bar, request, authorization, warning: warning(page.outside),
-      ready: () => { stop(); card.hidden = true; frame.hidden = false; },
+      ready: () => {
+        // The page can end while the chat's files are on their way; its card stays then.
+        if (over) throw Error('This page has ended');
+        stop();
+        card.hidden = true;
+        frame.hidden = false;
+      },
     });
     if (over) stopChat();
     else stop = stopChat;
@@ -200,7 +208,7 @@ async function visitorPage(page) {
   full.className = 'btn';
   const below = node('div', '', 'handover-full');
   below.append(status, full);
-  const { showPanels } = await import('./panel-page.js');
+  const { showPanels } = await panelPage;
   stop = showPanels(card, {
     sessionId: page.session_id, me: { user_id: page.user_id }, request, warning: warning(page.outside), full: below,
     title: () => [...heading(page.outside).childNodes], failed,
@@ -219,7 +227,7 @@ async function start() {
       const { session_id: id } = await step('open');
       keepLink('');
       keep({ account: true, session_id: id });
-      return await accountPage(id, me);
+      return await accountPage(id, me).catch(notLoaded);
     }
   } catch (error) {
     keepLink('');

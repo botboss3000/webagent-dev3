@@ -17,7 +17,7 @@ use webagent_app_runs::{stop_connection_runs, stop_session_runs, UNFINISHED};
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
 use webagent_outside_agents::{EndReason, Pause, Standing};
-use webagent_person_requests::{hold, requests};
+use webagent_person_requests::{close_panel, hold, requests, Outcome};
 use webagent_store_host::{store::StoreExt, Store};
 
 /// Connections listed at most, the newest first.
@@ -177,10 +177,42 @@ async fn stop_work(app: &App, ended: &Unstopped) -> Result<App, ApiError> {
         "The connection of this outside agent ended"
     };
     stop_connection_runs(&caller, std::slice::from_ref(&ended.id), cause).await?;
-    requests::end_for_connection(&caller.store, &ended.id).await?;
+    let taken_back = requests::end_for_connection(&caller.store, &ended.id).await?;
+    for asked in taken_back.chunk_by(|one, next| one.0 == next.0) {
+        let chat = &asked[0].0;
+        let ids: Vec<String> = asked.iter().map(|(_, id)| id.clone()).collect();
+        let note = "The connection of the outside agent ended, so its question was closed.";
+        // A chat deleted meanwhile shows nothing; it must not hold up the rest.
+        if let Err(error) = close_on_screen(&caller.store, chat, &ids, note).await {
+            tracing::warn!(%error, "A question of an ended connection is not closed");
+        }
+    }
     let kind = webagent_engine::wake::Kind::Run;
     webagent_engine::wake::notify_account(&app.control_dir, &ended.user_id, kind).await;
     Ok(caller)
+}
+
+/// Close requests `asked` of chat `chat`, which were taken back, on the person's screen. One that
+/// they answered first keeps its answer. `note` tells the agent of a closed question.
+pub async fn close_on_screen(
+    store: &Store,
+    chat: &str,
+    asked: &[String],
+    note: &str,
+) -> Result<()> {
+    for id in asked {
+        close_panel(store, chat, id, &Outcome::Closed).await?;
+    }
+    for card in store.base_chat_components(chat).await? {
+        let id = card["component"]["id"].as_str().unwrap_or_default();
+        let revision = card["revision"].as_u64().unwrap_or_default();
+        if asked.contains(&requests::form_row(chat, id, revision)) {
+            store
+                .base_component_settle(chat, id, &Value::Null, note)
+                .await?;
+        }
+    }
+    Ok(())
 }
 
 /// Close the terminals, browser and host jobs of the chats the connection's client had here,

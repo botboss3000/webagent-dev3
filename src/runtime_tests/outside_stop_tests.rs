@@ -149,10 +149,9 @@ async fn a_message_in_a_direct_chat_waits_for_the_outside_agent_without_a_run() 
     assert_eq!(shown(&app, &sid).await["unread"], json!([]));
 }
 
-#[tokio::test]
-async fn an_answered_form_in_a_direct_chat_goes_the_same_way_and_ends_its_request() {
-    let (_root, app) = desk().await;
-    let sid = chat_of(&app, "tools", "mcp_tools").await;
+/// A question of connection "tools" that waits in chat `sid`: the key of its panel and the id of
+/// its request.
+async fn question(app: &App, sid: &str) -> (String, String) {
     let form = json!({"schema_version":1,"revision":1,"kind":"component","id":"p1",
         "session_id":sid,"updated_by_run":"r0","created_at":1,"after_seq":0,
         "origin":{"run_id":"r0","call_id":"call"},
@@ -161,11 +160,11 @@ async fn an_answered_form_in_a_direct_chat_goes_the_same_way_and_ends_its_reques
                 {"id":"option-2","label":"Red"}]},"lifecycle":{},"authority":"user_reply"}});
     let panel = format!("base_component:{sid}:p1");
     app.store.put(&panel, &form).await.unwrap();
-    let row = webagent_person_requests::requests::form_row(&sid, "p1", 1);
+    let row = webagent_person_requests::requests::form_row(sid, "p1", 1);
     let outside = json!({"connection_id":"tools","way":"mcp_tools"});
     let request = webagent_person_requests::requests::NewRequest {
         id: &row,
-        session_id: &sid,
+        session_id: sid,
         run_id: "r0",
         call_id: "call",
         kind: "form",
@@ -179,6 +178,14 @@ async fn an_answered_form_in_a_direct_chat_goes_the_same_way_and_ends_its_reques
         .await
         .unwrap();
     tx.commit().await.unwrap();
+    (panel, row)
+}
+
+#[tokio::test]
+async fn an_answered_form_in_a_direct_chat_goes_the_same_way_and_ends_its_request() {
+    let (_root, app) = desk().await;
+    let sid = chat_of(&app, "tools", "mcp_tools").await;
+    let (panel, row) = question(&app, &sid).await;
 
     let answer = json!({"answer":{"option_id":"option-1"},"revision":1,
         "client_message_id":"answer"});
@@ -446,6 +453,7 @@ async fn cancel_ends_one_connection_with_its_work_and_spares_the_persons_own_run
     its.push(run(&app, &own_chat, Some("tools"), "child", "running").await);
     let own = run(&app, &direct, None, "", "running").await;
     let of_another = run(&app, &asked, Some("asks"), "ask", "running").await;
+    let (panel, _) = question(&app, &direct).await;
     sqlx::query(
         "INSERT INTO handover_pages(token_hash,user_id,generation,session_id,agent_id,\
          connection_id,created_at,expires_at) VALUES(x'01','admin','g',?,'shared_default','tools',\
@@ -463,6 +471,9 @@ async fn cancel_ends_one_connection_with_its_work_and_spares_the_persons_own_run
     }
     assert_eq!(status_of(&app, &own).await, "running");
     assert_eq!(status_of(&app, &of_another).await, "running");
+    // Its question no longer waits on the person's screen.
+    let card = app.store.get(&panel).await.unwrap().unwrap();
+    assert_eq!(card["artifact"]["lifecycle"]["user_state"], "dismissed");
     let open_pages: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM handover_pages WHERE ended_at IS NULL")
             .fetch_one(&app.store.app_pool)

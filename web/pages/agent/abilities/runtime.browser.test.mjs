@@ -8,7 +8,7 @@ import http from 'node:http';
 const root = new URL('../../../../', import.meta.url);
 const html = `<!doctype html><html><body><div id="host"></div><script type="module" src="/fixture.js"></script></body></html>`;
 const fixture = `
-import {buildRuntimeCard} from '/web/pages/agent/abilities/runtime.js';
+import {buildRuntimeCard, guardAbove} from '/web/pages/agent/abilities/runtime.js';
 const puts = [];
 let revision = 1;
 const levels = {operator:{id:'operator',revision:1,runtime:{max_steps:10}}, member:{id:'member',revision:1,runtime:{max_steps:10}}};
@@ -23,7 +23,7 @@ const request = async (url, method, body) => {
 };
 const data = {capability_levels:{revision, levels: structuredClone(levels)}};
 document.getElementById('host').append(buildRuntimeCard({data, levelId:'operator', scope:'/agents/a', request}));
-window.fixture = {puts, levels};
+window.fixture = {puts, levels, guardAbove};
 `;
 
 function serve() {
@@ -63,6 +63,11 @@ test('a raised limit offers to update lower levels and carries it down', async (
     assert.equal(second.url, '/agents/a/capability-levels/member');
     assert.equal(second.body.level.runtime.max_steps, 50);
     assert.equal(second.body.level.runtime.critical_guard, undefined, 'only the kept key is carried down');
+    const above = (operator, member) => page.evaluate(([one, two]) => window.fixture.guardAbove({order: ['operator', 'member', 'visitor'],
+      levels: {operator: {name: 'Operator', runtime: {critical_guard: one ?? undefined}}, member: {name: 'Member', runtime: {critical_guard: two ?? undefined}}}}, 'visitor', 'critical_guard'), [operator, member]);
+    assert.deepEqual(await above(null, null), {on: true});
+    assert.deepEqual(await above(false, null), {on: false, name: 'Operator'});
+    assert.deepEqual(await above(false, true), {on: true, name: 'Member'});
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

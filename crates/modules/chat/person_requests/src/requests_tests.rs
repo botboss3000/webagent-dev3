@@ -534,8 +534,12 @@ async fn an_ended_connection_waits_for_nothing_but_a_stop_stays() {
     let stop = crate::hold::hold(&store, "client", "s", &outside)
         .await
         .unwrap();
-    end_for_connection(&store, "c").await.unwrap();
-    end_for_connection(&store, "c").await.unwrap();
+    for _ in 0..2 {
+        let taken_back = end_for_connection(&store, "c").await.unwrap();
+        let of = |id: &str| ("s".to_owned(), id.to_owned());
+        assert_eq!(taken_back.len(), 2);
+        assert!(taken_back.contains(&of("panel")) && taken_back.contains(&of("form")));
+    }
     for (id, state) in [
         ("panel", State::Cancelled),
         ("form", State::Cancelled),

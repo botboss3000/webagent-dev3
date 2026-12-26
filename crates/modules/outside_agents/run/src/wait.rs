@@ -10,10 +10,10 @@ use webagent_app_state::App;
 use webagent_engine::runtime::failure::public_error;
 use webagent_host_core::{key, ApiError, StoreCore};
 use webagent_outside_agents::{Connection, Standing};
+use webagent_outside_agents_host::close_on_screen;
 use webagent_outside_agents_host_storage::still_open;
 use webagent_person_requests::messages::{take, Message};
-use webagent_person_requests::requests::{cancel_waiting, form_row, task_view, TaskView, Waiting};
-use webagent_person_requests::{close_panel, Outcome};
+use webagent_person_requests::requests::{cancel_waiting, task_view, TaskView, Waiting};
 
 /// How often a waiting call looks, at first and once most calls would be over.
 const LOOK: Duration = Duration::from_millis(200);
@@ -285,19 +285,8 @@ pub async fn take_back(app: &App, chat: &str, run_id: &str) -> anyhow::Result<bo
     if asked.is_empty() {
         return Ok(false);
     }
-    for id in &asked {
-        close_panel(store, chat, id, &Outcome::Closed).await?;
-    }
-    for card in store.base_chat_components(chat).await? {
-        let id = card["component"]["id"].as_str().unwrap_or_default();
-        let revision = card["revision"].as_u64().unwrap_or_default();
-        if asked.contains(&form_row(chat, id, revision)) {
-            let note = "The outside agent took this question back.";
-            store
-                .base_component_settle(chat, id, &Value::Null, note)
-                .await?;
-        }
-    }
+    let note = "The outside agent took this question back.";
+    close_on_screen(store, chat, &asked, note).await?;
     Ok(true)
 }
 

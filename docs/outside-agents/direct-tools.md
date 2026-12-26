@@ -246,7 +246,7 @@ Per-run command limits (2 at once, 3,600 s) mean nothing with one call per run; 
 | `completed`, and `cancel_request` took back what it had asked the person | `not_run` | "It was cancelled before the person answered." |
 | the run's saved status is `recovery` with `uncertain: true` (a write was going when it was cancelled or cut off; `command` in `src/api/chat.rs` ~:626 saves that, and the index shows it as `parked`) | `outcome_unknown` | "It may have taken effect. Check before sending it again." |
 
-For index `parked` the saved run is read once to tell a waiting card from `recovery`. **The row `tool:{call_id}` is looked for first in every end state**: a cancel that lands after the result was saved still gives `finished` with that result, and the text "It had already finished when the cancel arrived."
+For index `parked` the saved run is read once to tell a waiting card from `recovery`. **A question that was taken back counts first**: the tool's own result only says that it asked, so the answer is `not_run`. Otherwise the row `tool:{call_id}` decides in every end state: a cancel that lands after the result was saved still gives `finished` with that result, and the text "It had already finished when the cancel arrived."
 
 Common shape: `{state, request_id, tool, result?, result_part?, messages_from_person?, repeated?}`. A declined card is `finished` with the app's normal declined result.
 

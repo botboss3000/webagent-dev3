@@ -129,6 +129,16 @@ test('the text follows the Tool guard of the level as it is chosen above', () =>
 
 test('a guard switched off at a higher level is named', () => withPage({}, 'operator_guard_off', async page => {
   await card(page).getByText('off here because the Operator level switched it off').waitFor();
+  // The switch above says the same, and ticking it keeps the guard on for this level.
+  const guard = page.locator('input[name=critical_guard]');
+  assert.equal(await guard.isChecked(), false);
+  await page.getByText('The Operator level switched it off. Tick it').waitFor();
+  await page.fill('input[name=max_steps]', '5');
+  await guard.check();
+  await card(page).getByText('The Tool guard is on for this level').waitFor();
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await page.waitForFunction(() => window.fixture.puts.length === 1);
+  assert.deepEqual((await puts(page))[0].level.runtime, { max_steps: 5, critical_guard: true });
 }));
 
 test('while the app-wide switch is off the card says who can change it and opens nothing', async () => {

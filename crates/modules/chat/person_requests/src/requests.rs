@@ -176,8 +176,9 @@ pub async fn settle_in(
 }
 
 /// End what connection `id` still waits for, because the connection ended. A person's Stop stays:
-/// it holds the client, also when it connects again.
-pub async fn end_for_connection(store: &StoreCore, id: &str) -> Result<()> {
+/// it holds the client, also when it connects again. Returns chat and id of every request that
+/// was taken back, earlier ones too, so a caller that was cut off closes the rest on the screen.
+pub async fn end_for_connection(store: &StoreCore, id: &str) -> Result<Vec<(String, String)>> {
     let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
     let waiting: Vec<String> = sqlx::query_scalar(
         "SELECT id FROM person_requests WHERE connection_id=? AND state='waiting' AND kind<>?",
@@ -190,8 +191,16 @@ pub async fn end_for_connection(store: &StoreCore, id: &str) -> Result<()> {
     for request in waiting {
         settle_in(&mut tx, store, &request, State::Cancelled, &outcome).await?;
     }
+    let taken_back = sqlx::query_as(
+        "SELECT session_id,id FROM person_requests \
+         WHERE connection_id=? AND state='cancelled' AND kind<>? ORDER BY session_id",
+    )
+    .bind(id)
+    .bind(crate::hold::CONTINUE)
+    .fetch_all(&mut *tx)
+    .await?;
     tx.commit().await?;
-    Ok(())
+    Ok(taken_back)
 }
 
 fn batch_item<'a>(run: &'a Value, call_id: &str) -> Option<&'a Value> {

@@ -17,7 +17,7 @@ mod visitor;
 
 pub use card::{card, open_addresses};
 pub use clients::{client, Unknown};
-pub use connections::stop_ended;
+pub use connections::{close_on_screen, stop_ended};
 pub use handover::{from_page, page_bearer, page_record};
 pub use hold::{held, held_in, stopped};
 pub use https::{post, Answer, Failure};

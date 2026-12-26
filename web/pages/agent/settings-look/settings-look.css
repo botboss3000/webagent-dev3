@@ -176,6 +176,7 @@
 .agent-look .ac-btn { border-radius: var(--r-pill); }
 .agent-look .ac-btn-primary { font-weight: 600; }
 .agent-look .conn-toggle:checked + .conn-toggle-track { background: var(--accent); border-color: var(--accent); }
+.agent-look .conn-toggle:checked + .conn-toggle-track::after { background: var(--bg-0); }
 
 /* Job tiles: a list of model pickers (Modes, App jobs, Compaction). The list is the one box;
    each job sits on it with no box of its own. */
