@@ -78,6 +78,7 @@ function person(g,x,o,p,dir=1,al=1,mv=1,y=0,v=0){
   let H;if(o.hold){const [hx,hy,ex]=grip(o,T);H=[hx,hy-b];pen(g,dark,5.6);g.beginPath();g.moveTo(-R,sy);g.quadraticCurveTo(ex,sy+16,hx,hy-b);g.stroke()}else{const q=hang(p,-1);H=[q[2],q[3]];pen(g,dark,5.6);line(g,-R,sy,...q)}g.fillStyle=o.skin;dot(g,H[0],H[1],2.7);g.fill();
   if(o.prop==='tray'){const [u,q]=H;g.fillStyle='#c9ced6';dot(g,u+2,q-3,13,2.6);g.fill();g.fillStyle='#d8455a';pill(g,u-4,q-14,5,8,2);g.fill();g.fillStyle='#fff6e2';pill(g,u+4,q-11,8,7,3);g.fill()}
   if(o.prop==='bag'){pen(g,o.bag,1.5);line(g,H[0]-3,H[1]+8,H[0],H[1],H[0]+3,H[1]+8);g.fillStyle=o.bag;pill(g,H[0]-7,H[1]+7,14,14,2);g.fill();if(o.note){pen(g,o.note,1.2);line(g,H[0]+1.500,H[1]+17,H[0]+1.500,H[1]+10,H[0]+4,H[1]+12);g.fillStyle=o.note;dot(g,H[0]-.2,H[1]+17,2,1.500);g.fill()}}
+  if(o.prop==='phone'){const [u,q]=H;g.fillStyle='#20233a';pill(g,u-1.5,q-11,6.5,12.5,1.6);g.fill();g.fillStyle='#bfe3ff';pill(g,u-.6,q-9.800,4.7,9.4,.9);g.fill()}
   if(o.prop==='box'){const [u,v]=H;pen(g,o.bag,2);g.beginPath();g.moveTo(u-5,v+4);g.quadraticCurveTo(u,v-3,u+5,v+4);g.stroke();g.fillStyle=o.bag;pill(g,u-13,v+4,26,17,5);g.fill();g.fillStyle='#fff6e2';pill(g,u-1,v+7.500,10.5,10,4);g.fill();g.fillStyle='#4a3a4d';poly(g,u+.5,v+17.5,u+.5,v+10,u+3,v+12.500,u+5.5,v+12.500,u+8,v+10,u+8,v+17.5);g.fill()}
   g.restore();
 }
@@ -570,7 +571,8 @@ function resto(){
     {sky:'#0f1f17',low:'#1d3a2b',ground:'#0b1811',floor:'#08130d',ink:'#ffe2d3',wall:'#24452f',wall2:'#30583e',cream:'#ffe2d3',ember:'#ff6a4a',roof:'#8f3c29',roof2:'#74301f',sun:'#f6dcc2',far:'#15291e',far2:'#193224',stone:'#5b4a3e',leaf:'#3a7a4c',leaf2:'#559a60',lit:'#ffc76b',pot:'#a84a33',cloth:'#ead2c4'}];
   const E={id:'resto',name:'Basil & Ember',who:'The host at Basil & Ember',pal,ink:['#c4412b','#ff8f75'],say:{x:134,y:-216,top:-240},door:158,
     staff:{x:-50,y:-14,cap:'Theo, the manager, writes in',who:'Theo',q:'Order flour for the weekend.',tool:'supplier_order',a:'4 bags, once you say yes.',btn:'Approve',ok:'The order is in, Theo. Four bags are on their way.'},
-    qa:[['Two margheritas for 7?','Got it. Two margheritas, $36, ready to pick up at 7.'],['Table for four at 7:30?','Booked for tonight, near the oven. See you at 7:30.'],['Anything gluten-free?','The wild mushroom risotto. It’s on tonight’s menu.']]};
+    /* the first one comes from outside: the guest asks their own AI assistant, which asks the host (via, in ask()) */
+    qa:[['Have my AI book us a table','Yes, 7:30 near the oven is yours. The mushroom risotto is gluten-free.',0,'Is a table for four free tonight? One guest eats gluten-free.'],['Two margheritas for 7?','Got it. Two margheritas, $36, ready to pick up at 7.'],['Table for four at 7:30?','Booked for tonight, near the oven. See you at 7:30.'],['Anything gluten-free?','The wild mushroom risotto. It’s on tonight’s menu.']]};
   const LN=30,L=silk(LN,{k:460,hold:14,wide:70}),L2=silk(LN,{k:460,hold:14,wide:70}),fx=bits(),smoke=bits();
   const C=crew([{top:'#e8553e',leg:'#1e3a2a',hair:'#2b1a14',skin:SKIN[1],cut:'bob',hem:-22,flare:4,prop:'bag',bag:'#1e3a2a'},{top:'#2f5d86',leg:'#33303f',hair:'#d9a860',skin:SKIN[0],cut:'short',scarf:'#e8553e'},{top:'#f3b25a',leg:'#4a3a35',hair:'#1b1512',skin:SKIN[4],cut:'curl',hem:-26,flare:2}],E.door,1,3,[{top:'#3d7a4e',leg:'#33303f',hair:'#c46a3a',skin:SKIN[0],cut:'bun',prop:'bag',bag:'#fffaf5'},{top:'#cf6245',leg:'#2a2f45',hair:'#1b1512',skin:SKIN[2],cut:'short'}]);
   /* the hillside: cypresses and olive trees, houses with their lights on, and more tables on a wide screen */
@@ -583,8 +585,11 @@ function resto(){
   let bk=0;const reach=()=>40*(smooth((bk-.3)/.9)-smooth((bk-1.5)/.6)+smooth((bk-3.4)/.6)-smooth((bk-4.15)/.75)),bake=(from=.001)=>{if(bk||pie.on||pie.held){fire=1.6;return}bk=calm.matches?1.25:from;if(from>1)fire=1.9};
   const cheers=(i,wait=0)=>{CH[i]=begin(CW)+(calm.matches?0:wait)};
   const B=flier({body:'#8a6a5a',belly:'#f4dcc9',wing:'#5f4538',beak:'#f2a13a',leg:'#6b4a3a'},()=>[[-92,0,1],[-216,-152],[-190,0,1],[70,-187]]);
-  let flour=0,fz=0,jolt=0,due=0;
-  E.low=()=>{flour=0;fz=0;due=0};E.pinged=()=>{jolt=1};
+  let flour=0,fz=0,jolt=0,due=0,vt=0,gw=0;
+  /* somebody out front, on their phone. via: 1 their AI assistant is asking the host, 2 it has the answer */
+  const AX=84,GUEST={top:'#4d6fb3',leg:'#2a2f45',hair:'#2b1a14',skin:SKIN[2],cut:'short',prop:'phone',hold:[13,-52,4]};
+  E.via=0;E.relay=n=>{E.via=n;vt=0;if(n===1)gw=0};
+  E.low=()=>{flour=0;fz=0;due=0;E.via=0};E.pinged=()=>{jolt=1};
   /* the visitor said yes, so somebody brings the flour */
   E.approve=()=>{due=1;C.add('in',E.half,Math.max(-E.half,-250),{top:'#2f5d86',leg:'#33303f',hair:'#2b1a14',skin:SKIN[3],cut:'hat',hat:'#e8553e',prop:'sack',hold:[4,-74,12]})};
   let fire=.4,pot=[0,0],awn=0,av=0,slide=0,pie={x:22,y:-39,held:0,on:0,vx:0,vy:0,back:0,at:-150};
@@ -630,7 +635,7 @@ function resto(){
     pen(g,css(P.ink),3);line(g,x,-36,x,-3);line(g,x-11,-1.5,x+11,-1.5);g.fillStyle=css(P.cloth);g.beginPath();g.moveTo(x-27,TY);g.lineTo(x+27,TY);g.lineTo(x+24,TY+13);g.quadraticCurveTo(x+12,TY+9,x,TY+14);g.quadraticCurveTo(x-12,TY+9,x-24,TY+13);g.fill();g.fillStyle=css(P.ember,.85);for(let i=0;i<5;i++)g.fillRect(x-23+i*10,TY+4,5,2);g.fillStyle=css(P.cloth);dot(g,x,TY,28,4.4);g.fill();
     if(pie.on&&pie.at===x){g.save();g.translate(pie.x,pie.y+3);pizza(g,.95,.28);g.restore()}else{glow(g,x,TY-10,N?46:26,P.lit,.6+sin(t*11+i)*.05);g.fillStyle='#fff6e6';g.fillRect(x-1.6,TY-9,3.2,8);g.fillStyle='#ffb347';dot(g,x+sin(t*8+i)*.5,TY-12.5,1.5,3);g.fill()}}
   function pizza(g,s=1,tilt=.42){g.save();g.scale(s,s);g.fillStyle='#d99a4e';dot(g,0,0,14,14*tilt+2);g.fill();g.fillStyle='#f6c667';dot(g,0,-1,11.5,11.5*tilt+1);g.fill();for(const [a,b,c] of [[-5,-1,'#d8412f'],[4,-2.4,'#d8412f'],[1,2.2,'#d8412f'],[-1,-3.600,'#3d7a4e'],[6,1,'#3d7a4e'],[-6,2,'#fff4dc']]){g.fillStyle=c;dot(g,a,b*(tilt*1.500)-1,2.2,1.500);g.fill()}g.restore()}
-  E.step=(dt,t)=>{base();jolt*=exp(-dt*1.6);if(due===1){const q=C.L.find(o=>o.o.prop==='sack');if(!q||q.x>-62){due=2;flour=1;if(q)q.o={...q.o,prop:'',hold:null};for(let i=0;i<12;i++)fx.add(-48+(rnd(i,1)-.5)*30,-10-rnd(i,2)*16,(rnd(i,3)-.5)*46,-16-rnd(i,4)*24,{k:'f',g:16,life:1.3,r:3+rnd(i,5)*4})}}fz+=(flour-fz)*near(dt,7);const c=E.c;for(const S of [L,L2])S.step(dt,c,30,900);G.step(dt,c);TN.step(dt,t);SK.step(dt);R.step(dt);for(let i=0;i<2;i++)if(CH[i]>0)CH[i]-=dt;if(bk>0){const was=bk;bk+=dt;if(was<1.4&&bk>=1.4){fire=2;for(let i=0;i<14;i++)spark(i)}if(was<3.4&&bk>1.6&&fire<1.1)fire=1.1;if(was<4.7&&bk>=4.7)for(let i=0;i<5;i++)fx.add(16+i*3,-46,(i-2)*4,-22,{k:'f',g:-8,life:1.5,r:2.4});if(bk>5)bk=0}if(wideOn(E)){cat2.v+=(-cat2.h*180-cat2.v*9)*dt;cat2.h=max(0,cat2.h+cat2.v*dt);cat2.z=max(0,cat2.z-dt)}fire+=(.45-fire)*near(dt,.9);slide+=((fire>.7?1:0)-slide)*near(dt,3);av+=(-awn*46-av*3.4)*dt;if(c.on&&c.y<-88&&c.y>-122&&c.x>-80&&c.x<124)av+=clamp(c.vx,-300,300)*dt*.05;awn+=av*dt;for(let i=0;i<2;i++)pot[i]*=exp(-dt*1.7);
+  E.step=(dt,t)=>{base();vt+=dt;if(gw>0)gw-=dt;jolt*=exp(-dt*1.6);if(due===1){const q=C.L.find(o=>o.o.prop==='sack');if(!q||q.x>-62){due=2;flour=1;if(q)q.o={...q.o,prop:'',hold:null};for(let i=0;i<12;i++)fx.add(-48+(rnd(i,1)-.5)*30,-10-rnd(i,2)*16,(rnd(i,3)-.5)*46,-16-rnd(i,4)*24,{k:'f',g:16,life:1.3,r:3+rnd(i,5)*4})}}fz+=(flour-fz)*near(dt,7);const c=E.c;for(const S of [L,L2])S.step(dt,c,30,900);G.step(dt,c);TN.step(dt,t);SK.step(dt);R.step(dt);for(let i=0;i<2;i++)if(CH[i]>0)CH[i]-=dt;if(bk>0){const was=bk;bk+=dt;if(was<1.4&&bk>=1.4){fire=2;for(let i=0;i<14;i++)spark(i)}if(was<3.4&&bk>1.6&&fire<1.1)fire=1.1;if(was<4.7&&bk>=4.7)for(let i=0;i<5;i++)fx.add(16+i*3,-46,(i-2)*4,-22,{k:'f',g:-8,life:1.5,r:2.4});if(bk>5)bk=0}if(wideOn(E)){cat2.v+=(-cat2.h*180-cat2.v*9)*dt;cat2.h=max(0,cat2.h+cat2.v*dt);cat2.z=max(0,cat2.z-dt)}fire+=(.45-fire)*near(dt,.9);slide+=((fire>.7?1:0)-slide)*near(dt,3);av+=(-awn*46-av*3.4)*dt;if(c.on&&c.y<-88&&c.y>-122&&c.x>-80&&c.x<124)av+=clamp(c.vx,-300,300)*dt*.05;awn+=av*dt;for(let i=0;i<2;i++)pot[i]*=exp(-dt*1.7);
     if(rnd(floor(t*5),3)<.08+fire*.12&&floor(t*5)!==floor((t-dt)*5))spark(floor(t*5));if(floor(t*1.7)!==floor((t-dt)*1.7))smoke.add(134,-226,4+rnd(floor(t))*5,-16,{life:3.6,sway:5,r:5+rnd(floor(t*3))*3});
     fx.step(dt);smoke.step(dt);C.step(dt,E.half+30);B.step(dt,t);
     if(!pie.held&&!pie.on){pie.vx+=((22-pie.x)*70-pie.vx*9)*dt;pie.vy+=((-39-pie.y)*70-pie.vy*9)*dt;pie.x+=pie.vx*dt;pie.y+=pie.vy*dt}else if(pie.on){pie.x+=(pie.at-pie.x)*near(dt,12);pie.y+=(TY-5-pie.y)*near(dt,12);if((pie.back-=dt)<0){pie.on=0;pie.x=62;pie.y=-44;pie.vx=pie.vy=0;fire=1.2}}};
@@ -653,6 +658,11 @@ function resto(){
     /* flour: one tired sack, or three full ones */
     g.save();g.translate(-48,0);if(fz>.02){for(const [x,y,s] of [[-13,0,1],[11,0,1],[-1,-25,.96]]){g.save();g.translate(x,y*fz);g.scale(s*fz,s*fz);sack(g,1);g.restore()}}if(fz<.98){g.globalAlpha*=1-fz;g.translate(0,-abs(sin(t*14))*jolt*3);g.rotate(sin(t*17)*jolt*.13);sack(g,.12);pen(g,css(P.ember),1.7);if(jolt>.05)for(const q of [-1,0,1])line(g,q*8,-20-jolt*4,q*11,-26-jolt*6)}g.restore();
     C.draw(g,false);
+    /* the guest with the phone, clear of the door and its See demo chip: the question goes up to the host as dots, the answer comes back down, then a tick */
+    person(g,AX,GUEST,0,-1,1,0,3,gw);
+    if(E.via){const x0=AX-17,y0=-66,x1=132,y1=-206;
+      if(motion.level>1&&!calm.matches&&(E.via===1||vt<1.6))for(let i=0;i<4;i++){const u=(vt*.8+i/4)%1,k=E.via===1?u:1-u;g.fillStyle=css(E.via===1?P.cream:P.lit,sin(u*PI));dot(g,mix(x0,x1,k)+sin(k*PI)*13,mix(y0,y1,k),3);g.fill()}
+      if(E.via===2){g.fillStyle='#1f8a57';dot(g,x0-2,y0-8,8);g.fill();pen(g,'#ffffff',2.2);line(g,x0-6,y0-8,x0-3,y0-5,x0+2,y0-11.5)}}
     /* the tables outside */
     TB().forEach((x,i)=>table(g,x,i,t,clamp(sin(t*.5+i*1.9)*6-4.6)));
     if(wideOn(E)){{cat(g,440,-22,-1,{fur:N?'#59606f':'#33353f',chest:'#fff6ec',dark:N?'#3f4553':'#1f2129',ear:'#d99a96',eye:'#e6b93f',nose:'#d8606a',whisk:N?'rgba(255,255,255,.8)':'rgba(40,40,50,.55)'},t,c.on?[c.x,c.y]:[268,-40],cat2.h);if(cat2.z>0){g.save();g.globalAlpha*=clamp(cat2.z);g.translate(428,-82-(1.6-cat2.z)*18);heart(g,css(P.ember),1.1);g.restore()}}}
@@ -665,6 +675,7 @@ function resto(){
     if(B.hit(x,y))return{tap(){B.go()}};
     if(!pie.on&&!bk&&hypot(x-pie.x,y-pie.y)<20)return{grab(){pie.held=1;pie.x=x;pie.y=y},move(X,Y){pie.x=X;pie.y=Y},drop(){pie.held=0;pie.vx=pie.vy=0;if(!bk&&abs(pie.x-62)<32&&pie.y<-26&&pie.y>-88){pie.x=22;pie.y=-39;bake(1.41);return}const at=TB().find(a=>hypot(pie.x-a,pie.y-TY)<52);if(at!==undefined){pie.at=at;pie.on=1;pie.back=9;cheers(TB().indexOf(at));for(let i=0;i<3;i++)fx.add(at-20+i*20,TY-34,(i-1)*9,-32,{k:'h',life:1.5})}},tap(){pie.held=0;pie.x=22;pie.y=-39;pie.vx=pie.vy=0;bake()}};
     const who=C.hit(x,y)||R.hit(x,y);if(who)return who;
+    if(abs(x-AX)<15&&y>-86&&y<4)return{tap(){gw=gw>0?gw:begin(WV)}};
     if(abs(x+22)<19&&y<-38&&y>-101)return{tap(){bake()}};
     if(wideOn(E)&&hypot(x-440,y+52)<30)return{tap(){cat2.v=150;cat2.h=1;cat2.z=1.6}};
     if(x>14&&x<110&&y<-34&&y>-92)return{tap(){bake();for(let i=0;i<8;i++)spark(i+floor(x*3))}};
@@ -858,7 +869,7 @@ if(hero&&cv){
   const g=cv.getContext('2d'),first=$('.first'),form=$('#s-f'),inp=$('#s-in'),ghost=$('#s-g'),bubs=$('#s-b'),live=$('#s-out'),box=$('.draw'),back=$('.counter'),lotsEl=$('.lots'),nav=$('.nav'),h1=$('.first h1');
   const AIR=flock(),ORB=orb();
   const MUS=music(),RES=resto(),VET=vet(),CY=[MUS,RES,VET],all=new Set(CY);
-  MUS.about=/lesson|music|concert|interview|\bpress\b|(?:next|the|a) show\b|\bshows\b|practi[cs]e|instrument|guitar|piano|violin|juniper|perform/;RES.about=/\btable\b|dinner|lunch|\bmenu\b|pizza|margherita|gluten|allerg|vegan|vegetarian|\beat\b|wine|risotto|burrata|party of|people|reserv|pick ?up|takeout|food|dessert/;VET.about=/\bvet\b|\bshots?\b|vaccin|\bdogs?\b|\bcats?\b|puppy|kitten|rabbit|\bpets?\b|\bpaw|limp|booster|check-?up|chocolate|flea|reyes|hamster|guinea|bird\b|parrot/;
+  MUS.about=/lesson|music|concert|interview|\bpress\b|(?:next|the|a) show\b|\bshows\b|practi[cs]e|instrument|guitar|piano|violin|juniper|perform/;RES.about=/\bai\b|\bassistant\b|chatgpt|\btable\b|dinner|lunch|\bmenu\b|pizza|margherita|gluten|allerg|vegan|vegetarian|\beat\b|wine|risotto|burrata|party of|people|reserv|pick ?up|takeout|food|dessert/;VET.about=/\bvet\b|\bshots?\b|vaccin|\bdogs?\b|\bcats?\b|puppy|kitten|rabbit|\bpets?\b|\bpaw|limp|booster|check-?up|chocolate|flea|reyes|hamster|guinea|bird\b|parrot/;
   const reduced=()=>calm.matches,rest=ms=>new Promise(r=>setTimeout(r,reduced()?0:ms));
   /* which business stands where: they repeat in order, for as long as someone keeps walking */
   const lots=new Map([[0,MUS]]),turn=(e,d)=>CY[((e.id==='mine'?e.after:CY.indexOf(e))+d+CY.length)%CY.length];
@@ -970,7 +981,7 @@ if(hero&&cv){
   dmo.addEventListener('click',()=>{if(dm)enter(dm.e)});
   async function enter(e){
     const sl=demoOf(e);if(!sl||inside)return;inside=true;run++;busy=true;dmo.classList.remove('on');
-    const show=()=>dispatchEvent(new CustomEvent('scene-demo',{detail:{id:e.id}}));
+    const show=()=>dispatchEvent(new CustomEvent('scene-demo',{detail:{id:e.id,as:e.via?'ai':''}}));
     if(reduced()||!cv.animate){show();inside=busy=false;return}
     e.C.hold=1;if(still1()){e.C.open=1;seal=''}
     await wait(420);
@@ -987,7 +998,7 @@ if(hero&&cv){
   function bubble(e,x){knob(e,x);if(!e.bub)return;const v=e.pop||0;if(v<.01&&!e.said){e.bub.style.visibility='hidden';return}e.bub.style.visibility='visible';
     const ax=e.say.x*sc,ay=Y+e.say.y*sc,m=small?14:20,L=clamp(X+ax-e.bw*(small?.5:.42),m,w-m-e.bw)-X,top=max(uy+12,Y+e.say.top*sc-e.bh-6),bot=top+e.bh,tx=clamp(ax-L,26,e.bw-26),fl=reduced()||motion.level<2?0:sin(t*1.1+e.say.x)*2;
     e.bub.style.transform=`translate(${(x+L).toFixed(1)}px,${(top+fl).toFixed(1)}px) scale(${(.5+.5*v).toFixed(3)})`;e.bub.style.opacity=clamp(v*1.3).toFixed(2);e.bub.style.transformOrigin=`${tx.toFixed(0)}px ${e.bh+10}px`;e.bub.style.setProperty('--tx',tx.toFixed(1)+'px');}
-  function answer(e,a,ask,lab){dress(e);e.bub.className=`bb ${e.tell?'more ':''}b-${e.id}`;e.bub.children[1].textContent=a;e.bub.firstChild.textContent=lab||(ask?`${e.name}, asked “${ask}”`:e.who);measure(e);e.said=true;e.pop=reduced()?1:0;e.pv=0;live.textContent=`${e.who}: ${a}`;shown=t}
+  function answer(e,a,ask,lab){dress(e);e.bub.className=`bb ${e.tell?'more ':''}b-${e.id}`;e.bub.children[1].textContent=a;e.bub.firstChild.textContent=lab||(ask?`${e.name}, asked “${ask}”`:e.who);measure(e);e.said=true;e.pop=reduced()?1:0;e.pv=0;live.textContent=`${lab||e.who}: ${a}`;shown=t}
   const hush=e=>{e.said=false};
 
   /* ---------- time ---------- */
@@ -995,7 +1006,7 @@ if(hero&&cv){
   /* the first step of lighter.js: the street is painted once and stands still while the words, the bubble and the staff
    * message go on over it. It is painted again only when something in it changed, and moves for a moment after a touch */
   let awake=0,seal='',veil=null;const still1=()=>motion.level<2&&!mo&&!hand&&t>=awake;
-  function hold(dt){t+=dt;cam=at;BUSY.a=STILL.a=air=flow=0;const e=lot(at),k=[at,e.id,w,h,dpr,dark,Y,sc,e.stage?1:0].join();/* draw() is what shows and hides the staff message */pops(e,dt);
+  function hold(dt){t+=dt;cam=at;BUSY.a=STILL.a=air=flow=0;const e=lot(at),k=[at,e.id,w,h,dpr,dark,Y,sc,e.stage?1:0,e.via||0].join();/* draw() is what shows and hides the staff message */pops(e,dt);
     if(k!==seal||!e.pic){seal=k;scene()}else bubble(e,X)}
   function step(dt){
     seal='';BUSY.step(dt);STILL.step(dt);t+=dt;if(motion.level>1)flow+=dt;if(mo){mo.t+=dt/mo.d;cam=mix(mo.a,mo.b,smooth(mo.t));if(mo.t>=1){const f=mo.f;mo=null;cam=at;swept=t;f?.()}}
@@ -1034,7 +1045,7 @@ if(hero&&cv){
     f?.()}
   const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+lot(at).id};
   async function ask(e,me){
-    const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);door(e,Infinity);e.word?.classList.remove('x','gone');
+    const [q,a,who,via]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);door(e,Infinity);e.word?.classList.remove('x','gone');
     const type=async l=>{words(e,'');await rest(120);if(me!==run)return false;
       for(let i=1;i<=l.length;i++){words(e,l.slice(0,i),l);tap(ux+wide2(e),i%2?70:-70);if(!reduced())await rest(36+(i*37%5)*9);if(me!==run)return false}
       await rest(360);return me===run};
@@ -1047,7 +1058,10 @@ if(hero&&cv){
     if(e.text!==q||!e.asked){if(!await type(q))return}
     await send(ux+wide2(e),e);if(me!==run)return;
     if(e.spam&&!reduced()&&!await check())return;
-    answer(e,typeof a==='function'?a():a,who);e.react();e.asked=true;if(dm?.e===e)dm.at=t+(reduced()?0:.6);await staff(e,me)}
+    /* from outside: the visitor's own AI assistant puts the question to the business, and brings back the answer */
+    if(via&&!reduced()){busy=true;e.relay(1);answer(e,via,0,`Your AI assistant asks ${e.name}`);await rest(2600);if(me!==run)return}
+    if(via)e.relay(2);
+    answer(e,typeof a==='function'?a():a,who,via&&`${e.name} answers your AI assistant`);e.react();e.asked=true;if(dm?.e===e)dm.at=t+(reduced()?0:.6);await staff(e,me)}
   /* then, on the staff's side: someone at work writes to the agent, or the agent writes to them first */
   const clear=e=>{dress(e);e.stage=0;e.sg=0;e.st.classList.remove('q','a','yes');e.low?.();if(e.btn){e.btn.disabled=false;e.btn.textContent=e.staff.btn;e.st.querySelector('.sta span').textContent=e.staff.a}};
   async function staff(e,me){
@@ -1088,6 +1102,7 @@ if(hero&&cv){
       if(is(/interview|press/))return[E,'I’ll pass that on. Interviews always wait for Juniper’s own yes.'];
       if(is(/lesson|book|learn|teach|start|piano|class/))return[E,`You’re in. Piano lesson ${when('Thursday','5:30 pm')}.`]}
     if(E===RES){
+      if(is(/\bai\b|\bassistant\b|chatgpt/))return[E,'Yes. Your own AI assistant can ask me, and book for you.'];
       if(is(/gluten/))return[E,'The wild mushroom risotto is gluten-free, and it’s on tonight.'];if(is(/allerg|vegan|vegetarian|\bnuts?\b|dairy/))return[E,'I’ll check tonight’s menu with the kitchen, so I get that exactly right.'];if(is(/open|hours|close/))return[E,'We’re open tonight, from 5 to 10 pm.'];if(is(/margherita|pizza/)&&!is(/table/)){const k=n||1;return[E,`Got it. ${cap(NW(k))} margherita${k>1?'s':''}, $${k*18}, ready to pick up at ${time||'7 pm'}.`]}if(is(/pick ?up|takeout|to go|order/))return[E,`Yes. Your order will be ready ${time?'at '+time:'at 7'}.`];
       if(is(/table|dinner|lunch|seat|people|party|reserv|book/)){const k=n||2;return[E,k>=6?`For ${NW(k)}, the staff confirm first. I’ve asked them to join this chat.`:`Booked for ${when('tonight','7:30 pm').replace(/^on /,'')}, table for ${k}.`]}}
     if(E.tell){if(is(/\b(?:hi|hello|hey)\b/))return[E,E.hi||'Hi! What can I help you with?'];if(is(/refund|money back/))return[E,'That one goes to a person. I’ve asked the staff to join this chat.'];return[E,E.tell(l,is,{n,time,day,name,when,cap,on})||E.ask||'Good question. I’ll ask and get back to you.']}
@@ -1098,7 +1113,7 @@ if(hero&&cv){
   /* a line about your own business, not a customer's question */
   const ownBiz=v=>!/\?/.test(v)&&(/\b(?:called|named)\b/i.test(v)||/^(?:i|we|my|our)(?:'m|’m)? ?(?:am |are |is |run|own|have a|sell|make|teach|fix|do\b|clean|build|design|paint|bake|groom|small|little)/i.test(v)||/^(?:a|an|my|our) .*(?:shop|store|studio|bakery|caf[eé]|salon|gym|clinic|firm|agency|company|business|hotel|garage|farm|school|bar|restaurant)\b/i.test(v)||/^[^,]{2,24}, (?:a|an) /i.test(v)||/^[\w'’]+ (?:&|and) [\w'’]+$/i.test(v)||(v.split(' ').length<=3&&!/\b(?:book|table|open|help|hi|hello|hey|when|where|what|how|can|do|is|are|price|cost|menu|lesson|dogs?|cats?|rabbit|pets?|piano|refund|cancel)\b/i.test(v)&&TRADE.slice(0,-1).some(q=>q[0].test(v.toLowerCase()))));
   inp.addEventListener('focus',()=>{play(22);run++;busy=false;own()});inp.addEventListener('blur',own);
-  inp.addEventListener('input',()=>{play(14);own();const c=getComputedStyle(inp);g.save();g.font=`${c.fontStyle} ${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;const n=g.measureText(inp.value).width;g.restore();tap(ux+n,inp.value.length%2?100:-100);if(lot(at).word)lot(at).word.textContent='';lot(at).asked=false;hush(lot(at))});
+  inp.addEventListener('input',()=>{play(14);own();const c=getComputedStyle(inp);g.save();g.font=`${c.fontStyle} ${c.fontWeight} ${c.fontSize} ${c.fontFamily}`;const n=g.measureText(inp.value).width;g.restore();tap(ux+n,inp.value.length%2?100:-100);if(lot(at).word)lot(at).word.textContent='';lot(at).asked=false;lot(at).relay?.(0);hush(lot(at))});
   form.addEventListener('submit',async e=>{e.preventDefault();play(12);const v=inp.value.trim();if(!v){next();return}
     const me=++run;busy=true;hush(lot(at));let to,a,who;
     if(ownBiz(v)){const old=[...lots.values()].find(q=>q.id==='mine');to=mine(v);to.after=CY.indexOf(lot(at).id==='mine'?CY[lot(at).after]:lot(at));if(old&&old!==lot(at)){old.bub?.remove();old.word?.remove();old.hd?.remove();all.delete(old)}all.add(to);fit(to);dress(to);[,a,who]=to.qa[0];to.again=()=>{to.k++;const q=to.qa[to.k%2];answer(to,q[1],q[2])};if(reduced())to.build()}
@@ -1106,6 +1121,7 @@ if(hero&&cv){
     const go=to!==lot(at);inp.blur();
     if(go){for(const k of [...lots.keys()])if(k>at)lots.delete(k);if(lot(at-1)===to)lots.delete(at-1);lots.set(at+1,to);dress(to);words(lot(at),v);words(to,v);inp.value='';own();to.asked=false;hush(to);to.pop=to.pv=0;clear(to);walk(at+1,small?1.6:2.1);await rest(to.id==='mine'?2600:2050);if(me!==run)return}
     words(to,v);if(inp.value.trim()===v)inp.value='';own();await send(ux+wide2(to),to);if(me!==run)return;
+    /* their own question: the assistant's errand is over */to.relay?.(0);
     answer(to,a,who);door(to,t+(reduced()?0:.6));to.react();to.asked=true;if(to.stage>2){busy=false;quietTill=t+11;if(reduced())still()}else await staff(to,me)});
 
   /* ---------- touch: pick things up, or walk the street ---------- */

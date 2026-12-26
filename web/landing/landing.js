@@ -172,15 +172,21 @@ const dish=k=>MENU.find(d=>d.k===k);
 const drawMenu=()=>{$('#menu').innerHTML=MENU.map(d=>`<li class="${d.out?'out':''}"><span><span class="dn">${esc(d.n)}</span>${d.out?'<em>Sold out</em>':d.t?`<em>${d.t}</em>`:''}</span><span>$${d.p}</span></li>`).join('')};
 drawTables();drawMenu();
 const staffOnly=(k,msg)=>[T(k,'no','Staff only'),msg||"That's for signed-in staff. If you're on the team, sign in and it's one message."];
+/* the card beside the chat: what a guest can do, or what their own AI assistant can (docs/outside-agents.md) */
+const RCAN={
+  guest:`<h3>${icon('bag')}Guests can</h3><p>Book a table, ask about allergens, and order pickup. Parties of six or more go to the staff, who join the chat to confirm.</p>${tryBtn('Table for 4 at 7:30','Book a table')}<button type="button" class="try" data-as="ai">Send your AI instead${icon('arrow')}</button>`,
+  ai:`<h3>${icon('bag')}A guest's AI can</h3><ul><li>Ask the host, over A2A or MCP</li><li>Use a guest's tools directly, over MCP</li></ul><p>Both are off until the restaurant turns them on. What needs the guest's yes goes to the guest, as a link.</p>${tryBtn('Table for 4 at 7:30','Have it book a table')}`};
 const resto={
-  roles:[['guest','Guest'],['staff','Staff']], role:'guest',
-  who:{guest:'Tables, menu and pickup',staff:'Signed in: Theo, floor manager'},
+  roles:[['guest','Guest'],['ai','Guest’s AI'],['staff','Staff']], role:'guest',
+  who:{guest:'Tables, menu and pickup',ai:'Connected: Sam’s own AI assistant',staff:'Signed in: Theo, floor manager'},
   auto:['Table for 4 at 7:30','Is the risotto gluten-free?'],
-  seed(){return this.role==='staff'?[['a',"Evening, Theo. Three tables are seated, one is booked for 7:30, and two parties are on the waitlist."]]:[['u','Do you have outdoor seating?'],['a',"We do: six heated tables on the patio. They're first come, but I can note a preference on your booking."]]},
-  chips(){return this.role==='staff'?['Mark the burrata sold out','Text the next party on the waitlist','Move the 7:30 to 8:00','Table for 4 at 7:30']:['Table for 4 at 7:30','Is the risotto gluten-free?','Order pickup','Is the burrata on tonight?']},
+  seed(){return this.role==='staff'?[['a',"Evening, Theo. Three tables are seated, one is booked for 7:30, and two parties are on the waitlist."]]:this.role==='ai'?[['u',"Hi, I'm Sam's AI assistant. Do you have outdoor seating?"],['a',"Hello! Yes, six heated tables on the patio. They're first come, but I can note a preference on Sam's booking."]]:[['u','Do you have outdoor seating?'],['a',"We do: six heated tables on the patio. They're first come, but I can note a preference on your booking."]]},
+  chips(){return this.role==='staff'?['Mark the burrata sold out','Text the next party on the waitlist','Move the 7:30 to 8:00','Table for 4 at 7:30']:this.role==='ai'?['Table for 4 at 7:30','Run the menu tool','Table for 6 at 8:00','Mark the burrata sold out']:['Table for 4 at 7:30','Is the risotto gluten-free?','Order pickup','Is the burrata on tonight?']},
+  onRole(r){$('#resto-can').innerHTML=RCAN[r==='ai'?'ai':'guest']},
   reply(t,st){
-    const sf=this.role==='staff';
-    if(/mark|86/.test(t)){if(!sf)return staffOnly('menu.mark_unavailable',"Only signed-in staff can change tonight's menu.");const d=MENU.find(x=>t.includes(x.k))||dish('burrata');return[T('menu.mark_unavailable','ok',d.n),`Done. ${d.n} is marked sold out, and I'll tell any guest who asks.`,{fx:()=>{d.out=true;drawMenu()}}]}
+    const sf=this.role==='staff',ai=this.role==='ai';
+    if(ai&&/menu tool/.test(t))return[T('menu.lookup','ok','Used directly, without the host'),"Gluten-free tonight: the risotto, charred broccolini, and ember chicken."];
+    if(/mark|86/.test(t)){if(!sf)return staffOnly('menu.mark_unavailable',ai?"Sam is a guest, so Sam's assistant gets a guest's tools. Only signed-in staff can change tonight's menu.":"Only signed-in staff can change tonight's menu.");const d=MENU.find(x=>t.includes(x.k))||dish('burrata');return[T('menu.mark_unavailable','ok',d.n),`Done. ${d.n} is marked sold out, and I'll tell any guest who asks.`,{fx:()=>{d.out=true;drawMenu()}}]}
     if(/waitlist|text the/.test(t)){if(!sf)return staffOnly('waitlist.notify');return[T('waitlist.notify','ok','Moreno party of 2'),"Texted the Moreno party that their table is ready, and marked table 2 for them.",{fx:()=>{const i=TB.indexOf('free');if(i>-1){TB[i]='seat';drawTables()}}}]}
     if(/^move|change the/.test(t)){if(!sf)return staffOnly('reservations.update');return[T('reservations.update','ok','Kim party · 7:30 → 8:00'),"Moved the Kim party to 8:00 and sent them a note about the change."]}
     if(st.f==='pick'){
@@ -194,6 +200,8 @@ const resto={
       if(nums.length<2){st.f='table';return["Happy to. How many of you, and what time tonight?",{opts:['2 at 7:00','4 at 7:30','6 at 8:00']}]}
       st.f=null;const n=+nums[0], tm=nums[1].includes(':')?nums[1]:nums[1]+':00';
       if(n>=6)return[T('reservations.search','ok',`Party of ${n} · ${tm} pm`),`I can hold a table for ${n} at ${tm}. Larger parties are confirmed by the staff, so I've asked them to join this chat.`,T('request_human','wait','Asked the staff to join'),"They'll confirm here, usually within a few minutes."];
+      if(ai)return[T('reservations.search','ok',`Party of ${n} · ${tm} pm`),T('reservations.create','wait',"Waiting for Sam's yes"),"That table is free. Booking it needs Sam's own yes, so here is a link to pass on. This is what Sam sees:",
+        {card:{id:'demo-table',name:'reservations.create',arguments:{party:n,time:tm+' pm tonight',name:'Sam'}},then:d=>d==='deny'?[T('reservations.create','no','Sam said no'),"Sam said no, so nothing is booked."]:[T('reservations.create','ok','Booked tonight'),`Sam said yes, so it's booked: ${n} at ${tm} tonight. Sam's assistant has the answer too.`]}];
       return[T('reservations.search','ok',`Party of ${n} · ${tm} pm`),T('reservations.create','ok','Booked tonight'),`You're set: ${n} at ${tm} tonight. We hold tables for 15 minutes.`];
     }
     if(/vegetarian|vegan|meat/.test(t))return[T('menu.lookup','ok','Vegetarian tonight'),"Vegetarian tonight: Margherita, charred broccolini, "+(dish('burrata').out?'':'burrata with peaches, ')+"and the olive oil cake."];
@@ -202,7 +210,7 @@ const resto={
     if(/thank/.test(t))return["See you soon!"];
     return[sf?"I can mark dishes sold out, move bookings, or text the waitlist.":"I can book a table, check what's in a dish, or start a pickup order."];
   },
-  onTool(s){if(s.tool==='reservations.create'||s.tool==='request_human'){const i=TB.indexOf('free');if(i>-1){TB[i]='new';drawTables()}}}
+  onTool(s){if((s.tool==='reservations.create'&&s.s==='ok')||s.tool==='request_human'){const i=TB.indexOf('free');if(i>-1){TB[i]='new';drawTables()}}}
 };
 
 /* ---------- vet ---------- */
@@ -688,6 +696,7 @@ $$('.chat').forEach(ch=>{
   if(seg){seg.innerHTML=bot.roles.map(([k,l])=>`<button type="button" data-role="${k}" aria-pressed="false">${l}</button>`).join('');seg.addEventListener('click',e=>{const b=e.target.closest('button[data-role]');if(b&&b.dataset.role!==bot.role)setRole(name,b.dataset.role,true)})}
   setRole(name,bot.role,false);
 });
+$('#resto-can').addEventListener('click',e=>{if(e.target.closest('[data-as]'))setRole('resto','ai',true)});
 $('.s-vet .comp .ph').addEventListener('click',()=>{chats.vet.touch();chats.vet.send('Sent a photo')});
 $('#mx').addEventListener('change',e=>{const x=e.target;if(x.dataset.k){PM[x.dataset.k][+x.dataset.r]=x.checked?1:0}});
 
@@ -1308,6 +1317,7 @@ addEventListener('salon-demo',e=>{const {look:k,place}=e.detail;chats.salon.touc
 /* "See demo" on a street door: the street has covered the page already, so land on that demo at once */
 addEventListener('scene-demo',e=>{
   const id=e.detail.id,sl=$('.slide.s-'+id,stage);if(!sl)return;
+  if(e.detail.as&&bots[id]?.role!==e.detail.as)setRole(id,e.detail.as,true);
   if(sl.classList.contains('xtra')){moreDemos(id,true);return}
   const k=slides.indexOf(sl);if(k<0)return;
   if(rmq.matches){go(k);return}

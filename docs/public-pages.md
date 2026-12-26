@@ -56,6 +56,10 @@ header links Demos, Safety, FAQ and Pricing.
   The door opens, the street zooms in through it while the page fills with the demo's colour, and that demo
   comes in, opening it from More demos first if it is there (`scene-demo` in `landing.js`). With reduced motion
   it goes straight to the demo. The visitor's own business has no demo, no chip and no door to go through.
+  Basil & Ember shows an outside AI assistant (docs/outside-agents.md): the first line typed there is "Have my AI book
+  us a table", the visitor's assistant puts the question to the restaurant, and the restaurant's answer goes back to it
+  (`via`, the fourth part of a `qa` entry in `hero.js`). Someone with a phone stands out front; dots run between phone and
+  bubble, then a tick. The door then opens the demo as Guest's AI. With reduced motion only the answer shows.
   The hair salon is also a small version of its demo: four looks change the answer, the
   staff messages and the lettering of the line, and three little pages
   (floating, side panel, in the page) open the full demo with the chat in that place.
@@ -117,6 +121,9 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   payment wait on a "Did you ask for this?" card with the guard's line and "Save this check for training",
   which only this section shows. The guard reads only what the person typed.
 - **Local shop:** the refund card Rosa answers because she asked for the refund (Staff, "Show the waiting refund"). A customer's refund goes to staff, who join the chat.
+- **Restaurant:** as Guest's AI, the guest's own assistant asks the host or uses a guest's tools directly, and booking a
+  table waits on a card for the guest (Sam), who gets it as a link. Staff tools are refused. The card beside the chat
+  names the ways in (A2A and MCP) and says they start switched off.
 - **Bookkeeper:** "Chase missing receipts every Monday" (Bookkeeper) waits on the automation setup card that
   lists the tool its runs may use without asking again.
 - **Web studio:** the publish card in the Approvals box, answered only as Developer, who asked for the publish; a client's publish request asks a developer to join the chat.

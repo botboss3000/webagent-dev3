@@ -678,6 +678,8 @@ footer.foot::before{content:"";position:absolute;left:0;right:0;bottom:100%;heig
 .ch-h .mini svg.i{width:16px;height:16px;stroke-width:2.4}
 .s-music .ch-h .mini{background:#ffd84d;color:#27235f;box-shadow:2px 2px 0 #27235f}
 .s-resto .ch-h{position:relative}
+@media(max-width:860px){.s-resto .ch-h{flex-wrap:nowrap}.s-resto .ch-h .seg{flex:none;width:100%;margin-top:6px}.s-resto .ch-h .seg button{white-space:nowrap}.s-resto #resto-can [data-as]{display:none}}
+.s-resto #resto-can ul+p{margin-top:8px}.s-resto #resto-can .try+.try{margin-left:8px}
 .s-resto .ch-h .mini{position:absolute;right:0;top:4px;border-radius:4px;background:transparent;box-shadow:inset 0 0 0 1.5px #1e3a2a}
 .s-vet .ch-h .mini,.s-tutor .ch-h .mini{background:rgba(255,255,255,.2)}
 .s-shop .ch-h .mini{border-radius:2px;background:#121212;color:#ff3d7f}
