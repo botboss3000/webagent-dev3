@@ -229,6 +229,7 @@ export function createAsk(host) {
     if (!pending) return;
     clearTimeout(pending.timer);
     clearTimeout(pending.postTimer);
+    clearTimeout(pending.makeTimer);
     clearTimeout(pending.poll);
     pending = null;
     host.onLock(null);
@@ -236,7 +237,7 @@ export function createAsk(host) {
   }
 
   /** A snapshot read that gives up after the unlock time: a read that never answers fails like a lost connection,
-   *  so no wait hangs on it. Only reads: the message POST has no time limit (it is never sent twice). */
+   *  so no wait hangs on it. Only reads: the message POST is never sent twice; it gets its own wait (posting()). */
   const read = path => {
     let timer;
     const limit = new Promise((_, fail) => {
@@ -311,7 +312,17 @@ export function createAsk(host) {
         // The server erased the session (unused when another was made, or a day old): start a new one, once.
         if (fresh || ![404, 410].includes(failure.status)) throw failure;
         sessions.delete(key);
-        const again = await ensureSession(key, part);
+        // The POST answered: its timer stops. Making the replacement session gets one unlock time of its own (the
+        // element's may be over): unanswered by then, nothing was sent, so the request ends with the text kept.
+        clearTimeout(mine.postTimer);
+        mine.posting = false;
+        mine.makeTimer = setTimeout(() => {
+          if (pending !== mine) return;
+          results.set(key, {error: 'The server did not answer. Check the connection and send again.'});
+          if (!fromChip) typed.set(key, text);
+          end();
+        }, (host.unlockSeconds?.() || UNLOCK_SECONDS) * 1000);
+        const again = await ensureSession(key, part).finally(() => clearTimeout(mine.makeTimer));
         if (gone(mine)) return;
         mine.sid = again.sid;
         posting();

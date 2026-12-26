@@ -492,7 +492,11 @@ async fn prepare_session_for(
             crate::api::designer::NOT_HERE.into(),
         ));
     }
-    if app.store.live_session_count().await? >= access.max_sessions() as usize {
+    // The built-in Designer's hidden chats are bounded by its message limits and the unused-chat erase, not by the
+    // person's chat limit, so ordinary chats never lock someone out of the Chat designer. Every other path keeps it.
+    let built_in_designer = designer && agent_id == webagent_configuration::designer::AGENT;
+    if !built_in_designer && app.store.live_session_count().await? >= access.max_sessions() as usize
+    {
         return Err(conflict("Session limit reached"));
     }
     let agent_store = app

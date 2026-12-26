@@ -2276,6 +2276,58 @@ pub(crate) mod tests {
     }
 
     #[tokio::test]
+    async fn a_member_at_their_chat_limit_still_opens_a_designer_chat_and_no_ordinary_one() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_configuration::designer::AGENT;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        let (other, identity, mine) = member_with_agent(&app, "designerfull").await;
+        // A small Free chat limit, so the fill below is short.
+        let mut free = app.store.entitlement_tier("free").await.unwrap().unwrap();
+        let revision = free.revision;
+        free.max_sessions = 3;
+        app.store
+            .save_entitlement_tier(free, revision)
+            .await
+            .unwrap();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let ordinary = || {
+            let n = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            super::super::chat_sessions::create_session(
+                State(other.clone()),
+                // Named, so each is a new chat (an unnamed one reuses the blank draft).
+                Json(
+                    json!({"agent_id": mine, "client_request_id": format!("full-{n}"), "title": format!("Chat {n}")}),
+                ),
+            )
+        };
+        // Fill the Free member's chat limit with ordinary chats.
+        let mut made = 0;
+        let refused = loop {
+            match ordinary().await {
+                Ok(_) => made += 1,
+                Err(error) => break error,
+            }
+            assert!(made <= 3, "the Free chat limit was never reached");
+        };
+        assert_eq!(refused.0, StatusCode::CONFLICT, "{}", refused.1);
+        assert_eq!(refused.1, "Session limit reached");
+        let counted = other.store.live_session_count().await.unwrap();
+        assert_eq!(counted, made);
+        assert_eq!(made, 3, "the member's own Free limit applied");
+        // The Designer chat is still made, and it is not counted.
+        let opened = create_with(&other, &identity, AGENT, &body(&mine))
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(opened["agent_id"], AGENT);
+        assert_eq!(hidden_ids(&other).await.len(), 1);
+        assert_eq!(other.store.live_session_count().await.unwrap(), counted);
+        // An ordinary chat stays refused.
+        assert_eq!(ordinary().await.unwrap_err().1, "Session limit reached");
+    }
+
+    #[tokio::test]
     async fn over_the_limit_nothing_is_made() {
         use webagent_access_host_storage::CapabilityStore;
         let (_root, app) = crate::runtime_tests::fixture().await;

@@ -92,6 +92,10 @@ carrying the retired `agent_id` reads as before, its value ignored.
 - guests;
 - callers who do not manage `target_agent`.
 
+The person's chat limit (`max_sessions`) does not apply to these hidden chats with the built-in Designer: they are
+bounded by its message limits and the unused-chat erase, and they are not counted towards that limit, so a person whose
+ordinary chats fill it can still use the Chat designer (every other way of making a chat keeps the limit).
+
 It then creates a session with the Designer marked `designer_hidden`, with `designer_target`, `designer_element`,
 `designer_order` and `conversation_privacy: private`. After making it, the route erases the account's unused hidden
 sessions (no message yet), keeping the one just made and the `SPARED_UNUSED` (5) newest others made in the last 120

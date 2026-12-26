@@ -480,6 +480,39 @@ try{
   await page.evaluate(()=>{stub.designer.unlock_seconds=1;});
   await field().fill('');
 
+  // A follow-up that waited past the unlock time, then a POST that never answers: no error soon after the POST starts,
+  // "Could not confirm" only a full unlock time after it.
+  await page.evaluate(()=>{stub.designer.unlock_seconds=2;stub.hold=true;});
+  await field().fill('');
+  await sendText('Square corners');
+  const heldA=await lastRun();
+  await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:3}}}}},'Squarer.'),heldA);
+  await pop.locator('.cd-ask-undo').waitFor();
+  const postsA=await calls('/messages$');
+  await field().fill('Even squarer');await pop.locator('.cd-ask-send').click();
+  await wait(2500);
+  await page.evaluate(r=>{stub.stall={url:'/messages$',method:'POST'};stub.hold=false;stub.status[r]='completed';},heldA);
+  await until(()=>calls('/messages$').then(n=>n===postsA+1),'the follow-up POST starts');
+  await wait(800);
+  assert.equal(await pop.locator('.cd-ask-error').count(),0,'no error soon after a late POST starts');
+  await until(()=>pop.locator('.cd-ask-error').textContent().then(t=>t.startsWith('Could not confirm the request was sent.')),'could not confirm after its own time');
+  assert.equal(await field().inputValue(),'Even squarer','the unconfirmed follow-up keeps the text');
+  // A follow-up whose session the server erased (404) and whose replacement session never comes: the server did not
+  // answer (nothing was sent), the text is kept and the request ends.
+  await field().fill('');
+  await sendText('Round again');
+  const heldB=await lastRun();
+  await page.evaluate(r=>propose(r,{},'Nothing to do.'),heldB);
+  await pop.locator('.cd-ask-summary').waitFor();
+  await wait(600);
+  await page.evaluate(()=>{stub.fail={url:'/messages$',method:'POST',status:404,message:'Session not found'};stub.stall={url:'^/designer/sessions$',method:'POST'};});
+  await field().fill('Round once more');await pop.locator('.cd-ask-send').click();
+  await until(()=>pop.locator('.cd-ask-error').textContent().then(t=>t==='The server did not answer. Check the connection and send again.'),'a stalled replacement session ends plainly');
+  assert.equal(await field().inputValue(),'Round once more','the stalled replacement keeps the text');
+  assert.equal(await pop.locator('.cd-ask-busy').count(),0,'the stalled replacement unlocks');
+  await page.evaluate(()=>{stub.designer.unlock_seconds=1;});
+  await field().fill('');
+
   // Decision 9: back on an element after another was clicked, a new session starts and hears the recent changes.
   await openPart('Your messages');await askTab().click();
   let made=await calls("^/designer/sessions$");
