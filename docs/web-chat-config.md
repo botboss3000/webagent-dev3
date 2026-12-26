@@ -735,7 +735,7 @@ size the window takes `chat-widget.json`'s radius and the launcher sits under it
 options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 
-When the app has a Designer agent (`GET /designer`), the part's pop-up has an Ask tab beside Options
+When the app has a Designer agent the caller may use (`GET /designer`; administrators only unless its `audience` is everyone, docs/designer-agent.md), the part's pop-up has an Ask tab beside Options
 (docs/designer-agent.md "The Ask tab"). It sends a request about the pressed part to the Designer; its answer arrives
 as a proposal, which enters this same unsaved draft as one Undo step. Without one the page is unchanged.
 

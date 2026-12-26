@@ -631,18 +631,45 @@ impl LiveAccess {
     }
 }
 
+/// Whether the Designer's `audience` (`config/system/designer.json`, read live) lets this account
+/// use it at all. The one decision for every Designer route and run: under administrators (the
+/// default, and the answer to a missing or unknown setting) only an active administrator account
+/// that is not a test account (so never a guest or a test-persona sign-in, which only ever names a
+/// test account); under everyone, anyone (their own rights still apply).
+#[must_use]
+pub fn designer_audience_admits(principal: &Principal) -> bool {
+    audience_admits(webagent_configuration::designer::audience(), principal)
+}
+
+fn audience_admits(
+    audience: webagent_configuration::designer::Audience,
+    principal: &Principal,
+) -> bool {
+    audience == webagent_configuration::designer::Audience::Everyone
+        || (principal.administrator() && !principal.test_account)
+}
+
 impl<C: RecordCodec> Repository<'_, C> {
     /// `user_id`'s access to the built-in Designer `agent_id` for their own hidden Designer chat:
     /// someone the agent does not admit is let in at its Member level (its turn limits and tools),
     /// never at the Visitor level a caller gets. The caller has checked, from the records, that the
     /// chat is a hidden Designer chat of this agent, that it is theirs and that the Designer is on.
     /// A blocked or suspended account stays refused; the owner and members keep their own level.
+    /// Anyone outside the Designer's `audience` ([`designer_audience_admits`]) is refused outright.
     pub async fn designer_member_access(
         &self,
         user_id: &str,
         agent_id: &str,
     ) -> Result<LiveAccess> {
         let mut access = self.live_access(user_id, agent_id).await?;
+        // Outside the Designer's audience nobody is let in, not even at their own level: the
+        // Designer is used only through these hidden chats, so its routes and runs all refuse.
+        // A passing refusal: switching the audience back lets a waiting run go on.
+        if !designer_audience_admits(&access.principal) {
+            access.relationship = Relationship::Revoked;
+            access.refusal.get_or_insert(Refusal::Passing);
+            return Ok(access);
+        }
         // Only someone with no membership of the Designer at all is lifted: an owner, member or
         // caller keeps their own level, and someone who left, was blocked or was removed stays
         // refused. With the account active, the agent enabled and no membership, the only
@@ -1372,6 +1399,47 @@ fn auto_plus_member(role: Role, relationship: Relationship, origin: Option<&str>
     role != Role::Guest
         && matches!(relationship, Relationship::Owner | Relationship::Member)
         && matches!(origin, Some("owner" | "explicit"))
+}
+
+#[cfg(test)]
+mod designer_audience_tests {
+    use super::audience_admits;
+    use crate::{AccountStatus, Principal, Role};
+    use webagent_configuration::designer::Audience;
+
+    fn principal(role: Role, test_account: bool) -> Principal {
+        Principal {
+            user_id: "user-1".into(),
+            status: AccountStatus::Active,
+            role,
+            tier_id: "free".into(),
+            access_revision: 1,
+            test_account,
+        }
+    }
+
+    #[test]
+    fn administrators_only_admits_real_administrator_accounts() {
+        let admin = principal(Role::Administrator, false);
+        assert!(audience_admits(Audience::Administrators, &admin));
+        for other in [
+            principal(Role::User, false),
+            principal(Role::Guest, false),
+            principal(Role::User, true),
+            // A test account is never an administrator here, whatever its role says.
+            principal(Role::Administrator, true),
+            Principal {
+                status: AccountStatus::Suspended,
+                ..principal(Role::Administrator, false)
+            },
+        ] {
+            assert!(
+                !audience_admits(Audience::Administrators, &other),
+                "{other:?}"
+            );
+            assert!(audience_admits(Audience::Everyone, &other), "{other:?}");
+        }
+    }
 }
 
 #[cfg(test)]

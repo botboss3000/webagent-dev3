@@ -1,6 +1,8 @@
 //! The app's Designer (`config/system/designer.json`, docs/designer-agent.md): the built-in agent
 //! [`AGENT`] the Chat designer's Ask tab talks to, switched on by `enabled`. Off means none: the Ask tab
-//! is hidden and the designer routes answer as absent.
+//! is hidden and the designer routes answer as absent. `audience` says who may use it while on:
+//! [`Audience::Administrators`] (the default, and the answer to anything missing or unknown) or
+//! [`Audience::Everyone`].
 use anyhow::{ensure, Result};
 use serde_json::Value;
 
@@ -29,6 +31,7 @@ pub fn validate(value: &Value) -> Result<()> {
         object.keys().all(|key| key == "_instructions"
             || key == "enabled"
             || key == "agent_id"
+            || key == "audience"
             || PICTURE_LIMITS.iter().any(|(name, _)| key == name)),
         "Unknown designer setting"
     );
@@ -43,6 +46,12 @@ pub fn validate(value: &Value) -> Result<()> {
     ensure!(
         object.get("enabled").is_none_or(Value::is_boolean),
         "enabled must be true or false"
+    );
+    ensure!(
+        object
+            .get("audience")
+            .is_none_or(|a| matches!(a.as_str(), Some("administrators" | "everyone"))),
+        "audience must be \"administrators\" or \"everyone\""
     );
     ensure!(
         object.get("agent_id").is_none_or(Value::is_string),
@@ -63,6 +72,53 @@ fn live() -> Result<Value> {
 std::thread_local! {
     /// A test's own switch for this thread ([`switched_for_test`]); never set by the app.
     static TEST_SWITCH: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(None) };
+    /// A test's own audience for this thread ([`audience_for_test`]); never set by the app.
+    static TEST_AUDIENCE: std::cell::Cell<Option<Audience>> = const { std::cell::Cell::new(None) };
+}
+
+/// Who may use the Designer while it is on (`audience` in the setting file).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Audience {
+    /// Only administrator accounts (never guests, test accounts or test-persona sign-ins).
+    Administrators,
+    /// Every person who manages an agent, at the Designer's Member level.
+    Everyone,
+}
+
+impl Audience {
+    /// The audience a setting file gives: anything but `"everyone"` (missing, unknown) is
+    /// administrators, never everyone.
+    #[must_use]
+    pub fn of(value: &Value) -> Self {
+        if value["audience"] == "everyone" {
+            Self::Everyone
+        } else {
+            Self::Administrators
+        }
+    }
+}
+
+/// For tests only: the audience as seen on this thread until the guard drops (see
+/// [`switched_for_test`]).
+#[doc(hidden)]
+#[must_use]
+pub fn audience_for_test(audience: Audience) -> impl Drop {
+    struct Restore(Option<Audience>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            TEST_AUDIENCE.with(|cell| cell.set(self.0));
+        }
+    }
+    Restore(TEST_AUDIENCE.with(|cell| cell.replace(Some(audience))))
+}
+
+/// Who may use the Designer, read live; administrators when the file is missing or unreadable.
+#[must_use]
+pub fn audience() -> Audience {
+    if let Some(audience) = TEST_AUDIENCE.with(std::cell::Cell::get) {
+        return audience;
+    }
+    live().map_or(Audience::Administrators, |value| Audience::of(&value))
 }
 
 /// For tests only: the switch as seen on this thread until the guard drops, so a test on a
@@ -148,5 +204,28 @@ mod tests {
         assert!(validate(&json!({"agent_id": null})).is_err());
         assert!(validate(&json!({"enabled": true, "model": "x"})).is_err());
         assert!(validate(&json!([])).is_err());
+    }
+
+    #[test]
+    fn audience_is_administrators_unless_it_says_everyone() {
+        validate(&json!({"audience": "administrators"})).unwrap();
+        validate(&json!({"audience": "everyone"})).unwrap();
+        for wrong in [json!("members"), json!(""), json!(null), json!(true)] {
+            assert!(validate(&json!({"audience": wrong})).is_err(), "{wrong}");
+        }
+        assert_eq!(Audience::of(&Value::Null), Audience::Administrators);
+        assert_eq!(Audience::of(&json!({})), Audience::Administrators);
+        assert_eq!(
+            Audience::of(&json!({"audience": "members"})),
+            Audience::Administrators
+        );
+        assert_eq!(
+            Audience::of(&json!({"audience": "administrators"})),
+            Audience::Administrators
+        );
+        assert_eq!(
+            Audience::of(&json!({"audience": "everyone"})),
+            Audience::Everyone
+        );
     }
 }

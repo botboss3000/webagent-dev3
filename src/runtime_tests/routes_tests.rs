@@ -2901,6 +2901,10 @@ async fn run_logs_route_is_admin_authenticated_and_run_scoped() {
 /// scoped `App` passed.
 #[tokio::test]
 async fn a_member_uses_a_designer_chat_for_their_own_agent_through_the_router() {
+    // A member uses the Designer here: its audience is everyone (the default is administrators).
+    let _everyone = webagent_configuration::designer::audience_for_test(
+        webagent_configuration::designer::Audience::Everyone,
+    );
     use crate::agent_storage::AgentStorageStoreExt;
     use crate::model_selection::ModelSelectionStoreExt;
     use webagent_configuration::designer::AGENT;
@@ -3143,6 +3147,171 @@ async fn designer_call(
         .to_vec();
     let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     (status, json, bytes)
+}
+
+/// The Designer's `audience` through the real router and real sign-ins. With administrators only:
+/// the administrator is offered it and gets a hidden chat; a Free and a Plus member (whose hidden
+/// chats were made while it was everyone), a guest and a test persona are not offered it, are
+/// refused a new chat as absent, and the members' existing chats refuse a message. Under
+/// everyone the members are offered it again (today's behaviour).
+#[tokio::test]
+async fn only_administrators_use_the_designer_unless_its_audience_is_everyone() {
+    use crate::agent_storage::AgentStorageStoreExt;
+    use webagent_accounts_host::AccountsStore as _;
+    use webagent_configuration::designer::{audience_for_test, Audience};
+    let _on = webagent_configuration::designer::switched_for_test(true);
+    let (_root, app) = fixture().await;
+    app.store.ensure_designer_agent().await.unwrap();
+    let offered = |token: String| {
+        let app = app.clone();
+        async move {
+            let (status, body, _) =
+                designer_call(&app, Some(&token), "GET", "/api/v3/designer", None).await;
+            status.is_success() && body["available"] == true
+        }
+    };
+    let new_chat = |token: String, agent: String| {
+        let app = app.clone();
+        async move {
+            designer_call(
+                &app,
+                Some(&token),
+                "POST",
+                "/api/v3/designer/sessions",
+                Some(json!({"target_agent": agent, "element": "composer"})),
+            )
+            .await
+        }
+    };
+    // Members, each with an agent of their own and a hidden chat made while it was everyone.
+    crate::plus_tier_moved_tests::add_tier(&app, "plus").await;
+    let everyone = audience_for_test(Audience::Everyone);
+    let mut members = Vec::new();
+    for (name, tier) in [("audroutefree", "free"), ("audrouteplus", "plus")] {
+        let user = crate::plus_tier_moved_tests::member(&app, name, tier).await;
+        let mine = crate::plus_tier_moved_tests::owned_agent(&app, &user).await;
+        let token = designer_sign_in(&app, &user).await;
+        assert!(offered(token.clone()).await, "{tier}: everyone");
+        let (status, made, _) = new_chat(token.clone(), mine.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{tier}: {made}");
+        let sid = made["id"].as_str().unwrap().to_owned();
+        members.push((tier, token, mine, sid));
+    }
+    // A test persona (a test account's own sign-in) is offered it under everyone too.
+    let persona_sid = "11111111-2222-4333-8444-666666666666";
+    let persona_run = "aaaaaaaa-bbbb-4ccc-8ddd-ffffffffffff";
+    let admin_store = app.store.for_user("admin").await.unwrap();
+    sqlx::query("INSERT INTO run_index(id,session_id,status,updated_at) VALUES(?,?,'running',1)")
+        .bind(persona_run)
+        .bind(persona_sid)
+        .execute(&admin_store.pool)
+        .await
+        .unwrap();
+    let persona = app
+        .store
+        .accounts_repository()
+        .issue_test_persona_session(
+            "test_free",
+            now(),
+            600,
+            webagent_accounts::TestPersonaBinding {
+                creator_user_id: "admin",
+                creator_session_id: persona_sid,
+                creator_run_id: persona_run,
+            },
+        )
+        .await
+        .unwrap();
+    let persona_call = |method: &'static str, uri: &'static str, body: Value| {
+        let app = app.clone();
+        let request = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("cookie", format!("v3_session={}", persona.token))
+            .header("x-csrf-token", &persona.csrf)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        async move {
+            let response = router(app).oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let (status, shown) = persona_call("GET", "/api/v3/designer", Value::Null).await;
+    assert_eq!(
+        (status, shown["available"].clone()),
+        (StatusCode::OK, json!(true)),
+        "a test persona under everyone"
+    );
+    drop(everyone);
+
+    let administrators = audience_for_test(Audience::Administrators);
+    let admin = designer_sign_in(&app, "admin").await;
+    assert!(
+        offered(admin.clone()).await,
+        "the administrator is offered it"
+    );
+    let (status, made, _) = new_chat(admin.clone(), "shared_default".into()).await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the administrator's new chat: {made}"
+    );
+    for (tier, token, mine, sid) in &members {
+        assert!(!offered(token.clone()).await, "{tier}: not offered");
+        let (status, refused, _) = new_chat(token.clone(), mine.clone()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{tier}: {refused}");
+        assert_eq!(
+            refused["error"], "Designer unavailable",
+            "{tier}: {refused}"
+        );
+        let (status, sent, _) = designer_call(
+            &app,
+            Some(token.as_str()),
+            "POST",
+            &format!("/api/v3/sessions/{sid}/messages"),
+            Some(json!({"text": "darker", "client_message_id": uuid()})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{tier}: {sent}");
+        assert!(sent["run_id"].is_null(), "{tier}: no run: {sent}");
+    }
+    let guest = app.store.create_guest_account().await.unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let guest_token = designer_sign_in(&app, &guest).await;
+    assert!(!offered(guest_token.clone()).await, "a guest");
+    let (status, _, _) = new_chat(guest_token, "shared_default".into()).await;
+    assert!(!status.is_success(), "a guest: {status}");
+    let (status, shown) = persona_call("GET", "/api/v3/designer", Value::Null).await;
+    assert!(
+        !(status.is_success() && shown["available"] == true),
+        "a test persona: {shown}"
+    );
+    let (status, _) = persona_call(
+        "POST",
+        "/api/v3/designer/sessions",
+        json!({"target_agent": "shared_default", "element": "composer"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a test persona");
+    drop(administrators);
+
+    // Everyone again: today's behaviour, the members are offered it and make chats.
+    let _everyone = audience_for_test(Audience::Everyone);
+    for (tier, token, mine, _) in &members {
+        assert!(offered(token.clone()).await, "{tier}");
+        let (status, made, _) = new_chat(token.clone(), mine.clone()).await;
+        assert_eq!(status, StatusCode::OK, "{tier}: {made}");
+    }
 }
 
 const DESIGNER_LOOK: &str = "{\"composer\":{\"common\":{\"surface\":{\"style\":\"flat\"}}}}";

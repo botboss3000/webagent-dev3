@@ -20,6 +20,29 @@
       ]
     },
     {
+      "id": "designer.audience",
+      "description": "Who may use the Designer while it is on: administrators (the default; a missing or unknown value also means administrators) or everyone (every person, on agents they manage). Under administrators the Ask tab is offered only to administrator accounts, never guests or test sign-ins, and other people's Designer chats stop answering.",
+      "type": "enum",
+      "enum": [
+        "administrators",
+        "everyone"
+      ],
+      "bounds": "validator",
+      "pointer": "/audience",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let everyone use the chat designer's Ask tab",
+        "only administrators may use the designer"
+      ],
+      "areas": [
+        "agents",
+        "chat",
+        "design"
+      ]
+    },
+    {
       "id": "designer.member_pictures_per_day",
       "description": "How many pictures one person may ask the Designer's paid image model for in 24 hours, over all their agents; 0 for none. People who manage the Designer have no limit.",
       "type": "integer",

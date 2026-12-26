@@ -104,12 +104,31 @@ const SPARE_SECONDS: i64 = 120;
 const UNLOCK_SECONDS: u64 = 15;
 
 /// `GET /designer`: whether the Chat designer's Ask tab is offered to this caller, and for how long it locks an
-/// element. Nothing about the Designer agent itself (which one, its tools) is shown.
-pub(crate) async fn status(Extension(identity): Extension<Value>) -> Api {
+/// element. Nothing about the Designer agent itself (which one, its tools) is shown. Offered only to the Designer's
+/// `audience` (administrators unless set to everyone), read from the caller's own account as the request's `App`
+/// gives it.
+pub(crate) async fn status(
+    Extension(app): Extension<App>,
+    Extension(identity): Extension<Value>,
+) -> Api {
+    let assigned = webagent_configuration::designer::assigned().is_some();
     Ok(Json(status_for(
         &identity,
-        webagent_configuration::designer::assigned().is_some(),
+        assigned && in_audience(&app).await,
     )))
+}
+
+/// Whether the person `app` acts for is in the Designer's audience
+/// ([`webagent_access::authority::designer_audience_admits`], the same decision
+/// `designer_member_access` makes for sessions and runs). An unreadable account is not.
+async fn in_audience(app: &App) -> bool {
+    app.store
+        .account_by_id(app.store.current_user_id())
+        .await
+        .ok()
+        .flatten()
+        .and_then(|account| webagent_access::Principal::from_account(&account).ok())
+        .is_some_and(|principal| webagent_access::authority::designer_audience_admits(&principal))
 }
 
 fn status_for(identity: &Value, assigned: bool) -> Value {
@@ -1905,8 +1924,13 @@ pub(crate) mod tests {
 
     /// A member with an agent of their own, and their identity.
     async fn member_with_agent(app: &App, name: &str) -> (App, Value, String) {
-        // An active Free member (a new account starts pending, and an inactive account cannot create agents).
-        let user = crate::plus_tier_moved_tests::member(app, name, "free").await;
+        member_on_tier_with_agent(app, name, "free").await
+    }
+
+    /// [`member_with_agent`] on `tier`.
+    async fn member_on_tier_with_agent(app: &App, name: &str, tier: &str) -> (App, Value, String) {
+        // An active member (a new account starts pending, and an inactive account cannot create agents).
+        let user = crate::plus_tier_moved_tests::member(app, name, tier).await;
         let mut scoped = app.clone();
         scoped.store = app.store.for_user(&user).await.unwrap();
         let identity = json!({"_user_id": user});
@@ -1939,6 +1963,10 @@ pub(crate) mod tests {
     /// gets their own hidden chat at its Member level (30 a day), never an ordinary chat.
     #[tokio::test]
     async fn the_built_in_designer_lets_a_person_in_at_its_member_level_only() {
+        // Members use the Designer here: its audience is everyone (the default is administrators).
+        let _everyone = webagent_configuration::designer::audience_for_test(
+            webagent_configuration::designer::Audience::Everyone,
+        );
         use crate::agent_storage::AgentStorageStoreExt;
         use webagent_access_host_storage::{AccessPolicyStore, CapabilityStore};
         use webagent_configuration::designer::AGENT;
@@ -2011,11 +2039,124 @@ pub(crate) mod tests {
         assert_eq!(refused.0, StatusCode::FORBIDDEN, "{}", refused.1);
     }
 
+    /// The Designer's `audience`: under everyone a Free and a Plus member each get their own hidden
+    /// chat; switched to administrators, the same chats stop answering (their access, a new chat and
+    /// a message are all refused) while the administrator keeps it; with no audience of this test's
+    /// own (the setting as the app reads it, which is missing or administrators) members stay out.
+    #[tokio::test]
+    async fn the_designer_audience_decides_who_is_let_in() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_configuration::designer::{audience_for_test, Audience, AGENT};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        crate::plus_tier_moved_tests::add_tier(&app, "plus").await;
+        let mut members = Vec::new();
+        let everyone = audience_for_test(Audience::Everyone);
+        for (name, tier) in [("audiencefree", "free"), ("audienceplus", "plus")] {
+            let (other, identity, mine) = member_on_tier_with_agent(&app, name, tier).await;
+            let user = identity["_user_id"].as_str().unwrap().to_owned();
+            assert!(
+                other
+                    .store
+                    .designer_member_access(&user, AGENT)
+                    .await
+                    .unwrap()
+                    .admitted(),
+                "{tier}: everyone lets the member in"
+            );
+            let made = create_with(&other, &identity, AGENT, &body(&mine))
+                .await
+                .unwrap_or_else(|error| panic!("{tier}: {}", error.1))
+                .0;
+            let sid = made["id"].as_str().unwrap().to_owned();
+            members.push((tier, other, identity, mine, user, sid));
+        }
+        drop(everyone);
+        let administrators = audience_for_test(Audience::Administrators);
+        for (tier, other, identity, mine, user, sid) in &members {
+            let access = other
+                .store
+                .designer_member_access(user, AGENT)
+                .await
+                .unwrap();
+            assert!(!access.admitted(), "{tier}: administrators only");
+            assert_eq!(access.relationship, crate::access::Relationship::Revoked);
+            let refused = create_with(other, identity, AGENT, &body(mine))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                (refused.0, refused.1.as_str()),
+                (StatusCode::NOT_FOUND, "Designer unavailable"),
+                "{tier}: a new chat is refused as absent"
+            );
+            // Their existing hidden chat stops answering, before any run.
+            let chat = crate::shared_chat::live_access(&other.store, user, sid, AGENT)
+                .await
+                .unwrap();
+            assert!(!chat.admitted(), "{tier}");
+            let sent = crate::api::chat::send_message(
+                other.clone(),
+                sid.clone(),
+                json!({"text": "darker", "client_message_id": crate::uuid()}),
+            )
+            .await;
+            assert_eq!(
+                sent.err().map(|e| e.0),
+                Some(StatusCode::FORBIDDEN),
+                "{tier}"
+            );
+            assert!(
+                !other
+                    .store
+                    .slot_access(user, sid, AGENT)
+                    .await
+                    .unwrap()
+                    .admitted(),
+                "{tier}: no run slot either"
+            );
+        }
+        // The administrator still uses it.
+        let admin = app.store.current_user_id().to_owned();
+        assert!(app
+            .store
+            .designer_member_access(&admin, AGENT)
+            .await
+            .unwrap()
+            .admitted());
+        let me = json!({"_user_id": admin});
+        create_with(&app, &me, AGENT, &body("shared_default"))
+            .await
+            .unwrap_or_else(|error| panic!("administrator: {}", error.1));
+        drop(administrators);
+        // No audience of the test's own: what the app reads, never everyone.
+        assert_eq!(
+            webagent_configuration::designer::audience(),
+            Audience::Administrators
+        );
+        let (tier, other, identity, mine, user, _) = &members[0];
+        assert!(
+            !other
+                .store
+                .designer_member_access(user, AGENT)
+                .await
+                .unwrap()
+                .admitted(),
+            "{tier}"
+        );
+        assert!(create_with(other, identity, AGENT, &body(mine))
+            .await
+            .is_err());
+    }
+
     /// The built-in Designer's Member level also holds 90 messages in 7 days: with 90 counted over the week and only
     /// 29 of them in the last 24 hours (so the daily 30 is not what refuses), the next one is refused by the weekly
     /// limit; with 89 it is let in.
     #[tokio::test]
     async fn the_designers_91st_message_in_a_week_is_refused() {
+        // Members use the Designer here: its audience is everyone (the default is administrators).
+        let _everyone = webagent_configuration::designer::audience_for_test(
+            webagent_configuration::designer::Audience::Everyone,
+        );
         use crate::agent_storage::AgentStorageStoreExt;
         use webagent_configuration::designer::AGENT;
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -2081,6 +2222,10 @@ pub(crate) mod tests {
     /// error, and the erase and expiry passes still remove it.
     #[tokio::test]
     async fn switched_off_hidden_chats_are_refused_plainly_and_still_erased() {
+        // Members use the Designer here: its audience is everyone (the default is administrators).
+        let _everyone = webagent_configuration::designer::audience_for_test(
+            webagent_configuration::designer::Audience::Everyone,
+        );
         use crate::agent_storage::AgentStorageStoreExt;
         use webagent_access_host_storage::AccessPolicyStore;
         use webagent_configuration::designer::AGENT;
@@ -2122,6 +2267,10 @@ pub(crate) mod tests {
     /// and stopped. The switch and the model are this test's own.
     #[tokio::test]
     async fn switched_on_a_non_member_passes_every_gate_of_their_hidden_chat() {
+        // Members use the Designer here: its audience is everyone (the default is administrators).
+        let _everyone = webagent_configuration::designer::audience_for_test(
+            webagent_configuration::designer::Audience::Everyone,
+        );
         use crate::agent_storage::AgentStorageStoreExt;
         use crate::model_selection::ModelSelectionStoreExt;
         use webagent_configuration::designer::{switched_for_test, AGENT};
@@ -2218,6 +2367,10 @@ pub(crate) mod tests {
     /// first has ended. Someone else's hidden chat and the switch off count at plain access.
     #[tokio::test]
     async fn a_non_members_designer_runs_go_one_at_a_time() {
+        // Members use the Designer here: its audience is everyone (the default is administrators).
+        let _everyone = webagent_configuration::designer::audience_for_test(
+            webagent_configuration::designer::Audience::Everyone,
+        );
         use webagent_configuration::designer::{switched_for_test, AGENT};
         let on = switched_for_test(true);
         let (_root, app) = crate::runtime_tests::fixture().await;
@@ -2286,6 +2439,10 @@ pub(crate) mod tests {
     /// Someone the Designer's owner took off it is not let back in through a hidden chat.
     #[tokio::test]
     async fn someone_taken_off_the_designer_stays_refused() {
+        // Members use the Designer here: its audience is everyone (the default is administrators).
+        let _everyone = webagent_configuration::designer::audience_for_test(
+            webagent_configuration::designer::Audience::Everyone,
+        );
         use crate::agent_storage::AgentStorageStoreExt;
         use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
         use webagent_configuration::designer::AGENT;
@@ -2321,6 +2478,10 @@ pub(crate) mod tests {
 
     #[tokio::test]
     async fn a_member_at_their_chat_limit_still_opens_a_designer_chat_and_no_ordinary_one() {
+        // Members use the Designer here: its audience is everyone (the default is administrators).
+        let _everyone = webagent_configuration::designer::audience_for_test(
+            webagent_configuration::designer::Audience::Everyone,
+        );
         use crate::agent_storage::AgentStorageStoreExt;
         use webagent_configuration::designer::AGENT;
         let (_root, app) = crate::runtime_tests::fixture().await;

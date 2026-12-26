@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch; the Ask tab (GET /designer, the lock, result line, Undo, chips), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
+summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch and audience (administrators by default, or everyone); the Ask tab (GET /designer, the lock, result line, Undo, chips), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
 covers: config/system/designer.json, abilities/Core/designer/*, crates/modules/chat/host/api/designer.rs, crates/modules/agents/src/designer.rs, crates/modules/agents/src/designer_setup.md, crates/modules/configuration/src/designer.rs, web/pages/agent/identity/chat-designer/designer-ask.js, web/pages/agent/identity/chat-designer/merge-patch.cases.json, crates/modules/chat/src/merge-patch.cases.json
 ---
 
@@ -15,8 +15,8 @@ Status: the server (broker task `designer-server`), the page (broker task `desig
 
 ## The Ask tab (`designer-ask.js`)
 
-`GET /designer` tells the page `{available, unlock_seconds}`: whether the setting names a Designer (never to a guest)
-and how long an element stays locked while it works (15 s). It names nothing about the agent. With `available` false
+`GET /designer` tells the page `{available, unlock_seconds}`: whether the Designer is on and the caller is in its
+`audience` (App setting below; never a guest) and how long an element stays locked while it works (15 s). It names nothing about the agent. With `available` false
 or no answer, the page has no Ask tab and looks exactly as before.
 
 The person's words come first; the page's description of the element (its options with what each allows and the
@@ -63,6 +63,18 @@ the person using it paying, is described in `docs/roadmap/designer-for-members.m
 `config/system/designer.json` `{"enabled": true | false}` (descriptor `designer.enabled`, layer `app`;
 `crates/modules/configuration/src/designer.rs`). The same file holds the paid picture limits (below). A file still
 carrying the retired `agent_id` reads as before, its value ignored.
+- `audience` (descriptor `designer.audience`): who may use the Designer while it is on. `"administrators"` (the
+  default; a missing, unreadable or unknown value also means administrators, never everyone) or `"everyone"`.
+  Under administrators only an active administrator account that is not a test account is let in (the account
+  record's role, not managing the designed agent; never a guest, a test account or a test-persona sign-in):
+  `GET /designer` answers `available: false` to anyone else, `POST /api/v3/designer/sessions` refuses them with the
+  same 404 "Designer unavailable" as when it is off, and a hidden chat they already have stops answering: its
+  access, new messages and run slots are refused as an ordinary, passing refusal, so switching back to everyone lets
+  a waiting run go on. The decision is made in one place, `designer_audience_admits` in
+  `crates/modules/access/src/authority.rs`, which `designer_member_access` (the Member-level grant for hidden chats,
+  used by the sessions and designer routes, `chat_access::live_access` and `slot_access`) applies first; the status
+  route asks it for the caller's own account. Under everyone the Designer works as described below for every person
+  on agents they manage.
 - Off (the default): there is no Designer. `POST /api/v3/designer/sessions` answers 404 "Designer unavailable", , and
   a hidden chat of the Designer made while it was on gets plain access at every decision (`chat_access::live_access`):
   nobody but the Designer's own owner and members, as an ordinary refusal, so its runs and the erase pass still settle.
