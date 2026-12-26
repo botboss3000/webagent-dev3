@@ -184,6 +184,68 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         .is_some())
     }
 
+    /// The chat's owner, its agent and whether `user` has a participant row there, in one
+    /// statement. `None` when the chat is not in the directory.
+    pub async fn standing(&self, sid: &str, user: &str) -> Result<Option<(String, String, bool)>> {
+        self.schema().await?;
+        Ok(sqlx::query_as::<_, (String, String, bool)>(
+            "SELECT owner_id,agent_id,EXISTS(SELECT 1 FROM shared_participants p WHERE p.session_id=s.session_id AND p.user_id=?) FROM shared_sessions s WHERE s.session_id=?",
+        )
+        .bind(user)
+        .bind(sid)
+        .fetch_optional(self.app_pool)
+        .await?)
+    }
+
+    /// Takes `user` out of the chat; true when they had a row. The owner is never taken out.
+    /// `revoke_invites` also revokes the chat's unused invitations, in the same transaction, so
+    /// a removed person holding one cannot come back with it.
+    pub async fn leave(&self, sid: &str, user: &str, revoke_invites: bool) -> Result<bool> {
+        self.schema().await?;
+        let mut tx = self.app_pool.begin().await?;
+        let left = sqlx::query("DELETE FROM shared_participants WHERE session_id=? AND user_id=? AND user_id NOT IN (SELECT owner_id FROM shared_sessions WHERE session_id=?)")
+            .bind(sid)
+            .bind(user)
+            .bind(sid)
+            .execute(&mut *tx)
+            .await?
+            .rows_affected()
+            == 1;
+        if revoke_invites {
+            sqlx::query("UPDATE shared_invitations SET revoked=1 WHERE session_id=? AND redeemed_by IS NULL")
+                .bind(sid)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(left)
+    }
+
+    /// The chats of `owner` that somebody else has joined, whether or not their agents still
+    /// allow sharing.
+    pub async fn joined_chats(&self, owner: &str) -> Result<std::collections::HashSet<String>> {
+        self.schema().await?;
+        Ok(sqlx::query_scalar::<_, String>(
+            "SELECT DISTINCT p.session_id FROM shared_sessions s JOIN shared_participants p ON p.session_id=s.session_id WHERE s.owner_id=? AND p.user_id<>s.owner_id",
+        )
+        .bind(owner)
+        .fetch_all(self.app_pool)
+        .await?
+        .into_iter()
+        .collect())
+    }
+
+    /// How many people other than the owner are in chats of `agent`, and in how many chats.
+    pub async fn people_of_agent(&self, agent: &str) -> Result<(i64, i64)> {
+        self.schema().await?;
+        Ok(sqlx::query_as::<_, (i64, i64)>(
+            "SELECT COUNT(DISTINCT p.user_id),COUNT(DISTINCT p.session_id) FROM shared_participants p JOIN shared_sessions s ON s.session_id=p.session_id WHERE s.agent_id=? AND p.user_id<>s.owner_id",
+        )
+        .bind(agent)
+        .fetch_one(self.app_pool)
+        .await?)
+    }
+
     pub async fn sessions_for(&self, user: &str) -> Result<Vec<Value>> {
         self.schema().await?;
         Ok(sqlx::query("SELECT s.session_id,s.owner_id,s.agent_id FROM shared_sessions s WHERE s.owner_id=? OR EXISTS(SELECT 1 FROM shared_participants p WHERE p.session_id=s.session_id AND p.user_id=?) ORDER BY s.session_id")
@@ -376,6 +438,8 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             .await?)
     }
 
+    /// The chat `user` may enter with `token`: an unused invitation, or the one they used while
+    /// they are still in the chat (a retry).
     pub async fn invite_session_for(
         &self,
         token: &str,
@@ -386,7 +450,7 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         if token.len() != 64 {
             return Ok(None);
         }
-        Ok(sqlx::query_scalar("SELECT session_id FROM shared_invitations WHERE token_hash=? AND ((revoked=0 AND redeemed_by IS NULL AND expires_at>?) OR redeemed_by=?)")
+        Ok(sqlx::query_scalar("SELECT session_id FROM shared_invitations i WHERE token_hash=? AND ((revoked=0 AND redeemed_by IS NULL AND expires_at>?) OR (redeemed_by=? AND EXISTS(SELECT 1 FROM shared_participants p WHERE p.session_id=i.session_id AND p.user_id=i.redeemed_by)))")
             .bind(format!("{:x}", Sha256::digest(token.as_bytes())))
             .bind(now as i64)
             .bind(user)
@@ -414,7 +478,18 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         .ok_or_else(|| anyhow!("Invalid invitation"))?;
         let sid: String = row.get("session_id");
         let redeemed: Option<String> = row.get("redeemed_by");
-        if redeemed.as_deref() == Some(user) {
+        // A retry by the person who used it, while they are still in: someone who left or was
+        // removed cannot come back with the old link.
+        if redeemed.as_deref() == Some(user)
+            && sqlx::query_scalar::<_, i64>(
+                "SELECT 1 FROM shared_participants WHERE session_id=? AND user_id=?",
+            )
+            .bind(&sid)
+            .bind(user)
+            .fetch_optional(&mut *tx)
+            .await?
+            .is_some()
+        {
             tx.commit().await?;
             return Ok((sid, false));
         }

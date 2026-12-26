@@ -190,10 +190,10 @@ Each requirement has an ID for reference in commits and reviews.
 
 | ID | Requirement | Status | Evidence / work item |
 | --- | --- | --- | --- |
-| SHARE-1 | Every shared-chat route resolves access through one check that returns 404 to non-members. | In force | `shared_chat.rs:33` |
-| SHARE-2 | Only the owner can widen access (invite, sharing settings); participants may only narrow or leave. | In force | `shared_chat.rs:92-96` |
-| SHARE-3 | By default a member can send messages but cannot approve tool calls, change the session mode, or use the owner's connections and data without the owner's approval. | Target | corrected 11-21: `can_control` is only a page flag; a participant approves the tool calls of their own runs (`src/api/user.rs` `approval`), which act on the owner's conversation, workspace and connections, and any writer can set the mode to Auto. User-accepted risk until built; plan `sharing-and-credentials` steps 1-2 |
-| SHARE-4 | The owner can grant a named member "full owner rights" explicitly; the grant is visible, revocable and recorded. | Target | as above |
+| SHARE-1 | Every shared-chat route resolves access through one check that returns 404 to non-members. | In force | `crates/modules/chat/host/api/shared_chat.rs` `access`; a person who left, was removed, or whose agent stopped sharing is a non-member |
+| SHARE-2 | Only the owner can widen access (invite, sharing settings); participants may only narrow or leave. | In force | `crates/modules/chat/host/api/shared_chat.rs` `owner_only`, `remove_person` |
+| SHARE-3 | A member can send messages but decides no tool call, not even their own request's, cannot put requests into Auto, and changes mode, model and abilities for their own requests only. Private inputs of a waiting call reach only the owner and the person who asked. | In force | `shared_projection.rs` `may_decide`, `chat_people.rs`; [shared-conversations.md](shared-conversations.md). A tool set to Allow for the member's level still runs without a question |
+| SHARE-4 | The owner can grant a named member "full owner rights" explicitly; the grant is visible, revocable and recorded. | Target | plan `sharing-and-credentials` |
 
 ### 3.7 Source, build and deployment integrity (BUILD)
 
@@ -307,7 +307,7 @@ A hosted deployment for other people must meet all **In force** requirements plu
 
 | Risk | Accepted by | Date | Until |
 | --- | --- | --- | --- |
-| Shared-chat writers can approve tools that use the owner's data and connections (SHARE-3). | User | 2026-11-20 | SHARE-3/4 ship |
+| Closed for approvals and Auto: shared-chat writers could approve tools that use the owner's data and connections (SHARE-3). What stays: a member's requests use the tools their level allows without a question. | User | 2026-11-20 | closed 2026-12-26; SHARE-4 stays a target |
 | While an allow-all window the operator opened (with the passphrase or over SSH) is live, the app process can run root-equivalent host actions under it; windows may last 24 h and cover all requesters (`session: "*"`). | User (trust-boundary D1) | 2026-11-21 | — |
 | SSH listens on all interfaces; the firewall restricts it to Tailscale. | sec-host recommendation | 2026-11-20 | — |
 | A compromised worker process can still write the checkout's `.git` (config, hooks) and so reach `ar` at the next Git command (BUILD-10). | User (option c) | 2026-11-21 | trust-boundary step 5 |

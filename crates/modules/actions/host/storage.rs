@@ -433,4 +433,45 @@ mod module_origin_tests {
             assert_eq!(labels(found), shown);
         }
     }
+
+    /// In a shared chat only the words of the person a run is for confirm its action: neither the
+    /// owner's for someone else's nor the reverse. A message without a recorded author is the
+    /// owner's.
+    #[tokio::test]
+    async fn the_guard_reads_only_the_words_of_who_the_run_is_for() {
+        use webagent_chat_host_storage::TaskListStore;
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .put(
+                "session:s",
+                &json!({"id":"s","agent_id":"shared_default","status":"active"}),
+            )
+            .await
+            .unwrap();
+        let mut tx = store.pool.begin().await.unwrap();
+        for (rid, text) in [("own", "Send it"), ("theirs", "Delete it")] {
+            store
+                .record_task_request(&mut tx, "s", &format!("user:{rid}"), text)
+                .await
+                .unwrap();
+        }
+        tx.commit().await.unwrap();
+        store
+            .put("message_meta:theirs", &json!({"author_id":"bob"}))
+            .await
+            .unwrap();
+        for (requester, said) in [("bob", "Delete it"), ("admin", "Send it")] {
+            store
+                .put(
+                    "run:r",
+                    &json!({"id":"r","session_id":"s","requester_user_id":requester}),
+                )
+                .await
+                .unwrap();
+            let found = store.guard_messages("s", "r", 12).await.unwrap();
+            let texts: Vec<&str> = found.iter().map(|(_, text)| text.as_str()).collect();
+            assert_eq!(texts, [said], "{requester}");
+        }
+    }
 }

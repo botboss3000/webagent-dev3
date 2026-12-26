@@ -630,7 +630,7 @@ async function action(command, args) {
     return { session_id: created.id };
   }
   if (command === 'stop') {
-    const run = args.runId ? runFor(args.runId) : runs.find((item) => isLiveRunStatus(item.status));
+    const run = args.runId ? runFor(args.runId) : runs.find((item) => isLiveRunStatus(item.status) && item.can_stop !== false);
     if (!run) throw Error('No active run');
     await control().client.cancel(run.id, { client_request_id: crypto.randomUUID() });
     return { stopped: true };

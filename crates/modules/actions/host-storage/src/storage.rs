@@ -37,6 +37,7 @@ async fn request_text(
 async fn typed_by_person(
     store: &StorageStore,
     request: &webagent_chat::task_list::Request,
+    person: &str,
 ) -> Result<bool> {
     if request.automated {
         return Ok(false);
@@ -53,10 +54,15 @@ async fn typed_by_person(
     {
         return Ok(false);
     }
-    Ok(!store
+    // A message without a recorded author is the chat owner's.
+    let meta = store
         .get(&format!("message_meta:{id}"))
         .await?
-        .is_some_and(|meta| intent::agent_message(&meta)))
+        .unwrap_or_default();
+    let author = meta["author_id"]
+        .as_str()
+        .unwrap_or(store.current_user_id());
+    Ok(!intent::agent_message(&meta) && author == person)
 }
 
 /// Action ledger records on the storage handle; import the trait to call them on `Store`.
@@ -367,6 +373,9 @@ impl ActionStore for StorageStore {
             let binding = &run["module_binding"];
             // Only what the person typed since they accepted the prompt bears on it: one more
             // than `count` tells the guard that some of it is left out.
+            let requester = run["requester_user_id"]
+                .as_str()
+                .unwrap_or(self.current_user_id());
             let since = (binding["endorsed"] == true)
                 .then(|| binding["endorsed_ms"].as_u64().unwrap_or(0) / 1000);
             let count = count + usize::from(since.is_some());
@@ -376,7 +385,7 @@ impl ActionStore for StorageStore {
                 if messages.len() == count || since.is_some_and(|since| request.at < since) {
                     break;
                 }
-                if typed_by_person(self, request).await? {
+                if typed_by_person(self, request, requester).await? {
                     messages.push((request.id.clone(), request_text(self, sid, request).await?));
                 }
             }

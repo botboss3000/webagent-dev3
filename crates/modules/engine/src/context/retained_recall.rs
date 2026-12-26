@@ -69,8 +69,8 @@ impl<
         let (visibility, state, mode, access) = if requester == app.store.current_user_id()
             && app.session_agent_id(sid).await? == agent
         {
-            let (_, mut visibility, state) = app.ability_controls_parts(sid).await?;
-            let mode = app.session_mode(sid).await?;
+            let (_, mut visibility, state) = app.ability_controls_parts(sid, requester).await?;
+            let mode = app.session_mode_for(sid, requester).await?;
             let access = app
                 .chat
                 .live_access(app.store.records(), requester, sid, agent)
@@ -78,8 +78,8 @@ impl<
             access.capability_level.decorate_visibility(&mut visibility);
             (visibility, state, mode, access)
         } else {
-            let (_, visibility, state) = app.ability_controls(sid).await?;
-            let mode = app.session_mode(sid).await?;
+            let (_, visibility, state) = app.ability_controls_for(sid, requester).await?;
+            let mode = app.session_mode_for(sid, requester).await?;
             let access = app
                 .chat
                 .live_access(app.store.records(), requester, sid, agent)

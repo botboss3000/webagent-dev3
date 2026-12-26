@@ -45,10 +45,15 @@ pub(super) fn search_rows(
         // enters this helper, and unknown row roles cannot expand that contract.
         .filter(|row| matches!(row["role"].as_str(), Some("user" | "assistant")))
         .filter_map(|row| {
+            let mut meta = json!({"seq":row["seq"],"id":row["id"],"run_id":row["run_id"],
+                "role":row["role"],"created_at":row["created_at"]});
+            // An excerpt may leave out the line that names the writer.
+            if row["written_by"].is_string() {
+                meta["written_by"] = row["written_by"].clone();
+            }
             Some(text_search::Doc {
                 group: "",
-                meta: json!({"seq":row["seq"],"id":row["id"],"run_id":row["run_id"],
-                    "role":row["role"],"created_at":row["created_at"]}),
+                meta,
                 text: row["content"].as_str()?,
             })
         })

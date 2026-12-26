@@ -41,7 +41,9 @@ its work. Each conversation's delivery gets 10 s per dispatcher pass
 (`NOTICE_DELIVERY_LIMIT`, `deliver_notices`): a slower one is dropped for that pass (its
 transaction rolls back), its notices stay staged for the next pass, and the step it was in is
 logged and kept as a `notice_deferral:{at}:{session}` record (see logging.md), so one notice
-never holds the account's dispatcher. A parent that is archived or deleted drops its notices.
+never holds the account's dispatcher. In a chat with other people a notice belongs to the person whose
+run it came from and starts a run of theirs, or none once they are gone
+([shared-conversations.md](shared-conversations.md)). A parent that is archived or deleted drops its notices.
 Archiving a session archives its
 sub agents; deleting it deletes them and cancels automations delivering into it.
 
@@ -109,8 +111,9 @@ message_main_chat behavior is implemented by these tools.
 ## Authority and approval
 
 Sender and recipient must belong to the authenticated storage owner. Reject self,
-foreign, deleted/archived sessions, inactive recipients, sharing-enabled agents,
-admin-view/admin-join agents and participant-bearing shared sessions. Live access,
+foreign, deleted/archived sessions, inactive recipients, admin-view/admin-join agents
+and chats somebody else is or has written in (an agent that merely allows sharing keeps its unshared chats
+usable, see [shared-conversations.md](shared-conversations.md)). Live access,
 mode, capability catalog and session lifecycle revisions bind the approval and
 remembered route. A changed binding invalidates approval; it does not silently
 broaden the old grant. Ordinary ability/tool visibility and explicit Deny remain

@@ -4,6 +4,8 @@
 /* The composer's stop button shows only while the open session is live (isLive in
    controls/session-dropdown/row.js; chat.js sets .session-live on the chat host). */
 .composer-btn-stop:not(.session-live *) { display: none; }
+/* Only somebody else's work is going on, which this person cannot stop (session/session.js). */
+.composer-btn-stop:is(.others-work *) { display: none; }
 
 /* The notices strip at the top of the composer (chat/session/progress.js). It is pass-through
    like the composer, so empty space lets clicks reach the messages; its items take clicks. */

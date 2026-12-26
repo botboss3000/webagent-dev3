@@ -260,11 +260,3 @@ pub fn owned_by(action: &Value, requester: &str, agent: &str) -> bool {
     action["requester"] == requester
         && action["resource"] == resource(agent, action["tool"].as_str().unwrap_or(""))
 }
-
-/// Whether `actor` may decide the run's pending approval as far as Actions is concerned: an
-/// additional matching action can be confirmed only by the requesting user.
-#[must_use]
-pub fn may_confirm_new_intent(run: &Value, current_user: &str, actor: &str) -> bool {
-    run["pending"]["new_intent_confirmation"] != true
-        || run["requester_user_id"].as_str().unwrap_or(current_user) == actor
-}

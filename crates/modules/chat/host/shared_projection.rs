@@ -38,7 +38,10 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
             if row["message_kind"] == "after_stop" {
                 row["after"] = meta["after"].clone();
             }
-            if row["message_kind"] == "participant_joined" {
+            if matches!(
+                row["message_kind"].as_str(),
+                Some("participant_joined" | "participant_left" | "participant_removed")
+            ) {
                 row["role"] = json!("system");
             }
             if row["author_name"].is_null() {
@@ -53,56 +56,126 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
     }
     Ok(())
 }
-/// The account that may decide a run's pending approval: the credential owner its pending
-/// authorization names, else its requester, else the chat's owner.
-pub(crate) fn decider(app: &App, run: &Value) -> String {
-    run.pointer("/pending/authorization/owner_user_id")
-        .and_then(Value::as_str)
-        .or_else(|| run["requester_user_id"].as_str())
-        .unwrap_or(app.store.current_user_id())
-        .to_owned()
+/// Who a run belongs to: the person who asked for it, and whose saved credential its waiting call
+/// would use, if it uses one.
+pub(crate) struct Party {
+    requester: String,
+    credential: Option<String>,
 }
-/// [`runs_with`] for rows whose decider is not known: each reads its full run.
+pub(crate) fn party(app: &App, run: &Value) -> Party {
+    Party {
+        requester: run["requester_user_id"]
+            .as_str()
+            .unwrap_or(app.store.current_user_id())
+            .to_owned(),
+        credential: run
+            .pointer("/pending/authorization/owner_user_id")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
+    }
+}
+/// The refusal for anyone but the chat's owner.
+pub(crate) const OWNER_DECIDES: &str = "Only the owner of this chat can decide this";
+/// Only the chat's owner decides a waiting call, whoever asked for it.
+pub(crate) fn may_decide(app: &App) -> bool {
+    !observer(app) && shared_chat::actor(app) == app.store.current_user_id()
+}
+/// [`runs_with`] for rows whose people are not known: each reads its full run.
 pub(crate) async fn runs(app: &App, rows: &mut [Value]) -> Result<()> {
     runs_with(app, rows, &[]).await
 }
-/// Projects public run rows for this caller. `deciders[i]` is row i's [`decider`] when the
+/// What a reader sees of a call waiting for the owner's decision.
+fn waiting_call(app: &App, pending: &Value, party: &Party) -> Value {
+    let decides = may_decide(app);
+    if decides && party.requester == app.store.current_user_id() {
+        return pending.clone();
+    }
+    let theirs = !observer(app) && shared_chat::actor(app) == party.requester;
+    // Another person's credential call names its tool only: its input is that person's.
+    if !theirs && (!decides || party.credential.is_some()) {
+        return json!({"id":pending["id"],"name":pending["name"],"state":pending["state"],
+            "authorization_required":true,"can_decide":decides});
+    }
+    let mut call = pending.clone();
+    if let Some(fields) = call.as_object_mut() {
+        fields.remove("remember");
+    }
+    call["can_decide"] = json!(decides);
+    call
+}
+/// Projects public run rows for this caller. `parties[i]` is row i's [`party`] when the
 /// caller already holds a record that carries it (a run view written in the run's own
 /// transaction); `None`, or no entry, reads the full run as before.
 pub(crate) async fn runs_with(
     app: &App,
     rows: &mut [Value],
-    deciders: &[Option<String>],
+    parties: &[Option<Party>],
 ) -> Result<()> {
     // The status list has no chat of its own and shows no figures: they are left out there.
     let held = shared_chat::held(app).await?;
+    let actor = shared_chat::actor(app);
+    let decides = may_decide(app);
+    let mut owner_name: Option<String> = None;
     for (index, row) in rows.iter_mut().enumerate() {
         held.strip_run(row);
         let Some(id) = row["id"].as_str() else {
             continue;
         };
-        let owner = match deciders.get(index).cloned().flatten() {
-            Some(owner) => owner,
+        let read;
+        let whose = match parties.get(index).and_then(Option::as_ref) {
+            Some(known) => known,
             None => {
                 let Some(run) = app.store.get(&format!("run:{id}")).await? else {
                     continue;
                 };
-                decider(app, &run)
+                read = party(app, &run);
+                &read
             }
         };
-        let can_decide = !observer(app) && owner == shared_chat::actor(app);
-        row["can_decide"] = json!(can_decide);
-        if row["pending"]["guard"]["can_save"] == true && !may_save_example(app) {
-            row["pending"]["guard"]["can_save"] = json!(false);
+        let theirs = !observer(app) && whose.requester == actor;
+        // Their own run, or the credential its call uses: also who reads its raw error.
+        let own = !observer(app) && whose.credential.as_ref().unwrap_or(&whose.requester) == actor;
+        if row["status"] == "waiting_approval" {
+            row["can_decide"] = json!(decides);
+            row["pending"] = waiting_call(app, &row["pending"], whose);
+            // Someone else's request is never kept as a training example.
+            if row["pending"]["guard"]["can_save"] == true
+                && (whose.requester != app.store.current_user_id() || !may_save_example(app))
+            {
+                row["pending"]["guard"]["can_save"] = json!(false);
+            }
+            if !decides {
+                if owner_name.is_none() {
+                    let owner = app.store.current_user_id();
+                    let profile = app.store.user_profile(owner).await?.unwrap_or_default();
+                    owner_name = Some(
+                        profile["display_name"]
+                            .as_str()
+                            .filter(|name| !name.trim().is_empty())
+                            .unwrap_or("the chat owner")
+                            .to_owned(),
+                    );
+                }
+                let name = owner_name.as_deref().unwrap_or_default();
+                row["pending"]["waiting_for"] = json!(name);
+                row["pending"]["waiting_message"] = json!(format!("Waiting for {name} to decide"));
+            }
+        } else {
+            row["can_decide"] = json!(own);
+            if !own {
+                row["pending"] = Value::Null;
+            }
         }
-        if !can_decide {
-            row["pending"] = if row["status"] == "waiting_approval" {
-                json!({"state":"waiting","authorization_required":true,"can_decide":false})
-            } else {
-                Value::Null
-            };
+        if !own {
             // Raw errors may describe private tool inputs.
             row["error"] = Value::Null;
+        }
+        if !decides && !theirs {
+            row["uncertain_calls"] = json!([]);
+            row["tool_failure"] = Value::Null;
+        }
+        if !webagent_app_state::terminal(row["status"].as_str().unwrap_or_default()) {
+            row["can_stop"] = json!(decides || theirs);
         }
         if observer(app) {
             row["attachments"] = json!([]);

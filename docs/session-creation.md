@@ -63,7 +63,9 @@ and API user wrappers still separate actor from storage owner and enforce access
 Warnings contain only the fixed operation and sqlite_busy/sqlite_database/storage
 classification, never SQL text or session content; the content-free backend-error
 counter advances. The finalization rule is an invariant, not a configurable bypass.
-Named/default modes and initial participation remain agent-owned settings.
+Named/default modes and initial participation remain agent-owned settings. The records written here hold the
+owner's choices; someone who joins later starts from the agent's default mode and keeps their own
+([shared-conversations.md](shared-conversations.md)).
 Config: config/chat/chat-preferences.json -> /chat_common/execution_mode/default_mode and
 /chat_common/execution_mode/confirm_auto_mode affect initial mode/confirmation;
 they never authorize ownership changes. Recovery resets no Identity or connection.

@@ -20,11 +20,11 @@ pub(crate) use fixtures_tests::{
     guarded_fixture, guarded_turn, late_single_control_reply, late_single_tool_case,
     live_context_default_stack_journey, live_context_fixture_skill, mode_entry,
     native_ability_frames, native_call_suffix, native_catalog, queued, request_tools, running,
-    selection_fixture, set_task_gate, set_tool_permission, shrink_to_base, standard_compaction_row,
-    synthetic_codebase_admin, test_rpc_reply, visibility_fixture_ability_access,
-    visibility_fixture_base_access, visibility_native_call, warm_failure, warm_stub,
-    without_mode_entries, BackgroundJourneyRequest, BACKGROUND_JOURNEY_STAGE,
-    COMPONENT_FAILURE_FENCE, TEST_TIMEOUT, WARM_ITEMS,
+    selection_fixture, set_task_gate, set_tool_permission, share_chats, shrink_to_base,
+    standard_compaction_row, synthetic_codebase_admin, test_rpc_reply,
+    visibility_fixture_ability_access, visibility_fixture_base_access, visibility_native_call,
+    warm_failure, warm_stub, without_mode_entries, BackgroundJourneyRequest,
+    BACKGROUND_JOURNEY_STAGE, COMPONENT_FAILURE_FENCE, TEST_TIMEOUT, WARM_ITEMS,
 };
 
 mod abilities_tests;
@@ -50,4 +50,8 @@ pub(crate) use outside_runs_tests::{connected, connected_with_token, label_chat,
 mod publication_tests;
 mod routes_tests;
 mod runs_tests;
+mod shared_approvals_tests;
+mod shared_choices_tests;
+mod shared_modes_tests;
+mod shared_stops_tests;
 mod statement_reduction_tests;

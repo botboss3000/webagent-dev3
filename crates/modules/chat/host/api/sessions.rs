@@ -3,6 +3,7 @@ use super::*;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
+use webagent_access::chat_people;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_chat::controls::Action;
@@ -597,25 +598,33 @@ pub(crate) struct SnapshotArgs {
 }
 /// The newest runs a snapshot carries; a cursor read sends only those written since.
 const SNAPSHOT_RUNS: usize = 100;
-/// A run cursor: `<instance>.<clock>.<view>`, where view is `o` for a shared-chat observer and
-/// `p` otherwise (the run projection differs between them).
-fn run_cursor(instance: &str, clock: i64, observer: bool) -> String {
-    format!("{instance}.{clock}.{}", if observer { "o" } else { "p" })
+/// The run projection a reader gets, the last part of a run cursor (it differs between them, and
+/// changes for the owner when someone joins): `o` a shared-chat observer, `j` someone who joined,
+/// `s` the owner of a chat others are in, `p` the owner of any other chat.
+fn run_view(app: &App, session: &Value) -> &'static str {
+    if crate::shared_projection::observer(app) {
+        "o"
+    } else if crate::shared_chat::actor(app) != app.store.current_user_id() {
+        "j"
+    } else if chat_people::others_involved(session) {
+        "s"
+    } else {
+        "p"
+    }
 }
-/// The parts of a run cursor: instance, clock and observer view.
-fn parse_run_cursor(token: &str) -> Option<(&str, i64, bool)> {
+/// A run cursor: `<instance>.<clock>.<view>` (see [`run_view`]).
+fn run_cursor(instance: &str, clock: i64, view: &str) -> String {
+    format!("{instance}.{clock}.{view}")
+}
+/// The parts of a run cursor: instance, clock and view.
+fn parse_run_cursor(token: &str) -> Option<(&str, i64, &str)> {
     let mut parts = token.split('.');
     let (instance, clock, view) = (parts.next()?, parts.next()?, parts.next()?);
     if parts.next().is_some() || instance.is_empty() {
         return None;
     }
     let clock = clock.parse::<i64>().ok().filter(|clock| *clock >= 0)?;
-    let observer = match view {
-        "o" => true,
-        "p" => false,
-        _ => return None,
-    };
-    Some((instance, clock, observer))
+    Some((instance, clock, view))
 }
 /// The snapshot's run part: `(runs, runs_delta, run_cursor, run_window)`. With `after` (the
 /// reader's cursor, offered only together with a valid message delta) from this database copy,
@@ -626,15 +635,16 @@ fn parse_run_cursor(token: &str) -> Option<(&str, i64, bool)> {
 async fn snapshot_runs(
     app: &App,
     id: &str,
+    session: &Value,
     after: Option<&str>,
 ) -> std::result::Result<(Vec<Value>, bool, Option<String>, Option<Vec<String>>), ApiError> {
-    let observer = crate::shared_projection::observer(app);
+    let reads_as = run_view(app, session);
     if let Some((instance, clock, view)) = after.and_then(parse_run_cursor) {
-        if view == observer {
+        if view == reads_as {
             if let Some(changed) = app.store.changed_runs(id, clock).await? {
                 if changed.instance == instance && clock <= changed.clock {
                     let runs = public_runs(app, changed.views).await?;
-                    let cursor = run_cursor(&changed.instance, changed.clock, observer);
+                    let cursor = run_cursor(&changed.instance, changed.clock, reads_as);
                     return Ok((runs, true, Some(cursor), Some(changed.window)));
                 }
             }
@@ -644,7 +654,7 @@ async fn snapshot_runs(
     let mut views = app.store.recent_runs(Some(id)).await?;
     views.truncate(SNAPSHOT_RUNS);
     let runs = public_runs(app, views).await?;
-    let cursor = clock.map(|(instance, clock)| run_cursor(&instance, clock, observer));
+    let cursor = clock.map(|(instance, clock)| run_cursor(&instance, clock, reads_as));
     Ok((runs, false, cursor, None))
 }
 /// How much of the conversation a snapshot read returns.
@@ -709,6 +719,7 @@ async fn open_panels(app: &App, id: &str, session: &Value) -> Api {
         .session_runs_with_status(id, &["waiting_approval"])
         .await?;
     let mut components = app.store.base_chat_components(id).await?;
+    super::panel_answer::mark_answerable(app, session, &mut components).await?;
     components.retain(|row| {
         let card = &row["component"];
         card["authority"] == "user_reply"
@@ -824,12 +835,14 @@ pub(crate) async fn snapshot_query(
     let (runs, runs_delta, run_cursor, run_window) = snapshot_runs(
         &app,
         &id,
+        &_session,
         args.runs_after
             .as_deref()
             .filter(|_| delta.is_some() && cut.is_none()),
     )
     .await?;
-    let components = app.store.base_chat_components(&id).await?;
+    let mut components = app.store.base_chat_components(&id).await?;
+    super::panel_answer::mark_answerable(&app, &_session, &mut components).await?;
     let artifacts = app.store.session_artifacts(&id).await?;
     // Everyone in the chat sees the session task list's progress and the requests it must
     // account for.
@@ -1182,13 +1195,14 @@ pub(crate) async fn default_mode(
     agent_id: &str,
 ) -> std::result::Result<Value, ApiError> {
     let config = crate::agents_api::modes_config(&app.store, agent_id).await?;
-    let chat = crate::chat_config::preferences(app, agent_id).await?;
-    let default = chat
-        .default_mode
-        .as_deref()
-        .or_else(|| config["default_execution_mode"].as_str())
-        .unwrap_or_default();
-    webagent_agents::modes::resolve(&config, default)
+    let default = crate::chat_config::new_chat_mode(
+        &app.store,
+        &app.chat_preferences_path,
+        agent_id,
+        &config,
+    )
+    .await?;
+    webagent_agents::modes::resolve(&config, &default)
         .map(|entry| json!({"id": entry["id"]}))
         .map_err(|_| bad("Unknown chat default execution mode"))
 }
@@ -1221,7 +1235,10 @@ pub(crate) async fn session_mode_set(
 ) -> Api {
     // A person's own change, in any chat; the check below covers the agent's tool.
     let agent = session_agent_id(&app, &id).await?;
-    if json!(body.mode) != default_mode(&app, &agent).await?["id"] {
+    // Another person's mode is their own choice, so theirs is checked for the default as well.
+    if crate::shared_chat::actor(&app) != app.store.current_user_id()
+        || json!(body.mode) != default_mode(&app, &agent).await?["id"]
+    {
         crate::chat_config::require(&app, Action::Mode).await?;
     }
     change_session_mode_authorized(
@@ -1262,7 +1279,16 @@ async fn change_session_mode_authorized(
     if app.store.get(&key("session", &id)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
+    let owner = app.store.current_user_id();
+    let person = crate::shared_chat::actor(app);
+    let own = person == owner;
     let current = session_mode(&app, &id).await?;
+    // What was chosen: while others are in the chat a chosen Auto works as Ask.
+    let stored = if current["chosen_mode"].is_string() {
+        &current["chosen_mode"]
+    } else {
+        &current["execution_mode"]
+    };
     let agent = session_agent_id(app, id).await?;
     let config = crate::agents_api::modes_config(&app.store, &agent).await?;
     let named = webagent_agents::modes::resolve(&config, mode)
@@ -1275,17 +1301,26 @@ async fn change_session_mode_authorized(
         .await?
         .unwrap_or_default();
     if persons_chat(&session)
-        && named["id"] != default_mode(app, &agent).await?["id"]
+        && (!own || named["id"] != default_mode(app, &agent).await?["id"])
         && !crate::chat_config::held_by(app, id, &agent)
             .await?
             .allows(Action::Mode)
     {
         return Err(crate::chat_config::refused(Action::Mode));
     }
+    if named["id"] == "auto" && !own {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the chat owner can use Auto".into(),
+        ));
+    }
+    if named["id"] == "auto" && current["shared"] == true {
+        return Err(conflict("Auto is off while other people are in this chat"));
+    }
     // Entering Auto skips approvals, so it crosses a human checkpoint unless the
     // agent's effective chat-preferences.json waives the browser confirmation. Revision fencing
     // and model-call authorization remain mandatory.
-    let entering_auto = named["id"] == "auto" && current["execution_mode"] != "auto";
+    let entering_auto = named["id"] == "auto" && stored != "auto";
     if tool.is_none()
         && entering_auto
         && (expected_revision.is_none()
@@ -1371,19 +1406,38 @@ async fn change_session_mode_authorized(
     }
     let next =
         json!({"execution_mode":named["id"],"revision":current["revision"].as_u64().unwrap()+1});
-    let mut docs = vec![(key("session_mode", &id), next.clone())];
+    let mode_key = key("session_mode", &id);
+    let record = app.store.get(&mode_key).await?;
+    let mut docs = vec![(
+        mode_key,
+        chat_people::choices_put(
+            record.as_ref(),
+            default_session_mode(),
+            owner,
+            person,
+            next.clone(),
+        ),
+    )];
     // The model follows the mode: a switch drops the chat's own model pick, so the
     // new mode's text model applies from the next model call.
     let controls_key = format!("session_chat_controls:{id}");
-    if named["id"] != current["execution_mode"] {
-        if let Some(saved) = app.store.get(&controls_key).await? {
-            if !saved["entry_id"].is_null() {
-                let revision = saved["revision"].as_u64().unwrap_or(0) + 1;
-                docs.push((
-                    controls_key,
+    if named["id"] != *stored {
+        let record = app.store.get(&controls_key).await?;
+        let saved = record
+            .as_ref()
+            .and_then(|record| chat_people::choices_of(record, owner, person));
+        if let Some(saved) = saved.filter(|saved| !saved["entry_id"].is_null()) {
+            let revision = saved["revision"].as_u64().unwrap_or(0) + 1;
+            docs.push((
+                controls_key,
+                chat_people::choices_put(
+                    record.as_ref(),
+                    json!({"entry_id":null,"revision":0}),
+                    owner,
+                    person,
                     json!({"entry_id":null,"effort":null,"revision":revision}),
-                ));
-            }
+                ),
+            ));
         }
     }
     if let Some((receipt_key, hash)) = receipt {
@@ -1395,6 +1449,10 @@ async fn change_session_mode_authorized(
             continue;
         }
         let mut run = app.run(view["id"].as_str().unwrap()).await?;
+        // The mode is this person's: another person's waiting call keeps its question.
+        if run["requester_user_id"].as_str().unwrap_or(owner) != person {
+            continue;
+        }
         run["pending"]["state"] = json!("requested");
         run["pending"]["decision"] = Value::Null;
         run["status"] = json!("queued");
@@ -1402,14 +1460,31 @@ async fn change_session_mode_authorized(
         docs.push((key("run", run["id"].as_str().unwrap()), run));
     }
     app.store
-        .atomic_docs_event(docs, &id, "session_mode_changed", &next)
+        .atomic_docs_event(
+            docs,
+            &id,
+            "session_mode_changed",
+            &shared_payload(own, &next),
+        )
         .await?;
     // Closing the chat's resources can wait for the tool worker (#644).
     drop(guard);
     // A mode change keeps admitted builds: the lease watcher revokes one only if its
     // build permission or deploy gate actually changed.
-    phase3_api::stop_session_resources(&app, &id, true).await?;
+    // They are the chat's, so only its owner's change closes them.
+    if own {
+        phase3_api::stop_session_resources(&app, &id, true).await?;
+    }
     Ok(Json(next))
+}
+/// The event of a person's change of their own mode, model or abilities. Everyone in the chat
+/// reads events, so another person's says only that something changed.
+pub(crate) fn shared_payload(own: bool, choice: &Value) -> Value {
+    if own {
+        choice.clone()
+    } else {
+        json!({"revision":choice["revision"]})
+    }
 }
 pub(crate) async fn archive_session_api(
     State(app): State<App>,

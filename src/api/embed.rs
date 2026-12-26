@@ -3675,6 +3675,7 @@ mod shared_scope_tests {
             .register_shared_session("admin", "widget-shared", "shared_default")
             .await
             .unwrap();
+        crate::runtime_tests::share_chats(&app, true).await;
         app.store
             .shared_join("widget-shared", &actor)
             .await

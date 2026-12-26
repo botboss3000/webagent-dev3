@@ -135,6 +135,18 @@ fn user_chat_messages_open_the_run_they_started() {
 }
 
 #[test]
+fn a_chat_is_shared_once_somebody_joined_it_or_staff_came_in() {
+    let joined = HashSet::from(["s1".to_owned()]);
+    assert!(shared(&json!({"id":"s1"}), &joined));
+    assert!(!shared(&json!({"id":"s2"}), &joined));
+    assert!(!shared(&json!({"id":"s2","operator_joined":{}}), &joined));
+    assert!(shared(
+        &json!({"id":"s2","operator_joined":{"staff":true}}),
+        &joined
+    ));
+}
+
+#[test]
 fn relation_names_spawns_and_started_sessions() {
     assert_eq!(
         relation("p", &json!({"parent_session_id":"p"})),

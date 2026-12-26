@@ -60,6 +60,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [WebAgent v3 security specification](security-spec.md) | Security requirements with IDs, threat model, accepted risks | living (cite requirement IDs) |
 | [Session creation and retry recovery](session-creation.md) | Session-creation contract and status codes, including the optional callback | contract |
 | [Native session messaging](session-messaging.md) | Native cross-session messaging (steer/now) | living |
+| [Shared conversations](shared-conversations.md) | Chats with several people - who may decide, stop and answer what, each person's own choices, the people record, Auto, who is speaking, leaving and removal | living |
 | [Storage limits](storage-limits.md) | Per-user storage limit - what is counted, levels and notices, the storage panel and auto-cleanup, what is never deleted | current |
 | [Switched-off build features](switched-off-build-features.md) | Broker features that are built but switched off, only recording, or on without proven benefit - what each was meant to do, what was measured with job IDs, why it fell short, its cost, and what another trial needs | living (update it in the release that switches a broker feature on or off, or removes it) |
 | [Task progress](task-progress.md) | Session task list: filing, steps, the Plan line of a code change, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited, the tool-error issue reminder and the ask_user_form hints), on and off (the Abilities page toggle), settings | living |

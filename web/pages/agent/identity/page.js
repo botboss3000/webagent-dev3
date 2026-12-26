@@ -188,7 +188,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   }
   renderMemberAccess(stage,agent,persist,request,{agentId,reload:()=>renderIdentity(host,request,{agentId,onSaved})});
   if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId});
-  renderSharedChat(stage, agent, persist);
+  renderSharedChat(stage, agent, persist, request, agentId);
   renderToolOutputPolicy(stage, agent, persist);
   const {body:modeBody}=createSubpage(stage,{id:'chat-modes',title:'Chat modes'});
   const hint = document.createElement('p'); hint.className = 'ac-hint';

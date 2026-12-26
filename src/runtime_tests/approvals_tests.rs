@@ -3121,6 +3121,7 @@ async fn an_unattributed_approval_is_decided_only_by_its_store_owner() {
         "status":"waiting_approval","pending":{"id":"ap-unattributed","name":"get_time","call_id":"c1"}});
     app.save_override(&mut run).await.unwrap();
     let (participant_id, participant) = signed_member(&app, "approval_participant", false).await;
+    share_chats(&app, true).await;
     assert!(app.store.shared_join(&sid, &participant_id).await.unwrap());
     let (_, agent_admin) = signed_member(&app, "approval_agent_admin", true).await;
     let (_, staff) = signed_member(&app, "approval_staff", false).await;

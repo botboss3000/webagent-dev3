@@ -110,13 +110,8 @@ pub fn run_event(run: &Value, owner: &str) -> Option<Event> {
     match status {
         "waiting_approval" => {
             let card = text(&run["pending"], "id")?;
-            // The rule that decides who may approve (the chat's `decider`).
-            let decider = run
-                .pointer("/pending/authorization/owner_user_id")
-                .and_then(Value::as_str)
-                .filter(|value| !value.is_empty())
-                .unwrap_or(requester);
-            event(Kind::Approval, format!("approval:{card}"), decider)
+            // Only the chat's owner decides, whoever asked (docs/shared-conversations.md).
+            event(Kind::Approval, format!("approval:{card}"), owner)
         }
         "recovery" => event(Kind::Decision, format!("decision:{epoch}"), requester),
         "failed" | "stopped" => event(Kind::Stopped, format!("{status}:{epoch}"), requester),
@@ -184,7 +179,7 @@ mod tests {
     }
 
     #[test]
-    fn an_approval_goes_to_the_decider_one_per_card() {
+    fn an_approval_goes_to_the_chat_owner_one_per_card() {
         let approval = |card: &str, owner: Value| {
             run_event(
                 &json!({"id":"r","status":"waiting_approval","requester_user_id":"req",
@@ -196,8 +191,8 @@ mod tests {
         let first = approval("c1", json!("cred-owner"));
         assert_eq!(first.kind, Kind::Approval);
         assert_eq!(first.key, "run:r:push:approval:c1");
-        assert_eq!(first.person, "cred-owner");
-        assert_eq!(approval("c1", Value::Null).person, "req");
+        assert_eq!(first.person, "chat-owner");
+        assert_eq!(approval("c1", Value::Null).person, "chat-owner");
         assert_ne!(approval("c2", Value::Null).key, first.key);
         let no_requester = run_event(
             &json!({"id":"r","status":"waiting_approval","pending":{"id":"c"}}),

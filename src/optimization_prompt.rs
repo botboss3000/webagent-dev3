@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 use webagent_access_host_storage::AccessPolicyStore;
 #[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;
+use webagent_engine::runtime::speakers;
 
 pub(crate) fn user_text(run: &Value) -> String {
     run["input"]
@@ -28,6 +29,7 @@ pub(crate) fn user_text(run: &Value) -> String {
                         .join("\n")
                 })
         })
+        .map(|text| speakers::unlabelled(&text).to_owned())
         .unwrap_or_default()
 }
 
@@ -168,9 +170,15 @@ pub(crate) async fn prepare(app: &App, sid: &str, run: &mut Value) -> Result<()>
                 .context("Invalid ability revision")?
                 + 1
         );
-        app.store
-            .put(&crate::key("session_ability_state", sid), &state)
-            .await?;
+        let state_key = crate::key("session_ability_state", sid);
+        let record = webagent_access::chat_people::choices_put(
+            app.store.get(&state_key).await?.as_ref(),
+            crate::default_session_abilities(),
+            app.store.current_user_id(),
+            crate::shared_chat::actor(app),
+            state,
+        );
+        app.store.put(&state_key, &record).await?;
     }
     run["loaded_abilities"] = loaded;
     run["optimization_request"]["status"] = json!("ready");

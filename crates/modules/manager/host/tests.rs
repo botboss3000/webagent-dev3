@@ -5,6 +5,7 @@ use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use axum::{routing::post, Json, Router};
+use webagent_chat_host_storage::SharedChatStore;
 async fn settings(app: &App, enabled: bool) {
     staff_settings(app, enabled, true).await;
 }
@@ -157,6 +158,12 @@ async fn unacceptable_keeps_chat_excludes_context_and_retry_does_not_rejudge() {
     );
     assert!(app.store.context(&sid).await.unwrap().is_empty());
     assert!(app.store.active_runs().await.unwrap().is_empty());
+    // Somebody else is in the chat, so every message waits in the queue they share.
+    app.store
+        .register_shared_session("admin", &sid, "shared_default")
+        .await
+        .unwrap();
+    assert!(app.store.shared_join(&sid, "someone").await.unwrap());
     // Active follow-ups remain visible and queue without dispatching another judge.
     let followup = submit(&app, &sid, "other", "Sizes?").await;
     assert_eq!(followup["queued"], true);

@@ -31,6 +31,25 @@ pub trait SharedChatStore {
         sid: &'a str,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a;
+    /// (owner id, agent id, whether `user` has a participant row); `None` when the chat is not
+    /// in the directory. One statement.
+    fn shared_standing<'a>(
+        &'a self,
+        sid: &'a str,
+        user: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<(String, String, bool)>>> + Send + 'a;
+    /// Takes `user` out of the chat; see `DirectoryRepository::leave`.
+    fn shared_leave<'a>(
+        &'a self,
+        sid: &'a str,
+        user: &'a str,
+        revoke_invites: bool,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a;
+    /// (people, chats): who loses access when `agent` stops sharing chats.
+    fn shared_people_of_agent<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> impl std::future::Future<Output = Result<(i64, i64)>> + Send + 'a;
     fn shared_sessions_for<'a>(
         &'a self,
         user: &'a str,
@@ -130,6 +149,35 @@ impl SharedChatStore for StorageStore {
         webagent_boundary::future(async move {
             directory_repository(self).is_participant(sid, user).await
         })
+    }
+    fn shared_standing<'a>(
+        &'a self,
+        sid: &'a str,
+        user: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<(String, String, bool)>>> + Send + 'a {
+        webagent_boundary::future(
+            async move { directory_repository(self).standing(sid, user).await },
+        )
+    }
+    fn shared_leave<'a>(
+        &'a self,
+        sid: &'a str,
+        user: &'a str,
+        revoke_invites: bool,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
+        webagent_boundary::future(async move {
+            directory_repository(self)
+                .leave(sid, user, revoke_invites)
+                .await
+        })
+    }
+    fn shared_people_of_agent<'a>(
+        &'a self,
+        agent: &'a str,
+    ) -> impl std::future::Future<Output = Result<(i64, i64)>> + Send + 'a {
+        webagent_boundary::future(
+            async move { directory_repository(self).people_of_agent(agent).await },
+        )
     }
     fn shared_sessions_for<'a>(
         &'a self,

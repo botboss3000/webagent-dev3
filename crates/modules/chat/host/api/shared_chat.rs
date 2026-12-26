@@ -3,9 +3,11 @@ use super::*;
 use crate::shared_chat;
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::shared_chat::SharedSessionAccessStoreExt;
-use crate::store::shared_chat::SharedSessionStoreExt;
+use crate::store::shared_chat::{shown_name, PersonChange, SharedSessionStoreExt, Withdrawal};
 use crate::store::StoreRootExt;
+use crate::BackgroundTaskStoreExt;
 use axum::Extension;
+use webagent_access::chat_people;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_chat_host_storage::SharedChatStore;
@@ -42,24 +44,17 @@ async fn access(app: &App, sid: &str) -> Result<crate::shared_chat::SessionAcces
         .await
         .map_err(|_| no_access())
 }
-async fn announce(app: &App, sid: &str, user: &str) -> Result<(), ApiError> {
-    let profile = app.store.user_profile(user).await?.unwrap_or(json!({}));
-    let name = profile["display_name"].as_str().unwrap_or(user);
-    let directory = app
-        .store
-        .shared_directory(sid)
-        .await?
-        .ok_or_else(no_access)?;
-    if directory["owner_id"] == user {
-        return Ok(());
+/// Only the chat's owner widens or narrows who is in it, and switches its agent.
+fn owner_only(rights: &shared_chat::SessionAccess, message: &str) -> Result<(), ApiError> {
+    if rights.is_owner() {
+        Ok(())
+    } else {
+        Err(ApiError(StatusCode::FORBIDDEN, message.into()))
     }
-    let store = app
-        .store
-        .for_user(directory["owner_id"].as_str().unwrap())
-        .await?;
-    store.publish_shared_join(sid, user, name).await?;
-    // Help resolution is a durable canonical session update, not agent deactivation.
-    if shared_chat::staff(&store, user, directory["agent_id"].as_str().unwrap()).await? {
+}
+/// Staff who come in answer the chat's request for a team member: a durable session update.
+async fn resolve_help(app: &App, store: &Store, sid: &str, user: &str, agent: &str) -> Result<()> {
+    if shared_chat::staff(store, user, agent).await? {
         store.shared_help_finish(sid, "resolved", user).await?;
         crate::wake::notify(app).await;
     }
@@ -79,8 +74,8 @@ async fn sharing(Extension(app): Extension<App>, Path(sid): Path<String>) -> Api
     Ok(Json(
         json!({"policy":policy,"participants":participants,"participation":store.participation_state(&sid).await?,
  "help":store.get(&format!("shared_help:{sid}")).await?.unwrap_or(json!({"status":"none"})),
- "invitations":if write{store.shared_invites(&sid).await?}else{vec![]},
- "access":{"can_send":write,"can_control":write,"can_invite":rights.is_owner()&&policy.shareable,"observer":!write}}),
+ "invitations":if rights.is_owner(){store.shared_invites(&sid).await?}else{vec![]},
+ "access":{"can_send":write,"can_control":rights.is_owner(),"can_invite":rights.is_owner()&&policy.shareable,"observer":!write}}),
     ))
 }
 async fn issue(
@@ -97,13 +92,7 @@ async fn issue(
     {
         return Err(no_access());
     }
-    // Only the owner widens who can read the chat; participants may still revoke.
-    if !rights.is_owner() {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "Only the chat owner can invite".into(),
-        ));
-    }
+    owner_only(&rights, "Only the chat owner can invite")?;
     let ttl = body.expires_in.unwrap_or(86400);
     if body.client_request_id.is_empty()
         || body.client_request_id.len() > 128
@@ -121,9 +110,7 @@ async fn issue(
 async fn revoke(Extension(app): Extension<App>, Path((sid, id)): Path<(String, String)>) -> Api {
     let _guard = app.gate.lock().await;
     let rights = access(&app, &sid).await?;
-    if !rights.can_write() {
-        return Err(no_access());
-    }
+    owner_only(&rights, "Only the chat owner can revoke invitations")?;
     app.store.shared_invite_revoke(&sid, &id).await?;
     Ok(Json(json!({"revoked":true})))
 }
@@ -161,6 +148,11 @@ async fn redeem(Extension(app): Extension<App>, Json(body): Json<Redeem>) -> Api
         .await?
         .ok_or_else(no_access)?;
     require_active_directory(&app, &dir).await?;
+    let owner = dir["owner_id"].as_str().ok_or_else(no_access)?;
+    if owner == user {
+        // The owner is in already: the invitation stays unused for the person it is for.
+        return Ok(Json(json!({"session_id":sid})));
+    }
     let agent = dir["agent_id"].as_str().unwrap();
     let live = app.store.live_access(user, agent).await?;
     if !live.agent_enabled
@@ -176,13 +168,38 @@ async fn redeem(Extension(app): Extension<App>, Json(body): Json<Redeem>) -> Api
     if !shared_chat::policy(&app.store, agent).await?.shareable {
         return Err(no_access());
     }
-    let (sid, added) = app
+    app.store
+        .refuse_test_mix(owner, user)
+        .await
+        .map_err(|_| bad("Invitation expired or used"))?;
+    let store = app.store.for_user(owner).await?;
+    let name = shown_name(&app.store, user).await?;
+    let owner_name = shown_name(&app.store, owner).await?;
+    let change = |change| {
+        store.publish_shared_change(
+            &sid,
+            user,
+            &name,
+            chat_people::PARTICIPANT,
+            &owner_name,
+            change,
+        )
+    };
+    // The chat's own record first: a crash in between leaves Auto off with nobody in, never on
+    // with somebody in.
+    let announced = change(PersonChange::Joined).await?;
+    if app
         .store
         .shared_invite_redeem(&body.token, user)
         .await
-        .map_err(|_| bad("Invitation expired or used"))?;
-    let _ = added;
-    announce(&app, &sid, user).await?;
+        .is_err()
+    {
+        if announced {
+            change(PersonChange::Left).await?;
+        }
+        return Err(bad("Invitation expired or used"));
+    }
+    resolve_help(&app, &store, &sid, user, agent).await?;
     Ok(Json(json!({"session_id":sid})))
 }
 async fn join(Extension(app): Extension<App>, Path(sid): Path<String>) -> Api {
@@ -198,17 +215,189 @@ async fn join(Extension(app): Extension<App>, Path(sid): Path<String>) -> Api {
         .refuse_test_mix(&rights.owner_id, user)
         .await
         .map_err(|_| no_access())?;
+    if rights.is_owner() {
+        // In already; nobody else came in.
+        return Ok(Json(json!({"session_id":sid,"joined":true})));
+    }
     let store = app.store.for_user(&rights.owner_id).await?;
     store.operator_join(&sid, user).await?;
     let profile = app.store.user_profile(user).await?.unwrap_or(json!({}));
     store
-        .publish_shared_join(
+        .publish_shared_change(
             &sid,
             user,
             profile["display_name"].as_str().unwrap_or("Agent Operator"),
+            chat_people::STAFF,
+            &shown_name(&app.store, &rights.owner_id).await?,
+            PersonChange::Joined,
         )
         .await?;
     Ok(Json(json!({"session_id":sid,"joined":true})))
+}
+/// The owner takes someone out of the chat, or a person leaves it. Works while the agent does not
+/// allow sharing. Their access goes first, so nothing of theirs goes on if the rest is cut
+/// short; the same call again finishes it.
+async fn remove_person(
+    Extension(app): Extension<App>,
+    Path((sid, person)): Path<(String, String)>,
+) -> Api {
+    let guard = app.gate.lock().await;
+    let caller = shared_chat::actor(&app).to_owned();
+    let (owner, agent, caller_in) = app
+        .store
+        .shared_standing(&sid, &caller)
+        .await?
+        .ok_or_else(no_access)?;
+    let store = app.store.for_user(&owner).await?.for_agent(&agent).await?;
+    let session = store
+        .get(&format!("session:{sid}"))
+        .await?
+        .filter(|session| session["status"] != "deleted")
+        .ok_or_else(no_access)?;
+    // Known to the chat: in it now, or in it before.
+    let known = |user: &str, participant: bool| {
+        participant
+            || session["operator_joined"][user] == true
+            || chat_people::speaker(&session, user).is_some()
+    };
+    let owns = caller == owner;
+    if !owns && !known(&caller, caller_in) {
+        return Err(no_access());
+    }
+    if !owns && person != caller {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the chat owner can remove someone".into(),
+        ));
+    }
+    if person == owner {
+        return Err(bad("The owner cannot be taken out of their own chat"));
+    }
+    let person_in = app
+        .store
+        .shared_standing(&sid, &person)
+        .await?
+        .is_some_and(|(_, _, joined)| joined);
+    if !known(&person, person_in) {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "That person is not in this chat".into(),
+        ));
+    }
+    let left = app
+        .store
+        .shared_leave(&sid, &person, owns && person_in)
+        .await?;
+    let role = if session["operator_joined"][&person] == true {
+        chat_people::STAFF
+    } else {
+        chat_people::PARTICIPANT
+    };
+    let announced = store
+        .publish_shared_change(
+            &sid,
+            &person,
+            &shown_name(&app.store, &person).await?,
+            role,
+            &shown_name(&app.store, &owner).await?,
+            if owns {
+                PersonChange::Removed
+            } else {
+                PersonChange::Left
+            },
+        )
+        .await?;
+    // Stopping a run takes the gate itself.
+    drop(guard);
+    let mut scoped = app.clone();
+    scoped.store = store;
+    scoped.chat_actor = Some(caller);
+    stop_persons_work(&scoped, &sid, &person).await?;
+    crate::wake::notify(&app).await;
+    Ok(Json(json!({"removed":left || announced})))
+}
+/// The author, or the chat's owner, takes back a message that still waits for its turn.
+async fn withdraw(
+    Extension(app): Extension<App>,
+    Path((sid, message)): Path<(String, String)>,
+) -> Api {
+    let _guard = app.gate.lock().await;
+    let rights = access(&app, &sid).await?;
+    let store = app.store.for_user(&rights.owner_id).await?;
+    match store
+        .withdraw_queued(&sid, &message, &rights.actor_id)
+        .await?
+    {
+        Withdrawal::Done => Ok(Json(json!({"withdrawn":true}))),
+        Withdrawal::NotWaiting => Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "That message is no longer waiting".into(),
+        )),
+        Withdrawal::NotTheirs => Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the chat owner or its author can take this message back".into(),
+        )),
+    }
+}
+/// Ends every unfinished run `person` asked for in the chat, with what those runs left going in the
+/// background, and withdraws their message still under review. `app` acts on the chat owner's store.
+async fn stop_persons_work(app: &App, sid: &str, person: &str) -> Result<(), ApiError> {
+    let pending = app.store.get(&format!("manager_pending:{sid}")).await?;
+    if let Some(id) = pending.as_ref().and_then(|pending| pending["id"].as_str()) {
+        let review = app.store.get(&format!("manager_review:{id}")).await?;
+        if review.is_some_and(|review| review["message"]["author_id"] == person) {
+            settled(crate::manager::cancel_held(app, id).await)?;
+        }
+    }
+    for run in app.store.active_runs_for(sid).await? {
+        let Some(id) = run["id"].as_str() else {
+            continue;
+        };
+        if run["requester_user_id"] == person {
+            settled(super::chat::stop_run_as_owner(app, id).await)?;
+        }
+    }
+    for mut task in app.store.background_scan(Some(sid)).await? {
+        let run = app.run_fields(task["run_id"].as_str().unwrap_or("")).await;
+        if !run.is_ok_and(|run| run["requester_user_id"] == person) {
+            continue;
+        }
+        // The worker renews a running task meanwhile, so a lost race is tried again.
+        for _ in 0..5 {
+            if !matches!(task["status"].as_str(), Some("queued" | "running")) {
+                break;
+            }
+            let revision = task["revision"].as_u64().unwrap_or(0);
+            webagent_app_runs::stop_task(&mut task, true);
+            if app.store.background_cas(&task, Some(revision)).await? {
+                break;
+            }
+            let id = task["id"].as_str().unwrap_or("").to_owned();
+            match app.store.background_get(&id).await? {
+                Some(current) => task = current,
+                None => break,
+            }
+        }
+    }
+    Ok(())
+}
+/// Work that finished or was decided meanwhile needs no stop.
+fn settled<T>(outcome: Result<T, ApiError>) -> Result<(), ApiError> {
+    match outcome {
+        Err(error) if !matches!(error.0, StatusCode::CONFLICT | StatusCode::NOT_FOUND) => {
+            Err(error)
+        }
+        _ => Ok(()),
+    }
+}
+/// How many people are in this agent's chats and in how many chats: what turning sharing off
+/// takes away. Counts only, for the agent's staff.
+async fn shared_people(Extension(app): Extension<App>, Path(agent): Path<String>) -> Api {
+    if !shared_chat::staff(&app.store, shared_chat::actor(&app), &agent).await? {
+        return Err(no_access());
+    }
+    let (people, chats) = app.store.shared_people_of_agent(&agent).await?;
+    Ok(Json(json!({"people":people,"chats":chats})))
 }
 async fn operator_reply(
     Extension(app): Extension<App>,
@@ -346,12 +535,7 @@ async fn participation(
     }
     let _guard = app.gate.lock().await;
     let rights = access(&app, &sid).await?;
-    if !rights.can_write() {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "Observation is read only".into(),
-        ));
-    }
+    owner_only(&rights, "Only the chat owner can turn the agent on or off")?;
     let store = app.store.for_user(&rights.owner_id).await?;
     // Capture running handles before the durable cancellation changes their status.
     let running = if !body.active {
@@ -407,6 +591,15 @@ pub fn router() -> Router<App> {
         )
         .route("/chat-invitations/redeem", post(redeem))
         .route("/sessions/{sid}/join", post(join))
+        .route(
+            "/sessions/{sid}/people/{user}",
+            axum::routing::delete(remove_person),
+        )
+        .route(
+            "/sessions/{sid}/queued/{message_id}",
+            axum::routing::delete(withdraw),
+        )
+        .route("/agents/{id}/shared-people", get(shared_people))
         .route("/sessions/{sid}/operator-replies", post(operator_reply))
         .route("/agents/{id}/shared-sessions", get(discover))
         .route("/sessions/{sid}/help", post(help).delete(cancel_help))
@@ -431,6 +624,27 @@ mod tests {
         sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id='shared_default'")
             .bind(app.store.seal_agent(&metadata).unwrap())
             .execute(&app.store.agent_pool)
+            .await
+            .unwrap();
+    }
+    /// Lets the chats of another agent than the default one be shared.
+    async fn allow_sharing(app: &App, agent: &str) {
+        let store = app.store.for_agent(agent).await.unwrap();
+        let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_one(&store.agent_pool)
+            .await
+            .unwrap();
+        let mut metadata = store.unseal(&raw).unwrap();
+        metadata["shared_chat"] = serde_json::to_value(shared_chat::SharedChatPolicy {
+            shareable: true,
+            ..Default::default()
+        })
+        .unwrap();
+        sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id=?")
+            .bind(store.seal_agent(&metadata).unwrap())
+            .bind(agent)
+            .execute(&store.agent_pool)
             .await
             .unwrap();
     }
@@ -697,7 +911,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let invitations = app.store.shared_invites("shared-http").await.unwrap();
         assert!(!invitations.iter().any(|v| v["issuer_id"] == alice));
-        // Participants still revoke invitations, including the owner's.
+        // Only the owner revokes invitations.
         let response = router
             .oneshot(request(
                 "DELETE",
@@ -710,7 +924,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let (messages, _) = app.store.chat_snapshot("shared-http").await.unwrap();
         assert_eq!(messages.len(), 1);
         let scoped = shared_chat::scope(
@@ -799,7 +1013,15 @@ mod tests {
         );
         let bob = active_user(&app, "shared-revoked").await;
         app.store.shared_join("staff-chat", &bob).await.unwrap();
+        // Someone who joined is in only while the agent allows sharing; staff always are.
+        assert!(shared_chat::resolve(&app, "staff-chat", &bob)
+            .await
+            .is_err());
+        crate::runtime_tests::share_chats(&app, true).await;
         assert!(shared_chat::resolve(&app, "staff-chat", &bob).await.is_ok());
+        assert!(shared_chat::resolve(&app, "staff-chat", "admin")
+            .await
+            .is_ok());
         app.store
             .set_agent_membership(
                 &bob,
@@ -936,6 +1158,7 @@ mod tests {
             .register_shared_session(&owner, "restricted-chat", &agent)
             .await
             .unwrap();
+        allow_sharing(&app, &agent).await;
         app.store
             .shared_join("restricted-chat", &guest)
             .await
@@ -968,7 +1191,7 @@ mod tests {
         assert_eq!(back.admitted(), before.admitted());
     }
     #[tokio::test]
-    async fn participants_toggle_persist_retry_and_human_chat_while_observers_cannot() {
+    async fn the_owners_toggle_persists_and_retries_while_participants_and_observers_cannot() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let alice = active_user(&app, "participation-alice").await;
         app.store
@@ -982,6 +1205,7 @@ mod tests {
             .register_shared_session("admin", "participation-http", "shared_default")
             .await
             .unwrap();
+        crate::runtime_tests::share_chats(&app, true).await;
         app.store
             .shared_join("participation-http", &alice)
             .await
@@ -1000,17 +1224,28 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::OK);
-        let first = body(response).await;
-        assert_eq!(first["active"], false);
-        assert_eq!(first["revision"], 1);
-        assert_eq!(first["actor_id"], alice);
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
         let response = router
             .clone()
             .oneshot(request(
                 "PUT",
                 "/api/v3/sessions/participation-http/participation",
-                &alice_cookie,
+                &admin_cookie,
+                toggle.clone(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let first = body(response).await;
+        assert_eq!(first["active"], false);
+        assert_eq!(first["revision"], 1);
+        assert_eq!(first["actor_id"], "admin");
+        let response = router
+            .clone()
+            .oneshot(request(
+                "PUT",
+                "/api/v3/sessions/participation-http/participation",
+                &admin_cookie,
                 toggle,
             ))
             .await
@@ -1022,7 +1257,7 @@ mod tests {
             .oneshot(request(
                 "PUT",
                 "/api/v3/sessions/participation-http/participation",
-                &alice_cookie,
+                &admin_cookie,
                 json!({"client_request_id":"stale","expected_revision":0,"active":true}),
             ))
             .await
@@ -1033,13 +1268,13 @@ mod tests {
             .oneshot(request(
                 "PUT",
                 "/api/v3/sessions/participation-http/participation",
-                &alice_cookie,
+                &admin_cookie,
                 json!({"client_request_id":"off","expected_revision":1,"active":true}),
             ))
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::CONFLICT);
-        let response=router.clone().oneshot(request("PUT","/api/v3/sessions/participation-http/participation",&alice_cookie,json!({"client_request_id":"bad","expected_revision":1,"active":true,"unexpected":true}))).await.unwrap();
+        let response=router.clone().oneshot(request("PUT","/api/v3/sessions/participation-http/participation",&admin_cookie,json!({"client_request_id":"bad","expected_revision":1,"active":true,"unexpected":true}))).await.unwrap();
         assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
         let response = router
             .clone()
@@ -1164,6 +1399,7 @@ mod tests {
             .put(&format!("session:{archived}"), &doc)
             .await
             .unwrap();
+        crate::runtime_tests::share_chats(&app, true).await;
         app.store.shared_join(&shared, &alice).await.unwrap();
         let router = crate::router(app.clone());
         let list = |cookie: String, status: &'static str| {
@@ -1193,5 +1429,268 @@ mod tests {
             .unwrap();
         assert_eq!(row["shared"], true);
         assert_eq!(row["owner_id"], "admin");
+    }
+    /// A chat of the administrator whose agent allows sharing.
+    async fn shareable_chat(app: &App) -> String {
+        let sid = crate::runtime_tests::conversation(app).await;
+        app.store
+            .register_shared_session("admin", &sid, "shared_default")
+            .await
+            .unwrap();
+        crate::runtime_tests::share_chats(app, true).await;
+        sid
+    }
+    async fn invite(app: &App, sid: &str, name: &str) -> String {
+        app.store
+            .shared_invite_issue(sid, "admin", name, 3600)
+            .await
+            .unwrap()["token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    }
+    /// One request signed in as `user`: the status and the answer.
+    async fn ask(
+        app: &App,
+        user: &str,
+        method: &str,
+        url: &str,
+        content: Value,
+    ) -> (StatusCode, Value) {
+        let cookie = cookie(app, user).await;
+        let response = crate::router(app.clone())
+            .oneshot(request(method, &format!("/api/v3{url}"), &cookie, content))
+            .await
+            .unwrap();
+        let status = response.status();
+        (status, body(response).await)
+    }
+    async fn redeem_as(app: &App, user: &str, token: &str) -> StatusCode {
+        let content = json!({"token":token,"client_request_id":"redeem"});
+        ask(app, user, "POST", "/chat-invitations/redeem", content)
+            .await
+            .0
+    }
+    async fn take_out(app: &App, caller: &str, sid: &str, person: &str) -> (StatusCode, Value) {
+        let url = format!("/sessions/{sid}/people/{person}");
+        ask(app, caller, "DELETE", &url, Value::Null).await
+    }
+    /// How many transcript lines of the chat say exactly `text`.
+    async fn lines(store: &Store, sid: &str, text: &str) -> usize {
+        let (messages, _) = store.chat_snapshot(sid).await.unwrap();
+        messages.iter().filter(|m| m["content"] == text).count()
+    }
+    async fn record(store: &Store, sid: &str) -> Value {
+        store.get(&format!("session:{sid}")).await.unwrap().unwrap()
+    }
+    /// Every join, leave and removal writes one line, a repeat none; only the owner takes
+    /// someone else out, nobody the owner; an old link never lets anyone back in.
+    #[tokio::test]
+    async fn people_come_and_go_with_a_line_each_and_need_a_new_invitation() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let bob = active_user(&app, "people-bob").await;
+        let eve = active_user(&app, "people-eve").await;
+        let outsider = active_user(&app, "people-outsider").await;
+        let sid = shareable_chat(&app).await;
+        let name = shown_name(&app.store, &bob).await.unwrap();
+        let (joined, left, removed) = (
+            format!("{name} joined this chat"),
+            format!("{name} left this chat"),
+            format!("{name} was removed from this chat"),
+        );
+
+        let first = invite(&app, &sid, "first").await;
+        for _ in 0..2 {
+            assert_eq!(redeem_as(&app, &bob, &first).await, StatusCode::OK);
+        }
+        assert_eq!(lines(&app.store, &sid, &joined).await, 1);
+        // The owner opening their own link leaves it for the person it is for.
+        let second = invite(&app, &sid, "second").await;
+        assert_eq!(redeem_as(&app, "admin", &second).await, StatusCode::OK);
+        assert_eq!(redeem_as(&app, &eve, &second).await, StatusCode::OK);
+
+        for (caller, person, status) in [
+            (&bob, &eve, StatusCode::FORBIDDEN),
+            (&outsider, &bob, StatusCode::NOT_FOUND),
+            (
+                &"admin".to_owned(),
+                &"admin".to_owned(),
+                StatusCode::BAD_REQUEST,
+            ),
+            (&"admin".to_owned(), &outsider, StatusCode::NOT_FOUND),
+        ] {
+            assert_eq!(take_out(&app, caller, &sid, person).await.0, status);
+        }
+
+        // Leaving works while the agent allows no sharing.
+        crate::runtime_tests::share_chats(&app, false).await;
+        for removed in [true, false] {
+            let (status, answer) = take_out(&app, &bob, &sid, &bob).await;
+            assert_eq!(
+                (status, answer),
+                (StatusCode::OK, json!({"removed":removed}))
+            );
+        }
+        crate::runtime_tests::share_chats(&app, true).await;
+        assert_eq!(lines(&app.store, &sid, &left).await, 1);
+        assert_eq!(redeem_as(&app, &bob, &first).await, StatusCode::BAD_REQUEST);
+        assert!(!app.store.shared_is_participant(&sid, &bob).await.unwrap());
+
+        let third = invite(&app, &sid, "third").await;
+        assert_eq!(redeem_as(&app, &bob, &third).await, StatusCode::OK);
+        assert_eq!(lines(&app.store, &sid, &joined).await, 2);
+        // Removed by the owner: the invitations still open go with them.
+        let open = invite(&app, &sid, "open").await;
+        let (status, answer) = take_out(&app, "admin", &sid, &bob).await;
+        assert_eq!((status, answer), (StatusCode::OK, json!({"removed":true})));
+        assert_eq!(lines(&app.store, &sid, &removed).await, 1);
+        assert_eq!(redeem_as(&app, &bob, &open).await, StatusCode::BAD_REQUEST);
+        assert!(shared_chat::resolve(&app, &sid, &bob).await.is_err());
+        assert!(shared_chat::resolve(&app, &sid, &eve).await.is_ok());
+        let session = record(&app.store, &sid).await;
+        assert!(!chat_people::is_joined(&session, &bob));
+        assert!(chat_people::is_joined(&session, &eve));
+    }
+    /// Someone taken out loses their unfinished run and their queued messages, also when an
+    /// earlier attempt was cut short after their access went; everyone else's stay.
+    #[tokio::test]
+    async fn the_work_of_someone_taken_out_stops_and_others_work_stays() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let bob = active_user(&app, "work-bob").await;
+        let eve = active_user(&app, "work-eve").await;
+        let sid = shareable_chat(&app).await;
+        let bobs = crate::runtime_tests::queued(&app, &sid).await;
+        for (user, name) in [(&bob, "bob"), (&eve, "eve")] {
+            let token = invite(&app, &sid, name).await;
+            assert_eq!(redeem_as(&app, user, &token).await, StatusCode::OK);
+        }
+        let mut run = app.run(&bobs).await.unwrap();
+        run["requester_user_id"] = json!(bob);
+        app.store.put(&format!("run:{bobs}"), &run).await.unwrap();
+        run["id"] = json!(crate::uuid());
+        run["requester_user_id"] = json!("admin");
+        let owners = run["id"].as_str().unwrap().to_owned();
+        app.store.put(&format!("run:{owners}"), &run).await.unwrap();
+        for (id, run) in [("task-bob", &bobs), ("task-owner", &owners)] {
+            let task = json!({"id":id,"user_id":"admin","session_id":sid,"run_id":run,
+                "agent_id":"shared_default","status":"running","revision":0});
+            assert!(app.store.background_cas(&task, None).await.unwrap());
+        }
+        let item = |rid: &str, author: &str| json!({"message":{"role":"user","content":"later","run_id":rid,"author_id":author},"docs":[]});
+        let mut session = record(&app.store, &sid).await;
+        session["message_queue"] = json!([item("queued-bob", &bob), item("queued-eve", &eve)]);
+        app.store
+            .put(&format!("session:{sid}"), &session)
+            .await
+            .unwrap();
+
+        assert!(app.store.shared_leave(&sid, &bob, true).await.unwrap());
+        let (status, answer) = take_out(&app, "admin", &sid, &bob).await;
+        assert_eq!((status, answer), (StatusCode::OK, json!({"removed":true})));
+        assert_eq!(app.run(&bobs).await.unwrap()["status"], "cancelled");
+        assert_eq!(app.run(&owners).await.unwrap()["status"], "queued");
+        for (id, status) in [("task-bob", "cancelled"), ("task-owner", "running")] {
+            let task = app.store.background_get(id).await.unwrap().unwrap();
+            assert_eq!(task["status"], status, "{id}");
+        }
+        let session = record(&app.store, &sid).await;
+        let queue = session["message_queue"].as_array().unwrap();
+        assert_eq!(queue.len(), 1);
+        assert_eq!(queue[0]["message"]["author_id"], eve);
+        let meta = app.store.get("message_meta:queued-bob").await.unwrap();
+        assert_eq!(meta.unwrap()["context_eligible"], false);
+    }
+    /// Staff of the agent are announced when they come in, leave by the same route and are
+    /// announced again when they come back.
+    #[tokio::test]
+    async fn staff_come_and_go_with_a_line_each() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let alice = active_user(&app, "staff-line-owner").await;
+        let owner = app.store.for_user(&alice).await.unwrap();
+        let sid = "staff-lines";
+        owner
+            .put(
+                &format!("session:{sid}"),
+                &json!({"id":sid,"agent_id":"shared_default","status":"active",
+                    "conversation_privacy":"operator_reviewable"}),
+            )
+            .await
+            .unwrap();
+        app.store
+            .register_shared_session(&alice, sid, "shared_default")
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            assert!(join(Extension(app.clone()), Path(sid.into())).await.is_ok());
+        }
+        let session = record(&owner, sid).await;
+        let (name, role) = chat_people::speaker(&session, "admin").unwrap();
+        assert_eq!(role, chat_people::STAFF);
+        let joined = format!("{name} joined this chat");
+        assert_eq!(lines(&owner, sid, &joined).await, 1);
+        assert_eq!(
+            take_out(&app, "admin", sid, "admin").await.0,
+            StatusCode::OK
+        );
+        let session = record(&owner, sid).await;
+        assert!(session["operator_joined"].get("admin").is_none());
+        assert!(!chat_people::others_involved(&session));
+        assert!(join(Extension(app.clone()), Path(sid.into())).await.is_ok());
+        assert_eq!(lines(&owner, sid, &joined).await, 2);
+    }
+    /// The counts an owner sees before turning sharing off name nobody and are for staff only.
+    #[tokio::test]
+    async fn staff_alone_read_how_many_people_joined() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let bob = active_user(&app, "count-bob").await;
+        let eve = active_user(&app, "count-eve").await;
+        let one = shareable_chat(&app).await;
+        let two = shareable_chat(&app).await;
+        for (sid, user) in [(&one, &bob), (&one, &eve), (&two, &bob)] {
+            app.store.shared_join(sid, user).await.unwrap();
+        }
+        let url = "/agents/shared_default/shared-people";
+        assert_eq!(
+            ask(&app, "admin", "GET", url, Value::Null).await,
+            (StatusCode::OK, json!({"people":2,"chats":2}))
+        );
+        assert_eq!(
+            ask(&app, &bob, "GET", url, Value::Null).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    /// People who joined before the chat kept its own record of them are added to it once,
+    /// without a line.
+    #[tokio::test]
+    async fn earlier_joins_are_recorded_once_without_a_line() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let bob = active_user(&app, "older-bob").await;
+        let sid = shareable_chat(&app).await;
+        app.store.shared_join(&sid, &bob).await.unwrap();
+        app.store.delete("shared_people_backfilled").await.unwrap();
+        let before = app.store.chat_snapshot(&sid).await.unwrap().0.len();
+        app.store.backfill_shared_directory().await.unwrap();
+        assert!(chat_people::is_joined(
+            &record(&app.store, &sid).await,
+            &bob
+        ));
+        assert_eq!(app.store.chat_snapshot(&sid).await.unwrap().0.len(), before);
+        // Done once: a later start does not bring back someone recorded as gone.
+        app.store
+            .publish_shared_change(
+                &sid,
+                &bob,
+                "Bob",
+                chat_people::PARTICIPANT,
+                "Admin",
+                PersonChange::Left,
+            )
+            .await
+            .unwrap();
+        app.store.backfill_shared_directory().await.unwrap();
+        assert!(!chat_people::is_joined(
+            &record(&app.store, &sid).await,
+            &bob
+        ));
     }
 }

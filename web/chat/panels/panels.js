@@ -63,9 +63,11 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     actions.beginRuns();
     for (const run of relevant) {
       const cancel = () => client.cancel(run.id, { client_request_id: key('cancel:' + run.id) }).then(refresh);
-      if (run.pending && run.status === 'waiting_approval' && run.pending.id && run.pending.can_decide !== false) {
+      if (run.pending && run.status === 'waiting_approval' && run.pending.id) {
         const p = run.pending;
-        if (!announced.has(p.id)) { announced.add(p.id); announce('Approval needed: ' + (p.name || 'a tool call')); }
+        // Someone who may not decide sees the same card greyed, with who it waits for.
+        const said = p.can_decide === false ? p.waiting_message || 'Waiting for the chat owner to decide' : 'Approval needed: ' + (p.name || 'a tool call');
+        if (!announced.has(p.id)) { announced.add(p.id); announce(said); }
         actions.showTool({
           approval: p, run, active, agentId: run.agent_id, expanded: expandedApprovals,
           decide: async (decision, extra = {}) => {
@@ -79,7 +81,7 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
         continue;
       }
       actions.showRun({
-        run, active, canControl: true, expanded: expandedRecovery, renderRecovery: createRecoveryDetails, cancel,
+        run, active, canControl: run.can_stop !== false, expanded: expandedRecovery, renderRecovery: createRecoveryDetails, cancel,
         recover: async (decision, output, call_id) => {
           await client.recover(run.id, { decision, output, ...(call_id ? { call_id } : {}), client_request_id: key('recovery:' + run.id) });
           await refresh();
@@ -168,8 +170,11 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     card.dataset.componentId = spec.id;
     card.dataset.componentRevision = String(row.revision);
     if (typeof row.run_id === 'string') card.dataset.componentRun = row.run_id;
+    const others = (reply || replyForm) && !spec.lifecycle?.user_state && row.can_answer === false;
+    if (others) lockForOthers(body);
     const panel = createChatAction({ title: spec.title || (reply ? 'Choice' : replyForm ? 'Form' : 'Session display'), body });
     if (reply || replyForm) panel.classList.add('v3-reply-panel');
+    if (others) panel.classList.add('is-waiting');
     if (spec.lifecycle?.user_state) panel.classList.add('is-' + spec.lifecycle.user_state);
     // An answered form leaves a short note where it was asked; its completed copy stands in for the
     // user's answer message (left out of the transcript), on the user side where they answered.
@@ -240,12 +245,15 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
       },
     });
     body.append(form);
+    const others = !state && row.can_answer === false;
+    if (others) lockForOthers(body);
     const card = document.createElement('div');
     card.className = 'chat-panel-card';
     card.dataset.componentId = spec.id;
     card.dataset.componentRevision = String(row.revision);
     const panel = createChatAction({ title: spec.title || 'Audit card', body });
     panel.classList.add('v3-reply-panel', 'v3-audit-card');
+    if (others) panel.classList.add('is-waiting');
     if (state) panel.classList.add('is-' + state);
     card.append(panel);
     if (typeof row.created_at === 'number') card.dataset.componentCreated = String(row.created_at);
@@ -278,6 +286,16 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   /* Why a message was not sent, until the next send or Dismiss; `retry`, when given, adds a Retry button. */
   function sendError(message, retry) { actions.showSendError({ message, retry }); }
   return { runs, components, credential, access, site, reports, sendError, clearSendError: actions.clearSendError, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
+}
+
+/** A panel shown to someone else: readable, with every control off and who may answer it below. */
+function lockForOthers(body) {
+  // The arrows of a paged form only turn its pages.
+  for (const control of body.querySelectorAll('button:not(.v3-reply-chev), input, select, textarea')) {
+    control.disabled = true;
+    control.setAttribute('aria-disabled', 'true');
+  }
+  body.append(Object.assign(document.createElement('p'), { className: 'chat-action-waiting', textContent: 'Only the chat owner or the person this was shown to can answer it' }));
 }
 
 /** The browser's time zone for a run started by an answer, as typed messages send it. */

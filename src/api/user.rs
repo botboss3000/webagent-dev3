@@ -461,11 +461,11 @@ async fn session_delete(
         .into_response()
 }
 /// The Broker chip's session scope: anyone who can view the session reads it; clearing,
-/// stopping and cancelling need send access (broker actions also check Administrator
-/// ability permissions).
+/// stopping, cancelling and auditing again are the chat owner's (broker actions also check
+/// Administrator ability permissions).
 async fn chip_app(app: App, sid: &str, write: bool) -> Result<App, crate::ApiError> {
     let app = session_app(app, sid).await?;
-    guard_access(&app, write, false)?;
+    guard_access(&app, write, write)?;
     Ok(app)
 }
 /// The chat's task panel: anyone who can view the session reads its task list; anyone who
@@ -693,7 +693,7 @@ async fn build_task_detail(
 ) -> Response {
     match chip_app(app, &sid, false).await {
         Ok(app) => {
-            let can_write = guard_access(&app, true, false).is_ok();
+            let can_write = guard_access(&app, true, true).is_ok();
             crate::api::build_tasks::detail(&app, &sid, &task_id, can_write)
                 .await
                 .into_response()
@@ -1116,15 +1116,10 @@ async fn approval(
             if run["pending"]["id"] != id {
                 continue;
             }
-            let owner = run
-                .pointer("/pending/authorization/owner_user_id")
-                .and_then(Value::as_str)
-                .or_else(|| run["requester_user_id"].as_str())
-                .unwrap_or(candidate.store.current_user_id());
-            if owner != actor {
+            if !crate::shared_projection::may_decide(&candidate) {
                 return crate::ApiError(
                     axum::http::StatusCode::FORBIDDEN,
-                    "Only the requesting credential owner can authorize this action".into(),
+                    crate::shared_projection::OWNER_DECIDES.into(),
                 )
                 .into_response();
             }
@@ -1432,6 +1427,10 @@ async fn session_background(Extension(app): Extension<App>, Path(sid): Path<Stri
     if let Err(e) = guard_access(&app, false, false) {
         return e.into_response();
     }
+    // What runs on the owner's behalf is the owner's to see.
+    if crate::shared_chat::actor(&app) != app.store.current_user_id() {
+        return Json(serde_json::json!({"count":0,"processes":[]})).into_response();
+    }
     crate::api::session_stop::background(State(app), Path(sid))
         .await
         .into_response()
@@ -1453,8 +1452,7 @@ async fn session_stop(
         .await
         .into_response()
 }
-/// Records the dismissal of a reply panel; anyone who may send in the session may do it,
-/// as clicking an option would. After a form the agent goes on by itself; for another panel it
+/// Records the dismissal of a reply panel, by whoever may answer it. After a form the agent goes on by itself; for another panel it
 /// reads a note with its next message.
 async fn component_dismiss(
     Extension(app): Extension<App>,
@@ -1479,10 +1477,15 @@ async fn component_dismiss(
         .into_response();
     }
     let title = match app.store.base_component(&sid, &cid).await {
-        Ok(Some(panel)) => panel["artifact"]["title"]
-            .as_str()
-            .unwrap_or("a panel")
-            .to_owned(),
+        Ok(Some(panel)) => {
+            if let Err(error) = crate::api::panel_answer::allow_answer(&app, &panel).await {
+                return error.into_response();
+            }
+            panel["artifact"]["title"]
+                .as_str()
+                .unwrap_or("a panel")
+                .to_owned()
+        }
         Ok(None) => return Json(serde_json::json!({"dismissed":false})).into_response(),
         Err(error) => {
             return crate::ApiError(axum::http::StatusCode::BAD_REQUEST, error.to_string())
@@ -1504,7 +1507,7 @@ async fn component_dismiss(
         }
     }
 }
-/// The user's answer to a reply panel, admitted as their message; send access as above.
+/// The user's answer to a reply panel, admitted as their message; the same people as above.
 async fn component_answer(
     Extension(app): Extension<App>,
     Path((sid, cid)): Path<(String, String)>,

@@ -324,7 +324,8 @@ impl SessionNamingStoreExt for Store {
         let text = message["content"].as_str().unwrap_or("");
         session["title"] = json!(webagent_chat::naming::fallback(text));
         let source = if text.trim().is_empty() {
-            message["context_content"].as_str().unwrap_or("Attachments")
+            let read = message["context_content"].as_str().unwrap_or("Attachments");
+            webagent_engine::runtime::speakers::unlabelled(read)
         } else {
             text
         };

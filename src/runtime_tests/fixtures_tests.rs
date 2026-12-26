@@ -357,6 +357,25 @@ pub(crate) async fn set_tool_permission(app: &App, name: &str, permission: acces
     );
 }
 
+/// Switch whether the default agent allows sharing chats.
+pub(crate) async fn share_chats(app: &App, on: bool) {
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
+        .fetch_one(&app.store.agent_pool)
+        .await
+        .unwrap();
+    let mut metadata = app.store.unseal(&raw).unwrap();
+    metadata["shared_chat"] = serde_json::to_value(crate::shared_chat::SharedChatPolicy {
+        shareable: on,
+        ..Default::default()
+    })
+    .unwrap();
+    sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id='shared_default'")
+        .bind(app.store.seal_agent(&metadata).unwrap())
+        .execute(&app.store.agent_pool)
+        .await
+        .unwrap();
+}
+
 /// Turn ability `id` on at the default agent's operator level (split-out abilities are off by default).
 pub(crate) async fn enable_ability(app: &App, id: &str) {
     let levels = app.store.capability_levels("shared_default").await.unwrap();

@@ -585,41 +585,92 @@ pub(crate) async fn command(
     Path((id, action)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Api {
-    let req = required(&body, "client_request_id", 128)?;
+    let (row, whose) = run_command(&app, &id, &action, &body, false).await?;
+    // The owner stopped another person's run while an action of it was under way: that person may
+    // be gone, so nobody could review it and it would hold the chat. The run ends; the action's
+    // unknown outcome stays recorded on it.
+    if action == "cancel" && whose == Whose::Theirs && row["status"] == "recovery" {
+        let end = json!({"client_request_id":"stopped-by-owner","decision":"abandon"});
+        let (row, _) = run_command(&app, &id, "recovery", &end, true).await?;
+        return Ok(Json(row));
+    }
+    Ok(Json(row))
+}
+/// Stops `run_id` with the chat owner's right, whoever asked for it, so that nothing of it is
+/// left waiting for someone. `app` acts on the chat owner's store.
+pub(crate) async fn stop_run_as_owner(
+    app: &App,
+    run_id: &str,
+) -> std::result::Result<Value, ApiError> {
+    let mut owner = app.clone();
+    owner.chat_actor = None;
+    owner.chat_access = None;
+    let Json(run) = command(
+        State(owner),
+        Path((run_id.to_owned(), "cancel".to_owned())),
+        Json(json!({"client_request_id":"stopped-by-owner"})),
+    )
+    .await?;
+    Ok(run)
+}
+/// Whether the run a command acts on was asked for by the person acting.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Whose {
+    Own,
+    Theirs,
+}
+/// [`command`] without its follow-up: the run as this reader sees it, and whose it is.
+/// `for_requester` lets the owner end another person's run in that person's place.
+async fn run_command(
+    app: &App,
+    id: &str,
+    action: &str,
+    body: &Value,
+    for_requester: bool,
+) -> std::result::Result<(Value, Whose), ApiError> {
+    let req = required(body, "client_request_id", 128)?;
     let _guard = app.gate.lock().await;
     // LONG-RUN S1/S2: only looked at (who may act), so the shared copy, or the run without its
     // history; the run this command changes is read in full below.
     let stored = app
-        .run_fields(&id)
+        .run_fields(id)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
+    let actor = crate::shared_chat::actor(app);
+    let owner = app.store.current_user_id();
+    let whose = if stored["requester_user_id"].as_str().unwrap_or(owner) == actor {
+        Whose::Own
+    } else {
+        Whose::Theirs
+    };
+    if action == "cancel" && whose == Whose::Theirs && actor != owner {
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Only the chat owner or the person who asked can stop this".into(),
+        ));
+    }
     let requester = stored
         .pointer("/pending/authorization/owner_user_id")
         .and_then(Value::as_str)
         .or_else(|| stored["requester_user_id"].as_str())
-        .unwrap_or(app.store.current_user_id());
-    if matches!(action.as_str(), "resume" | "recovery")
-        && requester != crate::shared_chat::actor(&app)
-    {
+        .unwrap_or(owner);
+    if matches!(action, "resume" | "recovery") && requester != actor && !for_requester {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
             "Only the requesting user can reconcile or resume their run".into(),
         ));
     }
-    let receipt_key = format!(
-        "receipt:run:{id}:{action}:{}:{req}",
-        crate::shared_chat::actor(&app)
-    );
+    let receipt_key = format!("receipt:run:{id}:{action}:{actor}:{req}");
     if let Some(r) = app.store.get(&receipt_key).await? {
-        if r["digest"] != digest(&body) {
+        if r["digest"] != digest(body) {
             return Err(conflict("Identifier reused"));
         }
         let mut views = vec![r["result"].clone()];
-        crate::shared_projection::runs(&app, &mut views).await?;
-        return Ok(Json(views.remove(0)));
+        crate::shared_projection::runs(app, &mut views).await?;
+        return Ok((views.remove(0), whose));
     }
     let mut run = app
-        .run(&id)
+        .run(id)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
     if let Some(expected) = body.get("expected_run_revision") {
@@ -635,7 +686,7 @@ pub(crate) async fn command(
             "Participation changed; send fresh instructions rather than restarting withdrawn work",
         ));
     }
-    match action.as_str() {
+    match action {
         // doc: message-policy#stop
         "cancel" => {
             // Storage fences finished runs; report the race instead of a storage failure.
@@ -643,7 +694,7 @@ pub(crate) async fn command(
                 return Err(conflict("Run already finished"));
             }
             run["component_pause"] = Value::Null;
-            if let Some(token) = app.active.lock().await.get(&id) {
+            if let Some(token) = app.active.lock().await.get(id) {
                 token.cancel();
             }
             if !terminal(status(&run)) {
@@ -719,7 +770,7 @@ pub(crate) async fn command(
             // chat or the model's context. The endpoint's own checks (ownership, uncertainty,
             // state, the session's other runs) have already passed at this point.
             let plans = super::message_admission::resume_model_plans(
-                &app,
+                app,
                 run["session_id"].as_str().unwrap_or_default(),
                 run["agent_id"].as_str().unwrap_or("shared_default"),
             )
@@ -779,7 +830,7 @@ pub(crate) async fn command(
             // now: reads run again, low-risk writes settle as outcome unknown, and only
             // high-risk writes stay for review.
             let mut settled_all = false;
-            if run["batch"].is_array() && !app.active.lock().await.contains_key(&id) {
+            if run["batch"].is_array() && !app.active.lock().await.contains_key(id) {
                 if let Some(items) = run["batch"].as_array_mut() {
                     for item in items {
                         if item["state"] == "executing"
@@ -841,7 +892,7 @@ pub(crate) async fn command(
                         run["batch"][idx]["result"] = Value::Null;
                     }
                     Some("accept") => {
-                        let output = required(&body, "output", 1048576)?;
+                        let output = required(body, "output", 1048576)?;
                         run["batch"][idx]["result"] =
                             json!({"status":"reconciled","output":output});
                         run["batch"][idx]["state"] = json!("done");
@@ -876,7 +927,7 @@ pub(crate) async fn command(
                         run["uncertain"] = json!(false);
                     }
                     Some("accept") => {
-                        let output = required(&body, "output", 1048576)?;
+                        let output = required(body, "output", 1048576)?;
                         append_tool(&mut run, &json!({"status":"reconciled","output":output}))?;
                         run["status"] = json!(if app.shutoff().await? {
                             "stopped"
@@ -904,7 +955,7 @@ pub(crate) async fn command(
     // admission that counts after this sees it; without the limits' check, so a resume is
     // never refused (the run waits its turn at claim). If this fails nothing is written: the
     // run stays as it was and the same action can be sent again.
-    if matches!(action.as_str(), "resume" | "recovery")
+    if matches!(action, "resume" | "recovery")
         && matches!(status(&run), "queued" | "waiting_external")
     {
         app.store.retake_requester_slot(&run).await?;
@@ -912,8 +963,8 @@ pub(crate) async fn command(
     let result = public_run(&run);
     let resolved = action == "recovery" && status(&run) != "recovery";
     let documents = vec![
-        (key("run", &id), run),
-        (receipt_key, json!({"digest":digest(&body),"result":result})),
+        (key("run", id), run),
+        (receipt_key, json!({"digest":digest(body),"result":result})),
     ];
     let session = result["session_id"]
         .as_str()
@@ -959,8 +1010,8 @@ pub(crate) async fn command(
         }
     }
     let mut views = vec![result];
-    crate::shared_projection::runs(&app, &mut views).await?;
-    Ok(Json(views.remove(0)))
+    crate::shared_projection::runs(app, &mut views).await?;
+    Ok((views.remove(0), whose))
 }
 /// The next live-stream batch after `cursor`, projected for `reader` exactly as the chat read
 /// is (`reader_messages`, which also drops operator-only notice details), with the reader's
@@ -1101,7 +1152,7 @@ mod shared_command_projection_tests {
         );
     }
     #[tokio::test]
-    async fn another_participant_can_stop_but_cannot_resume_or_read_owner_approval() {
+    async fn another_persons_run_is_stopped_by_the_owner_only_and_resumed_by_nobody_else() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let sid = crate::runtime_tests::conversation(&app).await;
         let rid = crate::runtime_tests::queued(&app, &sid).await;
@@ -1120,14 +1171,18 @@ mod shared_command_projection_tests {
         .await
         .unwrap_err();
         assert_eq!(error.0, StatusCode::FORBIDDEN);
-        for _ in 0..2 {
-            let Json(result) = command(
-                State(bob.clone()),
+        let stop = |app: App| {
+            command(
+                State(app),
                 Path((rid.clone(), "cancel".into())),
                 Json(json!({"client_request_id":"stop"})),
             )
-            .await
-            .unwrap();
+        };
+        assert_eq!(stop(bob).await.unwrap_err().0, StatusCode::FORBIDDEN);
+        assert_eq!(app.run(&rid).await.unwrap()["status"], "paused");
+        for _ in 0..2 {
+            let Json(result) = stop(app.clone()).await.unwrap();
+            assert_eq!(result["status"], "cancelled");
             assert_eq!(result["can_decide"], false);
             assert!(result["pending"].is_null());
             assert!(!result.to_string().contains("owner-only"));

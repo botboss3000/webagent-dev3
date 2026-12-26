@@ -381,20 +381,11 @@ fn recovery_walks_unsettled_batch_items_and_requeues_reads() {
 }
 
 #[test]
-fn ownership_and_new_intent_confirmation_belong_to_the_requester() {
+fn ownership_belongs_to_the_requester() {
     let action = json!({"requester":"u","tool":"edit_own_prompt","resource":"agent:a"});
     assert!(outcome::owned_by(&action, "u", "a"));
     assert!(!outcome::owned_by(&action, "v", "a"));
     assert!(!outcome::owned_by(&action, "u", "b"));
-    let run = json!({"requester_user_id":"u","pending":{"new_intent_confirmation":true}});
-    assert!(outcome::may_confirm_new_intent(&run, "owner", "u"));
-    assert!(!outcome::may_confirm_new_intent(&run, "owner", "v"));
-    let plain = json!({"pending":{}});
-    assert!(outcome::may_confirm_new_intent(&plain, "owner", "v"));
-    let defaulted = json!({"pending":{"new_intent_confirmation":true}});
-    assert!(outcome::may_confirm_new_intent(
-        &defaulted, "owner", "owner"
-    ));
 }
 
 #[tokio::test]

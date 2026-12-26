@@ -64,6 +64,9 @@
 @media (hover:hover){.chat-action-action:not(.chat-action-approve):hover:not(:disabled){background:color-mix(in oklab,var(--fg-1) 8%,transparent)}.chat-action-approve:hover:not(:disabled){filter:brightness(1.08)}}
 .chat-action-action:active:not(:disabled){transform:scale(.97)}
 .chat-action-action:disabled{opacity:.5;cursor:wait}
+/* A card waiting for someone else: greyed controls, and who it waits for. */
+.chat-action.is-waiting :is(button,input,select,textarea):disabled{opacity:.5;cursor:not-allowed}
+.chat-action .chat-action-waiting{color:var(--fg-3);font-size:12.5px}
 .chat-action-detail-toggle:focus-visible,.chat-action-action:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
 .chat-action pre{box-sizing:border-box;max-width:100%;max-height:120px;margin:8px 0;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--ap-radius-inner,12px);background:var(--bg-1);color:var(--fg-1);font-size:12px;line-height:1.45;white-space:pre-wrap;overflow:auto;text-align:left}
 .chat-action pre[hidden]{display:none}

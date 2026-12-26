@@ -200,7 +200,12 @@ impl<
         let (sid, mut visibility, state, mode) = match chat {
             ListFor::Chat(sid) => {
                 let (_, visibility, state) = self.ability_controls_for(sid, requester).await?;
-                (sid, visibility, state, self.session_mode(sid).await?)
+                (
+                    sid,
+                    visibility,
+                    state,
+                    self.session_mode_for(sid, requester).await?,
+                )
             }
             ListFor::New { mode } => {
                 let (visibility, state, mode) =

@@ -1754,7 +1754,7 @@ async fn run_rows_project_alike_from_a_view_with_or_without_its_requester() {
         }
         run
     };
-    // A pending approval another participant owns, a failed run with a private error and a
+    // A pending approval of another participant, a failed run with a private error and a
     // finished run with attachments.
     let pending = save(variant(
         "alice",
@@ -1833,7 +1833,13 @@ async fn run_rows_project_alike_from_a_view_with_or_without_its_requester() {
         );
         assert!(with.iter().all(|r| r.get("requester_user_id").is_none()));
         let approval = row(&with, &pending);
-        assert_eq!(approval["can_decide"], *name == "alice", "{name}");
+        // Only the chat's owner decides; the input of a call with Alice's credential is hers.
+        assert_eq!(approval["can_decide"], *name == "owner", "{name}");
+        assert_eq!(
+            approval["can_stop"],
+            matches!(*name, "owner" | "alice"),
+            "{name}"
+        );
         if *name != "alice" {
             assert!(!approval.to_string().contains("owner-only"), "{name}");
         }

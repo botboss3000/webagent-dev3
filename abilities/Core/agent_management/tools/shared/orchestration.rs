@@ -129,19 +129,34 @@ pub async fn reach(host: &dyn NativeHost, sid: &str) -> Result<PersonalReach> {
     Ok(crate::personal_reach(host, sid).await?.0)
 }
 
-/// Whether `agent` is owner-private (not shareable, viewable or joinable by
-/// administrators), admitted for the storage owner and within `reach`.
+/// Whether `agent` is owner-private (its chats not viewable or joinable by administrators),
+/// admitted for the storage owner and within `reach`. An agent that allows sharing chats is:
+/// the chats that are shared are left out one by one ([`shared`]).
 async fn private_admitted(
     host: &dyn NativeHost,
     reach: &PersonalReach,
     agent: &str,
 ) -> Result<bool> {
     let policy = host.shared_chat_policy(agent).await?;
-    if policy.shareable || policy.admin_view || policy.admin_join {
+    if policy.admin_view || policy.admin_join {
         return Ok(false);
     }
     let access = live_access(host, host.store().current_user_id(), agent).await?;
     Ok(access.admitted() && reach.admits(Some(&access.agent_owner_id)))
+}
+
+/// The person's chats somebody else has joined: one statement for a whole list.
+async fn joined_chats(host: &dyn NativeHost) -> Result<HashSet<String>> {
+    let store = host.store();
+    webagent_chat::shared::DirectoryRepository::new(&store.app_pool, store)
+        .joined_chats(store.current_user_id())
+        .await
+}
+
+/// Whether somebody else is or wrote in `session`: one of the `joined` chats, or by its record.
+fn shared(session: &Value, joined: &HashSet<String>) -> bool {
+    session["id"].as_str().is_some_and(|id| joined.contains(id))
+        || webagent_access::chat_people::others_involved(session)
 }
 
 /// Whether session `sid`'s agent may act on `agent` for the person: its owner is within the
@@ -257,7 +272,9 @@ pub async fn in_scope(host: &dyn NativeHost, sid: &str, target: &str) -> Result<
         return Err(anyhow!("invalid_arguments: Session unavailable"));
     }
     let agent = session["agent_id"].as_str().unwrap_or("shared_default");
-    if !private_admitted(host, &reach(host, sid).await?, agent).await? {
+    if !private_admitted(host, &reach(host, sid).await?, agent).await?
+        || shared(&session, &joined_chats(host).await?)
+    {
         return Err(anyhow!("invalid_arguments: Session unavailable"));
     }
     if relation(sid, &session).is_none() && !owned_scope(host, sid).await? {
@@ -278,11 +295,12 @@ pub(crate) fn own_session_refusal(sid: &str, target: &str, name: &str) -> Option
 pub async fn children(host: &dyn NativeHost, sid: &str) -> Result<Vec<Value>> {
     owner_required(host)?;
     let reach = reach(host, sid).await?;
+    let joined = joined_chats(host).await?;
     let mut items = Vec::new();
     for session in host.store().list("session:").await? {
         if session["parent_session_id"] == sid && session["status"] == "active" {
             let agent = session["agent_id"].as_str().unwrap_or("shared_default");
-            if private_admitted(host, &reach, agent).await? {
+            if !shared(&session, &joined) && private_admitted(host, &reach, agent).await? {
                 items.push(session);
             }
         }
@@ -310,11 +328,16 @@ async fn reachable(host: &dyn NativeHost, sid: &str) -> Result<(Vec<Value>, bool
     owner_required(host)?;
     let owned = owned_scope(host, sid).await?;
     let reach = reach(host, sid).await?;
+    let joined = joined_chats(host).await?;
     let mut admitted: HashMap<String, bool> = HashMap::new();
     let mut rows = Vec::new();
     for session in host.store().list("session:").await? {
         let id = session["id"].as_str().unwrap_or("");
-        if id == sid || session["status"] != "active" || hidden(&session) {
+        if id == sid
+            || session["status"] != "active"
+            || hidden(&session)
+            || shared(&session, &joined)
+        {
             continue;
         }
         let relation = relation(sid, &session);

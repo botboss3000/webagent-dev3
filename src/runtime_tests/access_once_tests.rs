@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
+use webagent_chat_host_storage::SharedChatStore;
 use webagent_storage::statement_trace;
 
 /// Every `live_access` reads the caller's membership exactly once, so statements naming
@@ -154,6 +155,13 @@ async fn merged_controls_equal_ability_controls_for_every_kind_of_caller() {
         )
         .await
         .unwrap();
+    // They are in the owner's chat, or their work there would be refused whatever their level.
+    share_chats(&app, true).await;
+    app.store
+        .register_shared_session("admin", &sid, "shared_default")
+        .await
+        .unwrap();
+    app.store.shared_join(&sid, &member).await.unwrap();
     // The member level (and the visitor level below it) hides one ability, so the member's
     // decoration differs from the owner's.
     for id in ["visitor", "member"] {
@@ -174,7 +182,8 @@ async fn merged_controls_equal_ability_controls_for_every_kind_of_caller() {
         let sid = &sid;
         let agent = &agent;
         async move {
-            let (revision, mut visibility, state) = engine.ability_controls_parts(sid).await?;
+            let (revision, mut visibility, state) =
+                engine.ability_controls_parts(sid, &user).await?;
             let access = engine.live_access_in(&user, sid, agent, None).await?;
             access.capability_level.decorate_visibility(&mut visibility);
             anyhow::Ok((

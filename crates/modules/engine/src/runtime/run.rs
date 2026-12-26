@@ -8,7 +8,7 @@ use super::ports::{
     ProviderUsage, RunObservation, RunPresentation, ScopedStorage, SessionBinding, SkillSources,
     StartupPolicy,
 };
-use super::{background_compaction, config, models::ModelRecords, Runtime};
+use super::{background_compaction, config, models::ModelRecords, speakers, Runtime};
 use crate::context::abilities::{self, Catalog};
 use crate::gates::protocol as gate_protocol;
 use crate::gates::{self as gate_registry, controls as gate_controls};
@@ -1558,7 +1558,12 @@ impl<
         // A reply that asks the user without a form gets one reminder per turn; never a block.
         if !asking && run["form_hint"] != true {
             let plan = app
-                .session_mode(sid)
+                .session_mode_for(
+                    sid,
+                    run["requester_user_id"]
+                        .as_str()
+                        .unwrap_or(app.store.current_user_id()),
+                )
                 .await
                 .is_ok_and(|mode| mode["execution_mode"] == "plan");
             if let Some(nudge) = form_hint(&reply_text(output), plan) {
@@ -1783,6 +1788,7 @@ impl<
                 config
                     .prompt_for(&plan, &summary_source)
                     .or_else(|_| config.prompt_for(&plan, &plan.source))
+                    .map(|prompt| speakers::keep_names(prompt, plan.summarized(&plan.source)))
             };
             let prompt = match render(config) {
                 Ok(prompt) => {
@@ -2634,15 +2640,13 @@ impl<
             }
             return Ok(std::ops::ControlFlow::Continue(None));
         }
-        let (mode_revision, visibility, ability_state) = app
-            .ability_controls_for(
-                &sid,
-                run["requester_user_id"]
-                    .as_str()
-                    .unwrap_or(app.store.current_user_id()),
-            )
-            .await?;
-        let mode = app.session_mode(&sid).await?;
+        let requester = run["requester_user_id"]
+            .as_str()
+            .unwrap_or(app.store.current_user_id())
+            .to_owned();
+        let (mode_revision, visibility, ability_state) =
+            app.ability_controls_for(&sid, &requester).await?;
+        let mode = app.session_mode_for(&sid, &requester).await?;
         // Shadow (P1): these inputs against the step's revision answer; never decides.
         app.shadow_check_at(
             super::revision_shadow::Kind::ToolDecision,
@@ -4098,7 +4102,9 @@ impl<
                     &run["loaded_abilities"],
                     &presence,
                 );
-                let mode = app.session_mode_in(&sid, call_context.as_ref()).await?;
+                let mode = app
+                    .session_mode_in(&sid, app.actor(), call_context.as_ref())
+                    .await?;
                 // CONTEXT-ASSET-KEY: include full freshly resolved access (including
                 // grants), live bundle validity, policy, visibility, loaded state and session mode.
                 // Hash only in memory; never publish private grant data in reports.
@@ -4384,6 +4390,17 @@ impl<
                     turn: run["turns"].as_u64().unwrap_or(0),
                     call: call_number,
                 });
+                // Other people are in this chat: whose words count as the owner's.
+                if mode["shared"] == true {
+                    contributions.push(context_input::Contribution {
+                        id: "speakers".into(),
+                        source: "native_speakers".into(),
+                        lifetime: context_input::Lifetime::Call,
+                        content: speakers::STANDING.into(),
+                        turn: run["turns"].as_u64().unwrap_or(0),
+                        call: call_number,
+                    });
+                }
                 // A newly seen issue group gets one call-scoped chance to be explained.
                 let review_entry = run["run_health"]["review_pending"].clone();
                 if review_entry.is_null() {
@@ -5268,6 +5285,9 @@ impl<
                         config
                             .prompt_for(&plan, &summary_source)
                             .or_else(|_| config.prompt_for(&plan, &plan.source))
+                            .map(|prompt| {
+                                speakers::keep_names(prompt, plan.summarized(&plan.source))
+                            })
                     };
                     let single = match render(&compaction_config) {
                         Ok(prompt) if prompt.len() <= budget => Some(prompt),
@@ -5654,16 +5674,11 @@ impl<
                     }
                     // A user choice made during credential retrieval is a new envelope,
                     // not an access failure. Reassemble before sending anything upstream.
-                    let live_mode = app.session_mode(&sid).await?;
-                    let live_choice = app
-                        .store
-                        .get(&format!("session_chat_controls:{sid}"))
-                        .await?;
+                    let live_mode = app.session_mode_for(&sid, app.actor()).await?;
+                    // The requester's own choice, so another person's change restarts nothing here.
+                    let live_choice = app.session_chat_controls_for(&sid, app.actor()).await?;
                     if live_mode["revision"] != mode["revision"]
-                        || live_choice
-                            .as_ref()
-                            .and_then(|v| v["revision"].as_u64())
-                            .unwrap_or(0)
+                        || live_choice["revision"].as_u64().unwrap_or(0)
                             != current["chat_model_revision"].as_u64().unwrap_or(0)
                     {
                         drop(sender);
@@ -6519,17 +6534,12 @@ impl<
                     return Ok(());
                 }
                 // Refresh choices which arrived during credential retrieval before dispatch.
-                let live_mode = app.session_mode(&sid).await?;
+                let live_mode = app.session_mode_for(&sid, app.actor()).await?;
                 observed.mode_revision = live_mode["revision"].as_u64();
-                let live_choice = app
-                    .store
-                    .get(&format!("session_chat_controls:{sid}"))
-                    .await?;
+                // The requester's own choice, so another person's change restarts nothing here.
+                let live_choice = app.session_chat_controls_for(&sid, app.actor()).await?;
                 if live_mode["revision"] != mode["revision"]
-                    || live_choice
-                        .as_ref()
-                        .and_then(|v| v["revision"].as_u64())
-                        .unwrap_or(0)
+                    || live_choice["revision"].as_u64().unwrap_or(0)
                         != current["chat_model_revision"].as_u64().unwrap_or(0)
                 {
                     app.shadow_check_at(

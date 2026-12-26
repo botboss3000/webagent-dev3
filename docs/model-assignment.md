@@ -75,6 +75,8 @@ The agent's `model_levels` document (`PATCH /api/v3/agents/{id}/chat-config/mode
 holds a sparse record per level below Operator: `entry_ids` (the roster models it may use),
 `standard` and `mode_models` (what its chats start on) and `max_effort`. A level with nothing of its
 own is as the level above it, and never has more (`crates/modules/models/src/levels.rs`).
+In a chat with several people each person has their own saved pick, which serves their own requests only
+([shared-conversations.md](shared-conversations.md)).
 For a person's own chat, admission, resume, a model change during a run and the model picker resolve
 from the roster narrowed to that level: other models are gone, also as backups; without an allowed
 default the first allowed text model serves; each model's effort stays within the highest. A saved

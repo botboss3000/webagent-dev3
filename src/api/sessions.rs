@@ -412,8 +412,11 @@ pub(crate) async fn session_ability_set(
                     .any(|v| v.as_str() == Some(ability_id.as_str()))
         }
     };
+    let owner = app.store.current_user_id();
+    let person = crate::shared_chat::actor(&app);
     if unchanged {
-        if desired == "suppressed" {
+        // The chat's shell and browser are not this person's to close when they are not the owner.
+        if desired == "suppressed" && person == owner {
             drop(guard);
             phase3_api::stop_session_runs(&app, &id).await?;
         }
@@ -440,9 +443,21 @@ pub(crate) async fn session_ability_set(
     state["revision"] = json!(state["revision"].as_u64().unwrap() + 1);
     // The change applies at the next step (docs/tool-policy.md): a waiting approval stays
     // open and is decided against the new state when given, and running work is not stopped.
-    let docs = vec![(key("session_ability_state", &id), state.clone())];
+    let state_key = key("session_ability_state", &id);
+    let record = webagent_access::chat_people::choices_put(
+        app.store.get(&state_key).await?.as_ref(),
+        default_session_abilities(),
+        owner,
+        person,
+        state.clone(),
+    );
     app.store
-        .atomic_docs_event(docs, &id, "session_abilities_changed", &state)
+        .atomic_docs_event(
+            vec![(state_key, record)],
+            &id,
+            "session_abilities_changed",
+            &crate::api::chat_sessions::shared_payload(person == owner, &state),
+        )
         .await?;
     Ok(Json(state))
 }

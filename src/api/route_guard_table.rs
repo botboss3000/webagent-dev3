@@ -43,6 +43,8 @@ DELETE /api/v3/sessions/{id}/callback
 DELETE /api/v3/sessions/{id}/memories/{mid}
 DELETE /api/v3/sessions/{sid}/help
 DELETE /api/v3/sessions/{sid}/invitations/{id}
+DELETE /api/v3/sessions/{sid}/people/{user}
+DELETE /api/v3/sessions/{sid}/queued/{message_id}
 DELETE /api/v3/usage/models/analytics
 GET /admin/events
 GET /admin/events/stream
@@ -129,6 +131,7 @@ GET /api/v3/agents/{id}/model
 GET /api/v3/agents/{id}/repository-connections
 GET /api/v3/agents/{id}/saved-approvals
 GET /api/v3/agents/{id}/saved-scripts
+GET /api/v3/agents/{id}/shared-people
 GET /api/v3/agents/{id}/shared-sessions
 GET /api/v3/agents/{id}/slots
 GET /api/v3/agents/{id}/slots/{name}

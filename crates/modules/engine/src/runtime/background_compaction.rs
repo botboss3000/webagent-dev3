@@ -181,11 +181,12 @@ pub fn fork_message(plan: &Plan, history: &[Value], config: &Config) -> String {
             &format!("(not repeated here: the conversation items above, {start}, {end})"),
         );
     let whole = if plan.whole { WHOLE_SESSION } else { "" };
-    format!(
+    let message = format!(
         "Context maintenance, not a user request: pause the task and write one summary block \
          of earlier conversation items. Do not call any tools and do not continue the task in \
          this reply.\n\n{instructions}{whole}"
-    )
+    );
+    super::speakers::keep_names(message, &history[plan.first..plan.drop_until])
 }
 
 /// What a whole-session summary (Compact now with a note) must cover, added to the prompt

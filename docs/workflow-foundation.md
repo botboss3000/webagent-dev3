@@ -449,9 +449,12 @@ Interrupted workloads retain charged reservations and never replay. Profiling
 outputs remain untrusted evidence rather than instructions.
 
 ## Shared conversations and participation
+Who may do what in such a chat is in [shared-conversations.md](shared-conversations.md).
+
 The application plane owns shared session directory, participants, hashed single-use
 invitations, invitation signing secret, bounded observation audit and requester run
-reservations. Reservations atomically enforce account run ceilings across canonical
+reservations. The people of a chat with their names, and whether they wrote, are kept in the owner's
+session record. Reservations atomically enforce account run ceilings across canonical
 owners, reconcile legacy active work, and release only after a durable terminal
 outcome. Stable retry IDs retain uncertain admissions without freeing capacity
 merely because a canonical write is absent. Canonical chat,
@@ -476,8 +479,8 @@ documents, bound to the authenticated requester. Authorization records bind acco
 credential version, arguments and current execution restrictions. No invitation,
 observer role, agent mode, or model-selected user ID delegates that authority.
 Tool results remain internal execution records and are not automatically published
-as chat messages. Owner-only approval projections expose actionable detail only
-to the credential owner.
+as chat messages. The chat's owner decides every approval. Approval projections show a call's input to
+its requester and the owner only, and another person's credential call to the owner by tool name only.
 
 Help request/cancel/resolution transitions and retry receipts commit with staged
 metadata-only outbound events in the canonical user database. The existing outbox

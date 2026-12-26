@@ -74,11 +74,11 @@ impl<
             return None;
         }
         // The order of `ability_controls_for`: mode, visibility, state.
-        let mode = self.session_mode(sid).await.ok()?;
+        let mode = self.session_mode_for(sid, requester).await.ok()?;
         let mode_revision = mode["revision"].as_u64()?;
         let mut visibility = self.session_agent_abilities(sid).await.ok()?;
         access.capability_level.decorate_visibility(&mut visibility);
-        let ability_state = self.session_ability_state(sid).await.ok()?;
+        let ability_state = self.session_ability_state_for(sid, requester).await.ok()?;
         Some(CallContext {
             requester: requester.to_owned(),
             session_id: sid.to_owned(),
@@ -102,11 +102,16 @@ impl<
             _ => self.ability_controls_for(sid, requester).await,
         }
     }
-    /// `session_mode`, answered by `context` when it was read for this session.
-    pub async fn session_mode_in(&self, sid: &str, context: Option<&CallContext>) -> Result<Value> {
+    /// `session_mode_for`, answered by `context` when it was read for this pair.
+    pub async fn session_mode_in(
+        &self,
+        sid: &str,
+        requester: &str,
+        context: Option<&CallContext>,
+    ) -> Result<Value> {
         match context {
-            Some(context) if context.session_id == sid => Ok(context.mode.clone()),
-            _ => self.session_mode(sid).await,
+            Some(context) if context.answers(sid, requester) => Ok(context.mode.clone()),
+            _ => self.session_mode_for(sid, requester).await,
         }
     }
     /// The plain revisions behind an access decision for (`requester`, `sid`, `agent_id`);

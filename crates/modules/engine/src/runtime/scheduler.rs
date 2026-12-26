@@ -181,8 +181,8 @@ impl<
             // A modes or Main Chat error still invalidates the waiting call, as when
             // `ability_controls` read the full mode (statement reduction S2 item 3).
             let controls = async {
-                let controls = actor_app.ability_controls(&sid).await?;
-                actor_app.session_mode(&sid).await?;
+                let controls = actor_app.ability_controls_for(&sid, requester).await?;
+                actor_app.session_mode_for(&sid, requester).await?;
                 anyhow::Ok(controls)
             }
             .await;
@@ -248,7 +248,12 @@ impl<
         if status(&run) != "waiting_approval"
             || run["pending"]["state"] != "waiting"
             || !app
-                .session_mode(&sid)
+                .session_mode_for(
+                    &sid,
+                    run["requester_user_id"]
+                        .as_str()
+                        .unwrap_or(app.store.current_user_id()),
+                )
                 .await
                 .is_ok_and(|mode| mode["execution_mode"] == "auto")
         {

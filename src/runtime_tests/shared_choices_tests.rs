@@ -1,0 +1,406 @@
+//! A conversation with more than one person in it (docs/shared-conversations.md): each keeps their
+//! own mode, model and abilities, Auto is off, and turning sharing off closes it to those who joined.
+use super::*;
+use crate::store::shared_chat::{PersonChange, SharedSessionStoreExt};
+use webagent_access::chat_people;
+#[allow(unused_imports)]
+use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
+use webagent_chat_host_storage::SharedChatStore;
+
+/// An active account with the Member level on the default agent when `member`, else none.
+pub(super) async fn person(app: &App, name: &str, member: bool) -> String {
+    let id = app
+        .store
+        .create_user_account(name, "fixture-only-password-hash")
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&id, 1, access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    if member {
+        app.store
+            .assign_agent_membership(
+                "admin",
+                &id,
+                "shared_default",
+                access::Relationship::Member,
+                false,
+                0,
+            )
+            .await
+            .unwrap();
+    }
+    id
+}
+
+/// `user` comes into the owner's chat, as an accepted invitation lets them in.
+pub(super) async fn join(app: &App, sid: &str, user: &str) {
+    app.store
+        .register_shared_session("admin", sid, "shared_default")
+        .await
+        .unwrap();
+    change(app, sid, user, PersonChange::Joined).await;
+    app.store.shared_join(sid, user).await.unwrap();
+}
+
+pub(super) async fn change(app: &App, sid: &str, user: &str, what: PersonChange) {
+    app.store
+        .publish_shared_change(sid, user, user, chat_people::PARTICIPANT, "Admin", what)
+        .await
+        .unwrap();
+}
+
+pub(super) async fn sign_in(app: &App, user: &str) -> String {
+    let account = app.store.account_by_id(user).await.unwrap().unwrap();
+    let token = uuid();
+    app.store
+        .put(
+            &format!("auth:{}", crate::digest(&json!(token))),
+            &json!({"user_id":user,"csrf":"fixture","expires":crate::now()+3600,
+                "generation":account["generation"]}),
+        )
+        .await
+        .unwrap();
+    format!("v3_session={token}")
+}
+
+/// One request of the person signed in with `cookie` to a page of the chat.
+pub(super) async fn call(
+    app: &App,
+    cookie: &str,
+    method: &str,
+    url: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    request(app, cookie, method, &format!("sessions/{url}"), body).await
+}
+
+/// One request of the person signed in with `cookie`.
+pub(super) async fn request(
+    app: &App,
+    cookie: &str,
+    method: &str,
+    url: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let request = axum::http::Request::builder()
+        .method(method)
+        .uri(format!("/api/v3/{url}"))
+        .header("cookie", cookie)
+        .header("content-type", "application/json")
+        .header("x-csrf-token", "fixture")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 4 * 1024 * 1024)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+/// A copy of run `rid`, asked for by `requester` and waiting for an approval.
+pub(super) async fn waiting_run(app: &App, rid: &str, requester: &str) -> String {
+    let mut run = app.run(rid).await.unwrap();
+    let id = uuid();
+    run["id"] = json!(id);
+    run["requester_user_id"] = json!(requester);
+    run["status"] = json!("waiting_approval");
+    run["pending"] = json!({"id":uuid(),"name":"get_time","arguments":{},"state":"waiting"});
+    app.store.put(&format!("run:{id}"), &run).await.unwrap();
+    id
+}
+
+/// One person's mode, model and abilities leave the owner's and the owner's waiting call alone,
+/// the loop (which has no signed-in person) reads the same, and nobody is shown the others'.
+#[tokio::test]
+async fn each_person_keeps_their_own_mode_model_and_abilities() {
+    let (_root, app) = fixture().await;
+    selection_fixture(&app).await;
+    let sid = conversation(&app).await;
+    let rid = queued(&app, &sid).await;
+    share_chats(&app, true).await;
+    let bob = person(&app, "choices-bob", true).await;
+    join(&app, &sid, &bob).await;
+    let (owner_cookie, bob_cookie) = (sign_in(&app, "admin").await, sign_in(&app, &bob).await);
+    let engine = app.engine();
+    let set_mode = |cookie: String, mode: &'static str, revision: u64| {
+        let (app, url) = (app.clone(), format!("{sid}/mode"));
+        async move {
+            let body = json!({"mode":mode,"expected_revision":revision,"confirm_write":true});
+            call(&app, &cookie, "PUT", &url, body).await
+        }
+    };
+    let (status, saved) = set_mode(owner_cookie.clone(), "ask", 0).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+
+    let owners_run = waiting_run(&app, &rid, "admin").await;
+    let bobs_run = waiting_run(&app, &rid, &bob).await;
+    // Bob chose nothing yet; his first change starts his own count.
+    assert_eq!(
+        engine.session_mode_for(&sid, &bob).await.unwrap()["revision"],
+        0
+    );
+    let (status, saved) = set_mode(bob_cookie.clone(), "plan", 0).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert_eq!(saved["revision"], 1);
+    assert_eq!(app.run(&bobs_run).await.unwrap()["status"], "queued");
+    assert_eq!(
+        app.run(&owners_run).await.unwrap()["status"],
+        "waiting_approval"
+    );
+    let bobs = engine.session_mode_for(&sid, &bob).await.unwrap();
+    let owners = engine.session_mode(&sid).await.unwrap();
+    assert_eq!(
+        (&bobs["execution_mode"], &bobs["shared"]),
+        (&json!("plan"), &json!(true))
+    );
+    assert_eq!(
+        (&owners["execution_mode"], &owners["revision"]),
+        (&json!("ask"), &json!(1))
+    );
+
+    // Auto is nobody's while they share the chat.
+    assert_eq!(
+        set_mode(bob_cookie.clone(), "auto", 1).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        set_mode(owner_cookie.clone(), "auto", 1).await.0,
+        StatusCode::CONFLICT
+    );
+
+    let (status, saved) = call(
+        &app,
+        &bob_cookie,
+        "PUT",
+        &format!("{sid}/abilities/codebase_admin"),
+        json!({"state":"suppressed","expected_revision":0}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let state = engine.session_ability_state(&sid).await.unwrap();
+    assert_eq!(
+        (&state["revision"], &state["suppressed"]),
+        (&json!(0), &json!([]))
+    );
+    let state = engine.session_ability_state_for(&sid, &bob).await.unwrap();
+    assert_eq!(state["suppressed"], json!(["codebase_admin"]));
+
+    let (status, saved) = call(
+        &app,
+        &bob_cookie,
+        "PUT",
+        &format!("{sid}/model"),
+        json!({"entry_id":"two","expected_revision":0,"client_request_id":"bobs-model"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    let owners = engine.session_chat_controls(&sid).await.unwrap();
+    assert_eq!(
+        (&owners["entry_id"], &owners["revision"]),
+        (&Value::Null, &json!(0))
+    );
+    let bobs = engine.session_chat_controls_for(&sid, &bob).await.unwrap();
+    assert_eq!(
+        (&bobs["entry_id"], &bobs["revision"]),
+        (&json!("two"), &json!(1))
+    );
+
+    for cookie in [&owner_cookie, &bob_cookie] {
+        for page in ["", "/mode", "/controls", "/abilities"] {
+            let (status, shown) =
+                call(&app, cookie, "GET", &format!("{sid}{page}"), Value::Null).await;
+            assert_eq!(status, StatusCode::OK, "{page}");
+            assert!(!shown.to_string().contains("\"people\""), "{page}: {shown}");
+        }
+        let (_, controls) =
+            call(&app, cookie, "GET", &format!("{sid}/controls"), Value::Null).await;
+        let modes = controls["execution_modes"].as_array().unwrap();
+        assert!(modes.iter().all(|mode| mode["id"] != "auto"));
+    }
+}
+
+/// Another person's request for the agent's default mode is checked against their own level; the
+/// owner's is not, as before.
+#[tokio::test]
+async fn the_default_mode_is_checked_for_anyone_but_the_owner() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    share_chats(&app, true).await;
+    let guest = person(&app, "choices-visitor", false).await;
+    // The default agent takes signed-in people as members, so this one is made a visitor.
+    app.store
+        .set_agent_membership(&guest, "shared_default", access::Relationship::Caller, 0)
+        .await
+        .unwrap();
+    join(&app, &sid, &guest).await;
+    let cookie = sign_in(&app, &guest).await;
+    let default = crate::api::chat_sessions::default_mode(&app, "shared_default")
+        .await
+        .unwrap()["id"]
+        .clone();
+    let (status, _) = call(
+        &app,
+        &cookie,
+        "PUT",
+        &format!("{sid}/mode"),
+        json!({"mode":default,"expected_revision":0,"confirm_write":true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let record = app.store.get(&format!("session_mode:{sid}")).await.unwrap();
+    assert!(record.is_none_or(|record| record["people"].is_null()));
+}
+
+/// The first message of another person keeps the mode they started in as their own, and counts
+/// them as having written; the owner's part of the record stays as it was.
+#[tokio::test]
+async fn a_first_message_stores_the_senders_own_mode() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    share_chats(&app, true).await;
+    let bob = person(&app, "choices-writer", true).await;
+    join(&app, &sid, &bob).await;
+    let before = app.engine().session_mode(&sid).await.unwrap();
+    let cookie = sign_in(&app, &bob).await;
+    let (status, sent) = call(
+        &app,
+        &cookie,
+        "POST",
+        &format!("{sid}/messages"),
+        json!({"client_message_id":uuid(),"text":"hello from Bob"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    let record = app
+        .store
+        .get(&format!("session_mode:{sid}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(record["people"][&bob]["revision"], 1);
+    assert!(record["people"][&bob]["execution_mode"].is_string());
+    assert_eq!(app.engine().session_mode(&sid).await.unwrap(), before);
+    let session = app
+        .store
+        .get(&format!("session:{sid}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(session["people"]["members"][&bob]["wrote"], true);
+}
+
+/// The owner's Auto works as Ask while someone else is in the chat, comes back when they leave
+/// without writing, and stays off once they wrote. Choosing Ask meanwhile is a real change.
+#[tokio::test]
+async fn auto_is_off_while_the_chat_is_shared() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let bob = person(&app, "choices-auto", true).await;
+    app.store
+        .register_shared_session("admin", &sid, "shared_default")
+        .await
+        .unwrap();
+    app.store
+        .put(
+            &format!("session_mode:{sid}"),
+            &json!({"execution_mode":"auto","revision":1}),
+        )
+        .await
+        .unwrap();
+    let engine = app.engine();
+    let alone = engine.session_mode(&sid).await.unwrap();
+    assert_eq!(alone["execution_mode"], "auto");
+    assert!(alone.get("shared").is_none());
+
+    change(&app, &sid, &bob, PersonChange::Joined).await;
+    let shared = engine.session_mode(&sid).await.unwrap();
+    assert_eq!(shared["execution_mode"], "ask");
+    assert_eq!(shared["chosen_mode"], "auto");
+    assert_eq!(shared["shared"], true);
+    assert_eq!(shared["revision"], 1);
+
+    change(&app, &sid, &bob, PersonChange::Left).await;
+    assert_eq!(engine.session_mode(&sid).await.unwrap(), alone);
+
+    let mut session = app
+        .store
+        .get(&format!("session:{sid}"))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(chat_people::set_wrote(&mut session, "admin", &bob));
+    app.store
+        .put(&format!("session:{sid}"), &session)
+        .await
+        .unwrap();
+    assert_eq!(
+        engine.session_mode(&sid).await.unwrap()["execution_mode"],
+        "ask"
+    );
+    let _ = session_mode_set(
+        State(app.clone()),
+        Path(sid.clone()),
+        Json(SessionModeBody {
+            mode: "ask".into(),
+            expected_revision: Some(1),
+            confirm_write: true,
+        }),
+    )
+    .await
+    .unwrap();
+    let mode = engine.session_mode(&sid).await.unwrap();
+    assert!(mode.get("chosen_mode").is_none());
+    assert_eq!(mode["revision"], 2);
+}
+
+/// Sharing off closes the chat to a joined person at the next check, their running work
+/// included; on again lets them back in without a new invitation. Sharing alone does not make the
+/// owner's chat a shared one.
+#[tokio::test]
+async fn sharing_off_closes_the_chat_to_who_joined_and_on_opens_it_again() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    let bob = person(&app, "choices-closed", true).await;
+    let engine = app.engine();
+    share_chats(&app, true).await;
+    assert!(!crate::shared_chat::uses_shared_queue(&app, &sid)
+        .await
+        .unwrap());
+    join(&app, &sid, &bob).await;
+    let cookie = sign_in(&app, &bob).await;
+    for on in [true, false, true] {
+        share_chats(&app, on).await;
+        let access = engine
+            .live_access_in(&bob, &sid, "shared_default", None)
+            .await
+            .unwrap();
+        assert_eq!(access.admitted(), on);
+        assert_eq!(
+            access.refusal,
+            (!on).then_some(access::authority::Refusal::AccessLost)
+        );
+        let (status, _) = call(&app, &cookie, "GET", &sid, Value::Null).await;
+        assert_eq!(status == StatusCode::OK, on, "{status}");
+        assert_eq!(
+            crate::shared_chat::uses_shared_queue(&app, &sid)
+                .await
+                .unwrap(),
+            on
+        );
+        // The owner is in either way.
+        let owner = engine
+            .live_access_in("admin", &sid, "shared_default", None)
+            .await
+            .unwrap();
+        assert!(owner.admitted());
+    }
+}

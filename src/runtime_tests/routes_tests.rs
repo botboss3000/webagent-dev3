@@ -944,8 +944,8 @@ async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all()
             }
         };
     for (kind, view, other, at) in [
-        (crate::shared_chat::AccessKind::Participant, ".p", ".o", 10),
-        (crate::shared_chat::AccessKind::Observer, ".o", ".p", 20),
+        (crate::shared_chat::AccessKind::Participant, ".j", ".p", 10),
+        (crate::shared_chat::AccessKind::Observer, ".o", ".j", 20),
     ] {
         let first = read(scoped(kind.clone()), None, None, None).await;
         let token = first["run_cursor"].as_str().unwrap().to_owned();

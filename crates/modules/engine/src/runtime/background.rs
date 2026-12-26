@@ -184,15 +184,11 @@ impl<
         if !access.admitted() {
             return Ok(false);
         }
-        let (mode_revision, visibility, state) = app
-            .ability_controls_for(
-                sid,
-                origin["requester_user_id"]
-                    .as_str()
-                    .unwrap_or(app.store.current_user_id()),
-            )
-            .await?;
-        let mode = app.session_mode(sid).await?;
+        let requester = origin["requester_user_id"]
+            .as_str()
+            .unwrap_or(app.store.current_user_id());
+        let (mode_revision, visibility, state) = app.ability_controls_for(sid, requester).await?;
+        let mode = app.session_mode_for(sid, requester).await?;
         let name = task["name"].as_str().unwrap_or("");
         if !tool_execution::background_capable(name) {
             return Ok(false);

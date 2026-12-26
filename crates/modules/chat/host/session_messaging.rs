@@ -4,6 +4,7 @@ use crate::store::session::FollowupQueueStoreExt;
 use crate::store::session::SessionMessagingStoreExt;
 use crate::*;
 use anyhow::bail;
+use webagent_access::chat_people;
 use webagent_access_host_storage::AccessPolicyStore;
 #[cfg(test)]
 use webagent_actions_host_storage::ActionStore;
@@ -39,7 +40,8 @@ async fn reconcile_directory(app: &App, sid: &str, agent: &str) -> Result<()> {
         .register_shared_session(app.store.current_user_id(), sid, agent)
         .await
 }
-/// Reject shared storage identities, sharing-enabled agents and foreign sessions.
+/// Reject shared storage identities, chats other people are in or wrote in, and foreign sessions.
+/// An agent that merely allows sharing keeps its unshared chats private.
 async fn private_session(app: &App, sid: &str) -> Result<Value> {
     if shared_chat::actor(app) != app.store.current_user_id() {
         return Err(authority_changed("Private session owner required"));
@@ -54,9 +56,9 @@ async fn private_session(app: &App, sid: &str) -> Result<Value> {
     }
     let agent = s["agent_id"].as_str().unwrap_or("shared_default");
     let policy = shared_chat::policy(&app.store, agent).await?;
-    if policy.shareable
-        || policy.admin_view
+    if policy.admin_view
         || policy.admin_join
+        || chat_people::others_involved(&s)
         || app
             .store
             .shared_participants(sid)
@@ -116,11 +118,11 @@ fn public_session_refusal(error: anyhow::Error, own: bool) -> anyhow::Error {
             "Only the owner of this chat can message other chats from it."
         }
         ("Owner-private sessions required", true) => {
-            "This chat is shared or its agent allows sharing; cross-session tools work only \
+            "This chat is shared; cross-session tools work only \
              from an owner-private chat."
         }
         ("Owner-private sessions required", false) => {
-            "That chat is shared or its agent allows sharing; only owner-private chats can \
+            "That chat is shared; only owner-private chats can \
              receive messages."
         }
         ("Private session unavailable", false) => {
@@ -212,9 +214,9 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
             .into());
         }
         let policy = shared_chat::policy(&app.store, &agent).await?;
-        if policy.shareable || policy.admin_view || policy.admin_join {
+        if policy.admin_view || policy.admin_join {
             return Err(webagent_access::PublicRefusal(
-                "That agent allows sharing, so it cannot run a private chat for you; pick an \
+                "That agent lets its staff read or join chats, so it cannot run a private chat for you; pick an \
                  owner-private agent.",
             )
             .into());
@@ -1048,11 +1050,14 @@ async fn notices_in_reach(app: &App, session: &Value, notices: Vec<Value>) -> Re
 enum Tie {
     /// No outside agent is behind them: they start the person's own run.
     None,
+    /// They come from work of this other person in the owner's chat, and start a run of theirs.
+    Person(String),
     /// The run goes on for its connection, with this mark (`run.outside`).
     Marked(Value),
     /// A switch is off or the person may not use the agent: the notices wait.
     Waits,
-    /// The connection is over: the notices are stored in the chat, and no run starts.
+    /// The connection is over, or the person they belong to is no longer in the chat: the notices
+    /// are stored in the chat, and no run starts.
     Over,
     /// The outside agent uses the tools itself in this chat, where no model runs: the notices
     /// are stored and wait for its next answer.
@@ -1144,6 +1149,104 @@ async fn outside_tie(app: &App, mut behind: Value, answers_request: bool) -> Res
     })
 }
 
+/// `notices` of a chat with other people in it, apart by whose work led to them: the owner's, and
+/// those of each other person. `None` stands for a run that can no longer be read, so nobody's
+/// rights are known.
+#[allow(clippy::type_complexity)]
+async fn by_requester(
+    app: &App,
+    notices: Vec<Value>,
+) -> Result<(
+    Vec<Value>,
+    std::collections::BTreeMap<Option<String>, Vec<Value>>,
+)> {
+    let mut own = Vec::new();
+    let mut others = std::collections::BTreeMap::<Option<String>, Vec<Value>>::new();
+    for notice in notices {
+        let origin = notice["run_id"]
+            .as_str()
+            .or(notice["asked_by_run"].as_str());
+        // Only the owner starts sub-agents, broker watches and other work without a run here.
+        let Some(rid) = origin else {
+            own.push(notice);
+            continue;
+        };
+        let asked = app.store.get(&key("run", rid)).await?;
+        let person = match asked {
+            None => None,
+            Some(run) => match run["requester_user_id"].as_str() {
+                Some(person) if person != app.store.current_user_id() => {
+                    // An outside agent's work never goes on without its connection's mark.
+                    run["outside"].is_null().then(|| person.to_owned())
+                }
+                _ => {
+                    own.push(notice);
+                    continue;
+                }
+            },
+        };
+        others.entry(person).or_default().push(notice);
+    }
+    Ok((own, others))
+}
+
+/// The [`Tie`] of notices from work of `person`, with the access they have to chat `sid` now.
+async fn person_tie(app: &App, sid: &str, person: Option<String>) -> Result<Tie> {
+    let Some(person) = person else {
+        return Ok(Tie::Over);
+    };
+    match shared_chat::resolve(app, sid, &person).await {
+        Ok(access) if access.can_write() => Ok(Tie::Person(person)),
+        Ok(_) => Ok(Tie::Over),
+        Err(error) if shared_chat::is_refusal(&error) => Ok(Tie::Over),
+        Err(error) => Err(error),
+    }
+}
+
+/// Deliver the notices of work of `person` in the owner's chat `parent`, answers to their
+/// requests apart from the rest (see [`deliver_conversation`]).
+async fn deliver_persons(
+    app: &App,
+    session: &Value,
+    parent: &str,
+    person: Option<String>,
+    notices: Vec<Value>,
+    stage: &Stage,
+) -> Result<()> {
+    let tie = stage
+        .run("check the person", parent, person_tie(app, parent, person))
+        .await?;
+    let (requests, others): (Vec<Value>, Vec<Value>) = notices
+        .into_iter()
+        .partition(|n| n["source"] == webagent_person_requests::SOURCE);
+    for notices in [requests, others] {
+        if !notices.is_empty() {
+            deliver_together(app, session, parent, &notices, &tie, stage).await?;
+        }
+    }
+    Ok(())
+}
+
+/// Let `run`, which answers to requests start, go on with the steps and the time of the runs that
+/// asked, as `carry_steps` does for the owner's follow-ups.
+async fn carry_on(app: &App, notices: &[Value], run: &mut Value) -> Result<()> {
+    let (mut steps, mut used) = (0_u64, 0_u64);
+    for rid in notices.iter().filter_map(|n| n["asked_by_run"].as_str()) {
+        let asking = app.store.get(&key("run", rid)).await?.unwrap_or_default();
+        let field = |name: &str| asking[name].as_u64();
+        steps = steps.max(field("turns").unwrap_or(0));
+        used = used.max(match field("clock_started") {
+            Some(started) => field("updated_at").unwrap_or(0).saturating_sub(started),
+            None => field("clock_spent").unwrap_or(0),
+        });
+    }
+    run["turns"] = json!(steps);
+    if used > 0 {
+        run["clock_started"] = json!(now().saturating_sub(used));
+    }
+    Ok(())
+}
+
 /// A notice that starts no run, as the message that keeps its text in the chat.
 fn stored_only(text: &str) -> api::chat::PreparedMessage {
     let id = uuid();
@@ -1186,13 +1289,27 @@ async fn deliver_conversation(
     if notices.is_empty() {
         return Ok(());
     }
+    // In a chat with other people a notice belongs to whoever's work led to it, never to the
+    // owner instead. One person's failure keeps nobody else's notices back.
+    let direct = webagent_person_requests::messages::direct(&session);
+    let (notices, of_people) = if !direct && chat_people::others_involved(&session) {
+        stage
+            .run("find the person", &parent, by_requester(app, notices))
+            .await?
+    } else {
+        (notices, Default::default())
+    };
+    for (person, notices) in of_people {
+        if let Err(error) = deliver_persons(app, &session, &parent, person, notices, stage).await {
+            tracing::warn!(session = %parent, "Background notice of someone in the chat stays staged: {error:#}");
+        }
+    }
     // The person's answers go alone: only they pass the message limits, so the other notices
     // wait for the next pass, which checks them as before. Answers that all wait for a paused
     // outside agent hold back nothing.
     let (requests, others): (Vec<Value>, Vec<Value>) = notices
         .into_iter()
         .partition(|n| n["source"] == webagent_person_requests::SOURCE);
-    let direct = webagent_person_requests::messages::direct(&session);
     for (notices, answers_request) in [(requests, true), (others, false)] {
         if notices.is_empty() {
             continue;
@@ -1232,6 +1349,24 @@ async fn deliver_conversation(
     }
     Ok(())
 }
+/// Structured rows let the chat show each notice as a compact activity row.
+fn notice_rows(notices: &[Value]) -> Vec<Value> {
+    notices
+        .iter()
+        .map(|n| {
+            let source = n["source"].as_str().unwrap_or(if n["spawn"] == true {
+                "sub_agent"
+            } else {
+                "session"
+            });
+            json!({"source":source,"spawn":source == "sub_agent",
+            "title":n["title"].as_str().or(n["child_title"].as_str()),
+            "session_id":n["child_session_id"],"status":n["status"],"reason":n["reason"],
+            "attachments":n["attachments"].as_array().map(|files| files.iter().take(4).cloned().collect::<Vec<_>>()).unwrap_or_default(),
+            "reply":n["reply"].as_str().map(|r| r.chars().take(8000).collect::<String>())})
+        })
+        .collect()
+}
 /// Deliver `notices` of chat `parent`, all with the same `tie`, as one message.
 async fn deliver_together(
     app: &App,
@@ -1258,6 +1393,10 @@ async fn deliver_together(
                 .for_agent(session["agent_id"].as_str().unwrap_or("shared_default")),
         )
         .await?;
+    if let Tie::Person(person) = tie {
+        target.chat_actor = Some(person.clone());
+        target.chat_access = None;
+    }
     let text = notices
         .iter()
         .map(notice_text)
@@ -1302,6 +1441,49 @@ async fn deliver_together(
     if let Tie::Marked(mark) = tie {
         mark_outside(&mut prepared.docs, mark);
     }
+    let receipts: Vec<(String, Value)> = notices
+        .iter()
+        .map(|n| {
+            let event = n["event_key"].as_str().unwrap_or("");
+            (
+                format!("receipt:background_notice:{event}"),
+                json!({"session_id":parent,"status":n["status"]}),
+            )
+        })
+        .collect();
+    let request = body["client_message_id"].as_str().unwrap_or("").to_owned();
+    let platform_notice = json!({"label":"Background update","notices":notice_rows(notices)});
+    // Another person's run waits its turn among everyone's messages, with their own rights.
+    if let Tie::Person(person) = tie {
+        prepared.message["platform_notice"] = platform_notice;
+        if answers_request {
+            for (key, run) in &mut prepared.docs {
+                if key.starts_with("run:") {
+                    carry_on(app, notices, run).await?;
+                }
+            }
+        }
+        let mut docs = prepared.docs;
+        docs.extend(receipts);
+        docs.push((
+            format!("receipt:message:{parent}:{person}:{request}"),
+            json!({"digest":digest(&body),"result":prepared.result}),
+        ));
+        stage
+            .run(
+                "write to the chat queue",
+                parent,
+                target
+                    .store
+                    .admit_shared_message(docs, parent, prepared.kind, &prepared.message),
+            )
+            .await?;
+        for k in &keys {
+            app.store.delete(k).await?;
+        }
+        crate::wake::notify(&target).await;
+        return Ok(());
+    }
     let (mut entry, mut docs) = crate::followup_queue::prepared_entry(prepared, "steer");
     if !starts_a_run {
         entry["session_id"] = json!(parent);
@@ -1317,23 +1499,7 @@ async fn deliver_together(
     {
         entry["own_run"] = json!(true);
     }
-    // Structured rows let the chat show each notice as a compact activity row.
-    let rows: Vec<Value> = notices
-        .iter()
-        .map(|n| {
-            let source = n["source"].as_str().unwrap_or(if n["spawn"] == true {
-                "sub_agent"
-            } else {
-                "session"
-            });
-            json!({"source":source,"spawn":source == "sub_agent",
-            "title":n["title"].as_str().or(n["child_title"].as_str()),
-            "session_id":n["child_session_id"],"status":n["status"],"reason":n["reason"],
-            "attachments":n["attachments"].as_array().map(|files| files.iter().take(4).cloned().collect::<Vec<_>>()).unwrap_or_default(),
-            "reply":n["reply"].as_str().map(|r| r.chars().take(8000).collect::<String>())})
-        })
-        .collect();
-    entry["platform_notice"] = json!({"label":"Background update","notices":rows});
+    entry["platform_notice"] = platform_notice;
     if answers_request {
         // A run these answers start goes on with the steps of the runs that asked.
         entry["asked_by_runs"] = notices.iter().map(|n| n["asked_by_run"].clone()).collect();
@@ -1341,17 +1507,8 @@ async fn deliver_together(
         let rows = notices.iter().map(|n| &n["request_row"]);
         entry["request_rows"] = rows.filter(|row| row.is_string()).cloned().collect();
     }
-    for n in notices {
-        docs.push((
-            format!(
-                "receipt:background_notice:{}",
-                n["event_key"].as_str().unwrap_or("")
-            ),
-            json!({"session_id":parent,"status":n["status"]}),
-        ));
-    }
+    docs.extend(receipts);
     let result = json!({"submission_id":entry["id"],"message_id":entry["message_id"],"delivery_state":"queued"});
-    let request = body["client_message_id"].as_str().unwrap_or("").to_owned();
     // An answer the person gave after they stopped the work, or after it failed, takes it up
     // again, as their message would. Closing a request does not.
     if answered && starts_a_run {
@@ -1465,6 +1622,43 @@ mod tests {
             public_session_refusal(anyhow::anyhow!("other"), false),
         ] {
             assert!(public(error).is_none());
+        }
+    }
+    /// An agent that allows sharing keeps the chats nobody joined private; once somebody did,
+    /// cross-chat tools refuse the chat, also while sharing is switched off.
+    #[tokio::test]
+    async fn only_a_joined_chat_loses_the_cross_chat_tools() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        crate::runtime_tests::share_chats(&app, true).await;
+        let (sid, _) = prepared(
+            &app,
+            "delegate_to_agent",
+            json!({"text":"Go on with this","agent_id":"shared_default"}),
+            true,
+            false,
+        )
+        .await;
+        app.store
+            .register_shared_session("admin", &sid, "shared_default")
+            .await
+            .unwrap();
+        assert!(private_session(&app, &sid).await.is_ok());
+        assert!(app.store.shared_join(&sid, "someone").await.unwrap());
+        for on in [true, false] {
+            crate::runtime_tests::share_chats(&app, on).await;
+            assert!(private_session(&app, &sid).await.is_err());
+        }
+        // Someone who wrote and left is still read by the agent; one who never wrote is not.
+        assert!(app.store.shared_leave(&sid, "someone", true).await.unwrap());
+        let mut session = app.store.get(&key("session", &sid)).await.unwrap().unwrap();
+        for (wrote, private) in [(false, true), (true, false)] {
+            session["people"] = json!({"revision":1,"members":{"someone":{"name":"Bob",
+                "role":"joined","state":"left","wrote":wrote}}});
+            app.store
+                .put(&key("session", &sid), &session)
+                .await
+                .unwrap();
+            assert_eq!(private_session(&app, &sid).await.is_ok(), private);
         }
     }
     #[test]

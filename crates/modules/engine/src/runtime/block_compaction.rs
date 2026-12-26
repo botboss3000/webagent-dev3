@@ -4,7 +4,7 @@
 //! The splitting is pure (`context_compaction::blocks`); this file owns only the calls.
 use super::failure::response_start;
 use super::ports::*;
-use super::{background_compaction, config, models::ModelRecords, Runtime};
+use super::{background_compaction, config, models::ModelRecords, speakers, Runtime};
 use crate::context::abilities::Catalog;
 use crate::ports::{AdmissionEffects, ChatEffects, NotificationEffects, ToolJournal, UsageEffects};
 use crate::{context_compaction, provider};
@@ -61,13 +61,15 @@ pub(super) struct BlockFold<'a> {
 
 impl BlockFold<'_> {
     /// `prompt` with the user's focus; the prompt writing the final block of a whole-session
-    /// summary also says it replaces every earlier block.
+    /// summary also says it replaces every earlier block, and messages of several people keep
+    /// their names.
     fn framed(&self, prompt: String, last: bool) -> String {
         let prompt = if self.plan.whole && last {
             prompt + background_compaction::WHOLE_SESSION
         } else {
             prompt
         };
+        let prompt = speakers::keep_names(prompt, self.items);
         background_compaction::with_focus(prompt, self.focus)
     }
     /// Prompt bytes `selection` can take: its ceiling less instructions, the summary

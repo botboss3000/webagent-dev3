@@ -4,7 +4,8 @@
 
 - Change this session to an agent execution mode ID (ask, plan, auto, or custom); legacy read_only/write are supported at a revision checkpoint.
 - Send `plan` and no `mode` to save the session plan in any mode without changing it.
-- Entering Auto needs human approval.
+- Entering Auto needs human approval. While other people are in the chat Auto is off and a request for it is refused; use another mode.
+- Each person in a shared chat has their own mode: a change applies to the person this run works for.
 - Leaving Plan needs plan: the agreed plan, shown to the user on the approval card and saved as the session's plan artifact when they let the work start.
 
 Call with `{"mode":"<id>"}`. The current mode and its guidance are in every step's guidance message. If the user changed the mode since your last step, the call is refused and says so; ask the user before changing it again. Use a short `reason` when it helps the user.

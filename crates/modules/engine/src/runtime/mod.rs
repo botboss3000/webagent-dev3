@@ -49,6 +49,7 @@ pub mod scope;
 pub mod scout;
 pub mod shadow_sampling;
 pub mod skill_sync;
+pub mod speakers;
 pub mod step_counters;
 mod turn_flag;
 pub mod watchdog;

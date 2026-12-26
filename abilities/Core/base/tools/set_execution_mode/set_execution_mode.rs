@@ -101,6 +101,9 @@ pub async fn execute(
             // The revision is the one in the mode guidance this run last saw, so a mode the user
             // changed since then is never overwritten by a change the agent decided on earlier.
             let current = host.session_mode(call.sid).await?;
+            if mode == "auto" && current["shared"] == true {
+                bail!("Auto is off while other people are in this chat; the mode was not changed.");
+            }
             let seen = query
                 .expected_revision
                 .or_else(|| run["mode_revision_shown"].as_u64())

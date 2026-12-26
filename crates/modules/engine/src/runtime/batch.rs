@@ -433,15 +433,13 @@ impl<
             .as_str()
             .unwrap_or("shared_default")
             .to_owned();
-        let (mode_revision, visibility, ability_state) = app
-            .ability_controls_for(
-                &sid,
-                run["requester_user_id"]
-                    .as_str()
-                    .unwrap_or(app.store.current_user_id()),
-            )
-            .await?;
-        let execution_mode = app.session_mode(&sid).await?;
+        let requester = run["requester_user_id"]
+            .as_str()
+            .unwrap_or(app.store.current_user_id())
+            .to_owned();
+        let (mode_revision, visibility, ability_state) =
+            app.ability_controls_for(&sid, &requester).await?;
+        let execution_mode = app.session_mode_for(&sid, &requester).await?;
         let saved_index = run["call_index"].as_u64().unwrap_or(0);
         // The critical tool guard asks a model, so its questions come first, with the loop's
         // lock let go; the step then starts again and finds the answers on the run.

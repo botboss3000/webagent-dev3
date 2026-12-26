@@ -4,11 +4,12 @@
 //! a guard model later.
 use super::{
     access::saved_approvals, anyhow, bad, conflict, digest, json, key, public_run, required,
-    session_ability_state, session_agent_abilities, session_mode, status, Api, ApiError, App, Json,
-    Path, State, StatusCode, SystemTime, Uuid, Value, UNIX_EPOCH,
+    session_agent_abilities, status, Api, ApiError, App, Json, Path, State, StatusCode, SystemTime,
+    Uuid, Value, UNIX_EPOCH,
 };
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
+use crate::EngineAppExt;
 use webagent_app_models::ModelsAppExt;
 
 /// The chat's saved guard examples; the `session_id` inside erases them with the chat.
@@ -92,23 +93,28 @@ pub(crate) async fn approval(
         .ok_or_else(|| anyhow!("Run without a session"))?
         .to_owned();
     let sid = sid_owned.as_str();
-    if !webagent_actions::outcome::may_confirm_new_intent(
-        &run,
-        app.store.current_user_id(),
-        crate::shared_chat::actor(&app),
-    ) {
+    // Whoever asked and whatever is asked for (docs/shared-conversations.md).
+    if !crate::shared_projection::may_decide(&app) {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
-            "Only the requesting user may confirm an additional matching action".into(),
+            crate::shared_projection::OWNER_DECIDES.into(),
         ));
     }
-    if let Some(owner) = run["pending"]["authorization"]["owner_user_id"].as_str() {
-        if owner != crate::shared_chat::actor(&app) {
-            return Err(ApiError(
-                StatusCode::FORBIDDEN,
-                "Only the credential owner may authorize this tool".into(),
-            ));
-        }
+    // Everything checked below is about the person who asked: their access, mode, ability
+    // choices and saved credential, not the owner's.
+    let requester = run["requester_user_id"]
+        .as_str()
+        .unwrap_or(app.store.current_user_id())
+        .to_owned();
+    let mode = app.engine().session_mode_for(sid, &requester).await?;
+    let theirs = requester != app.store.current_user_id();
+    if (theirs || mode["shared"] == true)
+        && (body.get("remember").is_some_and(|choice| !choice.is_null())
+            || body["remember_messaging_route"] == true)
+    {
+        return Err(bad(
+            "An approval cannot be remembered while other people are in this chat",
+        ));
     }
     // Deciding counts as a look at the chat: its push notification stays quiet.
     webagent_notifications::push::presence::seen(crate::shared_chat::actor(&app), sid, None);
@@ -124,12 +130,6 @@ pub(crate) async fn approval(
         return Err(conflict("Agent is inactive or participation changed"));
     }
     if crate::session_messaging::owns(run["pending"]["name"].as_str().unwrap_or("")) {
-        if crate::shared_chat::actor(&app) != app.store.current_user_id() {
-            return Err(ApiError(
-                StatusCode::FORBIDDEN,
-                "Only the private owner can approve messaging".into(),
-            ));
-        }
         let name = run["pending"]["name"]
             .as_str()
             .ok_or_else(|| anyhow!("Pending call without a name"))?;
@@ -175,8 +175,8 @@ pub(crate) async fn approval(
         }
         Some(_) => return Err(bad("Invalid alternate mode")),
     };
-    // "Remember this approval": only on a call whose card offered it, chosen by the chat owner
-    // for the owner's own run (see webagent_access::saved_approvals).
+    // "Remember this approval": only on a call whose card offered it, for the owner's own run
+    // in a chat nobody else is in (checked above; see webagent_access::saved_approvals).
     let remember = match body.get("remember") {
         None | Some(Value::Null) => None,
         Some(choice) => {
@@ -184,17 +184,6 @@ pub(crate) async fn approval(
                 .map_err(|_| bad("Invalid remember choice"))?;
             if decision != "approve" || !run["pending"]["remember"].is_object() {
                 return Err(bad("This approval cannot be remembered"));
-            }
-            let owner = app.store.current_user_id();
-            if crate::shared_chat::actor(&app) != owner
-                || run["requester_user_id"]
-                    .as_str()
-                    .is_some_and(|requester| requester != owner)
-            {
-                return Err(ApiError(
-                    StatusCode::FORBIDDEN,
-                    "Only the chat owner can save approvals for their own runs".into(),
-                ));
             }
             if choice.agent_wide && run["pending"]["remember"]["agent_wide"] != true {
                 return Err(bad("Agent-wide saved approvals are switched off"));
@@ -207,27 +196,21 @@ pub(crate) async fn approval(
         .unwrap_or("shared_default")
         .to_owned();
     let agent_id = agent_owned.as_str();
-    let access = crate::shared_chat::live_access(
-        &app.store,
-        run["requester_user_id"]
-            .as_str()
-            .unwrap_or(app.store.current_user_id()),
-        sid,
-        agent_id,
-    )
-    .await
-    .map_err(|_| conflict("Access changed; approval is invalid"))?;
+    let access = crate::shared_chat::live_access(&app.store, &requester, sid, agent_id)
+        .await
+        .map_err(|_| conflict("Access changed; approval is invalid"))?;
     if !access.admitted() || !app.run_model_authorized(&run).await {
         run["status"] = json!("stopped");
         run["pending"]["decision"] = Value::Null;
         app.save(&mut run).await?;
         return Err(conflict("Access changed; approval is invalid"));
     }
-    let mode_revision = session_mode(&app, sid).await?["revision"]
-        .as_u64()
-        .unwrap_or(0);
+    let mode_revision = mode["revision"].as_u64().unwrap_or(0);
     let visibility = session_agent_abilities(&app, sid).await?;
-    let ability_state = session_ability_state(&app, sid).await?;
+    let ability_state = app
+        .engine()
+        .session_ability_state_for(sid, &requester)
+        .await?;
     if run["pending"]["access_revision"] != json!(access.revision)
         || run["pending"]["mode_revision"].as_u64().unwrap_or(0) != mode_revision
         || run["pending"]["visibility_revision"].as_u64().unwrap_or(0)
@@ -318,7 +301,7 @@ pub(crate) async fn approval(
         .as_str()
         .map(str::to_owned)
         .and_then(|id| run["guard_inputs"].as_object_mut()?.remove(&id));
-    let example = match shown_input.filter(|_| save_example) {
+    let example = match shown_input.filter(|_| save_example && !theirs) {
         None => None,
         Some(input) => {
             let key = examples_key(sid);

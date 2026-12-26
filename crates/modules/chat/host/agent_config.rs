@@ -93,6 +93,23 @@ pub(crate) async fn preferences(app: &App, agent: &str) -> Result<ChatModePrefer
     parse_chat_preferences(&effective_chat(&app.store, &app.chat_preferences_path, agent).await?)
 }
 
+/// The id of the execution mode a new chat of `agent` starts in: the chat preferences' own
+/// default, else the one of its modes `config`.
+pub(crate) async fn new_chat_mode(
+    store: &Store,
+    preferences: &std::path::Path,
+    agent: &str,
+    config: &Value,
+) -> Result<String> {
+    let chat = parse_chat_preferences(&effective_chat(store, preferences, agent).await?)?;
+    Ok(chat
+        .default_mode
+        .as_deref()
+        .or_else(|| config["default_execution_mode"].as_str())
+        .unwrap_or_default()
+        .to_owned())
+}
+
 async fn base(app: &App, document: &str) -> Result<Value> {
     match document {
         "chat" => read_chat_document(&app.chat_preferences_path).await,

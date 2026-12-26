@@ -5,7 +5,7 @@ use crate::account_catalog::AccountModelsStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::platform_catalog::PlatformModelsStoreExt;
 use super::*;
-use crate::runtime_tests::{conversation, fixture};
+use crate::runtime_tests::{conversation, fixture, share_chats};
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
@@ -58,7 +58,7 @@ async fn check(app: &App, baseline: &Baseline) -> Outcome {
         .live_access_in(requester, sid, AGENT, None)
         .await
         .unwrap();
-    let mode = engine.session_mode(sid).await.unwrap();
+    let mode = engine.session_mode_for(sid, requester).await.unwrap();
     let observed = Observed {
         model_authorized: None,
         mode_revision: Some(mode_revision),
@@ -219,15 +219,17 @@ async fn each_access_record_family_moves_the_vector_without_a_disagreement() {
     session["status"] = json!("active");
     app.store.put(&key, &session).await.unwrap();
 
-    // Shared participant: another account joins the session.
+    // Shared participant: another account joins the session. Before, the chat is not theirs.
+    share_chats(&app, true).await;
     let baseline = step(&app, &sid, &member).await;
-    assert_eq!(baseline.caller, "member");
+    assert_eq!(baseline.caller, "caller");
     app.store.shared_join(&sid, &member).await.unwrap();
     moved(
         check(&app, &baseline).await,
         "participant",
         "shared participant",
     );
+    assert_eq!(step(&app, &sid, &member).await.caller, "member");
 
     // Model catalog.
     let baseline = step(&app, &sid, "admin").await;

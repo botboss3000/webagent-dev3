@@ -49,6 +49,14 @@ impl webagent_engine::runtime::ports::AgentPolicy<crate::store::Store> for Nativ
     fn removed_mode() -> Value {
         webagent_agents::modes::defaults()[0].clone()
     }
+    fn new_chat_mode<'a>(
+        &'a self,
+        store: &'a crate::store::Store,
+        agent: &'a str,
+        config: &'a Value,
+    ) -> impl std::future::Future<Output = Result<String>> + Send + 'a {
+        crate::chat_config::new_chat_mode(store, &self.host.chat_preferences_path, agent, config)
+    }
     fn abilities<'a>(
         &'a self,
         store: &'a crate::store::Store,

@@ -332,16 +332,22 @@ export function mountChatActionPanel({root,guard,request,note}) {
     node.querySelector('.chat-action-heading').insertBefore(shield,node.querySelector('.chat-action-heading').children[0]);
     accessSlot.replaceChildren(node);
   }
-  // Run status, observer approval and uncertain-outcome controls share the approval card UI.
+  // Run status, observer approval and uncertain-outcome controls share the approval card UI. How an
+  // interrupted run goes on is for the person who asked (can_decide); the chat's owner may end it.
   function showRun({run,active,canControl=false,expanded,renderRecovery,cancel,recover}) {
     if(run.status==='completed'||(!run.uncertain&&['queued','running','waiting_gate','waiting_external','failed','paused','stopped','cancelled'].includes(run.status)))return;
     // Only displayed fields form the signature; callbacks are keyed by the same run ID and remain equivalent.
-    const sig=JSON.stringify([run.status,run.error||'',!!run.uncertain,run.pending||null,run.tool_failure||null,!!canControl,active?.id===run.id]);
+    const sig=JSON.stringify([run.status,run.error||'',!!run.uncertain,run.pending||null,run.tool_failure||null,!!canControl,active?.id===run.id,run.can_decide!==false]);
     return upsert(runSlot,runCards,'runs',run.id,sig,()=>{
       let title=run.status+(run.error?' — '+run.error:''),body;const actions=[];
       if(run.pending&&run.status==='waiting_approval')title=run.pending.waiting_message||'Waiting for the authorized user';
       else {
-        if((run.uncertain||run.status==='recovery')&&canControl){
+        if((run.uncertain||run.status==='recovery')&&run.can_decide===false){
+          title='This work was interrupted';
+          body=document.createElement('p');body.textContent='The person who asked for it decides how it goes on.'+(canControl?' You can end it.':'');
+          if(canControl)actions.push({label:'End run',kind:'deny',run:cancel});
+        }
+        else if((run.uncertain||run.status==='recovery')&&canControl){
           title='Run recovery';
           body=renderRecovery(run,{expanded,button:(label,fn)=>action(label,label==='Run again'||label==='Resume run'?'approve':label==='End run'?'deny':'neutral',fn),decide:recover,code:text=>createCodeBlock(text).wrap});
         }
@@ -387,6 +393,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
   }
   // Show a pending approval, persist expansion in the caller's Set, and delegate decisions.
   // Approval cards are keyed by approval ID; an unchanged approval keeps its node across refreshes.
+  // Someone who may not decide (can_decide false) sees the same card greyed, with who it waits for.
   function showTool(options) {
     const {approval,run,active}=options;
     const sig=JSON.stringify([approval,run?.id,active?.id===run?.id]);
@@ -394,8 +401,11 @@ export function mountChatActionPanel({root,guard,request,note}) {
     pendingApprovals=true;syncReport();return node;
   }
   function buildTool({approval,run,active,agentId,expanded,decide,cancel}) {
-    // The raw arguments use the shared capped code surface with its top-right Copy control.
-    const details=createCodeBlock(JSON.stringify(approval.messaging_binding||approval.arguments,null,2)).wrap;
+    const locked=approval.can_decide===false;
+    // The raw arguments use the shared capped code surface with its top-right Copy control. The server
+    // leaves them out for people they are private from; then the card names the tool only.
+    const input=approval.messaging_binding||approval.arguments;
+    const details=createCodeBlock(JSON.stringify(input??{},null,2)).wrap;
     details.id='approval-details-'+approval.id;
     details.hidden=!expanded.has(approval.id);
     const toggle=document.createElement('button');
@@ -416,7 +426,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     // agreed plan, shown here, and denying it keeps planning.
     const toAuto=approval.name==='set_execution_mode'&&approval.arguments?.mode==='auto'&&!approval.repeat_of;
     // The engine offers "Remember this approval" only where a saved approval may apply.
-    const saved=!toAuto&&approval.remember&&typeof approval.remember==='object'?rememberPicker(approval.id,approval.remember,agentId):null;
+    const saved=!locked&&!toAuto&&approval.remember&&typeof approval.remember==='object'?rememberPicker(approval.id,approval.remember,agentId):null;
     // The guard's question may be kept with the answer as a training example, unless unticked.
     const example=!toAuto&&approval.guard?.can_save===true?examplePicker():null;
     const plan=toAuto&&approval.arguments?.plan&&typeof approval.arguments.plan==='object'?approval.arguments.plan:null;
@@ -427,7 +437,8 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const pending=fn=>async()=>{
       if(node.dataset.pending)return;
       node.dataset.pending='true';node.setAttribute('aria-busy','true');error.hidden=true;
-      const buttons=[...node.querySelectorAll('.chat-action-actions button')];buttons.forEach(button=>{button.disabled=true;});
+      // Buttons that are off for good (a greyed card's) stay off afterwards.
+      const buttons=[...node.querySelectorAll('.chat-action-actions button')].filter(button=>!button.disabled);buttons.forEach(button=>{button.disabled=true;});
       try{await fn();}
       catch(failure){error.textContent=(failure?.message||'Your decision was not sent')+'. Try again.';error.hidden=false;}
       finally{delete node.dataset.pending;node.removeAttribute('aria-busy');buttons.forEach(button=>{button.disabled=false;});}
@@ -441,8 +452,10 @@ export function mountChatActionPanel({root,guard,request,note}) {
       {label:approval.repeat_of ? 'Approve repeat' : approval.new_intent_confirmation ? 'Approve additional action' : 'Approve',kind:'approve',run:pending(()=>decide('approve',{...(saved?.choice()?{remember:saved.choice()}:{}),...example?.choice()}))},
       {label:'Deny',kind:'deny',run:pending(()=>decide('deny',{...example?.choice()}))}
     ];
-    if(active?.id===run.id)actions.push({label:'Cancel run',kind:'neutral',run:pending(cancel)});
-    node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode':Array.isArray(approval.automation_tools)?'Approve this automation':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Run this again?' : approval.new_intent_confirmation ? 'Next action after '+approval.separate_from : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:toAuto?undefined:{toggle,body:details},actions});
+    if(locked)for(const item of actions){item.disabled=true;item.run=()=>{};}
+    if(active?.id===run.id&&run.can_stop!==false)actions.push({label:'Cancel run',kind:'neutral',run:pending(cancel)});
+    const named=input==null?' '+(approval.name||'a tool call'):'';
+    node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode':Array.isArray(approval.automation_tools)?'Approve this automation':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Run this again?' : approval.new_intent_confirmation ? 'Next action after '+approval.separate_from : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:'+named,details:toAuto||input==null?undefined:{toggle,body:details},actions});
     // The tool's repeat warning tells the user what approving may duplicate.
     if(approval.repeat_of&&typeof approval.repeat_warning==='string'){const text=document.createElement('p');text.textContent=approval.repeat_warning;node.insertBefore(text,node.lastChild);}
     // The agent's reason for repeating: required for high-risk repeats.
@@ -455,6 +468,13 @@ export function mountChatActionPanel({root,guard,request,note}) {
     if(example)node.insertBefore(example.node,node.lastChild);
     if(plan)node.insertBefore(planSummary(plan),node.lastChild);
     node.insertBefore(error,node.lastChild);
+    if(locked){
+      node.className+=' is-waiting';
+      const row=node.querySelector('.chat-action-actions');
+      for(const button of row.querySelectorAll('button'))if(button.disabled)button.setAttribute('aria-disabled','true');
+      const text=document.createElement('p');text.className='chat-action-waiting';text.textContent=approval.waiting_message||'Waiting for the chat owner to decide';
+      node.append(text);
+    }
     return node;
   }
   // The critical tools an automation may use without asking again once this call is approved: each

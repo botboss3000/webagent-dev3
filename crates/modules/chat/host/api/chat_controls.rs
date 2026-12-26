@@ -2,6 +2,7 @@
 use super::*;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::StoreRootExt;
+use webagent_access::chat_people;
 use webagent_chat::controls::Action;
 /// Drops a saved pick the level may not use, and an effort above its highest.
 pub(super) fn within_level(saved: &mut Value, allowed: &webagent_models::levels::Allowed) {
@@ -45,11 +46,7 @@ async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
         &agent,
         &allowed,
     );
-    let mut saved = app
-        .store
-        .get(&format!("session_chat_controls:{sid}"))
-        .await?
-        .unwrap_or(json!({"entry_id":null,"revision":0}));
+    let mut saved = app.engine().session_chat_controls(sid).await?;
     within_level(&mut saved, &allowed);
     let mut models = Vec::new();
     // The default option is the text model of the chat's current mode.
@@ -107,15 +104,17 @@ async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
             "vision":first.vision}));
     }
     let config = crate::agents_api::modes_config(&app.store, &agent).await?;
+    let mode = session_mode(app, sid).await?;
     let modes: Vec<Value> = config["execution_modes"]
         .as_array()
         .into_iter()
         .flatten()
+        // Auto is off while other people are in the chat.
+        .filter(|entry| mode["shared"] != true || entry["id"] != "auto")
         .map(
             |mode| json!({"id":mode["id"],"label":mode["label"],"description":mode["description"]}),
         )
         .collect();
-    let mode = session_mode(app, sid).await?;
     let chat = crate::chat_config::preferences(app, &agent).await?;
     let attachment_limits = uploads::limits(app, sid).await?;
     Ok(
@@ -260,7 +259,16 @@ pub(crate) async fn chat_model_set(
         body.expected_revision,
         body.effort
     ]));
-    let receipt = format!("receipt:chat_controls:{sid}:{}", body.client_request_id);
+    let owner = app.store.current_user_id();
+    let person = crate::shared_chat::actor(&app);
+    let receipt = if person == owner {
+        format!("receipt:chat_controls:{sid}:{}", body.client_request_id)
+    } else {
+        format!(
+            "receipt:chat_controls:{sid}:{person}:{}",
+            body.client_request_id
+        )
+    };
     if let Some(saved) = app.store.get(&receipt).await? {
         if saved["digest"] != fingerprint {
             return Err(conflict("Request identifier reused"));
@@ -292,16 +300,24 @@ pub(crate) async fn chat_model_set(
         .checked_add(1)
         .ok_or_else(|| bad("Model revision exhausted"))?;
     let saved = json!({"entry_id":body.entry_id,"effort":body.effort,"revision":revision});
+    let controls_key = format!("session_chat_controls:{sid}");
+    let record = chat_people::choices_put(
+        app.store.get(&controls_key).await?.as_ref(),
+        json!({"entry_id":null,"revision":0}),
+        owner,
+        person,
+        saved.clone(),
+    );
     // Later admissions read this preference; accepted runs retain their immutable plans.
     app.store
         .atomic_docs_event(
             vec![
-                (format!("session_chat_controls:{sid}"), saved.clone()),
+                (controls_key, record),
                 (receipt, json!({"digest":fingerprint,"result":saved})),
             ],
             &sid,
             "chat_model_changed",
-            &saved,
+            &super::chat_sessions::shared_payload(person == owner, &saved),
         )
         .await?;
     Ok(Json(saved))
@@ -314,11 +330,13 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
         .ok_or_else(|| anyhow!("Session missing"))?
         .to_owned();
     let sid = sid.as_str();
-    let mut saved = app
-        .store
-        .get(&format!("session_chat_controls:{sid}"))
-        .await?
-        .unwrap_or(json!({"entry_id":null,"revision":0}));
+    // The choices of whoever asked for the run, never the chat's or the last speaker's.
+    let person = run["requester_user_id"]
+        .as_str()
+        .unwrap_or(app.store.current_user_id())
+        .to_owned();
+    let engine = app.engine();
+    let mut saved = engine.session_chat_controls_for(sid, &person).await?;
     // Admitted for someone who may not choose a model: the chat's own pick does not apply.
     if run["chat_model_fixed"] == true {
         saved["entry_id"] = Value::Null;
@@ -334,7 +352,7 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     let composer_changed = revision != run["chat_model_revision"].as_u64().unwrap_or(0);
     let roles_changed = catalog.revision != run["model_catalog_revision"].as_u64().unwrap_or(0);
     // A mode change picks that mode's text model at the next call, unless the chat chose one.
-    let mode = session_mode(app, sid).await?["execution_mode"].clone();
+    let mode = engine.session_mode_for(sid, &person).await?["execution_mode"].clone();
     // A run a later release left on Auto-plus (`chat_model_auto_plus`, docs/auto-plus.md) goes
     // back to its mode's plan and the chat's own effort: this release never moves a chat, so it
     // only meets the field after a rollback.
@@ -378,10 +396,6 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     if !composer_changed && !left_auto_plus && !((roles_changed || mode_changed) && follows_role) {
         return Ok(changed);
     }
-    let person = run["requester_user_id"]
-        .as_str()
-        .unwrap_or(app.store.current_user_id())
-        .to_owned();
     let allowed = level_of(app, sid, &agent, &person).await?;
     within_level(&mut saved, &allowed);
     if left_auto_plus {

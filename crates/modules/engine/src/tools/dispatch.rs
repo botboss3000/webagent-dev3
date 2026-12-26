@@ -615,19 +615,15 @@ impl<
                         tracing::warn!(tool = name, "hidden Chat designer run: tool refused");
                         return Ok(false);
                     }
+                    let requester = run["requester_user_id"]
+                        .as_str()
+                        .unwrap_or(app.store.current_user_id());
                     let (mode_revision, mut visibility, state) =
-                        app.ability_controls_parts(sid).await?;
-                    let mode = app.session_mode(sid).await?;
+                        app.ability_controls_parts(sid, requester).await?;
+                    let mode = app.session_mode_for(sid, requester).await?;
                     let access = app
                         .chat
-                        .live_access(
-                            app.store.records(),
-                            run["requester_user_id"]
-                                .as_str()
-                                .unwrap_or(app.store.current_user_id()),
-                            sid,
-                            &agent_id,
-                        )
+                        .live_access(app.store.records(), requester, sid, &agent_id)
                         .await?;
                     access.capability_level.decorate_visibility(&mut visibility);
                     let effective = app

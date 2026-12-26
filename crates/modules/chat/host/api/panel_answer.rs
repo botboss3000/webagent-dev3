@@ -109,6 +109,71 @@ async fn request_fold(app: &App, sid: &str, source: &str, focus: &str, until: Va
         .await
 }
 
+/// Whether the person acting may answer or dismiss the stored panel `document`: the chat's owner,
+/// or the person whose run drew it. An audit card, and a panel no run is recorded for, are the
+/// owner's.
+async fn may_answer_panel(app: &App, document: &Value) -> Result<bool> {
+    let actor = crate::shared_chat::actor(app);
+    if actor == app.store.current_user_id() {
+        return Ok(true);
+    }
+    if document["artifact"]["type"] == "audit_card" {
+        return Ok(false);
+    }
+    let drawn_by = document["origin"]["run_id"]
+        .as_str()
+        .or_else(|| document["updated_by_run"].as_str());
+    asked_for(app, drawn_by, actor).await
+}
+
+/// Whether `person` asked for run `run`.
+async fn asked_for(app: &App, run: Option<&str>, person: &str) -> Result<bool> {
+    let Some(run) = run else {
+        return Ok(false);
+    };
+    let run = webagent_host_core::StoreCore::run_fields(&app.store, &format!("run:{run}")).await?;
+    Ok(run.is_some_and(|run| run["requester_user_id"] == person))
+}
+
+/// Refuses anyone who may not answer the stored panel `document`.
+pub(crate) async fn allow_answer(app: &App, document: &Value) -> std::result::Result<(), ApiError> {
+    if may_answer_panel(app, document).await? {
+        return Ok(());
+    }
+    Err(ApiError(
+        StatusCode::FORBIDDEN,
+        "Only the chat owner or the person this was shown to can answer it".into(),
+    ))
+}
+
+/// Marks each open reply panel of a chat read with whether this reader may answer it. A chat
+/// nobody else is in stays as it was.
+pub(super) async fn mark_answerable(
+    app: &App,
+    session: &Value,
+    components: &mut [Value],
+) -> Result<()> {
+    if !webagent_access::chat_people::others_involved(session) {
+        return Ok(());
+    }
+    let actor = crate::shared_chat::actor(app);
+    let owner = actor == app.store.current_user_id();
+    for row in components {
+        let card = &row["component"];
+        if card["authority"] != "user_reply"
+            || card["lifecycle"]["user_state"].is_string()
+            || card["lifecycle"]["dismissed"] == true
+        {
+            continue;
+        }
+        let may = owner
+            || (card["type"] != "audit_card"
+                && asked_for(app, row["run_id"].as_str(), actor).await?);
+        row["can_answer"] = json!(may);
+    }
+    Ok(())
+}
+
 /// `POST /sessions/{id}/components/{cid}/answer`: the user's answer to an open choice or
 /// form panel at `revision`. The server builds the message text from the stored panel.
 pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> Answer {
@@ -132,6 +197,7 @@ pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> A
         .await
         .map_err(|_| bad("Invalid panel"))?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Panel not found".into()))?;
+    allow_answer(&app, &panel).await?;
     let card = &panel["artifact"];
     if card["lifecycle"]["user_state"].is_string() || card["lifecycle"]["dismissed"] == true {
         return Err(conflict("Panel already answered"));

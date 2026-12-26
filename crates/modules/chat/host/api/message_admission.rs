@@ -13,10 +13,13 @@ use crate::store::session::FollowupQueueStoreExt;
 use crate::store::storage_limits::StorageLimitsStoreExt;
 use crate::store::StoreRootExt;
 use crate::EngineAppExt;
+use webagent_access::chat_people;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_app_models::ModelsAppExt;
 use webagent_chat::controls::{Action, Viewer};
+use webagent_chat_host_storage::SharedChatStore;
+use webagent_engine::runtime::speakers;
 use webagent_outside_agents::Connection;
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
@@ -401,6 +404,8 @@ async fn typed_stop(
     if !only_stop(body, text) || app.store.get(&receipt_key).await?.is_some() {
         return Ok(None);
     }
+    let actor = crate::shared_chat::actor(app);
+    let own = actor == app.store.current_user_id();
     let running = app
         .store
         .active_runs_for(sid)
@@ -408,6 +413,8 @@ async fn typed_stop(
         .into_iter()
         .find(|run| {
             run["session_id"] == sid
+                // Someone who joined stops only what they asked for; otherwise it is a message.
+                && (own || run["requester_user_id"] == actor)
                 && matches!(
                     status(run),
                     "queued" | "running" | "waiting_approval" | "waiting_gate" | "waiting_external"
@@ -417,7 +424,6 @@ async fn typed_stop(
         // `send_message` holds the outside agent of the chat, if it has one.
         return Ok(None);
     };
-    let own = crate::shared_chat::actor(app) == app.store.current_user_id();
     // Only the run says who asked for it; the list read above does not.
     if own && app.run_fields(run_id).await?["outside"].is_object() {
         return Ok(None);
@@ -599,6 +605,20 @@ async fn chat_models(
         allowed,
     ))
 }
+/// The model the acting person chose in this chat; `None` when they chose nothing.
+async fn own_model_choice(app: &App, id: &str) -> anyhow::Result<Option<Value>> {
+    let record = app
+        .store
+        .get(&format!("session_chat_controls:{id}"))
+        .await?;
+    Ok(record.and_then(|record| {
+        chat_people::choices_of(
+            &record,
+            app.store.current_user_id(),
+            crate::shared_chat::actor(app),
+        )
+    }))
+}
 /// The model plans a manual resume runs on: the session's current pick — the composer's saved
 /// entry (`session_chat_controls`), else the chat's execution mode — resolved, entitled and
 /// pinned exactly as a new message's admission pins it, so a model or effort change made
@@ -618,10 +638,7 @@ pub(crate) async fn resume_model_plans(
     }
     // The agent owner's models, whoever chats (`agent_rosters`).
     let catalog = app.store.agent_model_catalog(agent_id).await?;
-    let mut saved_model = app
-        .store
-        .get(&format!("session_chat_controls:{id}"))
-        .await?;
+    let mut saved_model = own_model_choice(app, id).await?;
     let session = app
         .store
         .get(&key("session", id))
@@ -817,6 +834,19 @@ async fn prepare_message_inner_body(
     if !access.admitted() {
         return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
     }
+    let writer = crate::shared_chat::actor(app);
+    // Someone taken out between the request's own check and the gate writes nothing any more.
+    if supplied_session.is_none()
+        && writer != app.store.current_user_id()
+        && session["operator_joined"][writer] != true
+        && !app
+            .store
+            .shared_standing(id, writer)
+            .await?
+            .is_some_and(|(_, _, joined)| joined)
+    {
+        return Err(ApiError(StatusCode::FORBIDDEN, "Agent unavailable".into()));
+    }
     let held = crate::chat_config::chat(&app.store, &agent_id)
         .await?
         .held(&Viewer::of(&access));
@@ -900,18 +930,13 @@ async fn prepare_message_inner_body(
             let revision = body["component_revision"]
                 .as_u64()
                 .ok_or_else(|| bad("component_revision required"))?;
-            docs.push(
-                app.store
-                    .base_component_answered(
-                        id,
-                        panel,
-                        revision,
-                        &body["component_answer"],
-                        &run_id,
-                    )
-                    .await
-                    .map_err(|error| conflict(&error.to_string()))?,
-            );
+            let answered = app
+                .store
+                .base_component_answered(id, panel, revision, &body["component_answer"], &run_id)
+                .await
+                .map_err(|error| conflict(&error.to_string()))?;
+            super::panel_answer::allow_answer(app, &answered.1).await?;
+            docs.push(answered);
         }
         return Ok(PreparedMessage {
             docs,
@@ -1016,6 +1041,7 @@ async fn prepare_message_inner_body(
             .base_component_answered(id, panel, revision, &body["component_answer"], &run_id)
             .await
             .map_err(|error| conflict(&error.to_string()))?;
+        super::panel_answer::allow_answer(app, &document).await?;
         let origin = document["origin"].clone();
         let call = origin["call_id"].as_str().unwrap_or("unknown");
         let content = message["context_content"]
@@ -1078,6 +1104,29 @@ async fn prepare_message_inner_body(
             .to_owned();
         message["context_content"] = json!(format!("{content}\n\n{note}"));
     }
+    // In a chat with others the model is told who wrote; the page shows the text as typed.
+    let author = crate::shared_chat::actor(app);
+    let owner = app.store.current_user_id();
+    let mut request_text = text.to_owned();
+    if reviewable
+        && body["compaction_only"] != true
+        && (author != owner || chat_people::others_involved(&session))
+    {
+        let recorded = chat_people::speaker(&session, author);
+        let role = match recorded {
+            _ if author == owner => chat_people::OWNER,
+            Some((_, role)) => role,
+            None if session["operator_joined"][author] == true => chat_people::STAFF,
+            None => chat_people::PARTICIPANT,
+        };
+        let name = match recorded {
+            Some((name, _)) if name != author => name.to_owned(),
+            _ => crate::store::shared_chat::shown_name(&app.store, author).await?,
+        };
+        let content = message["context_content"].as_str().unwrap_or(text);
+        message["context_content"] = json!(speakers::label(content, &name, role));
+        request_text = speakers::label(text, &name, role);
+    }
     let stop_delivery = stop_record.map(|mut record| {
         record["delivered"] = json!(true);
         (stop_key, record)
@@ -1089,10 +1138,7 @@ async fn prepare_message_inner_body(
     if body.get("model_role").is_some() && body["model_role"] != "standard" {
         return Err(bad("Chat supports only the Standard role"));
     }
-    let mut saved_model = app
-        .store
-        .get(&format!("session_chat_controls:{id}"))
-        .await?;
+    let mut saved_model = own_model_choice(app, id).await?;
     // A pick saved before the Model control was taken away stays stored but does not apply.
     let model_fixed = persons && !held.allows(Action::Model);
     if let Some(saved) = saved_model.as_mut().filter(|_| model_fixed) {
@@ -1111,29 +1157,62 @@ async fn prepare_message_inner_body(
     // created by this same admission (a direct message, a delegation) has no readable mode
     // yet: it starts on the Text model and the first model call moves it to its mode's model.
     let mut mode_reset = None;
+    let owner = app.store.current_user_id();
+    let person = crate::shared_chat::actor(app);
     let mode = match app.engine().session_mode(&id).await {
-        // Someone without the Mode control works in the agent's default mode, so a mode left in
-        // the chat goes back to it with their message. Someone else in a shared chat works in
-        // the mode its owner left.
+        // Someone without the Mode control works in the agent's default mode, so a mode they left
+        // in the chat goes back to it with their message.
         // A hidden Designer session's mode is its task, set by the server and not left there by the person.
-        Ok(mode)
-            if persons
-                && session["designer_hidden"] != true
-                && crate::shared_chat::actor(app) == app.store.current_user_id()
-                && !held.allows(Action::Mode) =>
-        {
+        Ok(mode) if persons && session["designer_hidden"] != true && !held.allows(Action::Mode) => {
             let default = super::chat_sessions::default_mode(app, &agent_id).await?["id"].clone();
-            if mode["execution_mode"] != default {
-                let revision = mode["revision"].as_u64().unwrap_or(0) + 1;
-                mode_reset = Some((
-                    key("session_mode", id),
-                    json!({"execution_mode":default,"revision":revision}),
-                ));
+            // While others are in the chat a stored Auto works as Ask (`chosen_mode`).
+            let stored = if mode["chosen_mode"].is_string() {
+                &mode["chosen_mode"]
+            } else {
+                &mode["execution_mode"]
+            };
+            let works_in = if *stored == default {
+                mode["execution_mode"].clone()
+            } else if mode["shared"] == true && default == "auto" {
+                json!("ask")
+            } else {
+                default.clone()
+            };
+            let unsaved = person != owner && mode["revision"] == 0;
+            if *stored != default || unsaved {
+                mode_reset = Some((default, mode["revision"].as_u64().unwrap_or(0) + 1));
             }
-            default
+            works_in
+        }
+        // Another person's first message keeps the mode they start in as their own, so a later
+        // change of the agent's default does not move them.
+        Ok(mode) if persons && person != owner && mode["revision"] == 0 => {
+            let stored = if mode["chosen_mode"].is_string() {
+                &mode["chosen_mode"]
+            } else {
+                &mode["execution_mode"]
+            };
+            mode_reset = Some((stored.clone(), 1));
+            mode["execution_mode"].clone()
         }
         Ok(mode) => mode["execution_mode"].clone(),
         Err(_) => Value::Null,
+    };
+    let mode_reset = match mode_reset {
+        Some((chosen, revision)) => {
+            let mode_key = key("session_mode", id);
+            let record = app.store.get(&mode_key).await?;
+            let choice = json!({"execution_mode":chosen,"revision":revision});
+            let record = chat_people::choices_put(
+                record.as_ref(),
+                crate::default_session_mode(),
+                owner,
+                person,
+                choice,
+            );
+            Some((mode_key, record))
+        }
+        None => None,
     };
     let mut plan = Some(
         match selected {
@@ -1273,7 +1352,7 @@ async fn prepare_message_inner_body(
         run["message_time_zone"] = json!(zone);
     }
     // The run status call summarises against this request, not the hydrated input's last item.
-    run["request_text"] = json!(text);
+    run["request_text"] = json!(request_text);
     // Auto-plus (docs/auto-plus.md): an auditor chat never counts, since a move up mid-audit
     // would change the model the broker recorded for it. Only the chat's message endpoint marks
     // a message as typed ([`mark_typed`]).

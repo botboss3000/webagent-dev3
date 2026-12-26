@@ -132,6 +132,12 @@ pub trait ChatAuthority<S>: Clone + Send + Sync + 'static {
         store: &'a S,
         sid: &'a str,
     ) -> impl Future<Output = Result<String>> + Send + 'a;
+    /// The record of the active chat `sid`: the kept copy [`Self::agent_id`] reads.
+    fn session<'a>(
+        &'a self,
+        store: &'a S,
+        sid: &'a str,
+    ) -> impl Future<Output = Result<std::sync::Arc<Value>>> + Send + 'a;
     fn messaging_owns(name: &str) -> bool;
     /// Whether the outside agent that started `run` (`run.outside`) may still have it done:
     /// its switches, its connection and its chat, read live. `access` is the person's own live
@@ -166,6 +172,13 @@ pub trait AgentPolicy<S>: Clone + Send + Sync + 'static {
     ) -> impl Future<Output = Result<Value>> + Send + 'a;
     fn resolve_mode(config: &Value, id: &str) -> Result<Value>;
     fn removed_mode() -> Value;
+    /// The id of the mode a new chat of `agent` starts in, given its [`Self::modes`] `config`.
+    fn new_chat_mode<'a>(
+        &'a self,
+        store: &'a S,
+        agent: &'a str,
+        config: &'a Value,
+    ) -> impl Future<Output = Result<String>> + Send + 'a;
     fn abilities<'a>(
         &'a self,
         store: &'a S,

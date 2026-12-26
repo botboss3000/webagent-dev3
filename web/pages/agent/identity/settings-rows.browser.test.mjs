@@ -37,6 +37,7 @@ try{
     if(url==='/models/agents/one/main-chat')throw Error('Main Chat outside fixture');
     if(url==='/agents/one/capability-ladder'&&method==='PUT'){fixture.ladder=body;return {capability_levels:body.ladder};}
     if(url==='/agents/one/chat-images'&&method==='GET')return {images:[{id:'1'.repeat(32),src:'/chat-images/one/'+'1'.repeat(32)+'.svg',in_use:false}]};
+    if(url==='/agents/one/shared-people')return {people:fixture.people||0,chats:2};
     const embed=url==='/agents/one/embed';if(!embed&&url!=='/models/agents/one/identity')throw Error('Unscoped route '+url);
     if(method==='GET')return structuredClone(embed?widget:agent);
     fixture.writes.push({url,body:structuredClone(body)});if(fixture.fail){fixture.fail=false;throw Error('stale revision');}
@@ -123,7 +124,23 @@ try{
   await toList();
   await openRow('Shared conversations');
   // The shared switch hides its checkbox; press the visible switch.
-  await page.locator('label.conn-toggle-wrap:has([aria-label="Participants may invite others"])').click();await page.getByRole('button',{name:'Save shared-chat policy',exact:true}).click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable);
+  const sharing=page.locator('label.conn-toggle-wrap:has([aria-label="Allow sharing chats"])'),saveSharing=page.getByRole('button',{name:'Save shared-chat policy',exact:true});
+  await sharing.click();await saveSharing.click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable);
+  // Turning it off says who loses access first; refused, nothing is saved.
+  await page.evaluate(()=>{fixture.people=3;});
+  const writesBeforeOff=await page.evaluate(()=>fixture.writes.length);
+  await sharing.click();await saveSharing.click();
+  const question=page.getByRole('dialog',{name:'Turn off sharing?'});
+  assert.match(await question.innerText(),/3 people in 2 chats lose access until you turn this on again\./);
+  await question.getByRole('button',{name:'Cancel',exact:true}).click();
+  await page.waitForFunction(()=>/Sharing stays on/.test(document.querySelector('.cfr-form-state[data-state=error]')?.textContent||''));
+  assert.equal(await page.evaluate(()=>fixture.writes.length),writesBeforeOff);
+  await saveSharing.click();await question.getByRole('button',{name:'Turn off',exact:true}).click();
+  await page.waitForFunction(()=>fixture.agent.shared_chat.shareable===false);
+  // With nobody in its chats there is nothing to ask.
+  await page.evaluate(()=>{fixture.people=0;});
+  await sharing.click();await saveSharing.click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable);
+  await sharing.click();await saveSharing.click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable===false);
   await toList();
   await openRow('Member access');
   assert.equal(await page.getByRole('radio',{name:/^Registered/}).isChecked(),true);

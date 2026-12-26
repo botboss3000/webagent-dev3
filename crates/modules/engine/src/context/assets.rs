@@ -160,7 +160,7 @@ impl<
         let (access, (mode_revision, visibility, state)) = match context {
             None if app.session_agent_id(sid).await? == agent_id => {
                 let (mode_revision, mut visibility, state) =
-                    app.ability_controls_parts(sid).await?;
+                    app.ability_controls_parts(sid, requester).await?;
                 let access = app
                     .chat
                     .live_access(app.store.records(), requester, sid, agent_id)
@@ -174,7 +174,7 @@ impl<
                 app.ability_controls_in(sid, requester, context).await?,
             ),
         };
-        let mode = app.session_mode_in(sid, context).await?;
+        let mode = app.session_mode_in(sid, requester, context).await?;
         let scoped = app.store.for_agent(agent_id).await?;
         let ledger = scoped.context_assets(sid, agent_id, requester).await?;
         let own = app
@@ -339,12 +339,25 @@ impl<
         // The history always shows the current execution mode: at the start, after the user
         // changes it, and after compaction the server adds a set_execution_mode result, unless
         // the latest one in the history (the agent's own call included) already shows it.
-        let mode = self.session_mode(&sid).await?;
+        let mode = self.session_mode_for(&sid, &requester).await?;
         let revision = mode["revision"].as_u64().unwrap_or(0);
-        let shown = latest_mode_revision(history);
-        if shown != Some(revision) {
-            let id = mode["definition"]["id"].as_str().unwrap_or("ask");
+        let shown = latest_mode(history);
+        let id = mode["definition"]["id"].as_str().unwrap_or("ask");
+        // In a chat with others each person has their own mode, and someone joining turns Auto
+        // off without a new revision, so there the mode itself is compared too.
+        let shared = mode["shared"] == true
+            || shown
+                .as_ref()
+                .is_some_and(|(_, shown)| shown["shared"] == true);
+        if shown
+            .as_ref()
+            .is_none_or(|(seen, shown)| *seen != revision || (shared && shown["mode"] != id))
+        {
             let (changed_by, reason) = match shown {
+                Some(_) if shared => (
+                    "session",
+                    "The execution mode of the person this work is for; you did not call this.",
+                ),
                 Some(_) => (
                     "user",
                     "The user changed the execution mode; you did not call this.",
@@ -356,6 +369,9 @@ impl<
             };
             let mut output =
                 json!({"status":"success","mode":id,"revision":revision,"reason":reason});
+            if mode["shared"] == true {
+                output["shared"] = json!(true);
+            }
             if webagent_context::defaults::mode_guidance() != "per_step" {
                 output["guidance"] = json!(format!(
                     "Execution mode: {}\n{}",
@@ -424,8 +440,8 @@ impl<
     }
 }
 
-/// The mode revision in the latest successful set_execution_mode result in `history`.
-fn latest_mode_revision(history: &[Value]) -> Option<u64> {
+/// The latest successful set_execution_mode result in `history` and its mode revision.
+fn latest_mode(history: &[Value]) -> Option<(u64, Value)> {
     let calls: std::collections::HashSet<&str> = history
         .iter()
         .filter(|item| item["type"] == "function_call" && item["name"] == "set_execution_mode")
@@ -439,13 +455,15 @@ fn latest_mode_revision(history: &[Value]) -> Option<u64> {
         {
             return None;
         }
-        let output: Value = serde_json::from_str(item["output"].as_str()?).ok()?;
+        let mut output: Value = serde_json::from_str(item["output"].as_str()?).ok()?;
         if output["status"] != "success" {
             return None;
         }
-        output["revision"]
-            .as_u64()
-            .or_else(|| output["output"]["revision"].as_u64())
+        if let Some(revision) = output["revision"].as_u64() {
+            return Some((revision, output));
+        }
+        let inner = output["output"].take();
+        inner["revision"].as_u64().map(|revision| (revision, inner))
     })
 }
 

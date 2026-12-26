@@ -101,6 +101,12 @@ using local times". The account zone is set by `PUT /auth/time-zone {time_zone, 
 on the account page. Another owner's agent learns only the time of the person chatting with
 it.
 
+**Who is speaking.** In a chat with several people the text the model reads of each new message
+starts with a server's line naming its writer, and every call carries one Call-lifetime line saying
+whose words count as the owner's (`crates/modules/engine/src/runtime/speakers.rs`). Earlier messages are not
+rewritten, so the cached prefix stays; a chat with its owner alone gets neither line. A summary of labelled messages is
+asked to keep who said what. Rules: [shared-conversations.md](shared-conversations.md).
+
 **What the tool definitions depend on.** The tool list is every installed tool of an
 ability that is not Off, minus tools switched Off, abilities removed from the session and
 tools the caller's permissions deny, with fixed per-agent schema edits (web search

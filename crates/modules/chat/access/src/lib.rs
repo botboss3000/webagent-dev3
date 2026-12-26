@@ -93,23 +93,16 @@ pub async fn live_access(
         DesignerChat::Own => store.designer_member_access(user, agent).await?,
     };
     // A blocked access (#432: the agent's owner is suspended or gone) stays refused: being a
-    // participant of the chat never reopens it.
-    if access.relationship == webagent_access::Relationship::Revoked
-        && access.blocked.is_none()
-        && store.agent_membership(user, agent).await?.is_none()
-        && store.shared_is_participant(sid, user).await?
+    // participant of the chat never reopens it. The owner's own access takes no extra read.
+    if access.blocked.is_none()
+        && !sid.is_empty()
+        && (user != store.current_user_id()
+            || access.relationship == webagent_access::Relationship::Revoked)
     {
-        let directory = store
-            .shared_directory(sid)
-            .await?
-            .ok_or_else(|| anyhow!("Session not found"))?;
-        if directory["agent_id"] != agent {
-            bail!("Session agent conflict");
-        }
-        access.relationship = webagent_access::Relationship::Caller;
-        // A participant let in this way is not refused (#440): drop the refusal read before.
-        if access.admitted() {
-            access.refusal = None;
+        if let Some((owner, chat_agent, joined)) = store.shared_standing(sid, user).await? {
+            if owner != user {
+                in_someone_elses_chat(store, user, agent, &chat_agent, joined, &mut access).await?;
+            }
         }
     }
     // Only the designer route writes the mark, and every session update keeps it as it was
@@ -118,6 +111,38 @@ pub async fn live_access(
         access.only_tools = Some(webagent_access::authority::DESIGNER_RUN_TOOLS);
     }
     Ok(access)
+}
+
+/// `access` of `user` to a chat owned by someone else: someone who joined it, while its agent
+/// allows sharing chats, or staff of the agent. Anyone else, a removed person or one whose agent
+/// stopped sharing included, is refused, whatever they may do with the agent itself, so their
+/// run stops at its next check in any process.
+async fn in_someone_elses_chat(
+    store: &Store,
+    user: &str,
+    agent: &str,
+    chat_agent: &str,
+    joined: bool,
+    access: &mut webagent_access::authority::LiveAccess,
+) -> Result<()> {
+    if chat_agent != agent {
+        bail!("Session agent conflict");
+    }
+    if joined && policy(store, agent).await?.shareable {
+        if access.relationship == webagent_access::Relationship::Revoked
+            && store.agent_membership(user, agent).await?.is_none()
+        {
+            access.relationship = webagent_access::Relationship::Caller;
+            // A participant let in this way is not refused (#440): drop the refusal read before.
+            if access.admitted() {
+                access.refusal = None;
+            }
+        }
+    } else if !staff(store, user, agent).await? {
+        access.relationship = webagent_access::Relationship::Revoked;
+        access.refusal = Some(webagent_access::authority::Refusal::AccessLost);
+    }
+    Ok(())
 }
 
 /// What chat `sid` is to the built-in Designer `agent` for `user`.
@@ -224,7 +249,8 @@ async fn scope_lifecycle_receipt(app: App, sid: &str, deleted_receipt: bool) -> 
     Ok(scoped)
 }
 
-// Shared conversations retain each incoming message as a separate requester-bound follow-up.
+// Shared conversations retain each incoming message as a separate requester-bound follow-up:
+// when someone other than the owner can still write here. An owner alone reads no sharing policy.
 pub async fn uses_shared_queue(app: &App, sid: &str) -> Result<bool> {
     if actor(app) != app.store.current_user_id() {
         return Ok(true);
@@ -234,14 +260,23 @@ pub async fn uses_shared_queue(app: &App, sid: &str) -> Result<bool> {
         .get(&format!("session:{sid}"))
         .await?
         .ok_or_else(|| anyhow::anyhow!("Session not found"))?;
+    if session["operator_joined"]
+        .as_object()
+        .is_some_and(|staff| !staff.is_empty())
+    {
+        return Ok(true);
+    }
+    if !app
+        .store
+        .shared_participants(sid)
+        .await?
+        .iter()
+        .any(|member| member["user_id"] != app.store.current_user_id())
+    {
+        return Ok(false);
+    }
     let agent = session["agent_id"].as_str().unwrap_or("shared_default");
-    Ok(policy(&app.store, agent).await?.shareable
-        || app
-            .store
-            .shared_participants(sid)
-            .await?
-            .iter()
-            .any(|member| member["user_id"] != app.store.current_user_id()))
+    Ok(policy(&app.store, agent).await?.shareable)
 }
 
 /// `caller` is the request's identity. When it is `user` and its account's `auth_epoch` and
@@ -305,7 +340,8 @@ async fn resolve_store_internal(
         .ok_or_else(|| anyhow!("Session not found"))?;
     let kind = if owner == user {
         AccessKind::Owner
-    } else if store.shared_is_participant(sid, user).await? {
+    } else if store.shared_is_participant(sid, user).await? && policy(store, agent).await?.shareable
+    {
         AccessKind::Participant
     } else if pinned["conversation_privacy"] == "operator_reviewable"
         && staff(&store, user, agent).await?
@@ -489,6 +525,13 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
                 .unwrap_or("shared_default")
                 .to_owned())
         }
+    }
+    fn session<'a>(
+        &'a self,
+        store: &'a Store,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<std::sync::Arc<Value>>> + Send + 'a {
+        active_session(store, sid)
     }
     fn messaging_owns(name: &str) -> bool {
         webagent_chat::messaging::owns(name)

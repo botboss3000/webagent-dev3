@@ -7,7 +7,7 @@ use crate::ports::{AdmissionEffects, ChatEffects, NotificationEffects, UsageEffe
 use crate::tools::failure::recheck_refused;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
-use webagent_access::{self as access, authority::LiveAccess};
+use webagent_access::{self as access, authority::LiveAccess, chat_people};
 impl<
         S: ScopedStorage
             + ChatEffects
@@ -32,10 +32,27 @@ impl<
         let scoped = self.store.for_agent(&agent_id).await?;
         self.native.abilities(scoped.records(), &agent_id).await
     }
+    /// Who this runtime acts for: the bound actor, else the chat's owner.
+    fn caller(&self) -> &str {
+        self.chat_actor
+            .as_deref()
+            .unwrap_or(self.store.current_user_id())
+    }
+    /// `person`'s own part of one of the chat's choice records (docs/shared-conversations.md);
+    /// `None` when nothing was chosen.
+    async fn own_choice(&self, record: &str, sid: &str, person: &str) -> Result<Option<Value>> {
+        let record = self.store.get(&format!("{record}:{sid}")).await?;
+        Ok(record.and_then(|record| {
+            chat_people::choices_of(&record, self.store.current_user_id(), person)
+        }))
+    }
+    /// The caller's ability choices in this chat.
     pub async fn session_ability_state(&self, sid: &str) -> Result<Value> {
+        self.session_ability_state_for(sid, self.caller()).await
+    }
+    pub async fn session_ability_state_for(&self, sid: &str, person: &str) -> Result<Value> {
         let value = self
-            .store
-            .get(&format!("session_ability_state:{sid}"))
+            .own_choice("session_ability_state", sid, person)
             .await?
             .unwrap_or_else(default_session_abilities);
         if value["revision"].as_u64().is_none()
@@ -50,14 +67,42 @@ impl<
         }
         Ok(value)
     }
-    pub async fn session_mode(&self, sid: &str) -> Result<Value> {
-        let mut value = self
-            .store
-            .get(&format!("session_mode:{sid}"))
+    /// The caller's model choice in this chat; no entry and revision 0 when none was saved.
+    pub async fn session_chat_controls(&self, sid: &str) -> Result<Value> {
+        self.session_chat_controls_for(sid, self.caller()).await
+    }
+    pub async fn session_chat_controls_for(&self, sid: &str, person: &str) -> Result<Value> {
+        Ok(self
+            .own_choice("session_chat_controls", sid, person)
             .await?
-            .unwrap_or_else(default_session_mode);
-        let agent = self.session_agent_id(sid).await?;
-        let config = self.native.modes(self.store.records(), &agent).await?;
+            .unwrap_or_else(|| json!({"entry_id":null,"revision":0})))
+    }
+    /// The execution mode the caller's requests in this chat work in.
+    pub async fn session_mode(&self, sid: &str) -> Result<Value> {
+        self.session_mode_for(sid, self.caller()).await
+    }
+    /// The execution mode `person`'s requests in this chat work in. Someone who chose none works
+    /// in the mode the agent gives a new chat. When `person` is not the owner, or anyone else is
+    /// in the chat or wrote in it, the mode carries `shared` and Auto becomes Ask, with
+    /// `chosen_mode` naming what was stored.
+    pub async fn session_mode_for(&self, sid: &str, person: &str) -> Result<Value> {
+        let chosen = self.own_choice("session_mode", sid, person).await?;
+        // The kept copy `session_agent_id` reads; a failed read is an error, never "not shared".
+        let session = self.chat.session(self.store.records(), sid).await?;
+        let agent = session["agent_id"].as_str().unwrap_or("shared_default");
+        let config = self.native.modes(self.store.records(), agent).await?;
+        let own = person == self.store.current_user_id();
+        let mut value = match chosen {
+            Some(value) => value,
+            None if own => default_session_mode(),
+            None => {
+                let mode = self
+                    .native
+                    .new_chat_mode(self.store.records(), agent, &config)
+                    .await?;
+                json!({"execution_mode":mode,"revision":0})
+            }
+        };
         if let Some(id) = value["execution_mode"].as_str() {
             // Removed custom modes fail closed to Ask.
             let entry = X::resolve_mode(&config, id).unwrap_or_else(|_| X::removed_mode());
@@ -73,25 +118,34 @@ impl<
         }
         if let Some(policy) = self
             .native
-            .main_chat_schedule_approval(self.store.records(), &agent, sid)
+            .main_chat_schedule_approval(self.store.records(), agent, sid)
             .await?
         {
             value["schedule_approval"] = json!(policy);
         }
+        if !own || chat_people::others_involved(&session) {
+            if let Some(fields) = value.as_object_mut() {
+                fields.remove("unattended");
+            }
+            value["shared"] = json!(true);
+            if value["execution_mode"] == "auto" {
+                let ask = X::resolve_mode(&config, "ask").unwrap_or_else(|_| X::removed_mode());
+                value["chosen_mode"] = json!("auto");
+                value["execution_mode"] = ask["id"].clone();
+                value["definition"] = ask;
+            }
+        }
         Ok(value)
     }
-    /// The session mode's revision with the check [`Self::session_mode`] applies to it. The
+    /// `person`'s mode revision with the check [`Self::session_mode_for`] applies to it. The
     /// agent's modes and the Main Chat schedule approval are not read: the revision does not
     /// depend on them (statement reduction S2 item 3). Callers that need the mode itself call
-    /// `session_mode`, which reads them as before. `ability_controls_for` resolves the session's
-    /// agent right after, so a session without one is still refused there.
-    pub async fn session_mode_revision(&self, sid: &str) -> Result<u64> {
-        let value = self
-            .store
-            .get(&format!("session_mode:{sid}"))
+    /// `session_mode_for`, which reads them as before. `ability_controls_for` resolves the
+    /// session's agent right after, so a session without one is still refused there.
+    pub async fn session_mode_revision(&self, sid: &str, person: &str) -> Result<u64> {
+        self.own_choice("session_mode", sid, person)
             .await?
-            .unwrap_or_else(default_session_mode);
-        value["revision"]
+            .unwrap_or_else(default_session_mode)["revision"]
             .as_u64()
             .ok_or_else(|| anyhow!("Invalid session capability mode"))
     }
@@ -104,18 +158,12 @@ impl<
         let settings = self.session_agent_abilities(sid).await?;
         let agent = self.session_agent_id(sid).await?;
         self.chat
-            .live_access(
-                self.store.records(),
-                self.store.current_user_id(),
-                sid,
-                &agent,
-            )
+            .live_access(self.store.records(), self.caller(), sid, &agent)
             .await?;
         Ok(settings)
     }
     pub async fn ability_controls(&self, sid: &str) -> Result<(u64, Value, Value)> {
-        self.ability_controls_for(sid, self.store.current_user_id())
-            .await
+        self.ability_controls_for(sid, self.caller()).await
     }
     /// `ability_controls_for` without its access read: the mode's revision, the agent's ability
     /// visibility (not yet decorated with the caller's capability level) and the ability state.
@@ -123,10 +171,14 @@ impl<
     /// consumer (statement reduction S2 section 7); the caller decorates the visibility with it
     /// (`access.capability_level.decorate_visibility`). The session's agent is resolved by the
     /// visibility read, so a session without one is refused here as before.
-    pub async fn ability_controls_parts(&self, sid: &str) -> Result<(u64, Value, Value)> {
-        let mode_revision = self.session_mode_revision(sid).await?;
+    pub async fn ability_controls_parts(
+        &self,
+        sid: &str,
+        person: &str,
+    ) -> Result<(u64, Value, Value)> {
+        let mode_revision = self.session_mode_revision(sid, person).await?;
         let visibility = self.session_agent_abilities(sid).await?;
-        let state = self.session_ability_state(sid).await?;
+        let state = self.session_ability_state_for(sid, person).await?;
         Ok((mode_revision, visibility, state))
     }
     pub async fn ability_controls_for(
@@ -134,7 +186,7 @@ impl<
         sid: &str,
         requester: &str,
     ) -> Result<(u64, Value, Value)> {
-        let mode_revision = self.session_mode_revision(sid).await?;
+        let mode_revision = self.session_mode_revision(sid, requester).await?;
         let mut visibility = self.session_agent_abilities(sid).await?;
         let agent = self.session_agent_id(sid).await?;
         let access = self
@@ -142,7 +194,7 @@ impl<
             .live_access(self.store.records(), requester, sid, &agent)
             .await?;
         access.capability_level.decorate_visibility(&mut visibility);
-        let state = self.session_ability_state(sid).await?;
+        let state = self.session_ability_state_for(sid, requester).await?;
         Ok((mode_revision, visibility, state))
     }
     /// An ability whose manifest names `config.required_model_role` stays off for an agent whose
@@ -251,15 +303,15 @@ impl<
         run: &Value,
         pending: &Value,
     ) -> Result<bool> {
-        let (_, visibility, state) = self.ability_controls(sid).await?;
-        let mode = self.session_mode(sid).await?;
-        let actor = self
-            .chat_actor
-            .as_deref()
+        // The choices of the person who asked for the run; the access of whoever acts now.
+        let requester = run["requester_user_id"]
+            .as_str()
             .unwrap_or(self.store.current_user_id());
+        let (_, visibility, state) = self.ability_controls_for(sid, requester).await?;
+        let mode = self.session_mode_for(sid, requester).await?;
         let access = self
             .chat
-            .live_access(self.store.records(), actor, sid, agent)
+            .live_access(self.store.records(), self.caller(), sid, agent)
             .await?;
         let decision = self
             .live_tool_decision(&access, name, &visibility, &state, &run["loaded_abilities"])
@@ -275,8 +327,9 @@ impl<
     /// the saved approval that lets the call run without asking, if any. Only the chat owner's
     /// own runs offer or use them; never in Plan mode, for critical tools, the switch to Auto,
     /// agent messaging in a run an agent message started, another user's credential, or a run of
-    /// an outside agent. An automation's own approvals (`tools::automation_approval`) answer
-    /// here too, for its critical tools. A
+    /// an outside agent, and never while other people are in the chat (`mode["shared"]`). An
+    /// automation's own approvals (`tools::automation_approval`) answer here too, for its critical
+    /// tools, with the same exception for a shared chat. A
     /// repeat, separate-action or guard confirmation still asks, but may offer Remember.
     pub async fn saved_approval(
         &self,
@@ -304,6 +357,7 @@ impl<
                 .is_none_or(|credential_owner| credential_owner == owner);
         // A critical tool the person approved when they set up the automation this run is for.
         if own
+            && mode["shared"] != true
             && mode["execution_mode"] != "plan"
             && !crate::tools::retry_guard::needs_specific_approval(pending)
         {
@@ -317,6 +371,8 @@ impl<
         if !settings.enabled
             || !run["outside"].is_null()
             || mode["execution_mode"] == "plan"
+            // Other people are in the chat, or this is their run: the owner decides each time.
+            || mode["shared"] == true
             || !saved::rememberable_call(&name, critical, messaging, onward)
             || !own
         {
@@ -478,7 +534,10 @@ impl<
         let sid = run["session_id"]
             .as_str()
             .ok_or_else(|| anyhow!("Missing action session"))?;
-        let (_, visibility, state) = self.ability_controls(sid).await?;
+        let requester = run["requester_user_id"]
+            .as_str()
+            .unwrap_or(self.store.current_user_id());
+        let (_, visibility, state) = self.ability_controls_for(sid, requester).await?;
         let access = self
             .chat
             .live_access(self.store.records(), ledger.current_user_id(), sid, agent)

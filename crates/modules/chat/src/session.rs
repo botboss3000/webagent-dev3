@@ -365,6 +365,21 @@ pub async fn prepare_session_document<C: RecordCodec>(
                 }
             }
         }
+        // Who is in the chat (`webagent_access::chat_people`): a snapshot from before someone
+        // joined, left or was removed must not undo that.
+        if previous["people"]["revision"].as_u64().unwrap_or(0)
+            > object
+                .get("people")
+                .and_then(|people| people["revision"].as_u64())
+                .unwrap_or(0)
+        {
+            for field in ["people", "operator_joined"] {
+                match previous.get(field) {
+                    Some(value) => object.insert(field.into(), value.clone()),
+                    None => object.remove(field),
+                };
+            }
+        }
         // A runner may carry a full session snapshot from before a metadata
         // edit. Preserve the newer metadata while accepting its checkpoint.
         let stale = previous["metadata_revision"].as_u64().unwrap_or(0)

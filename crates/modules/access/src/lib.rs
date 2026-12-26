@@ -559,9 +559,11 @@ impl ToolDecision {
     /// Auto waives a human tool checkpoint after every independent denial has
     /// been resolved. Ask, Plan and custom modes keep it, except in a session the server
     /// marked `unattended` when it made it (a hidden Chat designer session): nobody can
-    /// answer there, so its mode only chooses instructions and model.
+    /// answer there, so its mode only chooses instructions and model. A chat other people take
+    /// part in (`shared`, set with the mode) never waives.
     pub fn for_execution_mode(self, mode: &Value) -> Self {
-        let waived = mode["execution_mode"] == "auto" || mode["unattended"] == true;
+        let waived = mode["shared"] != true
+            && (mode["execution_mode"] == "auto" || mode["unattended"] == true);
         if waived && self.permission == Permission::Ask {
             Self {
                 permission: Permission::Auto,
@@ -576,7 +578,8 @@ impl ToolDecision {
 impl ToolDecision {
     /// The Main Chat's scheduling-approval setting, injected into its session mode as
     /// `schedule_approval`, overrides the mode for its scheduling tools only: "each" always
-    /// asks, "recurring" asks for cron schedules, "free" never asks. Denials still win.
+    /// asks, "recurring" asks for cron schedules, "free" never asks. Denials still win, and in a
+    /// chat other people take part in the setting may ask but never waives.
     #[must_use]
     pub fn for_schedule_approval(self, mode: &Value, name: &str, args: &Value) -> Self {
         let policy = mode["schedule_approval"].as_str().unwrap_or("tool");
@@ -596,6 +599,8 @@ impl ToolDecision {
                 permission: Permission::Ask,
                 reason: Reason::ApprovalRequired,
             }
+        } else if mode["shared"] == true {
+            self
         } else {
             Self {
                 permission: Permission::Auto,
@@ -621,6 +626,21 @@ mod schedule_approval_tests {
         };
         let cron = json!({"trigger":{"kind":"cron"}});
         let once = json!({"trigger":{"kind":"once"}});
+        // With other people in the chat neither the mode nor this setting waives a question.
+        for policy in ["free", "recurring"] {
+            let shared = json!({"execution_mode":"auto","schedule_approval":policy,"shared":true,
+                "unattended":true});
+            assert_eq!(ask.for_execution_mode(&shared), ask);
+            assert_eq!(
+                ask.for_schedule_approval(&shared, "schedule_task", &once),
+                ask
+            );
+        }
+        let shared_each = json!({"schedule_approval":"each","shared":true});
+        assert_eq!(
+            auto.for_schedule_approval(&shared_each, "schedule_task", &once),
+            ask
+        );
         let mode = |p: &str| json!({"schedule_approval":p});
         assert_eq!(
             auto.for_schedule_approval(&mode("each"), "schedule_task", &once),
@@ -1004,6 +1024,7 @@ mod tests {
 pub mod authority;
 pub mod billing;
 pub mod capabilities;
+pub mod chat_people;
 pub mod credential_authorization;
 pub mod outside_access;
 pub mod personal_reach;

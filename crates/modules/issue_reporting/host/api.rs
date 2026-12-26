@@ -723,6 +723,7 @@ mod tests {
             .register_shared_session("admin", sid, "shared_default")
             .await
             .unwrap();
+        crate::runtime_tests::share_chats(&app, true).await;
         assert!(app.store.shared_join(sid, &mia).await.unwrap());
         let (mia_cookie, admin_cookie) = (cookie(&app, &mia).await, cookie(&app, "admin").await);
         let answer = |id: &str| format!("/api/v3/sessions/{sid}/issue-reports/{id}");

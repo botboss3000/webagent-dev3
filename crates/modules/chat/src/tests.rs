@@ -640,6 +640,27 @@ mod session {
         assert_eq!(merged["checkpoint_through"], 7);
         assert_eq!(merged["main_chat"], true);
         assert_eq!(merged["parent_session_id"], "p");
+        // A copy from before someone joined does not undo the join; a newer one does replace it.
+        let people = |revision: u64, state: &str| {
+            json!({"id":"p","status":"active","people":{"revision":revision,
+            "members":{"bob":{"name":"Bob","role":"joined","state":state}}}})
+        };
+        sqlx::query("INSERT INTO docs(key,value) VALUES('session:p',?)")
+            .bind(TaggedCodec.seal(&people(2, "joined")).unwrap())
+            .execute(&mut *tx)
+            .await
+            .unwrap();
+        for (written, revision, state) in [
+            (json!({"id":"p","status":"active"}), 2, "joined"),
+            (people(1, "left"), 2, "joined"),
+            (people(3, "removed"), 3, "removed"),
+        ] {
+            let merged = prepare_session_document(&TaggedCodec, &mut tx, "session:p", &written, 50)
+                .await
+                .unwrap();
+            assert_eq!(merged["people"]["revision"], revision);
+            assert_eq!(merged["people"]["members"]["bob"]["state"], state);
+        }
         let fresh = prepare_session_document(
             &TaggedCodec,
             &mut tx,

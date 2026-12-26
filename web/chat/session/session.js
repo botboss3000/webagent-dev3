@@ -157,6 +157,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   awake.select(session.id);
   let panels = null;
   let history = null;
+  // Stop leaves the composer while the only work going on is somebody else's (can_stop false).
+  const showStop = (items) => {
+    const going = items.filter((run) => live(run.status));
+    surface.classList.toggle('others-work', going.length > 0 && going.every((run) => run.can_stop === false));
+  };
   // What every snapshot updates beyond runs and panels (set once the pieces below exist).
   let applyExtras = () => {};
   const progress = mountProgress(surface, session.id, me, client, (data) => {
@@ -164,6 +169,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     if (history && !history.matches(data)) { history.changed(data.session); return; }
     transport.onRuns?.(data.runs || []);
     awake.runs(data.runs || []);
+    showStop(data.runs || []);
     panels?.runs(data.runs || []);
     panels?.reports?.(data.issue_reports || null, session.id);
     panels?.components(data.components);
@@ -254,6 +260,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     access.update(data);
     progress.runs(data.runs || []);
     awake.runs(data.runs || []);
+    showStop(data.runs || []);
     panels.runs(data.runs || []);
     panels.reports?.(data.issue_reports || null, session.id);
     panels.components(data.components);

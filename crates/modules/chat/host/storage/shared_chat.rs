@@ -2,7 +2,9 @@
 //! notifications). The directory, invites and help requests themselves are
 //! `webagent_chat_host_storage::SharedChatStore`.
 use super::*;
+use webagent_access::chat_people;
 use webagent_chat_host_storage::SharedChatStore;
+use webagent_store_host::participation::ParticipationStoreExt;
 
 #[cfg(test)]
 mod tests {
@@ -128,7 +130,137 @@ mod tests {
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 pub(crate) trait SharedSessionStoreExt {
     async fn backfill_shared_directory(&self) -> Result<()>;
-    async fn publish_shared_join(&self, sid: &str, user: &str, name: &str) -> Result<()>;
+    /// Records on the chat (this store is its owner's) that `user` joined, left or was removed,
+    /// with a line in the transcript, in one transaction. Someone who goes loses their messages
+    /// still waiting in the queue. A repeat changes nothing and writes no line. True when a line
+    /// was written.
+    async fn publish_shared_change(
+        &self,
+        sid: &str,
+        user: &str,
+        name: &str,
+        role: &str,
+        owner_name: &str,
+        change: PersonChange,
+    ) -> Result<bool>;
+    /// Takes a message still waiting in the chat's queue back for `actor`, its author or the
+    /// chat's owner. Nothing runs or reads it afterwards.
+    async fn withdraw_queued(&self, sid: &str, rid: &str, actor: &str) -> Result<Withdrawal>;
+}
+
+/// What became of a request to take a waiting message back.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Withdrawal {
+    Done,
+    /// It is not waiting (any more).
+    NotWaiting,
+    /// It is someone else's.
+    NotTheirs,
+}
+
+/// What happened to a person in a chat.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PersonChange {
+    Joined,
+    Left,
+    Removed,
+}
+impl PersonChange {
+    /// The person's state in the chat's record, the kind of the transcript line and its text.
+    fn describe(self, name: &str) -> (&'static str, &'static str, String) {
+        match self {
+            Self::Joined => (
+                chat_people::JOINED,
+                "participant_joined",
+                format!("{name} joined this chat"),
+            ),
+            Self::Left => (
+                chat_people::LEFT,
+                "participant_left",
+                format!("{name} left this chat"),
+            ),
+            Self::Removed => (
+                chat_people::REMOVED,
+                "participant_removed",
+                format!("{name} was removed from this chat"),
+            ),
+        }
+    }
+}
+
+/// The global marker of `backfill_shared_people`.
+const PEOPLE_BACKFILLED: &str = "shared_people_backfilled";
+
+/// The name `user` shows to others: the account id when none is set.
+pub(crate) async fn shown_name(store: &Store, user: &str) -> Result<String> {
+    let profile = store.user_profile(user).await?.unwrap_or_default();
+    Ok(profile["display_name"].as_str().unwrap_or(user).to_owned())
+}
+
+/// Records everyone who joined a chat before the chat kept that record, without a transcript
+/// line. Once per installation; an account that cannot be read is skipped and the marker left
+/// out, so the next start tries again.
+async fn backfill_shared_people(store: &Store) -> Result<()> {
+    if store.get(PEOPLE_BACKFILLED).await?.is_some() {
+        return Ok(());
+    }
+    let rows: Vec<(String, String, String)> = sqlx::query_as(
+        "SELECT p.session_id,p.user_id,s.owner_id FROM shared_participants p JOIN shared_sessions s ON s.session_id=p.session_id WHERE p.user_id<>s.owner_id ORDER BY p.session_id,p.joined_at",
+    )
+    .fetch_all(&store.app_pool)
+    .await?;
+    let mut complete = true;
+    for (sid, user, owner) in rows {
+        let recorded = async {
+            let name = shown_name(store, &user).await?;
+            let owner_name = shown_name(store, &owner).await?;
+            let owned = store.for_user(&owner).await?;
+            let key = format!("session:{sid}");
+            let mut tx = owned.pool.begin().await?;
+            let Some(mut session) = locked_session(&owned, &mut tx, &key).await? else {
+                return anyhow::Ok(());
+            };
+            if chat_people::set_person(
+                &mut session,
+                (owner.as_str(), owner_name.as_str()),
+                &user,
+                &name,
+                chat_people::PARTICIPANT,
+                chat_people::JOINED,
+            ) {
+                owned.write_document(&mut tx, &key, &session).await?;
+            }
+            tx.commit().await?;
+            Ok(())
+        }
+        .await;
+        if let Err(error) = recorded {
+            complete = false;
+            tracing::warn!(%error, "Shared people backfill skipped an unreadable chat");
+        }
+    }
+    if complete {
+        store.put(PEOPLE_BACKFILLED, &json!({})).await?;
+    }
+    Ok(())
+}
+
+/// The chat's record read under the transaction's write lock; `None` when there is none.
+async fn locked_session(
+    store: &Store,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key: &str,
+) -> Result<Option<Value>> {
+    sqlx::query("UPDATE docs SET key=key WHERE key=?")
+        .bind(key)
+        .execute(&mut **tx)
+        .await?;
+    sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+        .bind(key)
+        .fetch_optional(&mut **tx)
+        .await?
+        .map(|raw| store.unseal(&raw))
+        .transpose()
 }
 impl SharedSessionStoreExt for Store {
     /// Register each account's older sessions in the shared directory, once per account (new
@@ -164,31 +296,102 @@ impl SharedSessionStoreExt for Store {
                 }
             }
         }
-        Ok(())
+        backfill_shared_people(self).await
     }
-    async fn publish_shared_join(&self, sid: &str, user: &str, name: &str) -> Result<()> {
-        let rid = format!("join:{sid}:{user}");
-        let id = format!("working:{rid}:notice");
+    async fn publish_shared_change(
+        &self,
+        sid: &str,
+        user: &str,
+        name: &str,
+        role: &str,
+        owner_name: &str,
+        change: PersonChange,
+    ) -> Result<bool> {
+        let (state, kind, text) = change.describe(name);
+        let owner = self.current_user_id();
+        let key = format!("session:{sid}");
+        let _context_guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
-        let existing: Option<i64> = sqlx::query_scalar("SELECT seq FROM chat WHERE id=?")
-            .bind(&id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if existing.is_some() {
-            tx.commit().await?;
-            return Ok(());
+        let mut session = locked_session(self, &mut tx, &key)
+            .await?
+            .ok_or_else(|| anyhow!("Session not found"))?;
+        let member = &session["people"]["members"][user];
+        let staff_in = session["operator_joined"][user] == true;
+        // Staff who joined before this record existed have no entry; they still leave.
+        let announced = if change == PersonChange::Joined {
+            member["state"] != state
+        } else {
+            staff_in || member.is_null() || member["state"] == chat_people::JOINED
+        };
+        let mut changed = (announced || change == PersonChange::Joined)
+            && chat_people::set_person(&mut session, (owner, owner_name), user, name, role, state);
+        if change != PersonChange::Joined {
+            if let Some(staff) = session
+                .get_mut("operator_joined")
+                .and_then(Value::as_object_mut)
+            {
+                changed |= staff.remove(user).is_some();
+            }
+            changed |= self
+                .drop_queued(&mut tx, sid, &mut session, |item| {
+                    item["message"]["author_id"] != user
+                })
+                .await?
+                > 0;
         }
-        self.insert_working_message(&mut tx, sid, &rid, &id, &format!("{name} joined this chat"))
-            .await?;
-        let meta = json!({"kind":"participant_joined","author_id":user,"author_name":name,"context_eligible":false,"queued":false});
-        self.write_document(&mut tx, &format!("message_meta:{id}"), &meta)
-            .await?;
-        self.write_document(&mut tx, &format!("message_meta:{rid}"), &meta)
-            .await?;
-        // A stable publication receipt makes membership-first crash recovery replay safe.
-
+        if changed {
+            self.write_document(&mut tx, &key, &session).await?;
+        }
+        if announced {
+            // A fresh id each time: someone who comes back is announced again.
+            let rid = format!("{kind}:{}", uuid::Uuid::new_v4());
+            let id = format!("working:{rid}:notice");
+            self.insert_working_message(&mut tx, sid, &rid, &id, &text)
+                .await?;
+            let meta = json!({"kind":kind,"author_id":user,"author_name":name,"context_eligible":false,"queued":false});
+            self.write_document(&mut tx, &format!("message_meta:{id}"), &meta)
+                .await?;
+            self.write_document(&mut tx, &format!("message_meta:{rid}"), &meta)
+                .await?;
+        }
         tx.commit().await?;
-        Ok(())
+        self.context_cache
+            .lock()
+            .unwrap()
+            .invalidate(&self.context_cache_key(sid));
+        Ok(announced)
+    }
+    async fn withdraw_queued(&self, sid: &str, rid: &str, actor: &str) -> Result<Withdrawal> {
+        let key = format!("session:{sid}");
+        let _context_guard = self.context_gate.write().await;
+        let mut tx = self.pool.begin().await?;
+        let Some(mut session) = locked_session(self, &mut tx, &key).await? else {
+            return Ok(Withdrawal::NotWaiting);
+        };
+        let owner = self.current_user_id();
+        let Some(author) = session["message_queue"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .find(|item| item["message"]["run_id"] == rid)
+            .map(|item| item["message"]["author_id"].as_str().unwrap_or(owner))
+        else {
+            return Ok(Withdrawal::NotWaiting);
+        };
+        if actor != owner && actor != author {
+            return Ok(Withdrawal::NotTheirs);
+        }
+        self.drop_queued(&mut tx, sid, &mut session, |item| {
+            item["message"]["run_id"] != rid
+        })
+        .await?;
+        self.write_document(&mut tx, &key, &session).await?;
+        tx.commit().await?;
+        self.context_cache
+            .lock()
+            .unwrap()
+            .invalidate(&self.context_cache_key(sid));
+        Ok(Withdrawal::Done)
     }
 }
 

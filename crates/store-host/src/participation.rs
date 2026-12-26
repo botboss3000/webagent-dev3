@@ -4,6 +4,8 @@ use crate::naming::SessionNamingStoreExt;
 use crate::review_outcome;
 use crate::session::ChatSessionStoreExt;
 use crate::session::FollowupQueueStoreExt;
+use webagent_access::chat_people;
+use webagent_engine::runtime::speakers;
 use webagent_person_requests::requests;
 /// Log the database kind and driver text of a database error from the message admission
 /// write, without changing the error: its text, type and chain, and so the answer the send
@@ -31,6 +33,34 @@ pub fn note_admission_database_error(error: &anyhow::Error) {
 }
 
 use webagent_chat::shared::participation_state as state;
+/// The record of the message of run `rid` (null when it has none); `None` when the message may
+/// not enter the agent's context.
+async fn readable_meta(store: &Store, sid: &str, rid: &str) -> Result<Option<Value>> {
+    let meta = store
+        .get(&format!("message_meta:{rid}"))
+        .await?
+        .unwrap_or_default();
+    if meta["context_eligible"] == false || meta["queued"] == true {
+        return Ok(None);
+    }
+    let queue = store.followup_queue(sid).await?;
+    let waiting = queue["entries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|entry| entry["id"] == rid && entry["status"] != "delivered");
+    Ok((!waiting).then_some(meta))
+}
+/// `meta` of a message; a background notice (`platform_notice`) shows as the app's own report, as
+/// in the owner's private queue, though it starts a run of the person behind it.
+fn message_meta(message: &Value, mut meta: Value) -> Value {
+    if let Some(label) = message["platform_notice"]["label"].as_str() {
+        meta["message_kind"] = json!("agent_message");
+        meta["author_name"] = json!(label);
+        meta["platform_notice"] = message["platform_notice"].clone();
+    }
+    meta
+}
 /// Test-only fault: an admission to a chat named here fails right after its slot is
 /// reserved, as a crash between the two databases would (admission-lock design W2). Each name
 /// fails once.
@@ -83,6 +113,16 @@ pub trait ParticipationStoreExt {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         sid: &str,
     ) -> Result<()>;
+    /// Drops the messages waiting in `session`'s queue that `keep` rejects: their reviews are
+    /// refused and no model reads them. The caller saves the changed `session` in `tx`. How many
+    /// were dropped.
+    async fn drop_queued(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        session: &mut Value,
+        keep: impl Fn(&Value) -> bool + Send,
+    ) -> Result<usize>;
     async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool>;
     async fn model_chat_page(&self, sid: &str, after: i64, limit: i64) -> Result<Value>;
     async fn model_search_hit_allowed(&self, hit: &Value) -> Result<bool>;
@@ -242,7 +282,7 @@ impl ParticipationStoreExt for Store {
                                         .await?;
                                 }
                             }
-                            self.write_document(&mut tx,&format!("message_meta:{rid}"),&json!({"author_id":item["message"]["author_id"],"context_eligible":false,"queued":false})).await?;
+                            self.write_document(&mut tx,&format!("message_meta:{rid}"),&message_meta(&item["message"], json!({"author_id":item["message"]["author_id"],"context_eligible":false,"queued":false}))).await?;
                         }
                     }
                 }
@@ -525,7 +565,7 @@ impl ParticipationStoreExt for Store {
                 self.write_document(tx, &key, &value).await?;
             }
         }
-        self.write_document(tx,&format!("message_meta:{rid}"),&json!({"author_id":message["author_id"],"message_kind":message["message_kind"],"context_eligible":eligible,"queued":queued})).await?;
+        self.write_document(tx,&format!("message_meta:{rid}"),&message_meta(message, json!({"author_id":message["author_id"],"message_kind":message["message_kind"],"context_eligible":eligible,"queued":queued}))).await?;
         self.insert_chat(tx, sid, rid, "user", &message["content"])
             .await?;
         // A participant's or another session's message is a request; a notice is not, nor is a
@@ -535,6 +575,16 @@ impl ParticipationStoreExt for Store {
                 .as_str()
                 .map_or_else(|| message["content"].to_string(), str::to_owned);
             self.record_message_request(tx, sid, &format!("user:{rid}"), &text, automated)
+                .await?;
+        }
+        // Anyone but the owner who writes here keeps the chat a shared one after they leave.
+        let wrote = chat_people::set_wrote(
+            &mut session,
+            self.current_user_id(),
+            message["author_id"].as_str().unwrap_or_default(),
+        );
+        if wrote && !queued {
+            self.write_document(tx, &format!("session:{sid}"), &session)
                 .await?;
         }
         if queued {
@@ -601,7 +651,7 @@ impl ParticipationStoreExt for Store {
             tx,
             &format!("message_meta:{rid}"),
             // A message under review stays unreadable to models and tools until it is accepted.
-            &json!({"author_id":message["author_id"],"context_eligible":kind == "message","queued":false}),
+            &message_meta(message, json!({"author_id":message["author_id"],"context_eligible":kind == "message","queued":false})),
         )
         .await?;
         if kind == "message" {
@@ -688,31 +738,87 @@ impl ParticipationStoreExt for Store {
             .await?;
         Ok(())
     }
-    async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool> {
-        if self
-            .get(&format!("message_meta:{rid}"))
-            .await?
-            .is_some_and(|meta| meta["context_eligible"] == false || meta["queued"] == true)
-        {
-            return Ok(false);
+    async fn drop_queued(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        session: &mut Value,
+        keep: impl Fn(&Value) -> bool + Send,
+    ) -> Result<usize> {
+        let Some(queue) = session
+            .get_mut("message_queue")
+            .and_then(Value::as_array_mut)
+        else {
+            return Ok(0);
+        };
+        let (kept, dropped): (Vec<Value>, Vec<Value>) =
+            std::mem::take(queue).into_iter().partition(keep);
+        let empty = kept.is_empty();
+        *queue = kept;
+        if dropped.is_empty() {
+            return Ok(0);
         }
-        let queue = self.followup_queue(sid).await?;
-        Ok(!queue["entries"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .any(|entry| entry["id"] == rid && entry["status"] != "delivered"))
+        for item in &dropped {
+            let Some(rid) = item["message"]["run_id"].as_str() else {
+                continue;
+            };
+            for pair in item["docs"].as_array().into_iter().flatten() {
+                if pair[0]
+                    .as_str()
+                    .is_some_and(|key| key.starts_with("manager_review:"))
+                {
+                    review_outcome::refused_in(self, tx, sid, rid, &pair[1]).await?;
+                }
+            }
+            self.write_document(tx, &format!("message_meta:{rid}"), &message_meta(&item["message"], json!({"author_id":item["message"]["author_id"],"context_eligible":false,"queued":false}))).await?;
+        }
+        session["queue_revision"] = json!(session["queue_revision"].as_u64().unwrap_or(0) + 1);
+        if empty {
+            self.unmark_queue(tx, sid).await?;
+        }
+        Ok(dropped.len())
+    }
+    async fn model_message_allowed(&self, sid: &str, rid: &str) -> Result<bool> {
+        Ok(readable_meta(self, sid, rid).await?.is_some())
     }
     async fn model_chat_page(&self, sid: &str, after: i64, limit: i64) -> Result<Value> {
         let mut page = self.chat_page(sid, after, limit).await?;
+        // With others in the chat each message names its writer, as the live context does.
+        let shared = self
+            .get(&format!("session:{sid}"))
+            .await?
+            .filter(chat_people::others_involved);
         if let Some(rows) = page["messages"].as_array_mut() {
             for row in rows.iter_mut() {
                 let rid = row["run_id"].as_str().unwrap_or("");
                 // Run-status notices are for people reading the transcript, never the agent.
-                if row["role"] == "notice" || !self.model_message_allowed(sid, rid).await? {
+                let meta = if row["role"] == "notice" {
+                    None
+                } else {
+                    readable_meta(self, sid, rid).await?
+                };
+                let Some(meta) = meta else {
                     // Preserve cursor progression without disclosing excluded text.
                     row["content"] = Value::Null;
                     row["role"] = json!("excluded");
+                    continue;
+                };
+                // A background report is the app's, not a person's: no line, and none imitated.
+                let report = meta["platform_notice"].is_object();
+                if let (true, true, Some(text)) =
+                    (report, shared.is_some(), row["content"].as_str())
+                {
+                    row["content"] = json!(speakers::neutralise(text));
+                } else if let Some(session) = shared.as_ref().filter(|_| row["role"] == "user") {
+                    let author = meta["author_id"].as_str().unwrap_or(self.current_user_id());
+                    if let (Some((name, role)), Some(text)) = (
+                        chat_people::speaker(session, author),
+                        row["content"].as_str(),
+                    ) {
+                        let labelled = speakers::label(text, name, role);
+                        row["written_by"] = json!(speakers::line(name, role));
+                        row["content"] = json!(labelled);
+                    }
                 }
             }
         }

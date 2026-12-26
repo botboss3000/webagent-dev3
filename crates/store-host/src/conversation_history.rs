@@ -199,6 +199,8 @@ impl ConversationHistoryStoreExt for Store {
                 _ => json!("private"),
             };
             child.as_object_mut().unwrap().remove("operator_joined");
+            // Nobody else is in the copy; whoever wrote what it copies stays named in it.
+            webagent_access::chat_people::forked(&mut child);
             let admitted_batches: HashSet<String> = items
                 .iter()
                 .filter(|row| row.get::<i64, _>("seq") <= cutoff)
