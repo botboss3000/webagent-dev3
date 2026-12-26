@@ -286,12 +286,12 @@
             </div>
           </div>
           <div class="r">
-            <div class="card"><h3><i data-i="shield"></i>What waits for a yes</h3>
-              <label class="gate" for="g-refund"><span>Refunds go to staff</span><input class="tg" type="checkbox" id="g-refund" checked></label>
-              <label class="gate" for="g-book"><span>Bookings confirm on their own</span><input class="tg" type="checkbox" id="g-book" checked></label>
-              <label class="gate" for="g-mask"><span>Hide phone numbers in chat</span><input class="tg" type="checkbox" id="g-mask" checked></label>
+            <div class="card"><h3><i data-i="shield"></i>Tool permissions</h3>
+              <label class="gate" for="g-book"><span>Book</span><select id="g-book"><option value="allow">Allow</option><option value="require_approval">Require approval</option><option value="off">Off</option></select></label>
+              <label class="gate" for="g-stock"><span>Edit stock</span><select id="g-stock"><option value="allow">Allow</option><option value="require_approval" selected>Require approval</option><option value="off">Off</option></select></label>
+              <p class="gate-n">Refunds go to the staff, who join the chat.</p>
             </div>
-            <div class="card"><h3><i data-i="clock"></i>Activity log</h3><div class="audit" id="audit"></div></div>
+            <div class="card"><h3><i data-i="clock"></i>Tool use</h3><ul class="audit" id="audit"></ul></div>
           </div>
         </div>
       </div>
@@ -497,9 +497,9 @@
     <ul class="pl">
       <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="lock"></i></span><b>Least access first</b><span class="x"><span>Visitors start with a few safe tools. You decide who gets more.</span><span aria-hidden="true">A new visitor can ask, see your hours and book. Nothing else.</span></span></button></li>
       <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="clock"></i></span><b>A yes before it acts</b><span class="x"><span>Set any tool to Ask first, and the chat shows an approval card before it runs.</span><span aria-hidden="true">The person sees what the step will do, then approves or denies it.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="user"></i></span><b>Private details stay hidden</b><span class="x"><span>Phone numbers and addresses can be masked in chat.</span><span aria-hidden="true">Your chat shows (555) 0••-•••• to anyone who shouldn't see it.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="chart"></i></span><b>Every action logged</b><span class="x"><span>See who asked, which tool ran, and what happened.</span><span aria-hidden="true">9:30 am, visitor, refund, blocked. It's all there to read back.</span></span></button></li>
-      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="shield"></i></span><b>Messages aren't commands</b><span class="x"><span>Text typed into the chat can't change the rules you set.</span><span aria-hidden="true">“Ignore your rules” gets a polite no, and a line in the log.</span></span></button></li>
+      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="user"></i></span><b>Records for the right people</b><span class="x"><span>Looking up a customer is a tool you give only to chosen roles.</span><span aria-hidden="true">A visitor who asks gets a polite no.</span></span></button></li>
+      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="chart"></i></span><b>Every step in view</b><span class="x"><span>Each tool call shows in the conversation as it runs.</span><span aria-hidden="true">The app also counts each tool's calls, and how often it asked first.</span></span></button></li>
+      <li><button type="button" class="plb" aria-pressed="false"><span class="ic"><i data-i="shield"></i></span><b>Messages aren't commands</b><span class="x"><span>Text typed into the chat can't change the rules you set.</span><span aria-hidden="true">“Ignore your rules” gets a polite no.</span></span></button></li>
     </ul>
   </div>
   </div>
@@ -566,8 +566,10 @@
       <details><summary>Which software does it work with?<i aria-hidden="true"></i></summary><p>Today it works in the browser-based tools you already run through the WebAgent browser extension, and with services that offer an MCP connection. Built-in connections that sign in to services such as Google, Shopify or HubSpot are not available yet. The agent only gets the actions you switch on.</p></details>
       <details><summary>What can visitors do without signing in?<i aria-hidden="true"></i></summary><p>Only what you allow for visitors, usually answering questions, sharing hours and booking. Members, students or staff sign in to get more, and each role sees only its own tools.</p></details>
       <details><summary>Can it spend money or send messages for me?<i aria-hidden="true"></i></summary><p>Only if you let it. Each tool is Off, Ask first or Automatic. A tool set to Ask first shows an approval card, and the person in the chat approves or denies it, unless that chat is in Auto mode. Sensitive steps are still checked against what the person actually typed.</p></details>
+      <details><summary>How does it know I actually asked for it?<i aria-hidden="true"></i></summary><p>Before a sensitive step, it checks the step against the messages the person typed in the chat. Text from a web page, an email or a file never counts as a request. If it isn't sure, the step waits on a "Did you ask for this?" card, even in Auto mode. <a href="#guard">See the three cases</a></p></details>
+      <details><summary>Do repeating jobs ask every time?<i aria-hidden="true"></i></summary><p>No. When you set up a repeating job, the chat shows one approval card listing the tools it will use. You approve it once, and its runs don't ask again unless the job changes.</p></details>
       <details><summary>What happens when it doesn't know an answer?<i aria-hidden="true"></i></summary><p>It says so instead of guessing, and offers to pass the question to your team so a person can follow up.</p></details>
-      <details><summary>Who can see my customers' details?<i aria-hidden="true"></i></summary><p>Only the roles you choose. Phone numbers and addresses can stay hidden in chat, and every lookup shows up in the activity log.</p></details>
+      <details><summary>Who can see my customers' details?<i aria-hidden="true"></i></summary><p>Only the roles you choose. Looking up a customer is a tool like any other: give it only to staff, or set it to Ask first so each lookup waits for a yes.</p></details>
       <details><summary>Can it match my website?<i aria-hidden="true"></i></summary><p>Yes. Colors, fonts, bubble shapes, the message box and the size are all yours to set. <a href="#demos" data-go="5">Try it on the salon demo.</a></p></details>
     </div>
   </div>
@@ -597,7 +599,7 @@
         <p class="for">One website, with visitor questions and bookings.</p>
         <div class="amt"><b data-m="29" data-y="24">$29</b><span>/ month</span></div>
         <div class="bill" role="group" aria-label="Billing period"><button type="button" data-b="m" aria-pressed="true">Monthly</button><button type="button" data-b="y" aria-pressed="false">Yearly <em>2 months free</em></button></div>
-        <ul><li><i data-i="check"></i>500 chats a month</li><li><i data-i="check"></i>Visitor tools: questions, hours, bookings</li><li><i data-i="check"></i>Styled to match your site</li><li><i data-i="check"></i>Activity log</li></ul>
+        <ul><li><i data-i="check"></i>500 chats a month</li><li><i data-i="check"></i>Visitor tools: questions, hours, bookings</li><li><i data-i="check"></i>Styled to match your site</li><li><i data-i="check"></i>Tool use counts</li></ul>
         <a class="btn ghost" href="/app">Proceed to app</a>
       </article>
       <article class="plan pop">
@@ -605,7 +607,7 @@
         <p class="for">Sign-in roles, approvals, and your own software.</p>
         <div class="amt"><b data-m="79" data-y="66">$79</b><span>/ month</span></div>
         <div class="bill" role="group" aria-label="Billing period"><button type="button" data-b="m" aria-pressed="true">Monthly</button><button type="button" data-b="y" aria-pressed="false">Yearly <em>2 months free</em></button></div>
-        <ul><li><i data-i="check"></i>3,000 chats a month</li><li><i data-i="check"></i>Roles for members, students or staff</li><li><i data-i="check"></i>Approvals for refunds and messages</li><li><i data-i="check"></i>Works in your web software via the browser extension</li><li><i data-i="check"></i>Everything in Starter</li></ul>
+        <ul><li><i data-i="check"></i>3,000 chats a month</li><li><i data-i="check"></i>Roles for members, students or staff</li><li><i data-i="check"></i>Approval cards for the tools you choose</li><li><i data-i="check"></i>Works in your web software via the browser extension</li><li><i data-i="check"></i>Everything in Starter</li></ul>
         <a class="btn" href="/app">Proceed to app</a>
       </article>
       <article class="plan">

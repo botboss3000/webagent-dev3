@@ -170,7 +170,7 @@ if(pool){
 const askf=$('#fq-ask');
 if(askf){
   const inp=$('input',askf),note=$('#fq-note'),qa=$$('.qa details'),orb=$('.orb',askf),shape=$('path',orb);
-  const KEY=[/cod(e|ing)|technical|install|set ?up|hard|easy|developer|difficult|start/,/software|apps?\b|integrat|connect|calendar|shopify|square|website builder|work with|tools?\b/,/visitor|sign(ed)? ?(in|up)|log ?in|account|without|guest|anyone|public/,/money|spend|refund|pay|send|texts?\b|emails?\b|messages?\b|approv|charge|permission|control/,/wrong|doesn.t know|mistake|guess|make (things|stuff) up|human|person|lie\b|accura/,/privac|private|data|details?|phone|address|secur|safe|see my|who can see/,/look|colou?r|brand|match|design|font|style|logo|custom/];
+  const KEY=[/cod(e|ing)|technical|install|set ?up|hard|easy|developer|difficult|start/,/software|apps?\b|integrat|connect|calendar|shopify|square|website builder|work with|tools?\b/,/visitor|sign(ed)? ?(in|up)|log ?in|account|without|guest|anyone|public/,/money|spend|refund|pay|send|texts?\b|emails?\b|messages?\b|approv|charge|permission|control/,/actually ask|did i ask|really ask|asked for|trick|inject|prompt/,/repeat|recurring|every (time|day|week|monday)|schedul|automat/,/wrong|doesn.t know|mistake|guess|make (things|stuff) up|human|person|lie\b|accura/,/privac|private|data|details?|phone|address|secur|safe|see my|who can see/,/look|colou?r|brand|match|design|font|style|logo|custom/];
   let e=0,ev=0,to=0;
   const slide=(d,open)=>{
     const p=$('p',d);if(d.open===open&&!d._an)return;

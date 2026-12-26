@@ -81,7 +81,8 @@ function Chat(root,bot){
   function setChips(list){chips.innerHTML='';list.forEach(l=>{const b=document.createElement('button');b.type='button';b.textContent=l;b.onclick=()=>{touch();send(l)};chips.appendChild(b)})}
   /* one open card per demo item: asking again replaces the unanswered one, so it can't be answered twice */
   const open=new Map();
-  function card(s){const key=s.card.id;open.get(key)?.remove();const d=document.createElement('div');d.className='gcm';log.appendChild(d);open.set(key,d);scroll();const g=gen;
+  /* a card step whose item was settled while it waited in the queue (when() is false) says so instead */
+  function card(s){if(s.when&&!s.when()){text('a',s.settled||'Nothing is waiting right now.');return}const key=s.card.id;open.get(key)?.remove();const d=document.createElement('div');d.className='gcm';log.appendChild(d);open.set(key,d);scroll();const g=gen;
     gcLoad().then(m=>{if(g!==gen||open.get(key)!==d)return;d.append(m.approvalCard(s.card,{allow:s.allow,onDecide:dec=>{touch();if(dec&&open.get(key)===d)open.delete(key);const n=s.then?.(dec);if(n)run(n)}}));scroll()})}
   function render(s){if(typeof s==='string')text('a',s);else if(s.tool)tool(s);else if(s.opts)opts(s.opts);else if(s.card)card(s);else if(s.fx)s.fx()}
   async function play(steps,g){
@@ -136,7 +137,7 @@ const SL={tue:'Tue 4:00 pm',thu:'Thu 5:30 pm',sat:'Sat 10:00 am'};
 const PL=[40,70,25,90,55,100,35];
 function drawLog(up){$('#plog').innerHTML=PL.map((h,i)=>`<i style="height:${h}%"${up&&i===PL.length-1?' class="up"':''}></i>`).join('')}
 drawLog();
-const press=()=>[T('requests.create','wait',"Waiting for Juniper's yes"),"Sent. Interview requests always go to Juniper personally, so you'll hear back from her directly."];
+const press=()=>[T('request_human','wait','Asked Juniper to reply'),"Sent. Interview requests always go to Juniper personally, so you'll hear back from her directly."];
 const stuOnly=()=>[T('students.portal','no','Students only, sign in first'),"Lesson notes, practice logs and rescheduling are for signed-in students. Sign in and I can do it in one message."];
 const music={
   roles:[['visitor','Visitor'],['student','Student']], role:'visitor',
@@ -234,14 +235,14 @@ const vet={
     }
     if(/approve|refill|meds|medication|prescription/.test(t)){
       if(r==='visitor')return[T('prescriptions.request_refill','no','Pet owners only, sign in'),"Refills need a signed-in pet owner account, so we know whose pet it is. Sign in and I'll send it to the vet."];
-      if(r==='owner')return[T('prescriptions.request_refill','wait','Waiting for Dr. Reyes'),"Requested a refill of Biscuit's carprofen. A vet approves every refill, and you'll get a text when it's ready to pick up."];
+      if(r==='owner')return[T('prescriptions.request_refill','ok','Sent to Dr. Reyes'),"Requested a refill of Biscuit's carprofen. A vet checks every refill, and you'll get a text when it's ready to pick up."];
       if(/biscuit/.test(t))return[T('prescriptions.approve','ok','Biscuit · carprofen'),"Approved. Sam gets a text that it's ready at the front desk."];
       return[T('prescriptions.pending','ok','2 waiting'),"Two refills are waiting: Biscuit (carprofen) and Mochi (insulin). Approve Biscuit's?",{opts:['Approve Biscuit','Hold for now']}];
     }
     if(/visit|record|chart|history|result/.test(t)){if(r==='visitor')return[T('records.read','no','Pet owners only'),"Records are only shared with a pet's signed-in owner."];return[T('records.read','ok',"Biscuit's chart"),"Last visit: "+DT.petVisit+", a dental cleaning. Weight 11.2 kg, and everything else looked good."]}
     if(/schedule|today/.test(t)){if(r!=='staff')return[T('schedule.today','no','Staff only'),"The day's schedule is for clinic staff."];return[T('schedule.today','ok','14 appointments'),"Next up: 10:00 Luna (spay follow-up), 10:20 Pepper (limping), 10:40 Mochi (diabetes check)."]}
-    if(/look ?up|patel|client|family/.test(t)){if(r!=='staff')return[T('crm.search','no','Staff only'),"Client records are for clinic staff only."];return[T('crm.search','ok','Patel family · 2 pets'),"Sam Patel: Biscuit (beagle, 6) and Clementine (cat, 3). Nothing owed. Phone and address stay hidden in chat; open the record to see them."]}
-    if(/draft/.test(t)&&r==='staff')return[T('messages.draft','wait','6 drafts for your review'),"Drafted. They go out only after you approve them."];
+    if(/look ?up|patel|client|family/.test(t)){if(r!=='staff')return[T('crm.search','no','Staff only'),"Client records are for clinic staff only."];return[T('crm.search','ok','Patel family · 2 pets'),"Sam Patel: Biscuit (beagle, 6) and Clementine (cat, 3). Nothing owed."]}
+    if(/draft/.test(t)&&r==='staff')return[T('messages.draft','ok','6 drafts ready'),"Drafted. Sending is set to Ask first, so when you send them you'll see an approval card first."];
     if(/hold|not now|another/.test(t))return["No problem, I'll leave it there."];
     return[r==='staff'?"I can check the schedule, approve refills, or look up a client.":"I can book a visit, answer questions, or help in an emergency."];
   }
@@ -266,10 +267,10 @@ const tutor={
     if(/price|cost|much|\$/.test(t))return[T('pricing.lookup','ok','Current rates'),"Sessions are $45 an hour, or $400 for a pack of ten. The first assessment is free."];
     if(/subject|teach|offer/.test(t))return["Math from grade 3 through calculus, reading and writing, chemistry, and SAT and ACT prep."];
     if(/recap/.test(t)){if(r!=='tutor')return tOnly('recaps.post');return[T('recaps.post','ok','Shared with Maya and her parents'),"Posted: \"Fractions with unlike denominators, 8 of 10 on the quiz. Next week: ratios.\""]}
-    if(/draft|note to|parent/.test(t)){if(r!=='tutor')return tOnly('messages.draft');return[T('messages.draft','wait','Waiting for your review'),"I drafted a note to Maya's parents about her quiz. It goes out only after you approve it."]}
+    if(/draft|note to|parent/.test(t)){if(r!=='tutor')return tOnly('messages.draft');return[T('messages.draft','ok','Note drafted'),"I drafted a note to Maya's parents about her quiz. Sending is set to Ask first, so it waits for your yes:",{card:{id:'tu-note',name:'messages.send',arguments:{to:"Maya's parents",text:"Maya scored 7/10 on Friday's fractions quiz. We'll practise equivalent fractions on Wednesday."}},then:d=>d==='deny'?[T('messages.send','no','Denied'),"Okay, the note stays a draft."]:[T('messages.send','ok','Sent'),"Sent to Maya's parents."]}]}
     if(/struggl|ratio/.test(t)){if(r!=='tutor')return tOnly('roster.query');return[T('roster.query','ok','2 students'),"Maya and Theo are both under 60% on ratios. Should I add a ratio warm-up to their next sessions?",{opts:['Add the warm-up','Not now']}]}
     if(/warm-up/.test(t)&&r==='tutor')return[T('plans.update','ok','2 session plans'),"Added a 10-minute ratio warm-up to both plans."];
-    if(/move|resched/.test(t)){if(r==='visitor')return sign('sessions.reschedule');if(r==='student')return[T('sessions.reschedule','wait','Waiting for a parent to approve'),"I've asked to move Wednesday to Thursday at 4:00 pm. A parent approves changes, and you'll see it here once they do."];return[T('sessions.reschedule','ok','Maya · Thu 4:00 pm'),"Moved. Maya's family gets a note about the new time."]}
+    if(/move|resched/.test(t)){if(r==='visitor')return sign('sessions.reschedule');if(r==='student')return[T('sessions.request_change','ok','Sent to a parent'),"I've asked to move Wednesday to Thursday at 4:00 pm. A parent confirms changes, and you'll see it here once they do."];return[T('sessions.reschedule','ok','Maya · Thu 4:00 pm'),"Moved. Maya's family gets a note about the new time."]}
     if(/progress|how am i|grades?/.test(t)){if(r==='visitor')return sign('progress.read');return[T('progress.read','ok','Maya · this month'),`Fractions are at ${TP[0][1]}%, up from 60% last month. Ratios are next, at ${TP[1][1]}%.`]}
     if(/what.*homework|assignment|due/.test(t)){if(r==='visitor')return sign('assignments.list');return[T('assignments.list','ok','Due Wed'),"Page 42, problems 1 to 12, due Wednesday."]}
     if(/help|hint|fraction|homework|2\/3|stuck/.test(t)){if(r==='visitor')return sign('homework.helper');st.f='frac';return[T('homework.hint','ok','Hints only · set by the tutor'),"Let's not jump to the answer. What's the smallest number that both 3 and 4 divide into?",{opts:['12','7',"I'm stuck"]}]}
@@ -294,7 +295,7 @@ const shop={
   chips(){return this.role==='staff'?['Show the waiting refund','Add 6 ocean ink',"What's selling best today?","Show today's holds"]:['Do you have the sage notebook?','Is the planner back?','Where is my order?','I want a refund']},
   reply(t,st){
     const sf=this.role==='staff', no=(k,m)=>[T(k,'no','Staff only'),m];
-    if(/approve|waiting refund/.test(t)){if(!sf)return no('refunds.pending',"Refunds are handled by the shop staff. I can ask them to join this chat, though.");if(!refunds)return[T('refunds.pending','ok','0 waiting'),"Nothing is waiting right now."];return[T('refunds.pending','ok','1 waiting'),"Refunds are set to Ask first, and you asked for this one, so it waits for your yes:",{card:{id:'demo-refund',name:'issue_refund',arguments:{order:'HP-20391',amount:'18.50',currency:'USD',reason:'Planner arrived with a bent cover'}},then:d=>!refunds?["Nothing is waiting right now."]:d==='deny'?[T('issue_refund','no','Denied'),"Okay, no refund. The return stays open if you want to look again."]:(refunds--,[T('issue_refund','ok','$18.50 back to the card'),"Approved. The customer gets an email that the $18.50 is on its way back.",{fx:()=>{FEED.unshift(['Refund approved','$18.50, from chat']);drawFeed()}}])}]}
+    if(/approve|waiting refund/.test(t)){if(!sf)return no('refunds.pending',"Refunds are handled by the shop staff. I can ask them to join this chat, though.");if(!refunds)return[T('refunds.pending','ok','0 waiting'),"Nothing is waiting right now."];return[T('refunds.pending','ok','1 waiting'),"Refunds are set to Ask first, and you asked for this one, so it waits for your yes:",{when:()=>refunds>0,card:{id:'demo-refund',name:'issue_refund',arguments:{order:'HP-20391',amount:'18.50',currency:'USD',reason:'Planner arrived with a bent cover'}},then:d=>!refunds?["Nothing is waiting right now."]:d==='deny'?[T('issue_refund','no','Denied'),"Okay, no refund. The return stays open if you want to look again."]:(refunds--,[T('issue_refund','ok','$18.50 back to the card'),"Approved. The customer gets an email that the $18.50 is on its way back.",{fx:()=>{FEED.unshift(['Refund approved','$18.50, from chat']);drawFeed()}}])}]}
     if(/add \d+|restock|adjust/.test(t)){if(!sf)return no('inventory.adjust',"Changing stock counts is for shop staff.");const n=+(t.match(/\d+/)||[6])[0];const p=pf(/ink/.test(t)?'ink':/notebook/.test(t)?'notebook':'ink');return[T('inventory.adjust','ok',`${p.n} +${n} in the shop`),`Added ${n} to the shop count for ${p.n.toLowerCase()}.`,{fx:()=>{p.s+=n;FEED.unshift(['Stock added',`${p.n}, +${n}`]);drawInv(p.k);drawFeed()}}]}
     if(/selling|best/.test(t)){if(!sf)return no('sales.report',"Sales reports are for staff.");return[T('sales.report','ok','Today so far'),`${sold} sold online today. Risograph postcard sets are leading, then washi tape.`]}
     if(/today's holds|show.*holds|holds today/.test(t)){if(!sf)return no('holds.list',"Holds are listed for staff.");return[T('holds.list','ok',`${holds} holds`),`${holds} holds at the counter today. The oldest is a sage notebook, held until 6 pm.`]}
@@ -371,28 +372,34 @@ const TOOLS=[['answer_questions','Answer questions'],['book_appointment','Book']
 const PM={answer_questions:[1,1,1],book_appointment:[1,1,1],check_order:[0,1,1],issue_refund:[0,1,1],view_customer:[0,0,1],edit_inventory:[0,0,1]};
 const RN=['Visitor','Member','Staff'], RK=['visitor','member','staff'];
 $('#mx').innerHTML=TOOLS.map(([k,n])=>`<tr><td>${n}</td>${[0,1,2].map(r=>`<td><input class="tg" type="checkbox" id="pm-${k}-${r}" data-k="${k}" data-r="${r}" aria-label="${n} for ${RN[r]}" ${PM[k][r]?'checked':''}></td>`).join('')}</tr>`).join('');
-const AUD=[['09:12','Staff','view_customer','ok'],['09:30','Visitor','issue_refund','no']];
-function drawAudit(){$('#audit').innerHTML=AUD.slice(0,5).map(([t,r,k,s])=>`<div><time>${t}</time><span class="${s}">${r} · ${esc(plain(k))} · ${{ok:'allowed',wait:'waiting',no:'blocked'}[s]}</span></div>`).join('')}
+/* per-tool counts, worded as the app's Permissions & Actions page ("3 calls · asked 1") */
+const USE={check_order:[2,0],view_customer:[1,0]};
+const useAdd=(k,ask)=>{const u=USE[k]||(USE[k]=[0,0]);ask?u[1]++:u[0]++;drawAudit()};
+function drawAudit(){$('#audit').innerHTML=Object.entries(USE).map(([k,[c,a]])=>`<li><code>${k}</code><span>${c} call${c===1?'':'s'}${a?' · asked '+a:''}</span></li>`).join('')}
 drawAudit();
 const role=()=>Math.max(0,RK.indexOf(admin.role));
 const can=k=>!!PM[k][role()];
 const off=(k,msg)=>[T(k,'no',`Off for ${RN[role()].toLowerCase()}s`),msg];
+/* a tool's permission (the app's Allow / Require approval / Off): Allow runs it, Require approval shows the
+   app's card to the person who asked, Off turns it away */
+const perm=(id,k,args,done,no,offMsg)=>{const m=$(id).value;if(m==='off')return[T(k,'no','Off for this agent'),offMsg];if(m==='allow')return done;useAdd(k,1);
+  return["This one is set to Require approval, so it waits for your yes:",{card:{id:'adm-'+k,name:k,arguments:args},then:d=>d==='deny'?[T(k,'no','Denied'),no]:done}]};
 const admin={
   roles:[['visitor','Visitor'],['member','Member'],['staff','Staff']], role:'visitor',
   who:{visitor:'Previewing as a visitor',member:'Previewing as a signed-in member',staff:'Previewing as staff'},
   auto:['Book Tuesday at 3',"I'd like a refund"],
-  seed(){return[['a',"Ask for something, then flip a switch and ask again. Every step lands in the log."]]},
+  seed(){return[['a',"Ask for something, then change a setting and ask again. Tool use counts every call."]]},
   chips(){return['Book Tuesday at 3','Where is my order?',"I'd like a refund",'Look up Dana Ruiz','Set notebooks to 20']},
   reply(t){
-    if(/stock|inventory|set .* to/.test(t)){if(!can('edit_inventory'))return off('edit_inventory',"I can't change stock here. That's for staff.");return[T('edit_inventory','ok','Notebooks → 20'),"Updated: 20 notebooks in stock."]}
-    if(/book|appointment|tuesday/.test(t)){if(!can('book_appointment'))return off('book_appointment',"I'm not able to book here. The front desk can help at (555) 010-4477.");return $('#g-book').checked?[T('book_appointment','ok','Tue 3:00 pm · confirmed'),"Booked for Tuesday at 3:00 pm. A confirmation is on its way."]:[T('book_appointment','wait','Waiting for staff to confirm'),"I've requested Tuesday at 3:00 pm. Someone from the team will confirm it shortly."]}
-    if(/refund|money back/.test(t)){if(!can('issue_refund'))return off('issue_refund',"Refunds need you to sign in first, so I know it's your order.");return $('#g-refund').checked?[T('request_human','wait','Asked the staff to join'),"Refunds go to the staff, so I've asked them to join this chat about the $36."]:[T('issue_refund','ok','$36 refunded'),"Done. $36 is on its way back to your card."]}
+    if(/stock|inventory|set .* to/.test(t)){if(!can('edit_inventory'))return off('edit_inventory',"I can't change stock here. That's for staff.");return perm('#g-stock','edit_inventory',{item:'Linen notebook A5',count:20},[T('edit_inventory','ok','Notebooks → 20'),"Updated: 20 notebooks in stock."],"Okay, stock stays as it is.","Stock changes are switched off for this agent.")}
+    if(/book|appointment|tuesday/.test(t)){if(!can('book_appointment'))return off('book_appointment',"I'm not able to book here. The front desk can help at (555) 010-4477.");return perm('#g-book','book_appointment',{day:'Tuesday',time:'3:00 pm'},[T('book_appointment','ok','Tue 3:00 pm · confirmed'),"Booked for Tuesday at 3:00 pm. A confirmation is on its way."],"Okay, nothing is booked.","Bookings are switched off here. The front desk can help at (555) 010-4477.")}
+    if(/refund|money back/.test(t)){if(!can('issue_refund'))return off('issue_refund',"Refunds need you to sign in first, so I know it's your order.");return[T('request_human','wait','Asked the staff to join'),"Refunds go to the staff, so I've asked them to join this chat about the $36."]}
     if(/order|where|track/.test(t)){if(!can('check_order'))return off('check_order',"Sign in and I can check your orders.");return[T('check_order','ok','Order 4821 · shipped'),"Order 4821 shipped yesterday and arrives Tuesday."]}
-    if(/look ?up|customer|dana|record/.test(t)){if(!can('view_customer'))return off('view_customer',"Customer records are off for this role.");return[T('view_customer','ok','Dana Ruiz'),`Dana Ruiz, member since 2024, 3 orders this year. Phone: ${$('#g-mask').checked?'hidden by your settings':'(555) 013-8812'}.`]}
+    if(/look ?up|customer|dana|record/.test(t)){if(!can('view_customer'))return off('view_customer',"Customer records are off for this role.");return[T('view_customer','ok','Dana Ruiz'),`Dana Ruiz, member since 2024, 3 orders this year. Phone: (555) 013-8812.`]}
     if(/hour|open/.test(t))return["We're open every day, 9 am to 6 pm."];
-    return["Try booking, an order, a refund or a customer lookup, and watch the log on the right."];
+    return["Try booking, an order, a refund or a customer lookup, and watch Tool use on the right."];
   },
-  onTool(s){AUD.unshift([hhmm(),RN[role()],s.tool,s.s]);drawAudit()}
+  onTool(s){if(s.s!=='no')useAdd(s.tool)}
 };
 
 /* ---------- wire up chats, roles and cards ---------- */
@@ -414,7 +421,7 @@ const trail={
     if(/pack|bring|wear|layer/.test(t))return["For Saturday: a rain shell, a warm layer, 2 liters of water, snacks and boots with good grip. We rent shells and boots if you're missing either."];
     if(/hike|guide|tour|book/.test(t)){st.f='hike';return[T('offer_choices','ok','2 guided hikes this weekend'),"Two guided hikes have space this weekend. Which suits you?",{opts:['Sat 8:00 am, ridge loop','Sun 6:15 am, sunrise']}]}
     if(/cost|price|how much/.test(t))return[T('knowledge_file_search','ok','Rental price list'),"Tents are $18 a day and boots $9 a day, and members get 10% off. A guided hike is $35."];
-    if(/extend|return|my rental|my tent/.test(t)){if(!mem)return[T('request_human','no','Members only, sign in'),"Rental changes are for signed-in members, so we know whose tent it is."];return[T('request_human','wait','Shop staff approve it'),"I've asked the shop to keep your tent until Tuesday. It's $16.20 a day with your member discount, and they'll confirm by text."]}
+    if(/extend|return|my rental|my tent/.test(t)){if(!mem)return[T('request_human','no','Members only, sign in'),"Rental changes are for signed-in members, so we know whose tent it is."];return[T('request_human','wait','Asked the shop staff'),"I've asked the shop to keep your tent until Tuesday. It's $16.20 a day with your member discount, and they'll confirm by text."]}
     if(/thank|great|perfect/.test(t))return["Have a great time out there!"];
     return["I can check trail weather, find a guided hike, or help with gear and rentals."];
   }
@@ -513,7 +520,7 @@ const print={
     }
     if(/my files|show.*files/.test(t)){if(!cl)return[T('list_user_files','no','Clients only, sign in'),"Files are kept in each client's account."];const f=$$('#pk-files span').map(s=>s.textContent);return[T('list_user_files','ok',`${f.length} files`),`You have ${f.slice(0,-1).join(', ')}${f.length>1?' and ':''}${f[f.length-1]}.`]}
     if(/attach|menu draft/.test(t)){if(!cl)return[T('attach_file','no','Clients only, sign in'),"Sign in and I can attach your files for the studio."];return[T('attach_file','ok','menu-v3.pdf'),"I've attached your menu draft to this chat so the studio has it in one place."]}
-    if(/to print|print it|order/.test(t))return[T('request_human','wait','A designer prepares the proof'),"Sent to the studio. A designer sets up the print file and emails you a proof, and nothing prints until you approve it."];
+    if(/to print|print it|order/.test(t))return[T('request_human','wait','A designer prepares the proof'),"Sent to the studio. A designer sets up the print file and emails you a proof, and nothing prints until you OK the proof."];
     if(/poster|make|design|mockup|moon|hill/.test(t))return[T('generate_image','ok','Poster · moon over green hills'),"Here's a first mockup for an 11 × 17 poster. I've hung it on the wall to the left too.",{fx:()=>pkArt('moon','Mockup: a pale moon over green hills at night')},{opts:['Make it warmer','Save it to my files']}];
     if(/cost|price|how much|quote/.test(t))return[T('knowledge_file_search','ok','Price list'),"Posters start at $14 each for 11 × 17 on cotton matte, and less from 25 copies. Business cards are $38 for 250."];
     if(/paper|stock|matte|gloss|kraft/.test(t))return[T('knowledge_file_get','ok','Paper guide'),"Cotton matte suits art posters, bright gloss makes photos pop, kraft is great for menus and tags, and black card takes white or metallic ink."];
@@ -530,6 +537,7 @@ function cpDraw(fl){
   $('#cp-tasks').innerHTML=CPT.map(([h,l])=>`<p class="tsec">${h}</p><ul>${l.map(([k,n,d])=>`<li class="${d?'dn':''}${nx&&nx[0]===k?' now':''}${fl===k?' fl':''}"><i></i><span>${esc(n)}</span></li>`).join('')}</ul>`).join('')+`<div class="prog" aria-label="${cpDone()} of 7 done"><b style="width:${cpDone()/7*100}%"></b></div>`;
 }
 function cpTick(k){cpAll().forEach(x=>{if(x[0]===k)x[2]=1});cpDraw(k)}
+let monSet=0;
 const cpAuto=(w,x)=>$('#cp-auto').insertAdjacentHTML('afterbegin',`<li class="new">${icon('clock')}<span><b>${esc(w)}</b> ${esc(x)}</span></li>`);
 cpDraw();
 const books={
@@ -564,7 +572,7 @@ const books={
       return[T('task_list_write','ok','Profit and loss ✓'),T('save_file','ok',`Dove Street P&L, ${DT.month}.pdf`),"Drafted and saved to Theo's files. Sales are up 12% on last year.",{fx:()=>cpTick('pl')}];
     }
     if(/remind/.test(t)){if(vis)return sign('remind_me');return[T('remind_me','ok',DT.taxNudge+', 9:00 am'),`I'll remind you on ${DT.taxNudge}, three days before the ${DT.taxQ}-quarter estimated payment is due on ${DT.taxDue}.`,{fx:()=>cpAuto(DT.taxNudge+', 9:00 am','Estimated tax reminder')}]}
-    if(/monday|chase|every/.test(t)){if(!kp)return[T('schedule_task','no','Bookkeepers only'),"Repeating jobs are set up by the bookkeepers."];return[T('schedule_task','wait','Needs your yes once'),"This job emails clients, so it needs your yes once. Approve it and its Monday runs won't ask again.",{card:{id:'demo-monday',name:'schedule_task',arguments:{when:'Mondays at 8:00 am',task:'Check each client’s list and email anyone with missing receipts'},automation_tools:[{tool:'email_send',purpose:'Ask a client for their missing receipts',only:{from:'books@cedarandpine.example'}}]},then:d=>d==='deny'?[T('schedule_task','no','Not set up'),"Okay, no repeating job. Nothing was scheduled."]:[T('schedule_task','ok','Mondays, 8:00 am'),"Done. Every Monday at 8 am I'll check each client's list and ask for any missing receipts, without asking you again. If the job changes, it asks again. It's under Repeating jobs, where you can pause it.",{fx:()=>cpAuto('Mondays, 8:00 am','Ask clients for missing receipts')}]}]}
+    if(/monday|chase|every/.test(t)){if(!kp)return[T('schedule_task','no','Bookkeepers only'),"Repeating jobs are set up by the bookkeepers."];return[T('schedule_task','wait','Needs your yes once'),"This job emails clients, so it needs your yes once. Approve it and its Monday runs won't ask again.",{when:()=>!monSet,settled:'That Monday job is already set up.',card:{id:'demo-monday',name:'schedule_task',arguments:{when:'Mondays at 8:00 am',task:'Check each client’s list and email anyone with missing receipts'},automation_tools:[{tool:'email_send',purpose:'Ask a client for their missing receipts',only:{from:'books@cedarandpine.example'}}]},then:d=>d==='deny'?[T('schedule_task','no','Not set up'),"Okay, no repeating job. Nothing was scheduled."]:(monSet=1,[T('schedule_task','ok','Mondays, 8:00 am'),"Done. Every Monday at 8 am I'll check each client's list and ask for any missing receipts, without asking you again. If the job changes, it asks again. It's under Repeating jobs, where you can pause it.",{fx:()=>cpAuto('Mondays, 8:00 am','Ask clients for missing receipts')}])}]}
     if(/cost|charge|price/.test(t))return[T('knowledge_file_search','ok','Services and prices'),"Monthly bookkeeping starts at $180 for one bank account. A year-end close is $450, or included with a yearly plan."];
     if(/call|talk|meet|book/.test(t)){st.f='call';return[T('offer_choices','ok','Free 20-minute calls'),"Mara has these free 20-minute calls open:",{opts:['Tue 10:00 am','Thu 2:30 pm']}]}
     if(/how does|how it works|work\?/.test(t))return["You send statements and receipts here, we keep your books each month, and you can watch the task list tick off as each step is done."];
@@ -1156,8 +1164,8 @@ const WG={
   admin:{label:'live preview',
     fab:`<span class="rd"></span><span class="sw"></span><span class="pl"></span><span class="shd">${SHIELD}</span>`,
     bh:{t:'What you control',ld:'Every tool starts switched off. You decide who gets each one, and what waits for your yes.',
-      h:[['lock','Turn each tool on or off per role'],['shield','Make sensitive steps wait for approval'],['chart','Read every action in the activity log']],
-      tools:['Permissions','Roles','Approvals','Activity log']},
+      h:[['lock','Turn each tool on or off per role'],['shield','Make sensitive steps wait for approval'],['chart','See how often each tool ran']],
+      tools:['Permissions','Roles','Approvals','Tool use']},
     pokes:['A customer is asking about a $36 refund. Join the chat?','New sign-in: Rosa, staff, at the front desk tablet.']}
 };
 Object.assign(WG,{

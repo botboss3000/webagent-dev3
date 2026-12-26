@@ -265,10 +265,12 @@ table.mx{width:100%;border-collapse:collapse;font-size:13.5px}
 .tg:checked::after{transform:translateX(16px)}
 .gate{display:flex;align-items:center;justify-content:space-between;gap:10px;font-size:14px;padding:8px 0;border-top:1px solid var(--line)}
 .gate:first-of-type{border-top:0}
-.audit{font:13px/1.45 Inter,sans-serif;display:grid;gap:6px}
-.audit div{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px}
-.audit time{opacity:.55}
-.audit .ok{color:#1d6b3e}.audit .wait{color:#8a5300}.audit .no{color:#9a3040}
+.gate select{font:inherit;font-size:13px;padding:4px 6px;border-radius:8px;border:1px solid var(--line);background:transparent;color:inherit}
+.gate-n{font-size:13px;opacity:.7;margin:6px 0 0;padding-top:8px;border-top:1px solid var(--line)}
+.audit{font:13px/1.45 Inter,sans-serif;display:grid;gap:6px;list-style:none;margin:0;padding:0}
+.audit li{display:flex;justify-content:space-between;gap:8px}
+.audit code{font:12px 'JetBrains Mono',monospace;overflow-wrap:anywhere}
+.audit span{opacity:.7;white-space:nowrap}
 
 /* closing */
 .steps{padding-top:clamp(60px,8vw,110px);padding-bottom:clamp(50px,7vw,90px);background:linear-gradient(180deg,#fff, var(--sky))}
@@ -1018,7 +1020,7 @@ footer.foot nav a:hover{background:rgba(255,255,255,.08)}
 .s-admin .comp input{color:var(--ink)}
 .s-admin .card{background:#131d3d;box-shadow:0 0 0 1px rgba(255,255,255,.08)}
 .tg{background:#2c3557}
-.audit .ok{color:#7ddc9f}.audit .wait{color:#ffc46b}.audit .no{color:#ff8a9a}
+.gate select option{color:#111}
 
 /* what sits behind each widget, and the launchers */
 .behind{background:color-mix(in srgb,var(--sbg) 88%,#fff)}
@@ -1674,6 +1676,8 @@ body.rm .step{display:none}
 .stf .sta{justify-self:start;max-width:94%;display:flex;align-items:center;gap:10px;padding:6px 12px 7px;border-radius:14px 14px 14px 4px;background:var(--rb,#fff);color:var(--rf,#27235f);box-shadow:0 0 0 1.5px color-mix(in srgb,var(--rf,#27235f) 22%,transparent)}
 .stf.solo .sta{max-width:97%;padding:9px 10px 10px 12px;gap:12px}
 .stf.solo .sta p{flex:1}.stf.solo .sta b{display:block;font-size:12.5px;line-height:16px}
+/* Basil & Ember's larger type: a tighter staff message keeps it clear of the street's dots */
+.stf.b-resto{gap:2px}.stf.b-resto .stq,.stf.b-resto .sta{padding-top:4px;padding-bottom:5px}
 .stf .sta b,.stf .stq b{font-weight:700}
 /* the small copy of the app's approval card in a street: its title and the tool's name */
 .stf .stk{font:600 .85em 'JetBrains Mono',monospace;overflow-wrap:anywhere}.stf.solo .stk{display:inline}

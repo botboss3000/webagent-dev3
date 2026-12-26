@@ -480,3 +480,58 @@ test('A street door goes in to that business\'s demo: its See demo chip once the
   assert.deepEqual(page.failed, []);
   await page.close();
 });
+
+// The Admin console's permissions are the app's three (Allow, Require approval, Off): Require approval
+// shows the app's card to the person who asked, and Tool use counts calls the way the app's page words them.
+test('Admin permissions use the app\'s choices and its approval card, and Tool use counts the calls', { timeout: 60000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const sl = '.slide[data-name="Admin"]';
+  assert.deepEqual(await page.$$eval('#g-book option', (o) => o.map((x) => x.textContent)), ['Allow', 'Require approval', 'Off']);
+  assert.equal(await page.locator('#g-mask').count(), 0, 'no phone-hiding switch');
+  const say = (text) => page.evaluate(([sl, text]) => { const f = document.querySelector(sl + ' .comp'); f.querySelector('input').value = text; f.requestSubmit(); }, [sl, text]);
+  await page.evaluate(() => document.querySelector('.slide[data-name="Admin"] .seg button[data-role="staff"]').click());
+  await page.evaluate(() => { const g = document.querySelector('#g-book'); g.value = 'require_approval'; g.dispatchEvent(new Event('change', { bubbles: true })); });
+  await say('Book Tuesday at 3');
+  await page.waitForSelector(sl + ' .gcm .chat-action', { state: 'attached', timeout: 15000 });
+  assert.match(await page.textContent(sl + ' .gcm .chat-action'), /Need approval:/);
+  assert.match(await page.textContent('#audit'), /book_appointment0 calls · asked 1/);
+  await page.evaluate((sl) => document.querySelector(sl + ' .gcm .chat-action-approve').click(), sl);
+  await page.waitForFunction((sl) => /Booked for Tuesday/.test(document.querySelector(sl + ' .log').textContent), sl, { timeout: 15000 });
+  assert.match(await page.textContent('#audit'), /book_appointment1 call · asked 1/);
+  await page.evaluate(() => { const g = document.querySelector('#g-book'); g.value = 'off'; g.dispatchEvent(new Event('change', { bubbles: true })); });
+  await say('Book Tuesday at 3');
+  await page.waitForFunction((sl) => /Bookings are switched off here/.test(document.querySelector(sl + ' .log').textContent), sl, { timeout: 15000 });
+  await page.close();
+});
+
+// A card asked for twice is shown once: answering the first while the second reply still plays
+// leaves the second saying nothing is waiting, instead of a new card for something already settled.
+test('A card settled while its second request still plays is not shown again', { timeout: 60000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const sl = '.slide[data-name="Local shop"]';
+  await page.evaluate((sl) => document.querySelector(sl + ' .seg button[data-role="staff"]').click(), sl);
+  const say = (text) => page.evaluate(([sl, text]) => { const f = document.querySelector(sl + ' .comp'); f.querySelector('input').value = text; f.requestSubmit(); }, [sl, text]);
+  await say('Show the waiting refund');
+  await page.waitForSelector(sl + ' .gcm .chat-action-approve', { state: 'attached', timeout: 15000 });
+  await say('approve');
+  await page.evaluate((sl) => document.querySelector(sl + ' .gcm .chat-action-approve').click(), sl);
+  await page.waitForFunction((sl) => /Nothing is waiting right now\./.test(document.querySelector(sl + ' .log').textContent), sl, { timeout: 30000 });
+  await page.waitForTimeout(1500);
+  assert.equal(await page.locator(sl + ' .gcm').count(), 1, 'only the answered card');
+  await page.close();
+});
+
+// The FAQ's ask box matches each question by its own words: KEY in motion.js lines up with the answers.
+test('The FAQ ask box opens the matching answer, including the two new ones', { timeout: 60000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  for (const [q, want] of [['how does it check I really asked for it?', /How does it know I actually asked/], ['does a repeating job ask every week?', /Do repeating jobs ask every time/], ['can it spend money?', /Can it spend money/], ['do I need to code?', /know how to code/]]) {
+    await page.evaluate((q) => { const f = document.querySelector('#fq-ask'); f.querySelector('input').value = q; f.requestSubmit(); }, q);
+    await page.waitForTimeout(700);
+    const open = await page.$$eval('.qa details[open] summary', (s) => s.map((x) => x.textContent));
+    assert.ok(open.some((t) => want.test(t)), `${q} -> ${open}`);
+  }
+  await page.close();
+});
