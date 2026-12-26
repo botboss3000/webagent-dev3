@@ -70,6 +70,21 @@ fn unasked(mode: Mode) -> Value {
     record
 }
 
+/// Moves what the guard was shown (`record.input`) to the run, under the waiting call's id, and
+/// marks the record `can_save`: the person may keep it with their answer as an example to train
+/// a guard model (chat module `tool_approval.rs`). It never reaches a page or the ledger.
+pub(super) fn keep_input(run: &mut Value, pending_id: &Value, record: &mut Value) {
+    let input = record.as_object_mut().and_then(|r| r.remove("input"));
+    let (Some(input), Some(id)) = (input, pending_id.as_str()) else {
+        return;
+    };
+    if !run["guard_inputs"].is_object() {
+        run["guard_inputs"] = json!({});
+    }
+    run["guard_inputs"][id] = input;
+    record["can_save"] = json!(true);
+}
+
 /// Puts the guard's answer on `pending`, in the mode that applies now. In enforce mode
 /// anything but a passed answer, a missing one included, holds the call for the user.
 pub(super) fn apply_guard(pending: &mut Value, record: Option<Value>, mode: Mode) {
@@ -188,6 +203,7 @@ impl<
             .is_some_and(|v| v.passes(&policy, error.as_deref()));
         let mut record = rules::record(verdict.as_ref(), error.as_deref(), mode, passed);
         record["line"] = json!(rules::approval_line(&record));
+        record["input"] = state;
         record
     }
 
@@ -352,6 +368,19 @@ mod tests {
             assert_eq!(pending["guard_hold"], hold);
             assert_eq!(pending["guard"]["mode"], mode.as_str());
         }
+    }
+
+    #[test]
+    fn what_the_guard_was_shown_stays_on_the_run() {
+        let mut run = json!({});
+        let mut record = json!({"passed":false,"input":{"action":"a"}});
+        keep_input(&mut run, &json!("p1"), &mut record);
+        assert_eq!(record, json!({"passed":false,"can_save":true}));
+        assert_eq!(run, json!({"guard_inputs":{"p1":{"action":"a"}}}));
+        let mut unasked = json!({"passed":true});
+        keep_input(&mut run, &json!("p2"), &mut unasked);
+        assert_eq!(unasked, json!({"passed":true}));
+        assert!(run["guard_inputs"]["p2"].is_null());
     }
 
     #[test]

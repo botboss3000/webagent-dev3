@@ -65,6 +65,8 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("messaging_route:")
         // Saved tool approvals, one document per agent in the chat owner's store.
         || key.starts_with("saved_approvals:")
+        // What the critical tool guard was shown with the person's answers, kept by choice.
+        || key.starts_with("guard_examples:")
         || key.starts_with("background_notice:")
         || key.starts_with("receipt:background_notice:")
         || key.starts_with("receipt:agent_message:")
@@ -202,6 +204,7 @@ mod tests {
     #[test]
     fn auto_plus_records_are_user_owned() {
         assert_eq!(plane_for("auto_plus:s"), Plane::User);
+        assert_eq!(plane_for("guard_examples:s"), Plane::User);
         assert_eq!(plane_for("session_mode:s"), Plane::User);
         assert_eq!(plane_for("outside_chat:d"), Plane::User);
     }

@@ -2602,6 +2602,133 @@ async fn the_critical_tool_guard_lets_a_matched_call_run_and_records_the_request
     assert_eq!(action["requests"][0]["label"], "u1");
 }
 
+/// A critical tool approved when an automation was set up is let through in that automation's
+/// runs with no guard question, in Ask mode too; a call with other values is judged and held as
+/// before. (The calls end there: this fixture has no installed Automation package to run under.)
+#[tokio::test]
+async fn an_automations_approved_tool_is_let_through_without_asking() {
+    for (only, mode, held) in [
+        ("own_weekly_report", "auto", false),
+        ("own_weekly_report", "ask", false),
+        ("another_skill", "auto", true),
+    ] {
+        let turn = guarded_fixture("unclear none", None).await;
+        let (app, id) = (&turn.app, &turn.id);
+        let mut run = app.run(id).await.unwrap();
+        let sid = run["session_id"].as_str().unwrap().to_owned();
+        if mode == "ask" {
+            let revision = session_mode(app, &sid).await.unwrap()["revision"].as_u64();
+            let _ = session_mode_set(
+                State(app.clone()),
+                Path(sid.clone()),
+                Json(SessionModeBody {
+                    mode: "ask".into(),
+                    expected_revision: revision,
+                    confirm_write: true,
+                }),
+            )
+            .await
+            .unwrap();
+        }
+        run["module_binding"] = json!({"id":"automation","automation_id":"job",
+            "critical_tools":[{"tool":"save_own_skill","purpose":"weekly","only":{"name":only}}]});
+        run["phase"] = json!("tools");
+        run["calls"] = json!([turn.call, {"type":"function_call","call_id":"time",
+            "name":"get_time","arguments":"{}"}]);
+        for call in run["calls"].as_array().unwrap().clone() {
+            run["input"].as_array_mut().unwrap().push(call);
+        }
+        app.save(&mut run).await.unwrap();
+        running(app, id, "approved").await;
+        let policy = current_workflow_policy(app).await.unwrap();
+        let access = app
+            .store
+            .live_access(app.store.current_user_id(), "shared_default")
+            .await
+            .unwrap();
+        let mut ended = Vec::new();
+        for _ in 0..=usize::from(held) {
+            let guard = app.gate.lock().await;
+            let run = app.run(id).await.unwrap();
+            let step = parallel_batch::execute_parallel_batch(
+                app,
+                id,
+                "approved",
+                &CancellationToken::new(),
+                &policy,
+                &access,
+                run,
+                guard,
+            )
+            .await;
+            ended.push(step.map_err(|error| error.to_string()));
+        }
+        let run = app.run(id).await.unwrap();
+        let waits =
+            run["status"] == "waiting_approval" && run["pending"]["call_id"] == "skill-call";
+        assert_eq!(waits, held, "{only} {mode} {ended:?}: {run}");
+        assert_eq!(turn.requests.lock().await.len(), usize::from(held));
+        // The ledger's record is written once a call is let past the guard or waits.
+        let actions = app.store.action_list("agent:shared_default").await.unwrap();
+        let action = actions
+            .iter()
+            .find(|a| a["tool"] == "save_own_skill")
+            .unwrap_or_else(|| panic!("no action: {ended:?} {run}"));
+        assert_eq!(action["guard"]["passed"], !held);
+        assert_eq!(action["guard"]["automation"] == "job", !held);
+        turn.server.abort();
+    }
+}
+
+/// What the guard was shown is kept with the person's answer only when the card's box was left
+/// ticked, never appears in the run's public view, and goes with the chat.
+#[tokio::test]
+async fn a_guard_check_is_kept_as_an_example_only_by_choice() {
+    for (choice, kept) in [
+        (json!({"save_example":true}), true),
+        (json!({"save_example":false}), false),
+        (json!({}), false),
+    ] {
+        let turn = guarded_fixture("unclear none", None).await;
+        let app = &turn.app;
+        running(app, &turn.id, "example").await;
+        execute_run(
+            app.clone(),
+            turn.id.clone(),
+            "example".into(),
+            CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let run = app.run(&turn.id).await.unwrap();
+        let sid = run["session_id"].as_str().unwrap().to_owned();
+        let id = run["pending"]["id"].as_str().unwrap().to_owned();
+        assert_eq!(run["pending"]["guard"]["can_save"], true);
+        assert!(run["guard_inputs"][&id]["user_messages"].is_array());
+        assert!(!public_run(&run).to_string().contains("user_messages"));
+        let mut body = json!({"client_request_id":"answer","decision":"deny"});
+        for (key, value) in choice.as_object().unwrap() {
+            body[key] = value.clone();
+        }
+        let _ = approval(State(app.clone()), Path(id.clone()), Json(body))
+            .await
+            .unwrap();
+        let after = app.run(run["id"].as_str().unwrap()).await.unwrap();
+        assert!(after["guard_inputs"][&id].is_null());
+        let key = format!("guard_examples:{sid}");
+        let doc = app.store.get(&key).await.unwrap();
+        assert_eq!(doc.is_some(), kept, "{choice}");
+        if let Some(doc) = doc {
+            let example = &doc["examples"][0];
+            assert_eq!(example["decision"], "deny");
+            assert_eq!(example["verdict"], "unclear");
+            assert_eq!(example["input"]["action"]["tool"], "save_own_skill");
+            app.store.delete_agent_session(&sid).await.unwrap();
+            assert!(app.store.get(&key).await.unwrap().is_none());
+        }
+    }
+}
+
 /// A running, approved call of `name` in a new conversation, saved as the model sent it.
 async fn approved_call(app: &App, ability: &str, name: &str, args: &Value) -> (String, String) {
     enable_ability(app, ability).await;

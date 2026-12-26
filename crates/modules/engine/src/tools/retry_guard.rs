@@ -341,10 +341,13 @@ mod low_risk_action_tests {
 }
 
 /// Whether a pending call needs the user's own approval whatever the execution mode: a
-/// repeat or additional-action confirmation, or a critical call the critical tool guard held.
+/// repeat or additional-action confirmation, a critical call the critical tool guard held, or
+/// critical tools to approve for an automation (`tools::automation_approval`).
 #[must_use]
 pub fn needs_specific_approval(pending: &Value) -> bool {
-    pending["new_intent_confirmation"] == true || pending["guard_hold"] == true
+    pending["new_intent_confirmation"] == true
+        || pending["guard_hold"] == true
+        || pending["automation_tools"].is_array()
 }
 
 /// Mark `pending` as waiting for the user's approval of an intended repeat.

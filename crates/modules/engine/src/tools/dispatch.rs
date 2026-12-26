@@ -156,7 +156,9 @@ impl<
                     ),
                     definition.usage_hint.as_deref(),
                     &definition.hints,
-                ) {
+                )
+                .and_then(|()| tools::automation_approval::check(&name, &args))
+                {
                     return Ok(
                         json!({"status":"rejected","error_kind":"invalid_arguments","output":message}),
                     );

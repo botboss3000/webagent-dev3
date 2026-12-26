@@ -180,7 +180,8 @@ pub async fn prepare_with(
     if guard.is_object() {
         candidate["guard"] = serde_json::json!({"verdict":guard["verdict"],
             "confidence":guard["confidence"],"message":guard["message"],"model":guard["model"],
-            "mode":guard["mode"],"passed":guard["passed"],"error":guard["error"]});
+            "mode":guard["mode"],"passed":guard["passed"],"error":guard["error"],
+            "automation":guard["automation"]});
     }
     Ok(Some(
         store

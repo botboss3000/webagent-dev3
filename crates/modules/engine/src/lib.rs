@@ -44,6 +44,7 @@ pub mod context {
 }
 pub mod tools {
     pub mod arguments;
+    pub mod automation_approval;
     pub mod critical_guard;
     pub mod dispatch;
     pub mod execution;

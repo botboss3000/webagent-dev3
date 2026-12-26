@@ -1,5 +1,7 @@
 //! The tool approval decision: Approve or Deny on a waiting call's card, optionally saving
-//! the approval for later matching calls ("Remember this approval").
+//! the approval for later matching calls ("Remember this approval") and, unless the person
+//! unticks it, what the critical tool guard was shown with their answer, as an example to train
+//! a guard model later.
 use super::{
     access::saved_approvals, anyhow, bad, conflict, digest, json, key, public_run, required,
     session_ability_state, session_agent_abilities, session_mode, status, Api, ApiError, App, Json,
@@ -8,6 +10,28 @@ use super::{
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
 use webagent_app_models::ModelsAppExt;
+
+/// The chat's saved guard examples; the `session_id` inside erases them with the chat.
+fn examples_key(sid: &str) -> String {
+    format!("guard_examples:{sid}")
+}
+/// Examples one chat keeps; the oldest are dropped first.
+const MAX_EXAMPLES: usize = 50;
+
+/// `doc` with the guard's question `input` about the waiting call and the person's answer added.
+fn with_example(doc: &Value, sid: &str, pending: &Value, input: Value, decision: &str) -> Value {
+    let guard = &pending["guard"];
+    let mut examples = doc["examples"].as_array().cloned().unwrap_or_default();
+    examples.push(
+        json!({"at":webagent_host_core::now(),"tool":pending["name"],"input":input,
+        "verdict":guard["verdict"],"confidence":guard["confidence"],"message":guard["message"],
+        "model":guard["model"],"passed":guard["passed"],"error":guard["error"],
+        "decision":decision}),
+    );
+    let excess = examples.len().saturating_sub(MAX_EXAMPLES);
+    examples.drain(..excess);
+    json!({"schema_version":1,"session_id":sid,"examples":examples})
+}
 
 pub(crate) async fn approval(
     State(app): State<App>,
@@ -25,6 +49,15 @@ pub(crate) async fn approval(
     }) && (body.get("remember").is_some() || body.get("remember_messaging_route").is_some())
     {
         return Err(bad("This approval cannot be remembered"));
+    }
+    let save_example = match body.get("save_example") {
+        None => false,
+        Some(choice) => choice
+            .as_bool()
+            .ok_or_else(|| bad("Invalid save example choice"))?,
+    };
+    if save_example && !crate::shared_projection::may_save_example(&app) {
+        return Err(bad("This check cannot be saved"));
     }
     let _guard = app.gate.lock().await;
     let receipt_key = format!(
@@ -280,6 +313,20 @@ pub(crate) async fn approval(
         run["pending"]["remember_messaging_route"] =
             json!(body["remember_messaging_route"] == true);
     }
+    // What the guard was shown leaves the run with the decision, kept only as the person chose.
+    let shown_input = run["pending"]["id"]
+        .as_str()
+        .map(str::to_owned)
+        .and_then(|id| run["guard_inputs"].as_object_mut()?.remove(&id));
+    let example = match shown_input.filter(|_| save_example) {
+        None => None,
+        Some(input) => {
+            let key = examples_key(sid);
+            let doc = app.store.get(&key).await?.unwrap_or(Value::Null);
+            let doc = with_example(&doc, sid, &run["pending"], input, decision);
+            Some((key, doc))
+        }
+    };
     run["pending"]["decision"] = json!(decision);
     if to_ask {
         run["pending"]["alternate_mode"] = json!("ask");
@@ -304,6 +351,7 @@ pub(crate) async fn approval(
             ]
             .into_iter()
             .chain(saved)
+            .chain(example)
             .collect(),
             run["session_id"]
                 .as_str()
@@ -319,4 +367,25 @@ async fn shown(app: &App, row: Value) -> Api {
     let mut rows = vec![row];
     crate::shared_projection::runs(app, &mut rows).await?;
     Ok(Json(rows.remove(0)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_keeps_its_newest_examples() {
+        let pending = json!({"name":"send","guard":{"verdict":"unclear","passed":false}});
+        let mut doc = Value::Null;
+        for n in 0..=MAX_EXAMPLES {
+            doc = with_example(&doc, "s", &pending, json!({"n":n}), "deny");
+        }
+        let examples = doc["examples"].as_array().unwrap();
+        assert_eq!(examples.len(), MAX_EXAMPLES);
+        assert_eq!(examples[0]["input"]["n"], 1);
+        assert_eq!(examples[0]["verdict"], "unclear");
+        assert_eq!(examples[0]["decision"], "deny");
+        // The chat's id is what erases the document with it.
+        assert_eq!(doc["session_id"], "s");
+    }
 }

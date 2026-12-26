@@ -64,6 +64,10 @@ struct Definition {
     /// When they did, so the guard can tell what they typed since, which may take it back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     endorsed_ms: Option<i64>,
+    /// Critical tools the person approved for this automation's own runs, for as long as it
+    /// lasts unchanged: `[{"tool","purpose","only"}]`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    critical_tools: Vec<Value>,
     #[serde(default)]
     creation_digest: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -109,6 +113,28 @@ struct Occurrence {
 /// Whether the person makes this request on the page, or accepted the call that makes it.
 fn endorsed(context: &Value) -> bool {
     context["interactive_user"] == true || context["endorsed"] == true
+}
+/// The critical tools the request names, `None` when it names none. Only the person approves
+/// them: on the page, or on the card of the call that carries them.
+fn critical_tools(a: &Value, context: &Value) -> Result<Option<Vec<Value>>, String> {
+    if a["critical_tools"].is_null() {
+        return Ok(None);
+    }
+    let tools = a["critical_tools"]
+        .as_array()
+        .filter(|tools| {
+            tools.len() <= 16
+                && tools.iter().all(|entry| {
+                    entry["tool"].as_str().is_some_and(|tool| !tool.is_empty())
+                        && (entry["only"].is_null() || entry["only"].is_object())
+                })
+        })
+        .ok_or("invalid_critical_tools")?;
+    if !tools.is_empty() && context["interactive_user"] != true && context["tools_approved"] != true
+    {
+        return Err("critical_tools_need_approval".into());
+    }
+    Ok(Some(tools.clone()))
 }
 /// The outside agent whose run makes this request, if one does.
 fn outside(context: &Value) -> Option<Value> {
@@ -500,6 +526,12 @@ pub fn dispatch(value: Value) -> Value {
     match reduce(&mut state, &request) {
         Ok((result, admissions, changed)) => {
             if changed {
+                // An approval lasts as long as its automation: run again or restored, it asks.
+                for d in state.definitions.values_mut() {
+                    if ["cancelled", "recycled", "completed"].contains(&d.status.as_str()) {
+                        d.critical_tools.clear();
+                    }
+                }
                 state.revision += 1;
             }
             json!({"ok":true,"result":result,"state":state,"admissions":admissions})
@@ -596,6 +628,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     // The app's own prompt, not the person's words.
                     endorsed: false,
                     endorsed_ms: None,
+                    critical_tools: vec![],
                     creation_digest: "main-notes-review-v1".into(),
                     main_notes_intent: None,
                     trigger: json!({"kind":"main_notes","source":"main_notes.updated"}),
@@ -705,6 +738,7 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                 origin_outside: outside(&r.context),
                 endorsed: endorsed(&r.context),
                 endorsed_ms: endorsed(&r.context).then_some(now),
+                critical_tools: critical_tools(a, &r.context)?.unwrap_or_default(),
                 trigger: t,
                 status: if cfg["require_approval"] == true {
                     "paused"
@@ -750,6 +784,23 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
             let id = string(a, "id")?;
             let current = state.definitions.get(&id).ok_or("not_found")?.clone();
             expected(a, current.revision)?;
+            // An approval is for the automation as the person saw it: an agent that changes what
+            // it does, when or where must have the tools approved again, or give them up.
+            let tools = if r.operation == "update_automation" {
+                critical_tools(a, &r.context)?
+            } else {
+                None
+            };
+            if r.operation == "update_automation"
+                && tools.is_none()
+                && !current.critical_tools.is_empty()
+                && r.context["interactive_user"] != true
+                && ["prompt", "trigger", "destination", "source", "filter"]
+                    .iter()
+                    .any(|field| !a[*field].is_null())
+            {
+                return Err("critical_tools_required".into());
+            }
             if r.operation == "delete" {
                 if state
                     .occurrences
@@ -866,6 +917,9 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                         d.prompt = string(a, "prompt")?;
                         d.endorsed = endorsed(&r.context);
                         d.endorsed_ms = d.endorsed.then_some(now);
+                    }
+                    if let Some(tools) = tools {
+                        d.critical_tools = tools;
                     }
                     if !a["destination"].is_null() {
                         d.destination = destination(a, &r.context, false)?;
@@ -2092,6 +2146,71 @@ mod removal_and_retry_tests {
         );
         assert_eq!(changed["state"]["definitions"]["job"]["endorsed"], false);
         assert!(changed["state"]["definitions"]["job"]["endorsed_ms"].is_null());
+    }
+    #[test]
+    fn only_the_person_approves_critical_tools_and_a_change_needs_it_again() {
+        let run = |state: &Value, op: &str, args: Value, context: Value| {
+            let mut base = json!({"user_id":"u","agent_id":"a","session_id":"s"});
+            for (key, value) in context.as_object().unwrap() {
+                base[key] = value.clone();
+            }
+            dispatch(
+                json!({"protocol":1,"operation":op,"args":args,"state":state,
+                "now_ms":100000,"context":base}),
+            )
+        };
+        let tools = json!([{"tool":"send","purpose":"the report","only":{"to":"a"}}]);
+        let args = json!({"request_id":"job","prompt":"p","trigger":{"kind":"once","at_ms":99999},
+            "destination":{"kind":"silent"},"critical_tools":tools});
+        // The guard's own pass (`endorsed`) is not the person's approval.
+        for context in [json!({}), json!({"endorsed":true})] {
+            let refused = run(&json!({}), "schedule_task", args.clone(), context);
+            assert_eq!(refused["error"], "critical_tools_need_approval");
+        }
+        let approved = json!({"endorsed":true,"tools_approved":true});
+        let made = run(&json!({}), "schedule_task", args, approved.clone());
+        let state = &made["state"];
+        assert_eq!(state["definitions"]["job"]["critical_tools"], tools);
+        let update = |extra: Value, context: Value| {
+            let mut args = json!({"id":"job","expected_revision":1});
+            for (key, value) in extra.as_object().unwrap() {
+                args[key] = value.clone();
+            }
+            run(state, "update_automation", args, context)
+        };
+        for change in [
+            json!({"prompt":"q"}),
+            json!({"trigger":{"kind":"delay","delay_ms":5}}),
+            json!({"destination":{"kind":"new_session"}}),
+        ] {
+            let refused = update(change, json!({"endorsed":true}));
+            assert_eq!(refused["error"], "critical_tools_required");
+        }
+        let kept = |answer: Value| answer["state"]["definitions"]["job"]["critical_tools"].clone();
+        let again = json!({"prompt":"q","critical_tools":tools});
+        assert_eq!(kept(update(again, approved)), tools);
+        let own = update(json!({"prompt":"q"}), json!({"interactive_user":true}));
+        assert_eq!(kept(own), tools);
+        // It ends with the automation: finished or removed and brought back, it asks again.
+        let tick = run(state, "tick", json!({}), json!({}));
+        assert_eq!(kept(tick.clone()), tools);
+        let occurrence = tick["admissions"][0]["occurrence_id"].clone();
+        let done = json!({"occurrence_id":occurrence,"status":"completed"});
+        let done = run(&tick["state"], "complete", done, json!({}));
+        assert_eq!(done["state"]["definitions"]["job"]["status"], "completed");
+        let rerun = json!({"id":"job","expected_revision":done["state"]["definitions"]["job"]["revision"],
+            "request_id":"again"});
+        let rerun = run(&done["state"], "run_automation_now", rerun, json!({}));
+        assert_eq!(rerun["state"]["definitions"]["job"]["status"], "active");
+        assert!(kept(rerun).is_null());
+        let job = json!({"id":"job","expected_revision":1});
+        let recycled = run(state, "recycle", job, json!({}));
+        let job = json!({"id":"job","expected_revision":2});
+        let restored = run(&recycled["state"], "restore", job, json!({}));
+        assert_eq!(restored["state"]["definitions"]["job"]["status"], "paused");
+        assert!(kept(restored).is_null());
+        // Giving the approval up needs nobody.
+        assert!(kept(update(json!({"prompt":"q","critical_tools":[]}), json!({}))).is_null());
     }
     #[test]
     fn an_automation_stays_tied_to_the_outside_agent_until_the_person_changes_it() {

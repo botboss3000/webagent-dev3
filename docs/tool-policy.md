@@ -321,8 +321,23 @@ asked for this action and which of their messages did
   Automation page, or the call that saved it passed the guard or was approved by the person
   (`accepted_call`). It is listed first, followed only by what the person typed since then
   (`endorsed_ms`), which counts as newer and may take it back. When more was typed than
-  `guard.messages`, a call linked to `task` is held. New words need a new acceptance. Without it
-  the run's critical calls wait for the person; saving the automation on its page endorses it.
+  `guard.messages`, a call linked to `task` is held. New words need a new acceptance; a call
+  let through by an automation's own approval (next item) gives none. Without it the run's critical calls wait for the person; saving the automation on its page endorses it.
+- **Tools approved at setup:** `schedule_task`, `event_subscribe` and `update_automation` take
+  `critical_tools`, the critical tools the automation's task will call, each with a purpose and,
+  in `only`, the argument values every call must have (`tools/automation_approval.rs`). A call that
+  names any always waits for the person (`pending.automation_tools`), whatever the mode, the
+  guard's answer or an earlier approval, and its card lists them. Approved, they are kept on the
+  automation (`critical_tools`) and copied to each of its runs. There a covered call is put to no
+  model, passes the guard (its record names the `automation`) and is not asked about by an Ask
+  policy either (activity row "Approved when the automation was set up"). It lasts until the
+  automation is cancelled, removed or ends, and does not come back when that automation is
+  restored or run again; a run already going keeps it until it is stopped.
+  An agent that changes the prompt, timing, source, filter or destination must name the tools again
+  for a new approval, or `[]` to give it up (`critical_tools_required`); the person's own edit on
+  the Automation page keeps it, and "Remove tool approvals" there ends it. It never covers an
+  Off permission, Plan mode, an outside agent's run, a call with other values, or a call that
+  itself asks for tools to be approved. Repeat and separate-action confirmations still ask.
 - **Rule:** one universal rule. A tool's `tool.json` may add a `guard` object: `check`
   (details that must match, at most 300 characters), `show` (parameters shown up to 20,000
   characters) and `hide` (never shown). Only a critical tool may have one, and it cannot loosen
@@ -372,6 +387,13 @@ asked for this action and which of their messages did
   case where the broker cannot be read, keeps the hold.
 - **Record:** the verdict, confidence, linked request and model are kept on the pending
   call (`pending.guard`) and in the ledger record (`guard`, `request_link: guard`).
+- **Training examples:** an approval card for a call a model judged has a checkbox "Save this
+  check for training", ticked by default. Approve or Deny then sends `save_example`, and
+  `tool_approval.rs` keeps what the guard was shown (rule, messages, arguments), its answer and
+  the person's in `guard_examples:{session_id}`, encrypted in the chat owner's store, at most 50 a
+  chat, erased with the chat. Unticked, or without the field, nothing is kept. Only the signed-in
+  owner of the chat is offered it. Until the decision the guard's question waits on the run
+  (`guard_inputs`), never in a page or the ledger. Nothing reads or trains on the examples yet.
 - **Mode:** the agent's Task Progress setting `critical_guard`: `enforce` (default),
   `record` (checked and recorded, never held) or `off`. It is changed by whoever may change
   the agent's ability settings. When the caller's capability level turns the guard off,

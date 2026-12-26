@@ -6,6 +6,14 @@ pub(crate) fn observer(app: &App) -> bool {
         .as_ref()
         .is_some_and(|access| matches!(access.kind, shared_chat::AccessKind::Observer))
 }
+/// Whether this caller may keep what the critical tool guard was shown as a training example:
+/// only the chat's owner, signed in, since it holds the chat's messages.
+pub(crate) fn may_save_example(app: &App) -> bool {
+    shared_chat::actor(app) == app.store.current_user_id()
+        && app.identity.as_ref().is_none_or(|caller| {
+            caller.kind != webagent_access::identity::CredentialKind::HandoverPage
+        })
+}
 pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
     for row in rows {
         let rid = row["run_id"].as_str().unwrap_or("");
@@ -84,6 +92,9 @@ pub(crate) async fn runs_with(
         };
         let can_decide = !observer(app) && owner == shared_chat::actor(app);
         row["can_decide"] = json!(can_decide);
+        if row["pending"]["guard"]["can_save"] == true && !may_save_example(app) {
+            row["pending"]["guard"]["can_save"] = json!(false);
+        }
         if !can_decide {
             row["pending"] = if row["status"] == "waiting_approval" {
                 json!({"state":"waiting","authorization_required":true,"can_decide":false})

@@ -417,6 +417,8 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const toAuto=approval.name==='set_execution_mode'&&approval.arguments?.mode==='auto'&&!approval.repeat_of;
     // The engine offers "Remember this approval" only where a saved approval may apply.
     const saved=!toAuto&&approval.remember&&typeof approval.remember==='object'?rememberPicker(approval.id,approval.remember,agentId):null;
+    // The guard's question may be kept with the answer as a training example, unless unticked.
+    const example=!toAuto&&approval.guard?.can_save===true?examplePicker():null;
     const plan=toAuto&&approval.arguments?.plan&&typeof approval.arguments.plan==='object'?approval.arguments.plan:null;
     // While a decision is being sent the card is busy and its buttons are off, so a double tap sends one
     // request; a failure is shown on the card and the buttons come back for a retry.
@@ -436,11 +438,11 @@ export function mountChatActionPanel({root,guard,request,note}) {
       {label:plan?'Keep planning':'Deny',kind:'deny',run:pending(()=>decide('deny'))}
     ]:[
       // Decision callbacks are supplied by the panel and perform the authenticated API action.
-      {label:approval.repeat_of ? 'Approve repeat' : approval.new_intent_confirmation ? 'Approve additional action' : 'Approve',kind:'approve',run:pending(()=>decide('approve',saved?.choice()?{remember:saved.choice()}:{}))},
-      {label:'Deny',kind:'deny',run:pending(()=>decide('deny'))}
+      {label:approval.repeat_of ? 'Approve repeat' : approval.new_intent_confirmation ? 'Approve additional action' : 'Approve',kind:'approve',run:pending(()=>decide('approve',{...(saved?.choice()?{remember:saved.choice()}:{}),...example?.choice()}))},
+      {label:'Deny',kind:'deny',run:pending(()=>decide('deny',{...example?.choice()}))}
     ];
     if(active?.id===run.id)actions.push({label:'Cancel run',kind:'neutral',run:pending(cancel)});
-    node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Run this again?' : approval.new_intent_confirmation ? 'Next action after '+approval.separate_from : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:toAuto?undefined:{toggle,body:details},actions});
+    node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode':Array.isArray(approval.automation_tools)?'Approve this automation':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Run this again?' : approval.new_intent_confirmation ? 'Next action after '+approval.separate_from : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:',details:toAuto?undefined:{toggle,body:details},actions});
     // The tool's repeat warning tells the user what approving may duplicate.
     if(approval.repeat_of&&typeof approval.repeat_warning==='string'){const text=document.createElement('p');text.textContent=approval.repeat_warning;node.insertBefore(text,node.lastChild);}
     // The agent's reason for repeating: required for high-risk repeats.
@@ -448,10 +450,38 @@ export function mountChatActionPanel({root,guard,request,note}) {
     // The critical tool guard's verdict: which message it matched, or why it held the call.
     if(typeof approval.guard?.line==='string'){const text=document.createElement('p');text.textContent=approval.guard.line;node.insertBefore(text,node.lastChild);}
     if(approval.messaging_binding){const text=document.createElement('p');const b=approval.messaging_binding;text.textContent='From '+(b.source_title||b.source_session_id)+' to '+(b.target_title||b.target_session_id)+' · '+b.target_agent_id+' · '+b.delivery;node.insertBefore(text,node.lastChild);}
+    if(Array.isArray(approval.automation_tools))node.insertBefore(automationTools(approval.automation_tools),node.lastChild);
     if(saved)node.insertBefore(saved.node,node.lastChild);
+    if(example)node.insertBefore(example.node,node.lastChild);
     if(plan)node.insertBefore(planSummary(plan),node.lastChild);
     node.insertBefore(error,node.lastChild);
     return node;
+  }
+  // The critical tools an automation may use without asking again once this call is approved: each
+  // tool, what it is for, and the values it is limited to.
+  function automationTools(tools){
+    const box=document.createElement('div');box.className='chat-action-automation';
+    const text=(tag,value)=>{const el=document.createElement(tag);el.textContent=value;return el;};
+    box.append(text('p','Approving also lets this automation use these tools without asking, every time it runs, until it ends or changes:'));
+    const list=document.createElement('ul');
+    for(const entry of tools){
+      if(typeof entry?.tool!=='string')continue;
+      const item=document.createElement('li');item.append(text('strong',entry.tool));
+      if(typeof entry.purpose==='string'&&entry.purpose)item.append(document.createTextNode(' – '+entry.purpose));
+      const only=Object.entries(entry.only&&typeof entry.only==='object'?entry.only:{});
+      item.append(text('small',only.length?'Only with '+only.map(([key,value])=>key+': '+(typeof value==='string'?value:JSON.stringify(value))).join(', '):'With any details'));
+      list.append(item);
+    }
+    box.append(list);return box;
+  }
+  // "Save this check": ticked by default; the choice goes with either answer.
+  function examplePicker(){
+    const node=document.createElement('div');node.className='chat-action-remember chat-action-example';
+    const check=document.createElement('input');check.type='checkbox';check.checked=true;
+    const label=document.createElement('label');label.className='chat-action-remember-toggle';label.append(check,document.createTextNode(' Save this check for training'));
+    const about=document.createElement('small');about.textContent='Keeps your recent messages, this request and your answer to train the guard. Deleted with this chat.';
+    node.append(label,about);
+    return {node,choice:()=>({save_example:check.checked})};
   }
   // "Remember this approval": a checkbox, closed by default, that opens two pickers: Match (these
   // values or any values) and Where (this chat, or this agent in all the owner's chats when the

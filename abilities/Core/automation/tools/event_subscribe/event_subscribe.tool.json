@@ -66,6 +66,36 @@
       },
       "filter": {
         "type": "object"
+      },
+      "critical_tools": {
+        "type": "array",
+        "maxItems": 16,
+        "description": "Critical tools (they send, publish, pay, delete, or change settings or access) the task itself will call. The user approves them once on this call's card, for every run until the automation ends or changes; a critical tool left out waits for approval in each run. Name them all now; [] gives an earlier approval up.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 128,
+              "description": "Exact tool name."
+            },
+            "purpose": {
+              "type": "string",
+              "maxLength": 300,
+              "description": "What the task uses it for, in the user's words; shown on the card."
+            },
+            "only": {
+              "type": "object",
+              "description": "Argument values every call must have, such as the recipient or target the user named. Set it whenever they are known."
+            }
+          },
+          "required": [
+            "tool",
+            "purpose"
+          ],
+          "additionalProperties": false
+        }
       }
     },
     "required": [

@@ -467,10 +467,12 @@ impl<
             };
             let key = GuardCall::key(&call["call_id"], name, &args);
             let judged = tools::scout::judged_as(name, &args);
+            let covered = tools::automation_approval::covering(&run, judged, &args).is_some();
             let loaded = &run["loaded_abilities"];
             if run["batch"][idx]["state"] != "new"
                 || run["guard_answers"][&key].is_object()
                 || super::outside::started(&run)
+                || covered
                 || app
                     .live_tool_decision(access, judged, &visibility, &ability_state, loaded)
                     .for_execution_mode(&execution_mode)
@@ -554,9 +556,16 @@ impl<
                 Some(unparseable(&denial_message(effective.reason, true)))
             } else if effective.permission == access::Permission::Off {
                 Some(denied(&denial_message(effective.reason, false)))
+            } else if let Err(message) = tools::automation_approval::check(&name, &args) {
+                Some(json!({"status":"rejected","error_kind":"invalid_arguments",
+                    "output":message}))
             } else {
                 None
             };
+            // Critical tools named for an automation wait for the person's own approval.
+            if result.is_none() {
+                tools::automation_approval::hold(&mut pending, &name, &args);
+            }
             if result.is_none() {
                 let mut view = run.clone();
                 view["pending"] = pending.clone();
@@ -569,13 +578,20 @@ impl<
                     let key = GuardCall::key(&model_call["call_id"], &name, &args);
                     // Asked for above; a missing answer never lets the call through.
                     // An outside agent's call is never put to a model (`outside::guard_record`).
-                    let record = if super::outside::started(&run) {
+                    // Nor is one the person approved when the automation was set up.
+                    let judged = tools::scout::judged_as(&name, &args);
+                    let mut record = if super::outside::started(&run) {
                         Some(super::outside::guard_record(&run, mode))
+                    } else if tools::automation_approval::covering(&run, judged, &args).is_some() {
+                        Some(tools::automation_approval::record(&run, mode))
                     } else {
                         run["guard_answers"]
                             .as_object_mut()
                             .and_then(|a| a.remove(&key))
                     };
+                    if let Some(record) = &mut record {
+                        super::critical_guard::keep_input(&mut run, &pending["id"], record);
+                    }
                     apply_guard(&mut pending, record, mode);
                 }
             }
@@ -1118,6 +1134,7 @@ impl<
             run["batch"] = Value::Null;
             if let Some(fields) = run.as_object_mut() {
                 fields.remove("guard_answers");
+                fields.remove("guard_inputs");
             }
             run["phase"] = json!("model");
             app.save(&mut run).await?;

@@ -2451,6 +2451,7 @@ impl<
             // The guard judged these calls without the new message.
             if let Some(fields) = run.as_object_mut() {
                 fields.remove("guard_answers");
+                fields.remove("guard_inputs");
             }
             for call in calls.iter().skip(idx) {
                 let result = json!({"status":"not_run","output":
@@ -2836,7 +2837,9 @@ impl<
                     ),
                     definition.usage_hint.as_deref(),
                     &definition.hints,
-                ) {
+                )
+                .and_then(|()| tools::automation_approval::check(&name, &args))
+                {
                     app.actions
                         .not_dispatched(app.store.records(), &run, &run["pending"])
                         .await?;
@@ -2894,11 +2897,14 @@ impl<
         // Whether the policy itself asks, before the guards below may add a confirmation:
         // only then can a saved approval stand in for the user's decision.
         let policy_asks = effective.permission == access::Permission::Ask;
+        // Critical tools named for an automation wait for the person's own approval.
+        tools::automation_approval::hold(&mut run["pending"], &name, &args);
         // The critical tool guard: a critical call that no user message clearly asks for
         // waits for the user's approval (see docs/tool-policy.md). Its record also goes to the
         // action ledger. An approved call comes back here and is not checked again.
+        let judged = tools::scout::judged_as(&name, &args);
         let guard_mode = Self::guard_mode(
-            tools::scout::judged_as(&name, &args),
+            judged,
             &visibility["settings"],
             !access.capability_level.runtime.critical_guard_on(),
         );
@@ -2910,6 +2916,9 @@ impl<
             // An outside agent's call is never put to a model (`outside::guard_record`).
             if super::outside::started(&run) {
                 run["pending"]["guard"] = super::outside::guard_record(&run, mode);
+            } else if tools::automation_approval::covering(&run, judged, &args).is_some() {
+                // The person approved it when the automation was set up; no model is asked.
+                run["pending"]["guard"] = tools::automation_approval::record(&run, mode);
             }
             // The model is asked with the loop's lock let go; then this step starts again with
             // the answer on the pending call.
@@ -2927,7 +2936,12 @@ impl<
                     if current["pending"]["id"] == run["pending"]["id"]
                         && current["pending"]["guard"].is_null()
                     {
-                        current["pending"]["guard"] = records.remove(0);
+                        let mut record = records.remove(0);
+                        // Only this call's: an earlier single call's is no longer needed.
+                        current["guard_inputs"] = Value::Null;
+                        let pending_id = current["pending"]["id"].clone();
+                        super::critical_guard::keep_input(&mut current, &pending_id, &mut record);
+                        current["pending"]["guard"] = record;
                         app.save(&mut current).await?;
                     }
                 }
@@ -3092,6 +3106,9 @@ impl<
             return Err(anyhow!("Tool argument digest mismatch"));
         }
         let requested = run["pending"].clone();
+        if let Some(fields) = run.as_object_mut() {
+            fields.remove("guard_inputs");
+        }
         run["pending"]["failure"] = Value::Null;
         run["pending"]["state"] = json!("executing");
         // The worker job id of this dispatch, saved with it: a loop restart that cuts the
