@@ -301,15 +301,38 @@ async fn reduce(id: &str, request: &Value) -> Result<Value> {
         return Err(anyhow!("Module changed during request"));
     }
     if result["ok"] != true {
-        return Err(anyhow!(safe_rejection(
-            result["error"].as_str().unwrap_or("module_rejected")
-        )));
+        return Err(anyhow::Error::new(Refusal(safe_rejection(
+            result["error"].as_str().unwrap_or("module_rejected"),
+        ))));
     }
     if !result["state"].is_object() {
         return Err(anyhow!("Invalid module state"));
     }
     result["_host_implementation"] = json!(implementation);
     Ok(result)
+}
+/// The package answered no: the host stores nothing of a refused request.
+#[derive(Debug)]
+struct Refusal(&'static str);
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for Refusal {}
+/// An automation call the package refused, as its reason and a certain no-change, so the agent
+/// can correct it; any other error stays one, whose outcome is unknown.
+fn refusal_result(id: &str, result: Result<Value>) -> Result<Value> {
+    match result {
+        Err(error) if id == "automation" => match error.downcast_ref::<Refusal>() {
+            Some(refusal) => Ok(
+                json!({"status":"rejected","error_kind":"invalid_arguments","no_effect":true,
+                "output":refusal.0}),
+            ),
+            None => Err(error),
+        },
+        result => result,
+    }
 }
 fn safe_rejection(error: &str) -> &'static str {
     match error {
@@ -826,7 +849,7 @@ pub(crate) async fn tool_call(
         args["occurrence_id"] = run["module_binding"]["occurrence_id"].clone();
         scope["origin_occurrence"] = run["module_binding"]["occurrence_id"].clone();
     }
-    perform(
+    let result = perform(
         &scoped,
         id,
         name,
@@ -836,7 +859,8 @@ pub(crate) async fn tool_call(
         false,
         scope,
     )
-    .await
+    .await;
+    refusal_result(id, result)
 }
 /// The settings an automation definition's agent allows for a tick, or None when it is not
 /// allowed. A deleted agent (by anyone) and the other lasting refusals for one agent give None,
@@ -2528,6 +2552,16 @@ mod automation_evidence_privacy_tests {
         assert!(json!(app.store.context(sid).await.unwrap())
             .to_string()
             .contains(SECRET));
+    }
+    #[test]
+    fn a_refused_automation_call_reports_no_effect_and_its_reason() {
+        let refused = || Err(anyhow::Error::new(Refusal("automation_capacity")));
+        let result = refusal_result("automation", refused()).unwrap();
+        assert_eq!(result["no_effect"], true);
+        assert_eq!(result["output"], "automation_capacity");
+        // Other packages and failures that may have come after a change stay unknown.
+        assert!(refusal_result("outbound_notifications", refused()).is_err());
+        assert!(refusal_result("automation", Err(anyhow!("Module timeout"))).is_err());
     }
     #[test]
     fn a_call_is_accepted_only_by_approval_or_a_passed_guard() {

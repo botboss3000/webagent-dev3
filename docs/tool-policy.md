@@ -248,7 +248,8 @@ not pursued (`docs/roadmap-deferred/schema-aware-repeat-normalization.md`).
 A native tool that refuses its arguments before changing anything says so: an error message
 starting with `invalid_arguments:` or `missing_argument:` becomes a `rejected` result with
 `no_effect: true` and the reason (`argument_refusal`, `crates/modules/engine/host/native.rs`),
-so the model sees why and the repeat guard does not hold the corrected call. Any other native
+so the model sees why and the repeat guard does not hold the corrected call. So does an
+automation call its package refuses (`refusal_result`, `modules.rs`). Any other native
 error on a write is an unknown outcome.
 
 ## 6. What `effect` drives once a call runs

@@ -1,6 +1,8 @@
 # schedule_task
 
-Specify an explicit destination and a trigger: once with at_ms, delay with delay_ms, or five-field cron with an IANA timezone.
+Specify an explicit destination and a trigger: once with at_ms, delay with delay_ms, or five-field cron with an IANA timezone. `existing_chat` without a `session_id` is this chat.
+
+A refused call comes back as `rejected` with its reason: nothing was scheduled or changed, so correct the call and send it again.
 
 ## Binding a Main Notes entry (`main_notes_action`)
 

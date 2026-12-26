@@ -173,7 +173,12 @@ fn destination(args: &Value, context: &Value, reminder: bool) -> Result<Value, S
     } else {
         args["destination"].clone()
     };
+    let mut value = value;
     match value["kind"].as_str() {
+        // Without a chat named, the one the call is made in.
+        Some("existing_chat") if value["session_id"].is_null() => {
+            value["session_id"] = json!(string(context, "session_id")?);
+        }
         Some("existing_chat") => {
             string(&value, "session_id")?;
         }
@@ -2146,6 +2151,16 @@ mod removal_and_retry_tests {
         );
         assert_eq!(changed["state"]["definitions"]["job"]["endorsed"], false);
         assert!(changed["state"]["definitions"]["job"]["endorsed_ms"].is_null());
+    }
+    #[test]
+    fn an_existing_chat_without_an_id_is_the_chat_of_the_call() {
+        let args = json!({"destination":{"kind":"existing_chat"}});
+        let chat = destination(&args, &json!({"session_id":"s"}), false).unwrap();
+        assert_eq!(chat, json!({"kind":"existing_chat","session_id":"s"}));
+        assert!(destination(&args, &json!({}), false).is_err());
+        let named = json!({"destination":{"kind":"existing_chat","session_id":"other"}});
+        let named = destination(&named, &json!({"session_id":"s"}), false).unwrap();
+        assert_eq!(named["session_id"], "other");
     }
     #[test]
     fn only_the_person_approves_critical_tools_and_a_change_needs_it_again() {
