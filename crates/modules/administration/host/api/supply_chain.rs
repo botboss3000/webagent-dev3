@@ -132,6 +132,9 @@ pub(crate) async fn watch(app: App) {
             () = tokio::time::sleep(wait) => {}
         }
         wait = std::time::Duration::from_secs(QUEUE_HOLD_SECONDS);
+        if webagent_administration::broker_sleep::asleep(&app.build_socket) {
+            continue; // these reads would wake it; each stays due until it is awake
+        }
         if tokio::time::Instant::now() >= scan_due {
             let (thresholds, every) = limits();
             scan_due = tokio::time::Instant::now() + std::time::Duration::from_secs(every);

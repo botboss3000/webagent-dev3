@@ -93,6 +93,9 @@ async fn tick(
     refused: &mut HashMap<String, Instant>,
     stuck: &mut HashMap<String, Instant>,
 ) -> anyhow::Result<()> {
+    if webagent_administration::broker_sleep::asleep(&app.build_socket) {
+        return Ok(()); // it sleeps only with nothing pending here, and a request would wake it
+    }
     let admin = crate::api::host_admin::watch_administrator(app).await?;
     let mut caller = app.clone();
     caller.store = app.store.for_user(&admin).await?;

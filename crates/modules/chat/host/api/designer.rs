@@ -2218,7 +2218,7 @@ pub(crate) mod tests {
         assert!(start_designer_agent(&app.store).await);
     }
 
-    /// With the switch off (the tests' setting), an existing hidden Designer chat gets an ordinary refusal, not an
+    /// With the switch off, an existing hidden Designer chat gets an ordinary refusal, not an
     /// error, and the erase and expiry passes still remove it.
     #[tokio::test]
     async fn switched_off_hidden_chats_are_refused_plainly_and_still_erased() {
@@ -2229,7 +2229,8 @@ pub(crate) mod tests {
         use crate::agent_storage::AgentStorageStoreExt;
         use webagent_access_host_storage::AccessPolicyStore;
         use webagent_configuration::designer::AGENT;
-        assert!(!webagent_configuration::designer::enabled());
+        // The live file may say on (the app's own setting): this test needs it off.
+        let _off = webagent_configuration::designer::switched_for_test(false);
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.ensure_designer_agent().await.unwrap();
         let (other, identity, mine) = member_with_agent(&app, "offdesigner").await;

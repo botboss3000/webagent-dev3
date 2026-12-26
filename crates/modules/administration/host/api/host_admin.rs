@@ -206,6 +206,9 @@ async fn production_list(app: &App) -> anyhow::Result<Value> {
     if !webagent_administration::tools::installed() {
         anyhow::bail!("Administrator pack not installed");
     }
+    if webagent_administration::broker_sleep::asleep(&app.build_socket) {
+        anyhow::bail!("Build broker asleep: no production release is under way");
+    }
     let mut caller = app.clone();
     caller.store = app.store.for_user(&watch_administrator(app).await?).await?;
     webagent_administration_host::dashboard::production(&crate::tools::administrator::Host(&caller))

@@ -10,6 +10,7 @@ pub mod app_defaults;
 pub mod arguments;
 pub mod board;
 pub mod broker_failures;
+pub mod broker_sleep;
 pub mod dashboard;
 pub mod find_ranking;
 pub mod notices;

@@ -69,7 +69,8 @@ fn write(socket: &Path, relative: &str, body: Option<&[u8]>, expected: &[u8]) ->
         "arguments": arguments,
     });
     let mut stream = connect(socket)?;
-    stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+    // Long enough for a sleeping build broker to start first (build-service/README.md "Sleep when idle").
+    stream.set_read_timeout(Some(Duration::from_secs(90)))?;
     stream.set_write_timeout(Some(Duration::from_secs(30)))?;
     let mut line = serde_json::to_vec(&request)?;
     line.push(b'\n');
