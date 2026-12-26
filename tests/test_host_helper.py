@@ -569,6 +569,8 @@ class SupervisorTests(unittest.TestCase):
         import json
         self.commands.append(command)
         out = ""
+        if "maintenance" in command:
+            self.broker_maintenance(command)
         if "install" in command:  # the installer repoints config and unit at the new release
             self.config.write_text(self.config.read_text().replace("/releases/old", "/releases/new"))
             self.unit.write_text("ExecStart=/releases/new/bootstrap.py\n")
@@ -579,6 +581,26 @@ class SupervisorTests(unittest.TestCase):
             return type("R", (), {"returncode": self.trial_rc, "stdout": '{"passed": true}' if not self.trial_rc else "",
                                   "stderr": "Install trial failed, nothing installed: ui_mount: PermissionError: [Errno 13]"})()
         return type("R", (), {"returncode": 0, "stdout": out, "stderr": ""})()
+
+    def broker_maintenance(self, command):
+        """What the broker writes to coordination/maintenance.json for a maintenance call that took effect."""
+        import json
+        action = command[command.index("maintenance") + 1]
+        task = command[command.index("--task-id") + 1] if "--task-id" in command else None
+        if action in ("drain", "hold", "resume"):
+            folder = self.state_root / "coordination"
+            folder.mkdir(exist_ok=True)
+            (folder / "maintenance.json").write_text(json.dumps({"drained": action == "drain",
+                                                                 "task_id": task if action != "resume" else None,
+                                                                 **({"held": True, "since": 1.0} if action == "hold" else {})}))
+
+    def maintenance_file(self, state=None):
+        import json
+        path = self.state_root / "coordination" / "maintenance.json"
+        if state is not None:
+            path.parent.mkdir(exist_ok=True)
+            path.write_text(json.dumps(state))
+        return json.loads(path.read_text()) if path.exists() else None
 
     def install(self, task="t-1"):
         request = self.helper.handle(APP, {"op": "request", "action": "broker_install", "requester": {"session": "s"},
@@ -608,6 +630,119 @@ class SupervisorTests(unittest.TestCase):
         maintenance = [c[c.index("maintenance") + 1] for c in self.commands if "maintenance" in c]
         self.assertEqual(["hold", "drain", "resume"], maintenance)  # 12-21: new starts held during the gap wait
         self.assertEqual(("trial", "runuser"), (self.commands[0][3], self.commands[1][0]))  # 12-23, Night S: always tried first
+
+    def scripted_maintenance(self, replies, late=None):
+        """Maintenance calls answer from replies: "ok" (takes effect), "fail" (refused, no effect), "timeout" (no answer,
+        no effect) or "landed" (no answer, took effect). late=(reads, call): the broker carries out that call once the
+        helper has read its maintenance file that many times (a call that landed after its client gave up)."""
+        import subprocess
+        calls, real, reads = [], self.fake, [0]
+        def runner(command, **kwargs):
+            if "maintenance" not in command:
+                return real(command, **kwargs)
+            calls.append(command[command.index("maintenance") + 1])
+            reply = replies.pop(0) if replies else "ok"
+            if reply in ("ok", "landed"):
+                self.broker_maintenance(command)
+            if reply in ("timeout", "landed"):
+                raise subprocess.TimeoutExpired(command, 60)
+            return type("R", (), {"returncode": 0 if reply == "ok" else 1, "stdout": "", "stderr": "[Errno 11] busy"})()
+        read = type(self.helper).maintenance_state.__get__(self.helper)  # the real read, not an earlier script's
+        def state():
+            reads[0] += 1
+            if late and reads[0] == late[0]:
+                self.broker_maintenance(late[1])
+            return read()
+        self.helper.runner, self.helper.maintenance_state = runner, state
+        self.helper.profile["health_seconds"] = 10
+        return calls
+
+    def test_a_refused_drain_or_resume_is_sent_again_until_it_answers(self):
+        """A broker just (re)started refuses its socket for a few seconds."""
+        calls = self.scripted_maintenance(["fail", "fail", "ok"])
+        self.helper.maintenance("drain", "t-1")
+        self.assertEqual(calls, ["drain"] * 3)
+        calls = self.scripted_maintenance(["fail", "ok"])
+        self.helper.resume_when_answering("t-1")
+        self.assertEqual(calls, ["resume"] * 2)
+        self.assertEqual({"drained": False, "task_id": None}, self.maintenance_file())
+        # Hold is asked once, as before.
+        calls = self.scripted_maintenance(["fail"] * 5)
+        with self.assertRaisesRegex(RuntimeError, "maintenance hold failed"):
+            self.helper.maintenance("hold", "t-1")
+        self.assertEqual(calls, ["hold"])
+
+    def test_a_timed_out_call_is_never_sent_again_and_its_effect_decides(self):
+        """12-20: a drain that timed out drained the broker minutes later; another one sent meanwhile could land after
+        a resume. The broker's file decides, and nothing more is sent."""
+        calls = self.scripted_maintenance(["landed"])
+        self.helper.maintenance("drain", "t-1")
+        self.assertEqual(calls, ["drain"])
+        calls = self.scripted_maintenance(["timeout"], late=(3, ["maintenance", "drain", "--task-id", "t-1"]))
+        self.helper.maintenance("drain", "t-1")
+        self.assertEqual(calls, ["drain"])
+        calls = self.scripted_maintenance(["landed"])
+        self.helper.maintenance("resume", "t-1")
+        self.assertEqual(calls, ["resume"])
+        # Drained by another task is not this drain; a call that never lands fails after a bounded wait (the test's
+        # clock stands still, so the attempt cap ends it), sending nothing more.
+        self.maintenance_file({"drained": True, "task_id": "other"})
+        calls = self.scripted_maintenance(["timeout"])
+        with self.assertRaisesRegex(helper_module.MaintenanceUnanswered, "no answer within 60 s"):
+            self.helper.maintenance("drain", "t-1")
+        self.assertEqual(calls, ["drain"])
+        # A held broker is not resumed.
+        self.maintenance_file({"drained": False, "task_id": "t-1", "held": True})
+        self.scripted_maintenance(["timeout"])
+        with self.assertRaises(helper_module.MaintenanceUnanswered):
+            self.helper.maintenance("resume", "t-1")
+
+    def test_the_wait_is_bounded_by_health_seconds(self):
+        ticks = iter(range(1000, 10**6, 3))
+        self.helper.clock = lambda: next(ticks)
+        sleeps = []
+        calls = self.scripted_maintenance(["fail"] * 100)
+        with mock.patch.object(helper_module.time, "sleep", sleeps.append):
+            with self.assertRaisesRegex(RuntimeError, "drain failed"):
+                self.helper.maintenance("drain", "t-1")
+        self.assertLessEqual(len(calls), 5)  # 10 s at 3 s a tick, 2 s apart
+        self.assertEqual(len(calls) - 1, len(sleeps))
+
+    def refused_install(self, replies, late=None, before=None):
+        request, install = self.install()
+        calls = self.scripted_maintenance(replies, late)
+        if before:
+            self.helper.maintenance_state = (lambda read: lambda: (before(), read())[1])(self.helper.maintenance_state)
+        with self.assertRaisesRegex(RuntimeError, "maintenance drain"):
+            install()
+        self.assertFalse(any("install" in c and "trial" not in c and "leave-queue" not in c for c in self.commands[1:]),
+                         "nothing installed")
+        self.assertNotIn("drain", calls[calls.index("resume"):] if "resume" in calls else [])
+        return calls
+
+    def test_a_refused_drain_resumes_its_own_hold_and_installs_nothing(self):
+        calls = self.refused_install(["ok"] + ["fail"] * 6 + ["ok"])
+        self.assertEqual(["hold"] + ["drain"] * 6 + ["resume"], calls)
+        self.assertEqual({"drained": False, "task_id": None}, self.maintenance_file())
+
+    def test_a_drain_that_lands_after_the_request_gave_up_is_resumed(self):
+        """12-20 DRAIN TIMEOUT LEAVES DRAINED: the call timed out, the drain landed later, and nothing resumed it. Here it
+        lands while the refused request still watches (the 9th read of the file); one landing after that is not caught."""
+        calls = self.refused_install(["ok", "timeout"], late=(9, ["maintenance", "drain", "--task-id", "t-1"]))
+        self.assertEqual(["hold", "drain", "resume"], calls)
+        self.assertEqual({"drained": False, "task_id": None}, self.maintenance_file())
+
+    def test_an_unreadable_maintenance_file_resumes_nothing(self):
+        """Without the broker's file nothing proves whose drain it is: the hold lapses by itself (park_after_minutes)."""
+        calls = self.refused_install(["ok"] + ["fail"] * 20, before=lambda: self.maintenance_file({"drained": True, "task_id": "t-1"})
+                                     and (self.state_root / "coordination" / "maintenance.json").write_text("{not json"))
+        self.assertNotIn("resume", calls)
+
+    def test_another_tasks_drain_is_never_resumed(self):
+        calls = self.refused_install(["ok"] + ["fail"] * 20,
+                                     before=lambda: self.maintenance_file({"drained": True, "task_id": "other"}))
+        self.assertNotIn("resume", calls)
+        self.assertEqual({"drained": True, "task_id": "other"}, self.maintenance_file())
 
     def with_trial(self):
         """Point the running release at a lifecycle.py that has the trial (12-23, Night S: release_dir maps it to the published
@@ -1706,7 +1841,7 @@ class SupervisorTests(unittest.TestCase):
         def fake(command, **kw):
             if "maintenance" in command and command[command.index("maintenance") + 1] == "resume" and refusals[0]:
                 refusals[0] -= 1
-                real(command)
+                self.commands.append(command)  # refused: the broker's file stays drained
                 return type("R", (), {"returncode": 1, "stdout": "", "stderr": "[Errno 111] Connection refused"})()
             return real(command, **kw)
         self.helper.runner = fake

@@ -294,6 +294,15 @@ the live checkout or containers by hand. All commands below run **on the server*
    install. One `broker_install` or `supervisor_update` runs at a time: another approved one stays
    `approved` with `waiting_for` and starts when the running one ends; the helper's `cancel` op
    cancels it until then.
+   The helper's drain and resume (`host_helper.maintenance`) are judged by the broker's own
+   `coordination/maintenance.json`, read directly, because a call can fail yet take effect. A refused call (a
+   broker just restarted refuses its socket for a few seconds) is sent again, 2 s apart, until `health_seconds`; a
+   call with no answer within 60 s may still wait inside the broker and land later, so it is never sent again and
+   the file is watched until `health_seconds`. The hold is asked once. After a failed drain the helper resumes only
+   when the file shows this task's own drain or hold (watching `health_seconds` more for a drain that got no
+   answer); another task's drain is left to that task, whose resume also clears a drain of this one landing before it (12-20: a
+   timed-out drain landed minutes later and nothing resumed it for 6 min; a timed-out resume recorded a working
+   install as failed). A drain that lands later still is not caught: `maintenance status` shows it.
    After the restart, the broker's first queue pass holds the broker lock like every other caller (#408, 12-23: it
    ran unlocked, so a job it admitted could end and admit the same queued job again; `tests/test_startup_admission.py`).
    A release's UI check retries each served file up to `UI_VERIFY_ATTEMPTS` (6) times, 5 s apart, on a

@@ -136,6 +136,10 @@ ROLLBACK_SECONDS = 30
 TRIAL_WAIT = 75
 
 
+class MaintenanceUnanswered(RuntimeError):
+    """A drain or resume call got no answer in time and did not take effect meanwhile; it may still land."""
+
+
 class InstallWaiting(RuntimeError):
     """The install trial says this install must wait (install queue, or an open holder changing the same lines)."""
 
@@ -1698,13 +1702,92 @@ class Helper:
                 self.runner(["systemctl", "restart", meta["boot_unit"]], check=True, timeout=120)
 
     def maintenance(self, action, task_id):
-        """Drain or resume the broker through its CLI as the operator; the broker socket admits only that uid."""
+        """Drain, hold or resume the broker through its CLI as the operator; the broker socket admits only that uid.
+        Hold is asked once. Drain and resume are judged by the broker's own maintenance file, because a call can fail
+        yet take effect. A refused call (a broker just (re)started refuses its socket for a few seconds) is sent again,
+        2 s apart, until health_seconds. A call with no answer within 60 s may still wait inside the broker and land
+        later (12-20: a drain landed minutes after its call timed out), so it is never sent again: the file is watched
+        until health_seconds instead, and MaintenanceUnanswered says that it may still land."""
         command = ["runuser", "-u", self.profile["operator_account"], "--", "env",
                    "WEBAGENT_BUILD_CONFIG=" + self.profile["build_config"], "python3", "-B",
                    str(Path(self.build_config()["service_dir"]) / "buildctl.py"), "maintenance", action, "--task-id", task_id]
-        result = self.runner(command, capture_output=True, text=True, timeout=60)
-        if result.returncode:
-            raise RuntimeError("maintenance " + action + " failed: " + (result.stderr or result.stdout)[-300:])
+        if action not in ("drain", "resume"):
+            result = self.runner(command, capture_output=True, text=True, timeout=60)
+            if result.returncode:
+                raise RuntimeError("maintenance " + action + " failed: " + (result.stderr or result.stdout)[-300:])
+            return
+        deadline, error = self.clock() + self.profile["health_seconds"], None
+        for _ in range(max(1, self.profile["health_seconds"] // 2 + 1)):  # bounded even if the clock stands still
+            if not isinstance(error, MaintenanceUnanswered):
+                try:
+                    result = self.runner(command, capture_output=True, text=True, timeout=60)
+                    if not result.returncode:
+                        return
+                    error = RuntimeError("maintenance " + action + " failed: " + (result.stderr or result.stdout)[-300:])
+                except subprocess.TimeoutExpired:
+                    error = MaintenanceUnanswered("maintenance " + action + " got no answer within 60 s and had not taken "
+                                                  "effect " + str(self.profile["health_seconds"]) + " s on; it may still land")
+            if self.maintenance_took_effect(action, task_id):
+                return
+            if self.clock() >= deadline:
+                break
+            time.sleep(2)
+        raise error
+
+    def maintenance_state(self):
+        """The broker's coordination/maintenance.json, read directly, so it answers while the broker is busy or
+        restarting. A missing file is not drained, as the broker reads it; anything unreadable is None."""
+        path = Path(self.build_config()["state_root"]) / "coordination" / "maintenance.json"
+        try:
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+        except FileNotFoundError:
+            return {"drained": False, "task_id": None}
+        except OSError:
+            return None
+        try:
+            with os.fdopen(fd, "rb") as stream:
+                if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+                    return None
+                state = json.loads(stream.read(65536))
+        except (OSError, ValueError):
+            return None
+        return state if isinstance(state, dict) else None
+
+    def maintenance_took_effect(self, action, task_id):
+        """Drain: the broker is drained by this task. Resume: it is neither drained nor held."""
+        state = self.maintenance_state()
+        if state is None:
+            return False
+        if action == "drain":
+            return state.get("drained") is True and state.get("task_id") == task_id
+        return state.get("drained") is False and not state.get("held")
+
+    def undo_own_drain(self, task_id, request_id, error):
+        """After a failed drain: resume when the broker's file shows this task's drain or hold, so a refused install
+        never leaves the broker drained or held (12-20: drained 6 min under a failed request). Another task's drain or
+        hold is never resumed; its own install resumes it, which also clears a drain of this task landing before that. A drain that got
+        no answer may still land, so the file is watched for health_seconds while it shows no drain. Never raises: the
+        drain's own error is the one to report."""
+        deadline = self.clock() + self.profile["health_seconds"]
+        watch = isinstance(error, MaintenanceUnanswered)
+        for _ in range(max(1, self.profile["health_seconds"] // 2 + 1)):  # bounded even if the clock stands still
+            state = self.maintenance_state() or {}
+            owner = state.get("task_id")
+            if state.get("drained") and owner == task_id:
+                break
+            if (state.get("drained") or state.get("held")) and owner != task_id:
+                self.log({"event": "broker_install_drain_not_ours", "id": request_id, "task_id": str(owner)[:80]})
+                return
+            if not watch or self.clock() >= deadline:
+                break
+            time.sleep(2)
+        if not ((state.get("drained") or state.get("held")) and owner == task_id):
+            return
+        try:
+            self.resume_when_answering(task_id)
+            self.log({"event": "broker_install_drain_undone", "id": request_id})
+        except Exception as problem:  # noqa: BLE001 - logged; the drain's own error is the one to report
+            self.log({"event": "broker_install_drain_undone", "id": request_id, "error": str(problem)[-200:]})
 
     def install_trial(self, args, request_id, lifecycle, staged):
         """Try the new broker before anything stops or drains (lifecycle.py trial --staged): stages its changed files touch
@@ -1766,6 +1849,7 @@ class Helper:
             self.maintenance("drain", args["task_id"])
         except BaseException as error:
             self.leave_queue(args, request_id, lifecycle, error)
+            self.undo_own_drain(args["task_id"], request_id, error)
             raise
         failure = None
         try:
@@ -1934,16 +2018,9 @@ class Helper:
         return drain
 
     def resume_when_answering(self, task_id):
-        """A broker that was just (re)started refuses its socket for a few seconds; retry the resume until it
-        answers, for up to health_seconds."""
-        deadline = self.clock() + self.profile["health_seconds"]
-        while True:
-            try:
-                return self.maintenance("resume", task_id)
-            except RuntimeError:
-                if self.clock() >= deadline:
-                    raise
-                time.sleep(2)
+        """A broker that was just (re)started refuses its socket for a few seconds; maintenance() sends the resume again
+        until it answers or the broker's file shows it resumed, for up to health_seconds."""
+        return self.maintenance("resume", task_id)
 
     def install_drained(self, args, request_id, run, staged, lifecycle):
         """Snapshot the running release, check the tree and the staged copy again (recheck), stop the broker, install

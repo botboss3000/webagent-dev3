@@ -55,7 +55,8 @@ class StagedInstallTests(unittest.TestCase):
     TREE = base.SupervisorTests.TREE
     # The SupervisorTests fixture: a task tree carrying the staged install, release folders published from it on first
     # use, a fake runner, an install_root, and root faked as the account running the tests.
-    setUp, tearDown, release_dir, fake, install = fixture("setUp", "tearDown", "release_dir", "fake", "install")
+    setUp, tearDown, release_dir, fake, broker_maintenance, install = fixture("setUp", "tearDown", "release_dir", "fake",
+                                                                              "broker_maintenance", "install")
     revert_request, installed, auto_revert = fixture("revert_request", "installed", "auto_revert")
 
     def tree(self, tree=None):
