@@ -5,8 +5,7 @@ summary: The Designer for agent owners who are not administrators - a free setti
 
 # The Designer for members
 
-Decided with the user on 2026-12-26. The Designer (`docs/designer-agent.md`) ships switched off; limiting it to administrators is a separate change
-that is not released yet.
+Decided with the user on 2026-12-26. Today the Designer (`docs/designer-agent.md`) answers administrators only (its audience setting).
 Everything below is planned; nothing here is live yet.
 
 ## 1. The settings matcher (first, independent of billing)
@@ -29,7 +28,7 @@ The typed text is always kept, and a refusal appears only at the hand-over, neve
 | Administrator | Yes | - |
 | Paid member with plan allowance left | Yes | - |
 | Paid member, allowance used up, with credit | Yes | - |
-| Paid member with neither | No | Upgrade the plan or top up |
+| Paid member with neither | No | Top up |
 | Free member with credit | Yes | - |
 | Free member without credit | No | Upgrade the plan or top up |
 | Any member while the AI designer is for administrators only | No | Not available yet; the change can still be made in Options |
