@@ -50,6 +50,12 @@ header links Demos, Safety, FAQ and Pricing.
   owner's refusal text answers it ("not passed to the assistant"), and the line is crossed out and fades
   before the real question types and is answered (`spam` in `streets.js`, `ask()` in `hero.js`). With
   reduced motion only the real question shows.
+  Each business's door goes in to its demo: tapping the door works at any time, and a "See demo" chip in that
+  business's lettering and colours shows over it once the line is typed and answered, before the staff
+  message (`door()`, `knob()` and `enter()` in `hero.js`; the door is checked first in `hitAt()`).
+  The door opens, the street zooms in through it while the page fills with the demo's colour, and that demo
+  comes in, opening it from More demos first if it is there (`scene-demo` in `landing.js`). With reduced motion
+  it goes straight to the demo. The visitor's own business has no demo, no chip and no door to go through.
   The hair salon is also a small version of its demo: four looks change the answer, the
   staff messages and the lettering of the line, and three little pages
   (floating, side panel, in the page) open the full demo with the chat in that place.

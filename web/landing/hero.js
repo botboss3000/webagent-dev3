@@ -220,7 +220,7 @@ function crew(cast,door,most=2,many=3,more=[]){
   const L=[];let wait=2.6,n=0,full=0,T=0;
   const add=(kind,half,at,who)=>{if(!BUSY.on())return;const pool=full?cast.concat(more):cast,o=who||pool[n%pool.length],side=rnd(n,7)>.5?1:-1,x=at??(kind==='out'?door:side*half),to=kind==='in'?door:kind==='out'?side*half:-side*half;n++;L.push({o,x,to,p:n,dir:sign(to-x)||1,a:kind==='out'?0:1,kind,v:32+rnd(n,9)*15,y:kind==='pass'?6+rnd(n,4)*5:2+n%2*2,w:0,m:1,met:0})};
   return{L,open:0,add,call(half){if(L.length<(half>345?many:most))add('in',half);wait=5},
-    step(dt,half){if(!BUSY.on()){if(!BUSY.a)L.length=full=0;this.open+=(0-this.open)*near(dt,7);return}T+=dt;const big=half>375,M=big?many:most;let want=0;
+    step(dt,half){if(!BUSY.on()){if(!BUSY.a)L.length=full=0;this.open+=((this.hold?1:0)-this.open)*near(dt,7);return}T+=dt;const big=half>375,M=big?many:most;let want=0;
       if(big&&!full){full=1;add('pass',half,.62*half)}if(!big)full=0;
       if(L.length<M&&(wait-=dt)<=0){wait=(big?4:5)+rnd(n,3)*5;add((big?['in','pass','out','pass']:['in','out','pass'])[n%(big?4:3)],half)}
       for(let i=L.length-1;i>=0;i--){const q=L[i],by=abs(q.x-door);if(q.kind!=='pass'&&by<30)want=1;
@@ -228,7 +228,7 @@ function crew(cast,door,most=2,many=3,more=[]){
         if(q.kind==='out'&&q.a<1){q.a=min(1,q.a+dt*2.5);if(this.open<.6)continue}
         if(big&&!q.met&&by>190)for(const z of L)if(z!==q&&!z.met&&z.dir===-q.dir&&abs(z.x-q.x)<46&&(z.x-q.x)*q.dir>0&&z.a>.9&&rnd(q.p|0,2)>.3){q.met=z.met=1;q.w=z.w=z.w>0?z.w:WV}
         if((q.to-q.x)*q.dir>0){q.x+=q.dir*q.v*dt;q.p+=q.v*dt*.118}else if(q.kind==='in'){q.a-=dt*2.8;if(q.a<=0)L.splice(i,1)}else L.splice(i,1)}
-      this.open+=(want-this.open)*near(dt,7)},
+      this.open+=(max(want,this.hold?1:0)-this.open)*near(dt,7)},
     hit(x,y){let b=null;for(const q of L)if(abs(x-q.x)<17&&y>-92+q.y&&y<q.y+8&&q.a>.4)b=q;return b&&{tap(){b.w=b.w>0?b.w:WV;b.met=1}}},
     draw(g,front){if(!BUSY.a)return;for(const q of L)if(front===(q.kind==='pass')){
       if(q.o.pet){const s=.74,X=q.x+q.dir*44;g.save();g.globalAlpha*=q.a*BUSY.a;g.translate(X,q.y);g.scale(s,s);dog(g,0,0,q.dir,q.o.pet,q.p*1.5,q.m>.5?1:0,T,q.w>0);g.restore()}
@@ -561,7 +561,7 @@ function music(){
     if(abs(x-112)<26&&y<0&&y>-98)return{tap(){C.call(E.half)}};
     const tree=G.hit(x,y);for(let s=0;s<5&&hd>0;s++){const [i,d]=ST[s].near(x,y);if(d<12&&i>3&&seen(i/(K-1))>.6){const S=ST[s];return{grab(){S.grab={i,x,y}},move(X,Y){S.grab={i,x:X,y:Y}},drop(){S.grab=null},tap(){S.poke(i,0,260,9);tree?.tap()}}}}
     return tree||TN.hit(x,y)||SK.hit(x,y)};
-  return E;
+  E.C=C;return E;
 }
 
 /* 2. Basil and Ember, a wood-fired kitchen. Painted look: deep green, peach, ember red */
@@ -676,7 +676,7 @@ function resto(){
     if(y<-90&&y>-122&&x>-80&&x<124)return{tap(){av+=26}};
     return G.hit(x,y)||TN.hit(x,y)||SK.hit(x,y)};
   E.high=SK;E.behind=(g,t)=>{if(wideOn(E)){g.save();g.beginPath();g.rect(-E.half-140,-300,E.half*2+280,300);g.clip();g.fillStyle=css(E.P.far);dot(g,-480,60,330,170);g.fill();dot(g,500,70,320,166);g.fill();g.restore()}TN.draw(g);G.draw(g,t,0)};
-  return E;
+  E.C=C;return E;
 }
 
 /* 3. Fernhill Animal Clinic. Soft look: no outlines, round corners, ferns on the roof */
@@ -769,7 +769,7 @@ function vet(){
     if(abs(x-128)<30&&y<0&&y>-92)return{tap(){C.call(E.half);sign_=.6}};
     for(let i=0;i<FERN.length;i++){const [a,b,l]=FERN[i];if(abs(x-a)<l*.8&&y>b-l&&y<b+4)return{tap(){bend[i].v+=9;setTimeout(()=>bend[i].v-=5,300)}}}
     return(wideOn(E)&&(RB.hit(x,y)||PD.hit(x,y)||BL.hit(x,y)))||G.hit(x,y)||SK.hit(x,y)};
-  return E;
+  E.C=C;return E;
 }
 
 /* Your own: type a business, and a shop is built on the street with its name, look and answers */
@@ -954,7 +954,36 @@ if(hero&&cv){
     /* each line is typed in its own business's lettering, which has to be there before it is measured */
     const c=getComputedStyle(s);document.fonts?.load?.(`${c.fontStyle} ${c.fontWeight} 30px ${c.fontFamily}`).then(()=>{e.fit=null;if(e.text)words(e,e.text,e.full)},()=>{})}
   const measure=e=>{if(e.bub){e.bw=e.bub.offsetWidth||260;e.bh=e.bub.offsetHeight||70;e.sw=e.st.offsetWidth||300;e.sl=small?0:clamp(X-sx0-e.sw/2,0,max(0,sx1-sx0-e.sw))}};
-  function bubble(e,x){if(!e.bub)return;const v=e.pop||0;if(v<.01&&!e.said){e.bub.style.visibility='hidden';return}e.bub.style.visibility='visible';
+  /* Each business's door opens its demo: tapping the door works at any time, and a "See demo" chip shows over
+   * it once the line is typed and answered, before the staff's part. The door opens, the street
+   * zooms in through it, the page is covered in the demo's colour and the demo comes in under it (landing.js
+   * 'scene-demo'). The own-business scene has no demo, so no chip and no door to go through */
+  const dmo=document.createElement('button');dmo.type='button';dmo.className='dmo';dmo.textContent='See demo';hero.append(dmo);
+  let dm=null,inside=false;
+  const demoOf=e=>e&&document.querySelector('.slide.s-'+e.id);
+  /* at: when the chip shows; it is placed from the start, hidden until then */
+  const door=(e,at)=>{if(!demoOf(e)||!e.C)return;dmo.className='dmo b-'+e.id;dmo.setAttribute('aria-label','See demo: '+e.name);dm={e,at,w:dmo.offsetWidth,h:dmo.offsetHeight}};
+  const doorAt=(e,sx,sy)=>!!demoOf(e)&&!!e.C&&abs(sx-e.door)<27&&sy<2&&sy>-104;
+  function knob(e,x){if(!dm||dm.e!==e)return;const on=!inside&&e===lot(at)&&e.said&&!mo&&t>=dm.at;if(on!==dmo.classList.contains('on'))dmo.classList.toggle('on',on);
+    dm.x=x+e.door*sc;dm.y=Y-56*sc;/* placed with translate, not transform: the pop and press scale then stay around the chip itself */dmo.style.translate=`${(dm.x-dm.w/2).toFixed(1)}px ${(dm.y-dm.h/2).toFixed(1)}px`}
+  const wait=ms=>new Promise(r=>setTimeout(r,ms));
+  dmo.addEventListener('click',()=>{if(dm)enter(dm.e)});
+  async function enter(e){
+    const sl=demoOf(e);if(!sl||inside)return;inside=true;run++;busy=true;dmo.classList.remove('on');
+    const ox=X+(at-cam)*gap+e.door*sc,oy=Y-56*sc;
+    const show=()=>dispatchEvent(new CustomEvent('scene-demo',{detail:{id:e.id}}));
+    if(reduced()||!cv.animate){show();inside=busy=false;return}
+    e.C.hold=1;if(still1()){e.C.open=1;seal=''}
+    await wait(420);
+    const cs=getComputedStyle(sl),bg=cs.getPropertyValue('--sbg').trim()||'#fff',o=`${ox.toFixed(0)}px ${oy.toFixed(0)}px`;
+    const cover=document.createElement('div');cover.className='door-in';cover.style.background=bg;document.body.append(cover);
+    const A=[cv,bubs].map(el=>{el.style.transformOrigin=o;return el.animate([{transform:'none'},{transform:'scale(7)'}],{duration:950,easing:'cubic-bezier(.6,0,.9,.4)',fill:'forwards'})})
+      .concat([first,...hero.querySelectorAll('.desk')].map(el=>el.animate([{opacity:1},{opacity:0}],{duration:380,easing:'ease-in',fill:'forwards'})));
+    cover.animate([{opacity:0},{opacity:1}],{duration:450,delay:500,easing:'ease-in',fill:'forwards'});
+    await wait(960);show();await wait(80);
+    for(const a of A)a.cancel();cv.style.transformOrigin=bubs.style.transformOrigin='';e.C.hold=0;/* the still street is painted again with the door shut */if(motion.level<2){e.C.open=0;seal=''}
+    await cover.animate([{opacity:1},{opacity:0}],{duration:520,easing:'ease-out',fill:'forwards'}).finished.catch(()=>{});cover.remove();inside=busy=false}
+  function bubble(e,x){knob(e,x);if(!e.bub)return;const v=e.pop||0;if(v<.01&&!e.said){e.bub.style.visibility='hidden';return}e.bub.style.visibility='visible';
     const ax=e.say.x*sc,ay=Y+e.say.y*sc,m=small?14:20,L=clamp(X+ax-e.bw*(small?.5:.42),m,w-m-e.bw)-X,top=max(uy+12,Y+e.say.top*sc-e.bh-6),bot=top+e.bh,tx=clamp(ax-L,26,e.bw-26),fl=reduced()||motion.level<2?0:sin(t*1.1+e.say.x)*2;
     e.bub.style.transform=`translate(${(x+L).toFixed(1)}px,${(top+fl).toFixed(1)}px) scale(${(.5+.5*v).toFixed(3)})`;e.bub.style.opacity=clamp(v*1.3).toFixed(2);e.bub.style.transformOrigin=`${tx.toFixed(0)}px ${e.bh+10}px`;e.bub.style.setProperty('--tx',tx.toFixed(1)+'px');}
   function answer(e,a,ask,lab){dress(e);e.bub.className=`bb ${e.tell?'more ':''}b-${e.id}`;e.bub.children[1].textContent=a;e.bub.firstChild.textContent=lab||(ask?`${e.name}, asked “${ask}”`:e.who);measure(e);e.said=true;e.pop=reduced()?1:0;e.pv=0;live.textContent=`${e.who}: ${a}`;shown=t}
@@ -988,7 +1017,7 @@ if(hero&&cv){
   /* f is the whole line, so that it has its final size from the first letter */
   const words=(e,s,f=s)=>{dress(e);e.text=s;e.full=f;const k=f+(uz-ux);if(k!==e.fit){e.fit=k;const z=e.word.style;z.setProperty('--z',1);e.word.textContent=f;z.setProperty('--z',clamp((uz-ux-6)/(e.word.offsetWidth||1),.5,1).toFixed(3))}e.word.textContent=s;if(e===lot(at)&&!mo)sky2()};
   const wide2=e=>e.word?.offsetWidth||0;
-  function walk(to,d,f){at=to;pins();if(reduced()){cam=to;f?.();still();return}
+  function walk(to,d,f){at=to;pins();dmo.classList.remove('on');/* the chip belongs to the business being left */if(reduced()){cam=to;f?.();still();return}
     /* on the still street one business fades away and the next fades in */
     if(veil){veil.f=f;return}
     if(motion.level<2&&d>1){veil={f,id:0,L:cv.animate?[cv,h1,ghost,bubs,...hero.querySelectorAll('.desk'),...back.querySelectorAll('.stf')].map(e=>e.animate([{opacity:1},{opacity:0}],{duration:360,easing:'ease-in',fill:'forwards'})):[]};if(cv.animate)veil.id=setTimeout(swap,370);else swap();return}
@@ -1004,7 +1033,7 @@ if(hero&&cv){
     f?.()}
   const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+lot(at).id};
   async function ask(e,me){
-    const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);e.word?.classList.remove('x','gone');
+    const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);door(e,Infinity);e.word?.classList.remove('x','gone');
     const type=async l=>{words(e,'');await rest(120);if(me!==run)return false;
       for(let i=1;i<=l.length;i++){words(e,l.slice(0,i),l);tap(ux+wide2(e),i%2?70:-70);if(!reduced())await rest(36+(i*37%5)*9);if(me!==run)return false}
       await rest(360);return me===run};
@@ -1017,7 +1046,7 @@ if(hero&&cv){
     if(e.text!==q||!e.asked){if(!await type(q))return}
     await send(ux+wide2(e),e);if(me!==run)return;
     if(e.spam&&!reduced()&&!await check())return;
-    answer(e,typeof a==='function'?a():a,who);e.react();e.asked=true;await staff(e,me)}
+    answer(e,typeof a==='function'?a():a,who);e.react();e.asked=true;if(dm?.e===e)dm.at=t+(reduced()?0:.6);await staff(e,me)}
   /* then, on the staff's side: someone at work writes to the agent, or the agent writes to them first */
   const clear=e=>{dress(e);e.stage=0;e.sg=0;e.st.classList.remove('q','a','yes');e.low?.();if(e.btn){e.btn.disabled=false;e.btn.textContent=e.staff.btn;e.st.querySelector('.sta span').textContent=e.staff.a}};
   async function staff(e,me){
@@ -1076,13 +1105,13 @@ if(hero&&cv){
     const go=to!==lot(at);inp.blur();
     if(go){for(const k of [...lots.keys()])if(k>at)lots.delete(k);if(lot(at-1)===to)lots.delete(at-1);lots.set(at+1,to);dress(to);words(lot(at),v);words(to,v);inp.value='';own();to.asked=false;hush(to);to.pop=to.pv=0;clear(to);walk(at+1,small?1.6:2.1);await rest(to.id==='mine'?2600:2050);if(me!==run)return}
     words(to,v);if(inp.value.trim()===v)inp.value='';own();await send(ux+wide2(to),to);if(me!==run)return;
-    answer(to,a,who);to.react();to.asked=true;if(to.stage>2){busy=false;quietTill=t+11;if(reduced())still()}else await staff(to,me)});
+    answer(to,a,who);door(to,t+(reduced()?0:.6));to.react();to.asked=true;if(to.stage>2){busy=false;quietTill=t+11;if(reduced())still()}else await staff(to,me)});
 
   /* ---------- touch: pick things up, or walk the street ---------- */
   const pos=e=>{const r=cv.getBoundingClientRect();return[e.clientX-r.left,e.clientY-r.top]};
   /* whatever passes in front of the sun or moon doesn't keep a touch from reaching it */
   const both=(q,s)=>{const f=q.tap;return()=>{f?.call(q);s.tap()}};
-  const hitAt=(x,y)=>{if(mo)return null;const v=BUSY.a>.5?AIR.hit(x,y):null,s=ORB.hit(x,y);if(v)return s?{tap:both(v,s)}:v;if(y<uy+8)return s;const e=lot(at),o=X+(at-cam)*gap,q=e.hit((x-o)/sc,(y-Y)/sc);if(q)return Object.assign(q,{e},s&&{tap:both(q,s)});if(s)return s;const [i,d]=T.near(x,y);return d<max(14,wide[i]*.6)&&wide[i]>5?{e,tap(){T.poke(i,0,360,8)},...(small?{}:{grab(){T.grab={i,x,y}},move(X,Y){T.grab={i,x:o+X*sc,y:Y_(Y)}},drop(){T.grab=null}})}:null};
+  const hitAt=(x,y)=>{if(mo)return null;{const e=lot(at),o=X+(at-cam)*gap;if(doorAt(e,(x-o)/sc,(y-Y)/sc))return{e,tap(){enter(e)}}}const v=BUSY.a>.5?AIR.hit(x,y):null,s=ORB.hit(x,y);if(v)return s?{tap:both(v,s)}:v;if(y<uy+8)return s;const e=lot(at),o=X+(at-cam)*gap,q=e.hit((x-o)/sc,(y-Y)/sc);if(q)return Object.assign(q,{e},s&&{tap:both(q,s)});if(s)return s;const [i,d]=T.near(x,y);return d<max(14,wide[i]*.6)&&wide[i]>5?{e,tap(){T.poke(i,0,360,8)},...(small?{}:{grab(){T.grab={i,x,y}},move(X,Y){T.grab={i,x:o+X*sc,y:Y_(Y)}},drop(){T.grab=null}})}:null};
   const Y_=y=>Y+y*sc;
   let hand=null;
   const loc=(e,x,y)=>[(x-(X+(at-cam)*gap))/sc,(y-Y)/sc];
@@ -1114,7 +1143,7 @@ if(hero&&cv){
     for(const e of more){CY.push(e);all.add(e);if(w)fit(e);heading(e)}for(const k of [...lots.keys()])if(k!==at&&!mo&&!hand)lots.delete(k);pins()};
   /* ---------- begin ---------- */
   CY.forEach(heading);size();dress(MUS);pins();
-  if(reduced()){const e=MUS,[q,a]=e.qa[0];words(e,q);answer(e,a);e.asked=true;still()}
+  if(reduced()){const e=MUS,[q,a]=e.qa[0];words(e,q);answer(e,a);e.asked=true;door(e,t);still()}
   else{busy=true;setTimeout(()=>{if(run===0)ask(MUS,++run);else busy=false},1100)}
   if(window.__street)window.__street({AIR,ORB,CY,lots,reply,ownBiz,business,lot,all,get at(){return at},get cam(){return cam},pos:(x,y)=>[X+(at-cam)*gap+x*sc,Y+y*sc]});
 }

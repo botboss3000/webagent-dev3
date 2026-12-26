@@ -1297,6 +1297,14 @@ function go(k){
 /* the salon on the street at the top: one of its three little pages opens this demo with the chat in that place */
 addEventListener('salon-demo',e=>{const {look:k,place}=e.detail;chats.salon.touch();Object.assign(SV,PRE[k][1],{place});applySty();restore(W2.salon,true);go(slides.indexOf(salonEl))});
 
+/* "See demo" on a street door: the street has covered the page already, so land on that demo at once */
+addEventListener('scene-demo',e=>{
+  const id=e.detail.id,sl=$('.slide.s-'+id,stage);if(!sl)return;
+  if(sl.classList.contains('xtra')){moreDemos(id,true);return}
+  const k=slides.indexOf(sl);if(k<0)return;
+  if(rmq.matches){go(k);return}
+  scrollTo({top:demoY(k),behavior:'instant'});cur=target();still=null;draw(cur);scrollMin()});
+
 /* ---------- each section rests in place for a moment before the next one follows ---------- */
 /* one taller than the screen scrolls through first, then rests with its last lines showing */
 const KEEP=$$('.keep > .wrap');let restDue=false;
@@ -1446,7 +1454,7 @@ $$('a[href="#demos"]:not([data-go])').forEach(a=>a.addEventListener('click',e=>{
 if(location.hash==='#demos')addEventListener('load',()=>setTimeout(()=>go(0),60));
 /* "See more demos": open the six newer demos in place of that slide, then go to the one picked */
 const WORDS=['','One','Two','Three','Four','Five','Six'];
-function moreDemos(pick){
+function moreDemos(pick,quiet){
   const mo=$('.s-more',stage);if(!mo||mo.classList.contains('gone'))return;
   const left=$$('.slide.xtra',stage);if(!left.length)return;
   const picks=pick==='all'?left:left.filter(sl=>sl.classList.contains('s-'+pick));if(!picks.length)return;
@@ -1465,7 +1473,7 @@ function moreDemos(pick){
   scrollTo({top:demoY(k0),behavior:'instant'});
   cur=target();still=null;draw(cur);scrollMin();
   t0.classList.add('fresh');setTimeout(()=>t0.classList.remove('fresh'),1500);
-  flyIn(fly,moreBG);
+  if(!quiet)flyIn(fly,moreBG);
 }
 function flyIn(items,moreBG){
   if(!stage.animate)return;

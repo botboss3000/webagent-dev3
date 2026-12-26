@@ -444,3 +444,38 @@ test('A demo shows one open card per approval, and an answered refund is not off
   assert.match(await page.textContent('.slide[data-name="Local shop"] .log'), /Nothing is waiting right now\./);
   await page.close();
 });
+
+test('A street door goes in to that business\'s demo: its See demo chip once the answer is there, or the door itself at any time', async () => {
+  const page = await open(WIDTH, HEIGHT);
+  // Clicks at the measured middle of the chip's place; the chip is placed there, hidden, as soon as the line starts.
+  const press = async (id) => {
+    const at = await page.locator(`.dmo.b-${id}`).evaluate((chip) => { const r = chip.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+    await page.mouse.click(at.x, at.y);
+  };
+  const lands = (name) => page.waitForFunction((n) => !document.querySelector('.door-in') && window.viewNow() === n, name, { timeout: 15000 })
+    .catch(async () => assert.fail(`${name} demo did not come in; showing ${await page.evaluate(() => window.viewNow())}`));
+  // Northgate: the chip shows once the answer is there, before the staff message, and pressing it goes in.
+  // The street takes a dot only once it has begun, with the first line typing.
+  await page.waitForFunction(() => document.querySelector('.wo.q-music')?.textContent.length > 0, null, { timeout: 15000 });
+  await page.evaluate(() => document.querySelectorAll('.lots button')[7].click());
+  await page.locator('.dmo.on.b-lofts').waitFor({ timeout: 40000 });
+  assert.equal(await page.locator('.dmo').getAttribute('aria-label'), 'See demo: Northgate Lofts');
+  assert.ok(await page.evaluate(() => document.querySelector('.bb.b-lofts')?.textContent.includes('cats') && !document.querySelector('.stf.b-lofts.a')), 'the chip comes after the answer and before the staff message');
+  await press('lofts');
+  await lands('Apartments');
+  // The library, under More demos: its door, pressed while the question is still typing, before any chip.
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await page.evaluate(() => document.querySelectorAll('.lots button')[10].click());
+  await page.locator('.dmo.b-lib:not(.on)').waitFor({ state: 'attached', timeout: 15000 });
+  await page.waitForTimeout(1600);
+  assert.equal(await page.locator('.dmo.on').count(), 0, 'no chip yet');
+  await press('lib');
+  await lands('Library');
+  // A question the visitor types: the business that answers it gets its chip too.
+  await page.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  await page.locator('#s-in').fill('Can I book a table for two tonight?');
+  await page.locator('#s-in').press('Enter');
+  await page.locator('.dmo.on.b-resto').waitFor({ timeout: 20000 });
+  assert.deepEqual(page.failed, []);
+  await page.close();
+});
