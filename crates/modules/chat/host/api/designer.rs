@@ -49,7 +49,10 @@ impl DesignerTask {
 /// `POST /designer/sessions`: a new hidden session with the Designer for one element of an agent the caller manages.
 /// Unassigned setting, guests and agents the caller does not manage all answer as absent, before any model call.
 pub(crate) async fn create(
-    State(app): State<App>,
+    // The request's own `App`, scoped to the signed-in person like every other user route: the router's state is
+    // the default user's, and checking rights with it refused members (`check="manages"`) and let a member name an
+    // agent the default user owns.
+    Extension(app): Extension<App>,
     Extension(identity): Extension<Value>,
     Json(body): Json<DesignerSessionBody>,
 ) -> Api {

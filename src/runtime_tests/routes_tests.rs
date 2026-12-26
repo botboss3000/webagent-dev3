@@ -2834,3 +2834,147 @@ async fn run_logs_route_is_admin_authenticated_and_run_scoped() {
             .unwrap();
     assert!(page["events"].as_array().unwrap().is_empty());
 }
+
+/// A member's Designer chat through the real router, every step they use: the routes must act as the signed-in person
+/// (the request's own `App`), not as the router's default user. `POST /designer/sessions` took `State<App>`, so a
+/// member who owns the designed agent was refused as not managing it (live 2026-12-26), and a member naming an agent
+/// the default user owns would have been let in, with the hidden chat made in that account. Tests that handed in a
+/// scoped `App` passed.
+#[tokio::test]
+async fn a_member_uses_a_designer_chat_for_their_own_agent_through_the_router() {
+    use crate::agent_storage::AgentStorageStoreExt;
+    use crate::model_selection::ModelSelectionStoreExt;
+    use webagent_configuration::designer::AGENT;
+    let _on = webagent_configuration::designer::switched_for_test(true);
+    let (_root, app) = fixture().await;
+    app.store.ensure_designer_agent().await.unwrap();
+    // A test model: the default agent's, also offered to the Designer (none ships in code).
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+    let mut roster = catalog.agent_models["shared_default"].clone();
+    roster.agent_id = AGENT.into();
+    catalog.agent_models.insert(AGENT.into(), roster);
+    for entry in catalog.entries.values_mut() {
+        entry.allowed_agents.insert(AGENT.into());
+    }
+    for connection in catalog.connections.values_mut() {
+        connection.allowed_agents.insert(AGENT.into());
+    }
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    let user_id = crate::plus_tier_moved_tests::member(&app, "routedesigner", "free").await;
+    let mine = crate::plus_tier_moved_tests::owned_agent(&app, &user_id).await;
+    let token = uuid();
+    let generation =
+        app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
+    app.store
+        .put(
+            &format!("auth:{}", digest(&json!(token))),
+            &json!({"user_id": user_id, "generation": generation, "csrf": "member-csrf", "expires": now() + 3600}),
+        )
+        .await
+        .unwrap();
+    let call = |method: &str, path: String, body: Value| {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .header("content-type", "application/json")
+            .header("cookie", format!("v3_session={token}"))
+            .header("x-csrf-token", "member-csrf")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let response = router(app).oneshot(request).await.unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+                .await
+                .unwrap();
+            (
+                status,
+                serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null),
+            )
+        }
+    };
+    let member = app.store.for_user(&user_id).await.unwrap();
+    let hidden = |store: webagent_store_host::Store| async move {
+        store
+            .session_facts()
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|s| s.has(webagent_storage::revisions::FLAG_HIDDEN))
+            .count()
+    };
+    let before = (
+        hidden(app.store.clone()).await,
+        hidden(member.clone()).await,
+    );
+    // An agent the member does not manage (the default user's own): refused, and no hidden chat appears for anyone.
+    let (status, _) = call(
+        "POST",
+        "/api/v3/designer/sessions".into(),
+        json!({"target_agent": "shared_default", "element": "bubble.user"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::NOT_FOUND,
+        "an agent the member does not manage is refused"
+    );
+    assert_eq!(
+        (
+            hidden(app.store.clone()).await,
+            hidden(member.clone()).await
+        ),
+        before,
+        "no hidden chat was made in any account"
+    );
+    // Their own agent: the chat is made in their account.
+    let (status, made) = call(
+        "POST",
+        "/api/v3/designer/sessions".into(),
+        json!({"target_agent": mine, "element": "bubble.user"}),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "the member who owns the agent gets their Designer chat: {made}"
+    );
+    assert_eq!(made["target_agent"], mine.as_str());
+    let sid = made["id"].as_str().unwrap().to_owned();
+    assert_eq!(
+        hidden(member.clone()).await,
+        before.1 + 1,
+        "made in the member's own account"
+    );
+    assert_eq!(
+        hidden(app.store.clone()).await,
+        before.0,
+        "not in the default user's"
+    );
+    // Send, read and stop, each through the router as the member.
+    let (status, sent) = call(
+        "POST",
+        format!("/api/v3/sessions/{sid}/messages"),
+        json!({"text": "darker", "client_message_id": uuid()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
+    assert!(
+        sent["run_id"].is_string(),
+        "the message starts a run: {sent}"
+    );
+    let (status, shown) = call("GET", format!("/api/v3/sessions/{sid}?tail=1"), Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{shown}");
+    assert!(shown["runs"].is_array(), "{shown}");
+    let (status, stopped) = call(
+        "POST",
+        format!("/api/v3/sessions/{sid}/stop"),
+        json!({"client_request_id": uuid()}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stopped}");
+}
