@@ -7,6 +7,7 @@ mod review;
 mod scheduler;
 #[cfg(test)]
 mod tests;
+pub(crate) use review::{try_message, Trial};
 pub(crate) use scheduler::scheduler;
 pub(crate) use webagent_manager::Verdict;
 pub(crate) async fn prepare(app: &App, agent: &str) -> Result<Option<Value>> {

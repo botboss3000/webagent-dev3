@@ -21,6 +21,15 @@ results and answers to an agent's request, `prepare_notice`) are not reviewed; a
 agent sends is, and so are events from a website widget's page. Existing permissions,
 account ceilings, provider ownership, CSRF and session ownership remain mandatory.
 
+## Testing a message
+
+Below the settings, an owner types a message (and, if wanted, one earlier visitor message and the
+agent's reply to it) and presses Test. `POST /models/agents/{id}/review-test` asks the reviewer with
+the live request, model, backups and time limits (`Runtime::try_message`) and the prompt as typed,
+saved or not. Nothing is stored, no chat or run starts, and the agent does not get the message. Only
+those who may edit the agent can use it, 200 times a day each. Invented messages with the right
+verdicts are in `crates/modules/manager/tests/review_cases.json`.
+
 ## Lifecycle
 
 The chat API validates a submission and pins the agent run inputs and manager

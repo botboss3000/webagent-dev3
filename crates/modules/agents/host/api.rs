@@ -429,6 +429,82 @@ struct IdentityUpdate {
     /// Drop the agent's compaction override so the app defaults apply again.
     reset_compaction_thresholds: Option<bool>,
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrialTurn {
+    from: TrialSpeaker,
+    text: String,
+}
+#[derive(serde::Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum TrialSpeaker {
+    Visitor,
+    Agent,
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrialMessage {
+    /// As typed in the settings, saved or not.
+    criteria: String,
+    message: String,
+    /// The approved conversation before it, oldest first.
+    #[serde(default)]
+    earlier: Vec<TrialTurn>,
+}
+/// Trial reviews one person may run in a day: each asks the agent's review model.
+const TRIAL_REVIEWS_PER_DAY: u32 = 200;
+/// What the agent's reviewer would decide about a message, without a chat; nothing is stored.
+async fn try_review(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+    Json(body): Json<TrialMessage>,
+) -> Api {
+    use webagent_manager::incoming_message::{shortened, Earlier, EARLIER_EACH};
+    authority(&app, &identity, &id, true).await?;
+    if body.criteria.trim().is_empty() || body.criteria.len() > 8192 {
+        return Err(crate::bad(
+            "Write an acceptance prompt of at most 8192 bytes first",
+        ));
+    }
+    if body.message.trim().is_empty() || body.message.len() > 65536 {
+        return Err(crate::bad("Write a message of at most 65536 bytes to test"));
+    }
+    if body.earlier.len() > 2 * EARLIER_EACH || body.earlier.iter().any(|t| t.text.len() > 65536) {
+        return Err(crate::bad(
+            "The conversation before the message is too long",
+        ));
+    }
+    let user = identity["_user_id"].as_str().unwrap_or_default();
+    let allowed = app.login_attempts.hit_shared(
+        format!("trial-review:{user}"),
+        TRIAL_REVIEWS_PER_DAY,
+        86_400,
+        webagent_host_core::now(),
+    );
+    if !allowed.await {
+        return Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many test messages today. Try again tomorrow.".into(),
+        ));
+    }
+    let earlier = body.earlier.into_iter().map(|turn| {
+        let agent = turn.from == TrialSpeaker::Agent;
+        let text = shortened(agent, &turn.text);
+        Earlier { agent, text }
+    });
+    let trial = crate::manager::Trial {
+        criteria: body.criteria,
+        message: body.message,
+        earlier: earlier.collect(),
+    };
+    Ok(Json(
+        match crate::manager::try_message(&app, user, &id, trial).await? {
+            Ok(verdict) => json!({"verdict":verdict}),
+            Err(reason) => json!({"verdict":null,"failure":reason}),
+        },
+    ))
+}
 /// Whether `link` may be this agent's avatar: no picture, one kept with the agent, or the app's.
 fn avatar_link_ok(agent: &str, link: &str) -> bool {
     link.is_empty()
@@ -1037,6 +1113,7 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/remove", post(remove_agent))
         .route("/agents/{id}/unarchive", post(unarchive_agent))
         .route("/agents/{id}/identity", get(identity_get).put(identity_put))
+        .route("/agents/{id}/review-test", post(try_review))
 }
 
 /// Nested under the authenticated administrator router at its existing URL.
@@ -3022,6 +3099,40 @@ mod tests {
 #[cfg(test)]
 mod manager_identity_tests {
     use super::*;
+    #[tokio::test]
+    async fn only_a_manager_of_the_agent_tests_messages_and_a_limited_number_a_day() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = app
+            .store
+            .create_user_account("visitor", "long-hash-placeholder")
+            .await
+            .unwrap();
+        let ask = |user: &str, criteria: &str, message: &str| {
+            let body = json!({"criteria":criteria,"message":message,"earlier":[{"from":"agent","text":"Which color?"}]});
+            try_review(
+                State(app.clone()),
+                Extension(json!({"_user_id":user})),
+                Path("shared_default".into()),
+                Json(serde_json::from_value(body).unwrap()),
+            )
+        };
+        let outsider = account["user_id"].as_str().unwrap();
+        let refused = ask(outsider, "Clothing", "blue").await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        for (criteria, message) in [(" ", "blue"), ("Clothing", " ")] {
+            let refused = ask("admin", criteria, message).await.unwrap_err();
+            assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        }
+        let now = webagent_host_core::now();
+        for _ in 0..TRIAL_REVIEWS_PER_DAY {
+            let key = "trial-review:admin".to_owned();
+            app.login_attempts
+                .hit_shared(key, TRIAL_REVIEWS_PER_DAY, 86_400, now)
+                .await;
+        }
+        let refused = ask("admin", "Clothing", "blue").await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
+    }
     #[tokio::test]
     async fn manager_identity_is_off_by_default_scoped_and_revision_fenced() {
         let (_root, app) = crate::runtime_tests::fixture().await;

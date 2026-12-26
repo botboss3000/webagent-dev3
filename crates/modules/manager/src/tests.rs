@@ -645,9 +645,12 @@ mod independent_runtime_io {
             sid: &'a str,
             agent: &'a str,
         ) -> Result<webagent_access::authority::LiveAccess> {
-            self.session(sid, user).await?;
+            // A trial review has no chat.
+            if self.session.is_some() {
+                self.session(sid, user).await?;
+            }
             assert_eq!(self.actor, user);
-            assert_eq!(self.session.as_deref(), Some(sid));
+            assert_eq!(self.session.as_deref().unwrap_or(""), sid);
             assert_eq!(self.storage.agent_scope, agent);
             if agent != AGENT {
                 bail!("Fixture live agent mismatch");
@@ -686,7 +689,7 @@ mod independent_runtime_io {
         async fn modules_binding<'a>(&'a self, run: &'a Value) -> Result<()> {
             if run["requester_user_id"] != REQUESTER
                 || run["agent_id"] != AGENT
-                || run["session_id"] != SESSION
+                || run["session_id"] != self.session.as_deref().unwrap_or("")
             {
                 bail!("Fixture module binding changed");
             }
@@ -962,6 +965,7 @@ mod independent_runtime_io {
                 login: Arc::new(RwLock::new(None)),
                 stop: CancellationToken::new(),
                 ready: Arc::new(AtomicBool::new(true)),
+                trial: None,
             };
             // The scheduler begins with the ordinary per-user owner view, before record-agent/requester scope.
             // The user pool can find/claim the review. Only agent/actor/session/authority are wrong.
@@ -1236,6 +1240,46 @@ mod independent_runtime_io {
             let view = fixture.runtime.repository().public(&record);
             assert_eq!(view["not_reviewed"] == true, passed, "{answer}");
             assert!(!passed || view["verdict"].is_null());
+        }
+    }
+    /// The settings page's test asks with the live request, and stores nothing.
+    #[tokio::test]
+    async fn a_trial_review_decides_without_a_chat_or_a_record() {
+        use crate::{incoming_message::Earlier, Verdict};
+        for (answer, expected) in [
+            (r#"{"verdict":"acceptable"}"#, Some(Verdict::Acceptable)),
+            (r#"{"verdict":"unacceptable"}"#, Some(Verdict::Unacceptable)),
+            ("denied", None),
+        ] {
+            let server = mock_provider(answer, false).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            let mut runtime = fixture.runtime.clone();
+            assert!(runtime
+                .try_message(AGENT, "trial-1", "Typed criteria", "light blue")
+                .await
+                .is_err());
+            assert!(server.requests.lock().await.is_empty());
+            runtime.session = None;
+            runtime.authority.session = None;
+            runtime.trial = Some(vec![Earlier {
+                agent: true,
+                text: "Which color?".into(),
+            }]);
+            let judged = runtime
+                .try_message(AGENT, "trial-1", "Typed criteria", "light blue")
+                .await;
+            assert_eq!(judged.ok(), expected, "{answer}");
+            let asked = server.requests.lock().await[0].to_string();
+            for part in ["Typed criteria", "light blue", "Which color?"] {
+                assert!(asked.contains(part), "{part}");
+            }
+            assert!(fixture
+                .storage
+                .user_document("manager_review:trial-1")
+                .await
+                .unwrap()
+                .is_none());
+            assert_eq!(fixture.admissions().await, 0);
         }
     }
     #[tokio::test]

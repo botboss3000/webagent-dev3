@@ -47,7 +47,13 @@ pub async fn earlier(store: &Store, sid: &str, id: &str) -> Result<Vec<Earlier>>
         if review.is_some_and(|review| review["not_reviewed"] == true) {
             continue;
         }
-        if !agent {
+        if agent {
+            // It also answered a queued message that was passed on without a review.
+            let run = store.get(&format!("run:{run}")).await?;
+            if run.is_some_and(|run| run["read_unreviewed"] == true) {
+                continue;
+            }
+        } else {
             let meta = store.get(&format!("message_meta:{run}")).await?;
             if meta
                 .is_some_and(|meta| !meta["message_kind"].is_null() || meta["not_reviewed"] == true)

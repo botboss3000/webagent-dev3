@@ -241,6 +241,38 @@ mod tests {
         assert!(s.followup_consume("s", "steer", &mut live).await.unwrap());
         assert_eq!(live["auto_plus"]["typed_request"], "t");
     }
+    /// A queued message passed on without a review, and the reply to it, are not what a later
+    /// review reads as approved; the next run's reply is.
+    #[tokio::test]
+    async fn a_reply_to_an_unreviewed_queued_message_is_not_approved_conversation() {
+        let (_root, s) = fixture().await;
+        for (id, unreviewed) in [("joke", true), ("shirts", false)] {
+            let mut e = entry(id, id, "steer");
+            e["review"] = json!({"not_reviewed":unreviewed});
+            s.followup_submit("s", e, vec![], id, id, &json!({"submission_id":id}))
+                .await
+                .unwrap();
+            let mut r = run(&format!("run-{id}"));
+            // A run made from the one before it.
+            r["read_unreviewed"] = json!(true);
+            assert!(s.followup_consume("s", "next_run", &mut r).await.unwrap());
+            let mut tx = s.pool.begin().await.unwrap();
+            let reply = json!(format!("about {id}"));
+            s.insert_chat(&mut tx, "s", &format!("run-{id}"), "assistant", &reply)
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            sqlx::query("UPDATE run_index SET status='completed' WHERE session_id='s'")
+                .execute(&s.pool)
+                .await
+                .unwrap();
+        }
+        let seen = webagent_store_host::review_context::earlier(&s, "s", "new")
+            .await
+            .unwrap();
+        let seen: Vec<_> = seen.iter().map(|turn| turn.text.as_str()).collect();
+        assert_eq!(seen, ["shirts", "about shirts"]);
+    }
     #[tokio::test]
     async fn steering_fences_terminal_and_preserves_private_input() {
         let (_root, s) = fixture().await;

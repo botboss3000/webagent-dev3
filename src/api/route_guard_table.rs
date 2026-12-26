@@ -337,6 +337,7 @@ POST /api/v3/models/agents/{id}/main-notes
 POST /api/v3/models/agents/{id}/model-draft/discard
 POST /api/v3/models/agents/{id}/model-draft/publish
 POST /api/v3/models/agents/{id}/remove
+POST /api/v3/models/agents/{id}/review-test
 POST /api/v3/models/agents/{id}/unarchive
 POST /api/v3/models/bridge/pairing
 POST /api/v3/models/bridge/{provider}/pairing

@@ -1,7 +1,7 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
-import {createConfigForm,createConfigList,createLongTextRow,createTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createActionRow,createConfigForm,createConfigList,createLongTextRow,createTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
 // Expansion and enablement are independent; prompt saves retain the saved enabled state.
-export function renderManager(content, agent, persist) {
+export function renderManager(content, agent, persist, request, agentId) {
   const settings=agent.manager_incoming_message;
   if(!settings)return;
   const {body,toggle,setExpanded}=createSubpage(content,{id:'review-incoming-messages',title:'Review incoming messages',toggleLabel:'Enable incoming-message review'});
@@ -19,6 +19,7 @@ export function renderManager(content, agent, persist) {
     value:!!settings.allow_unreviewed,disabled:!agent.can_manage,key:'allow_unreviewed',form});
   const status=document.createElement('span');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   body.append(note);form.attach();body.append(status);
+  if(agent.can_manage)renderTrial(body,()=>criteria.getValue(),request,agentId);
   let saved={...settings},busy=false;
   const paint=()=>{toggle.checked=!!saved.enabled;};
   paint();
@@ -35,4 +36,28 @@ export function renderManager(content, agent, persist) {
     finally{busy=false;lock(!agent.can_manage);}
   }
   toggle.addEventListener('click',event=>{event.stopPropagation();commit(!saved.enabled).catch(()=>{});});
+}
+// Asks the agent's reviewer about a typed message, with the prompt above as it stands now. Nothing is sent to the agent or saved.
+function renderTrial(body, criteria, request, agentId) {
+  const about=document.createElement('p');about.className='ac-hint review-trial-about';
+  about.textContent='Test a message: the reviewer decides with the acceptance prompt above, saved or not. The agent does not receive the message.';body.append(about);
+  const list=createConfigList(body,{label:'Test a message'});
+  const visitor=createTextRow(list,{title:'Earlier visitor message (optional)',stacked:true,maxLength:2000,placeholder:'Do you have summer shirts?'});
+  const reply=createTextRow(list,{title:'The agent’s reply to it (optional)',stacked:true,maxLength:2000,placeholder:'Yes. Which colour would you like?'});
+  const message=createTextRow(list,{title:'Message to test',stacked:true,maxLength:8000,placeholder:'light blue'});
+  const outcome=document.createElement('p');outcome.className='ac-hint review-trial-outcome';outcome.setAttribute('role','status');outcome.setAttribute('aria-live','polite');
+  createActionRow(list,{title:'Ask the reviewer',actions:[{label:'Test',kind:'primary',onClick:async()=>{
+    outcome.textContent='';
+    if(!criteria().trim())throw Error('Enter an acceptance prompt first');
+    if(!message.getValue().trim())throw Error('Enter a message to test');
+    outcome.textContent='Checking…';
+    const earlier=[['visitor',visitor.getValue()],['agent',reply.getValue()]].filter(([,text])=>text.trim()).map(([from,text])=>({from,text}));
+    try {
+      const result=await request('/models/agents/'+encodeURIComponent(agentId)+'/review-test','POST',{criteria:criteria(),message:message.getValue(),earlier});
+      outcome.textContent=result.verdict==='acceptable'?'Accepted: the agent would receive this message.'
+        :result.verdict==='unacceptable'?'Refused: the agent would not receive this message.'
+        :'No verdict: the review failed ('+(result.failure||'unknown reason')+').';
+    } catch(error){outcome.textContent='';throw error;}
+  }}]});
+  body.append(outcome);
 }

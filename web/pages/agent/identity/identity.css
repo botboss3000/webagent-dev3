@@ -62,3 +62,6 @@
 /* The picture picker needs the row's whole width: it sits under the title. */
 .identity-picture { flex-wrap: wrap; }
 .identity-picture > .ac-config-control, .identity-picture .cfr-actions { flex: 1 1 100%; width: 100%; min-width: 0; }
+
+/* The message test under the review settings. */
+.ac-hint.review-trial-about{margin-top:24px}

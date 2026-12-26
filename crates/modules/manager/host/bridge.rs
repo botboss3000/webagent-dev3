@@ -107,6 +107,7 @@ pub(super) fn runtime(app: &App) -> ManagerRuntime {
         login: app.login.clone(),
         stop: app.stop.clone(),
         ready: app.ready.clone(),
+        trial: None,
     }
 }
 #[derive(Clone)]

@@ -98,6 +98,9 @@ pub struct Runtime<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: 
     pub login: Arc<RwLock<Option<Value>>>,
     pub stop: CancellationToken,
     pub ready: Arc<AtomicBool>,
+    /// Set only for [`Self::try_message`]: what was said before, as its caller typed it. There is
+    /// then no chat, stored review or saved setting to hold the call against.
+    pub trial: Option<Vec<incoming_message::Earlier>>,
 }
 impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtime<C, A, P> {
     pub fn repository(&self) -> Repository<'_, C> {
@@ -195,6 +198,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             login: self.login.clone(),
             stop: self.stop.clone(),
             ready: self.ready.clone(),
+            trial: self.trial.clone(),
         })
     }
     pub(crate) async fn participation_authorized(&self, record: &Value) -> Result<()> {
@@ -220,6 +224,13 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         if !settings.enabled {
             return Ok(None);
         }
+        let plan = self.pinned_plan(agent).await?;
+        Ok(Some(
+            json!({"settings":settings,"settings_revision":settings_revision,"selection_plan":plan,"failover_state":model_selection::FailoverState::default()}),
+        ))
+    }
+    /// The model and backups `agent`'s reviews use now.
+    async fn pinned_plan(&self, agent: &str) -> Result<model_selection::SelectionPlan> {
         let mut plan = self
             .model_repository()
             .agent_model_catalog(agent)
@@ -233,12 +244,39 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 &self.authority,
             )
             .await?;
-        Ok(Some(
-            json!({"settings":settings,"settings_revision":settings_revision,"selection_plan":plan,"failover_state":model_selection::FailoverState::default()}),
-        ))
+        Ok(plan)
+    }
+    /// What a review with `criteria` decides about `message` after the `trial` conversation, with
+    /// the live request, models, backups and time limits. Nothing is stored and no chat is read.
+    pub async fn try_message(
+        &self,
+        agent: &str,
+        id: &str,
+        criteria: &str,
+        message: &str,
+    ) -> Result<Verdict> {
+        if self.trial.is_none() {
+            return Err(anyhow!("Not a trial review"));
+        }
+        let settings = crate::configuration::IncomingMessage {
+            enabled: true,
+            criteria: criteria.to_owned(),
+            ..Default::default()
+        };
+        settings.validate()?;
+        let plan = self.pinned_plan(agent).await?;
+        let mut record = json!({"id":id,"agent_id":agent,"session_id":"","run":{"requester_user_id":self.actor},
+            "message":{"content":message},"settings":settings,"selection_plan":plan,"failover_state":model_selection::FailoverState::default()});
+        self.review(&mut record).await
     }
     /// The review's settings are still the agent's, and its sender may still write.
     pub(crate) async fn unchanged(&self, record: &Value) -> Result<()> {
+        if self.trial.is_some() {
+            if self.shutoff().await? {
+                return Err(anyhow!("Manager settings or authority changed"));
+            }
+            return Ok(());
+        }
         self.participation_authorized(record).await?;
         let pinned = crate::configuration::IncomingMessage::stored(&record["settings"])?;
         let (current, revision) = settings::snapshot(
@@ -321,7 +359,10 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             let input = {
                 let id = record["id"].as_str().unwrap_or("");
                 let sid = record["session_id"].as_str().unwrap_or("");
-                let earlier = send_future(self.storage.earlier_messages(sid, id)).await?;
+                let earlier = match &self.trial {
+                    Some(typed) => typed.clone(),
+                    None => send_future(self.storage.earlier_messages(sid, id)).await?,
+                };
                 incoming_message::input(record, &earlier)
             };
             let mut calls = 0;
@@ -354,7 +395,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                                 self.unchanged(record).await?;
                                 self.assigned(record).await?;
                                 self.run_candidate(&self.system_proxy(record)).await?;
-                                if verdict == Verdict::Acceptable {
+                                if verdict == Verdict::Acceptable && self.trial.is_none() {
                                     self.run_candidate(&record["run"]).await?;
                                 }
                                 return Ok(verdict);
@@ -504,12 +545,16 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                     None => completion.await,
                 }
             };
-            send_future(self.authority.session_operation(
-                record["session_id"].as_str().unwrap_or(""),
-                cancel.clone(),
-                send_future(call),
-            ))
-            .await
+            if self.trial.is_some() {
+                send_future(call).await
+            } else {
+                send_future(self.authority.session_operation(
+                    record["session_id"].as_str().unwrap_or(""),
+                    cancel.clone(),
+                    send_future(call),
+                ))
+                .await
+            }
         };
         drain.abort();
         result

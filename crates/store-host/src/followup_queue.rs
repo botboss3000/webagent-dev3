@@ -625,6 +625,16 @@ impl FollowupQueueStoreExt for Store {
                 .ok_or_else(|| anyhow!("Missing run input"))?
                 .push(item.clone());
         }
+        // What the run says from here on may answer a message nobody approved, so a later review
+        // does not read it as approved conversation (`review_context`).
+        if choice != "steer" {
+            if let Some(map) = next.as_object_mut() {
+                map.remove("read_unreviewed");
+            }
+        }
+        if picked.iter().any(|e| e["review"]["not_reviewed"] == true) {
+            next["read_unreviewed"] = json!(true);
+        }
         let batch = uuid::Uuid::new_v4().to_string();
         next["followup_batch_id"] = json!(batch);
         if choice == "steer" {

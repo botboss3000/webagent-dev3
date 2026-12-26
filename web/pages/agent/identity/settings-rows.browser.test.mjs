@@ -37,6 +37,7 @@ try{
     if(url==='/models/agents/one/main-chat')throw Error('Main Chat outside fixture');
     if(url==='/agents/one/capability-ladder'&&method==='PUT'){fixture.ladder=body;return {capability_levels:body.ladder};}
     if(url==='/agents/one/chat-images'&&method==='GET')return {images:[{id:'1'.repeat(32),src:'/chat-images/one/'+'1'.repeat(32)+'.svg',in_use:false}]};
+    if(url==='/models/agents/one/review-test'&&method==='POST'){fixture.trial=body;if(body.message==='down')throw Error('Too many test messages today');return {verdict:body.message==='light blue'?'acceptable':body.message==='broken'?null:'unacceptable',failure:'No model gave a verdict'};}
     if(url==='/agents/one/shared-people')return {people:fixture.people||0,chats:2};
     const embed=url==='/agents/one/embed';if(!embed&&url!=='/models/agents/one/identity')throw Error('Unscoped route '+url);
     if(method==='GET')return structuredClone(embed?widget:agent);
@@ -109,6 +110,21 @@ try{
   await page.getByText('Let messages through when no review model answers',{exact:true}).scrollIntoViewIfNeeded();
   for(const name of ['Reply to a refused message','Let messages through when no review model answers']){const box=await page.getByLabel(name,{exact:true}).boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width,name+' '+JSON.stringify(box));}
   if(process.env.SHOT)await page.screenshot({path:process.env.SHOT+page.viewportSize().width+'.png'});
+  // Tries the prompt as typed, before it is saved, and saves nothing.
+  const test=page.getByRole('button',{name:'Test',exact:true}),outcome=page.locator('.review-trial-outcome');
+  await test.click();await page.getByText('Enter a message to test',{exact:true}).waitFor();
+  await page.getByLabel('Earlier visitor message (optional)',{exact:true}).fill('Any shirts?');
+  await page.getByLabel('The agent’s reply to it (optional)',{exact:true}).fill('Yes. Which colour?');
+  for(const [text,shown] of [['light blue',/^Accepted/],['a poem',/^Refused/],['broken',/^No verdict: the review failed \(No model gave a verdict\)/]]){
+   await page.getByLabel('Message to test',{exact:true}).fill(text);await test.click();
+   await page.waitForFunction(source=>new RegExp(source).test(document.querySelector('.review-trial-outcome').textContent),shown.source);
+  }
+  assert.deepEqual(await page.evaluate(()=>fixture.trial),{criteria:'Accept relevant requests',message:'broken',earlier:[{from:'visitor',text:'Any shirts?'},{from:'agent',text:'Yes. Which colour?'}]});
+  await page.getByLabel('Message to test',{exact:true}).fill('down');await test.click();await page.getByText('Too many test messages today',{exact:true}).waitFor();
+  assert.equal(await outcome.textContent(),'');
+  await test.scrollIntoViewIfNeeded();{const box=await test.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width&&box.height>=28,JSON.stringify(box));}
+  if(process.env.SHOT)await page.screenshot({path:process.env.SHOT+'trial'+page.viewportSize().width+'.png'});
+  assert.equal(await page.evaluate(()=>fixture.writes.length),writesBeforeReview);
   await page.getByRole('button',{name:'Save review settings',exact:true}).click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.criteria==='Accept relevant requests');
   assert.equal(await page.evaluate(()=>fixture.agent.manager_incoming_message.enabled),false);
   assert.deepEqual(await page.evaluate(()=>[fixture.agent.manager_incoming_message.rejection,fixture.agent.manager_incoming_message.allow_unreviewed]),['Ask us about clothes.',false]);

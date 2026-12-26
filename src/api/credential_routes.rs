@@ -449,6 +449,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{id}/model-draft/keys/{connection_id}"),
     none("/api/v3/models/agents/{id}/model-draft/publish"),
     none("/api/v3/models/agents/{id}/remove"),
+    none("/api/v3/models/agents/{id}/review-test"),
     none("/api/v3/models/agents/{id}/unarchive"),
     none("/api/v3/models/bridge/clients"),
     none("/api/v3/models/bridge/clients/{client}"),
