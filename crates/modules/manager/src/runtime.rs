@@ -33,6 +33,9 @@ const MODEL_TIME: Duration = Duration::from_secs(17);
 const RETRY_WAIT: Duration = Duration::from_secs(4);
 /// No further call starts with less time left than this.
 const LEAST_TIME: Duration = Duration::from_secs(3);
+/// No model of the job answered; also the reason kept with the review.
+pub(crate) const NO_VERDICT: &str = "No review model gave a verdict";
+pub(crate) const TIMED_OUT: &str = "Manager operation timed out";
 pub(crate) fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -273,6 +276,31 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         }
         Ok(())
     }
+    /// [`Self::judge`] within the review's time. When no model answered at all and the owner
+    /// chose to pass such messages on, the message is acceptable with `not_reviewed` set.
+    ///
+    /// A refused, unreadable or broken-off answer never passes, nor a message a model could not
+    /// take (too long): the message can cause that itself.
+    pub async fn review(&self, record: &mut Value) -> Result<Verdict> {
+        let limit = Duration::from_secs(45);
+        let judged = tokio::time::timeout(limit, Box::pin(self.judge(record))).await;
+        let error = match judged {
+            Ok(Ok(verdict)) => return Ok(verdict),
+            Ok(Err(error)) => error,
+            Err(_) => anyhow!(TIMED_OUT),
+        };
+        let unanswered = [NO_VERDICT, TIMED_OUT].contains(&error.to_string().as_str());
+        let own_doing = record["answered"] == true || record["not_taken"] == true;
+        if !unanswered || own_doing || record["settings"]["allow_unreviewed"] != true {
+            return Err(error);
+        }
+        self.unchanged(record).await?;
+        self.assigned(record).await?;
+        self.run_candidate(&record["run"]).await?;
+        record["failure"] = json!(crate::scheduler::note_failure(record, &error));
+        record["not_reviewed"] = json!(true);
+        Ok(Verdict::Acceptable)
+    }
     /// Asks the job's model about the message, then its backups when one gives no usable verdict.
     /// `record` keeps the model asked last (`failover_state`) and the usage of every answer.
     pub fn judge<'a>(
@@ -364,7 +392,10 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                             Some((
                                 Kind::Protocol | Kind::MalformedRequest | Kind::ContextLimit,
                                 _,
-                            )) => (Kind::ModelUnavailable, None, false),
+                            )) => {
+                                record["not_taken"] = json!(true);
+                                (Kind::ModelUnavailable, None, false)
+                            }
                             Some((kind, retry_after)) => (kind, retry_after, true),
                         }
                     }
@@ -382,9 +413,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 }
                 let left = until.saturating_duration_since(tokio::time::Instant::now());
                 if next == model_selection::NextAction::Terminal || left < pause + LEAST_TIME {
-                    return Err(
-                        unreadable.unwrap_or_else(|| anyhow!("No review model gave a verdict"))
-                    );
+                    return Err(unreadable.unwrap_or_else(|| anyhow!(NO_VERDICT)));
                 }
                 tokio::time::sleep(pause).await;
             }

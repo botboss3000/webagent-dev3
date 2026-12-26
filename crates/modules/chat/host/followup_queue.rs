@@ -184,22 +184,14 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     {
         return Ok(());
     }
-    let verdict = tokio::time::timeout(
-        Duration::from_secs(45),
-        crate::manager::judge_followup(&app, &mut r),
-    )
-    .await;
+    // Ends within 45 s; a message passed on unreviewed carries `not_reviewed`.
+    let verdict = crate::manager::judge_followup(&app, &mut r).await;
     let (state, review_status) = match verdict {
-        Ok(Ok(crate::manager::Verdict::Acceptable)) => ("pending", "acceptable"),
-        Ok(Ok(crate::manager::Verdict::Unacceptable)) => ("rejected", "unacceptable"),
+        Ok(crate::manager::Verdict::Acceptable) => ("pending", "acceptable"),
+        Ok(crate::manager::Verdict::Unacceptable) => ("rejected", "unacceptable"),
         // Nothing sends a failed review again, so it ends here instead of waiting forever.
-        Ok(Err(error)) => {
+        Err(error) => {
             r["failure"] = json!(webagent_manager::scheduler::note_failure(&r, &error));
-            ("rejected", "review_error")
-        }
-        Err(_) => {
-            let late = anyhow!("Manager operation timed out");
-            r["failure"] = json!(webagent_manager::scheduler::note_failure(&r, &late));
             ("rejected", "review_error")
         }
     };

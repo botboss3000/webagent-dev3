@@ -24,7 +24,7 @@ const surface = document.querySelector('#surface');
 const transcript = await mountMessages(surface.querySelector('#chat-messages'));
 window.sent = []; window.polls = 0; window.review = 'pending_review'; window.rows = [];
 const access = { can_send: true, can_control: true, can_manage_queue: true };
-const rows = () => window.rows.map((row, i) => ({ ...row, admission: { status: i === window.rows.length - 1 ? window.review : 'review_error', error: null } }));
+const rows = () => window.rows.map((row, i) => ({ ...row, admission: { status: i === window.rows.length - 1 ? window.review : 'review_error', error: null, notice: i === window.rows.length - 1 ? window.notice : undefined } }));
 const request = async (url, method = 'GET', body) => {
   if (url === '/auth/me') return { user_id: 'member' };
   if (method === 'POST' && url === '/sessions/s1/messages') {
@@ -101,3 +101,19 @@ for (const width of [390, 1280]) {
     });
   });
 }
+
+test("a refused message shows the owner's words, else the standard text", async () => {
+  await withPage(390, async (page) => {
+    await page.evaluate(() => window.open1());
+    for (const [notice, shown] of [['Ask us about <b>clothes</b>.', /^Ask us about <b>clothes<\/b>\.$/], [undefined, /^Not sent: this is outside/]]) {
+      await page.fill('.composer-input', 'a poem please');
+      await page.click('.composer-btn-send');
+      const last = page.locator('#chat-messages-inner .bubble-row-user').last().locator('.message-admission-status');
+      await last.waitFor();
+      await page.evaluate((text) => { window.notice = text; window.review = 'unacceptable'; }, notice);
+      await page.waitForFunction(() => [...document.querySelectorAll('#chat-messages-inner .message-admission-status')].at(-1).classList.contains('is-blocked'));
+      assert.match(await last.innerText(), shown);
+      assert.equal(await last.getByRole('button').count(), 0, 'refused, not failed');
+    }
+  });
+});

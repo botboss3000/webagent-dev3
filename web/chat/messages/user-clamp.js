@@ -2,6 +2,8 @@
 // long paste does not push the conversation out of view. Settings: the user_clamp block of
 // chat-messages.json ({enabled, max_lines, expand_label, collapse_label}).
 
+const UNFOLDED = '.chat-attachments, .message-admission-status, .notice-label';
+
 // Bubbles waiting to be measured in the next frame.
 let waiting = [];
 
@@ -27,7 +29,12 @@ function isLong({ bubble, lines }) {
   const style = getComputedStyle(bubble);
   const lineHeight = parseFloat(style.lineHeight) || 20;
   const padding = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
-  return bubble.scrollHeight - padding > lineHeight * lines + 1;
+  // Files and the review status stand under the text and never fold.
+  const under = [...(bubble.children || [])].filter((node) => node.matches(UNFOLDED)).reduce((sum, node) => {
+    const { marginTop, marginBottom } = getComputedStyle(node);
+    return sum + node.offsetHeight + (parseFloat(marginTop) || 0) + (parseFloat(marginBottom) || 0);
+  }, 0);
+  return bubble.scrollHeight - padding - under > lineHeight * lines + 1;
 }
 
 /** Clamps the bubble's text and adds its "See more" toggle. */
@@ -38,7 +45,7 @@ function fold({ bubble, config, lines }) {
   text.className = 'bubble-clamp-text';
   text.style.setProperty('--user-clamp-lines', String(lines));
   for (const node of [...bubble.childNodes]) {
-    if (node.nodeType === Node.ELEMENT_NODE && node.matches('.chat-attachments, .message-admission-status, .notice-label')) continue;
+    if (node.nodeType === Node.ELEMENT_NODE && node.matches(UNFOLDED)) continue;
     text.append(node);
   }
   bubble.prepend(text);

@@ -758,6 +758,10 @@ mod independent_runtime_io {
                 if answer == "denied" {
                     return axum::http::StatusCode::FORBIDDEN.into_response();
                 }
+                if let Some(code) = answer.strip_prefix("failed:") {
+                    let event = json!({"type":"response.failed","response":{"error":{"code":code}}});
+                    return ([("content-type", "text/event-stream")], format!("data: {event}\n\n")).into_response();
+                }
                 if let Some(reason) = answer.strip_prefix("incomplete:") {
                     let event = json!({"type":"response.incomplete","response":{
                         "output":[{"type":"reasoning"}],"incomplete_details":{"reason":reason}}});
@@ -1056,6 +1060,17 @@ mod independent_runtime_io {
                 .unwrap()
         }
         async fn update_criteria(&self, criteria: &str, revision: u64) {
+            self.edit_agent(|metadata| {
+                metadata["manager_incoming_message_revision"] = json!(revision);
+                metadata["manager_incoming_message"]["criteria"] = json!(criteria);
+            })
+            .await;
+        }
+        async fn edit_settings(&self, edit: impl FnOnce(&mut Value)) {
+            self.edit_agent(|metadata| edit(&mut metadata["manager_incoming_message"]))
+                .await;
+        }
+        async fn edit_agent(&self, edit: impl FnOnce(&mut Value)) {
             let _guard = self.runtime.gate.lock().await;
             let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
                 .bind(AGENT)
@@ -1063,8 +1078,7 @@ mod independent_runtime_io {
                 .await
                 .unwrap();
             let mut metadata = RecordCodec::unseal(&self.storage, &raw).unwrap();
-            metadata["manager_incoming_message_revision"] = json!(revision);
-            metadata["manager_incoming_message"]["criteria"] = json!(criteria);
+            edit(&mut metadata);
             sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
                 .bind(self.storage.seal(&metadata).unwrap())
                 .bind(AGENT)
@@ -1191,6 +1205,56 @@ mod independent_runtime_io {
                     assert_eq!(record["answered"] == true, counted, "{answer}");
                 }
             }
+        }
+    }
+    /// The owner's choice passes a message on only when no model answered; a message that makes
+    /// the review fail by itself is held back whatever the choice.
+    #[tokio::test]
+    async fn an_unanswered_review_passes_the_message_on_only_by_the_owners_choice() {
+        for (answer, allowed, passed) in [
+            ("denied", true, true),
+            ("denied", false, false),
+            ("not a verdict", true, false),
+            ("incomplete:max_output_tokens", true, false),
+            ("incomplete:content_filter", true, false),
+            ("failed:context_length_exceeded", true, false),
+            (r#"{"verdict":"unacceptable"}"#, true, false),
+        ] {
+            let server = mock_provider(answer, false).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            fixture
+                .edit_settings(|settings| settings["allow_unreviewed"] = json!(allowed))
+                .await;
+            fixture.submit().await;
+            crate::scheduler::process(fixture.initial_runtime.clone(), REVIEW.into())
+                .await
+                .unwrap();
+            let record = fixture.record().await;
+            assert_eq!(record["status"] == "acceptable", passed, "{answer}");
+            assert_eq!(record["not_reviewed"] == true, passed, "{answer}");
+            assert_eq!(fixture.admissions().await, i64::from(passed), "{answer}");
+            let view = fixture.runtime.repository().public(&record);
+            assert_eq!(view["not_reviewed"] == true, passed, "{answer}");
+            assert!(!passed || view["verdict"].is_null());
+        }
+    }
+    #[tokio::test]
+    async fn a_refused_message_carries_the_owners_words() {
+        for (rejection, shown) in [("  Ask us about clothes.  ", true), (" ", false)] {
+            let server = mock_provider(r#"{"verdict":"unacceptable"}"#, false).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            fixture
+                .edit_settings(|settings| settings["rejection"] = json!(rejection))
+                .await;
+            fixture.submit().await;
+            let waiting = fixture.runtime.repository().public(&fixture.record().await);
+            assert!(waiting["notice"].is_null());
+            crate::scheduler::process(fixture.initial_runtime.clone(), REVIEW.into())
+                .await
+                .unwrap();
+            let view = fixture.runtime.repository().public(&fixture.record().await);
+            assert_eq!(view["status"], "unacceptable");
+            assert_eq!(view["notice"] == "Ask us about clothes.", shown);
         }
     }
     #[tokio::test]

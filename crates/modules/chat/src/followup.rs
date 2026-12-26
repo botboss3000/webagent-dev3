@@ -65,6 +65,13 @@ pub fn outside_mark(picked: &[Value]) -> Value {
 }
 
 pub fn public_entry(e: &Value) -> Value {
+    let review = &e["review"];
+    // The owner's own words for a refused message; empty shows the app's.
+    let notice = (e["review_status"] == "unacceptable")
+        .then(|| review["settings"]["rejection"].as_str())
+        .flatten()
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
     json!({
         "id": e["id"],
         "message_id": e["message_id"],
@@ -78,7 +85,9 @@ pub fn public_entry(e: &Value) -> Value {
         "attachments": e["attachments"],
         "consuming_run_id": e["consuming_run_id"],
         "batch_id": e["batch_id"],
-        "review_status": e["review_status"]
+        "review_status": e["review_status"],
+        "review_notice": notice,
+        "not_reviewed": review["not_reviewed"] == true
     })
 }
 
@@ -179,6 +188,9 @@ pub fn legacy_message_meta_doc(
         meta["message_kind"] = json!("agent_message");
         meta["author_name"] = json!(label);
         meta["platform_notice"] = entry["platform_notice"].clone();
+    }
+    if entry["review"]["not_reviewed"] == true {
+        meta["not_reviewed"] = json!(true);
     }
     if eligible {
         meta["context_content"] = entry["context_content"].clone();
@@ -284,6 +296,20 @@ pub async fn queue_reserve<C: RecordCodec>(
 #[cfg(test)]
 mod pruning_tests {
     use serde_json::{json, Value};
+
+    #[test]
+    fn a_refused_entry_shows_only_the_owners_words_from_its_review() {
+        let mut e = json!({"id":"f1","status":"rejected","review_status":"unacceptable","review":
+            {"settings":{"criteria":"private","rejection":" Ask us about clothes. "}}});
+        let view = super::public_entry(&e);
+        assert_eq!(view["review_notice"], "Ask us about clothes.");
+        assert!(!view.to_string().contains("private"));
+        e["review_status"] = json!("review_error");
+        assert!(super::public_entry(&e)["review_notice"].is_null());
+        e["review"]["not_reviewed"] = json!(true);
+        let (_, meta) = super::legacy_message_meta_doc("owner", &e, true).unwrap();
+        assert_eq!(meta["not_reviewed"], true);
+    }
 
     #[test]
     fn a_queue_keeps_its_open_entries_and_only_the_newest_finished_ones() {

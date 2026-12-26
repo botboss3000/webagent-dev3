@@ -85,6 +85,17 @@ all within 38 seconds and at most 17 seconds for a model that has a backup left 
 A provider that denies the account access to the model (HTTP 403) counts as such a failure. A content
 refusal by the provider ends the review. The usage of every answer is recorded.
 
+When no model of the job answered (an outage, a limit, a time-out, no access), the owner's choice
+decides (`allow_unreviewed`, "Let messages through when no review model answers", off by default).
+Off: the review fails and the sender may send the message again. On: the message reaches the agent
+like an accepted one, with `not_reviewed` in its review record and no verdict (`Runtime::review`). It
+and its reply never count as approved conversation. An answer that was refused, unreadable or broken
+off, or a message a model could not take (too long), never passes this way, because the message can
+cause that itself. A message that makes every model run out of time does pass.
+
+A refused message shows the owner's own words when set (`rejection`, at most 500 characters), otherwise
+the app's standard text. No model writes this text.
+
 Only a change that takes the asked model away from the job withdraws a review; other edits on the
 Models page do not.
 
@@ -107,7 +118,7 @@ or bypass reviews already submitted under an enabled gate.
 
 ## Record authority
 
-Agent metadata owns manager_incoming_message (enablement, criteria and staff review) beneath the
+Agent metadata owns manager_incoming_message (enablement, criteria, staff review, refusal text and the unanswered-review choice) beneath the
 Identity revision. An internal gate revision advances when its settings change; pending
 reviews pin it, so toggling off and back on cannot resurrect an older verdict. User docs own manager_review:<review-id> (submission, pinned settings,
 model plans, proposed run, state, generation, deadline and verdict) and

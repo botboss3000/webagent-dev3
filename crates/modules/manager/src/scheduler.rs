@@ -10,8 +10,8 @@ use webagent_models::storage::RuntimeStorage;
 /// the message, the criteria or the model, so they are named by kind.
 pub fn note_failure(record: &serde_json::Value, error: &anyhow::Error) -> &'static str {
     const KNOWN: [&str; 10] = [
-        "Manager operation timed out",
-        "No review model gave a verdict",
+        TIMED_OUT,
+        NO_VERDICT,
         "Manager response is not a verdict",
         "Manager response exceeds protocol limit",
         "Manager settings or authority changed",
@@ -50,17 +50,15 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
             }
         };
         // Include credential refresh and authority reads in the operation deadline.
-        let result =
-            tokio::time::timeout(Duration::from_secs(45), Box::pin(app.judge(&mut record)))
-                .await
-                .unwrap_or_else(|_| Err(anyhow!("Manager operation timed out")));
+        let result = app.review(&mut record).await;
         let _guard = app.gate.lock().await;
         let result = match result {
             Ok(Verdict::Acceptable) => {
                 if app.unchanged(&record).await.is_err()
                     || app.assigned(&record).await.is_err()
                     || app.run_candidate(&record["run"]).await.is_err()
-                    || app.run_candidate(&app.system_proxy(&record)).await.is_err()
+                    || (record["not_reviewed"] != true
+                        && app.run_candidate(&app.system_proxy(&record)).await.is_err())
                 {
                     Err(anyhow!("Manager admission authority changed"))
                 } else {
@@ -70,6 +68,7 @@ pub fn process<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engi
             other => other,
         };
         let (status, verdict) = match result {
+            Ok(Verdict::Acceptable) if record["not_reviewed"] == true => ("acceptable", None),
             Ok(Verdict::Acceptable) => ("acceptable", Some(Verdict::Acceptable)),
             Ok(Verdict::Unacceptable) => ("unacceptable", Some(Verdict::Unacceptable)),
             Err(error) => {

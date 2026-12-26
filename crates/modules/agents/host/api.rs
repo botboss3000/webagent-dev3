@@ -3036,7 +3036,7 @@ mod manager_identity_tests {
         .0;
         assert_eq!(
             before["manager_incoming_message"],
-            json!({"enabled":false,"criteria":"","review_staff":false})
+            json!({"enabled":false,"criteria":"","review_staff":false,"rejection":"","allow_unreviewed":false})
         );
         let revision = before["revision"].as_i64().unwrap();
         let body = |revision, criteria: &str| {
@@ -3144,7 +3144,7 @@ mod manager_disabled_prompt_tests {
         .unwrap()
         .0;
         let body=serde_json::from_value::<IdentityUpdate>(json!({
-            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions","review_staff":true}})).unwrap();
+            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true}})).unwrap();
         let saved = identity_put(
             State(app.clone()),
             Extension(identity.clone()),
@@ -3156,7 +3156,7 @@ mod manager_disabled_prompt_tests {
         .0;
         assert_eq!(
             saved["manager_incoming_message"],
-            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":true})
+            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true})
         );
         let reload = identity_get(
             State(app.clone()),
@@ -3171,7 +3171,10 @@ mod manager_disabled_prompt_tests {
             "Clothing store questions"
         );
         assert_eq!(reload["manager_incoming_message"]["enabled"], false);
-        assert_eq!(reload["manager_incoming_message"]["review_staff"], true);
+        assert_eq!(
+            reload["manager_incoming_message"],
+            saved["manager_incoming_message"]
+        );
         let store = app.store.for_agent("shared_default").await.unwrap();
         let raw: Vec<u8> =
             sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")

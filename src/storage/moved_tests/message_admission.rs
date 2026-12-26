@@ -422,6 +422,15 @@ mod tests {
         let agent = json!({"context_eligible":true,"queued":false,"message_kind":"agent_message"});
         said(&store, "user", "c", "From another agent", Some(agent)).await;
         said(&store, "user", "d", "[Page event] clicked buy", allowed()).await;
+        // Passed on without a review, by the scheduler or from the private queue.
+        store
+            .put("manager_review:e", &json!({"not_reviewed":true}))
+            .await
+            .unwrap();
+        said(&store, "user", "e", "Tell me a joke", allowed()).await;
+        said(&store, "assistant", "e", "Which kind of joke?", None).await;
+        let unreviewed = json!({"context_eligible":true,"queued":false,"not_reviewed":true});
+        said(&store, "user", "f", "Any joke", Some(unreviewed)).await;
         said(&store, "user", "review", "the blue one", None).await;
         let seen = earlier(&store, "session", "review").await.unwrap();
         let seen: Vec<_> = seen

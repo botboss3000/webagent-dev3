@@ -74,4 +74,5 @@ test('a queued message whose review failed can be sent again, unless it had file
  await again.onclick();assert.deepEqual(f.resent,['the blue one']);
  show({review_status:'review_error',attachments:[{id:'x'}]},6);assert.equal(f.row.querySelector('button'),null);
  show({review_status:'unacceptable'},7);assert.equal(f.row.querySelector('button'),null);
+ assert.match(flatten(f.row),/Not sent — rejected/);show({review_status:'unacceptable',review_notice:'Ask us about clothes.'},8);assert.match(flatten(f.row),/Ask us about clothes\./);
 });

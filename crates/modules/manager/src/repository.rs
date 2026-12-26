@@ -200,7 +200,13 @@ impl<E: RecordEffects> Repository<'_, E> {
             }
             let acceptable = state == "acceptable";
             if acceptable {
-                if verdict != Some(Verdict::Acceptable) {
+                // Without a verdict only the owner's saved choice passes it, marked as such.
+                let passed_on = verdict.is_none()
+                    && observed["not_reviewed"] == true
+                    && record["settings"]["allow_unreviewed"] == true;
+                if passed_on {
+                    record["not_reviewed"] = json!(true);
+                } else if verdict != Some(Verdict::Acceptable) {
                     return Err(anyhow!("Acceptable verdict required"));
                 }
                 if record["deadline"].as_u64().unwrap_or(0) <= now() {

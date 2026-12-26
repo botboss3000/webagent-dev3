@@ -7,8 +7,8 @@ const TEXT = {
 };
 
 /**
- * Adds, updates, or removes the status line under `bubble` for `admission` ({status, error}). An
- * accepted message shows none: its answer follows. `retry` sends a message whose review failed
+ * Adds, updates, or removes the status line under `bubble` for `admission` ({status, error, notice}). An
+ * accepted message shows none: its answer follows. `notice` is the owner's text for a refused one. `retry` sends a message whose review failed
  * again; only the newest user message shows the button (messages.css).
  */
 export function updateAdmission(bubble, admission, retry = null) {
@@ -24,7 +24,7 @@ export function updateAdmission(bubble, admission, retry = null) {
   status.classList.toggle('is-blocked', ['unacceptable', 'review_error'].includes(admission.status));
   status.textContent = admission.status === 'review_error'
     ? admission.error || 'Review failed. This message was not sent to the agent.'
-    : TEXT[admission.status] || '';
+    : (admission.status === 'unacceptable' && admission.notice) || TEXT[admission.status] || '';
   if (admission.status === 'review_error' && retry) status.append(retryButton(retry));
 }
 

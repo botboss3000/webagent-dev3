@@ -42,9 +42,16 @@ pub async fn earlier(store: &Store, sid: &str, id: &str) -> Result<Vec<Earlier>>
         if !store.model_message_allowed(sid, run).await? {
             continue;
         }
+        // Passed on without a review, so neither it nor its reply was approved.
+        let review = store.get(&format!("manager_review:{run}")).await?;
+        if review.is_some_and(|review| review["not_reviewed"] == true) {
+            continue;
+        }
         if !agent {
             let meta = store.get(&format!("message_meta:{run}")).await?;
-            if meta.is_some_and(|meta| !meta["message_kind"].is_null()) {
+            if meta
+                .is_some_and(|meta| !meta["message_kind"].is_null() || meta["not_reviewed"] == true)
+            {
                 continue;
             }
         }

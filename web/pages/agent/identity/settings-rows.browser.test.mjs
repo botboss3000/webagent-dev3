@@ -104,8 +104,13 @@ try{
   assert.equal(await page.getByLabel('Acceptance prompt',{exact:true}).evaluate(node=>node===document.activeElement),true);
   assert.equal(await page.evaluate(()=>fixture.writes.length),writesBeforeReview);
   await page.getByLabel('Acceptance prompt',{exact:true}).fill('Accept relevant requests');
-  await page.getByRole('button',{name:'Save prompt',exact:true}).click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.criteria==='Accept relevant requests');
+  await page.getByLabel('Reply to a refused message',{exact:true}).fill(' Ask us about clothes. ');
+  await page.getByText('Let messages through when no review model answers',{exact:true}).scrollIntoViewIfNeeded();
+  for(const name of ['Reply to a refused message','Let messages through when no review model answers']){const box=await page.getByLabel(name,{exact:true}).boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width,name+' '+JSON.stringify(box));}
+  if(process.env.SHOT)await page.screenshot({path:process.env.SHOT+page.viewportSize().width+'.png'});
+  await page.getByRole('button',{name:'Save review settings',exact:true}).click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.criteria==='Accept relevant requests');
   assert.equal(await page.evaluate(()=>fixture.agent.manager_incoming_message.enabled),false);
+  assert.deepEqual(await page.evaluate(()=>[fixture.agent.manager_incoming_message.rejection,fixture.agent.manager_incoming_message.allow_unreviewed]),['Ask us about clothes.',false]);
   await page.locator('.spl-toggle-slot .conn-toggle-wrap').click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.enabled);
   await page.evaluate(()=>fixture.fail=true);await page.locator('.spl-toggle-slot .conn-toggle-wrap').click();
   await page.waitForFunction(()=>document.querySelector('.spl-toggle-slot input[type=checkbox]').checked===true);

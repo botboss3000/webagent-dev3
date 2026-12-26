@@ -10,20 +10,41 @@ pub struct IncomingMessage {
     /// Also review messages from the agent's owner and members; otherwise only visitors are reviewed.
     #[serde(default)]
     pub review_staff: bool,
+    /// What a visitor reads when a message is refused; empty shows the app's own words.
+    #[serde(default)]
+    pub rejection: String,
+    /// When no review model answers (an outage, a limit, a time-out), pass the message on marked
+    /// as not reviewed instead of holding it back.
+    #[serde(default)]
+    pub allow_unreviewed: bool,
 }
+/// Longest refusal text, in characters.
+const REJECTION_CHARS: usize = 500;
 impl IncomingMessage {
     /// Reads settings from a stored record, leaving out keys this version does not know: a later
     /// version may have saved them before the app went back to this one. New input stays strict.
     pub fn stored(value: &serde_json::Value) -> Result<Self> {
         let mut known = value.clone();
         if let Some(fields) = known.as_object_mut() {
-            fields.retain(|key, _| ["enabled", "criteria", "review_staff"].contains(&key.as_str()));
+            fields.retain(|key, _| {
+                [
+                    "enabled",
+                    "criteria",
+                    "review_staff",
+                    "rejection",
+                    "allow_unreviewed",
+                ]
+                .contains(&key.as_str())
+            });
         }
         Ok(serde_json::from_value(known)?)
     }
     pub fn validate(&self) -> Result<()> {
         if self.criteria.len() > 8192 || (self.enabled && self.criteria.trim().is_empty()) {
             bail!("Acceptance criteria are required when enabled and must be at most 8192 bytes");
+        }
+        if self.rejection.chars().count() > REJECTION_CHARS {
+            bail!("The reply to refused messages must be at most {REJECTION_CHARS} characters");
         }
         Ok(())
     }
@@ -38,7 +59,7 @@ mod tests {
             assert!(IncomingMessage {
                 enabled: true,
                 criteria,
-                review_staff: false
+                ..Default::default()
             }
             .validate()
             .is_err());
@@ -46,17 +67,28 @@ mod tests {
         IncomingMessage {
             enabled: true,
             criteria: "x".repeat(8192),
-            review_staff: false,
+            ..Default::default()
         }
         .validate()
         .unwrap();
         assert!(IncomingMessage {
             enabled: false,
             criteria: "x".repeat(8193),
-            review_staff: false
+            ..Default::default()
         }
         .validate()
         .is_err());
+        for (length, valid) in [(500, true), (501, false)] {
+            let settings = IncomingMessage {
+                rejection: "é".repeat(length),
+                ..Default::default()
+            };
+            assert_eq!(settings.validate().is_ok(), valid);
+        }
+        // Saved before these choices existed: the app's words, and nothing passes unreviewed.
+        let older = serde_json::json!({"enabled":true,"criteria":"allowed"});
+        let older = IncomingMessage::stored(&older).unwrap();
+        assert!(older.rejection.is_empty() && !older.allow_unreviewed);
         let later = serde_json::json!({"enabled":true,"criteria":"allowed","review_staff":true,"other":true});
         let stored = IncomingMessage::stored(&later).unwrap();
         assert!(stored.enabled && stored.review_staff);
