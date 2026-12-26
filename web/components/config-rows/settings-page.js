@@ -77,6 +77,13 @@ export function createSettingRow(list, setting, {onSave, agents = [], title = se
   const value = setting.value;
   switch (setting.type) {
     case 'boolean':
+      // A yes/no setting with no value yet (optional, or nullable) is not "off": its code decides (the hint says
+      // how). "Not set" cannot be chosen back: saving it would store nothing, so the row says so and keeps the choice.
+      if (value == null) {
+        return createSelectRow(list, {title, hint, value: '', options: [['', 'Not set (app default)'],
+          ['true', 'On'], ['false', 'Off']], onSave: next => next === '' ? Promise.reject(Error('Choose On or Off'))
+            : onSave(next === 'true')});
+      }
       return createToggleRow(list, {title, hint, value: !!value, onSave});
     case 'enum': {
       const current = String(value ?? '');

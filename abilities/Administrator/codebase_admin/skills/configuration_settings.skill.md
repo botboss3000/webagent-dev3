@@ -100,6 +100,11 @@ setting descriptor in the same patch as the value.
   when the owner's code enforces them, `proposed` otherwise). `notes` for anything else.
 - `nullable: true` when the live file stores `null` for "no limit"; the composer still sets
   numbers only, so say in `notes` how to make it unlimited.
+- `optional: true` when the live file may leave the value out (an `Option` field the code
+  reads as "absent means ..."): it loads and shows as not set, and saving it adds the value.
+  Without it, every expanded pointer (each listed tier, for example) must exist in the file;
+  describe a new optional field this way so a later live save of it can't break the catalog
+  tests. A stored value must still fit `type`.
 - Descriptors hold no default or current values; those are always read live.
 
 Chat settings (`config/chat/chat-preferences.json`) take a `surface` parameter

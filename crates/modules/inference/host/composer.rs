@@ -304,6 +304,8 @@ async fn current(
                 inherit(descriptor, pointer).map(|_| if own.is_some() { "app" } else { "common" });
             let value = own
                 .or_else(|| inherit(descriptor, pointer).and_then(|p| document.pointer(p).cloned()))
+                // An absent `optional` setting is not set yet; saving it adds the value.
+                .or_else(|| (descriptor["optional"] == true).then_some(Value::Null))
                 .ok_or_else(unsupported)?;
             Ok(Current {
                 value,

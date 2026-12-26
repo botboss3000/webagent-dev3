@@ -73,6 +73,22 @@ try{
   assert.ok(title.right<=title.control+1&&title.controlRight<=(touch?390:1200)&&title.top<title.bottom,'the control stays on the title line: '+JSON.stringify(title));
 
   // A control too wide to stand beside the title drops below it; the title is never squeezed to a few letters.
+  // An optional yes/no setting with no value yet shows "Not set", not "off", and saves a real boolean.
+  const unset=await page.evaluate(async()=>{
+   const sp=await import('/web/components/config-rows/settings-page.js');
+   const list=window.rowsModule.createConfigList(document.getElementById('host'),{label:'Optional'});
+   window.optSaves=[];
+   sp.createSettingRow(list,{id:'access.tier.owner_limits.catalog_models',type:'boolean',value:null,description:'Absent means allowed.'},
+    {title:'Catalog models',onSave:async v=>{window.optSaves.push(v);}});
+   const sel=document.querySelector('select[aria-label="Catalog models"]');
+   return {shown:sel&&sel.options[sel.selectedIndex].text,toggles:list.querySelectorAll('.conn-toggle-wrap').length};
+  });
+  assert.deepEqual(unset,{shown:'Not set (app default)',toggles:0});
+  await page.selectOption('select[aria-label="Catalog models"]','false');await wait(300);
+  assert.deepEqual(await page.evaluate(()=>window.optSaves),[false]);
+  await page.selectOption('select[aria-label="Catalog models"]','');await wait(400);
+  assert.deepEqual(await page.evaluate(()=>window.optSaves),[false],'choosing Not set again saves nothing');
+  assert.equal(await page.inputValue('select[aria-label="Catalog models"]'),'false','the row returns to the last saved choice');
   await page.setViewportSize({width:touch?440:460,height:844});
   const beside=await page.evaluate(()=>{
    const host=document.getElementById('host');host.replaceChildren();

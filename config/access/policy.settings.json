@@ -305,6 +305,7 @@
       "description": "Whether owners at this level may run catalog models (any model they did not connect themselves) by default. Each owner's own value, set by the billing service or an administrator, wins. Absent means allowed; an owner's own models are never affected.",
       "type": "boolean",
       "pointer": "/tiers/{tier}/owner_limits/catalog_models",
+      "optional": true,
       "layers": [
         "app"
       ],
@@ -320,10 +321,68 @@
       ],
       "parameters": {
         "tier": [
+          "plus",
           "free"
         ]
       },
       "bounds": "validator"
+    },
+    {
+      "id": "access.tier.owner_limits.auto_plus",
+      "description": "Whether agents owned by an account at this level may move a chat up to Auto-plus (docs/auto-plus.md). Not set means not included; administrator owners are always included.",
+      "type": "boolean",
+      "pointer": "/tiers/{tier}/owner_limits/auto_plus",
+      "optional": true,
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "include auto-plus in the plus plan",
+        "free owners don't get auto-plus",
+        "let paying owners use auto-plus"
+      ],
+      "areas": [
+        "agents",
+        "limits",
+        "models"
+      ],
+      "parameters": {
+        "tier": [
+          "plus",
+          "free"
+        ]
+      },
+      "bounds": "validator"
+    },
+    {
+      "id": "access.tier.owner_limits.member_daily_turns",
+      "description": "The most messages one member (or a custom level) may send one of the owner's agents in 24 hours, at this owner level; an operator's lower level limit wins. Not set means no ceiling; operators are never limited.",
+      "type": "integer",
+      "pointer": "/tiers/{tier}/owner_limits/member_daily_turns",
+      "optional": true,
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "members of free owners' agents get 50 messages a day",
+        "raise the member message limit on plus",
+        "cap daily member turns"
+      ],
+      "areas": [
+        "agents",
+        "limits",
+        "members"
+      ],
+      "min": 1,
+      "max": 1000000,
+      "parameters": {
+        "tier": [
+          "plus",
+          "free"
+        ]
+      },
+      "bounds": "validator",
+      "notes": "Applies to the Member level and custom levels. Owners may set a lower number per agent. The administrator level has none."
     },
     {
       "id": "access.tier.owner_limits.widgets",

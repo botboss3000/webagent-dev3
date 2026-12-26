@@ -14,7 +14,7 @@ const STORES: [&str; 3] = ["agent_metadata", "user_profile", "agent_web_overlay"
 const KINDS: [&str; 9] = [
     "boolean", "integer", "number", "enum", "string", "length", "object", "agent_id", "colour",
 ];
-const FIELDS: [&str; 23] = [
+const FIELDS: [&str; 24] = [
     "id",
     "description",
     "type",
@@ -38,6 +38,7 @@ const FIELDS: [&str; 23] = [
     "notes",
     "nullable",
     "inherit_pointer",
+    "optional",
 ];
 /// The app's colour roles: the only names a colour value may use besides a `{light, dark}`
 /// pair. The catalog holds the list because descriptors of type `colour` name it too.
@@ -305,11 +306,14 @@ fn validate<'a>(
         let inherited = descriptor["inherit_pointer"]
             .as_str()
             .and_then(|pointer| config.pointer(pointer));
+        // `optional` settings may be absent from the file (shown as not set); a stored value
+        // must still fit. A live save may then add one without failing the catalog tests.
+        let optional = descriptor["optional"] == true;
         for pointer in pointers {
-            let value = config
-                .pointer(&pointer)
-                .or(inherited)
-                .ok_or_else(|| anyhow!("{id}: {pointer} is missing"))?;
+            let Some(value) = config.pointer(&pointer).or(inherited) else {
+                ensure!(optional, "{id}: {pointer} is missing");
+                continue;
+            };
             // `nullable` settings store null for "no limit".
             let null_ok = value.is_null() && descriptor["nullable"] == true;
             ensure!(
@@ -541,6 +545,52 @@ mod tests {
         );
     }
 
+    /// A fixture checkout with one optional tier setting: absent on one tier it still loads, and once a save adds it
+    /// the completeness check counts it as described. A required setting absent from the file is still refused.
+    #[test]
+    fn an_optional_setting_loads_when_absent_and_counts_as_described_once_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let write = |path: &str, value: Value| {
+            let file = root.path().join(path);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, serde_json::to_vec(&value).unwrap()).unwrap();
+        };
+        write(
+            INDEX,
+            json!({"owners": [{"config": "config/p/policy.json",
+            "descriptors": "config/p/policy.settings.json"}], "excluded_files": {}}),
+        );
+        write(LIVE_FILES, json!({"files": ["config/p/policy.json"]}));
+        let setting = |optional: bool| {
+            json!({"settings": [{"id": "p.cap", "description": "Cap.",
+            "type": "boolean", "pointer": "/tiers/{tier}/cap", "parameters": {"tier": ["plus", "free"]},
+            "layers": ["app"], "examples": ["more"], "optional": optional}], "excluded": {}})
+        };
+        write("config/p/policy.settings.json", setting(true));
+        write(
+            "config/p/policy.json",
+            json!({"tiers": {"plus": {}, "free": {}}}),
+        );
+        assert_eq!(
+            load(root.path()).unwrap().len(),
+            1,
+            "absent on every tier still loads"
+        );
+        assert!(uncovered(root.path()).unwrap().is_empty());
+        // A live save adds the value on one tier: it is described, so the completeness check stays clean.
+        write(
+            "config/p/policy.json",
+            json!({"tiers": {"plus": {}, "free": {"cap": false}}}),
+        );
+        assert_eq!(load(root.path()).unwrap().len(), 1);
+        assert!(uncovered(root.path()).unwrap().is_empty());
+        write("config/p/policy.settings.json", setting(false));
+        assert!(
+            load(root.path()).is_err(),
+            "a required setting absent on plus is refused"
+        );
+    }
+
     #[test]
     fn every_excluded_file_is_still_a_live_file() {
         let Some(root) = checkout() else { return };
@@ -628,6 +678,14 @@ mod tests {
         let mut missing = base.clone();
         missing["pointer"] = json!("/chat/absent");
         assert!(validate(&missing, Some(&config), None, &components).is_err());
+        let mut optional = missing.clone();
+        optional["optional"] = json!(true);
+        assert!(validate(&optional, Some(&config), None, &components).is_ok());
+        let mut optional_saved = base.clone();
+        optional_saved["optional"] = json!(true);
+        assert!(validate(&optional_saved, Some(&config), None, &components).is_ok());
+        optional_saved["type"] = json!("boolean");
+        assert!(validate(&optional_saved, Some(&config), None, &components).is_err());
         let mut no_app = base.clone();
         no_app["layers"] = json!(["user"]);
         assert!(validate(&no_app, Some(&config), None, &components).is_err());
