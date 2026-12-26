@@ -1,6 +1,7 @@
 ---
 status: current
 summary: Browser notifications on a person's own devices (Web Push) - run events, the queue and its sender, devices, server key, encryption, routes, the browser part; releases 1 to 3 of 4 (the installed app planned)
+covers: crates/modules/notifications/src/push/*, crates/modules/notifications/push/src/*, crates/modules/notifications/src/outbox.rs, crates/modules/accounts/src/push_device_mail.rs, web/push/*.js, web/pages/account/push-devices.js, web/shell/open-chat.js, config/notifications/push.json, config/notifications/push.settings.json
 ---
 
 # Push notifications on a person's own devices

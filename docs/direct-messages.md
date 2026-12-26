@@ -1,6 +1,7 @@
 ---
 status: contract
 summary: Direct-message contract (limits, 409 reuse)
+covers: src/api/direct_messages.rs, crates/modules/chat/host/api/message_admission.rs
 ---
 
 # Single-call first-message API

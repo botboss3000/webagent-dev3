@@ -1,6 +1,7 @@
 ---
 status: product
 summary: Removable module lifecycle
+covers: crates/modules/extensions/host/modules.rs, crates/modules/extensions/src/record.rs, crates/modules/extensions/src/health.rs, abilities/Core/automation/service/*, src/plugin_packages/outbound_notifications/main.rs, src/plugin_packages/outbound_notifications/package.json, web/admin/pages/modules/modules-page.js
 ---
 
 # Optional service modules

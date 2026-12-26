@@ -1,6 +1,7 @@
 ---
 status: runbook
 summary: Host-side build/prune/opt-in procedures
+covers: build-service/buildctl.py, build-service/artifact_prune.py, build-service/scheduler.py, build-service/scheduler-defaults.json
 ---
 
 # V3 Build runbook (operator material)

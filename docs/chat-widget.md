@@ -1,6 +1,7 @@
 ---
 status: spec
 summary: Website chat widget config, floating window, side panel or in-page layout, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests)
+covers: config/web/chat/chat-widget.json, web/chat/widget/window.js, web/chat/widget/window.css, web/chat/widget/launcher-look.js, web/chat/widget/launcher-icons.js, web/embed/loader.js, web/embed/embed-app.js, web/embed/auth-handoff.js, src/api/embed.rs, web/pages/agent/identity/embed.js, web/pages/agent/identity/widget-layout.js
 ---
 
 # V3 chat widget

@@ -1,6 +1,7 @@
 ---
 status: living (update it in the release that switches a broker feature on or off, or removes it)
 summary: Broker features that are built but switched off, only recording, or on without proven benefit - what each was meant to do, what was measured with job IDs, why it fell short, its cost, and what another trial needs
+covers: build-service/scheduler-defaults.json, build-service/config.py, config/system/build-audit.json
 ---
 
 # Switched-off build features

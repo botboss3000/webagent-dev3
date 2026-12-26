@@ -1,6 +1,7 @@
 ---
 status: spec
 summary: Browser Extension builds, linking and app sites, icons, renaming in one line, and submitting to the Chrome and Firefox stores
+covers: web/browser-extension/core.js, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
 ---
 
 # Browser Extension

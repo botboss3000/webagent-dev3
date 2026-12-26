@@ -1,6 +1,7 @@
 ---
 status: spec
 summary: Widget page triggers: events, rules, suggestions, the app's corner chat
+covers: src/api/embed.rs, web/embed/triggers.js, web/embed/loader.js, web/embed/embed-app.js, web/chat/widget/window.js, web/chat/messages/row-kinds.js, web/shell/site-chat.js, abilities/Core/agent_management/tools/manage_widget_triggers/*
 ---
 
 # Widget page triggers

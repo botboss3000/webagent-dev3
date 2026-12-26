@@ -1,6 +1,7 @@
 ---
 status: living (cite requirement IDs)
 summary: Security requirements with IDs, threat model, accepted risks
+covers: build-service/host_helper.py, build-service/host_files.py, src/api/auth.rs, src/api/credential_routes.rs, src/api/route_guard_table.rs, crates/modules/access/src/authority.rs, crates/modules/access/src/identity.rs, crates/modules/accounts/src/authentication.rs, crates/modules/accounts/src/throttling.rs, crates/modules/accounts/src/sign_in_changes.rs, crates/modules/browser/src/lib.rs, config/browser/browser-pages.json
 ---
 
 # WebAgent v3 security specification

@@ -1,6 +1,7 @@
 ---
 status: API reference
 summary: Admin/orchestration API routes and auth
+covers: src/api/user.rs, src/api/progress.rs, src/api/build_dashboard.rs, crates/modules/chat/host/api/sessions.rs, crates/modules/administration/host/api/performance.rs, crates/modules/accounts/src/authentication.rs
 ---
 
 # V3 orchestration API

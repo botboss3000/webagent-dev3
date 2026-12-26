@@ -687,7 +687,8 @@ and daily messages, the daily timer and its retry).
 
 Limits:
 
-- Only pages with `covers` front matter trigger a launch: this page and the main back-end specs have it.
+- Only pages with `covers` front matter trigger a launch.
+- It repeats, after the release, what the pre-build auditor now checks before it ("Docs check before a release").
 - `docs_audit_verdict` checks the decision's shape and returns it. Nothing stores or
   forwards it, so the verdict lives only in the reviewer's chat, and its `follow_ups` are
   not filed by themselves: the reviewer files the follow-up issue with `issue_write`, which
@@ -705,6 +706,12 @@ The `prebuild` mode and the `prebuild_audit` skill ask the auditor to judge the 
 The brief stays under `AUDIT_MESSAGE_BYTES` (60000). The user's raw request keeps at least `AUDIT_REQUEST_CHARS` (8000), and the diff is cut first.
 
 The brief's "Docs that describe the changed code" (`docs_section`) names up to 15 docs pages whose `covers` front matter matches a changed file and says whether the change edits each, unedited pages first; when no page matches, it says so. A change to Markdown files only gets no such section. A page without `covers` is never named.
+
+## Docs check before a release
+
+The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up. The rules are in the `prebuild_audit` skill, "Checking the docs".
+
+Limits: a page without `covers` is not named, so the auditor only finds it by searching. A builder who releases a doc separately, or leaves a page alone that seems to need an edit, says so in a recorded decision or the evidence. A late audit gets the same list but reports only proven harm.
 
 ## Report-only auditor
 

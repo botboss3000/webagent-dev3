@@ -1,6 +1,7 @@
 ---
 status: current
 summary: Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward lane, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards.
+covers: build-service/ownership.py, build-service/scheduler-defaults.json, crates/modules/administration/src/steward.rs, crates/modules/administration/host/api/audit_watch.rs, web/admin/pages/builds/steward.js, abilities/Administrator/broker_steward/*
 ---
 
 # Broker steward

@@ -71,9 +71,11 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   document's entry takes its title from front matter or the first heading, and its
   `status` and `summary` from front matter (`status` and `summary` at the top of the
   file). An optional flat `covers:` key lists the code paths a doc describes
-  (comma-separated globs, `*` crosses `/`); after a release that changes a covered path
-  the broker launches the docs reviewer for that doc (`docs/build-audit.md` "Docs
-  reviewer launches"). When a change edits a doc, update its front matter in the same patch. New
+  (comma-separated globs, `*` crosses `/`). Give every page about current code one, limited to the
+  files whose change could make it wrong. The pre-build auditor is shown the pages covering a change
+  and sends back a release that makes one false (`docs/build-audit.md` "Docs check before a
+  release"): correct the page in the same task, or record a decision naming the task that releases
+  it. When a change edits a doc, update its front matter in the same patch. New
   bugs, improvements and friction go to the Issue tracker (`issue_write`, skill
   `issue_reporting`), not to new files under `docs/improvements/`. That folder is a
   legacy backlog the tracker replaced; when a task moves one of its topics into the

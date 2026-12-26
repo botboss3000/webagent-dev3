@@ -1,6 +1,7 @@
 ---
 status: planned
 summary: MCP and A2A endpoints, waiting, call-backs (outside agents, part of the plan)
+covers: crates/modules/outside_agents/protocols/src/*, crates/modules/outside_agents/host/src/card.rs, crates/modules/outside_agents/host/src/https.rs, crates/modules/chat/host/api/outside_port.rs
 ---
 
 # Design: the MCP and A2A endpoints

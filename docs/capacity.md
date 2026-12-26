@@ -1,6 +1,7 @@
 ---
 status: living (maintained by codebase_admin skill)
 summary: Server capacity limits and how to choose values
+covers: build-service/config.py, build-service/scheduler-defaults.json, build-service/resource_control.py, config/engine/loop-runtime.json, config/access/policy.json, config/storage/storage-settings.json, config/browser/browser-limits.json, src/api/system/capacity.rs, crates/modules/access/src/run_limits.rs, crates/modules/storage/src/pool.rs, crates/modules/storage/host/src/requester_quota.rs, crates/modules/engine/src/runtime/config.rs
 ---
 
 # Capacity: how the server's processors, memory and run limits are shared

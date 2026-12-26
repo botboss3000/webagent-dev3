@@ -1,6 +1,7 @@
 ---
 status: living
 summary: How a tool or chat message is sent, stopped, undone or forked
+covers: crates/store-host/src/conversation_history.rs, crates/modules/chat/host/api/conversation_history.rs, crates/modules/chat/host/api/session_stop.rs, crates/modules/chat/host/api/message_admission.rs, crates/modules/chat/host-storage/src/task_list.rs, crates/modules/engine/src/runtime/followup.rs, crates/modules/engine/src/runtime/cache_estimate.rs, crates/modules/models/host/harness_bridge.rs, web/chat/gutter/confirm-undo.js, web/chat/messages/bubble.js
 ---
 
 <!-- doc-sources

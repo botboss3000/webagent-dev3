@@ -1,6 +1,7 @@
 ---
 status: planned
 summary: Security issues of outside-agent access - what the plan covers, what is weak, the stronger method for each, and what must be settled before switching on
+covers: crates/modules/outside_agents/src/proof.rs, crates/modules/outside_agents/host/src/consent.rs, crates/modules/outside_agents/host/src/tokens.rs, crates/modules/outside_agents/host/src/links.rs, crates/modules/outside_agents/host/src/handover_page.rs, crates/modules/outside_agents/host/src/visitor.rs, crates/modules/access/src/outside_access.rs, crates/modules/engine/src/runtime/outside.rs
 ---
 
 # Outside agents: security issues

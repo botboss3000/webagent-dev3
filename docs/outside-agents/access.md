@@ -1,6 +1,7 @@
 ---
 status: planned
 summary: Sign-in, connections, visitors, per-level switches (outside agents, part of the plan)
+covers: crates/modules/outside_agents/src/client.rs, crates/modules/outside_agents/src/connection.rs, crates/modules/outside_agents/src/request.rs, crates/modules/outside_agents/host/src/clients.rs, crates/modules/outside_agents/host/src/connections.rs, crates/modules/outside_agents/host/src/consent.rs, crates/modules/outside_agents/host/src/routes.rs, crates/modules/outside_agents/host/src/tokens.rs, crates/modules/outside_agents/host/src/visitor.rs, crates/modules/access/src/outside_access.rs, web/connect/*, web/pages/agent/abilities/outside-access.js
 ---
 
 # Design, part ACCESS: signing in, connections, visitors, the credential kind and the switches

@@ -1,6 +1,7 @@
 ---
 status: spec
 summary: Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings
+covers: config/access/policy.json, config/access/policy.settings.json, crates/modules/access/src/capabilities.rs, crates/modules/access/src/lib.rs, crates/modules/access/src/run_limits.rs, crates/modules/access/app/src/message_counts.rs, crates/modules/access/app/src/guest_rules.rs, crates/modules/storage/host/src/requester_quota.rs, crates/modules/engine/src/usage_ledger.rs, web/chat/core/composer-progress.js, web/pages/agent/identity/member-access.js
 ---
 
 # Per-person message limits with an agent

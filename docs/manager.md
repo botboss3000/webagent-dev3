@@ -1,6 +1,7 @@
 ---
 status: spec
 summary: Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler
+covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js
 ---
 
 # V3 session manager — incoming-message gate

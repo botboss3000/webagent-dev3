@@ -14,9 +14,12 @@ Paths are relative to the checkout; "sel" is `crates/modules/models/src/selectio
 
 ## Roster and appointments
 
-Each agent has a roster (`AgentModels`, sel, stored per owner under
-`model_selection:catalog:v1` by `agent_rosters.rs`), edited on the agent's Model page and
-published as one draft:
+Each agent has a roster (`AgentModels`, sel), edited on the agent's Model page and published as
+one draft. `agent_rosters.rs` stores it in the agent's own database under
+`agent:<agent id>:model_roster`, sealed with the agent's key. It holds only references: the models
+and connections themselves are in the owner's own model database, under `model_selection:catalog:v1`.
+A reference to a model the owner no longer has is dropped when the roster is read, so deleting a
+model unassigns it from every agent. The roster's parts:
 
 | Key | Meaning |
 | --- | --- |
@@ -231,6 +234,13 @@ is ignored), then the caller's capability level `runtime.model_backup` (agent ab
 → Runtime; `runtime::backup_policy_for`). Each retry delay is at most 120 s. Defaults: 2 retries, delays 2 s and 8 s, 25% jitter, Retry-After capped at
 60 s, 60 s to response start, all `switch_on` flags on, automatic resume after 180 s once.
 
+A bridge model whose client is offline has its own resume schedule, because nothing was sent and a
+client that comes back should get the run quickly. When no backup is left, the run resumes after
+30 s, 2 min and 5 min (`offline_resume_delays_seconds`: 1–8 waits of 1–3600 s, the last one
+repeats), at most `offline_resume_attempts` times per run (3; 0–8). The jitter applies, Retry-After
+does not. After that the automatic resume above still applies. A hidden Chat designer chat never
+waits for an offline client. The whole recovery order is in [recovery-policy.md](recovery-policy.md).
+
 ## Changes during a run
 
 Applied at the next model call (`chat/host/api/chat_controls.rs`):
@@ -257,7 +267,7 @@ replayed into later calls.
 ## Where the code is
 
 - `crates/modules/models/src/selection.rs`: `ModelRole`, `resolve_role`, `resolve_roster`, `resolve_mode`, `resolve_custom`, `resolve_guard`, `backup_order`, `authorize_candidate`, `FailoverState`
-- `crates/modules/models/src/agent_rosters.rs`: `PARTITION_KEY`
+- `crates/modules/models/src/agent_rosters.rs`: `PARTITION_KEY`, `roster_key`
 - `crates/modules/models/src/levels.rs`: `allowed`, `Allowed::narrow`
 - `crates/modules/models/src/model_draft.rs`: `default_first_model`; `crates/modules/models/src/compaction.rs`: `publish_problems`
 - `crates/modules/models/src/providers.rs`: `merged`; `crates/modules/models/src/facts.rs`: `save_reported`, `save_public`

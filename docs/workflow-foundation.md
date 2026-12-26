@@ -1,6 +1,7 @@
 ---
 status: living
 summary: Record ownership, workflow checks, storage
+covers: crates/modules/storage/src/pool.rs, crates/modules/storage/src/agent_stop.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/agents/src/service.rs, crates/store-host/src/session.rs, crates/store-host/src/followup_queue.rs, crates/store-host/src/actions_ledger.rs, crates/store-host/src/participation.rs, src/tool_execution.rs, crates/modules/chat/host/session_naming/config.rs, config/configuration/prompts/session_naming.json, config/context/tool-output-retention.json
 ---
 
 # V3 workflow and storage decision (Phase 0)
@@ -11,13 +12,13 @@ This document defines contracts; it does not claim v2 feature parity.
 
 ## Tenant model-role records
 
-<!-- TENANT-MODEL-OWNERSHIP: agent authority shares one atomic application catalog. -->
-The encrypted `model_selection:catalog:v1` document adds `agent_models`,
-keyed by agent ID. Each record binds the immutable directory owner, a model
-roster, nine role appointments with ordered backups (`ModelRole` in
-`crates/modules/models/src/selection.rs`), and an optimistic revision.
-The application catalog is the atomic storage boundary; each agent owns its
-logical roster and role configuration. Connection and entry owners alone
+<!-- TENANT-MODEL-OWNERSHIP: each agent stores its own roster; each owner stores their own models. -->
+Each agent's own database holds its model roster under
+`agent:<agent id>:model_roster`, sealed with the agent's key. The record
+(`AgentModels` in `crates/modules/models/src/selection.rs`) binds the directory
+owner, the roster and the role appointments with ordered backups (`ModelRole`).
+It holds references only: the models and connections are in the owner's own
+model database (`docs/model-assignment.md`). Connection and entry owners alone
 change sharing grants and credentials. API projections hide private tenant
 records and preserve hidden records during a save.
 

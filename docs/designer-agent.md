@@ -1,6 +1,7 @@
 ---
 status: wip
 summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch; the Ask tab (GET /designer, the lock, result line, Undo, chips), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
+covers: config/system/designer.json, abilities/Core/designer/*, crates/modules/chat/host/api/designer.rs, crates/modules/agents/src/designer.rs, crates/modules/agents/src/designer_setup.md, crates/modules/configuration/src/designer.rs, web/pages/agent/identity/chat-designer/designer-ask.js, web/pages/agent/identity/chat-designer/merge-patch.cases.json, crates/modules/chat/src/merge-patch.cases.json
 ---
 
 # Designer agent

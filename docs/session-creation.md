@@ -1,6 +1,7 @@
 ---
 status: contract
 summary: Session-creation contract and status codes, including the optional callback
+covers: crates/modules/chat/host/api/sessions.rs, crates/modules/chat/src/session.rs, crates/modules/chat/host-storage/src/shared_chat.rs, crates/modules/chat/host/api/outside_port.rs, config/chat/chat-preferences.json
 ---
 
 # Session creation and retry recovery
@@ -30,8 +31,9 @@ by the server when it creates the chat (`outside_agent_label` in
 `crates/modules/chat/src/session.rs`); a creation body that names the field has no effect, and no
 later write sets, changes or drops it. Readers get `name` and `way`, never the connection. The
 chat is listed even while it has no message, and its row and the chat header show the name as a
-chip, as plain text the app has not verified. Nothing creates such chats yet: the rest is planned
-in docs/outside-agents.md.
+chip, as plain text the app has not verified. The app creates such a chat when an outside agent starts
+a conversation (`open_labelled` in `crates/modules/chat/host/api/outside_port.rs`); see
+`docs/outside-agents.md`.
 
 ## Persistence and function connections
 

@@ -1,6 +1,7 @@
 ---
 status: living
 summary: Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay
+covers: web/pages/new-agent/create-page.js, web/pages/new-agent/templates.js, web/pages/new-agent/templates/*, web/pages/agent/identity/page.js
 ---
 
 # Chat style templates for new agents

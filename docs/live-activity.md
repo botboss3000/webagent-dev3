@@ -1,6 +1,7 @@
 ---
 status: living
 summary: Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity, including the composer's progress control
+covers: web/chat/core/run-status.js, web/chat/core/composer-progress.js, web/chat/session/progress.js, web/chat/session/session.js, web/chat/controls/session-dropdown/row.js, web/chat/controls/stop/stop.js, web/chat/controls/context-summary/context-summary.js, web/chat/elements/index.js, web/chat/elements/activity-group/index.js, web/chat/screen-awake/screen-awake.js, config/web/chat/chat-footer.json, config/web/chat/screen-wake.json
 ---
 
 # Live session activity

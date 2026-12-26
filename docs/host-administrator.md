@@ -1,6 +1,7 @@
 ---
 status: living (cite security-spec IDs)
 summary: Administrator services and their separation from the app; host and broker control for agents and operators, approvals, undo by layer, broker startup readiness wait
+covers: build-service/host_helper.py, build-service/host_files.py, build-service/lifecycle.py, build-service/install.py, build-service/operator_shell.py, crates/modules/administration/host/api/host_admin.rs, crates/modules/administration/src/renewal.rs, crates/modules/files/host/api/file_manager.rs, config/administration/job-renewal.json, abilities/Administrator/host_admin/tools/*
 ---
 
 # Host administrator specification

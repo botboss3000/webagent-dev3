@@ -1,6 +1,7 @@
 ---
 status: spec
 summary: Desktop app packaging and bridges
+covers: crates/app-shell/package.py, crates/app-shell/src/*, crates/app-shell/tauri*.conf.json, crates/app-shell/installer/Dockerfile, crates/app-shell/installer/release-macos.yml, src/app.rs
 ---
 
 # Desktop and Android app

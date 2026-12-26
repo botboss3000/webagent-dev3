@@ -1,6 +1,7 @@
 ---
 status: wip
 summary: The per-account dispatch_work table (one plain row per piece of scheduler work, kept in the same transaction by triggers); release 1 writes and compares it; release 2 adds the read switch, off by default (the plain read still decides); removal of the old reads is planned
+covers: crates/modules/storage/src/dispatch_work.rs, crates/modules/engine/src/runtime/scheduler.rs, crates/modules/engine/src/runtime/components.rs, crates/store-host/src/followup_queue.rs, config/engine/loop-runtime.json
 ---
 
 # dispatch_work: one row per piece of scheduler work

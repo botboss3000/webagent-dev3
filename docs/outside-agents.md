@@ -1,6 +1,7 @@
 ---
 status: current
 summary: Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, releases
+covers: crates/modules/outside_agents/src/*, crates/modules/outside_agents/host/src/lib.rs, crates/modules/outside_agents/host/src/service.rs, crates/modules/outside_agents/host-storage/src/store.rs, crates/modules/outside_agents/host-storage/src/standing.rs, crates/modules/access/src/outside_access.rs, config/access/policy.json
 ---
 
 # Build plan: outside agents use a WebAgent agent (MCP and A2A)

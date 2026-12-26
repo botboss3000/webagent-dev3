@@ -1,6 +1,7 @@
 ---
 status: planned
 summary: Approvals, credentials and messages of the person - the requests, the link and the page (outside agents, part of the plan)
+covers: crates/modules/chat/person_requests/src/*, crates/modules/outside_agents/src/link.rs, crates/modules/outside_agents/host/src/handover.rs, crates/modules/outside_agents/host/src/handover_page.rs, crates/modules/outside_agents/host/src/links.rs, crates/modules/outside_agents/host/src/hold.rs, crates/modules/outside_agents/host-storage/src/handover.rs, crates/modules/chat/host/api/session_stop.rs, web/handover/*, web/chat/session/outside-chat.js
 ---
 
 # Design, part "handover": everything that needs the person

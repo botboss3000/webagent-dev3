@@ -1,6 +1,7 @@
 ---
 status: planned
 summary: Running the agent's tools for an outside caller (outside agents, part of the plan)
+covers: crates/modules/outside_agents/run/src/*, crates/modules/engine/src/runtime/outside.rs, crates/modules/engine/src/tools/retry_guard.rs, crates/modules/chat/host/api/outside_calls_port.rs, crates/modules/chat/access/src/lib.rs
 ---
 
 # Design: direct tool use ("act as the agent"), the run part
@@ -153,7 +154,7 @@ Steps, in order:
 
 | Place | Today | Change |
 |---|---|---|
-| `execute_run_inner`, RUN:3582 (`parked && no pending && no batch` -> `finish_parked`) | would end a queued outside run before it ran | before it: `match outside::next(&run)` -> `NotOutside` (go on), `Execute` (go on, skipping the `finish_parked` line), `Finish` -> `finish_outside`, `Refuse` -> cancelled, error "An outside agent's call has no model step" |
+| `execute_run_inner`, RUN:3582 (`parked && no pending && no batch` -> `finish_parked`) | would end a queued outside run before it ran | before it: `match outside::next(&run)` -> `Ordinary` (go on by the ordinary rules, `finish_parked` included), `Execute` (go on, skipping the `finish_parked` line), `Finish` -> `finish_outside`, `Refuse` -> cancelled, error "An outside agent's call has no model step" |
 | same place | | `outside.journaled == false` -> `save_run_observed(run,"model_output",{"output":[call item]})` and set it. This puts the call in the chat (step key `model:1:0`; `interactions` is unique on run and step, `storage/src/pool.rs:407`, so a repeat after a crash is ignored) |
 | RUN:2509 (`idx >= calls.len()` -> `phase = "model"`) | the one line that leads to a model | outside run: `finish_outside`, no phase change |
 | RUN:3797 (`phase == "model"`) | model part | first line: outside run -> return an error (cannot be reached; second barrier) |

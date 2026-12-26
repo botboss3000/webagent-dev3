@@ -45,7 +45,8 @@ Planned 1). Everything else below is not built yet.
   build. Which docs have `covers`, and what it costs: **Planned 2** below. Details and limits:
   `docs/build-audit.md` "Docs reviewer launches".
 - **Audit pipeline.** Pre- and post-build auditors judge against a frozen intent record
-  (`docs/build-audit.md`); they have no docs-specific criterion.
+  (`docs/build-audit.md`). The pre-build auditor is told which pages cover a change and holds a
+  release that makes one false ("Docs check before a release").
 
 ## Planned 1: docs enforcement
 
@@ -60,7 +61,7 @@ inside the existing `_front_matter` parser. The index generator ignores it.
 
 ### Docs decision at finish
 
-Not built yet.
+Not built. The pre-build auditor's docs check (`docs/build-audit.md`) does this job without a refusal at finish.
 
 At `build_work finish`, the broker maps the task's changed source paths to every doc whose
 `covers` matches. For each matched doc the task must either change it or record a decision

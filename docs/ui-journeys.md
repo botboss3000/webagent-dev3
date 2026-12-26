@@ -1,6 +1,7 @@
 ---
 status: living (route registry)
 summary: UI routes and acceptance journeys
+covers: web/page-catalog.json, web/pages/agent/catalog.json, web/admin/pages/catalog.json, web/shell/legacy-url.js, web/setup/setup.html
 ---
 
 # WebAgent v3 UI journeys

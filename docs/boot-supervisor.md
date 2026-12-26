@@ -1,6 +1,7 @@
 ---
 status: design
 summary: Boot supervisor contract and sandbox
+covers: build-service/boot_host.py, build-service/reconfigure.py, crates/boot-contracts/src/*, crates/boot-service/src/*, crates/boot-supervisor/src/*, src/boot_host_main.rs, crates/modules/engine/src/sandbox.rs, tests/test_boot_supervisor.py
 ---
 
 # Event-driven boot supervision

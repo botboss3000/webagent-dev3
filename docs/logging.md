@@ -1,6 +1,7 @@
 ---
 status: living
 summary: Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, the loop gate's two lines, a model step's read-only windows and step hold counters, standard-error output
+covers: src/logging.rs, config/system/logging.json, config/engine/loop-runtime.json, crates/modules/storage/src/held_writes.rs, crates/modules/engine/src/runtime/scheduler.rs, crates/modules/engine/src/runtime/lane.rs, crates/modules/engine/src/runtime/step_counters.rs, crates/modules/engine/src/runtime/watchdog.rs, crates/modules/engine/src/runtime/dispatch_timing.rs, crates/modules/engine/src/supervisor.rs, crates/gate/src/lib.rs
 ---
 
 # Logging
