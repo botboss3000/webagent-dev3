@@ -3730,7 +3730,6 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "rand 0.8.8",
- "reqwest",
  "serde",
  "serde_json",
  "sha2",
@@ -3756,10 +3755,10 @@ dependencies = [
  "webagent-outside-agents",
  "webagent-outside-agents-host-storage",
  "webagent-person-requests",
- "webagent-platform",
  "webagent-push",
  "webagent-storage-host",
  "webagent-store-host",
+ "webagent-web-egress",
  "webagent-webapp",
 ]
 
@@ -4201,6 +4200,16 @@ name = "webagent-web-search"
 version = "1.0.0"
 dependencies = [
  "serde_json",
+]
+
+[[package]]
+name = "webagent-web-egress"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "reqwest",
+ "tokio",
+ "webagent-platform",
 ]
 
 [[package]]

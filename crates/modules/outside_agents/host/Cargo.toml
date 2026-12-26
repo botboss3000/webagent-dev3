@@ -11,7 +11,6 @@ anyhow = "1"
 axum = "0.8"
 base64 = "=0.22.1"
 rand = "0.8"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
@@ -36,11 +35,11 @@ webagent-notifications-host-storage = { path = "../../notifications/host-storage
 webagent-outside-agents = { path = ".." }
 webagent-outside-agents-host-storage = { path = "../host-storage" }
 webagent-person-requests = { path = "../../chat/person_requests" }
-webagent-platform = { path = "../../../platform" }
 webagent-push = { path = "../../notifications/push" }
 webagent-storage-host = { path = "../../storage/host" }
 webagent-store-host = { path = "../../../store-host" }
 webagent-webapp = { path = "../../webapp" }
+webagent-web-egress = { path = "../../../web-egress" }
 
 [dev-dependencies]
 tempfile = "3"

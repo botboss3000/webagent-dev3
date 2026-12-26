@@ -1,9 +1,10 @@
-//! One https request, read or post, to an address a stranger chose. The host is looked up once, every address
+//! One https request, read, get or post, to an address someone else chose (an outside agent, a
+//! shop's owner). The host is looked up once, every address
 //! found must be public, and the connection goes to exactly those, so a name that changes its
 //! answer cannot lead into this server's network. No proxy and no redirect. Errors never name
 //! the address.
 use anyhow::{anyhow, bail, Result};
-use axum::http::HeaderMap;
+pub use reqwest::header::HeaderMap;
 use std::net::{IpAddr, SocketAddr};
 use std::time::Duration;
 use webagent_platform::egress;
@@ -14,7 +15,7 @@ const LIMIT: Duration = Duration::from_secs(5);
 const CONNECT: Duration = Duration::from_secs(3);
 
 /// The body at `url`, at most `most` bytes; anything but a plain 200 is an error.
-pub(crate) async fn read(url: &reqwest::Url, most: usize) -> Result<Vec<u8>> {
+pub async fn read(url: &reqwest::Url, most: usize) -> Result<Vec<u8>> {
     tokio::time::timeout(LIMIT, async { body(&pinned(url).await?, url, most).await })
         .await
         .map_err(|_| Failure::Timeout)?
@@ -45,7 +46,7 @@ impl std::fmt::Display for Failure {
 
 impl std::error::Error for Failure {}
 
-/// What an address answered to a post, whatever the status: a redirect is not followed.
+/// What an address answered to a get or a post, whatever the status: a redirect is not followed.
 #[derive(Clone, Debug)]
 pub struct Answer {
     pub status: u16,
@@ -72,6 +73,25 @@ pub async fn post(
         .map_err(|_| Failure::Timeout)?
 }
 
+/// Get `url` with `headers` (a caller's signature or key goes there) and read at most `most`
+/// bytes of the answer, all within `limit`; like [`post`], any status is an answer.
+pub async fn get(
+    url: &reqwest::Url,
+    headers: HeaderMap,
+    limit: Duration,
+    most: usize,
+) -> Result<Answer, Failure> {
+    let sent = async {
+        let client = pinned(url)
+            .await
+            .map_err(|error| error.downcast().unwrap_or(Failure::Connection))?;
+        exchange(client.get(url.clone()).headers(headers), most).await
+    };
+    tokio::time::timeout(limit, sent)
+        .await
+        .map_err(|_| Failure::Timeout)?
+}
+
 async fn send(
     client: &reqwest::Client,
     url: &reqwest::Url,
@@ -79,7 +99,11 @@ async fn send(
     body: Vec<u8>,
     most: usize,
 ) -> Result<Answer, Failure> {
-    let request = client.post(url.clone()).headers(headers).body(body);
+    exchange(client.post(url.clone()).headers(headers).body(body), most).await
+}
+
+/// Send `request` and keep the status and the first `most` bytes of the body.
+async fn exchange(request: reqwest::RequestBuilder, most: usize) -> Result<Answer, Failure> {
     let mut answer = request.send().await.map_err(|error| failure(&error))?;
     let status = answer.status().as_u16();
     let mut body = Vec::new();
@@ -245,6 +269,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_get_sends_its_headers_and_follows_no_redirect() {
+        let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/orders", server.local_addr().unwrap());
+        let seen = tokio::spawn(async move {
+            let (mut stream, _) = server.accept().await.unwrap();
+            let mut request = vec![0; 2048];
+            let read = stream.read(&mut request).await.unwrap();
+            let moved = "HTTP/1.1 301 Moved\r\nlocation: /x\r\ncontent-length: 6\r\n\r\n012345";
+            let _ = stream.write_all(moved.as_bytes()).await;
+            String::from_utf8_lossy(&request[..read]).into_owned()
+        });
+        let mut headers = HeaderMap::new();
+        headers.insert("x-signature", "abc".parse().unwrap());
+        let client = client().build().unwrap();
+        let request = client
+            .get(url.parse::<reqwest::Url>().unwrap())
+            .headers(headers);
+        let answer = exchange(request, 4).await.unwrap();
+        assert_eq!((answer.status, answer.body.as_slice()), (301, &b"0123"[..]));
+        let request = seen.await.unwrap();
+        assert!(request.starts_with("GET /orders "));
+        assert!(request.contains("x-signature: abc"));
+    }
+
+    #[tokio::test]
     async fn an_answer_that_is_not_encrypted_is_told_apart() {
         let server = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("https://localhost:{}/", server.local_addr().unwrap().port());
@@ -273,6 +322,14 @@ mod tests {
         assert_eq!(read("https://localhost/x").await, "address refused");
         assert_eq!(read("https://127.0.0.1/x").await, "host name missing");
         assert_eq!(read("http://localhost/x").await, "not an https address");
+        let got = get(
+            &"https://localhost/x".parse().unwrap(),
+            HeaderMap::new(),
+            LIMIT,
+            4,
+        )
+        .await;
+        assert_eq!(got.unwrap_err(), Failure::Address);
         let ip = |text: &str| text.parse::<IpAddr>().unwrap();
         assert!(all_public([ip("8.8.8.8")]));
         assert!(!all_public([ip("8.8.8.8"), ip("10.0.0.1")]));

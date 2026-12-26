@@ -1,0 +1,19 @@
+[package]
+name = "webagent-web-egress"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# One https request to an address someone else chose: public addresses only, pinned connection,
+# no proxy, no redirect. Shared by outside agents (call-backs, client documents) and the Shop.
+[dependencies]
+anyhow = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio = { version = "1", features = ["macros", "net", "time"] }
+webagent-platform = { path = "../platform" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["io-util", "macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

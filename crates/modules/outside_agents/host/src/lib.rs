@@ -8,7 +8,7 @@ mod consent;
 mod handover;
 mod handover_page;
 mod hold;
-mod https;
+use webagent_web_egress as https;
 mod links;
 mod routes;
 mod service;

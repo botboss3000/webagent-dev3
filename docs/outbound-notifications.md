@@ -1,7 +1,7 @@
 ---
 status: contract
 summary: Outbound notifications contract, including per-session callbacks
-covers: crates/modules/notifications/src/outbox.rs, crates/modules/notifications/src/staging.rs, crates/modules/notifications/src/readers.rs, crates/modules/notifications/src/cursor.rs, crates/modules/notifications/src/connections.rs, crates/modules/notifications/src/callbacks.rs, crates/modules/notifications/src/callback_storage.rs, crates/modules/notifications/host/api.rs, crates/modules/notifications/host/callbacks.rs, config/notifications/callbacks.json, config/notifications/callbacks.settings.json, crates/modules/outside_agents/host/src/https.rs
+covers: crates/modules/notifications/src/outbox.rs, crates/modules/notifications/src/staging.rs, crates/modules/notifications/src/readers.rs, crates/modules/notifications/src/cursor.rs, crates/modules/notifications/src/connections.rs, crates/modules/notifications/src/callbacks.rs, crates/modules/notifications/src/callback_storage.rs, crates/modules/notifications/host/api.rs, crates/modules/notifications/host/callbacks.rs, config/notifications/callbacks.json, config/notifications/callbacks.settings.json, crates/web-egress/src/lib.rs
 ---
 
 # Dev 3 outbound notifications — Phase 1
