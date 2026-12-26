@@ -168,29 +168,28 @@
       </div>
     </section>
 
-    <!-- tutoring -->
-    <section class="slide s-tutor" data-name="Tutoring" aria-label="Tutoring demo: Brightwater Tutoring">
-      <div class="dots" aria-hidden="true"></div>
+    <!-- apartments -->
+    <section class="slide s-lofts" data-name="Apartments" aria-label="Apartment building demo: Northgate Lofts, with message review and a staff inbox">
+      <div class="wins" aria-hidden="true"></div>
       <div class="sl">
         <div class="top">
-          <div class="idt"><span class="mk">B</span><div><b>Brightwater Tutoring</b><small>Math, reading and test prep, grades 3 to 12</small></div></div>
-          <div class="tr"><span class="tag">For parents, students and tutors</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+          <div class="idt"><span class="mk"><i data-i="home"></i></span><div><b>Northgate Lofts</b><small>48 apartments over the old textile mill</small></div></div>
+          <div class="tr"><span class="tag"><i data-i="shield"></i>Visitor messages are reviewed first</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
         </div>
-        <div class="chat" data-bot="tutor">
-          <div class="ch-h"><span class="av">B</span><div><b>Brightwater helper</b><small></small></div></div>
+        <div class="chat" data-bot="lofts">
+          <div class="ch-h"><span class="av">N</span><div><b>Northgate front desk</b><small></small></div></div>
           <div class="log" aria-live="polite"></div>
           <div class="chips"></div>
-          <form class="comp"><input id="in-tutor" aria-label="Message the Brightwater helper" placeholder="Ask about sessions" autocomplete="off"><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
+          <form class="comp"><input id="in-lofts" aria-label="Message the Northgate front desk" placeholder="Ask about the building" autocomplete="off"><button class="go" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
         </div>
         <div class="sides">
           <div class="l">
-            <div class="card"><h3><i data-i="cal"></i>Free assessment</h3><p>Thirty minutes on video. A tutor finds the gaps, then we match your child with the right person.</p><button type="button" class="try" data-say="Book a free assessment">Book one<i data-i="arrow"></i></button></div>
-            <div class="card"><h3><i data-i="book"></i>Subjects</h3><div class="pills"><span>Math</span><span>Reading</span><span>Writing</span><span>Chemistry</span><span>SAT and ACT</span></div><button type="button" class="try" data-say="How much is it?">Ask about prices<i data-i="arrow"></i></button></div>
+            <div class="card kf"><h3><i data-i="file"></i>Building files</h3><ul><li><i data-i="file"></i><span>Pet policy</span></li><li><i data-i="file"></i><span>Parking rules</span></li><li><i data-i="file"></i><span>Lease questions</span></li><li><i data-i="file"></i><span>Move-in checklist</span></li></ul><p class="sm">Building rules come from these files, word for word.</p><button type="button" class="try" data-say="Can I have a cat?">Ask about pets<i data-i="arrow"></i></button></div>
+            <div class="card rv"><h3><i data-i="shield"></i>Message review is on</h3><p><b>Only answer:</b> questions about renting, tours and life in the building.</p><p class="sm">Each message is checked first. Short follow-ups count when they continue the conversation. Anything else gets your refusal text, and the assistant never sees it.</p><button type="button" class="try" data-say="I sell roofing services, can I talk to the owner?">Try a sales pitch<i data-i="arrow"></i></button><button type="button" class="try" data-say="Any 2-bedrooms free?">Try a follow-up<i data-i="arrow"></i></button></div>
           </div>
           <div class="r">
-            <div class="card" data-for="student tutor" data-lab="Students"><h3><i data-i="spark"></i>Homework helper</h3><div class="eq">2/3 + 1/4 = ?</div><p>Hints only, as set by each student's tutor. It never just hands over the answer.</p><button type="button" class="try" data-say="Help with 2/3 + 1/4">Get a hint<i data-i="arrow"></i></button></div>
-            <div class="card" data-for="student tutor" data-lab="Students"><h3><i data-i="chart"></i>Progress</h3><div class="bars" id="tbars"></div></div>
-            <div class="card" data-for="tutor" data-lab="Tutors"><h3><i data-i="user"></i>Tutor tools</h3><ul><li>Post a session recap</li><li>Move a session</li><li>Notes to parents wait for your review</li></ul><button type="button" class="try" data-say="Post today's recap">Post a recap<i data-i="arrow"></i></button></div>
+            <div class="card" data-for="tenant staff" data-lab="Tenants"><h3><i data-i="wrench"></i>Repairs</h3><p>Report a problem and it lands in the maintenance team's inbox, with your unit attached.</p><button type="button" class="try" data-say="My sink is leaking">Report a leak<i data-i="arrow"></i></button></div>
+            <div class="card" data-for="staff" data-lab="Staff"><h3><i data-i="msg"></i>Staff inbox</h3><ul class="inbox" id="lf-inbox"><li><b>2A</b><span>Hallway light out</span><em>open</em></li><li><b>6C</b><span>Dryer vent rattling</span><em>open</em></li></ul></div>
           </div>
         </div>
       </div>
@@ -303,8 +302,8 @@
         <div class="mo-in">
           <p class="mo-k" id="mo-k">Six more businesses</p>
           <h2>Want to see more of what it can do?</h2>
-          <p class="mo-p">Open one to try it here, or open them all. They show weather, staff inboxes, image mockups, voice, web search and approvals.</p>
-          <div class="mo-g"><button type="button" class="mo-t t-trail" data-more="trail"><i aria-hidden="true"></i><b>Outdoor shop</b><small>Live weather and smart suggestions</small></button><button type="button" class="mo-t t-lofts" data-more="lofts"><i aria-hidden="true"></i><b>Apartments</b><small>Message review and a staff inbox</small></button><button type="button" class="mo-t t-print" data-more="print"><i aria-hidden="true"></i><b>Print studio</b><small>Image mockups and client files</small></button><button type="button" class="mo-t t-books" data-more="books"><i aria-hidden="true"></i><b>Bookkeeper</b><small>A task list that ticks itself off</small></button><button type="button" class="mo-t t-lib" data-more="lib"><i aria-hidden="true"></i><b>Library</b><small>Voice, web search and daily limits</small></button><button type="button" class="mo-t t-dev" data-more="dev"><i aria-hidden="true"></i><b>Web studio</b><small>Site checks, approvals and deploys</small></button></div>
+          <p class="mo-p">Open one to try it here, or open them all. They show weather, tutoring, image mockups, voice, web search and approvals.</p>
+          <div class="mo-g"><button type="button" class="mo-t t-trail" data-more="trail"><i aria-hidden="true"></i><b>Outdoor shop</b><small>Live weather and smart suggestions</small></button><button type="button" class="mo-t t-tutor" data-more="tutor"><i aria-hidden="true"></i><b>Tutoring</b><small>Recaps and notes that wait for you</small></button><button type="button" class="mo-t t-print" data-more="print"><i aria-hidden="true"></i><b>Print studio</b><small>Image mockups and client files</small></button><button type="button" class="mo-t t-books" data-more="books"><i aria-hidden="true"></i><b>Bookkeeper</b><small>A task list that ticks itself off</small></button><button type="button" class="mo-t t-lib" data-more="lib"><i aria-hidden="true"></i><b>Library</b><small>Voice, web search and daily limits</small></button><button type="button" class="mo-t t-dev" data-more="dev"><i aria-hidden="true"></i><b>Web studio</b><small>Site checks, approvals and deploys</small></button></div>
           <button type="button" class="btn mo-go" data-more="all">See more demos</button>
         </div>
       </div>
@@ -335,28 +334,29 @@
       </div>
     </section>
 
-    <!-- apartments -->
-    <section class="slide s-lofts xtra" data-name="Apartments" aria-label="Apartment building demo: Northgate Lofts, with message review and a staff inbox">
-      <div class="wins" aria-hidden="true"></div>
+    <!-- tutoring -->
+    <section class="slide s-tutor xtra" data-name="Tutoring" aria-label="Tutoring demo: Brightwater Tutoring">
+      <div class="dots" aria-hidden="true"></div>
       <div class="sl">
         <div class="top">
-          <div class="idt"><span class="mk"><i data-i="home"></i></span><div><b>Northgate Lofts</b><small>48 apartments over the old textile mill</small></div></div>
-          <div class="tr"><span class="tag"><i data-i="shield"></i>Visitor messages are reviewed first</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
+          <div class="idt"><span class="mk">B</span><div><b>Brightwater Tutoring</b><small>Math, reading and test prep, grades 3 to 12</small></div></div>
+          <div class="tr"><span class="tag">For parents, students and tutors</span><div class="who"><span>Try it as</span><div class="seg" role="group" aria-label="Try the chat as"></div></div></div>
         </div>
-        <div class="chat" data-bot="lofts">
-          <div class="ch-h"><span class="av">N</span><div><b>Northgate front desk</b><small></small></div></div>
+        <div class="chat" data-bot="tutor">
+          <div class="ch-h"><span class="av">B</span><div><b>Brightwater helper</b><small></small></div></div>
           <div class="log" aria-live="polite"></div>
           <div class="chips"></div>
-          <form class="comp"><input id="in-lofts" aria-label="Message the Northgate front desk" placeholder="Ask about the building" autocomplete="off"><button class="go" aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
+          <form class="comp"><input id="in-tutor" aria-label="Message the Brightwater helper" placeholder="Ask about sessions" autocomplete="off"><button aria-label="Send"><svg class="i" viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2.5-6.5z"/></svg></button></form>
         </div>
         <div class="sides">
           <div class="l">
-            <div class="card kf"><h3><i data-i="file"></i>Building files</h3><ul><li><i data-i="file"></i><span>Pet policy</span></li><li><i data-i="file"></i><span>Parking rules</span></li><li><i data-i="file"></i><span>Lease questions</span></li><li><i data-i="file"></i><span>Move-in checklist</span></li></ul><p class="sm">Building rules come from these files, word for word.</p><button type="button" class="try" data-say="Can I have a cat?">Ask about pets<i data-i="arrow"></i></button></div>
-            <div class="card rv"><h3><i data-i="shield"></i>Message review is on</h3><p><b>Accept:</b> questions about renting, tours and life in the building.</p><p class="sm">Anything else stays visible but gets no reply, and the assistant never sees it.</p><button type="button" class="try" data-say="I sell roofing services, can I talk to the owner?">Try a sales pitch<i data-i="arrow"></i></button></div>
+            <div class="card"><h3><i data-i="cal"></i>Free assessment</h3><p>Thirty minutes on video. A tutor finds the gaps, then we match your child with the right person.</p><button type="button" class="try" data-say="Book a free assessment">Book one<i data-i="arrow"></i></button></div>
+            <div class="card"><h3><i data-i="book"></i>Subjects</h3><div class="pills"><span>Math</span><span>Reading</span><span>Writing</span><span>Chemistry</span><span>SAT and ACT</span></div><button type="button" class="try" data-say="How much is it?">Ask about prices<i data-i="arrow"></i></button></div>
           </div>
           <div class="r">
-            <div class="card" data-for="tenant staff" data-lab="Tenants"><h3><i data-i="wrench"></i>Repairs</h3><p>Report a problem and it lands in the maintenance team's inbox, with your unit attached.</p><button type="button" class="try" data-say="My sink is leaking">Report a leak<i data-i="arrow"></i></button></div>
-            <div class="card" data-for="staff" data-lab="Staff"><h3><i data-i="msg"></i>Staff inbox</h3><ul class="inbox" id="lf-inbox"><li><b>2A</b><span>Hallway light out</span><em>open</em></li><li><b>6C</b><span>Dryer vent rattling</span><em>open</em></li></ul></div>
+            <div class="card" data-for="student tutor" data-lab="Students"><h3><i data-i="spark"></i>Homework helper</h3><div class="eq">2/3 + 1/4 = ?</div><p>Hints only, as set by each student's tutor. It never just hands over the answer.</p><button type="button" class="try" data-say="Help with 2/3 + 1/4">Get a hint<i data-i="arrow"></i></button></div>
+            <div class="card" data-for="student tutor" data-lab="Students"><h3><i data-i="chart"></i>Progress</h3><div class="bars" id="tbars"></div></div>
+            <div class="card" data-for="tutor" data-lab="Tutors"><h3><i data-i="user"></i>Tutor tools</h3><ul><li>Post a session recap</li><li>Move a session</li><li>Notes to parents wait for your review</li></ul><button type="button" class="try" data-say="Post today's recap">Post a recap<i data-i="arrow"></i></button></div>
           </div>
         </div>
       </div>

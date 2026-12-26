@@ -45,6 +45,10 @@ header links Demos, Safety, FAQ and Pricing.
   left and right keys, touch the scenery, or type a line of their own, which is matched to a
   scripted answer in the browser. Only the scene on show and its neighbours keep painted
   backdrops.
+  Northgate Lofts shows message review: a spam line ("Renew your car's extended warranty?") is typed first, "Checking your message…" shows, the
+  owner's refusal text answers it ("not passed to the assistant"), and the line is crossed out and fades
+  before the real question types and is answered (`spam` in `streets.js`, `ask()` in `hero.js`). With
+  reduced motion only the real question shows.
   The hair salon is also a small version of its demo: four looks change the answer, the
   staff messages and the lettering of the line, and three little pages
   (floating, side panel, in the page) open the full demo with the chat in that place.
@@ -91,7 +95,7 @@ The demo chats, the role switches and each demo's minimize button and launcher a
 scripted previews: nothing on the page calls the app API or sends data, including what a
 visitor types in the street or the FAQ box. The header's Proceed to app button (and the
 pricing buttons) point to `/app`; the page has no footer and no early-access form.
-The wheel shows six demos and Admin first; a "More demos" slide after Admin opens the other
+The wheel shows six demos and Admin first (Apartments, with message review and a follow-up that is accepted because of the conversation before it, is one of them; Tutoring is in More demos); a "More demos" slide after Admin opens the other
 six one at a time or all at once, below Admin. A UI-only change to these files releases
 through the broker's `ui_deploy` lane with no Rust build.
 

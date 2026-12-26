@@ -415,6 +415,7 @@ function lofts(){
   /* the people behind the upper windows */
   const W5=[{o:{top:'#e0a83c',skin:SKIN[0],hair:'#c46a3a',cut:'bun'},k:'plant'},{o:{top:'#7a9a5a',skin:SKIN[3],hair:'#17131f',cut:'curl'},k:'cat'},{o:{top:'#f2b8a0',skin:SKIN[4],hair:'#17131f',cut:'bob'},k:'sink'},{o:{top:'#5f4b8b',skin:SKIN[1],hair:'#3b2320',cut:'short'},k:'dance'},{o:{top:'#c2553a',skin:SKIN[0],hair:'#d8d4ea',cut:'bun'},k:'shut'}].map((q,i)=>({...q,x:-86+i*54,w:0,open:i===4?0:1,to:i===4?0:1,i}));
   const E=place({id:'lofts',name:'Northgate Lofts',who:'Northgate office',font:F(20),pal,ink:['#b5472a','#f0a27f'],say:{x:48,y:-196,top:-210},door:140,seed:10,from:-40,
+    spam:{q:'Renew your car\'s extended warranty?',no:'Sorry, this chat only answers questions about renting and living at Northgate Lofts.'},
     staff:{x:42,y:-126,cap:'the agent writes first',who:'Agent to Luis, the manager',a:'4B’s sink leaks. A plumber is free at 2:00 pm if you say yes.',btn:'Approve',ok:'Done, Luis. The plumber comes at 2:00 pm, and 4B knows.'},
     qa:[['Can I bring my cat?','Yes, up to two cats per apartment, with a $300 pet deposit.'],['Can I tour this weekend?','Two apartments are open. Saturday at 11:00 am works. Shall I book it?'],['Is parking included?','One garage spot comes with it. A second is $85 a month.']],
     headline:['Your front desk helps renters','while you fix things.'],

@@ -25,7 +25,7 @@ const browser = await chromium.launch({ headless: true, executablePath: process.
 test.after(async () => { await browser.close(); await new Promise((resolve) => server.close(resolve)); });
 
 const VIEWS = ['street',
-  ...['Musician', 'Restaurant', 'Vet clinic', 'Tutoring', 'Local shop', 'Hair salon', 'Admin'].flatMap((name) => [name, `${name}, minimized`]),
+  ...['Musician', 'Restaurant', 'Vet clinic', 'Apartments', 'Local shop', 'Hair salon', 'Admin'].flatMap((name) => [name, `${name}, minimized`]),
   'More demos', 'safety', 'setup', 'faq', 'pricing'];
 
 async function open(width, height, context) {

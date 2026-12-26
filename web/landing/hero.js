@@ -955,7 +955,7 @@ if(hero&&cv){
   function bubble(e,x){if(!e.bub)return;const v=e.pop||0;if(v<.01&&!e.said){e.bub.style.visibility='hidden';return}e.bub.style.visibility='visible';
     const ax=e.say.x*sc,ay=Y+e.say.y*sc,m=small?14:20,L=clamp(X+ax-e.bw*(small?.5:.42),m,w-m-e.bw)-X,top=max(uy+12,Y+e.say.top*sc-e.bh-6),bot=top+e.bh,tx=clamp(ax-L,26,e.bw-26),fl=reduced()||motion.level<2?0:sin(t*1.1+e.say.x)*2;
     e.bub.style.transform=`translate(${(x+L).toFixed(1)}px,${(top+fl).toFixed(1)}px) scale(${(.5+.5*v).toFixed(3)})`;e.bub.style.opacity=clamp(v*1.3).toFixed(2);e.bub.style.transformOrigin=`${tx.toFixed(0)}px ${e.bh+10}px`;e.bub.style.setProperty('--tx',tx.toFixed(1)+'px');}
-  function answer(e,a,ask){dress(e);e.bub.className=`bb ${e.tell?'more ':''}b-${e.id}`;e.bub.children[1].textContent=a;e.bub.firstChild.textContent=ask?`${e.name}, asked “${ask}”`:e.who;measure(e);e.said=true;e.pop=reduced()?1:0;e.pv=0;live.textContent=`${e.who}: ${a}`;shown=t}
+  function answer(e,a,ask,lab){dress(e);e.bub.className=`bb ${e.tell?'more ':''}b-${e.id}`;e.bub.children[1].textContent=a;e.bub.firstChild.textContent=lab||(ask?`${e.name}, asked “${ask}”`:e.who);measure(e);e.said=true;e.pop=reduced()?1:0;e.pv=0;live.textContent=`${e.who}: ${a}`;shown=t}
   const hush=e=>{e.said=false};
 
   /* ---------- time ---------- */
@@ -1002,11 +1002,19 @@ if(hero&&cv){
     f?.()}
   const pins=()=>{[...lotsEl.children].forEach((b,i)=>b.setAttribute('aria-pressed',CY[i]===lot(at)));inp.className='q-'+lot(at).id};
   async function ask(e,me){
-    const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);
-    if(e.text!==q||!e.asked){words(e,'');await rest(120);if(me!==run)return;
-      for(let i=1;i<=q.length;i++){words(e,q.slice(0,i),q);tap(ux+wide2(e),i%2?70:-70);if(!reduced())await rest(36+(i*37%5)*9);if(me!==run)return}
-      await rest(360);if(me!==run)return}
+    const [q,a,who]=e.qa[e.k%e.qa.length],k=e.k;dress(e);hush(e);e.word?.classList.remove('x','gone');
+    const type=async l=>{words(e,'');await rest(120);if(me!==run)return false;
+      for(let i=1;i<=l.length;i++){words(e,l.slice(0,i),l);tap(ux+wide2(e),i%2?70:-70);if(!reduced())await rest(36+(i*37%5)*9);if(me!==run)return false}
+      await rest(360);return me===run};
+    /* message review: a spam line is typed, checked and refused, crossed out and faded; then the real question goes through */
+    const check=async()=>{answer(e,'Checking your message…',0,'Message review');await rest(1000);return me===run};
+    if(e.spam&&!e.asked&&!reduced()){const S=e.spam;if(!await type(S.q))return;await send(ux+wide2(e),e);if(me!==run||!await check())return;
+      answer(e,S.no,0,'Message review · not passed to the assistant');e.bub.classList.add('no');await rest(1500);if(me!==run)return;
+      /* any stop clears the strike, or a visitor's own line would show crossed out */const un=()=>e.word.classList.remove('x','gone');
+      e.word.classList.add('x');await rest(900);if(me!==run)return un();e.word.classList.add('gone');hush(e);await rest(600);un();if(me!==run)return;e.text=''}
+    if(e.text!==q||!e.asked){if(!await type(q))return}
     await send(ux+wide2(e),e);if(me!==run)return;
+    if(e.spam&&!reduced()&&!await check())return;
     answer(e,typeof a==='function'?a():a,who);e.react();e.asked=true;await staff(e,me)}
   /* then, on the staff's side: someone at work writes to the agent, or the agent writes to them first */
   const clear=e=>{dress(e);e.stage=0;e.sg=0;e.st.classList.remove('q','a','yes');e.low?.();if(e.btn){e.btn.disabled=false;e.btn.textContent=e.staff.btn;e.st.querySelector('.sta span').textContent=e.staff.a}};
@@ -1019,7 +1027,7 @@ if(hero&&cv){
     full();live.textContent+=` Staff only. ${S.q?S.who+': '+S.q+' Agent: ':S.who+': '}${S.a}`;busy=false;quietTill=t+(S.btn?8.500:6.800)}
   async function send(x,e){if(reduced())return;if(!still1())T.poke(caret(x),0,260,small?7:5);await rest(480)}
   /* the next business: the words and the shop leave to the left as one, and a new line begins */
-  const fresh=e=>{dress(e);if(e.asked)e.k++;e.asked=false;hush(e);e.pop=e.pv=0;clear(e);words(e,'')};
+  const fresh=e=>{dress(e);if(e.asked)e.k++;e.asked=false;hush(e);e.pop=e.pv=0;clear(e);e.word?.classList.remove('x','gone');words(e,'')};
   async function next(dir=1){const me=++run;busy=true;inp.value='';own();const e=lot(at+dir);fresh(e);walk(at+dir,small?1.6:2.1);await rest(small?1150:1500);if(me===run)await ask(e,me)}
   setInterval(()=>{if(!seen||document.hidden||reduced()||busy||mo||hand||t<quietTill||inp.value)return;if(document.activeElement===inp)inp.blur();next()},300);
   const play=s=>{quietTill=max(quietTill,t+s);live.setAttribute('aria-live','polite')};

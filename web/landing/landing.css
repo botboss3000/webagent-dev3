@@ -1523,7 +1523,7 @@ footer.foot nav a:hover{background:rgba(255,255,255,.08)}
 .mo-go{margin-top:clamp(22px,3vw,34px);min-height:54px;padding:0 30px;font-size:16px;cursor:pointer;background:var(--sink);color:var(--sbg)}
 .mo-go::after{content:"";width:8px;height:8px;border-right:2px solid currentColor;border-bottom:2px solid currentColor;transform:rotate(45deg) translate(-2px,-2px)}
 .t-trail{--c:#f2e7d3;--k:#1f3a2c;--a:#d9622b}
-.t-lofts{--c:#f6e2d6;--k:#3a1d14;--a:#b5472a}
+.t-tutor{--c:#ebe5ff;--k:#2a1d5c;--a:#6a4fd8}
 .t-print{--c:#ebe7df;--k:#1d1b18;--a:#2440c9}
 .t-books{--c:#e9f0e2;--k:#1e3a2a;--a:#2b7a4b}
 .t-lib{--c:#f5ead6;--k:#3d1016;--a:#8c1c2b}
@@ -1546,7 +1546,7 @@ body.rm .s-more .sl.mo{min-height:0;padding-top:48px;padding-bottom:48px}
 @media (prefers-color-scheme:dark){
   .s-more{--sbg:#101733;--sink:#e4efff}
   .t-trail{--c:#13201a;--k:#efe3cb;--a:#e07a45}
-  .t-lofts{--c:#24120d;--k:#f6e2d6;--a:#d9653f}
+  .t-tutor{--c:#17113a;--k:#ebe5ff;--a:#9a84ff}
   .t-print{--c:#1a1917;--k:#ebe7df;--a:#8ea2ff}
   .t-books{--c:#0f1c15;--k:#dcebd8;--a:#4cc27e}
   .t-lib{--c:#1f0c10;--k:#f5ead6;--a:#c23a4d}
@@ -1638,6 +1638,11 @@ body.rm .step{display:none}
 .say .gh{position:relative;pointer-events:none;white-space:pre;height:46px}
 .say .gh .wo{position:absolute;left:0;top:0;line-height:46px;will-change:transform}
 .say .gh .wo::after{content:"";display:inline-block;width:2px;height:.9em;margin-left:3px;vertical-align:-.12em;background:var(--sc);animation:car 1.1s infinite steps(2,jump-none)}
+.say .gh .wo.x{background:linear-gradient(currentColor,currentColor) no-repeat 0 58%/100% 2px;animation:strike .5s ease-out;transition:opacity .55s ease-in}
+.say .gh .wo.x::after{display:none}.say .gh .wo.gone{opacity:0}
+@keyframes strike{from{background-size:0 2px}}
+.bb.no{filter:saturate(.15)}
+@media (prefers-reduced-motion:reduce){.say .gh .wo.x{animation:none}}
 @keyframes car{to{opacity:0}}
 .draw{flex:1 1 200px;min-height:224px;width:100%;margin:0}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;margin:0}
