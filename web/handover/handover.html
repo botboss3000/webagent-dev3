@@ -2,7 +2,8 @@
 <html lang="en">
 <head>
 <!-- The page behind an outside agent's link, served at /handover (docs/outside-agents/handover.md
-     6.2). The page is the same for everyone; handover.js asks the server what the link is for. -->
+     6.2). The page is the same for everyone; handover.js asks the server what the link is for.
+     It stays small: the files of the whole chat are read by full-chat.js, on request. -->
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <meta name="robots" content="noindex">
@@ -10,23 +11,14 @@
 <title>Your assistant needs you</title>
 <link rel="icon" href="/web/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/web/shell/tokens.css">
-<link rel="stylesheet" href="/web/components/scrollbars/scrollbars.css">
 <link rel="stylesheet" href="/web/components/button/button.css">
 <link rel="stylesheet" href="/web/components/press/press.css">
-<link rel="stylesheet" href="/web/components/confirm-dialog/confirm-dialog.css">
-<link rel="stylesheet" href="/web/components/control-box/control-box.css">
-<link rel="stylesheet" href="/web/chat/chat.css">
-<link rel="stylesheet" href="/web/chat/header/header.css">
-<link rel="stylesheet" href="/web/chat/composer-above.css">
-<link rel="stylesheet" href="/web/chat/composer/composer.css">
-<link rel="stylesheet" href="/web/chat/controls/input/input.css">
-<link rel="stylesheet" href="/web/chat/core/confirm-panel.css">
 <link rel="stylesheet" href="/web/handover/handover.css">
-<script src="/web/vendor/lucide/lucide.min.js"></script>
-<script src="/web/components/icon/lucide-new-only.js"></script>
-<script src="/web/vendor/marked.min.js"></script>
-<script src="/web/vendor/purify.min.js"></script>
-<script src="/web/components/scrollbars/scrollbars.js" defer></script>
+<link rel="modulepreload" href="/web/handover/panel-page.js">
+<link rel="modulepreload" href="/web/chat/panels/panels.js">
+<link rel="modulepreload" href="/web/chat/core/chat-action-panel.js">
+<link rel="modulepreload" href="/web/chat/core/reply-panel.js">
+<link rel="modulepreload" href="/web/shell/api.js">
 <script type="module" src="/web/handover/handover.js"></script>
 </head>
 <body>

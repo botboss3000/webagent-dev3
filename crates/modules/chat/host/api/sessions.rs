@@ -556,8 +556,8 @@ async fn prepare_session_for(
 /// A client that already holds this conversation at `history_revision` up to message `since`
 /// asks only for what is new; any other revision gets the full transcript.
 /// `view=summary` asks only for the session row (title, agent, counts), which is all a client
-/// needs to attach to a chat; `view=work` adds the open runs and waiting messages; any other
-/// value is refused.
+/// needs to attach to a chat; `view=work` adds the open runs and waiting messages; `view=panels`
+/// is what waits for the person; any other value is refused.
 #[derive(Deserialize, Default)]
 pub(crate) struct SnapshotArgs {
     pub since: Option<i64>,
@@ -651,6 +651,9 @@ pub(crate) enum SnapshotView {
     /// The session row, its open runs (`id`, `status`) and its waiting messages (`id`,
     /// `status`, `revision`): what stopping the chat needs, however long the chat is.
     Work,
+    /// The session row and what waits for the person: approvals, unanswered cards, the private
+    /// panel and, in an outside agent's chat, its hold after a Stop. No message is read.
+    Panels,
 }
 /// Run statuses a stop request cancels.
 const STOPPABLE_RUNS: [&str; 5] = [
@@ -690,6 +693,31 @@ async fn open_work(app: &App, id: &str) -> Api {
         json!({"session":app.store.session_read_summary(id).await?,
         "runs":runs,"queue":waiting}),
     ))
+}
+/// The answer for [`SnapshotView::Panels`], each part as the full snapshot has it.
+async fn open_panels(app: &App, id: &str, session: &Value) -> Api {
+    let waiting = app
+        .store
+        .session_runs_with_status(id, &["waiting_approval"])
+        .await?;
+    let mut components = app.store.base_chat_components(id).await?;
+    components.retain(|row| {
+        let card = &row["component"];
+        card["authority"] == "user_reply"
+            && card["lifecycle"]["user_state"].is_null()
+            && card["lifecycle"]["dismissed"] != true
+    });
+    let mut body = json!({"session":app.store.session_read_summary(id).await?,
+        "access":{"can_control":!crate::shared_projection::observer(app)},
+        "runs":public_runs(app, waiting).await?,"components":components,
+        "app_view":tools::core_app_control::projection(app, id).await?});
+    if session["outside_agent"].is_object()
+        && crate::shared_chat::actor(app) == app.store.current_user_id()
+    {
+        let held = webagent_outside_agents_host::held_in(&app.store, id, session).await?;
+        body["outside"] = json!({"held":held});
+    }
+    Ok(Json(body))
 }
 /// Messages a delta snapshot always resends in full, because recent ones can still change
 /// in place (admission status, decorations) without a new sequence number.
@@ -731,6 +759,9 @@ pub(crate) async fn snapshot_query(
     }
     if args.view == SnapshotView::Work {
         return open_work(&app, &id).await;
+    }
+    if args.view == SnapshotView::Panels {
+        return open_panels(&app, &id, &_session).await;
     }
     let history_revision = _session["history_revision"].as_u64().unwrap_or(0);
     // An older page: the same session lookup, gate and observer audit as above, and the same

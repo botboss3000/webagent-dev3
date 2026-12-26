@@ -1,4 +1,5 @@
 import { createAdministratorNotices, repositoryNoticeRenderer } from './administrator-notices.js';
+import { decisions } from './decisions.js';
 import { readConversation, saveConversation, extendConversation, forgetConversation, mergeDelta } from './conversation-cache.js';
 
 // V3 transport only: cookie/CSRF request policy is supplied by the shell.
@@ -305,6 +306,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
   }
   return {
     open, disconnect, pauseIdle, resumeIdle, updateRuns, older,
+    ...decisions(request),
     /** Whether the open session has messages older than the loaded part, on the server. */
     hasOlder: (id) => olderWaiting(id),
     /** The open session's newest message seq, as the stream and snapshots delivered it. */
@@ -401,19 +403,11 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     send: (id, body) => request('/sessions/' + id + '/messages', 'POST', body),
     /** Posts a joined staff member's reply into a shared chat; it starts no agent run. */
     operatorReply: (id, body) => request('/sessions/' + id + '/operator-replies', 'POST', body),
-    /** Requests cancellation of a run. */
-    cancel: (id, body) => request('/runs/' + id + '/cancel', 'POST', body),
     /** Lists background work that a conversation stop leaves running. */
     background: id => request('/sessions/' + encodeURIComponent(id) + '/background'),
     /** Total stop: also ends the conversation's background work. */
     stopSession: (id, body) => request('/sessions/' + encodeURIComponent(id) + '/stop', 'POST', body),
-    dismissComponent: (id, cid) => request('/sessions/' + encodeURIComponent(id) + '/components/' + encodeURIComponent(cid) + '/dismiss', 'POST', { answer: null }),
-    answerComponent: (id, cid, body) => request('/sessions/' + encodeURIComponent(id) + '/components/' + encodeURIComponent(cid) + '/answer', 'POST', body),
     compact: (id, body) => request('/sessions/' + encodeURIComponent(id) + '/compact', 'POST', body),
-    /** Submits a decision for a pending approval. */
-    decide: (id, body) => request('/approvals/' + id + '/decision', 'POST', body),
-    /** Resolves an uncertain run through its recovery endpoint. */
-    recover: (id, body) => request('/runs/' + id + '/recovery', 'POST', body),
     /** An agent operator's approve/deny of the compaction-trigger fix proposed on a failed run. */
     contextRemedy: (id, run, body) => request('/sessions/' + encodeURIComponent(id) + '/runs/' + encodeURIComponent(run) + '/context-remedy', 'POST', body),
     /** Resumes a paused or stopped run. */

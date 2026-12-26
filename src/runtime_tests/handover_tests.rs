@@ -313,6 +313,19 @@ async fn a_visitors_approval_is_never_remembered() {
         "input":[],"pending":{"id":"approval","call_id":"c","name":"file_write",
         "remember":{"agent_wide":false}}});
     desk.visitor.save(&mut run).await.unwrap();
+    // The light page sees it without a message of the chat, and nothing of another chat.
+    let nothing = Value::Null;
+    let panels = |sid: &str| format!("/api/v3/sessions/{sid}?view=panels");
+    let (status, waits) = desk
+        .call(&credential, "GET", &panels(&desk.own), &nothing)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{waits}");
+    assert_eq!(waits["runs"][0]["pending"]["name"], "file_write");
+    assert!(waits["messages"].is_null());
+    let (status, _) = desk
+        .call(&credential, "GET", &panels(&desk.other), &nothing)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let sent = json!({"client_request_id":"r","decision":"approve",
         "remember":{"scope":"chat","hours":1}});
     let path = "/api/v3/approvals/approval/decision";

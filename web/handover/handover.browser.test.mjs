@@ -1,5 +1,6 @@
 // The page behind an outside agent's link (web/handover/), against a stub of the server: every
-// card, the opened chat with a credential field and its warning, a reload, and the page's end.
+// card, the panel that waits (a visitor's and an account's) without the chat's files, the whole
+// chat on request, a reload, and the page's end.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -41,6 +42,17 @@ function reset(change = {}) {
   state = { shown: VISITOR, status: 200, over: false, saved: false, calls: [], ...change };
 }
 
+const NAME = 'Claude <b>';
+/** What waits, as `?view=panels` sends it. */
+function waiting() {
+  const { app_view: view } = snapshot();
+  return {
+    session: { id: SESSION, agent_id: 'helper', title: 'Claude', outside_agent: { name: NAME, way: 'mcp_agent' } }, access: { can_control: true },
+    runs: state.approval ? [state.approval] : [], components: state.card ? [state.card] : [],
+    app_view: state.shown.who === 'visitor' ? view : null, outside: { held: state.held || null },
+  };
+}
+
 function snapshot() {
   return {
     session: { id: SESSION, agent_id: 'helper', title: 'Claude', status: 'active', revision: 1 }, history_revision: 1,
@@ -64,7 +76,7 @@ async function serve(request, response) {
     state.calls.push({ method: request.method, route, body: text ? JSON.parse(text) : null, bearer: request.headers.authorization });
     if (route === '/handover/inspect') return json(state.status, state.shown);
     if (route === '/handover/open') return json(200, { session_id: SESSION });
-    if (route === '/auth/me' && 'signedIn' in state) return state.signedIn ? json(200, { role: 'user', csrf_token: 'x' }) : json(401, { error: 'Sign in' });
+    if (route === '/auth/me' && 'signedIn' in state) return state.signedIn ? json(200, { role: 'user', user_id: 'someone', csrf_token: 'x' }) : json(401, { error: 'Sign in' });
     if (route === '/auth/login') { state.signedIn = true; return json(200, { csrf_token: 'x' }); }
     if (route === '/handover/visit') {
       return json(200, {
@@ -72,9 +84,14 @@ async function serve(request, response) {
         agent: { name: 'Helper', avatar_color: '', avatar_image: '' }, web_chat: { mobile: LOOK, desktop: LOOK },
       });
     }
-    if (request.headers.authorization !== 'Bearer wahp_test' || state.over) return json(401, { error: 'This page has ended.' });
+    const signed = state.signedIn && request.headers.authorization === undefined;
+    if (signed && state.elsewhere) return json(404, { error: 'Session not found' });
+    if (!signed && request.headers.authorization !== 'Bearer wahp_test' || state.over) return json(401, { error: 'This page has ended.' });
     if (route === '/handover/waiting') return json(200, { waiting: state.saved ? null : { kind: 'credential', need: VISITOR.need } });
-    if (route === `/sessions/${SESSION}`) return json(200, snapshot());
+    if (route === `/sessions/${SESSION}`) return json(200, url.search === '?view=panels' ? waiting() : snapshot());
+    if (route === `/sessions/${SESSION}/components/pet/answer`) { state.card = null; return json(200, {}); }
+    if (route === '/approvals/p1/decision') { state.approval = null; return json(200, {}); }
+    if (route === `/outside-agents/chats/${SESSION}/continue`) { state.held = ''; return json(200, {}); }
     if (route === `/sessions/${SESSION}/events`) { response.writeHead(200, { 'content-type': 'text/event-stream' }); response.write(':ok\n\n'); return undefined; }
     if (route === `/core/vault/${SESSION}/SHOP_KEY`) { state.saved = true; return json(200, { ok: true }); }
     if (route === `/sessions/${SESSION}/visit`) return json(200, {});
@@ -101,6 +118,11 @@ const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PAT
 test.after(async () => { await browser.close(); server.closeAllConnections(); server.close(); });
 
 const routes = () => state.calls.map((one) => one.route);
+const ACCOUNT = { shown: { who: 'account', state: 'waiting' }, signedIn: true };
+const CARD = { revision: 1, component: { id: 'pet', type: 'choice', authority: 'user_reply', title: 'Pet',
+  data: { prompt: 'Cat or dog?', options: [{ id: 'a', label: 'Cat' }, { id: 'b', label: 'Dog' }] } } };
+const APPROVAL = { id: 'run1', session_id: SESSION, agent_id: 'helper', status: 'waiting_approval',
+  pending: { id: 'p1', name: 'file_write', arguments: '{"path":"a.txt"}', call_id: 'c1' } };
 
 for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['desktop', { width: 1280, height: 800 }]]) {
   for (const colorScheme of ['light', 'dark']) {
@@ -135,13 +157,16 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       const field = page.locator('.chat-action-credential input');
       await field.waitFor();
       const warning = page.locator('.chat-action-credential .chat-action-warning');
-      await page.getByText('Waiting for you: ' + VISITOR.need).waitFor();
-      await shot(page, 'chat');
+      await shot(page, 'panel');
+      assert.equal(await page.getByRole('heading').innerText(), 'Claude <b> (unverified name) needs you');
       assert.match(await warning.innerText(), /visitor connection of Claude <b> \(address not checked\), not to an account of yours\..*Only continue if you started this yourself\./s);
       const [above, below] = [await warning.boundingBox(), await field.boundingBox()];
       assert.ok(above.y + above.height <= below.y && above.y >= 0, 'the warning stands above the field, in view');
       assert.ok(below.x >= 0 && below.x + below.width <= viewport.width && below.y + below.height <= viewport.height);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      const files = await page.evaluate(() => performance.getEntriesByType('resource').map((one) => new URL(one.name).pathname).filter((file) => file.startsWith('/web/')));
+      assert.deepEqual(files.filter((file) => /chat\/chat\.|transcript\/transcript|composer|vendor\/(?!fonts)/.test(file)), [], 'none of the chat is loaded');
+      assert.ok(files.length < 40, `${files.length} files`);
 
       // A reload in the same tab goes on without the link.
       await page.reload();
@@ -151,27 +176,54 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
 
       await field.fill('test-value');
       await page.getByRole('button', { name: 'Save' }).click();
-      await page.getByText('Shop key saved').waitFor();
-      await page.getByText('Nothing is waiting for you now. You can go back to Claude <b>.').waitFor({ timeout: 15_000 });
+      await page.getByRole('heading', { name: 'All done' }).waitFor();
+      await page.getByText('Go back to Claude <b> and say that you are done.').waitFor();
       await shot(page, 'done');
-      const refused = [...new Set(state.calls.filter((one) => !['/handover/inspect', '/handover/visit', '/auth/me'].includes(one.route) && one.bearer !== 'Bearer wahp_test').map((one) => one.route))];
-      assert.deepEqual(refused, [], 'every call of the chat carries the page credential');
+
+      // The whole chat, on request.
+      state.saved = false;
+      await page.getByRole('button', { name: 'Open the full chat' }).click();
+      await page.getByText('Waiting for you: ' + VISITOR.need).waitFor();
+      await page.getByText('I need the key of your shop.').waitFor();
+      await field.waitFor();
+      await shot(page, 'chat');
+      const unproven = [...new Set(state.calls.filter((one) => !['/handover/inspect', '/handover/visit', '/auth/me'].includes(one.route) && one.bearer !== 'Bearer wahp_test').map((one) => one.route))];
+      assert.deepEqual(unproven, [], 'every call carries the page credential');
       assert.deepEqual(page.errors, []);
     });
 
-    test(`${name}, ${colorScheme}: a person with an account is sent to the app`, async (t) => {
-      const page = await open(t, { shown: { who: 'account', state: 'waiting' }, signedIn: true });
-      const button = page.getByRole('button', { name: 'Open the chat' });
-      await button.waitFor();
+    test(`${name}, ${colorScheme}: a signed-in person answers a question at once and can go to the chat`, async (t) => {
+      const page = await open(t, { ...ACCOUNT, card: CARD });
+      await page.getByText('Cat or dog?').waitFor();
       await shot(page, 'account');
-      await button.click();
-      await page.waitForURL(`${origin}/app?session_id=${SESSION}`);
-      assert.deepEqual(routes(), ['/handover/inspect', '/auth/me', '/handover/open']);
+      assert.equal(await page.getByRole('heading').innerText(), 'Claude <b> needs you');
+      assert.deepEqual(routes(), ['/handover/inspect', '/auth/me', '/handover/open', `/sessions/${SESSION}`]);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      const full = page.getByRole('link', { name: 'Open the full chat' });
+      assert.equal(await full.getAttribute('href'), '/app?session_id=' + SESSION);
+      assert.ok((await full.boundingBox()).height >= 44);
+      // Without the link's help: the address no longer holds it.
+      await page.reload();
+      await page.getByText('Dog', { exact: true }).click();
+      await page.getByRole('button', { name: 'Submit' }).click();
+      await page.getByRole('heading', { name: 'All done' }).waitFor();
+      assert.deepEqual(state.calls.find((one) => one.route.endsWith('/pet/answer')).body.answer, { option_id: 'b' });
+      assert.equal(await page.getByText('Cat or dog?').isVisible(), false);
+      // What is asked next appears by itself.
+      state.approval = APPROVAL;
+      await page.getByRole('button', { name: 'Approve' }).waitFor();
+      await shot(page, 'approval');
+      await page.getByRole('button', { name: 'Approve' }).click();
+      await page.getByRole('heading', { name: 'All done' }).waitFor();
+      state.held = 'stop1';
+      await page.getByRole('button', { name: 'Let Claude <b> continue' }).click();
+      await page.getByRole('heading', { name: 'All done' }).waitFor();
+      assert.deepEqual(page.errors, []);
     });
 
     test(`${name}, ${colorScheme}: a signed-out person signs in first, and the link is spent after that`, async (t) => {
-      const page = await open(t, { shown: { who: 'account', state: 'waiting' }, signedIn: false });
-      await page.getByRole('button', { name: 'Open the chat' }).click();
+      const page = await open(t, { ...ACCOUNT, signedIn: false, card: CARD });
+      await page.getByRole('button', { name: 'Sign in' }).click();
       const user = page.locator('#login-username');
       await user.waitFor();
       await shot(page, 'sign-in');
@@ -180,7 +232,7 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       await user.fill('someone');
       await page.locator('#login-password').fill('any words');
       await page.locator('#login-submit').click();
-      await page.waitForURL(`${origin}/app?session_id=${SESSION}`);
+      await page.getByText('Cat or dog?').waitFor();
       assert.equal(routes().filter((route) => route === '/handover/open').length, 1);
       assert.equal(await page.evaluate(() => sessionStorage.getItem('webagent.handover.link')), null);
     });
@@ -216,18 +268,16 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     await page.getByText('This link is not valid.').waitFor();
   });
 
-  // The page's own code first, then the chat's first file after it.
-  for (const missing of ['**/web/chat/chat.js', '**/web/chat/chat.html*']) {
-    test(`${name}: a chat that cannot be loaded (${missing}) says so and is tried again without the link`, async (t) => {
+  // The page's own code, then a file of the whole chat.
+  for (const [missing, press] of [['**/web/chat/session/outside-chat.js', 'Open'], ['**/web/chat/chat.html*', 'Open the full chat']]) {
+    test(`${name}: a file that cannot be loaded (${missing}) is said and tried again without the link`, async (t) => {
       const page = await visit(t);
       await page.route(missing, (route) => route.abort());
       await page.getByRole('button', { name: 'Open' }).click();
+      if (press !== 'Open') await page.getByRole('button', { name: press }).click();
       const again = page.getByRole('button', { name: 'Try again' });
       await again.waitFor();
-      await page.getByRole('heading', { name: 'The chat could not be loaded' }).waitFor();
-      // The same after a reload.
-      await page.reload();
-      await again.waitFor();
+      await page.getByRole('heading', { name: 'The page could not be loaded' }).waitFor();
       await page.unroute(missing);
       await again.click();
       await page.locator('.chat-action-credential input').waitFor();
@@ -235,10 +285,19 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     });
   }
 
+  test(`${name}: nothing waiting, and a chat of another account`, async (t) => {
+    let page = await visit(t, ACCOUNT);
+    await page.getByRole('heading', { name: 'Nothing is waiting for you' }).waitFor();
+    await page.getByText('You can go back to Claude <b>.').waitFor();
+    page = await visit(t, { ...ACCOUNT, elsewhere: true });
+    await page.getByText('It was deleted or belongs to another account.').waitFor();
+  });
+
   test(`${name}: text typed but not sent is not kept in the browser`, async (t) => {
     const page = await visit(t);
     await page.getByRole('button', { name: 'Open' }).click();
-    await page.locator('.chat-action-credential input').waitFor();
+    await page.getByRole('button', { name: 'Open the full chat' }).click();
+    await page.locator('.composer-input').waitFor({ state: 'attached' });
     // The credential card covers the composer.
     await page.locator('.composer-input').evaluate((field) => {
       field.value = 'not sent';

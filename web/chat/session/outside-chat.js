@@ -6,6 +6,35 @@ import { createChatAction } from '../core/chat-action-panel.js';
 
 const STYLES = new URL('./outside-chat.css', import.meta.url).href;
 
+function styles() {
+  if (document.querySelector(`link[href="${STYLES}"]`)) return;
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: STYLES }));
+}
+
+/** The card that lets NAME go on after the person's Stop, for the standing request `held`. */
+export function continueCard({ name, sessionId, held, request, refresh }) {
+  styles();
+  const release = async () => {
+    const button = card.querySelector('button'), message = card.querySelector('.chat-action-message');
+    button.disabled = true;
+    try {
+      await request(`/outside-agents/chats/${encodeURIComponent(sessionId)}/continue`, 'POST', { request_id: held });
+      refresh();
+    } catch (error) {
+      message.textContent = error?.message || 'This did not work. Try again.';
+      message.setAttribute('role', 'alert');
+      button.disabled = false;
+    }
+  };
+  const card = createChatAction({
+    title: `You stopped ${name}`,
+    message: `${name} can start nothing new here or in its other chats until you let it continue.`,
+    actions: [{ label: `Let ${name} continue`, kind: 'approve', run: release }],
+  });
+  card.classList.add('outside-held');
+  return card;
+}
+
 export function mountOutsideChat({ composer, band, list, sessionId, request, canControl, refresh, placePanels }) {
   let name = '', direct = false, unread = new Set(), held = '', card = null, plain = null, line = null;
   const field = () => composer.querySelector('.composer-input');
@@ -25,18 +54,6 @@ export function mountOutsideChat({ composer, band, list, sessionId, request, can
       else if (!label) row.append(Object.assign(document.createElement('p'), { className: 'outside-unread', textContent: 'Not read yet' }));
     }
   };
-  const release = async () => {
-    const button = card.querySelector('button'), message = card.querySelector('.chat-action-message');
-    button.disabled = true;
-    try {
-      await request(`/outside-agents/chats/${encodeURIComponent(sessionId)}/continue`, 'POST', { request_id: held });
-      refresh();
-    } catch (error) {
-      message.textContent = error?.message || 'This did not work. Try again.';
-      message.setAttribute('role', 'alert');
-      button.disabled = false;
-    }
-  };
   const hold = (next) => {
     if (next === held) return;
     held = next;
@@ -45,12 +62,7 @@ export function mountOutsideChat({ composer, band, list, sessionId, request, can
     // Nothing is read while it is held; the card says so instead.
     if (line) line.hidden = Boolean(held);
     if (!held) return;
-    card = createChatAction({
-      title: `You stopped ${name}`,
-      message: `${name} can start nothing new here or in its other chats until you let it continue.`,
-      actions: [{ label: `Let ${name} continue`, kind: 'approve', run: release }],
-    });
-    card.classList.add('outside-held');
+    card = continueCard({ name, sessionId, held, request, refresh });
     band.append(card);
   };
   return {
@@ -60,9 +72,7 @@ export function mountOutsideChat({ composer, band, list, sessionId, request, can
       const agent = data.outside && data.session?.outside_agent;
       if (!agent) return;
       if (!name) {
-        if (!document.querySelector(`link[href="${STYLES}"]`)) {
-          document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: STYLES }));
-        }
+        styles();
         name = agent.name || 'the outside agent';
         direct = agent.way === 'mcp_tools';
         if (direct) {

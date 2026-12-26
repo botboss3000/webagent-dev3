@@ -25,9 +25,10 @@ function ensureStyles() {
 /**
  * Mounts panels for `sessionId`. `band` is the progress band's #chat-above-pill, `list` the
  * transcript's inner list. `runs(items)` draws approval and recovery cards, `components(items)`
- * the presented panels; `refresh()` asks the session for a fresh snapshot after a decision.
+ * the presented panels; `refresh()` asks the session for a fresh snapshot after a decision. `files`
+ * is false on a page without a composer, which could not send any with an answer.
  */
-export function mountPanels({ surface, band, list, sessionId, client, refresh, transcript, request = api }) {
+export function mountPanels({ surface, band, list, sessionId, client, refresh, transcript, request = api, files = true }) {
   ensureStyles();
   const host = document.createElement('div');
   host.id = 'chat-action-panel';
@@ -135,10 +136,10 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
       body.append(buildReplyForm({
         fields, paged: !reply && data.paged === true, state, values, comments, dismiss,
         // A panel's + stages files with the composer's attachments; they go out with the answer.
-        addFiles: async (files) => {
-          surface.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files } }));
+        addFiles: files && (async (chosen) => {
+          surface.dispatchEvent(new CustomEvent('chat:attach-files', { detail: { files: chosen } }));
           return surface.chatAttachments?.count() || 0;
-        },
+        }),
         send: async (answers) => {
           const submitted = reply
             ? { option_id: options.find((option) => option.label === answers[0].value)?.id }

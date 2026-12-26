@@ -275,8 +275,7 @@ Refusals, always `{error, code}`:
 
 - Order of checks: shape, digest, end, expiry, use, connection live, request waiting. `inspect` never spends, so mail scanners and link previews do no harm.
 - Spending is one statement: `UPDATE handover_links SET used_at=? WHERE token_hash=? AND used_at IS NULL AND ended_at IS NULL AND expires_at>? RETURNING …`.
-- A person signed in with another account lands on `/app?session_id=…` and gets the app's existing answer "This chat isn't available. It was deleted or
-  belongs to another account." (`web/shell/open-chat.js` `UNAVAILABLE`).
+- A person signed in with another account is told that the chat was deleted or belongs to another account; the link is spent.
 - `visit` and `open` require a JSON body and the app's own `Origin`. `visit` also refuses unless the account is still a guest, and issues the page credential in the same `app.db`
   transaction, ending earlier page credentials of that chat. Limits: the address limit for `/api/` paths plus 10 tries a minute per link digest
   (`request_limits.rs:68 count`).
@@ -291,15 +290,18 @@ Visitor: card "NAME (unverified name) needs you", the agent's name, the need, "O
 **Above every credential and Git access field on this page:** "What you type here goes to the visitor connection of NAME (ADDRESS, or: address not checked), not to an account of yours. Whoever sent you this link can then use it through that connection. Only continue if you started this yourself." The page adds this line; the panel itself is the app's own.
 Reason: the holder of a visitor connection can send its link to a stranger, and the page stands on the app's own address (risk 10 of the overview, question 8).
 
-After "Open" the credential goes to `sessionStorage` and the page mounts the ordinary chat: `mountChat(host, 'mobile' | 'desktop', agent, transport)`
-(`web/chat/chat.js`) with the transport shape of the website widget (`web/embed/embed-app.js:215-228`: `request`, `createStream` over `createFetchStream`, `resolveAsset`,
-`connect:false`), then `host.attachChat(row)`. The approval, credential, form and Git panels are the existing ones and appear by themselves.
-The chat's files are loaded only after "Open". The transport sets `keepCopy: false`, so neither the chat nor text typed but not sent is kept in this browser's own storage.
-When the chat cannot be loaded, the page says so and offers "Try again", which reloads it: the link is not needed again.
-A reload in the same tab continues; closing the tab ends access. Above the chat a bar shows "Waiting for you: NEED", then "Nothing is waiting for you now. You can go back to NAME."
+**The page shows only what waits, not the chat** (user, 2026-12-25: fast and light). After "Open" the credential goes to `sessionStorage`, and `web/handover/panel-page.js` draws the waiting approval, credential, Git access or website panel, question, or "Let NAME continue" with the chat's own panels
+(`web/chat/panels/panels.js`, `web/chat/session/outside-chat.js` `continueCard`). It loads none of the chat's files and reads `GET /sessions/{id}?view=panels`, which reads no message. It reads again after every answer and every 4 seconds while the page is looked at, so what is asked next appears by itself; when nothing waits any more it says "All done. Go back to NAME and say that you are done."
+Files cannot be added to an answer here; that needs the full chat.
 
-Person with an account: the card says "An assistant you connected needs you. Open the chat to see what it needs." (no name: nobody has signed in yet) with "Open the chat". Somebody who is signed out, or a guest, signs in on this page first: the app would open them on the onboarding agent's chat, with the link spent. The link waits in this tab's
-storage meanwhile, and the page goes on by itself afterwards. Then it goes to `/app?session_id=…`; no new `/app` parameter is needed. The step through our own page also avoids a trap: the sign-in cookie is SameSite=Strict and is not sent when another site opens `/app` directly; coming from `/handover` it is.
+"Open the full chat": for a visitor `web/handover/full-chat.js` then loads the ordinary chat into the same page: `mountChat(host, 'mobile' | 'desktop', agent, transport)`
+(`web/chat/chat.js`) with the transport shape of the website widget (`web/embed/embed-app.js`: `request`, `createStream` over `createFetchStream`, `resolveAsset`,
+`connect:false`), then `host.attachChat(row)`. The transport sets `keepCopy: false`, so neither the chat nor text typed but not sent is kept in this browser's own storage.
+Above the chat a bar shows "Waiting for you: NEED", then "Nothing is waiting for you now. You can go back to NAME."
+When a file cannot be loaded, the page says so and offers "Try again", which reloads it: the link is not needed again. A reload in the same tab continues; closing the tab ends access.
+
+Person with an account: signed in, the panel shows at once, without a press; the link is spent then, and a reload in the same tab goes on. "Open the full chat" goes to `/app?session_id=…`. Somebody who is signed out, or a guest, first sees "An assistant you connected needs you. Sign in to see what it needs." (no name: nobody has signed in yet). The link waits in this tab's
+storage until then, unspent. Signed in with another account, the page says that the chat is not available. The page also avoids a trap: the sign-in cookie is SameSite=Strict and is not sent when another site opens `/app` directly; to requests from `/handover` it is.
 
 The three cards that say "Tell the agent …" (`chat-action-panel.js:197, 233, 311`) are corrected in F1 for every chat. The composer of a direct chat says "Message NAME" with the line "NAME reads this with its next step."
 A direct call writes no message, so its question and its line of tool calls belong to no message of the chat. The page shows a question after what the person had typed when it was asked, else first of all (`web/chat/transcript/placement.js`), and the calls after what the person had typed when they began (`web/chat/elements/index.js`, for administrators as everywhere; the newest 2,000 journal steps when the page opens). `web/chat/session/outside-chat.js` marks the list (`data-direct`).

@@ -1,4 +1,4 @@
-/* The page behind an outside agent's link: one card, then the visitor's chat. The same at every
+/* The page behind an outside agent's link: one column with what waits, and the visitor's whole chat. The same at every
    width; only the chat's own layout differs (chat-shell.json). */
 
 body {
@@ -49,9 +49,35 @@ body {
   display: none;
 }
 
+.handover-card h1:focus {
+  outline: none;
+}
+
+/* The chat's own cards, over the page's width. */
+.handover-panels[hidden],
+.handover-card p:empty {
+  display: none;
+}
+
+.handover-panels :is(.chat-panel-card, #chat-action-panel) {
+  padding-inline: 0;
+}
+
+.handover-panels :is(.chat-panel-card, .chat-panel-card > .chat-action, #chat-action-panel .chat-action) {
+  width: 100%;
+  max-width: 100%;
+  margin-inline: 0;
+}
+
+.handover-full {
+  display: grid;
+  gap: var(--space-2);
+}
+
 .handover-card .btn {
   min-height: 44px;
   font-size: 15px;
+  text-decoration: none;
 }
 
 .handover-chat {

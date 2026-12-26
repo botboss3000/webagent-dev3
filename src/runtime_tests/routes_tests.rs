@@ -731,6 +731,24 @@ async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["session"], full["session"]);
     assert_eq!(body["session"]["id"], sid);
+    // What waits for the person, without a message; the same parts as in the full snapshot.
+    let panels = format!("/api/v3/sessions/{sid}?view=panels");
+    assert_eq!(
+        read_json(&app, &panels, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, waits) = read_json(&app, &panels, Some(&cookie)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        waits.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["access", "app_view", "components", "runs", "session"]
+    );
+    assert_eq!(waits["session"], full["session"]);
+    assert_eq!(waits["app_view"], full["app_view"]);
+    assert_eq!(
+        (&waits["runs"], &waits["components"]),
+        (&json!([]), &json!([]))
+    );
     // A chat this caller cannot see: the full snapshot's 404, not an empty row.
     let missing = format!("/api/v3/sessions/{}?view=summary", uuid());
     assert_eq!(
