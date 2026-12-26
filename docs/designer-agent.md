@@ -55,6 +55,9 @@ light/dark pair. Mixing both is a value Save refuses; changing one colour of a p
 look, the page lays it over the draft; Save validates the whole draft again, and a refusal names the setting and
 keeps the draft. Save's own merge is unchanged.
 
+Planned: opening the Designer to agent owners who are not administrators, with a free settings matcher first and
+the person using it paying, is described in `docs/roadmap/designer-for-members.md`.
+
 ## App setting
 
 `config/system/designer.json` `{"enabled": true | false}` (descriptor `designer.enabled`, layer `app`;
