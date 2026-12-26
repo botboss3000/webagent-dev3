@@ -1,7 +1,7 @@
 {
   "_instructions": "The Designer the Chat designer's Ask tab talks to (docs/designer-agent.md): the built-in agent shared_designer. enabled false hides the Ask tab. audience says who may use it while on: \"administrators\" (the default; missing or unknown also means administrators) or \"everyone\" (every person, on agents they manage).",
-  "enabled": false,
   "audience": "administrators",
+  "enabled": true,
   "member_pictures_per_day": 3,
   "member_pictures_per_week": 9
 }
