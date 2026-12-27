@@ -133,7 +133,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.9.0', browser);
+    assert.equal(manifest.version, '0.10.0', browser);
   }
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);
@@ -230,7 +230,7 @@ test('Firefox collects dialogs and popups without injecting scripts', () => {
   assert.doesNotMatch(collect, /files:/);
   // dialogs.js (the page's own world) only where the core allows it; injecting at all only where
   // the overlay may be.
-  assert.match(source, /if \(await pageWorldAllowed\(tabId\)\) \{\n    await chrome\.scripting\.executeScript\(\{target: \{tabId\}, files: \['dialogs\.js'\]/);
+  assert.match(source, /if \(await pageWorldAllowed\(tabId\)\) \{\n    await chrome\.scripting\.executeScript\(\{injectImmediately: true, target: \{tabId\}, files: \['dialogs\.js'\]/);
   assert.ok(source.indexOf('if (!await mayRun(tabId))') < source.indexOf('await injectAll(tabId);\n        continue;'));
   assert.match(source, /takePopups: async tabId => await collect\(tabId, 'takePopups'\)/);
   assert.match(source, /await collect\(tabId, 'takeDialogs'\)/);
@@ -258,4 +258,32 @@ test('a page loading during the take-over is marked before dialogs.js goes in', 
 test('afterAction keeps the dialogs of both page reads', () => {
   const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   assert.match(core, /const dialogs = \[\.\.\.result\.dialogs \|\| \[\], \.\.\.again\.dialogs \|\| \[\]\];/);
+});
+
+test('reads and opens wait for loading and say when it did not finish', () => {
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  const read = core.slice(core.indexOf("if (action === 'read')"), core.indexOf("if (action === 'read')") + 900);
+  assert.ok(read.indexOf('await driver.settle(tab.id)') < read.indexOf('await read(tab.id'));
+  assert.match(read, /if \(loaded !== true && !text\.text\.trim\(\)\)/);
+  assert.match(core, /return loading\(await page\(tab\.id, rules\), loaded\);/);
+  for (const name of ['driver-cdp.js', 'driver-dom.js']) {
+    const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
+    assert.match(source, /return settleLoad\(\{tab: tabId,\n    status: async \(\) => \(await chrome\.tabs\.get\(tabId\)\)\.status,/, name + ' waits for the tab itself');
+  }
+  // Each wait is followed by the take-over check, so nothing from a taken tab is returned.
+  assert.equal(core.split('await refuseIfTaken();').length - 1, 4);
+  assert.match(core, /const from = samePage \? undefined : await driver\.documentId\(tab\.id\)/);
+  const dom = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(dom, /executeScript\(\{target/, 'every Firefox script runs at once');
+});
+
+test('both reads list unmarked clickables and limit a read to an open modal (probe.js)', () => {
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  const page = readFileSync(new URL('./page.js', import.meta.url), 'utf8');
+  assert.match(cdp, /clickable "\$\{label\}"/); assert.match(page, /clickable "\$\{label\}"/);
+  assert.match(cdp, /p\.clickables\(\)/); assert.match(page, /__webagentProbe\.clickables\(\)/);
+  assert.match(cdp, /MODAL_NOTE/); assert.match(page, /MODAL_NOTE/);
+  // No new debugger command: the elements are fetched with Runtime.evaluate (guard.js COMMANDS).
+  assert.doesNotMatch(cdp, /Runtime\.getProperties/);
+  assert.match(cdp, /delete window\.__webagentMarked/);
 });

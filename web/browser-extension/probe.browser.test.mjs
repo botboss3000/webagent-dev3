@@ -33,6 +33,40 @@ const PAGES = {
   namedTab: '<span role=tab id=t aria-label="Order history" style="display:inline-block;padding:8px 16px"><a id=inner href="#">Orders</a></span>',
   smooth: '<style>html{scroll-behavior:smooth}</style><div style="height:3000px"></div><button id=t>Below</button>',
   zero: '<button id=t style="width:0;height:0;padding:0;border:0"></button>',
+  clickables: `<div id=a style="cursor:pointer">Open orders</div>
+    <div id=b onclick="1">Archive</div>
+    <div id=c style="cursor:pointer"><span id=c1>Nested</span> <span id=c2 style="cursor:pointer">text</span></div>
+    <div id=d style="cursor:pointer">${'long '.repeat(30)}</div>
+    <button id=e style="cursor:pointer">Real button</button>
+    <a href="#" id=f><span id=f1 style="cursor:pointer">In a link</span></a>
+    <div id=g style="cursor:pointer;display:none">Hidden</div>
+    <div id=h style="cursor:pointer"><button>Has a control</button></div>
+    <p id=i>Plain text</p>`,
+  modal: `<button id=out>Behind</button><dialog id=dlg><p>Sure?</p><button id=in>Yes</button></dialog>
+    <script>document.getElementById('dlg').showModal()</script>`,
+  ariaModal: `<button id=out>Behind</button><div role=dialog aria-modal=true id=dlg><button id=in>Yes</button></div>`,
+  roles: `<main><div id=a style="cursor:pointer">In main</div></main>
+    <div role=region><div id=b onclick="1"><span role=img aria-label="star">*</span> With icon</div></div>
+    <div role=dialog><div id=c style="cursor:pointer">In dialog</div></div>
+    <div role=presentation id=d style="cursor:pointer">Presentation</div>
+    <div role=button><div id=e style="cursor:pointer">In a button</div></div>`,
+  nested: `<div id=card onclick="1" style="width:300px;height:120px;position:relative">Order 5
+    <div id=del onclick="1" style="position:absolute;left:100px;top:30px;width:100px;height:60px">Delete</div></div>`,
+  names: `<div id=a style="cursor:pointer">Shown<span style="display:none"> secret</span></div>
+    <div id=b style="cursor:pointer;width:30px;height:30px" aria-label="Close"></div>
+    <div id=c style="cursor:pointer;width:30px;height:30px" title="Menu"></div>`,
+  closedModals: `<div aria-modal=true role=dialog id=o0 style="opacity:0;position:fixed;inset:0"><button>Hidden 1</button></div>
+    <div aria-modal=true role=dialog id=off style="position:fixed;left:-2000px;top:0;width:300px;height:200px"><button>Hidden 2</button></div>
+    <div aria-modal=true role=dialog id=pe style="pointer-events:none;position:fixed;left:0;top:0;width:300px;height:200px"><button>Hidden 3</button></div>
+    <button id=main>Main page</button>`,
+  stacked: `<div aria-modal=true role=dialog id=low style="position:fixed;left:20px;top:20px;width:300px;height:200px;background:#eee;z-index:2"><button>Low</button></div>
+    <div aria-modal=true role=dialog id=high style="position:fixed;left:40px;top:40px;width:300px;height:200px;background:#ccc;z-index:5"><button>High</button></div>
+    <div aria-modal=true role=dialog id=under style="position:fixed;left:40px;top:40px;width:300px;height:200px;background:#aaa;z-index:1"><button>Under</button></div>`,
+  menuOutside: `<div aria-modal=true role=dialog id=dlg style="position:fixed;left:20px;top:20px;width:400px;height:200px;background:#eee;z-index:3">
+      <input id=date aria-label=Date></div>
+    <div role=listbox id=list style="position:absolute;left:30px;top:150px;width:200px;height:200px;background:#fff;z-index:10">
+      <div role=option>Monday</div></div>
+    <div id=page style="position:absolute;left:0;top:400px">Page behind</div>`,
 };
 
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || undefined});
@@ -119,6 +153,46 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
   await check(`${tag} control without size: refused as hidden`, async () => {
     await load(PAGES.zero); const r = await aim();
     assert.equal(r.hidden, true);
+  });
+  await check(`${tag} clickables: pointer or onclick, short text, no role, outermost only`, async () => {
+    await load(PAGES.clickables);
+    const found = await page.evaluate(() => window.__webagentProbe.clickables().map(el => el.id + ':' + window.__webagentProbe.clickableName(el)));
+    assert.deepEqual(found, ['a:Open orders', 'b:Archive', 'c:Nested text']);
+  });
+  const modalOf = () => page.evaluate(() => { const m = window.__webagentProbe.modal(); return m && [m.el.id, ...m.extras.map(e => e.id)]; });
+  const found = () => page.evaluate(() => window.__webagentProbe.clickables().map(el => el.id + ':' + window.__webagentProbe.clickableName(el)));
+  await check(`${tag} modal: an open <dialog> from showModal, or aria-modal; none otherwise`, async () => {
+    await load(PAGES.free);
+    assert.equal(await modalOf(), null);
+    await page.setContent(PAGES.modal); await page.addScriptTag({content: probe});
+    assert.deepEqual(await modalOf(), ['dlg']);
+    await load(PAGES.ariaModal);
+    assert.deepEqual(await modalOf(), ['dlg']);
+  });
+  await check(`${tag} modal: closed aria-modal (transparent, off-screen, click-through) hides nothing`, async () => {
+    await load(PAGES.closedModals); assert.equal(await modalOf(), null);
+  });
+  await check(`${tag} modal: of stacked aria-modal dialogs the one on top`, async () => {
+    await load(PAGES.stacked); assert.deepEqual(await modalOf(), ['high']);
+  });
+  await check(`${tag} modal: an option list the dialog opened in <body> is read with it`, async () => {
+    await load(PAGES.menuOutside); assert.deepEqual(await modalOf(), ['dlg', 'list']);
+  });
+  await check(`${tag} clickables: inside main, a region or a dialog; holding an icon; not inside a button`, async () => {
+    await load(PAGES.roles);
+    assert.deepEqual(await found(), ['a:In main', 'b:* With icon', 'c:In dialog', 'd:Presentation']);
+  });
+  await check(`${tag} clickables: nested ones are both listed; the card is never pressed on Delete`, async () => {
+    await load(PAGES.nested);
+    assert.deepEqual(await found(), ['card:Order 5 Delete', 'del:Delete']);
+    const r = await page.evaluate(() => window.__webagentProbe.aim(document.getElementById('card')));
+    // A1's rule: a free point of the card, or refused; never a point where Delete would be pressed.
+    if (r.x != null) assert.equal(await at(r), 'card', JSON.stringify(r));
+    else assert.ok(r.inner || r.covered, JSON.stringify(r));
+  });
+  await check(`${tag} clickables: named by visible text, else aria-label or title`, async () => {
+    await load(PAGES.names);
+    assert.deepEqual(await found(), ['a:Shown', 'b:Close', 'c:Menu']);
   });
   await check(`${tag} changes: the overlay host's own changes do not count, the page's do`, async () => {
     await load(PAGES.free);

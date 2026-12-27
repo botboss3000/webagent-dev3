@@ -10,7 +10,7 @@
   const real = {alert: window.alert, confirm: window.confirm, prompt: window.prompt};
   const tell = (type, message) => document.dispatchEvent(new CustomEvent('webagent-dialog',
     {detail: JSON.stringify({type, message: String(message ?? '')})}));
-  const person = () => document.documentElement.hasAttribute('data-webagent-user');
+  const person = () => document.documentElement?.hasAttribute('data-webagent-user') === true;
   const answer = {alert: undefined, confirm: false, prompt: null};
   for (const type of ['alert', 'confirm', 'prompt']) {
     window[type] = function (...args) {

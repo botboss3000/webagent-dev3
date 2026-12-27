@@ -2,6 +2,7 @@
 // Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
 // from the user's own mouse and keyboard.
 import {COMMANDS, dialogAnswer} from './guard.js';
+import {settleLoad} from './settle.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
 const WORLD = 'webagent-overlay';
@@ -11,6 +12,9 @@ const INTERACTIVE = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox
   'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'switch', 'slider', 'spinbutton',
   'listbox', 'treeitem']);
 
+// Controls whose items are controls of their own, read as well.
+const CONTAINERS = new Set(['listbox']);
+const MODAL_NOTE = '(The rest of the page is hidden behind this dialog: it cannot be used until the dialog closes.)';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const failure = message => new Error(message);
 
@@ -86,11 +90,21 @@ async function evaluate(tabId, expression) {
   return result.value;
 }
 
-async function settle(tabId) {
-  for (let i = 0; i < 60; i += 1) {
-    if (await evaluate(tabId, 'document.readyState').catch(() => '') === 'complete') return;
-    await sleep(250);
-  }
+// Waits until the tab has loaded (settle.js settleLoad); true once it has. The tab's own status
+// counts too: a new tab's first document (about:blank) is complete before the address starts loading.
+const waited = new Map();
+const LOAD_STATE = `({ready: document.readyState, doc: performance.timeOrigin,
+  text: (document.body?.innerText || '').trim().length,
+  shape: document.getElementsByTagName('*').length + ':' + (document.body?.innerText || '').length})`;
+// The id settle() compares (`from`): the document's time origin.
+async function documentId(tabId) {
+  return (await inWorld(tabId, 'performance.timeOrigin').catch(() => null))?.result?.value;
+}
+function settle(tabId, from) {
+  return settleLoad({tab: tabId,
+    status: async () => (await chrome.tabs.get(tabId)).status,
+    pending: async () => { const t = await chrome.tabs.get(tabId); return !!t.pendingUrl && t.pendingUrl !== t.url; },
+    state: async () => (await inWorld(tabId, LOAD_STATE)).result?.value ?? null}, waited, from);
 }
 
 // The document a tab's refs came from: backend node ids start again on a new document, so a
@@ -240,6 +254,39 @@ async function navigate(tabId, url) {
   await cdp(tabId, 'Page.navigate', {url});
 }
 
+// probe.js's unmarked clickable elements and open modal (shared with Firefox's read), as backend
+// node ids: {clickable: Map(id -> name), modal: id or null, extras: [id]}. The elements stay in the
+// extension's world (never marked in the page, which would see it), are fetched by index with
+// commands guard.js allows already, and are let go of afterwards.
+async function marked(tabId) {
+  const contextId = await world(tabId);
+  const {result} = await cdp(tabId, 'Runtime.evaluate', {contextId, returnByValue: true, expression:
+    `${probeSource}\n(() => { const p = window.__webagentProbe; const m = p.modal(); const c = p.clickables();
+      window.__webagentMarked = [m?.el || null, ...(m?.extras || []), ...c];
+      return {extras: m?.extras.length || 0, names: c.map(p.clickableName),
+        outer: c.map(el => c.some(other => other !== el && el.contains(other)))}; })()`});
+  const {extras: count = 0, names = [], outer = []} = result?.value || {};
+  const idOf = async index => {
+    const {result: item} = await cdp(tabId, 'Runtime.evaluate', {contextId, expression: `window.__webagentMarked[${index}]`});
+    return item?.objectId ? (await cdp(tabId, 'DOM.describeNode', {objectId: item.objectId})).node.backendNodeId : null;
+  };
+  try {
+    const modal = await idOf(0);
+    const extras = [];
+    for (let i = 1; i <= count; i += 1) extras.push(await idOf(i));
+    const clickable = new Map(), nested = new Set();
+    for (let i = 0; i < names.length; i += 1) {
+      const id = await idOf(1 + count + i);
+      if (id == null) continue;
+      clickable.set(id, names[i] || '');
+      if (outer[i]) nested.add(id);
+    }
+    return {clickable, nested, modal, extras: extras.filter(id => id != null)};
+  } finally {
+    await cdp(tabId, 'Runtime.evaluate', {contextId, expression: 'delete window.__webagentMarked'}).catch(() => {});
+  }
+}
+
 // The page's accessibility tree as text lines; each control is `[ref] role "name"`, where ref
 // is its backend node id. A frame's own tree is read where the frame sits; a frame in another
 // process (a cross-site frame) shows only its host.
@@ -255,11 +302,22 @@ async function read(tabId) {
     const {result} = await cdp(tabId, 'Runtime.evaluate', {expression: 'window.__webagentOverlay?.host', contextId: await world(tabId)});
     if (result.objectId) overlayNode = (await cdp(tabId, 'DOM.describeNode', {objectId: result.objectId})).node.backendNodeId;
   } catch { /* no overlay in this document yet */ }
+  const {clickable, nested, modal, extras} = await marked(tabId)
+    .catch(() => ({clickable: new Map(), nested: new Set(), modal: null, extras: []}));
   const walkFrame = async (frameId, depth) => {
     const {nodes} = await cdp(tabId, 'Accessibility.getFullAXTree', frameId ? {frameId} : {});
     const byId = new Map(nodes.map(node => [node.nodeId, node]));
     const walk = async (node, depth) => {
       if (!node || depth > 200 || (overlayNode != null && node.backendDOMNodeId === overlayNode)) return;
+      if (clickable.has(node.backendDOMNodeId)) {
+        const label = clickable.get(node.backendDOMNodeId);
+        names.set(node.backendDOMNodeId, `clickable "${label}"`);
+        lines.push(`[${node.backendDOMNodeId}] clickable "${label}"`);
+        // Clickables inside it are listed by themselves (CONTAINERS for the same reason).
+        if (!nested.has(node.backendDOMNodeId)) return;
+        for (const child of node.childIds || []) await walk(byId.get(child), depth + 1);
+        return;
+      }
       const role = node.role?.value || '';
       const name = (node.name?.value || '').replace(/\s+/g, ' ').trim();
       if (!node.ignored) {
@@ -279,12 +337,20 @@ async function read(tabId) {
           await frameNode(node.backendDOMNodeId, depth);
           return;
         }
-        // A heading without a computed name keeps its text in its children.
-        if (INTERACTIVE.has(role) || (role === 'heading' && name)) return;
+        // A heading without a computed name keeps its text in its children; a list of options or
+        // a tree lists its items as well.
+        if ((INTERACTIVE.has(role) && !CONTAINERS.has(role)) || (role === 'heading' && name)) return;
       }
       for (const child of node.childIds || []) await walk(byId.get(child), depth + 1);
     };
-    await walk(nodes[0], depth);
+    // With a modal open only it is read (the top document's own modal; frames read whole).
+    const shut = !frameId && modal != null ? nodes.find(node => node.backendDOMNodeId === modal) : null;
+    await walk(shut || nodes[0], depth);
+    if (shut) {
+      // What a dialog opened outside itself (an option list at the end of the page) is read too.
+      for (const id of extras) await walk(nodes.find(node => node.backendDOMNodeId === id), depth);
+      lines.push(MODAL_NOTE);
+    }
   };
   const frameNode = async (backendNodeId, depth) => {
     const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId});
@@ -308,7 +374,7 @@ export const driver = {
   init({userSignal, paused}) {
     chrome.debugger.onDetach.addListener(source => attached.delete(source.tabId));
     chrome.tabs.onRemoved.addListener(tabId => {
-      attached.delete(tabId); readFrom.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);
+      attached.delete(tabId); readFrom.delete(tabId); waited.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);
     });
     chrome.debugger.onEvent.addListener(async (source, method, params) => {
       if (method === 'Page.javascriptDialogOpening') {
@@ -332,5 +398,5 @@ export const driver = {
     return taken;
   },
   attached: tabId => attached.has(tabId),
-  attach, detach, overlay, settle, watch, changes, navigate, read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
+  attach, detach, overlay, settle, documentId, watch, changes, navigate, read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
 };

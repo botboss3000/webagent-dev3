@@ -10,6 +10,7 @@
   const INTERACTIVE = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio',
     'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'switch', 'slider', 'spinbutton',
     'listbox', 'treeitem']);
+  const MODAL_NOTE = '(The rest of the page is hidden behind this dialog: it cannot be used until the dialog closes.)';
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'WEBAGENT-OVERLAY']);
   const INPUT_ROLES = {button: 'button', submit: 'button', reset: 'button', image: 'button', checkbox: 'checkbox',
     radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox'};
@@ -104,6 +105,9 @@
   // same origin are read too; others show only their host.
   function read() {
     const lines = [], names = [];
+    // Shared with Chrome's read (probe.js): unmarked clickable elements, and the open modal.
+    const clickable = new Set(window.__webagentProbe.clickables());
+    const shut = window.__webagentProbe.modal();
     const walk = (node, depth) => {
       if (depth > 200) return;
       if (node.nodeType === Node.TEXT_NODE) {
@@ -112,6 +116,15 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || hidden(node)) return;
+      if (clickable.has(node)) {
+        const ref = refOf(node), label = window.__webagentProbe.clickableName(node);
+        names.push([ref, `clickable "${label}"`]);
+        lines.push(`[${ref}] clickable "${label}"`);
+        // Clickables inside it are listed by themselves.
+        if (![...clickable].some(other => other !== node && node.contains(other))) return;
+        for (const child of node.childNodes) if (child.nodeType === Node.ELEMENT_NODE) walk(child, depth + 1);
+        return;
+      }
       const kind = role(node);
       if (kind === 'presentation' || kind === 'none') { /* its children still count */ } else if (INTERACTIVE.has(kind)) {
         const label = name(node, kind);
@@ -120,6 +133,9 @@
         names.push([ref, `${kind} "${label}"`]);
         lines.push(`[${ref}] ${kind} "${label}"` + (shown ? ` value="${shown}"` : '')
           + (states.length ? ` (${states.join(', ')})` : ''));
+        // A list of options lists its items as well.
+        if (kind !== 'listbox') return;
+        for (const child of node.childNodes) walk(child, depth + 1);
         return;
       } else if (kind === 'heading') {
         const label = name(node, kind);
@@ -142,7 +158,13 @@
       const children = node.shadowRoot ? node.shadowRoot.childNodes : assigned.length ? assigned : node.childNodes;
       for (const child of children) walk(child, depth + 1);
     };
-    if (document.body) walk(document.body, 0);
+    if (shut) {
+      walk(shut.el, 0);
+      for (const extra of shut.extras) walk(extra, 0);
+      lines.push(MODAL_NOTE);
+    } else if (document.body) {
+      walk(document.body, 0);
+    }
     return {lines, names};
   }
 
@@ -302,14 +324,35 @@
     } catch { /* not ours */ }
   });
 
+  let personHas = false, rootWatch = null;
+  function markPerson() {
+    rootWatch?.disconnect(); rootWatch = null;
+    document.documentElement.toggleAttribute('data-webagent-user', personHas);
+  }
+  // How far the page has loaded, for the drivers' settle: readiness, the document (its time
+  // origin), and a sign that changes while it still builds (elements and visible text).
+  const loadState = () => ({ready: document.readyState, doc: performance.timeOrigin,
+    text: (document.body?.innerText || '').trim().length,
+    shape: document.getElementsByTagName('*').length + ':' + (document.body?.innerText || '').length});
+
   window.__webagentPage = {
+    loadState,
     readyState: () => document.readyState,
     watch: () => window.__webagentProbe.watch(),
     changes: () => window.__webagentProbe.changes(),
     scrollY: () => scrollY,
     overlay: (method, args) => {
       // Marks the take-over for dialogs.js, which leaves the person's dialogs alone.
-      if (method === 'user') document.documentElement.toggleAttribute('data-webagent-user', args[0] === true);
+      if (method === 'user') {
+        // A page that has only started loading has no root element yet: the latest value is set
+        // on it the moment it appears, before any script of the page runs.
+        personHas = args[0] === true;
+        if (document.documentElement) markPerson();
+        else if (!rootWatch) {
+          rootWatch = new MutationObserver(() => { if (document.documentElement) markPerson(); });
+          rootWatch.observe(document, {childList: true});
+        }
+      }
       window.__webagentOverlay?.[method]?.(...args);
     },
     takeDialogs: () => { const taken = dialogs; dialogs = []; return taken; },

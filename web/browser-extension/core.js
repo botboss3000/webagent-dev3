@@ -664,6 +664,20 @@ async function startWatch(tabId, rules) {
 
 // ---- Reading ----------------------------------------------------------------------------
 
+const NOT_STARTED = 'The new page has not started to show yet; read it again in a moment';
+// Whether `to` is `from` with only another #part: the browser keeps the document then.
+function sameDocument(from, to) {
+  try {
+    const a = new URL(from), b = new URL(to);
+    return a.hash !== b.hash && a.origin + a.pathname + a.search === b.origin + b.pathname + b.search;
+  } catch { return false; }
+}
+const STILL_LOADING = 'The page is still loading and shows nothing yet; read it again in a moment';
+// A result from a page that had not finished loading says so (settle.js settleLoad stopped early
+// or gave up): what it shows may still change.
+const loading = (result, loaded) => loaded === true ? result
+  : {...result, still_loading: 'The tab is still loading; this is what the page showed so far, and it may still change or be replaced'};
+
 const labels = new Map();
 
 async function read(tabId, offset = 0) {
@@ -688,10 +702,15 @@ async function act(args, rules) {
   }
 }
 
-async function actIn(args, rules) {
+// The person may take over while an action waits for a page; nothing from it is returned then.
+async function refuseIfTaken() {
   if (await session.get('paused')) {
     throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.');
   }
+}
+
+async function actIn(args, rules) {
+  await refuseIfTaken();
   const {action} = args;
   if (action === 'tabs') {
     const current = await session.get('current');
@@ -709,10 +728,12 @@ async function actIn(args, rules) {
     const tab = await openTab(args.url, rules.look.name, rules.confined);
     rememberRules(tab.id, rules);
     await driver.attach(tab.id);
-    await driver.settle(tab.id);
+    const loaded = await driver.settle(tab.id);
+    await refuseIfTaken();
+    if (loaded === 'old') throw failure(NOT_STARTED);
     // A redirect to a forbidden host lets go of the tab and says so.
     await guard(tab.id, 'navigate', rules);
-    return page(tab.id, rules);
+    return loading(await page(tab.id, rules), loaded);
   }
   // Checked at every action against where the tab is now; navigate's target was checked
   // above, so it may also lead off a page that left the list.
@@ -735,20 +756,35 @@ async function actIn(args, rules) {
   await shown(overlay('user', false));
   if (action === 'navigate') {
     await shown(overlay('caption', 'Opening ' + args.url));
-    await still();
+    const here = await still();
+    // The page being left is never reported as the new one (settle.js settleLoad): its id is
+    // taken first, except for an address on the same page (#part), which keeps its document.
+    const samePage = sameDocument(here.url, args.url);
+    const from = samePage ? undefined : await driver.documentId(tab.id).catch(() => undefined);
     await driver.navigate(tab.id, args.url);
-    await driver.settle(tab.id);
-    return page(tab.id, rules);
+    const loaded = await driver.settle(tab.id, from);
+    await refuseIfTaken();
+    if (loaded === 'old') throw failure(NOT_STARTED);
+    return loading(await page(tab.id, rules), loaded);
   }
   if (action === 'read') {
     await overlay('caption', 'Reading the page');
+    // A page still loading is waited for (settle.js settleLoad), never read as an empty page.
+    const loaded = await driver.settle(tab.id);
+    await refuseIfTaken();
     const before = await still();
-    const text = await read(tab.id, args.offset || 0);
+    // Still the page being left (a click led to a slow server): nothing of it is returned.
+    const text = loaded === 'old' ? {text: ''} : await read(tab.id, args.offset || 0);
+    if (loaded !== true && !text.text.trim()) {
+      // Firefox cannot close a dialog the page showed before dialogs.js ran; the page is then held.
+      throw failure(STILL_LOADING + (driver.name === 'Firefox'
+        ? '; in Firefox it may instead show a dialog the extension cannot close: if it still shows nothing, ask the person to close any dialog in that tab' : ''));
+    }
     // A page that moved during the read is not returned: it may be somewhere else now.
     const after = await still();
     if (after.url !== before.url) throw failure('The page changed while it was read; read again');
     const dialogs = await answeredDialogs(tab.id, rules);
-    return dialogs.length ? {...text, dialogs} : text;
+    return loading(dialogs.length ? {...text, dialogs} : text, loaded);
   }
   // A ref names a control of the agent's latest read of this tab, and nothing else: an older
   // read's ref may name another element now (Chrome reuses node ids across pages).

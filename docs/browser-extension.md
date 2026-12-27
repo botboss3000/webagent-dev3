@@ -96,6 +96,50 @@ download's files; the install page and `build.mjs` pack the same bytes.
   only read from pages where the extension's scripts already run, never by injecting them. Firefox does not ask "leave this page?" for the agent's input, which is not a real user
   action, so the page is simply left.
 
+## Reads while loading, unmarked controls and modals (0.10.0)
+
+- `open`, `navigate` and `read` wait for the tab to finish loading (`settleLoad` in `settle.js`); the
+  tab's own status counts, so a new tab no longer answers from its first blank document (0.9.0 and
+  earlier could return `open` with an empty address and title). A page that never finishes (a
+  hanging ad or request) is not waited for in full each time: the wait ends once the document is
+  interactive, shows text and has not changed for 2 s, and a document that already had one full
+  15 s wait gets 2 s at most. The page being left is never taken for the new one: navigate takes
+  its document's id first (not for a `#part` on the same page), and while that document still shows
+  neither shortcut applies; if the new page has not started to show after 15 s, navigate says so.
+  For a read, a complete document in a loading tab counts as the one being left only when Chrome
+  reports a pending address (`pendingUrl`); a read is then refused as for an empty page, without
+  the old page's contents. Otherwise it is the page (a finished page whose added frame never
+  answers keeps Chrome's tab loading): the read returns it with `still_loading` after the full wait,
+  and 2 s at most the next time. A navigation called off (the agent stayed on a page that asked
+  before leaving) is noticed after 1 s. A result from a page that has not finished says so in
+  `still_loading` and shows what the page had; a read of a page that still shows nothing is refused
+  with advice to read again, never returned as an empty page (in Firefox the refusal adds that the
+  page may show a dialog the extension cannot close). If the person took over during the wait, the
+  action is refused as at its start. Firefox's page scripts are injected at once
+  (`injectImmediately`), so they answer in a page that is still loading.
+- Reads list a control without a role as `[ref] clickable "text"` when it has an `onclick` attribute
+  or a pointer cursor its parent does not have, a name the person can see (its visible text up to 80
+  characters, else `aria-label` or `title`), no control inside and none around it, and a visible box
+  (`clickables()` in `probe.js`, shared by both reads; at most 200). Only interactive roles count as
+  controls, so one inside `main`, a region or a dialog is listed, and other roles on the element
+  itself (presentation, none) do not exclude it. One inside another is listed by itself as well, and
+  a click on the outer one follows the inner-control rule of clicks (a free point of it, never one
+  where the inner one would be pressed). Click handlers a page adds in its own script are invisible to
+  the extension; the pointer cursor is the sign such pages give. Chrome fetches these elements with
+  `Runtime.evaluate` only (no new debugger command) and lets go of them after each read. A list of
+  options (`listbox`) lists its options as well.
+- While a modal dialog is open, a read lists only the dialog and ends with a line saying the rest of
+  the page is hidden behind it until it closes (`modal()` in `probe.js`). A `<dialog>` opened with
+  `showModal()` counts as is. An `aria-modal=true` element counts only when it is really on top:
+  shown (opacity included), at least partly in the window, and the topmost element at the centre of
+  its visible part inside it, so a closed dialog kept transparent, off-screen or click-through hides
+  nothing; of several, the one on top. For such a dialog, positioned elements outside it that lie on
+  top of it (an option list or date picker added to the end of the page) are read with it. Frames
+  are read whole.
+- Known limit: in Firefox the take-over overlay reaches a new page only once it has loaded, so a
+  take-over the person starts while the page is still loading is seen only after that (Chrome sees
+  it at once). Planned first for the next release (registering the overlay at document start).
+
 ## App sites
 
 `content_scripts.matches` in both manifests lists the WebAgent sites a build can link to:

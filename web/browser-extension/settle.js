@@ -73,3 +73,47 @@ export function changeSummary(before, after, settled) {
   if (!visible) out.no_visible_change = 'No visible change was seen; this does not mean the action failed: read the page to check';
   return out;
 }
+
+// Before a read, open or navigate returns: waits until the tab and its document have loaded (true).
+// A page that never finishes (a hanging ad or request) is not waited for in full each time: the wait
+// ends early once the document is interactive, shows text and has not changed for STABLE_MS, and a
+// document that already had one full wait gets AGAIN_MS at most (false then: still loading).
+// The document being left is never taken for the new one: `from` is its id when navigate knows it,
+// and while it still answers (or, without `from`, while a complete document sits in a tab with a
+// pending navigation, Chrome only) neither shortcut applies; if the wait runs out then, 'old'
+// (the new page has not started to show). `page.status()` is the tab's own status, `page.state()`
+// page.js / probe loadState(); `waited` remembers per tab the document that had its full wait.
+export const LOAD_FULL_MS = 15000, LOAD_AGAIN_MS = 2000, STABLE_MS = 2000, CANCELLED_MS = 1000;
+export async function settleLoad(page, waited, from = undefined, now = () => Date.now(), wait = sleep) {
+  const start = now();
+  let doc, shape, since = start, leaving = false, completeSince;
+  for (;;) {
+    const status = await page.status().catch(() => null);
+    const state = await page.state().catch(() => null);
+    const old = state && from !== undefined && state.doc === from;
+    if (status === 'complete' && state?.ready === 'complete' && !old) return true;
+    // The old document, loaded, in a tab that stays complete for CANCELLED_MS: the navigation was
+    // called off (the agent stayed on a page that asked before leaving), so it is the page.
+    if (old && status === 'complete' && state.ready === 'complete') {
+      completeSince ??= now();
+      if (now() - completeSince >= CANCELLED_MS) return true;
+    } else completeSince = undefined;
+    // Without `from`, a complete document in a loading tab is the one being left only when a
+    // navigation is known to be pending (Chrome's pendingUrl); otherwise it may be a finished page
+    // with a frame that never answers, which is the page.
+    leaving = old || (from === undefined && state?.ready === 'complete' && status !== 'complete'
+      && await Promise.resolve(page.pending?.()).catch(() => false) === true);
+    if (state && !leaving) {
+      if (state.doc !== doc) { doc = state.doc; shape = undefined; }
+      if (state.shape !== shape) { shape = state.shape; since = now(); }
+      if (state.ready === 'interactive' && state.text > 0 && now() - since >= STABLE_MS) return false;
+    }
+    const limit = !leaving && doc !== undefined && waited.get(page.tab) === doc ? LOAD_AGAIN_MS : LOAD_FULL_MS;
+    if (now() - start >= limit) {
+      if (leaving) return 'old';
+      if (doc !== undefined) waited.set(page.tab, doc);
+      return false;
+    }
+    await wait(250);
+  }
+}

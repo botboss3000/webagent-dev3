@@ -3,20 +3,23 @@
 // script world of the agent's own tabs only. The overlay is injected beside it and comes back
 // on each new page of an agent tab, since there is no new-document hook.
 import {dialogAnswer} from './guard.js';
+import {settleLoad} from './settle.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const FILES = ['probe.js', 'page.js', 'overlay.js'];
+// Every script runs at once (injectImmediately), also in a page still loading: Firefox otherwise
+// holds it until the document is idle, so a read during loading would not answer at all.
 // dialogs.js goes only where the core allows changing the page's own world (pageWorld: a site
 // the agent may use); off the list the overlay still shows, out of the page's reach.
 // A page that loads while the person has control is marked as theirs (overlay and dialogs.js's
 // mark) before dialogs.js is added, so their own dialogs stay real on the new page too.
 const injectAll = async tabId => {
-  await chrome.scripting.executeScript({target: {tabId}, files: FILES});
+  await chrome.scripting.executeScript({injectImmediately: true, target: {tabId}, files: FILES});
   if (await isPaused()) {
-    await chrome.scripting.executeScript({target: {tabId}, func: () => window.__webagentPage?.overlay('user', [true])});
+    await chrome.scripting.executeScript({injectImmediately: true, target: {tabId}, func: () => window.__webagentPage?.overlay('user', [true])});
   }
   if (await pageWorldAllowed(tabId)) {
-    await chrome.scripting.executeScript({target: {tabId}, files: ['dialogs.js'], world: 'MAIN'});
+    await chrome.scripting.executeScript({injectImmediately: true, target: {tabId}, files: ['dialogs.js'], world: 'MAIN'});
   }
 };
 
@@ -26,7 +29,7 @@ const LOADING = 'The agent tab is still loading, or its page shows a dialog the 
 const STUCK = 'The agent tab is not answering, probably because the page shows a dialog the extension cannot close in Firefox; ask the person to close it in that tab, then read the page again';
 
 // Methods that change nothing on the page, so a call that failed may simply run again.
-const REPEATABLE = new Set(['readyState', 'scrollY', 'overlay', 'read', 'point', 'frameAt', 'changes']);
+const REPEATABLE = new Set(['readyState', 'loadState', 'scrollY', 'overlay', 'read', 'point', 'frameAt', 'changes']);
 // A page that does not answer in this time is stuck, most likely on a dialog the extension
 // cannot close in Firefox (one shown before dialogs.js ran, or "leave this page?").
 const STUCK_MS = 10000;
@@ -39,7 +42,7 @@ async function inPage(tabId, method, ...args) {
     try {
       let timer;
       const [first] = await Promise.race([
-        chrome.scripting.executeScript({target: {tabId},
+        chrome.scripting.executeScript({injectImmediately: true, target: {tabId},
           func: (name, list) => window.__webagentPage ? {value: window.__webagentPage[name](...list)} : {missing: true},
           args: [method, args]}),
         new Promise((resolve, reject) => {
@@ -74,7 +77,7 @@ async function collect(tabId, method) {
   let timer;
   try {
     const [first] = await Promise.race([
-      chrome.scripting.executeScript({target: {tabId},
+      chrome.scripting.executeScript({injectImmediately: true, target: {tabId},
         func: name => window.__webagentPage ? window.__webagentPage[name]() : null, args: [method]}),
       new Promise(resolve => { timer = setTimeout(() => resolve([]), 2000); }),
     ]);
@@ -86,12 +89,14 @@ async function collect(tabId, method) {
   }
 }
 
-async function settle(tabId) {
-  for (let i = 0; i < 60; i += 1) {
-    const tab = await chrome.tabs.get(tabId).catch(() => null);
-    if (tab?.status === 'complete' && await inPage(tabId, 'readyState').catch(() => '') === 'complete') return;
-    await sleep(250);
-  }
+// Waits until the tab has loaded (settle.js settleLoad); true once it has.
+const waited = new Map();
+// The id settle() compares (`from`): the document's time origin.
+const documentId = async tabId => (await inPage(tabId, 'loadState').catch(() => null))?.doc;
+function settle(tabId, from) {
+  return settleLoad({tab: tabId,
+    status: async () => (await chrome.tabs.get(tabId)).status,
+    state: () => inPage(tabId, 'loadState')}, waited, from);
 }
 
 export const driver = {
@@ -100,7 +105,7 @@ export const driver = {
     mayRun = showsOverlay;
     isPaused = paused;
     pageWorldAllowed = pageWorld;
-    chrome.tabs.onRemoved.addListener(tabId => attached.delete(tabId));
+    chrome.tabs.onRemoved.addListener(tabId => { attached.delete(tabId); waited.delete(tabId); });
     // A new page in an agent tab gets the overlay at once, so the user's take-over is seen
     // before the agent's next action.
     chrome.tabs.onUpdated.addListener(async (tabId, change) => {
@@ -119,7 +124,7 @@ export const driver = {
   async attach(tabId) { attached.add(tabId); },
   async detach(tabId) { attached.delete(tabId); },
   overlay: (tabId, method, ...args) => inPage(tabId, 'overlay', method, args),
-  settle,
+  settle, documentId,
   watch: tabId => inPage(tabId, 'watch'),
   changes: tabId => inPage(tabId, 'changes'),
   async navigate(tabId, url) {
