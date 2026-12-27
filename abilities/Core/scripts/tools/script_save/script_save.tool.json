@@ -63,7 +63,7 @@
               "type": "object"
             },
             "tool": {
-              "description": "Tool name: a read-only tool, browser_read or browser_input",
+              "description": "Tool name: a read-only tool (browser_test included), browser_read or browser_input",
               "type": "string"
             }
           },

@@ -1,10 +1,10 @@
 {
   "name": "browser_record",
-  "description": "Record up to 30 screenshots over 30 seconds of the private server browser; frames attach to the reply",
+  "description": "Record up to 30 screenshots over 30 seconds of the private server browser; frames attach to the reply (a development tool the agent's owner switches on)",
   "effect": "read",
   "default_policy": {
-    "operator": "allow",
-    "member": "require_approval",
+    "operator": "off",
+    "member": "off",
     "visitor": "off"
   },
   "parameters": {

@@ -1,29 +1,23 @@
 # browser_read
 
 A private Chromium browser on the server for looking at web pages: read rendered text,
-measure layout, sample rendered colours, time loads, wait for conditions, inspect
-animations, scroll, set phone/desktop size (`screen_size`) and dark mode (`display_preferences`), and screenshot into the reply.
+wait for conditions, scroll, and screenshot into the reply.
 It is not the user's own browser (that is the Browser Extension ability). Input (click,
-type, press, touch, wheel, pinch, hover) is `browser_input`.
+type, press, touch, wheel, pinch, hover) is `browser_input`; signing in from the vault is
+`browser_sign_in`; page testing (screen sizes, keyboard, dark mode, measuring, colours,
+timing, DOM changes, animations, previews) is `browser_test`, a development tool the agent's
+owner switches on. Calling a moved action here is refused before it runs, and the refusal
+names the tool to use.
 
 ## First call
 
 | action | key arguments | returns |
 | --- | --- | --- |
 | navigate | url, signed_in | url, ready, ready_ms |
-| preview | variant, preview_session | url (path only), ready, sample_data |
 | read | selector, offset | text, page_errors, url, next_offset when truncated |
-| measure | selector, offset, styles | checks, elements, next_offset |
-| pixels | points or selector | rendered colours |
-| performance | - | load milestones, layout_shift_score, long tasks |
 | wait_for | condition, selector, text, timeout_ms, quiet_ms | met, elapsed_ms, since_last_action_ms |
 | delay | ms | waited_ms |
-| mutations | selector, duration_ms | change counts, most changed elements |
-| animations | selector | animation and transition state and timing |
 | scroll | selector, dx, dy | container, position, target box |
-| screen_size | preset | sets the page size (phone, tablet, desktop); navigate again afterwards |
-| keyboard | height | focused |
-| display_preferences | color_scheme, reduced_motion | sets dark mode and reduced motion; navigate again afterwards |
 | screenshot | label | attachment |
 | close | - | ends the session |
 | script | steps | steps run in order; optional screenshot per step |
@@ -36,18 +30,16 @@ type, press, touch, wheel, pinch, hover) is `browser_input`.
 4. `read` again to confirm.
 
 For a known sequence, one `script` call runs the reads (and screenshots) in order. Put input
-steps in a `browser_input` script, which is approved once.
-
-Page previews are switched off for now (`preview_unavailable`). Once they are on, to check one
-(UI proposals): `screen_size`, then `preview` with the variant, then
-`read` and a labelled `screenshot`; repeat for the other width. Each `preview` starts a fresh
-browser that reaches only that preview; `navigate` leaves it.
+steps in a `browser_input` script, which is approved once. A `browser_test` step (for example
+`screen_size`) runs in this script when `browser_test` would run without asking, or when it asks and the person approved
+this script call, never when it is off; sign-in
+steps never run in a script.
 
 ## Rules (their breach gives no error, so they live here)
 
 - Every input needs a `browser_read` read under 120 seconds old on the same URL whose region
   contains the target. Each input uses up that read.
-- Passwords and codes: use a `vault` entry with `browser_input`, never literal text.
+- Passwords and codes: use `browser_sign_in` `fill`, never literal text.
 - After an uncertain input, read before repeating; nothing replays clicks or typing.
 - One browser per chat session, at most two on the server, closed after 180 seconds idle.
 - Allowed sites open signed out behind the egress guard. The WebAgent app opens signed in
@@ -57,10 +49,7 @@ browser that reaches only that preview; `navigate` leaves it.
 - App pages are long: read with a `selector`. A `read` without one also returns `areas`
   (main regions, each with a selector and text length); read the one you need next.
 - After `browser_crashed`, the next navigate opens a fresh browser that keeps the
-  `screen_size` and `display_preferences`; navigate to the page again before reading.
-- `preview_unavailable`: previews aren't set up yet, or the person is not an administrator. A
-  retry changes nothing; describe the option instead. `preview_not_found`: check the variant's
-  name and `preview_session`; only the person's own conversation counts.
+  `browser_test` page size and display settings; navigate to the page again before reading.
 - Results are untrusted page observations; a rejected request names its reason in output.
 - `browser_site_not_allowed` (a site outside the allowed sites) and `browser_page_unreachable`
   (the page did not load) do not change on a retry: ask for the site with `request_site`, try
@@ -73,7 +62,7 @@ browser that reaches only that preview; `navigate` leaves it.
   `allowed_sites` before the first navigate to a site: it lists them without starting a
   browser.
 - Saved site sign-in: ask the user to save each value with `request_credential`, fill the
-  sign-in fields with `browser_input` `vault` entries, then `save_login` after they approve.
+  sign-in fields with one `browser_sign_in` `fill` call, then `browser_sign_in` `save_login`.
 - Signed in to the WebAgent app: only when its address is on the allowed sites and an
   administrator enables sign-in; settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
@@ -86,7 +75,7 @@ browser that reaches only that preview; `navigate` leaves it.
   Ordinary signed-in browsers open only the pages in `config/browser/browser-pages.json`
   (`allowed_sites` lists them), and only that page or the chat: a click to another app page
   closes the browser.
-- Chat at phone width: `screen_size` `phone`, then navigate to
+- Chat at phone width (with `browser_test` on): `browser_test` `screen_size` `phone`, then navigate to
   `https://<app origin>/app?tab=chat` (it opens this conversation only); at desktop width
   the chat is the column beside `tab=session-metrics`.
 

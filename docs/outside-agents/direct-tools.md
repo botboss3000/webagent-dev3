@@ -426,7 +426,7 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 | source_remote_commit | git_control | write | asks / off / off | asks | no (ability off) |
 | start_tunnel | remote_tunnel | write | asks / off / off | asks | no (ability off) |
 
-### 14.2 Every other tool that writes or is critical (132)
+### 14.2 Every other tool that writes or is critical (133)
 
 | Tool | Ability | Operator / Member / Visitor | Auto, Tool guard on | On now |
 |---|---|---|---|---|
@@ -483,6 +483,7 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 | wiki_update | wiki_context | runs / asks / asks | **RUNS UNASKED** | no (ability off) |
 | browser_extension_action | browser_extension | asks / asks / asks | **RUNS UNASKED** | yes |
 | browser_input | browser_control | asks / asks / off | **RUNS UNASKED** | no (ability off) |
+| browser_sign_in | browser_control | asks / asks / off | **RUNS UNASKED** | no (ability off) |
 | ssh_cancel_job | ssh_control | asks / asks / asks | **RUNS UNASKED** | no (ability off) |
 | ssh_run_command | ssh_control | asks / asks / asks | **RUNS UNASKED** | no (ability off) |
 | ssh_start_job | ssh_control | asks / asks / asks | **RUNS UNASKED** | no (ability off) |

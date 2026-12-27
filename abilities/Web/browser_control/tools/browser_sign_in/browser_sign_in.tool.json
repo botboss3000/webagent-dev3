@@ -1,0 +1,91 @@
+{
+  "name": "browser_sign_in",
+  "description": "Sign in on a site in the private server browser from the user's vault: type several sign-in fields (user name, password, one-time code) and submit in one call, or save the site's sign-in for later visits. The agent never sees the values.",
+  "effect": "write",
+  "retention": {
+    "output": "log",
+    "keep_fields": [
+      "target"
+    ]
+  },
+  "repeat_guard": {
+    "risk": "none",
+    "hint": "read the page again to see whether the earlier click or typing already took effect; every input needs its own fresh read, so input cannot repeat blindly"
+  },
+  "default_policy": {
+    "operator": "require_approval",
+    "member": "require_approval",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "fill",
+          "save_login"
+        ]
+      },
+      "fields": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 6,
+        "items": {
+          "type": "object",
+          "properties": {
+            "selector": {
+              "type": "string"
+            },
+            "vault": {
+              "type": "string"
+            },
+            "totp": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "selector",
+            "vault"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "submit": {
+        "type": "string"
+      },
+      "origin": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "Read the sign-in form with browser_read first to find the fields' selectors. One fill call types every field in order (each step reads its own target first) and clicks submit, with one approval. Once the page shows the user signed in, save_login keeps the sign-in.",
+  "hints": {
+    "arguments": {
+      "fields": "fill: up to 6 fields in order, each {selector, vault, totp?}: the vault entry is typed only into a sign-in field (user name, email, password or one-time code) on the entry's own https site.",
+      "submit": "fill: selector of the button to click after the last field; leave out to submit yourself.",
+      "origin": "save_login: the https origin of the site the browser is signed in to, for example https://example.com."
+    },
+    "actions": {
+      "fill": "Type each field's vault entry in order, then click submit; each step reads its own target before typing. A failing field stops the fill before submit.",
+      "save_login": "Once the page shows the user signed in, save the site's sign-in for later visits; needs the site's https origin and the user's approval."
+    }
+  },
+  "match": {
+    "examples": [
+      "sign in to the site",
+      "log in with my saved password",
+      "save this sign-in"
+    ],
+    "keywords": [
+      "sign in",
+      "log in",
+      "password",
+      "vault"
+    ]
+  }
+}

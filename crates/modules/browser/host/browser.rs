@@ -1432,7 +1432,77 @@ async fn execute_server(
     tools::native_host::Host(app)
         .authorize(call, name, args, &cancel)
         .await?;
-    browse(app, call, name, args, cancel).await
+    let refused =
+        |why: String| json!({"status":"error","error_kind":"browser_tool_split","output":why});
+    // An action another browser tool now owns answers with that tool (saved scripts too).
+    if let Some(why) = rules::split::moved(name, args) {
+        return Ok(refused(why));
+    }
+    // A script step owned by another tool runs when that tool would run now without asking, or
+    // when it asks and a person approved this script call; never when that tool is off.
+    if args["action"] == "script" {
+        let others = match rules::split::script_owners(name, args) {
+            Ok(others) => others,
+            Err(why) => return Ok(refused(why)),
+        };
+        for other in others {
+            let (permission, approved) = step_permission(app, call, other).await?;
+            if !rules::split::step_allowed(permission, approved) {
+                let why = if permission == "off" {
+                    format!("This script has {other} steps, and {other} is off here; leave those steps out")
+                } else {
+                    format!("This script has {other} steps, and {other} asks before it runs; ask the person to approve the script, or call {other} for those steps")
+                };
+                return Ok(refused(why));
+            }
+        }
+    }
+    let (worker, args) = match rules::split::worker_call(name, args) {
+        Ok(call) => call,
+        Err(why) => return Ok(refused(why)),
+    };
+    browse(app, call, worker, &args, cancel).await
+}
+
+/// `tool`'s permission now in this call's chat and run (`off`, `ask` or `auto`), and whether a
+/// person approved this call itself: its approval card, or a current saved approval.
+async fn step_permission(
+    app: &App,
+    call: tools::native::Call<'_>,
+    tool: &str,
+) -> Result<(&'static str, bool)> {
+    let (_, visibility, state) = crate::ability_controls(app, call.sid).await?;
+    let mode = crate::session_mode(app, call.sid).await?;
+    let agent = crate::session_agent_id(app, call.sid).await?;
+    let access = crate::shared_chat::live_access(
+        &app.store,
+        crate::shared_chat::actor(app),
+        call.sid,
+        &agent,
+    )
+    .await?;
+    let run = app
+        .store
+        .get(&key("run", call.run_id))
+        .await?
+        .unwrap_or(Value::Null);
+    let approved = rules::split::call_approved(&run, call.pending_id);
+    let decision = crate::live_tool_decision(
+        app,
+        &access,
+        tool,
+        &visibility,
+        &state,
+        &run["loaded_abilities"],
+    )
+    .for_execution_mode(&mode);
+    let permission = match decision.permission {
+        _ if !access.admitted() => "off",
+        access::Permission::Auto => "auto",
+        access::Permission::Ask => "ask",
+        _ => "off",
+    };
+    Ok((permission, approved))
 }
 
 /// [`execute_server`] after the run's authority is checked.
@@ -1517,8 +1587,9 @@ pub(crate) async fn browse(
     if let Some(looking) = &looking {
         look_only(&mut trusted, looking);
     } else if !signed_in {
-        if let Some(vault) = args["vault"].as_str().filter(|_| name == "browser_input") {
-            trusted["secrets"] = vault_values(&store, &[vault.to_owned()], None, &reach).await?;
+        let vaults = rules::split::vault_names(args);
+        if name == "browser_input" && !vaults.is_empty() {
+            trusted["secrets"] = vault_values(&store, &vaults, None, &reach).await?;
         } else if name == "browser_read" && args["action"] == "navigate" {
             let origin = args["url"].as_str().and_then(rules::site_origin);
             if let Some(origin) = origin {

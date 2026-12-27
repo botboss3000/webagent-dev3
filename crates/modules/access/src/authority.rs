@@ -159,6 +159,8 @@ pub const EARLIER_PART_TOOLS: &[&str] = &[
     "browser_input",
     "browser_read",
     "browser_record",
+    "browser_sign_in",
+    "browser_test",
     "build_edit",
     "build_release",
     "build_status",

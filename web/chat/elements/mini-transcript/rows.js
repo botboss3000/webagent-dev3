@@ -85,7 +85,8 @@ function diagnostic() {
 // Tool chips: each tool has an icon and a verb; the inline chip names its target.
 const TOOL_VIEWS={file_read:['file-text','Read'],file_write:['file-plus','Write'],file_edit:['pencil','Edit'],
   file_list:['folder','List'],file_search:['search','Search'],browser_read:['globe','Read page'],
-  browser_input:['mouse-pointer-click','Use page'],start_spawn:['bot','Start sub-agent']};
+  browser_input:['mouse-pointer-click','Use page'],browser_test:['ruler','Test page'],
+  browser_sign_in:['key-round','Sign in'],start_spawn:['bot','Start sub-agent']};
 // A short chip text: a path's file name or a URL's host and path; the full value stays in the title.
 function chipText(target) {
   if(typeof target!=='string' || !target)return '';

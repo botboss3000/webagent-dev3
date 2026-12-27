@@ -48,10 +48,10 @@
 {"id": "t48", "kind": "tool", "query": "stop the site preview", "expect": ["source_preview_stop"]}
 {"id": "t49", "kind": "tool", "query": "open example.com in the browser", "expect": ["browser_read"]}
 {"id": "t50", "kind": "tool", "query": "take a screenshot of the chat page", "expect": ["browser_read"]}
-{"id": "t51", "kind": "tool", "query": "check the page at phone width", "expect": ["browser_read"]}
+{"id": "t51", "kind": "tool", "query": "check the page at phone width", "expect": ["browser_test"]}
 {"id": "t52", "kind": "tool", "query": "click the save button", "expect": ["browser_input"]}
 {"id": "t53", "kind": "tool", "query": "type my search into the form", "expect": ["browser_input"]}
-{"id": "t54", "kind": "tool", "query": "fill in the login form", "expect": ["browser_input"]}
+{"id": "t54", "kind": "tool", "query": "fill in the login form", "expect": ["browser_input", "browser_sign_in"]}
 {"id": "t55", "kind": "tool", "query": "record a video of the animation", "expect": ["browser_record"]}
 {"id": "t56", "kind": "tool", "query": "read the text on this website", "expect": ["browser_read", "web_read"]}
 {"id": "t57", "kind": "tool", "query": "open a tab in my own browser", "expect": ["browser_extension_action"]}

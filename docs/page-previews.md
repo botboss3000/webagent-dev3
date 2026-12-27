@@ -57,7 +57,7 @@ still open can read the newer preview's files and change its saved settings; it 
 
 ## When an agent looks
 
-`browser_read` `preview` names a variant, and a sub-agent's session if that holds it. The app opens
+`browser_test` `preview` names a variant, and a sub-agent's session if that holds it. The app opens
 it in the chat's server browser (`browse` in `crates/modules/browser/host/browser.rs`); the agent
 never gets the link or its pass.
 

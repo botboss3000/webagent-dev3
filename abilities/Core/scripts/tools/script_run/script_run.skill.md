@@ -42,7 +42,7 @@ The user can delete a saved script at any time.
 Arguments only fill text: they cannot add steps or choose tools.
 
 Steps may be read-only tools and Browser Control tools (`browser_read`, `browser_input`,
-including its `script` action). Saving refuses a step whose tool is a write outside that
+`browser_test`, including their `script` action; never `browser_sign_in`). Saving refuses a step whose tool is a write outside that
 set or would need approval here. Each step still runs through the normal permission
 checks as if you called it: a script never gains permission, so a sub-agent whose
 permissions differ may see a step denied.

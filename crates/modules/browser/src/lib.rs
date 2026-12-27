@@ -10,6 +10,7 @@
 pub mod limits;
 pub mod pages;
 pub mod queue;
+pub mod split;
 
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
@@ -20,6 +21,8 @@ pub const TOOLS: &[&str] = &[
     "browser_extension_action",
     "browser_read",
     "browser_input",
+    "browser_test",
+    "browser_sign_in",
     "browser_record",
     "request_site",
     "save_site",
@@ -27,7 +30,13 @@ pub const TOOLS: &[&str] = &[
 /// Browser Control's tools, run in the worker's private browser.
 /// (`request_site` only opens a chat panel and `save_site` only edits the agent's settings, so
 /// neither reaches the worker.)
-pub const SERVER_TOOLS: &[&str] = &["browser_read", "browser_input", "browser_record"];
+pub const SERVER_TOOLS: &[&str] = &[
+    "browser_read",
+    "browser_input",
+    "browser_test",
+    "browser_sign_in",
+    "browser_record",
+];
 /// The ability whose per-agent settings hold the extension's site allowlist.
 pub const ABILITY: &str = "browser_extension";
 /// The ability whose per-agent settings hold Browser Control's allow and block lists.

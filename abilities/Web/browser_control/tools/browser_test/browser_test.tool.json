@@ -1,0 +1,231 @@
+{
+  "name": "browser_test",
+  "description": "Test pages in the private server browser (a development tool): phone, tablet and desktop sizes, on-screen keyboard, dark mode and reduced motion, element sizes and positions, painted colours, load timing, DOM changes, animations, and previews of this conversation's pages.",
+  "effect": "read",
+  "retention": {
+    "output": "log",
+    "keep_fields": [
+      "url",
+      "artifacts",
+      "checks"
+    ]
+  },
+  "default_policy": {
+    "operator": "off",
+    "member": "off",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": [
+          "preview",
+          "screen_size",
+          "keyboard",
+          "display_preferences",
+          "measure",
+          "pixels",
+          "performance",
+          "mutations",
+          "animations",
+          "script"
+        ]
+      },
+      "url": {
+        "type": "string"
+      },
+      "signed_in": {
+        "type": "boolean"
+      },
+      "variant": {
+        "type": "string",
+        "maxLength": 32
+      },
+      "preview_session": {
+        "type": "string",
+        "maxLength": 36
+      },
+      "selector": {
+        "type": "string"
+      },
+      "offset": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 1000000
+      },
+      "condition": {
+        "type": "string",
+        "enum": [
+          "visible",
+          "hidden",
+          "text",
+          "quiet",
+          "animations_done",
+          "network_idle"
+        ]
+      },
+      "text": {
+        "type": "string"
+      },
+      "timeout_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 10000
+      },
+      "quiet_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 10000
+      },
+      "duration_ms": {
+        "type": "integer",
+        "minimum": 100,
+        "maximum": 10000
+      },
+      "ms": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 10000
+      },
+      "dx": {
+        "type": "integer",
+        "minimum": -20000,
+        "maximum": 20000
+      },
+      "dy": {
+        "type": "integer",
+        "minimum": -20000,
+        "maximum": 20000
+      },
+      "preset": {
+        "type": "string",
+        "enum": [
+          "phone",
+          "phone_small",
+          "tablet",
+          "desktop",
+          "desktop_wide"
+        ]
+      },
+      "height": {
+        "type": "integer",
+        "minimum": 0,
+        "maximum": 600
+      },
+      "color_scheme": {
+        "type": "string",
+        "enum": [
+          "light",
+          "dark",
+          "default"
+        ]
+      },
+      "reduced_motion": {
+        "type": "string",
+        "enum": [
+          "reduce",
+          "default"
+        ]
+      },
+      "styles": {
+        "type": "boolean"
+      },
+      "points": {
+        "type": "array",
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "properties": {
+            "x": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1599
+            },
+            "y": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1199
+            }
+          },
+          "required": [
+            "x",
+            "y"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "steps": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "type": "object"
+        }
+      },
+      "label": {
+        "type": "string",
+        "maxLength": 80
+      }
+    },
+    "required": [
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "usage_hint": "A development tool the agent's owner switches on. Open the page with browser_read navigate first; set screen_size or display_preferences, then navigate again. Use one script call for a known sequence of test and read steps.",
+  "hints": {
+    "arguments": {
+      "url": "navigate: full http(s) URL on port 80 or 443; a WebAgent app URL needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
+      "signed_in": "navigate: false opens the WebAgent app signed out (default true).",
+      "variant": "preview: the variant's folder name under this session's previews/, for example option-a.",
+      "preview_session": "preview: the sub-agent session whose workspace holds the variant; leave out for this session's own.",
+      "selector": "CSS selector; read, measure, animations and wait_for use every match; scroll uses its scroll container; pixels samples the centre of the first match.",
+      "offset": "Paging for read and measure: pass next_offset from the previous result (0-1000000).",
+      "condition": "wait_for: visible or hidden need selector; text needs text; quiet and network_idle use quiet_ms; animations_done ignores endless animations.",
+      "text": "wait_for condition text only: the text to wait for.",
+      "timeout_ms": "wait_for: give up after this long, 100-10000 ms (default 5000).",
+      "quiet_ms": "wait_for quiet or network_idle: how long it must stay still, 100-10000 ms (default 500).",
+      "duration_ms": "mutations: how long to watch for DOM changes, 100-10000 ms (default 3000).",
+      "ms": "delay: wait before the next step, 1-10000 ms (default 300).",
+      "dx": "scroll: horizontal pixels.",
+      "dy": "scroll: vertical pixels.",
+      "preset": "screen_size: phone 390x844, phone_small 360x640 and tablet 768x1024 emulate touch; desktop 1280x900 and desktop_wide 1440x900. Navigate again afterwards.",
+      "height": "keyboard: emulated on-screen keyboard height in px (0 closes it); needs a touch screen_size.",
+      "color_scheme": "display_preferences: prefers-color-scheme light, dark or default; navigate again afterwards.",
+      "reduced_motion": "display_preferences: prefers-reduced-motion reduce or default; navigate again afterwards.",
+      "styles": "measure: include computed CSS for each element; 5 elements per call.",
+      "points": "pixels: up to 20 viewport points in CSS px.",
+      "steps": "script: up to 20 steps run in order, each an object of this tool's or browser_read's fields. Add \"screenshot\": true to a step for an image; input steps use browser_input, sign-in steps browser_sign_in.",
+      "label": "screenshot or a screenshot step: short name shown under the image; always label screenshots the user will compare."
+    },
+    "actions": {
+      "preview": "Open a page preview of this conversation in a fresh signed-out browser, with sample data. Set screen_size first; then read, measure and screenshot as on any page. A call of its own, not a script step.",
+      "measure": "Sizes and positions of every match in CSS px; checks first, then 20 elements; styles adds computed CSS at 5 per call.",
+      "pixels": "Rendered colour at up to 20 points or the first match's centre; what is actually painted, masks read as #555555.",
+      "performance": "Browser load milestones for the current page in ms; single-page apps keep loading after load.",
+      "mutations": "Count DOM changes for duration_ms, optionally inside selector; never returns text or attribute values.",
+      "animations": "CSS animations and transitions on the page or under selector, with state, timing and progress.",
+      "screen_size": "Set the page size: a phone, tablet or desktop preset; touch presets emulate touch. Navigate again afterwards.",
+      "keyboard": "Emulate an on-screen keyboard height on a touch screen_size; 0 closes it. Reports focused.",
+      "display_preferences": "Set prefers-color-scheme (dark mode) or prefers-reduced-motion; navigate again afterwards.",
+      "script": "Run up to 20 test and read steps (navigate, read, wait_for, screenshot, ...) in one call; read steps run here when browser_read would run without asking, or when it asks and the person approved this script call. No input or sign-in steps."
+    }
+  },
+  "match": {
+    "examples": [
+      "check how the page looks on mobile",
+      "measure the button size",
+      "test dark mode",
+      "check the page colours"
+    ],
+    "keywords": [
+      "mobile",
+      "measure",
+      "dark mode",
+      "viewport",
+      "layout test"
+    ]
+  }
+}

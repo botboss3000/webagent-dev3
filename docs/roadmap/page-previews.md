@@ -19,7 +19,7 @@ nothing of the app can be reached or changed, and an opened one lasts at most 12
 
 - **The preview card** opens nothing. The app refuses with: "Page previews aren't set up yet. An administrator
   needs to connect the preview address first."
-- **An agent** that calls `browser_read` `preview` in an administrator's own chat gets the same sentence, with the error kind
+- **An agent** that calls `browser_test` `preview` in an administrator's own chat gets the same sentence, with the error kind
   `preview_unavailable`. An agent without Browser Control doesn't have the tool; it is off for the default agent.
 - Agents describe design options in words, or with a mockup labelled as one (UI proposals skill).
 - **The old way is gone.** A preview used to be shown at the app's own address. There its scripts had the rights of
@@ -92,10 +92,10 @@ The tunnel's addresses are managed in the Cloudflare dashboard, not in a file on
 3. Open a real preview from its card on a phone and on a desktop. If no saved element `preview-toggle` exists, save
    one first: the UI proposals skill places it as the card.
 4. For agents looking at their own previews (#460), turn on Browser Control for the agent, then try
-   `browser_read` `preview` in an administrator's own chat.
+   `browser_test` `preview` in an administrator's own chat.
 5. Take the words "switched off" and "Not seen working at a real address yet" back out of `docs/page-previews.md`,
    and "switched off" out of the skills UI proposals, Browser Control,
-   `browser_read` and Sandbox, take "(no address set yet)" out of BROWSER-11 and BROWSER-12 in
+   `browser_test` and Sandbox, take "(no address set yet)" out of BROWSER-11 and BROWSER-12 in
    `docs/security-spec.md`, and remove this file.
 
 Never type a password at the preview address: it has no sign-in.

@@ -1,11 +1,13 @@
 ---
-status: planned
-summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; agreed direction, not built
+status: wip
+covers: crates/modules/browser/src/split.rs
+summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split is live
 ---
 
-# One Browser Control for both browsers (planned)
+# One Browser Control for both browsers (in progress)
 
-Under discussion since 2026-12-27; nothing here is built. Today there are two abilities: Browser Control (a private
+Being built since 2026-12-27 in small releases. Live so far: release B1 (broker task `browser-split-b1`), the tool
+split below for the server browser only. Everything about the person's own browser is still planned. Today there are two abilities: Browser Control (a private
 browser on the server) and Browser Extension (the person's own Chrome or Firefox).
 
 ## Decided by the user
@@ -20,15 +22,29 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
 - During development, agents may control WebAgent itself through the extension. Blocking or limiting that comes after
   the first version: [agent-self-approval.md](agent-self-approval.md).
 
-## Proposed tools
+## Tools (server browser: live since B1; own browser: planned)
 
 | Tool | Does | Default |
 | --- | --- | --- |
 | `browser_read` | open, read, wait, scroll, screenshot, tabs, close | as today per role |
 | `browser_input` | click, type, press, hover, wheel, touch, pinch | asks |
-| `browser_sign_in` | fill from the vault, save or copy a sign-in | asks |
-| `browser_test` | phone and tablet sizes, on-screen keyboard, dark mode, measuring, colours, load times, animations, previews | off for members and visitors |
-| `browser_record` | a series of screenshots | off for members and visitors |
+| `browser_sign_in` | fill several vault fields and submit in one call, save a sign-in (copying: planned) | asks |
+| `browser_test` | phone and tablet sizes, on-screen keyboard, dark mode, measuring, colours, load times, DOM changes, animations, previews | off for every role until the agent's owner switches it on |
+| `browser_record` | a series of screenshots | off for every role until the agent's owner switches it on |
+
+## How the split works (live, B1)
+
+- Each action has one owning tool (`crates/modules/browser/src/split.rs`). An action called on another tool, also from a
+  saved script, is refused with the name of the tool that owns it now.
+- A `script` step owned by another tool runs when that tool would run now without asking, or when it asks and
+  a person approved this script call itself (its card or a current saved approval, `split::call_approved`);
+  never when that tool is off (`crates/modules/browser/host/browser.rs` `step_permission`). A saved-script
+  step is its own nested call, so only its own approval counts. Input steps run only in a
+  `browser_input` script. Sign-in steps never run in any script: `browser_sign_in` `fill` types up to six fields and
+  clicks submit in one call with one approval.
+- The worker still runs only `browser_read` and `browser_input`: `browser_test` calls run as `browser_read`,
+  `browser_sign_in` calls as `browser_input`, after the permission of the called tool was decided.
+- Agents' existing settings are not changed; tools without a saved level permission follow the new defaults.
 
 ## Design points
 

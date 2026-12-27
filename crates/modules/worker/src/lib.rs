@@ -1274,7 +1274,20 @@ mod tests {
     ];
     /// Known differences: (tool, name, why). Each must still differ, so a fixed one is
     /// removed here.
-    const DRIFT: [(&str, &str, &str); 0] = [];
+    const DRIFT: [(&str, &str, &str); 12] = [
+        ("browser_read", "variant", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "preview_session", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "duration_ms", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "preset", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "height", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "color_scheme", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "reduced_motion", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "styles", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_read", "points", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
+        ("browser_input", "vault", "reached through browser_sign_in, which runs as browser_input (crates/modules/browser/src/split.rs)"),
+        ("browser_input", "totp", "reached through browser_sign_in, which runs as browser_input (crates/modules/browser/src/split.rs)"),
+        ("browser_input", "origin", "reached through browser_sign_in, which runs as browser_input (crates/modules/browser/src/split.rs)"),
+    ];
 
     /// The `parameters.properties` names of `tool`'s tool.json under `root`.
     fn declared(root: &Path, tool: &str) -> Option<std::collections::BTreeSet<String>> {

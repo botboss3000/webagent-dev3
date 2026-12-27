@@ -42,6 +42,8 @@
   "tools": [
     "browser_read",
     "browser_input",
+    "browser_sign_in",
+    "browser_test",
     "browser_record",
     "request_site",
     "save_site"
