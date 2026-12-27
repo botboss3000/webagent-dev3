@@ -15,6 +15,7 @@ pub use settings::{Limits, Settings, Tls};
 
 use std::time::Duration;
 use tokio::sync::Notify;
+use webagent_configuration::brand;
 
 /// The SMTP password inside the API container (mounted read-only from
 /// `/etc/webagent/<instance>/mail/`). Fixed here, never a setting, so no configuration value
@@ -96,23 +97,26 @@ impl Message {
 /// The administrator's test mail: fixed text, nothing from any account.
 #[must_use]
 pub fn test_message(to: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "WebAgent test mail".into(),
-        body: "This is a test mail from WebAgent. Mail sending works on this server.\n\n\
-               If you did not ask for it, you can ignore this mail.\n"
-            .into(),
+        subject: format!("{app} test mail"),
+        body: format!(
+            "This is a test mail from {app}. Mail sending works on this server.\n\n\
+             If you did not ask for it, you can ignore this mail.\n"
+        ),
     }
 }
 
 /// The verification mail: fixed text and the link; nothing typed by anyone but the address.
 #[must_use]
 pub fn verify_message(to: &str, link: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "Confirm your email address for WebAgent".into(),
+        subject: format!("Confirm your email address for {app}"),
         body: format!(
-            "Someone asked to use this email address for a WebAgent account.\n\n\
+            "Someone asked to use this email address for a {app} account.\n\n\
              To confirm it, open this link within 24 hours, while you stay signed in where \
              you asked for it:\n{link}\n\n\
              If this was not you, ignore this mail. Nothing changes until the link is opened.\n"
@@ -123,38 +127,43 @@ pub fn verify_message(to: &str, link: &str) -> Message {
 /// Sent instead of a link when the address already belongs to another account.
 #[must_use]
 pub fn address_in_use_message(to: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "Your email address was entered on WebAgent".into(),
-        body: "Someone asked to use this email address for a WebAgent account, but it already \
-               belongs to an account. Nothing was changed.\n\n\
-               If this was not you, ignore this mail.\n"
-            .into(),
+        subject: format!("Your email address was entered on {app}"),
+        body: format!(
+            "Someone asked to use this email address for a {app} account, but it already \
+             belongs to an account. Nothing was changed.\n\n\
+             If this was not you, ignore this mail.\n"
+        ),
     }
 }
 
 /// Sent to the old address after the account's address changed.
 #[must_use]
 pub fn address_changed_message(to: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "The email address on your WebAgent account was changed".into(),
-        body: "The email address on your WebAgent account was changed to another address. \
-               Mail about the account now goes there.\n\n\
-               If you did not do this, sign in and change your password, or ask the \
-               administrator for help.\n"
-            .into(),
+        subject: format!("The email address on your {app} account was changed"),
+        body: format!(
+            "The email address on your {app} account was changed to another address. \
+             Mail about the account now goes there.\n\n\
+             If you did not do this, sign in and change your password, or ask the \
+             administrator for help.\n"
+        ),
     }
 }
 
 /// The password reset mail: fixed text and the link; nothing typed by anyone but the address.
 #[must_use]
 pub fn reset_message(to: &str, link: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "Reset your WebAgent password".into(),
+        subject: format!("Reset your {app} password"),
         body: format!(
-            "Someone asked to reset the password of the WebAgent account that uses this email \
+            "Someone asked to reset the password of the {app} account that uses this email \
              address.\n\nTo choose a new password, open this link within 30 minutes:\n{link}\n\n\
              If this was not you, ignore this mail. Your password stays as it is.\n"
         ),
@@ -164,24 +173,27 @@ pub fn reset_message(to: &str, link: &str) -> Message {
 /// Sent to the verified address after the account's password changed.
 #[must_use]
 pub fn password_changed_message(to: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "Your WebAgent password was changed".into(),
-        body: "The password of your WebAgent account was changed, and every sign-in of the \
-               account was ended.\n\nIf you did not do this, reset your password from the \
-               sign-in page right away, or ask the administrator for help.\n"
-            .into(),
+        subject: format!("Your {app} password was changed"),
+        body: format!(
+            "The password of your {app} account was changed, and every sign-in of the \
+             account was ended.\n\nIf you did not do this, reset your password from the \
+             sign-in page right away, or ask the administrator for help.\n"
+        ),
     }
 }
 
 /// Sent to the verified address after a recovery code was used to sign in.
 #[must_use]
 pub fn recovery_code_used_message(to: &str, left: usize) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "A WebAgent recovery code was used".into(),
+        subject: format!("A {app} recovery code was used"),
         body: format!(
-            "A recovery code was used to sign in to your WebAgent account. {left} unused codes \
+            "A recovery code was used to sign in to your {app} account. {left} unused codes \
              are left.\n\nIf this was not you, sign in, change your password and make new \
              recovery codes, or ask the administrator for help.\n"
         ),
@@ -192,11 +204,12 @@ pub fn recovery_code_used_message(to: &str, left: usize) -> Message {
 /// stolen sign-in cannot hide it (the Notifications page entry can be marked read).
 #[must_use]
 pub fn push_device_added_message(to: &str, device: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
         subject: "Notifications were turned on for a new device".into(),
         body: format!(
-            "Notifications from your WebAgent chats were turned on for {device}. They show the \
+            "Notifications from your {app} chats were turned on for {device}. They show the \
              chat title and the first line of a message.\n\nIf this was not you, sign in, \
              remove the device under Manage account, Notifications on your devices, and \
              change your password.\n"
@@ -205,18 +218,20 @@ pub fn push_device_added_message(to: &str, device: &str) -> Message {
 }
 
 /// Sent to the verified address after a change to how the account signs in. `what` is one
-/// of the fixed sentences the accounts module passes (for example "A passkey was added to
-/// your WebAgent account."); never text an account typed.
+/// of the fixed sentences the accounts module passes, with `{app}` for the product's name (for
+/// example "A passkey was added to your {app} account."); never text an account typed.
 #[must_use]
 pub fn sign_in_changed_message(to: &str, what: &'static str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "How your WebAgent account signs in was changed".into(),
+        subject: format!("How your {app} account signs in was changed"),
         body: format!(
-            "{what}\n\nIf this was not you, reset your password from the sign-in page with this \
+            "{}\n\nIf this was not you, reset your password from the sign-in page with this \
              address right away: the reset page shows the passkeys and the authenticator app \
              added in the last 30 days and lets you remove them. For older ones, or if you \
-             cannot reset, ask the administrator for help.\n"
+             cannot reset, ask the administrator for help.\n",
+            what.replace("{app}", &app)
         ),
     }
 }
@@ -225,14 +240,16 @@ pub fn sign_in_changed_message(to: &str, what: &'static str) -> Message {
 /// agent (docs/outside-agents.md).
 #[must_use]
 pub fn outside_agent_connected_message(to: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "An outside agent was connected to your WebAgent account".into(),
-        body: "An outside agent was connected to your WebAgent account. It can use one of your \
-               agents as you for up to 30 days. You can cancel it any time in WebAgent under \
-               Manage account, Connected agents.\n\nIf this was not you, change or reset your \
-               password; that ends the connection.\n"
-            .into(),
+        subject: format!("An outside agent was connected to your {app} account"),
+        body: format!(
+            "An outside agent was connected to your {app} account. It can use one of your \
+             agents as you for up to 30 days. You can cancel it any time in {app} under \
+             Manage account, Connected agents.\n\nIf this was not you, change or reset your \
+             password; that ends the connection.\n"
+        ),
     }
 }
 
@@ -240,12 +257,14 @@ pub fn outside_agent_connected_message(to: &str) -> Message {
 /// address is cleared).
 #[must_use]
 pub fn address_removed_message(to: &str) -> Message {
+    let app = brand::name();
     Message {
         to: to.to_owned(),
-        subject: "Your email address was removed from your WebAgent account".into(),
-        body: "This email address was removed from your WebAgent account. From now on the \
-               account gets no mail, and a password reset cannot reach it.\n\nIf you did not \
-               do this, ask the administrator for help right away.\n"
-            .into(),
+        subject: format!("Your email address was removed from your {app} account"),
+        body: format!(
+            "This email address was removed from your {app} account. From now on the \
+             account gets no mail, and a password reset cannot reach it.\n\nIf you did not \
+             do this, ask the administrator for help right away.\n"
+        ),
     }
 }

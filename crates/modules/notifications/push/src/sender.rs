@@ -49,8 +49,6 @@ const NEEDS_PER_HOUR: i64 = 60;
 const ROWS: i64 = 20;
 /// What the 30th notification of an hour adds.
 const MORE: &str = "More news is in the app.";
-/// The title of messages about the device itself.
-const APP_NAME: &str = "WebAgent";
 
 fn now() -> i64 {
     i64::try_from(webagent_host_core::now()).unwrap_or(i64::MAX)
@@ -558,14 +556,14 @@ fn device_step(job: &Job, device: &Device, now: i64) -> Step {
         return Step::Drop("device");
     }
     let body = match (job.kind.as_str(), job.place.as_str()) {
-        (jobs::LAST_CALL, _) => "Open WebAgent on this device to keep notifications.",
+        (jobs::LAST_CALL, _) => "Open the app on this device to keep notifications.",
         (_, "device") => {
-            "Notifications stopped here. Open WebAgent on this device to start them again."
+            "Notifications stopped here. Open the app on this device to start them again."
         }
         _ => "Notifications are off on this device.",
     };
     Step::Send(Outgoing {
-        title: APP_NAME.to_owned(),
+        title: webagent_configuration::brand::name(),
         body: body.to_owned(),
         chat: None,
         place: job.place.clone(),
@@ -904,7 +902,7 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
         }
     }
     Ok(Outgoing {
-        title: APP_NAME.to_owned(),
+        title: webagent_configuration::brand::name(),
         body,
         chat: None,
         place: job.place.clone(),
@@ -949,9 +947,8 @@ fn name(core: &StoreCore, device: &Device) -> String {
 
 /// The Notifications page entry for a device that stopped by itself.
 async fn tell(storage: &StorageStore, person: &str, name: &str) {
-    let text = format!(
-        "{name} no longer receives notifications. Open WebAgent there to start them again."
-    );
+    let text =
+        format!("{name} no longer receives notifications. Open the app there to start them again.");
     let added = match storage.for_user(person).await {
         Ok(own) => own.add_notice("device", "info", &text).await.is_ok(),
         Err(_) => false,

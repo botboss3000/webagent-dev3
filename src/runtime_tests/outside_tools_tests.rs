@@ -336,7 +336,10 @@ async fn the_address_describes_itself_and_is_closed_like_the_other_one() {
     let (_, found) = desk.send("server/discover", json!({})).await;
     let instructions = found["result"]["instructions"].as_str().unwrap();
     assert!(instructions.contains("_conversation") && instructions.contains("load_skill"));
-    assert!(instructions.starts_with("This is the agent WebAgent (helper). "));
+    assert!(instructions.starts_with(&format!(
+        "This is the agent {} (helper). ",
+        webagent_configuration::brand::name()
+    )));
 
     let list = |token: &str| message(token, "tools/list", json!({}));
     let (_, asks) = connected_with_token(&desk.app, Way::McpAgent).await;

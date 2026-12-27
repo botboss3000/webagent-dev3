@@ -460,7 +460,10 @@ async fn turning_on_keeps_the_device_tells_the_person_and_hands_out_a_proof() {
     // The first notification is about the device and opens the app.
     let sent = w.fake.sent();
     assert_eq!(sent.len(), 1);
-    assert_eq!(sent[0]["notification"]["title"], "WebAgent");
+    assert_eq!(
+        sent[0]["notification"]["title"],
+        webagent_configuration::brand::name()
+    );
     assert_eq!(
         sent[0]["notification"]["navigate"],
         "https://app.example/app?from=push"

@@ -260,7 +260,10 @@ async fn the_public_card_never_tells_which_agents_exist() {
     let app = &outside.app;
     let (status, known) = card(app, "helper").await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(known["name"], "WebAgent agent");
+    assert_eq!(
+        known["name"],
+        format!("{} agent", webagent_configuration::brand::name())
+    );
     assert_eq!(known["capabilities"]["pushNotifications"], true);
     assert_eq!(
         known["supportedInterfaces"][0]["url"],

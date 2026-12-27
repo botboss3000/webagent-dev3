@@ -930,9 +930,9 @@ async fn commit(root: &Path, repo: &Path, args: &Map<String, Value>) -> Outcome<
     let author = format!(
         "user.name={}",
         if author.is_empty() {
-            "WebAgent v3"
+            format!("{} v3", webagent_configuration::brand::name())
         } else {
-            &author
+            author
         }
     );
     let email = format!(

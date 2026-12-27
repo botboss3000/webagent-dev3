@@ -113,7 +113,7 @@ fn failed_posts_wait_longer_each_time() {
 fn body_of(step: Step) -> String {
     match step {
         Step::Send(outgoing) => {
-            assert_eq!(outgoing.title, APP_NAME);
+            assert_eq!(outgoing.title, webagent_configuration::brand::name());
             assert!(outgoing.chat.is_none() && outgoing.silent);
             outgoing.body
         }
@@ -165,7 +165,7 @@ fn messages_about_the_device_reach_it_even_after_it_ended() {
     let call = job(jobs::LAST_CALL);
     assert_eq!(
         body_of(device_step(&call, &a_device(true), 1_000)),
-        "Open WebAgent on this device to keep notifications."
+        "Open the app on this device to keep notifications."
     );
     assert_eq!(
         body_of(device_step(&call, &a_device(false), 1_000)),

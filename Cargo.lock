@@ -3808,6 +3808,7 @@ dependencies = [
  "webagent-accounts-host",
  "webagent-app-access",
  "webagent-app-state",
+ "webagent-configuration",
  "webagent-engine",
  "webagent-files",
  "webagent-files-host-storage",

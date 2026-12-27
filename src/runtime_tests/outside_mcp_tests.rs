@@ -149,7 +149,7 @@ async fn both_generations_learn_the_same_three_tools() {
     assert_eq!(found["cacheScope"], "private");
     assert_eq!(
         found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
-        "WebAgent"
+        webagent_configuration::brand::name()
     );
 
     for (asked, served) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2025-11-25")] {

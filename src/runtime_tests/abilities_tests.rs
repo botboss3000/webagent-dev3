@@ -550,9 +550,10 @@ async fn prompt_slot_instructions_reload_after_a_message_is_accepted() {
     // The agent's profile leads, made from its record and not saved as a prompt.
     // This agent has no short name and no description, so its line ends after the name.
     assert!(
-        first
-            .trim_start()
-            .starts_with("You are WebAgent\n\nUse the second instruction."),
+        first.trim_start().starts_with(&format!(
+            "You are {}\n\nUse the second instruction.",
+            webagent_configuration::brand::name()
+        )),
         "{first}"
     );
     assert_eq!(app.store.list_prompt_slots().await.unwrap().len(), 1);

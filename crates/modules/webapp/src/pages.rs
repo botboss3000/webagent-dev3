@@ -209,13 +209,14 @@ fn escape(value: &str) -> String {
 /// image/page URLs.
 pub fn seo_head(origin: &str, description: Option<&str>, site_description: Option<&str>) -> String {
     let home = format!("{origin}/");
+    let app = webagent_configuration::brand::name();
     let mut organization = json!({"@context": "https://schema.org", "@type": "Organization",
-        "name": "WebAgent", "url": home, "logo": format!("{origin}/web/app-icon.svg"),
+        "name": app, "url": home, "logo": format!("{origin}/web/app-icon.svg"),
         "sameAs": ["https://github.com/botboss3000/webagent"]});
     if let Some(site_description) = site_description {
         organization["description"] = json!(site_description);
     }
-    let website = json!({"@context": "https://schema.org", "@type": "WebSite", "name": "WebAgent",
+    let website = json!({"@context": "https://schema.org", "@type": "WebSite", "name": app,
         "url": home});
     let structured = json!([organization, website])
         .to_string()
@@ -227,16 +228,16 @@ pub fn seo_head(origin: &str, description: Option<&str>, site_description: Optio
     format!(
         r#"{}<link rel="canonical" href="{home}">
 <meta property="og:type" content="website">
-<meta property="og:site_name" content="WebAgent">
-<meta property="og:title" content="WebAgent">
+<meta property="og:site_name" content="{app}">
+<meta property="og:title" content="{app}">
 {}<meta property="og:url" content="{home}">
 <meta property="og:image" content="{image}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
-<meta property="og:image:alt" content="WebAgent">
+<meta property="og:image:alt" content="{app}">
 <meta property="og:locale" content="en_US">
 <meta name="twitter:card" content="summary_large_image">
-<meta name="twitter:title" content="WebAgent">
+<meta name="twitter:title" content="{app}">
 {}<meta name="twitter:image" content="{image}">
 <script type="application/ld+json">{structured}</script>"#,
         tag(r#"<meta name="description" content="{}">"#),

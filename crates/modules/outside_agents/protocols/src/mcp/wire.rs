@@ -247,7 +247,10 @@ fn decoded(value: &str) -> Option<String> {
 impl Call {
     /// Who answers: to a client, the agent is the server.
     pub fn server_info(&self) -> Value {
-        let name = self.agent.as_deref().unwrap_or("WebAgent");
+        let name = self
+            .agent
+            .clone()
+            .unwrap_or_else(webagent_configuration::brand::name);
         json!({"name":name,"version":env!("CARGO_PKG_VERSION")})
     }
 

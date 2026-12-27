@@ -48,8 +48,6 @@ const MAX_BODY: usize = 16 * 1024;
 const PER_HOUR: u32 = 20;
 /// Seconds a push service keeps a message about the device itself.
 const DEVICE_TTL: u64 = 10 * 60;
-/// The title of messages about the device itself.
-const APP_NAME: &str = "WebAgent";
 /// Longest proof value accepted (one is 43 characters).
 const MAX_PROOF: usize = 64;
 
@@ -64,7 +62,7 @@ const SUBSCRIPTION_GONE: &str =
     "This browser's notification subscription no longer works. Turn notifications on again.";
 const NO_DEVICE: &str = "Device not found";
 const ACCOUNT_CHANGED: &str =
-    "That device stopped: your password or sign-in settings changed. Open WebAgent there again.";
+    "That device stopped: your password or sign-in settings changed. Open the app there again.";
 
 fn refused(status: StatusCode, text: &str) -> ApiError {
     ApiError(status, text.into())
@@ -240,15 +238,16 @@ fn checked(subscription: &Value) -> Result<Subscription, ApiError> {
     })
 }
 
-/// A message about the device itself.
+/// A message about the device itself, titled with the product's name.
 fn device_message<'a>(
+    title: &'a str,
     navigate: &'a str,
     event: &'a str,
     body: &'a str,
     urgent: bool,
 ) -> Message<'a> {
     Message {
-        title: APP_NAME,
+        title,
         body,
         navigate,
         place: "device",
@@ -447,7 +446,9 @@ async fn turn_on_in<S: Sender>(
     }
     let navigate = crate::app_address(&origin, None);
     let event = format!("device:{id}:on:{at}");
+    let title = webagent_configuration::brand::name();
     let message = device_message(
+        &title,
         &navigate,
         &event,
         "Notifications are on for this device.",
@@ -706,14 +707,16 @@ async fn change_in<S: Sender>(
     if device.key_id != key.id() {
         return Err(refused(
             StatusCode::CONFLICT,
-            "Open WebAgent on that device first: it needs the new notification key",
+            "Open the app on that device first: it needs the new notification key",
         ));
     }
     let to = Subscription::from_sealed(&core.unseal(&device.sealed)?)
         .map_err(|_| refused(StatusCode::CONFLICT, SUBSCRIPTION_GONE))?;
     let navigate = crate::app_address(&origin, None);
     let event = format!("device:{id}:test:{at}");
+    let title = webagent_configuration::brand::name();
     let message = device_message(
+        &title,
         &navigate,
         &event,
         "Test notification: notifications work on this device.",

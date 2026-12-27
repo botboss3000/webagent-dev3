@@ -379,7 +379,7 @@ pub async fn register_options<C: RecordCodec, H: Host>(
         .collect();
     Ok(Json(json!({"publicKey": {
         "challenge": base64url(&challenge),
-        "rp": {"id": rp.id, "name": "WebAgent"},
+        "rp": {"id": rp.id, "name": webagent_configuration::brand::name()},
         "user": {"id": base64url(&handle), "name": name, "displayName": name},
         "pubKeyCredParams": params,
         "timeout": ceremonies::LIFE_SECONDS * 1000,

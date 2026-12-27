@@ -941,7 +941,7 @@ async fn list_access(store: &StoreCore, agent: &str, reach: &PersonalReach) -> R
         "output": {
             "grants": grant_rows(&grants, now()),
             "credentials": meta,
-            "note": "Grants are the WebAgent reach control; the token's own permissions remain a second wall.",
+            "note": "Grants are this app's reach control; the token's own permissions remain a second wall.",
         },
     }))
 }
@@ -3757,7 +3757,7 @@ async fn gl_access_tool(
                 "status": "success",
                 "output": {
                     "grants": grant_rows(&grants, now()),
-                    "note": "Grants are the WebAgent reach control; the token's own permissions remain a second wall.",
+                    "note": "Grants are this app's reach control; the token's own permissions remain a second wall.",
                 },
             }))
         }

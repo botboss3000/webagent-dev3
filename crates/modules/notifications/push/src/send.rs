@@ -17,7 +17,7 @@ use std::time::Duration;
 /// What one notification says and where it goes on the screen.
 #[derive(Clone, Debug)]
 pub struct Message<'a> {
-    /// The chat title, or "WebAgent" for messages about the device itself.
+    /// The chat title, or the product's name for messages about the device itself.
     pub title: &'a str,
     /// The event and the first line.
     pub body: &'a str,

@@ -81,7 +81,7 @@ pub(crate) async fn link_code(
         .ok_or_else(|| {
             ApiError(
                 StatusCode::FORBIDDEN,
-                "Link the browser extension from a signed-in WebAgent page".into(),
+                "Link the browser extension from a signed-in page of this app".into(),
             )
         })?;
     let at = now();
@@ -293,9 +293,10 @@ pub(crate) async fn next(
             // An outdated extension is seen (so the agent can say "update it") but gets no work.
             if !supported {
                 let (major, minor, patch) = minimum;
+                let app = webagent_configuration::brand::name();
                 return Err(ApiError(
                     StatusCode::UPGRADE_REQUIRED,
-                    format!("This WebAgent browser extension is out of date; version {major}.{minor}.{patch} or newer is needed. Download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).", install_url()),
+                    format!("This {app} browser extension is out of date; version {major}.{minor}.{patch} or newer is needed. Download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).", install_url()),
                 ));
             }
             for mut call in app.store.list(&format!("{CALLS}{}:", device.user)).await? {
@@ -619,7 +620,7 @@ async fn own_consent(app: &App, id: &str) -> Result<(String, Value), ApiError> {
     {
         return Err(ApiError(
             StatusCode::FORBIDDEN,
-            "Change site agreements from a WebAgent sign-in".into(),
+            "Change site agreements from your own sign-in".into(),
         ));
     }
     if id.len() != 64 || !id.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -2063,13 +2064,13 @@ pub(crate) async fn execute(
         }
         if status == "not_linked" {
             output["install_url"] = json!(install_url());
-            output["next_step"] = json!("Give the user install_url: it explains installing the WebAgent browser extension in Chrome or Firefox (desktop or Android). Once installed it links to their account by itself while they are signed in here.");
+            output["next_step"] = json!(format!("Give the user install_url: it explains installing the {} browser extension in Chrome or Firefox (desktop or Android). Once installed it links to their account by itself while they are signed in here.", webagent_configuration::brand::name()));
         } else if status == "outdated" {
             output["install_url"] = json!(install_url());
             output["next_step"] = json!("The user's extension is too old to take actions. Ask them to download it again from install_url and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).");
         } else if status == "offline" {
             output["next_step"] =
-                json!("Ask the user to open the browser (Chrome or Firefox) where they installed the WebAgent extension.");
+                json!(format!("Ask the user to open the browser (Chrome or Firefox) where they installed the {} extension.", webagent_configuration::brand::name()));
         }
         return Ok(json!({"status":"success","output":output}));
     }
@@ -2094,7 +2095,8 @@ pub(crate) async fn execute(
             .collect();
         if live.is_empty() && online {
             return Ok(json!({"status":"denied","no_effect":true,"output":format!(
-                "The user's WebAgent browser extension is too old for agents of other owners: ask them to update it to 0.7.2 or newer (download it again from {} and reload it in the browser's extensions page).",
+                "The user's {} browser extension is too old for agents of other owners: ask them to update it to 0.7.2 or newer (download it again from {} and reload it in the browser's extensions page).",
+                webagent_configuration::brand::name(),
                 install_url()
             )}));
         }

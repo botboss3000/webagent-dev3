@@ -78,7 +78,7 @@ impl StorageStore {
                 .fetch_one(&mut *tx)
                 .await?;
             sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)")
-                .bind("shared_default").bind("WebAgent").bind("")
+                .bind("shared_default").bind(webagent_configuration::brand::name()).bind("")
                 .bind(old_model["provider"].as_str().unwrap_or("openai_subscription"))
                 .bind(old_model["model"].as_str().unwrap_or("gpt-6-luna"))
                 .bind("active").bind(if self.agent_cipher.is_some(){self.seal_agent(&metadata)?}else{self.seal(&metadata)?})

@@ -762,9 +762,10 @@ pub(super) async fn commit_and_push(
     let mut add = vec!["add", "--"];
     add.extend(selected.iter().map(String::as_str));
     command(root, &repo, &add, mutation()).await?;
+    let author = format!("user.name={}", webagent_configuration::brand::name());
     let mut commit = vec![
         "-c",
-        "user.name=WebAgent",
+        author.as_str(),
         "-c",
         "user.email=webagent@localhost",
         "commit",

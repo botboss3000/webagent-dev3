@@ -279,7 +279,7 @@ error wording), "Could not do it: …", "Stopped with work left: …", "Finished
 "Scheduled task: …", and the grouped two. The first line is the first non-empty line of the
 run's newest reply without Markdown, HTML, control or text-direction characters; a tool is
 named in plain words, never with its arguments. Messages about the device itself have the
-title "WebAgent".
+title the product's name (`docs/branding.md`).
 
 **Places** (`tag` and `Topic`): `needs:{chat}`, `chat:{chat}`, `auto:{task}`, `limit`,
 `device`. Before each send the sender looks again at up to 10 Needs you places sent to the
@@ -295,7 +295,7 @@ different jobs in a row pause that service for 1, 5, then 15 minutes.
 **The hourly clean-up** (`jobs::clean_up`, no account opened): jobs 2 days after they end,
 ended devices after 30 days (removed ones after a day when nothing waits), devices whose
 sign-in record is gone before its end end `revoked`, devices not opened for 27 days get "Open
-WebAgent on this device to keep notifications.", and at 30 days they end `unused` with a
+the app on this device to keep notifications.", and at 30 days they end `unused` with a
 Notifications page entry.
 
 ## Routes
@@ -389,7 +389,7 @@ transaction drops its waiting jobs and queues one `ending` job for each place it
 something in the last day, with the same `Topic`: "Notifications are off on this device." It
 replaces private text still waiting at the push service and text already on the screen. After
 `account_changed` one goes out even if nothing was sent: "Notifications stopped here. Open
-WebAgent on this device to start them again."
+the app on this device to start them again."
 
 **It comes back by itself** when the same person opens the app signed in in that browser
 (`PUT /push/device`), unless they removed it; a new push address needs the proof value that

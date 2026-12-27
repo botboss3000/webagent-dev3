@@ -194,7 +194,7 @@ fn message_has_fixed_headers_and_doubled_leading_dots() {
     assert!(
         text.starts_with("From: \"WebAgent\" <noreply@example.com>\r\nTo: <owner@example.com>\r\n")
     );
-    assert!(text.contains("Subject: WebAgent test mail\r\n"));
+    assert!(text.contains(&format!("Subject: {} test mail\r\n", brand::name())));
     assert!(text.contains("Date: Thu, 01 Jan 1970 00:00:00 +0000\r\n"));
     assert!(text.contains("\r\n\r\nline one\r\n..hidden\r\nend\r\n.\r\n"));
     assert!(!text.contains("\n\n"));
@@ -542,7 +542,7 @@ async fn queued_mail_is_delivered_and_its_content_deleted_but_the_row_kept() {
     );
     assert!(seen.contains(&"MAIL FROM:<noreply@example.com>".to_owned()));
     assert!(seen.contains(&"RCPT TO:<owner@example.com>".to_owned()));
-    assert!(seen.contains(&"Subject: WebAgent test mail".to_owned()));
+    assert!(seen.contains(&format!("Subject: {} test mail", brand::name())));
     let (status, content, _, _) = row(&pool, claimed.id).await;
     assert_eq!(status, "sent");
     assert!(content.is_none(), "the body is deleted once sent");

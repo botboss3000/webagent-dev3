@@ -39,7 +39,7 @@ fn the_text_is_declarative_short_and_absolute() {
     assert_eq!(notification["body"].as_str().unwrap().chars().count(), 160);
     assert!(notification.get("mutable").is_none());
     assert!(serde_json::to_vec(&payload).unwrap().len() < 2048);
-    let mut device = message("WebAgent", "Notifications are on.");
+    let mut device = message("Example", "Notifications are on.");
     device.chat = None;
     assert!(payload_has_no_chat(&super::payload(&device)));
 }

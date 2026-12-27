@@ -24,6 +24,7 @@ webagent-accounts = { path = "../../accounts" }
 webagent-accounts-host = { path = "../../accounts/host" }
 webagent-app-access = { path = "../../access/app" }
 webagent-app-state = { path = "../../../app-state" }
+webagent-configuration = { path = "../../configuration" }
 webagent-engine = { path = "../../engine", default-features = false }
 webagent-files = { path = "../../files" }
 webagent-files-host-storage = { path = "../../files/host-storage" }

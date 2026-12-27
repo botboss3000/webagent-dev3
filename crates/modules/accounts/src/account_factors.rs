@@ -103,8 +103,9 @@ pub(crate) fn presentation(secret_hex: &str) -> Result<(String, String)> {
         .map(|chunk| String::from_utf8_lossy(chunk).into_owned())
         .collect::<Vec<_>>()
         .join(" ");
+    let app = webagent_configuration::brand::name().replace(' ', "%20");
     let link = format!(
-        "otpauth://totp/WebAgent?secret={encoded}&issuer=WebAgent&algorithm=SHA1&digits=6&period=30"
+        "otpauth://totp/{app}?secret={encoded}&issuer={app}&algorithm=SHA1&digits=6&period=30"
     );
     Ok((grouped, link))
 }
@@ -263,6 +264,10 @@ mod tests {
         assert_eq!(recovery_digest(&shown[0].to_lowercase()), kept[0]);
         assert_eq!(recovery_digest(&shown[0].replace('-', " ")), kept[0]);
         let (link_text, link) = presentation(&new_secret()).unwrap();
-        assert!(link.starts_with("otpauth://totp/WebAgent?secret=") && link_text.contains(' '));
+        let start = format!(
+            "otpauth://totp/{}?secret=",
+            webagent_configuration::brand::name()
+        );
+        assert!(link.starts_with(&start) && link_text.contains(' '));
     }
 }

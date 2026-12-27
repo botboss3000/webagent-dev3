@@ -4400,7 +4400,10 @@ mod email_verification {
         assert_eq!(message.to, "connected@example.com");
         assert_eq!(
             message.subject,
-            "An outside agent was connected to your WebAgent account"
+            format!(
+                "An outside agent was connected to your {} account",
+                webagent_configuration::brand::name()
+            )
         );
         assert!(message.body.contains("change or reset your password"));
         // The advice for a changed sign-in would send the person looking for a passkey.
@@ -4471,9 +4474,13 @@ mod email_verification {
             (kind.as_str(), message.to.as_str()),
             ("sign_in_changed", "all@example.com")
         );
-        assert!(message
-            .body
-            .contains(Change::UsernameChanged.mail_sentence().unwrap()));
+        assert!(message.body.contains(
+            &Change::UsernameChanged
+                .mail_sentence()
+                .unwrap()
+                .replace("{app}", &webagent_configuration::brand::name())
+        ));
+        assert!(!message.body.contains("{app}"));
         let notices: Vec<String> = h
             .notices
             .lock()

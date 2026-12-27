@@ -226,6 +226,7 @@ mod tests {
     }
 }
 
+pub mod brand;
 pub mod build_audit;
 pub mod catalog;
 pub mod designer;

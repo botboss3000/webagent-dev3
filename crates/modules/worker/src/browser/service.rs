@@ -1794,7 +1794,7 @@ impl Service {
                 let vault = args.get("vault").and_then(Value::as_str);
                 if vault.is_some() && state.signed_in {
                     return Err(Fault::rejected(
-                        "Vault values are for external sites; the WebAgent app signs in by itself",
+                        "Vault values are for external sites; this app signs in by itself",
                     ));
                 }
                 let selector = selector.unwrap_or_default();
@@ -1879,7 +1879,7 @@ impl Service {
             "save_login" => {
                 if state.signed_in {
                     return Err(Fault::rejected(
-                        "save_login is for external sites; the WebAgent app signs in by itself",
+                        "save_login is for external sites; this app signs in by itself",
                     ));
                 }
                 let origin = text_of(args.get("origin"));

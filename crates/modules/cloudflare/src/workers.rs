@@ -59,7 +59,7 @@ pub fn template(name: &str) -> Option<Template> {
     let (main, source) = match name {
         "hello" => (
             "index.js",
-            "export default {\n  async fetch() {\n    return new Response(\"Hello from WebAgent\", { status: 200 });\n  },\n};\n",
+            "export default {\n  async fetch() {\n    return new Response(\"Hello from your Worker\", { status: 200 });\n  },\n};\n",
         ),
         "json-api" => (
             "index.js",

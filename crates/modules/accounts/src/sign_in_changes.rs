@@ -35,34 +35,32 @@ pub enum Change {
 }
 
 impl Change {
-    /// The fixed first sentence of the `sign_in_changed` mail; `None` for changes that send no
+    /// The fixed first sentence of the `sign_in_changed` mail, `{app}` standing for the product's name; `None` for changes that send no
     /// such mail.
     #[must_use]
     pub fn mail_sentence(self) -> Option<&'static str> {
         Some(match self {
-            Self::PasskeyAdded => "A passkey was added to your WebAgent account.",
-            Self::PasskeyRemoved => "A passkey was removed from your WebAgent account.",
+            Self::PasskeyAdded => "A passkey was added to your {app} account.",
+            Self::PasskeyRemoved => "A passkey was removed from your {app} account.",
             Self::AuthenticatorOn => {
-                "An authenticator app was turned on for your WebAgent account. Signing in now \
+                "An authenticator app was turned on for your {app} account. Signing in now \
                  also asks for its code."
             }
-            Self::AuthenticatorOff => {
-                "The authenticator app of your WebAgent account was turned off."
-            }
+            Self::AuthenticatorOff => "The authenticator app of your {app} account was turned off.",
             Self::RecoveryCodesReplaced => {
-                "New recovery codes were made for your WebAgent account; the old ones no longer \
+                "New recovery codes were made for your {app} account; the old ones no longer \
                  work."
             }
             Self::RemovedByAdministrator => {
                 "The administrator removed the passkeys and the authenticator app of your \
-                 WebAgent account."
+                 {app} account."
             }
             Self::RemovedByReset => {
-                "A password reset removed passkeys or the authenticator app from your WebAgent \
+                "A password reset removed passkeys or the authenticator app from your {app} \
                  account."
             }
             Self::UsernameChanged => {
-                "The username of your WebAgent account was changed. Sign in with the new \
+                "The username of your {app} account was changed. Sign in with the new \
                  username from now on."
             }
             Self::AddressAdded

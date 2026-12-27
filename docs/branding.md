@@ -1,7 +1,7 @@
 ---
 status: living
 summary: Where the product name, tagline, colours and logos live (brand/), how to change them, which places still hold their own copy, and what a rename needs outside the source
-covers: brand/**, web/shared-assets/brand/**
+covers: brand/**, web/shared-assets/brand/**, crates/modules/configuration/src/brand.rs
 ---
 
 # Branding
@@ -32,18 +32,31 @@ end up on public pages: no secrets.
 Scripts import `brand` from `web/shared-assets/brand/brand.js`; a new page that must hold the name as plain text
 joins `TEXT_FILES`.
 
+## Text the server writes
+
+Mails, notifications, passkey and authenticator labels, search and link-preview tags, the public wiki, commits agents
+make and what outside agents are shown call `webagent_configuration::brand::name()`
+(`crates/modules/configuration/src/brand.rs`). It reads the released `brand/brand.json` on every call, so a rename
+needs no compile. Text for agents says "this app" where the name adds nothing.
+
+Three names are settings an administrator can edit, so change them by hand: the sender name of mails
+(`config/notifications/mail.json`, `from_name`) and the two page descriptions in
+`config/webapp/app-settings.json`. An existing default agent keeps the name its owner sees and can edit.
+
 ## Not connected yet
 
 These still hold their own copy of the name or web address:
 
-- Server text: emails, notifications, sign-in and authenticator labels, search and link-preview tags,
-  the wiki pages, and what agents are told the app is called.
 - The desktop and Android app, and the bridge program.
 - Web addresses.
+- Source Control's repository description and build trigger names
+  (`abilities/Administrator/git_control/remote/provision.rs`).
 
 ## Names that stay in a rename
 
 - `WebAgentWidget`, `data-wa-*`: customers' websites use them.
+- The `WebAgent-Session:` line in commits agents make: code reads it.
+- The "You are WebAgent" seeds in the engine and models crates: markers cut from stored prompts, never sent to a model.
 - The Firefox extension ID (`docs/browser-extension.md`, Renaming) and the internal `webagent` names of
   packages, containers and settings. They are not shown to people.
 

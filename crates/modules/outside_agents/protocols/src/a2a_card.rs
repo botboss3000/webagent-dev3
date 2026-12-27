@@ -10,7 +10,9 @@ use webagent_outside_agents_host::visitors_allowed;
 use webagent_storage::agent_short_names;
 
 /// What the card of an agent that is open to signed-in people alone says about it.
-const SIGN_IN_NAME: &str = "WebAgent agent";
+fn sign_in_name() -> String {
+    format!("{} agent", webagent_configuration::brand::name())
+}
 const SIGN_IN_TEXT: &str = "Sign in to see this agent's details.";
 
 /// What a caller has to know before it names a call-back address; a name, not an address to read.
@@ -34,9 +36,15 @@ pub(crate) async fn public(app: &App, origin: Option<&str>, name: &str) -> Resul
             return full(app, origin, &url, &agent).await.map(Some);
         }
     }
-    let skill = json!({"id":"sign-in","name":SIGN_IN_NAME,"description":SIGN_IN_TEXT,
+    let skill = json!({"id":"sign-in","name":sign_in_name(),"description":SIGN_IN_TEXT,
         "tags":["sign-in"]});
-    Ok(Some(card(origin, &url, SIGN_IN_NAME, SIGN_IN_TEXT, &skill)))
+    Ok(Some(card(
+        origin,
+        &url,
+        &sign_in_name(),
+        SIGN_IN_TEXT,
+        &skill,
+    )))
 }
 
 /// The card with the name and description of `agent` at `url`, for a caller who may use it.
@@ -48,12 +56,12 @@ pub(crate) async fn full(app: &App, origin: &str, url: &str, agent: &str) -> Res
             .fetch_one(&view.agent_pool)
             .await?;
     let description = match description.trim() {
-        "" => "An agent on WebAgent.",
-        text => text,
+        "" => format!("An agent on {}.", webagent_configuration::brand::name()),
+        text => text.to_owned(),
     };
     let skill = json!({"id":"chat","name":format!("Ask {name}"),"description":description,
         "tags":["chat"]});
-    Ok(card(origin, url, &name, description, &skill))
+    Ok(card(origin, url, &name, &description, &skill))
 }
 
 fn card(origin: &str, url: &str, name: &str, description: &str, skill: &Value) -> Value {

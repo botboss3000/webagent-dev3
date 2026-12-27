@@ -228,6 +228,7 @@ article img{max-width:100%;height:auto}.wiki-link-missing{color:var(--fg-2)}.pw-
 
 fn page(title: &str, description: &str, canonical: &str, body: &str) -> Html<String> {
     let origin = webagent_webapp::pages::public_origin();
+    let app = webagent_configuration::brand::name();
     let (title, description) = (
         wiki_markdown::escape(title),
         wiki_markdown::escape(description),
@@ -238,7 +239,7 @@ fn page(title: &str, description: &str, canonical: &str, body: &str) -> Html<Str
 <meta property=\"og:type\" content=\"article\">\n<meta property=\"og:title\" content=\"{title}\">\n<meta property=\"og:description\" content=\"{description}\">\n\
 <link rel=\"icon\" href=\"/web/app-icon.svg\" type=\"image/svg+xml\">\n<link rel=\"stylesheet\" href=\"/web/vendor/fonts/fonts.css\">\n\
 <link rel=\"stylesheet\" href=\"/web/shared-assets/shared/css/design-system.css\">\n<style>{PAGE_CSS}</style>\n</head>\n<body>\n<div class=\"pw-wrap\">\n\
-<nav class=\"pw-top\"><a class=\"pw-brand\" href=\"/\">WebAgent</a><a href=\"/wiki\">Wiki</a></nav>\n{body}\n</div>\n</body>\n</html>\n"
+<nav class=\"pw-top\"><a class=\"pw-brand\" href=\"/\">{app}</a><a href=\"/wiki\">Wiki</a></nav>\n{body}\n</div>\n</body>\n</html>\n"
     ))
 }
 fn not_published() -> Response {
@@ -269,14 +270,15 @@ pub(crate) async fn public_index(State(app): State<App>) -> Response {
             )
         })
         .collect();
+    let app = webagent_configuration::brand::name();
     let body = if items.is_empty() {
         "<h1>Wiki</h1>\n<p class=\"pw-empty\">No published articles yet.</p>".to_owned()
     } else {
         format!("<h1>Wiki</h1>\n<ul class=\"pw-index\">{items}</ul>")
     };
     page(
-        "Wiki · WebAgent",
-        "Published WebAgent Wiki articles.",
+        &format!("Wiki · {app}"),
+        &format!("Published {app} Wiki articles."),
         "/wiki",
         &body,
     )
@@ -329,7 +331,7 @@ pub(crate) async fn public_article(State(app): State<App>, Path(slug): Path<Stri
         }
     );
     page(
-        &format!("{title} · WebAgent Wiki"),
+        &format!("{title} · {} Wiki", webagent_configuration::brand::name()),
         &wiki_markdown::description(body_text, 160),
         &wiki::article_url(&slug),
         &body,

@@ -460,7 +460,7 @@ pub(crate) async fn level_set(
             && !before.as_ref().is_some_and(|level| on(level, id))
     }) {
         return Err(bad(&format!(
-            "{name} is not available yet: WebAgent cannot use it, so it cannot be switched on"
+            "{name} is not available yet: the app cannot use it, so it cannot be switched on"
         )));
     }
     let previous = levels

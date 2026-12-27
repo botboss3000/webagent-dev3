@@ -409,7 +409,7 @@ async fn notify_trigger_operators<S: ScopedStorage>(
     store
         .put(
             &key,
-            &json!({"id":id,"revision":1,"status":"new","kind":"other","name":"WebAgent",
+            &json!({"id":id,"revision":1,"status":"new","kind":"other","name":webagent_configuration::brand::name(),
                 "email":"","phone":"","message":message,"session_id":sid,
                 "visitor_id":run["requester_user_id"],"created_at":now(),"notes":[]}),
         )

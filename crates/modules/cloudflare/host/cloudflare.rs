@@ -2916,7 +2916,7 @@ async fn pages_deploy(
     let message = args
         .message
         .as_deref()
-        .unwrap_or("Deploy from WebAgent")
+        .unwrap_or("Deployed by an agent")
         .trim()
         .to_owned();
     if message.is_empty() || message.len() > 500 || message.chars().any(char::is_control) {

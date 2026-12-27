@@ -665,7 +665,7 @@ pub fn not_allowed(host: &str, sites: &[String]) -> String {
 }
 
 /// Why a signed-out browser may not open this app.
-pub const APP_SIGNED_OUT: &str = "The WebAgent app opens only in a signed-in browser, and signing agent browsers in is turned off in config/browser/browser-pages.json";
+pub const APP_SIGNED_OUT: &str = "This app opens only in a signed-in browser, and signing agent browsers in is turned off in config/browser/browser-pages.json";
 /// The start of the refusal for an app page agent browsers may not use.
 pub const PAGE_BLOCKED: &str = "This app page is closed to agent browsers";
 
