@@ -46,6 +46,7 @@
     "per_address_per_minute": {
       "api": 600,
       "guest": 30,
+      "invitation": 30,
       "login": 120,
       "pairing": 10,
       "password_change": 5,
@@ -54,6 +55,7 @@
     "per_user_per_minute": {
       "chat_send": 20,
       "messaging_api": 60,
+      "people_send": 20,
       "upload": 30
     }
   },
