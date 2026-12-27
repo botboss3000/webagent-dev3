@@ -1,0 +1,58 @@
+---
+status: living
+summary: The standard interface components: which one to use for what, how the app and the chat share them, when a new one is justified, which ones the build auditor holds a release for, and what is being merged
+covers: web/**
+---
+
+# Interface components
+
+One set of components serves the app's pages and the chat. The app and the chat differ in look, not
+in parts: the chat paints from the agent's configuration (`docs/web-chat-config.md`), a page paints
+from the app's tokens (`web/shell/tokens.css`) and takes only the open chat's colours.
+
+- **Inventory:** `web/components/components.js`, one entry per folder in `web/components/`.
+- **Components page:** `/app#/admin/components` draws each entry live, with its options, what will
+  replace it and where the app uses it. The places are read from the app's own files
+  (`web/admin/gallery/component-usage.js`), so nobody keeps that list by hand.
+- **Tests:** `web/admin/gallery/component-usage.test.mjs` (inventory), `tests/test_components_guide.py` (this page
+  against the inventory).
+
+## Which one to use
+
+"Standard" means the shared version is ready: use it, and the build auditor holds a release that
+makes another. "Being built" means a better shared version is on its way: use what is there now
+where it fits, and a page-made one is a follow-up, not a hold.
+
+| Need | Use | State |
+| --- | --- | --- |
+| Ask yes or no, one text, or a choice | `confirm-dialog` | Standard |
+| A panel sliding in from a screen edge | `shelf` | Standard |
+| Help beside a label | `tooltip` | Standard |
+| An icon | `icon` | Standard |
+| An agent's picture or letter | `agent-avatar` | Standard |
+| A switch, menu, text or number input, and the setting row around it | `config-controls`, `config-rows` | Standard |
+| Cards or blocks lined up across and down | `grid`; `stack` for one column | Being built: one Grid |
+| A box around one idea, a clickable box, a number with its label | `card`, `tile`, `stat` | Being built: one Card |
+| A button | `button`; `.ac-btn` inside setting rows; `action-button` in chat panels | Being built: one Button |
+| Rows of one thing each, rows that open | `option-list`, `expand-list`, `subpage-list` | Being built: one List |
+| A floating panel or menu | `popover` | Being built: one Popover with an app and a chat look |
+| Filter or search a list | `page-search`, `search-field` | Being built: one Search field |
+
+An entry with `mergesInto` in the inventory will become part of the block it names. Use that block for
+something new when it already covers the need.
+
+## When a new component is justified
+
+First look for one that does the job, then for one that would with one more option, and add that
+option. A new component is right when neither exists and either more than one place needs it or it
+holds behaviour worth testing alone. It then ships in one change with:
+
+1. its folder in `web/components/<id>/` (a part only the chat has lives in `web/chat/`, listed in
+   `chatComponents`),
+2. its inventory entry: `group`, `summary`, `options`, and `classes` when it is styles only,
+3. a live example in `web/admin/gallery/gallery.js`.
+
+Layout that belongs to one page stays in that page's stylesheet. Page styles place a shared
+component (its width, its position); they do not restyle its fill, border, corners or shadow.
+A change to a component's options changes its entry and example too. A component nothing uses is
+deleted with its entry; `web/admin/gallery/component-usage.test.mjs` fails otherwise.

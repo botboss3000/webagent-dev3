@@ -68,6 +68,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Task progress](task-progress.md) | Session task list: filing, steps, the Plan line of a code change, the closeout step (docs), turn-end nudges (including unreleased broker work the run edited, the tool-error issue reminder and the ask_user_form hints), on and off (the Abilities page toggle), settings | living |
 | [Tool guidance conversion roadmap](tool-guidance-roadmap.md) | Tool guidance conversion roadmap: four-layer split progress, per-tool index, tally | roadmap |
 | [Tool policy: how a tool call is decided](tool-policy.md) | Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design) | living |
+| [Interface components](ui-components.md) | The standard interface components: which one to use for what, how the app and the chat share them, when a new one is justified, which ones the build auditor holds a release for, and what is being merged | living |
 | [WebAgent v3 UI journeys](ui-journeys.md) | UI routes and acceptance journeys | living (route registry) |
 | [Main-panel pages — authoring conventions](ui-pages.md) | How a main-panel page is added in web/ — files, the shell route, the page catalog, administrator pages and module pages. | contract |
 | [V3 Build runbook (operator material)](v3-build-runbook.md) | Host-side build/prune/opt-in procedures | runbook |

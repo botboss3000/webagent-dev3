@@ -69,7 +69,13 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     // busy runner it navigated back to about:blank and cleared the recorded pulses.
     await page.addStyleTag({ content: 'html, body { overscroll-behavior: none; }' });
     await page.waitForSelector(ROUND);
-    await page.waitForTimeout(200);
+    // Specimens above load on their own time and push the buttons down: wait until the page has kept
+    // one height for a second, so a measured place stays right.
+    await page.waitForFunction(() => {
+      const height = document.body.scrollHeight;
+      if (window.__height !== height) { window.__height = height; window.__steadySince = performance.now(); }
+      return performance.now() - window.__steadySince > 1000;
+    }, null, { polling: 100, timeout: 20000 });
 
     const look = (selector) =>
       page.$eval(selector, (node) => ({
@@ -92,7 +98,7 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     };
 
     // Full mouse press on the round button: shrinks to 0.92 with the wash fully in.
-    const round = await centre(ROUND);
+    let round = await centre(ROUND);
     await page.mouse.move(round.x, round.y);
     await page.mouse.down();
     await settled(ROUND, '0.92');
@@ -138,6 +144,7 @@ test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate
     const cdp = await context.newCDPSession(page);
     const touch = (type, point) =>
       cdp.send('Input.dispatchTouchEvent', { type, touchPoints: point ? [{ x: point.x, y: point.y }] : [] });
+    round = await centre(ROUND);
     await touch('touchStart', round);
     await page.waitForFunction(() => window.__pulses.length === 1);
     await touch('touchEnd');

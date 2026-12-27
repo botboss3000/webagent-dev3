@@ -1,7 +1,12 @@
 // The component inventory. The gallery and the pages both read this list, and a
 // fixture checks it against the folders on disk, so it cannot drift silently.
 //
-// The frame primitives first, then the page parts ported from the old UI.
+// `group` is where the Components page lists an entry: 'block' (a standard part to build pages
+// from), 'feature' (a finished piece that does one job) or 'behaviour' (works without being seen).
+// `options` says in words what a block can vary. `mergesInto` names the block an entry will
+// become part of. `classes` are the class names that count as using a
+// styles-only entry; where each entry is used is read from the app itself (admin/gallery/component-usage.js).
+// Which block to use when, and when a new one is justified: docs/ui-components.md.
 
 export const components = [
   {
@@ -10,24 +15,28 @@ export const components = [
     summary: 'Sign in or create an account in one form; the sidebar shows it to a signed-out visitor and Manage account to a guest.',
     css: 'account-sign-in/account-sign-in.css',
     js: 'account-sign-in/account-sign-in.js',
+    group: 'feature',
   },
   {
     id: 'agent-chat',
     title: 'Agent chat',
     summary: 'Starts a chat with an agent and sends its first message, for pages that hand a job to an agent (failed-Save diagnosis, Save to JSON).',
     js: 'agent-chat/agent-chat.js',
+    group: 'feature',
   },
   {
     id: 'agent-avatar',
     title: 'Agent avatar',
     summary: 'The identity mark: the agent\'s picture, or else the first letter of its name, on the colour stored with that agent.',
     js: 'agent-avatar/agent-avatar.js',
+    group: 'block',
   },
   {
     id: 'appearance',
     title: 'Appearance',
     summary: 'Resolves a surface block into paint: fill, border, elevation, blur and ink.',
     js: 'appearance/appearance.js',
+    group: 'behaviour',
   },
   {
     id: 'carousel',
@@ -35,12 +44,14 @@ export const components = [
     summary: 'Sideways-scrolling strip of tabs or chips; mouse wheel scrolls it sideways, pulling past an end rubber-bands.',
     css: 'carousel/carousel.css',
     js: 'carousel/carousel.js',
+    group: 'block',
   },
   {
     id: 'chat-config',
     title: 'Chat configuration',
     summary: 'The one browser reader of the chat\'s config files: asks the server for a file resolved for an agent and a mount profile, revalidates by ETag, keeps the last few in memory, and settles { light, dark } pairs by theme.',
     js: 'chat-config/chat-config.js',
+    group: 'behaviour',
   },
   {
     id: 'control-box',
@@ -48,6 +59,7 @@ export const components = [
     summary: 'Size, surrounding space and touch target shared by every chat control (size_px, space_px, hit_px).',
     css: 'control-box/control-box.css',
     js: 'control-box/control-box.js',
+    group: 'behaviour',
   },
   {
     id: 'control-popover-panel',
@@ -55,6 +67,8 @@ export const components = [
     summary: 'The shell of a control\'s popover view (pinned head, scrolling body, pinned footer) with the shared surface levers and a Reset / Save footer; the Context view and the chat configurator use it.',
     css: 'control-popover-panel/control-popover-panel.css',
     js: 'control-popover-panel/control-popover-panel.js',
+    group: 'block',
+    mergesInto: 'Popover',
   },
   {
     id: 'popover',
@@ -62,6 +76,8 @@ export const components = [
     summary: 'A floating panel anchored to its trigger: placement kept on screen, outside press and Escape to dismiss, blur-and-rise motion.',
     css: 'popover/popover.css',
     js: 'popover/popover.js',
+    group: 'block',
+    options: 'Above, below or at the pointer; width; start or end aligned',
   },
   {
     id: 'tooltip',
@@ -69,6 +85,8 @@ export const components = [
     summary: 'The circled "?" help badge beside a label: hover previews its bubble, a click or tap pins it, Escape or an outside press closes it.',
     css: 'tooltip/tooltip.css',
     js: 'tooltip/tooltip.js',
+    group: 'block',
+    options: 'Text, or text with pictures',
   },
   {
     id: 'config-text',
@@ -76,6 +94,7 @@ export const components = [
     summary: 'Compact "Label: value" config lines; an underlined value is editable in place (number or list), saving on Enter or blur.',
     css: 'config-text/config-text.css',
     js: 'config-text/config-text.js',
+    group: 'block',
   },
   {
     id: 'session-menu',
@@ -83,18 +102,26 @@ export const components = [
     summary: 'The session options (pin, rename, flag, archive, ids) in a popover, opened by right-click or long-press on a row.',
     css: 'session-menu/session-menu.css',
     js: 'session-menu/session-menu.js',
+    group: 'block',
+    mergesInto: 'Popover',
   },
   {
     id: 'badge',
     title: 'Badge and avatar',
     summary: 'Small status pill and the identity circle it sits beside.',
     css: 'badge/badge.css',
+    group: 'block',
+    options: 'Default, live, count; avatar in three sizes',
+    classes: ['badge'],
   },
   {
     id: 'button',
     title: 'Button',
     summary: 'The one clickable primitive: default, primary, quiet, danger, small.',
     css: 'button/button.css',
+    group: 'block',
+    options: 'Default, primary, quiet, danger, small, full width',
+    classes: ['btn'],
   },
   {
     id: 'action-button',
@@ -102,6 +129,8 @@ export const components = [
     summary: 'The chat panels\' outlined 44 px button for one action (Compact now, swipe Rename and Archive); optionally asks for a confirming second press.',
     css: 'action-button/action-button.css',
     js: 'action-button/action-button.js',
+    group: 'block',
+    mergesInto: 'Button',
   },
   {
     id: 'expanding-composer',
@@ -109,12 +138,16 @@ export const components = [
     summary: 'A square icon button that grows across its row into a small composer with the icon as its send button (the compaction note, swipe Rename).',
     css: 'expanding-composer/expanding-composer.css',
     js: 'expanding-composer/expanding-composer.js',
+    group: 'feature',
   },
   {
     id: 'card',
     title: 'Card',
     summary: 'Bordered surface holding one idea; every other block composes it.',
     css: 'card/card.css',
+    group: 'block',
+    options: 'Heading, hint, body and small print',
+    classes: ['card'],
   },
   {
     id: 'confirm-dialog',
@@ -122,37 +155,49 @@ export const components = [
     summary: 'A modal question with Cancel and one approving button; red when it deletes or revokes. Resolves true or false. promptDialog adds one text field, choiceDialog several answers. Use them instead of the browser\'s confirm() and prompt().',
     css: 'confirm-dialog/confirm-dialog.css',
     js: 'confirm-dialog/confirm-dialog.js',
+    group: 'block',
+    options: 'Yes or no, one text answer, or several choices; red for deleting',
   },
   {
     id: 'drawer-swipe',
     title: 'Drawer swipe',
     summary: 'Phone gesture for the sidebar and chat shelves: the drawer follows the finger in from its screen edge and back out from anywhere on screen, and settles the way the finger last moved; tuned in config/web/rubber-band.json (edge_swipe).',
     js: 'drawer-swipe/drawer-swipe.js',
+    group: 'behaviour',
   },
   {
     id: 'shelf',
     title: 'Slide-in shelf',
-    summary: 'Shared slide-in panel and fading backdrop for the phone sidebar drawer and session shelf: slides in from a left or right edge inside the active card, then returns home or is removed after closing.',
+    summary: 'Shared slide-in panel and fading backdrop for the phone sidebar drawer and session shelf: slides in from the left, right or bottom edge inside the active card, then returns home or is removed after closing.',
     css: 'shelf/shelf.css',
     js: 'shelf/shelf.js',
+    group: 'block',
+    options: 'From the left, right or bottom edge',
   },
   {
     id: 'elevation',
     title: 'Elevation',
     summary: 'Shadow levels for surfaces above the backdrop: ambient plus contact.',
     css: 'elevation/elevation.css',
+    group: 'block',
+    mergesInto: 'Card',
+    classes: ['elevation-0', 'elevation-1', 'elevation-2', 'elevation-3', 'elevation-4'],
   },
   {
     id: 'grid',
     title: 'Grid',
     summary: 'Wrapping columns for cards and tiles; the gap comes from the spacing scale.',
     css: 'grid/grid.css',
+    group: 'block',
+    options: 'Narrow, normal or wide columns (grid-narrow, grid-wide)',
+    classes: ['grid'],
   },
   {
     id: 'icon',
     title: 'Icon',
     summary: 'Inline SVG icon set; no icon library and no external files.',
     js: 'icon/icon.js',
+    group: 'block',
   },
   {
     id: 'image-picker',
@@ -160,18 +205,23 @@ export const components = [
     summary: 'A picture setting: shows the picture it has now and, once pressed, the agent\'s images to pick from, upload or delete.',
     css: 'image-picker/image-picker.css',
     js: 'image-picker/image-picker.js',
+    group: 'feature',
   },
   {
     id: 'list',
     title: 'List',
     summary: 'Rows of one thing each, with an optional hint and trailing slot.',
     css: 'list/list.css',
+    group: 'block',
+    options: 'Title, hint and a trailing value',
+    classes: ['list', 'list-row'],
   },
   {
     id: 'rubber-band',
     title: 'Rubber band',
     summary: 'Shared stretch curve and spring for handles, carousels and open drawers; tuned in config/web/rubber-band.json.',
     js: 'rubber-band/rubber-band.js',
+    group: 'behaviour',
   },
   {
     id: 'scrollbars',
@@ -179,6 +229,7 @@ export const components = [
     summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar. A scroller marked data-wa-fade also fades at its top or bottom while content lies past that edge.',
     css: 'scrollbars/scrollbars.css',
     js: 'scrollbars/scrollbars.js',
+    group: 'behaviour',
   },
   {
     id: 'press',
@@ -186,6 +237,7 @@ export const components = [
     summary: 'Android-style press: shrink and a fading tint on down, spring back and fade out on release, vibration on touch, cancel on drag-off.',
     css: 'press/press.css',
     js: 'press/press.js',
+    group: 'behaviour',
   },
   {
     id: 'refresh',
@@ -193,6 +245,7 @@ export const components = [
     summary: 'Two-stage pull to refresh or hard refresh, plus the header hard-refresh button.',
     css: 'refresh/refresh.css',
     js: 'refresh/refresh.js',
+    group: 'behaviour',
   },
   {
     id: 'new-version',
@@ -200,30 +253,43 @@ export const components = [
     summary: 'A bar that offers Reload when a newer UI release is live than the one this tab opened with; checks a small static file at most once a minute. A page that can load its own new version does that instead, and shows the bar only when it fails.',
     css: 'new-version/new-version.css',
     js: 'new-version/new-version.js',
+    group: 'feature',
   },
   {
     id: 'sidebar-button',
     title: 'Sidebar button',
     summary: 'Round icon button that asks the host to open the sidebar via shell:sidebar.',
     js: 'sidebar-button/sidebar-button.js',
+    group: 'block',
+    mergesInto: 'Button',
   },
   {
     id: 'stack',
     title: 'Stack',
     summary: 'Vertical rhythm between a page\'s blocks; the gap comes from the spacing scale.',
     css: 'stack/stack.css',
+    group: 'block',
+    options: 'Tight, normal or loose spacing (stack-tight, stack-loose)',
+    mergesInto: 'Grid',
+    classes: ['stack'],
   },
   {
     id: 'stat',
     title: 'Stat',
     summary: 'One number with its label, for dashboards.',
     css: 'stat/stat.css',
+    group: 'block',
+    mergesInto: 'Card',
+    classes: ['stat', 'stat-row'],
   },
   {
     id: 'tile',
     title: 'Tile',
     summary: 'Compact clickable card for dashboard and settings areas.',
     css: 'tile/tile.css',
+    group: 'block',
+    mergesInto: 'Card',
+    classes: ['tile'],
   },
   {
     id: 'actions',
@@ -231,6 +297,7 @@ export const components = [
     summary: 'The recorded-actions list: each tool action with its state, guard verdict and arguments, uncertain ones first.',
     css: 'actions/actions-list.css',
     js: 'actions/actions-list.js',
+    group: 'feature',
   },
   {
     id: 'appearance-rows',
@@ -238,6 +305,7 @@ export const components = [
     summary: 'Setting rows that edit one appearance value (fill, border, colour pair) for each layer, saved through a revision queue.',
     css: 'appearance-rows/appearance-rows.css',
     js: 'appearance-rows/appearance-rows.js',
+    group: 'feature',
   },
   {
     id: 'config-rows',
@@ -245,6 +313,7 @@ export const components = [
     summary: 'The setting row around a config control, with its title, hint, error line and saving; rows save as you go or collect into a form with Save and Reset. Also the All Settings page builder.',
     css: 'config-rows/config-rows.css',
     js: 'config-rows/config-rows.js',
+    group: 'block',
   },
   {
     id: 'config-controls',
@@ -252,6 +321,7 @@ export const components = [
     summary: 'The bare inputs every setting uses: switch, dropdown, text field, number stepper and choice cards. Config rows wrap them.',
     css: 'config-controls/config-controls.css',
     js: 'config-controls/config-controls.js',
+    group: 'block',
   },
   {
     id: 'expand-list',
@@ -259,12 +329,15 @@ export const components = [
     summary: 'A list of tasks that open to show subtasks, notes or custom content, with status pills.',
     css: 'expand-list/expand-list.css',
     js: 'expand-list/expand-list.js',
+    group: 'block',
+    mergesInto: 'List',
   },
   {
     id: 'grab-handle',
     title: 'Grab handle',
     summary: 'The short bar on a panel edge that shows or hides more of the panel by tap or drag.',
     js: 'grab-handle/grab-handle.js',
+    group: 'feature',
   },
   {
     id: 'models',
@@ -272,18 +345,24 @@ export const components = [
     summary: 'The model pages\' shared parts: model table, analytics, effort slider, two-press delete button, field tips and save indicator.',
     css: 'models/delete-control.css',
     js: 'models/model-table.js',
+    group: 'feature',
   },
   {
     id: 'option-list',
     title: 'Option list',
     summary: 'The shared toggle-list look: titled rows with a hint below and a control on the right.',
     css: 'option-list/option-list.css',
+    group: 'block',
+    mergesInto: 'List',
+    classes: ['ac-list', 'ac-ability-row'],
   },
   {
     id: 'page-compat',
     title: 'Page compatibility styles',
     summary: 'Styles for pages ported from the old UI (pill buttons, health dots, tab menus), applied inside the page area only.',
     css: 'page-compat/page-compat.css',
+    group: 'block',
+    classes: ['health-dot', 'config-btn-pill', 'icon-btn-pill', 'mail-btn', 'app-page-framework', 'app-settings-switch', 'settings-menu-item'],
   },
   {
     id: 'page-control-feedback',
@@ -291,12 +370,14 @@ export const components = [
     summary: 'Gives every button and link inside a page the press highlight and touch vibration.',
     css: 'page-control-feedback/page-control-feedback.css',
     js: 'page-control-feedback/page-control-feedback.js',
+    group: 'behaviour',
   },
   {
     id: 'page-directory',
     title: 'Page directory',
     summary: 'A configuration page list: one link row per page with a star that pins it to the tab strip.',
     js: 'page-directory/page-directory.js',
+    group: 'feature',
   },
   {
     id: 'page-search',
@@ -304,12 +385,15 @@ export const components = [
     summary: 'The filter box that shows only the rows, cards or panels matching what is typed, with optional group headings.',
     css: 'page-search/page-search.css',
     js: 'page-search/page-search.js',
+    group: 'block',
+    mergesInto: 'Search field',
   },
   {
     id: 'passkey',
     title: 'Passkey',
     summary: 'Browser passkey sign-in, re-authentication and registration helpers.',
     js: 'passkey/passkey.js',
+    group: 'feature',
   },
   {
     id: 'plan-panel',
@@ -317,36 +401,45 @@ export const components = [
     summary: 'The owner\'s plan tier, end date and, when billing is connected, allowance and purchase actions.',
     css: 'plan-panel/plan-panel.css',
     js: 'plan-panel/plan-panel.js',
+    group: 'feature',
   },
   {
     id: 'remaining-control-feedback',
     title: 'Remaining control feedback',
     summary: 'Starts page control feedback on the pages outside the App and Agents tabs, including setup and embed sign-in.',
     js: 'remaining-control-feedback/remaining-control-feedback.js',
+    group: 'behaviour',
   },
   {
     id: 'rich-text-editor',
     title: 'Rich text editor',
     summary: 'A Markdown editor with a hideable formatting toolbar, default text and a character limit.',
     js: 'rich-text-editor/rich-text-editor.js',
+    group: 'feature',
   },
   {
     id: 'save-shelf',
     title: 'Save shelf',
     summary: 'The bar that slides up from the bottom of a page with unsaved changes: the change list with undo, Reset and Save, and a member level picker that says why a greyed level cannot be edited.',
     css: 'save-shelf/save-shelf.css',
+    js: 'save-shelf/save-shelf.js',
+    group: 'feature',
   },
   {
     id: 'search-field',
     title: 'Search field',
     summary: 'The inline search box and magnifier used by list searches that supply their own filtering; pages use Page search to filter their containers.',
     css: 'search-field/search-field.css',
+    group: 'block',
+    classes: ['session-manage-search', 'session-manage-search-input'],
   },
   {
     id: 'skeleton',
     title: 'Skeleton',
     summary: 'Shimmering placeholder shapes shown while a page\'s data loads.',
     css: 'skeleton/skeleton.css',
+    group: 'block',
+    classes: ['sk-shimmer'],
   },
   {
     id: 'subpage-list',
@@ -354,12 +447,15 @@ export const components = [
     summary: 'The settings category list that opens each category as its own sub-page, with Back support.',
     css: 'subpage-list/subpage-list.css',
     js: 'subpage-list/subpage-list.js',
+    group: 'block',
+    mergesInto: 'List',
   },
   {
     id: 'vibrate',
     title: 'Vibrate',
     summary: 'Optional touch vibration for controls, timed by config/ui/vibrate.json.',
     js: 'vibrate/vibrate.js',
+    group: 'behaviour',
   },
 ];
 

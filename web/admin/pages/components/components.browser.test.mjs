@@ -1,5 +1,5 @@
-// Browser fixture for the administrator Components page: the category list must offer the three
-// kinds of feature, and each row must open a subpage with that category's specimens.
+// Browser fixture for the administrator Components page: the category list must offer the
+// three groups of components and the chat's parts, and each row must open a subpage with that category's specimens.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -108,10 +108,10 @@ test('the Components page opens each category as its own subpage', async () => {
         title: node.querySelector('.spl-title')?.textContent,
         hint: node.querySelector('.spl-hint')?.textContent,
       })));
-      assert.deepEqual(rows.map((row) => row.id), ['web-components', 'chat-controls', 'chat-panels', 'outside-agents'], `four categories at ${width}px`);
-      assert.deepEqual(rows.map((row) => row.title), ['Web components', 'Chat controls and elements', 'Chat action panels', 'Connecting outside agents'], 'the rows name the kinds of feature');
-      assert.match(rows[0].hint, /^\d+ frame primitives/, 'the web components row counts its cards');
-      assert.match(rows[1].hint, /^\d+ composer, header and message parts/, 'the chat controls row counts its cards');
+      assert.deepEqual(rows.map((row) => row.id), ['blocks', 'features', 'behaviours', 'chat-controls', 'chat-panels', 'outside-agents'], `six categories at ${width}px`);
+      assert.deepEqual(rows.map((row) => row.title), ['Building blocks', 'Full features', 'Behaviours', 'Chat controls and elements', 'Chat action panels', 'Connecting outside agents'], 'the rows name the kinds of feature');
+      assert.match(rows[0].hint, /^\d+ parts every page/, 'the building blocks row counts its cards');
+      assert.match(rows[3].hint, /^\d+ composer, header and message parts/, 'the chat controls row counts its cards');
 
       const open = async (id, selector) => {
         await page.click(`.spl-row[data-register-for="${id}"]`);
@@ -171,16 +171,31 @@ test('the Components page opens each category as its own subpage', async () => {
       await page.waitForFunction(() => document.querySelector('.spl-detail')?.hidden === true);
       assert.equal(await page.$eval('.spl-menu', (menu) => menu.hidden), false, 'the list returns after a back press inside the opening slide');
 
-      // The web components subpage holds every card from the inventory's frame list.
-      await open('web-components', '.gallery-card');
-      const components = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
-      assert.ok(components.includes('badge') && components.includes('subpage-list'), 'the web component cards are in the first subpage');
+      // Building blocks: the standard ones by name, then those another block will replace.
+      await open('blocks', '.gallery-card');
+      const blocks = await page.$$eval('.spl-detail-body .gallery-grid > *', (nodes) => nodes.map((node) => node.dataset.component || 'heading'));
+      const heading = blocks.indexOf('heading');
+      assert.ok(blocks.indexOf('card') < heading && blocks.indexOf('popover') < heading, 'standard blocks come first');
+      assert.ok(blocks.indexOf('stack') > heading && blocks.indexOf('subpage-list') > heading, 'merging blocks come last');
+      const block = (id) => page.locator(`.spl-detail-body .gallery-card[data-component="${id}"]`);
+      assert.match(await block('stack').innerText(), /Will become part of Grid\./);
+      assert.match(await block('button').innerText(), /Options: Default, primary/);
+      // Where each is used comes from the app's own files once the cards are in view.
+      await block('popover').locator('.gallery-places').waitFor();
+      const chat = block('popover').locator('.gallery-places a', { hasText: 'Chat' }).first();
+      assert.equal(await chat.getAttribute('href'), '/app#/chat', 'a part of the app links to itself');
+      await block('popover').locator('.gallery-files summary').click();
+      assert.match(await block('popover').locator('.gallery-files').innerText(), /web\/chat\/controls\/mode\/mode\.js/, 'the files are listed');
+      assert.equal(await page.locator('.spl-detail-body').getByText('checking the app…').count(), 0, 'every card is filled in');
+      if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/blocks-${width}-${light ? 'light' : 'dark'}.png` });
+      await back();
+      await open('behaviours', '.gallery-card[data-component="press"]');
       await back();
 
       // Chat controls and elements get their own subpage.
       await open('chat-controls', '.gallery-card');
       const controls = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
-      assert.ok(controls.includes('send') && controls.includes('typing-ellipsis'), 'the chat control cards are in the second subpage');
+      assert.ok(controls.includes('send') && controls.includes('typing-ellipsis'), 'the chat control cards are in their own subpage');
 
       // The surface styles card comes first and lists every recipe beside the coded default row.
       await page.waitForSelector('.spl-detail:not([hidden]) .g-surface-stage');
@@ -250,7 +265,7 @@ test('the Components page opens each category as its own subpage', async () => {
         'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
         'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
         'activity', 'run-activity', 'activity-group', 'activity-group-open', 'mini-transcript',
-      ], `every panel variant is in the third subpage at ${width}px`);
+      ], `every panel variant is in the panels subpage at ${width}px`);
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
       await back();
 

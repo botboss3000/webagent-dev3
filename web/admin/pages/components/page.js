@@ -1,7 +1,8 @@
 // Components: the component gallery inside the app's main panel, so the sidebar opens it like
 // every other section instead of leaving the app. The cards themselves come from
 // gallery/gallery.js, which the standalone gallery page draws too. A subpage list keeps the
-// inventory short: web components, chat controls and elements, chat action panels, and connecting an outside agent.
+// inventory short: building blocks, full features, behaviours, then the chat's own parts and the
+// page that connects an outside agent. Which block to use when: docs/ui-components.md.
 // Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';
@@ -13,13 +14,27 @@ import { surfaceStylesCard } from '../../gallery/surface-styles.js';
 
 export const meta = { title: 'Components', note: 'Live specimens of every component in the inventory' };
 
+const inGroup = (group) => components.filter((component) => component.group === group).length;
+
 // One row per kind of feature; its subpage holds that category's cards from the gallery.
 const CATEGORIES = [
   {
-    id: 'web-components',
-    title: 'Web components',
-    hint: components.length + ' frame primitives and page parts',
+    id: 'blocks',
+    title: 'Building blocks',
+    hint: inGroup('block') + ' parts every page is built from; those being merged are listed last',
     icon: '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  },
+  {
+    id: 'features',
+    title: 'Full features',
+    hint: inGroup('feature') + ' finished pieces that do one job, such as sign-in',
+    icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M8 14h8"/>',
+  },
+  {
+    id: 'behaviours',
+    title: 'Behaviours',
+    hint: inGroup('behaviour') + ' things that work without being seen, such as press effects',
+    icon: '<path d="M13 3L5 14h6l-1 7 8-11h-6l1-7z"/>',
   },
   {
     id: 'chat-controls',
@@ -67,11 +82,14 @@ export async function start(mount) {
     grids.push([category.id, grid]);
     return grid;
   };
-  pageFor(CATEGORIES[0], mountComponentCards);
+  const category = (id) => CATEGORIES.find((entry) => entry.id === id);
+  for (const [id, group] of [['blocks', 'block'], ['features', 'feature'], ['behaviours', 'behaviour']]) {
+    pageFor(category(id), (grid) => mountComponentCards(grid, group));
+  }
   // The surface styles card comes first: it explains the styles every chat part below can name.
-  pageFor(CATEGORIES[1], mountChatControlCards).prepend(surfaceStylesCard());
-  await mountChatPanelCards(pageFor(CATEGORIES[2], () => {}));
-  await mountConnectCard(pageFor(CATEGORIES[3], () => {}));
+  pageFor(category('chat-controls'), mountChatControlCards).prepend(surfaceStylesCard());
+  await mountChatPanelCards(pageFor(category('chat-panels'), () => {}));
+  await mountConnectCard(pageFor(category('outside-agents'), () => {}));
   register.present();
   // A category row is the group; the cards inside it are what a search shows as results.
   for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {

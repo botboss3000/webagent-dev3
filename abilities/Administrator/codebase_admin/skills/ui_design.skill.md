@@ -20,6 +20,12 @@ Load the topic skill that matches the change with `load_skill`:
 | Palette, dark and light mode, border tokens, edge fades, scroll corners, bottom bars, `body.kb-open` | `ui_theming` |
 | Option lists (toggle rows), settings rows and the config-page layout | `ui_option_lists` |
 
+Build from the shared components: read `/code/docs/ui-components.md` first. It says which component
+to use for what and when a new one is justified. Use an existing one, or add an option to it, before
+making anything by hand; a new one ships with its inventory entry (`web/components/components.js`)
+and live example on the Components page. The build auditor holds a release that makes a standard
+component again or leaves a new one out of the inventory.
+
 Rules for every UI change: work at phone (360–412 px) and desktop width with one layout,
 in dark and light mode; add a `*.browser.test.mjs` fixture beside the change and run
 `build_release check=ui_test` before finish; ship through a broker task.

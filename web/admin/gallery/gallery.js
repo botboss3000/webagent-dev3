@@ -15,6 +15,7 @@ import { tipBadge } from '../../components/tooltip/tooltip.js';
 import { createConfigText } from '../../components/config-text/config-text.js';
 import { createSwitch } from '../../components/config-controls/config-controls.js';
 import { stampedModule } from '../../shell/version.js';
+import { placesOf, readComponentUsage } from './component-usage.js';
 const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
 
 // Draws a specimen with the component's own module; one that needs the running app says so.
@@ -267,6 +268,36 @@ const SPECIMENS = {
     </div>`,
   // Page parts ported from the old UI. Each draws with its own module; a part that needs the
   // running app says so instead of failing the page.
+  // Opens inside the box, as a phone's session list opens inside the chat card.
+  shelf: (body) => live(body, '../../components/shelf/shelf.js', ({ createShelf }) => {
+    linkCss(new URL('shelf/shelf.css', COMPONENTS_BASE).href);
+    const stage = document.createElement('div');
+    stage.className = 'g-frame g-shelf-stage';
+    const button = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Open the shelf' });
+    button.addEventListener('click', () => {
+      const panel = Object.assign(document.createElement('div'), { className: 'card g-shelf-panel' });
+      const backdrop = Object.assign(document.createElement('div'), { className: 'g-shelf-backdrop' });
+      const shelf = createShelf({ side: 'left', panel, backdrop });
+      const done = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: 'Close' });
+      for (const node of [done, backdrop]) node.addEventListener('click', () => shelf.close());
+      panel.append(done);
+      shelf.open(stage);
+    });
+    stage.append(button);
+    body.append(stage);
+  }),
+  'control-popover-panel': (body) => live(body, '../../components/control-popover-panel/control-popover-panel.js', ({ createControlPanel, panelActions }) => {
+    linkCss(new URL('control-popover-panel/control-popover-panel.css', COMPONENTS_BASE).href);
+    const panel = createControlPanel();
+    panel.head.append('Pinned heading');
+    panel.body.append(paragraph('card-note', 'The middle scrolls when it is long; the heading and buttons stay in place.'));
+    panel.foot.append(panelActions({ onReset: async () => {}, onSave: async () => {} }).element);
+    const frame = Object.assign(document.createElement('div'), { className: 'g-frame' });
+    frame.append(panel.element);
+    body.append(frame);
+  }),
+  'agent-chat': `
+    <p class="card-note">Nothing to see: it starts a chat with an agent and sends the first message. Save to JSON in the appearance settings uses it.</p>`,
   actions: (body) => live(body, '../../components/actions/actions-list.js', ({ renderActions }) => {
     const now = Date.now() / 1000;
     renderActions(body, [
@@ -543,7 +574,80 @@ function card(component, chat) {
     body.append(missing);
   }
   article.append(body);
+  if (!chat) article.append(...facts(component));
   return article;
+}
+
+const paragraph = (className, text) => Object.assign(document.createElement('p'), { className, textContent: text });
+
+// What a block can vary, what will replace it, and where the app uses it (filled in by showUsage).
+function facts(component) {
+  const lines = [];
+  if (component.options) lines.push(paragraph('card-note', `Options: ${component.options}.`));
+  if (component.mergesInto) lines.push(paragraph('card-note gallery-merges', `Will become part of ${component.mergesInto}.`));
+  const use = document.createElement('div');
+  use.className = 'gallery-use';
+  use.dataset.useOf = component.id;
+  use.append(paragraph('card-note', 'Where it is used: checking the app…'));
+  return [...lines, use];
+}
+
+let usage = null;
+/* Reads the app's files once per visit and says whether every one of them could be read. */
+function appUsage() {
+  usage ??= (async () => {
+    let complete = true;
+    const { users } = await readComponentUsage(components, async (path) => {
+      try {
+        const response = await fetch(path, { credentials: 'same-origin' });
+        if (response.ok) return await response.text();
+        if (response.status !== 404) complete = false;
+      } catch {
+        complete = false;
+      }
+      return null;
+    });
+    return { users, complete };
+  })();
+  return usage;
+}
+
+function drawUse(slot, files, complete) {
+  const places = placesOf(files);
+  const count = `${places.length} ${places.length === 1 ? 'place' : 'places'}`;
+  const nodes = [paragraph('card-note', (places.length ? `Used in ${count}:` : 'Not used anywhere in the app.')
+    + (complete ? '' : ' Some files could not be read, so this may be incomplete.'))];
+  if (places.length) {
+    const list = document.createElement('ul');
+    list.className = 'gallery-places';
+    for (const place of places) {
+      const item = document.createElement('li');
+      const name = document.createElement(place.href ? 'a' : 'span');
+      name.className = 'badge';
+      if (place.href) name.href = `/app${place.href}`;
+      name.textContent = place.files.length > 1 ? `${place.name} (${place.files.length} files)` : place.name;
+      item.append(name);
+      list.append(item);
+    }
+    const details = document.createElement('details');
+    details.className = 'gallery-files';
+    details.append(Object.assign(document.createElement('summary'), { textContent: 'Show the files' }),
+      ...files.map((file) => Object.assign(document.createElement('code'), { textContent: file.slice(1) })));
+    nodes.push(list, details);
+  }
+  slot.replaceChildren(...nodes);
+}
+
+/* Fills every card's "where it is used" once the first of them comes into view, so opening the
+   page alone reads nothing. */
+function showUsage(slots) {
+  const watcher = new IntersectionObserver(async (entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    watcher.disconnect();
+    const { users, complete } = await appUsage();
+    for (const slot of slots) drawUse(slot, users.get(slot.dataset.useOf) || [], complete);
+  });
+  for (const slot of slots) watcher.observe(slot);
 }
 
 const SAMPLE_ID = (c) => c.repeat(64);
@@ -775,10 +879,19 @@ async function mountActionPanels(host) {
   }
 }
 
-/* Draws every web component, the frame primitives and page parts, into host. */
-export function mountComponentCards(host) {
+/* Draws the web components into host, or only one group of them ('block', 'feature' or
+   'behaviour'), by name; the ones another block will replace come last, under their own heading. */
+export function mountComponentCards(host, group = null) {
   void installPress();
-  for (const component of components) host.append(card(component, false));
+  const listed = components.filter((component) => !group || component.group === group)
+    .sort((a, b) => a.title.localeCompare(b.title));
+  const merging = listed.filter((component) => component.mergesInto);
+  for (const component of listed) if (!component.mergesInto) host.append(card(component, false));
+  if (merging.length) {
+    host.append(Object.assign(document.createElement('h2'), { className: 'gallery-section', textContent: 'Being merged into the blocks above' }));
+    for (const component of merging) host.append(card(component, false));
+  }
+  showUsage(host.querySelectorAll('.gallery-use'));
 }
 
 /* Draws every chat control and element, each as its own module creates it. */

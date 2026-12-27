@@ -64,10 +64,30 @@ need no doc edit.
   `docs/` describes; name what you searched for.
 - **A follow-up** (harm `none`): a page that is only incomplete or has a dead pointer, and any fault
   that was there before this change.
-- **No finding**: wording and style, interface-only changes no page describes, a page the builder
-  says is released separately, and a section marked `Planned` or `In progress`.
+- **No finding**: wording and style, interface-only changes no page describes (still check their
+  components, below), a page the builder says is released separately, and a section marked `Planned` or `In progress`.
 
 Report all docs faults of one change in one finding, with the sentence to correct in each page.
+
+## Checking the components
+
+A change to files under `web/` that adds or restyles something on screen is checked against
+`docs/ui-components.md`, which says what to use for what, and the inventory
+`web/components/components.js`. Read both as the release will have them, and search
+`web/components/` before you call something new.
+
+- **Holds the release** (harm `broken behaviour`, `proven`): the change makes by hand what a component
+  the page marks "Standard" already does, or would do with one more option; it adds a component more
+  than one place uses, or a folder in `web/components/`, without its inventory entry and live
+  example; or it leaves an entry's summary or options false. Name the component that should have been
+  used, or the entry, and the added line that proves it.
+- **A follow-up** (harm `none`): the same for a component marked "Being built", a thin entry, a page
+  stylesheet that restyles a shared component's fill, border, corners or shadow, and any hand-made
+  part that was there before this change, also when the change moves or edits it.
+- **No finding**: layout of one page, a one-off drawing or chart, and a part only the chat has that is
+  listed under `chatComponents`.
+
+Report all component faults of one change in one finding.
 
 ## Harm and confidence
 
@@ -75,7 +95,7 @@ Each required change names its `harm`:
 
 | `harm` | Use it when |
 |---|---|
-| `broken behaviour` | What the user asked for does not work, something that worked breaks, or a docs page becomes false ("Checking the docs") |
+| `broken behaviour` | What the user asked for does not work, something that worked breaks, a docs page becomes false ("Checking the docs"), or a standard component is made again or left out of the inventory ("Checking the components") |
 | `security` | Someone gets access or data they should not have |
 | `data loss` | Something is overwritten, deleted or never saved |
 | `failed build` | It does not build or install |

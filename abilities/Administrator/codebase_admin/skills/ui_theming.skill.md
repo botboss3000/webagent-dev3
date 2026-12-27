@@ -12,15 +12,15 @@ minimum_access: registered
 
 ## Theming — one palette drives the whole app (dark AND light)
 
-Every new UI feature in `web/` **must be tested and visually correct in both dark mode and light mode** before it is considered done. Themes toggle via `body.light-mode`; all theme colours live as CSS variables in **`web/shared-assets/shared/css/design-system.css`**.
+Every new UI feature in `web/` **must be tested and visually correct in both dark mode and light mode** before it is considered done. Themes toggle via `body.light-mode`; all theme colours live as CSS variables in **`web/shell/tokens.css`**. (`web/shared-assets/shared/css/design-system.css` is an older copy that only the setup page loads; a few older names, such as `--brand-rgb` and `--purple`, are still set in `web/components/page-compat/page-compat.css`.)
 
 ### The palette is the single source of truth — re-theming is a one-file edit
 
-`design-system.css` is layered:
+`tokens.css` is layered:
 
-1. **PALETTE block (the edit-here zone)** — at the top of **both** the `:root` (dark) and `body.light-mode` (light) blocks. Raw colours only: brand hue, purple, status hues, neutral surfaces, ambient glow.
-2. **Each hue has an `-rgb` triple**; build opacity as `rgba(var(--brand-rgb), 0.2)` — a hue is authored **once** per theme.
-3. **Derived/semantic tokens (wiring — don't edit to re-theme)** — `--accent`, `--accent-soft`, etc. are `var(--brand)` / `rgba(var(--brand-rgb), a)` formulas, re-declared in **both** blocks (so they pick up each block's palette).
+1. **Base colours**, once for dark (`:root`) and once for light (`body.light-mode`): the page (`--bg-0`), the text (`--fg-1`) and the brand (`--brand`), with the mix strengths (`--palette-*`), the fixed status hues (each with an `-rgb` triple) and the shadow ink.
+2. **Computed colours (the PALETTE block — don't edit to re-theme)**: every other surface, border, text and accent colour (`--bg-elev`, `--border`, `--fg-3`, `--accent`, `--accent-soft` …) is mixed from the bases, on the page and again inside every `data-palette` element.
+3. **Sizes**: spacing (`--space-*`), corners (`--r-*`), elevation (`--elevation-*`) and fonts.
 
 Dark and light are **independent palettes** (v3 ships a monochrome black/white
 pair; there are no preset themes such as Ocean/Amber).
@@ -29,7 +29,7 @@ pair; there are no preset themes such as Ocean/Amber).
 
 1. **Never hard-code a brand/scheme colour** (hex or rgb) in CSS, inline styles, HTML attributes, or JS templates — reference the token. Backgrounds: `--bg-0/1/2`, `--bg-elev`, `--bg-elev-2`, `--bg-tint` · Borders: `--border`, `--border-soft`, `--border-strong` (colour); width always `var(--border-width)` · Text: `--fg-1`…`--fg-4` · Brand/semantic: `--accent` (= `--brand`), `--accent-soft/-mid/-line`, `--purple`, `--success`, `--warning`, `--danger`; opacities via the `-rgb` triples.
 2. **Never write `var(--foo, #darkhex)` fallbacks** — a literal dark hex silently breaks light mode; add missing variables to the palette.
-3. **A new theme-sensitive colour goes in the PALETTE block of BOTH theme blocks** (+ `-rgb` triple if alpha needed) — never sprinkled through feature code.
+3. **A new theme-sensitive colour goes in BOTH theme blocks of `tokens.css`**, or in its PALETTE block when it can be mixed from the bases (+ `-rgb` triple if alpha needed) — never sprinkled through feature code.
 4. **Verify before pushing:** toggle `body.light-mode` and confirm legibility in both modes.
 
 ### The app wears the open chat's colours
@@ -50,7 +50,7 @@ account-menu / mobile-footer theme switch and saved per browser
 
 ### Global border control (one knob for colour · thickness · on-off)
 
-Write every **neutral container / table / divider border** as `var(--border-width) solid var(--border)` (or `-soft` / `-strong`). Then: **recolour** = `--border`/`-soft`/`-strong` in CSS; **thickness** = `--border-width` (default `1px`); **all off** = width `0`. Edit surface: the PALETTE blocks in `design-system.css`. (The v2 Appearance editor and its border JSON settings no longer exist in v3.)
+Write every **neutral container / table / divider border** as `var(--border-width) solid var(--border)` (or `-soft` / `-strong`). Then: **recolour** = `--border`/`-soft`/`-strong` in CSS; **thickness** = `--border-width` (default `1px`); **all off** = width `0`. Edit surface: `web/shell/tokens.css`. (The v2 Appearance editor and its border JSON settings no longer exist in v3.)
 
 Rules: (1) a neutral border's width is `var(--border-width)`, never a literal px — a hard-coded `1px` opts out of the thickness/off control. (2) Accent/semantic borders (focus rings, hover/active highlights, error/drag outlines, status borders, spinner rings) are deliberately **not** wired to this — leave them. (3) Colour-only exceptions: the floating-glass surfaces in `web/boot/boot.css` (`#main-panel`, chat pill family, bubbles, `#chat-header`) keep a translucent `color-mix(currentColor)` border *colour* but **do** read `var(--border-width)`.
 
@@ -72,13 +72,13 @@ neutral step the same way, never hard-code a neutral hex.
 
 ## Edge fades over a dynamic/themed background — mask, never a colour
 
-When a scrolling strip needs its edges to **fade out**, **fade the content with a CSS alpha mask — never paint a coloured gradient.** Over the app's live, moving backgrounds a guessed gradient colour shows as a mismatched rectangle; a mask paints no colour and always matches. Pattern: (1) **transparent affordances** over the edge (`background: none`, glyph colour from a design-system var); (2) a **`mask-image` linear-gradient on the scroller itself** (`transparent → #000` over the fade width), only on sides that can still scroll. Canonical: `.agent-card-tabs` in `web/pages/agent/agents.css`; the `#main-tabs` block in `design-system.css`.
+When a scrolling strip needs its edges to **fade out**, **fade the content with a CSS alpha mask — never paint a coloured gradient.** Over the app's live, moving backgrounds a guessed gradient colour shows as a mismatched rectangle; a mask paints no colour and always matches. Pattern: (1) **transparent affordances** over the edge (`background: none`, glyph colour from a design-system var); (2) a **`mask-image` linear-gradient on the scroller itself** (`transparent → #000` over the fade width), only on sides that can still scroll. Canonical: `.agent-card-tabs` in `web/pages/agent/agents.css`.
 
 **Every horizontal row of controls that can overflow uses this pattern — never an invented affordance.** A control row (chat composer rows, toolbars, chip strips, tab strips) gets the tab carousel's treatment, not a bespoke arrow style: the alpha fade on the side that can still scroll, a transparent chevron over that fade (`background: none`, `border: none`, glyph from `--fg-2` → `--fg-1` on hover), and a chevron **sized to the row's height, roughly the height of the chips beside it** — a 28 px row takes a 28 px arrow box and a 24 px glyph, so it reads at chip scale rather than as a small mark; the tabs' 30 px/14 px sizing belongs to their taller strip. Three rules keep it stable and honest: (1) the arrows are **absolutely positioned**, never flex items that consume width — an arrow that changes the scroller's width re-creates overflow, so the end arrow never disappears and one tap never reaches the end; (2) the mask goes on the element that **actually scrolls**, identified by `scrollWidth > clientWidth`, not on every zone in the row, or a fully fitting control fades for no reason; (3) visibility comes from scroll position (`scrollLeft` vs `scrollWidth - clientWidth`) and is recomputed on scroll, resize and rebuild, so an arrow exists only while that direction still has content. Do not reserve empty arrow slots, and do not rely on a native drag as the only affordance: dragging a row below a focused composer is what dismisses the mobile keyboard. The chat composer has no scrolling control rows today; if it gains one, follow the tab carousel references above.
 
 ## Pinned rounded scroll corners — mask, reveal the background
 
-For rounded corners that **stay put while content scrolls**, use **`.rounded-scroll-corners`** in `web/shared-assets/shared/css/design-system.css`: an alpha mask (`mask-composite: add` union) knocking out only the four outer corners — the scroller stays full-width and the corners reveal the real background. Knobs: **`--rsc-r`** (radius, default `--r-lg`), **`--rsc-side`** (per-side inset to a centred column, default `0`). A `0` radius makes it a no-op, so a shared scroller can carry the class inert until switched on (App Settings feeds a computed `--rsc-side`).
+For rounded corners that **stay put while content scrolls**, use **`.rounded-scroll-corners`** in `web/components/page-compat/page-compat.css`: an alpha mask (`mask-composite: add` union) knocking out only the four outer corners — the scroller stays full-width and the corners reveal the real background. Knobs: **`--rsc-r`** (radius, default `--r-lg`), **`--rsc-side`** (per-side inset to a centred column, default `0`). A `0` radius makes it a no-op, so a shared scroller can carry the class inert until switched on (App Settings feeds a computed `--rsc-side`).
 
 ## Bars pinned to the bottom edge — `--page-pad-bottom`
 
