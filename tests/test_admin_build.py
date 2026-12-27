@@ -1546,6 +1546,24 @@ class BuildTests(unittest.TestCase):
                             patch_text.encode())
         self.assertEqual("before\nconst note=text=>2;\nafter\n", target.read_text())
 
+    def test_a_patch_may_change_500_files_and_a_larger_one_is_refused_with_its_count(self):
+        root = self.state / "many-repo"
+        root.mkdir()
+        subprocess.run(["git", "init", "-q", str(root)], check=True)
+        # A real tree key and long paths: the path list git returns is what a patch this wide fills.
+        source = root / "v3/build-jobs/coordination/trees" / ("a" * 64) / "v3"
+        source.mkdir(parents=True)
+        def many(count):
+            names = [f"crates/modules/{'n' * 40}/src/{'m' * 20}_{i}.rs" for i in range(count)]
+            return "".join(f"diff --git a/{name} b/{name}\nnew file mode 100644\n--- /dev/null\n"
+                           f"+++ b/{name}\n@@ -0,0 +1 @@\n+x\n" for name in names)
+        with patch.object(host, "SOURCE", root):
+            self.assertEqual(500, len(host.inspect_source_patch(source, many(500))))
+            with self.assertRaisesRegex(ValueError, "changes 501 files, the limit is 500"):
+                host.inspect_source_patch(source, many(501))
+        self.assertIn(f"\nMAX_PATCH_FILES = {host.release.MAX_PATCH_FILES} ",
+                      Path(host.__file__).with_name("workspace_support.py").read_text())
+
     def test_checked_patch_accepts_binary_ui_assets_only(self):
         root = self.state / "binary-repo"
         root.mkdir()

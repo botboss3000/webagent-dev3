@@ -1967,8 +1967,8 @@ class SuccessorRecoveryTests(unittest.TestCase):
         self.assertIn("deleted file mode 100644",patch_text)
         self.assertIn("new file mode 100644",patch_text)
         self.assertIn("\\ No newline at end of file",patch_text)
-        many=fixtures.context(extra={"v3/docs/f"+str(i)+".md":"x" for i in range(65)})
-        with self.assertRaisesRegex(ValueError,"path bound"):fixtures.host.release.proposal_patch(fixtures.context(),many,fixtures.host.context_digest)
+        many=fixtures.context(extra={"v3/docs/f"+str(i)+".md":"x" for i in range(501)})
+        with self.assertRaisesRegex(ValueError,"path bound: 501 files, the limit is 500"):fixtures.host.release.proposal_patch(fixtures.context(),many,fixtures.host.context_digest)
 
     def test_saved_import_rechecks_source_and_target_before_retry(self):
         original,job=self.proposal();item,args=self.request(job)

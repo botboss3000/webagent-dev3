@@ -1591,7 +1591,8 @@ def source_git(root, arguments, patch):
     command = ["git", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
                "-c", "diff.external=", *arguments]
     result = subprocess.run(command, cwd=cwd, env=env, input=patch, capture_output=True, timeout=30)
-    if result.returncode or len(result.stdout) > 65536:
+    # The path list repeats the task tree's own path for each of up to release.MAX_PATCH_FILES files.
+    if result.returncode or len(result.stdout) > 1024 * 1024:
         detail = scrub(result.stderr.decode("utf-8", "replace"))[-500:]
         if arguments[0] == "apply" and "--check" in arguments and detail:
             raise ValueError("checked source patch rejected: " + detail)
@@ -1944,8 +1945,11 @@ def inspect_source_patch_corrected(root, patch):
     encoded = patch.encode()
     output = source_git(root, ["apply", "--numstat", "-z", "-"], encoded)
     records = [part for part in output.split(b"\0") if part]
-    if not output.endswith(b"\0") or not 1 <= len(records) <= 64:
+    if not output.endswith(b"\0") or not records:
         raise ValueError("invalid source patch path list")
+    if len(records) > release.MAX_PATCH_FILES:
+        raise ValueError("source patch changes %d files, the limit is %d; split it into smaller patches"
+                         % (len(records), release.MAX_PATCH_FILES))
     counted_added = counted_removed = 0
     paths = []
     allowed_files = {"Cargo.toml", "Cargo.lock", "build.rs", "Dockerfile",

@@ -909,7 +909,8 @@ Checked source patches are text unified diffs, except that image and font assets
 under `ui/`, `web/` and `brand/` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.woff`, `.woff2`)
 may be added or replaced with Git binary hunks from `git diff --binary`. Binary
 hunks elsewhere, data-less `Binary files ... differ` diffs, renames and copies are
-refused. The 1 MiB operator patch bound applies to the encoded patch.
+refused. One patch changes at most 500 files (`release.MAX_PATCH_FILES`), and the 1 MiB
+operator patch bound applies to the encoded patch.
 
 Preflight and finish refuse a release whose changed files hold possible credentials (private keys, provider tokens, credential URLs or credential-shaped literals), naming each file with the line and kind of its first match (for example `docs/x.md line 41 (API key or token)`), never the matched bytes. Key prefixes (`sk-`, `ghp_`…, `AKIA`) count only at the start of a word, so hyphenated names such as `ask-mode-…` or `task-status-…` pass (`release.credential_finding`). The scanner is `release.possible_credentials`, a broker copy of the git_control commit/push scanner kept in agreement by tests; test fixtures keep their values but avoid credential-shaped literals.
 

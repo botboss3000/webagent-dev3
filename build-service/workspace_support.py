@@ -1,6 +1,8 @@
 """Trusted source operations, run inside disposable workspace executors."""
 import asyncio,ctypes,fcntl,hashlib,json,os,select,shutil,signal,stat,subprocess,sys,tempfile,time,uuid
 from pathlib import Path
+
+MAX_PATCH_FILES = 500  # as in release.py
 def configure(worker):
  global WORKER_PATH
  WORKER_PATH=Path(worker.__file__).resolve()
@@ -45,8 +47,8 @@ def source_review(base):
     if limited:
         return report(diff, True)
     paths = [os.fsdecode(item) for item in untracked.split(b"\0") if item]
-    incomplete = len(paths) > 128
-    for raw in paths[:128]:
+    incomplete = len(paths) > MAX_PATCH_FILES
+    for raw in paths[:MAX_PATCH_FILES]:
         relative = Path(raw)
         if relative.is_absolute() or ".." in relative.parts:
             raise ValueError("invalid source path")
@@ -117,8 +119,8 @@ def source_patch(base, args):
         if limited or not numstat.endswith(b"\0"):
             raise ValueError("invalid or oversized patch path list")
         records = [record for record in numstat.split(b"\0") if record]
-        if not records or len(records) > 64:
-            raise ValueError("patch must change 1 to 64 files")
+        if not 1 <= len(records) <= MAX_PATCH_FILES:
+            raise ValueError("patch must change 1 to %d files, this one changes %d" % (MAX_PATCH_FILES, len(records)))
         paths = []
         forbidden = {".git", "target", "data", "workspaces",
                      ".cache", ".code-index", "deployment-secrets"}

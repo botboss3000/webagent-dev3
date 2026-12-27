@@ -27,6 +27,13 @@ class Tests(unittest.IsolatedAsyncioTestCase):
   self.assertEqual(result["output"]["review_sha256"],(await self.review())["review_sha256"])
   self.assertEqual((await workspace.execute("v3_workspace_receipt",{},self.base))["status"],"error")
   self.assertEqual((await workspace.execute("v3_workspace_action",{"action":"review","command":"id"},self.base))["status"],"error")
+ async def test_a_patch_as_wide_as_the_file_limit_can_still_be_reviewed(self):
+  support=worker.workspace_support()
+  for i in range(support.MAX_PATCH_FILES):(self.source/f"src/new{i}.rs").write_text("x\n")
+  review=await self.review()
+  self.assertFalse(review["truncated"]);self.assertTrue(review["review_sha256"])
+  (self.source/"src/one_more.rs").write_text("x\n")
+  with self.assertRaises(workspace.Rejected):await self.review()
  async def test_read_pagination_uses_bounded_worker_contract(self):
   (self.source/"src/main.rs").write_text('first\nsecond\nthird\n')
   live=self.base/"live-checkout";live.mkdir();(live/"webagent-v3/src").mkdir(parents=True)

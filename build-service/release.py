@@ -1443,12 +1443,15 @@ def checkout_drift(live_blob, checkout_blob, candidate_blob, changed, validate, 
         "guidance": "Only drift in files this release changes (affected_by_build) needs a decision; other drift is listed and the release goes on. Synchronize copies deployed files missing from the checkout back and lists the rest for a manual merge; proceed releases without overwriting conflicts but does not repair drift; cancel stops." if rows else "Checkout source matches the deployed release."}
 
 
+# Files one source patch may change; workspace_support.py, which imports nothing from here, repeats it.
+MAX_PATCH_FILES=500
+
 def proposal_patch(before_blob,after_blob,validate):
     """Bounded UTF-8 proposal for checked source application, including deletions and Git modes."""
     import difflib
     before=entries(before_blob,validate);after=entries(after_blob,validate)
     changed=[p for p in sorted(set(before)|set(after)) if before.get(p)!=after.get(p) and not inspection_path(p)]
-    if len(changed)>64:raise ValueError("Successor proposal exceeds checked source path bound")
+    if len(changed)>MAX_PATCH_FILES:raise ValueError("Successor proposal exceeds checked source path bound: %d files, the limit is %d"%(len(changed),MAX_PATCH_FILES))
     patches=[]
     for path in changed:
         if not path.startswith("v3/"):raise ValueError("Read-only shared input changed")
