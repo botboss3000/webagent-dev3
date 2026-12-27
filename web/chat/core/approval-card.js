@@ -58,7 +58,8 @@ export function createChatAction({title,message,details,body,actions=[],keepOrde
 // The approval card for one pending tool call (docs/tool-policy.md sections 3 and 8). The app's
 // composer panel and the public landing page both build it here, from the same approval fields:
 // decide(decision, extra) and cancel are the caller's; the card itself sends nothing.
-export function buildApprovalCard({approval,run,active,agentId,expanded=new Set(),decide,cancel,guard=fn=>fn,documentObject=globalThis.document}) {
+// connectionNames(agentId), when given, resolves to {connection id: name} for the MCP line.
+export function buildApprovalCard({approval,run,active,agentId,expanded=new Set(),decide,cancel,guard=fn=>fn,connectionNames,documentObject=globalThis.document}) {
   const document=documentObject;
   const card=options=>createChatAction({...options,guard,documentObject});
   const locked=approval.can_decide===false;
@@ -123,6 +124,7 @@ export function buildApprovalCard({approval,run,active,agentId,expanded=new Set(
   // The critical tool guard's verdict: which message it matched, or why it held the call.
   if(typeof approval.guard?.line==='string'){const text=document.createElement('p');text.textContent=approval.guard.line;node.insertBefore(text,node.lastChild);}
   if(approval.messaging_binding){const text=document.createElement('p');const b=approval.messaging_binding;text.textContent='From '+(b.source_title||b.source_session_id)+' to '+(b.target_title||b.target_session_id)+' · '+b.target_agent_id+' · '+b.delivery;node.insertBefore(text,node.lastChild);}
+  if(approval.name==='mcp_call_tool')node.insertBefore(remoteCall(approval.arguments,agentId,connectionNames,document),node.lastChild);
   if(Array.isArray(approval.automation_tools))node.insertBefore(automationTools(approval.automation_tools,document),node.lastChild);
   if(saved)node.insertBefore(saved.node,node.lastChild);
   if(example)node.insertBefore(example.node,node.lastChild);
@@ -136,6 +138,19 @@ export function buildApprovalCard({approval,run,active,agentId,expanded=new Set(
     node.append(text);
   }
   return node;
+}
+// A remote MCP call in plain view: the remote tool and the connection, by its name once known.
+function remoteCall(args,agentId,connectionNames,document=globalThis.document){
+  const box=document.createElement('p');box.className='chat-action-remote';
+  const id=typeof args?.connection_id==='string'?args.connection_id:'';
+  const strong=value=>{const el=document.createElement('strong');el.textContent=value;return el;};
+  const connection=strong(id||'unknown');
+  const words=value=>document.createTextNode(value);
+  box.append(words('Remote tool '),strong(typeof args?.tool==='string'&&args.tool?args.tool:'unknown'),words(' on connection '),connection);
+  if(id&&agentId&&typeof connectionNames==='function')Promise.resolve().then(()=>connectionNames(agentId)).then(names=>{
+    const name=names?.[id];if(typeof name==='string'&&name&&name!==id)connection.textContent=name+' ('+id+')';
+  }).catch(()=>{});
+  return box;
 }
 // The critical tools an automation may use without asking again once this call is approved: each
 // tool, what it is for, and the values it is limited to.

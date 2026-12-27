@@ -109,6 +109,7 @@ pricing buttons) point to `/app`; the page has no footer and no early-access for
 **Approval cards.** Where the page shows an approval, it shows the app's own card: `buildApprovalCard` in
 `web/chat/core/approval-card.js` builds it, the same function the chat's composer panel
 (`chat-action-panel.js`) uses, fed here by sample approval data, so its markup and words are the app's.
+The page passes no `connectionNames`, so an MCP call card there shows the connection id, not its name.
 `guard-cards.js` wraps it: Approve or Deny only shows the answer on the card and lets the demo go on, and
 sends nothing. `landing.js` loads `guard-cards.js` and `guard-cards.css` the first time a card is shown
 (`gcLoad()`). `guard-cards.css` imports the app's `web/chat/panels/panels.css` in a lower cascade layer

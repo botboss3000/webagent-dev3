@@ -347,7 +347,16 @@ export function mountChatActionPanel({root,guard,request,note}) {
     const node=upsert(toolSlot,toolCards,'tools',approval.id,sig,()=>buildTool(options));
     pendingApprovals=true;syncReport();return node;
   }
-  function buildTool(options){return buildApprovalCard({...options,guard});}
+  // Connection names for the MCP line, read once per agent; a reader without access keeps the id.
+  const connectionCache=new Map();
+  const connectionNames=agentId=>{
+    if(!connectionCache.has(agentId))connectionCache.set(agentId,Promise.resolve(request('/agents/'+encodeURIComponent(agentId)+'/mcp','GET'))
+      .then(data=>Object.fromEntries((data?.connections||[]).map(c=>[c.id,c.name])))
+      // A refusal (403/404) stands for the page; any other failure is tried again next time.
+      .catch(error=>{if(error?.status!==403&&error?.status!==404)connectionCache.delete(agentId);return {};}));
+    return connectionCache.get(agentId);
+  };
+  function buildTool(options){return buildApprovalCard({...options,guard,connectionNames});}
   // Remove tool-approval cards without affecting a mode confirmation.
   function clearTools(){toolSlot.replaceChildren();toolCards.clear();pendingApprovals=false;syncReport();}
   // Cancel pending confirmation and remove both slots from the supplied composer host.

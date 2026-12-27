@@ -135,3 +135,23 @@ test('Allow site panel shows the host and reason, sends each decision and closes
  assert.equal(calls[2][2].decision,'dismiss');assert.equal(slot.children.length,0);
  ui.destroy();
 });
+
+test('an MCP call card names the remote tool and the connection by name, and keeps the id when the name cannot be read',async()=>{
+ const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host);
+ const asked=[];
+ const ui=api.mountChatActionPanel({root,guard:fn=>fn,request:async(path)=>{asked.push(path);if(path.includes('locked'))throw Object.assign(Error('denied'),{status:403});if(path.includes('flaky'))throw Error('offline');return {connections:[{id:'shop',name:'My shop'}]};},note:()=>{}});
+ const tools=host.children[1];
+ const show=(id,agentId)=>ui.showTool({approval:{id,name:'mcp_call_tool',arguments:{connection_id:'shop',tool:'refund',arguments:{}}},run:{id:'r-'+id},active:null,agentId,expanded:new Set(),decide:async()=>{},cancel:async()=>{}});
+ show('a1','agent');show('a2','agent');show('a3','locked');await tick();await tick();
+ const line=n=>flat(tools.children[n].querySelector('.chat-action-remote'));
+ assert.match(line(0),/Remote tool\s+refund\s+on connection\s+My shop \(shop\)/);
+ assert.match(line(2),/on connection\s+shop\b/);assert.doesNotMatch(line(2),/My shop/);
+ assert.equal(asked.filter(p=>p==='/agents/agent/mcp').length,1,'names are read once per agent');
+ ui.showTool({approval:{id:'a4',name:'file_write',arguments:{path:'x'}},run:{id:'r4'},active:null,agentId:'agent',expanded:new Set(),decide:async()=>{},cancel:async()=>{}});
+ assert.equal(tools.children[3].querySelector('.chat-action-remote'),null,'other tools have no remote line');
+ // A network fault is read again on the next card; a refusal is not.
+ show('a5','flaky');await tick();await tick();show('a6','flaky');await tick();await tick();
+ assert.equal(asked.filter(p=>p==='/agents/flaky/mcp').length,2);
+ show('a7','locked');await tick();
+ assert.equal(asked.filter(p=>p==='/agents/locked/mcp').length,1);
+});
