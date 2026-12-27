@@ -655,9 +655,29 @@ async fn handle(mut stream: UnixStream, root: &Path) -> Result<()> {
 }
 fn completed(operation: &str, output: Value) -> Value {
     if operation == "call" && output["isError"] == true {
-        failure("call", true)
+        // The remote tool answered with its own error. Whether it changed anything first is
+        // not known, so it stays uncertain, but its (already scrubbed) reason is kept.
+        envelope(
+            "error",
+            json!({"code":"mcp_tool_error","message":tool_error_text(&output),
+                "uncertain":true,"remote_error":true}),
+        )
     } else {
         envelope("success", output)
+    }
+}
+/// The text parts of a remote tool error, cut to 1,000 characters.
+fn tool_error_text(output: &Value) -> String {
+    let text: Vec<&str> = output["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    let text = text.join("\n");
+    match text.char_indices().nth(1000) {
+        Some((cut, _)) => format!("{}…", &text[..cut]),
+        None => text,
     }
 }
 fn now() -> u64 {
@@ -817,9 +837,20 @@ mod tests {
     }
     #[test]
     fn tool_error_holds_uncertain_effects_in_the_supported_envelope() {
-        let result = completed("call", json!({"isError":true,"content":[]}));
+        let result = completed(
+            "call",
+            json!({"isError":true,"content":[{"type":"text","text":"Card declined"}]}),
+        );
         assert_eq!(result["status"], "error");
         assert_eq!(result["output"]["uncertain"], true);
+        assert_eq!(result["output"]["remote_error"], true);
+        assert_eq!(result["output"]["message"], "Card declined");
+        let long = "x".repeat(1500);
+        let cut = completed("call", json!({"isError":true,"content":[{"text":long}]}));
+        assert_eq!(
+            cut["output"]["message"].as_str().unwrap().chars().count(),
+            1001
+        );
         assert_eq!(
             completed("call", json!({"content":[]}))["status"],
             "success"

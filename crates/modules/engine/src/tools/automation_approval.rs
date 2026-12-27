@@ -21,6 +21,10 @@ pub fn asked<'a>(name: &str, args: &'a Value) -> Option<&'a Vec<Value>> {
     args[ARG].as_array().filter(|tools| !tools.is_empty())
 }
 
+/// Tools whose approval for an automation must fix these arguments in `only`: one generic tool
+/// that reaches many remote actions would otherwise be approved for all of them at once.
+const MUST_FIX: &[(&str, &[&str])] = &[("mcp_call_tool", &["connection_id", "tool"])];
+
 /// Refuses a list the person could not judge: a tool that does not exist or needs no such
 /// approval, or a limit on an argument the tool does not have.
 pub fn check(name: &str, args: &Value) -> Result<(), String> {
@@ -43,6 +47,20 @@ fn check_with<'d>(
             return Err(format!(
                 "{name} critical_tools: \"{tool}\" is not a critical tool, leave it out"
             ));
+        }
+        if let Some((_, keys)) = MUST_FIX.iter().find(|(fixed, _)| *fixed == tool) {
+            let missing: Vec<&str> = keys
+                .iter()
+                .copied()
+                .filter(|key| !entry["only"][*key].is_string())
+                .collect();
+            if !missing.is_empty() {
+                return Err(format!(
+                    "{name} critical_tools: \"{tool}\" must fix {} in only, for example \
+                     \"only\":{{\"connection_id\":\"...\",\"tool\":\"...\"}}",
+                    missing.join(" and ")
+                ));
+            }
         }
         let unknown = entry["only"].as_object().and_then(|only| {
             only.keys()
@@ -183,5 +201,30 @@ mod tests {
         assert!(verdict(json!({"tool":"send","only":{"cc":"a"}})).is_err());
         assert!(verdict(json!({"tool":"read"})).is_err());
         assert!(verdict(json!({"tool":"gone"})).is_err());
+    }
+
+    #[test]
+    fn a_remote_tool_call_is_approved_only_for_one_connection_and_tool() {
+        let call: ToolDefinition = serde_json::from_value(json!({"name":"mcp_call_tool",
+            "description":"d","effect":"write","critical":true,"parameters":{"type":"object",
+            "properties":{"connection_id":{},"tool":{},"arguments":{}}}}))
+        .unwrap();
+        let verdict = |entry: Value| {
+            check_with("schedule_task", &json!({"critical_tools":[entry]}), |_| {
+                Some(&call)
+            })
+        };
+        assert!(verdict(json!({"tool":"mcp_call_tool",
+            "only":{"connection_id":"shop","tool":"refund"}}))
+        .is_ok());
+        for only in [
+            json!(null),
+            json!({"connection_id":"shop"}),
+            json!({"tool":"refund"}),
+            json!({"connection_id":"shop","tool":null}),
+        ] {
+            let error = verdict(json!({"tool":"mcp_call_tool","only":only})).unwrap_err();
+            assert!(error.contains("must fix"), "{error}");
+        }
     }
 }

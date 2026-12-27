@@ -324,7 +324,7 @@ No new status.
 | `context_assets` | lists and unloads what the app's own model has loaded; an outside run loads nothing |
 | `set_app_view` | needs the person's page open on this chat within 120 seconds (its tool skill: "No browser means the request remains unapplied") |
 | `remember_automation_state` | "Only works in a run an automation started" (its tool skill) |
-| `prebuild_audit_task_view`, `prebuild_audit_verdict`, `prebuild_audit_dispute_result`, `docs_audit_verdict` | work only in the audit run the app itself started |
+| `prebuild_audit_task_view`, `prebuild_audit_verdict`, `prebuild_audit_dispute_result` | work only in the audit run the app itself started |
 
   Everything else follows the level's ordinary permission, also `load_skill`, `list_skills`, `read_own_prompt`, `prompt_slot_read`, `task_list_read`, `task_list_write` and `set_execution_mode`
   (entering Auto needs the person's approval by its own rule). `read_session`, `search_sessions`, `list_sessions`, `main_notes_read` and `action_ledger_read` let the outside agent read the person's **other** chats and notes; the consent page says so.
@@ -366,11 +366,11 @@ Items for `docs/security-spec.md`: a new ID "a direct call never uses the app's 
 
 ## 14. Every administrator and other writing tool, in Auto mode
 
-Counted again today from the 307 definitions: 50 administrator tools (27 write, not critical; 4 critical; 19 read), 57 other writing tools not marked critical, 75 other critical tools. Since that count (12-24), `prebuild_audit_dispute_result` was added (R3b) and `postbuild_audit_verdict` was removed with its ability (R7); the numbers above are not recounted, but table 14.1 lists the tools as they are now.
+Counted again today from the 307 definitions: 50 administrator tools (27 write, not critical; 4 critical; 19 read), 56 other writing tools not marked critical, 76 other critical tools. Since that count (12-24), `prebuild_audit_dispute_result` was added (R3b) and `postbuild_audit_verdict` was removed with its ability (R7), and `mcp_call_tool` became critical (task shop-mcp-critical, counted in); the other numbers above are not recounted, but table 14.1 lists the tools as they are now.
 The column shows Auto mode with the level's Tool guard **on** (C1). With the guard **off**, as for the Operator level of the default agent today, the critical tools marked "asks" run unasked as well.
 Administrator tools exist only for an administrator on an administrator-owned agent. "On now" = the shared default agent. In Ask mode a tool also asks where its column "Operator / Member / Visitor" says so.
 
-Writing tools that run without asking in Auto: guard on 84 (27 administrator + 57 other; 80 of them are offered to an outside agent), guard off every writing tool.
+Writing tools that run without asking in Auto: guard on 83 (27 administrator + 56 other; 79 of them are offered to an outside agent), guard off every writing tool.
 
 ### 14.1 Administrator tools (all 50)
 
@@ -406,7 +406,6 @@ Writing tools that run without asking in Auto: guard on 84 (27 administrator + 5
 | broker_events | broker_steward | read | runs / off / off | runs (read) | no (ability off) |
 | broker_incidents | broker_steward | read | runs / off / off | runs (read) | no (ability off) |
 | build_status | host_admin | read | runs / off / off | runs (read) | yes |
-| docs_audit_verdict | docs_audit | read | runs / runs / runs | runs (read) | no (ability off) |
 | file_list | codebase_admin | read | runs / runs / runs | runs (read) | yes |
 | file_read | codebase_admin | read | runs / runs / runs | runs (read) | yes |
 | file_search | codebase_admin | read | runs / runs / runs | runs (read) | yes |
@@ -437,7 +436,6 @@ Writing tools that run without asking in Auto: guard on 84 (27 administrator + 5
 | issue_write | issue_reporting | runs / runs / runs | **RUNS UNASKED** | yes |
 | main_notes_write | main_notes | runs / asks / asks | **RUNS UNASKED** | no (ability off) |
 | manage_session | agent_management | asks / asks / asks | **RUNS UNASKED** | yes |
-| mcp_call_tool | mcp | asks / off / off | **RUNS UNASKED** | no (ability off) |
 | offer_choices | reply_buttons | runs / runs / asks | **RUNS UNASKED** | no (ability off) |
 | remember_automation_state | automation | asks / asks / asks | **RUNS UNASKED** | no (ability off) |
 | sandbox_delete | sandbox | asks / asks / off | **RUNS UNASKED** | no (ability off) |
@@ -518,6 +516,7 @@ Writing tools that run without asking in Auto: guard on 84 (27 administrator + 5
 | manage_agent_skills | agent_management | asks / asks / asks | asks | yes |
 | manage_widget_triggers | agent_management | asks / asks / asks | asks | yes |
 | mcp_add_connection | mcp | asks / off / off | asks | no (ability off) |
+| mcp_call_tool | mcp | asks / off / off | asks | no (ability off) |
 | message_session | agent_management | runs / runs / asks | asks | yes |
 | pause_automation | automation | asks / asks / asks | asks | no (ability off) |
 | promote_spawn | agent_management | asks / asks / asks | asks | yes |

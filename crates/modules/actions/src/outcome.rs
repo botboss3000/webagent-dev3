@@ -156,6 +156,14 @@ pub fn finished(changed: bool, saved: &Value, outcome: Outcome) -> Value {
         return response(saved);
     }
     if outcome.state == "uncertain" {
+        // A remote tool's own error (`mcp_call_tool`) keeps its reason: still uncertain, but
+        // the agent sees what the remote side said before it checks and decides.
+        if outcome.value["remote_error"] == true {
+            if let Some(reason) = outcome.value["output"].as_str() {
+                return json!({"status":"uncertain","uncertain":true,"remote_error":true,
+                    "action":summary(saved),"output":reason});
+            }
+        }
         return json!({"status":"uncertain","uncertain":true,"action":summary(saved),"output":"Action outcome requires reconciliation; no blind retry"});
     }
     let mut value = outcome.value;

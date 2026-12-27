@@ -403,7 +403,10 @@ pub async fn notify_uncertain(store: &Store, action: &Value, run: &Value) -> Res
     }
     // Whether it counts (an administrator's, or an account with Issue Reporting on) is
     // decided at filing; an unmatched run is not reported.
-    if let Some(owner) = webagent_issue_reporting::system::run_owner(run) {
+    // A remote tool's own error reply (`remote_error`) is its answer, not a fault of the app.
+    let remote_error = action["result"]["remote_error"] == true;
+    if let Some(owner) = webagent_issue_reporting::system::run_owner(run).filter(|_| !remote_error)
+    {
         webagent_issue_reporting::system::report_uncertain_action(
             action["tool"].as_str().unwrap_or("unknown tool"),
             id,

@@ -168,10 +168,23 @@ fn response(bytes: &[u8]) -> anyhow::Result<Value> {
         }
         // Preserve known versus uncertain effects while suppressing diagnostics
         // that may contain credentials or untrusted server payloads.
-        Some("error") => Ok(json!({
-            "version": 1, "status": "error", "output": "MCP operation failed",
-            "uncertain": value["output"]["uncertain"].as_bool() == Some(true)
-        })),
+        // A remote tool's own error keeps its reason (scrubbed by the package); a failure
+        // before anything was sent is settled as no effect, not uncertain.
+        Some("error") => {
+            let uncertain = value["output"]["uncertain"].as_bool() != Some(false);
+            if value["output"]["remote_error"] == true {
+                let reason = value["output"]["message"].as_str().unwrap_or("");
+                return Ok(json!({
+                    "version": 1, "status": "error", "uncertain": true, "remote_error": true,
+                    "output": format!("The remote tool reported an error: {reason}. It is not \
+                        known whether it changed anything; check before trying again.")
+                }));
+            }
+            Ok(json!({
+                "version": 1, "status": "error", "output": "MCP operation failed",
+                "uncertain": uncertain, "no_effect": !uncertain
+            }))
+        }
         _ => bail!("Invalid MCP plugin response status"),
     }
 }
@@ -461,7 +474,26 @@ mod tests {
         }
         let error = response(br#"{"version":1,"status":"error","output":"SECRET"}"#).unwrap();
         assert!(!error.to_string().contains("SECRET"));
-        assert_eq!(error["uncertain"], json!(false));
+        // Without the package's word that nothing was sent, the outcome stays unknown.
+        assert_eq!(error["uncertain"], json!(true));
+        assert_eq!(error["no_effect"], json!(false));
+        let unsent = response(
+            br#"{"version":1,"status":"error","output":{"uncertain":false,"reason":"SECRET"}}"#,
+        )
+        .unwrap();
+        assert_eq!(unsent["uncertain"], json!(false));
+        assert_eq!(unsent["no_effect"], json!(true));
+        assert!(!unsent.to_string().contains("SECRET"));
+        let refused = response(
+            br#"{"version":1,"status":"error","output":{"uncertain":true,"remote_error":true,"message":"Card declined"}}"#,
+        )
+        .unwrap();
+        assert_eq!(refused["uncertain"], json!(true));
+        assert_eq!(refused["remote_error"], json!(true));
+        assert!(refused["output"]
+            .as_str()
+            .unwrap()
+            .contains("Card declined"));
         let uncertain = response(
             br#"{"version":1,"status":"error","output":{"uncertain":true,"reason":"SECRET"}}"#,
         )

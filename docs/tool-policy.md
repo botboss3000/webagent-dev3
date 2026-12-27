@@ -218,6 +218,22 @@ difference is refused. A permission refusal by a tool's first recheck, before it
 returns `no_effect: true` and settles the action as failed, so it may be retried with the same
 `_action.id`. A refusal by a later recheck, a stop, a lost run lease and a worker request that
 failed inside the tool stay an unknown outcome.
+`mcp_call_tool` (`connections::model_call`, `mcp_bridge::response`) settles as follows:
+- `status: denied`, so settled as failed: the MCP plugin is unavailable, or the host's own checks
+  refuse before a request is built (connection unavailable, disabled or changed, tool not
+  permitted, arguments not an object, credential missing, connection revoked meanwhile).
+- `no_effect: true`, so settled as failed: the package answers with an error it marks as not
+  sent (`uncertain: false`; it sets this until just before `tools/call`).
+- Unknown outcome, still reported as an uncertain action: every error raised inside
+  `bridge::call` (plugin not initialized, package unavailable or changed, request too large,
+  cancellation, timeout, a broken socket), even when some of them happen before sending; a
+  package error without `uncertain: false`; and a remote tool's own error reply (`isError`). That
+  last one shows its reason (scrubbed of the bearer, cut to 1000 characters), because the server
+  may have changed something first, and it is not filed as a detected issue (`remote_error`,
+  `notify_uncertain`). The action ledger passes that reason on: `outcome::finished`
+  (`crates/modules/actions/src/outcome.rs`) replaces every other uncertain result with the fixed
+  "Action outcome requires reconciliation; no blind retry", but keeps the output of one marked
+  `remote_error`, still `uncertain`.
 `_action.separate_from` names the earlier action of an additional matching call. It is also
 accepted for an earlier action of the same tool that is recorded as failed; naming any other
 action is refused with its own message, and the `_action.id` stays unused.
@@ -284,7 +300,9 @@ tool's `retention` level in its `tool.json`:
   it (or predates fingerprints); any other mismatch still pauses the run.
 
 `critical: true` marks significant actions: payments and store changes, messages sent,
-infrastructure and access changes, and settings and agent changes. A critical call is never
+infrastructure and access changes, and settings and agent changes. `mcp_call_tool` is critical
+as a whole, since a remote tool can do any of these: every remote call, reads included, is put to
+the guard and recorded in the ledger, and "Remember this approval" is never offered for it. A critical call is never
 trimmed and always goes through the action ledger (section 5). Its ledger record keeps the
 full arguments, the result, and the user requests it answers (`requests`, `request_link`):
 
@@ -340,6 +358,8 @@ asked for this action and which of their messages did
   the Automation page keeps it, and "Remove tool approvals" there ends it. It never covers an
   Off permission, Plan mode, an outside agent's run, a call with other values, or a call that
   itself asks for tools to be approved. Repeat and separate-action confirmations still ask.
+  `mcp_call_tool` reaches any remote tool, so its entry must fix both `connection_id` and `tool`
+  in `only` (`MUST_FIX`); an entry without them is refused with what to add.
 - **Rule:** one universal rule. A tool's `tool.json` may add a `guard` object: `check`
   (details that must match, at most 300 characters), `show` (parameters shown up to 20,000
   characters) and `hide` (never shown). Only a critical tool may have one, and it cannot loosen

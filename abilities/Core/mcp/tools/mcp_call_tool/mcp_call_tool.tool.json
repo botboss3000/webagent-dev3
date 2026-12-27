@@ -3,6 +3,15 @@
   "description": "Call an explicitly permitted remote MCP tool. May modify external systems; never replay uncertain effects. Uses the agent owner's connections and stored credentials: anyone allowed this tool acts with the owner's connection.",
   "strict": false,
   "effect": "write",
+  "critical": true,
+  "guard": {
+    "check": "The user asked for this remote tool (the \"tool\" value) to be called on this connection, and the arguments match what they asked",
+    "show": [
+      "connection_id",
+      "tool",
+      "arguments"
+    ]
+  },
   "default_policy": {
     "operator": "require_approval",
     "member": "off",

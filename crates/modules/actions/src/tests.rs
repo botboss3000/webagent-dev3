@@ -279,6 +279,33 @@ fn outcomes_settle_only_explicit_success_or_denial() {
     );
     let unsure = outcome::finished(true, &saved, outcome::outcome(&Ok(json!({}))));
     assert_eq!(unsure["uncertain"], true);
+    assert_eq!(
+        unsure["output"],
+        "Action outcome requires reconciliation; no blind retry"
+    );
+}
+
+#[test]
+fn a_remote_tools_error_keeps_its_reason_and_stays_uncertain() {
+    let saved = json!({"id":"a","state":"uncertain","tool":"mcp_call_tool"});
+    let remote = json!({"status":"error","uncertain":true,"remote_error":true,
+        "output":"The remote tool reported an error: Card declined."});
+    let shown = outcome::finished(true, &saved, outcome::outcome(&Ok(remote)));
+    assert_eq!(shown["status"], "uncertain");
+    assert_eq!(shown["uncertain"], true);
+    assert_eq!(shown["remote_error"], true);
+    assert_eq!(
+        shown["output"],
+        "The remote tool reported an error: Card declined."
+    );
+    assert_eq!(shown["action"]["id"], "a");
+    // Any other uncertain result keeps the fixed text, its own output never shown.
+    let other = json!({"status":"error","uncertain":true,"output":"raw detail"});
+    let hidden = outcome::finished(true, &saved, outcome::outcome(&Ok(other)));
+    assert_eq!(
+        hidden["output"],
+        "Action outcome requires reconciliation; no blind retry"
+    );
 }
 
 #[test]
