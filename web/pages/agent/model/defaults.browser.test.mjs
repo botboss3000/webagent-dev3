@@ -59,7 +59,7 @@ try{
  });
  assert.deepEqual(review,{noneOffers:['role:review_decision'],sameTile:true,names:['Message review: decision model','Message review: text model'],
   shown:['None (text model only)','m1','Decision default'],saved:[{review_decision:{entry_id:''}},{review_decision:{entry_id:'m1'}},{}]});
- // The save bar names the choice, and undoing it brings no empty model into the list.
+ // The save pill names the choice, and undoing it brings no empty model into the list.
  const undone=await page.evaluate(async()=>{
   const {draftChanges,draftedEntries}=await import('/web/pages/agent/model/draft-shelf.js');
   const setup=entry_id=>({roster:{entry_ids:['m1'],roles:{review_decision:{entry_id}}}});

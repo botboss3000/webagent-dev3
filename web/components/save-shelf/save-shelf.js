@@ -13,7 +13,7 @@ import { requestTouchVibration } from '../vibrate/vibrate.js';
 
 /** Asks `prompt` before leaving while `pending()` and `host` is on screen; stops itself once
  *  `host` is gone. The shell keeps a visited page mounted but hidden, and it asks nothing then. */
-function guardLeaving(host, prompt, pending) {
+export function guardLeaving(host, prompt, pending) {
   const asks = () => pending() && !host.closest('[hidden]');
   const onUnload = (event) => { if (!host.isConnected) { stop(); return; } if (asks()) { event.preventDefault(); event.returnValue = ''; } };
   let approved = false;
@@ -37,7 +37,7 @@ function guardLeaving(host, prompt, pending) {
 
 /** Opens the small dialog beside the level picker that says why level `name` cannot be picked, with
  *  the link to where that is changed. Closing it, or leaving the page, puts the focus back. */
-function explainLevel(anchor, name, { text, link }) {
+export function explainLevel(anchor, name, { text, link }) {
   const box = document.createElement('div'); box.className = 'save-shelf-refusal';
   const why = Object.assign(document.createElement('p'), {id: 'save-shelf-refusal-text', textContent: text});
   const open = Object.assign(document.createElement('a'), {href: link.href, textContent: link.label});
@@ -59,6 +59,8 @@ function explainLevel(anchor, name, { text, link }) {
 // (chat/widget/window.css). A shelf on a hidden page measures 0, so the tallest one is the visible one.
 const heights = new Map();
 const publishRoom = () => document.documentElement.style.setProperty('--save-shelf-room', Math.max(0, ...heights.values()) + 'px');
+/** Keeps `px` free under the round chat button for `owner` (../save-pill); 0 gives it back. */
+export function keepRoom(owner, px) { if (px) heights.set(owner, px); else heights.delete(owner); publishRoom(); }
 const room = new ResizeObserver((entries) => {
   for (const {target} of entries) { if (target.isConnected) heights.set(target, target.offsetHeight); else heights.delete(target); }
   publishRoom();

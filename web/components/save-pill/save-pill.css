@@ -1,0 +1,119 @@
+/* Save pill (save-pill.js): a dark pill floating at the page's bottom right, in line with the
+   page's own right side. It widens to the left when Save joins it; what it opens is a popover
+   (../popover). In the dark theme it is a lifted grey, so it stays a dark pill in both. */
+.save-pill {
+  --pill-bg: var(--fg-1);
+  --pill-fg: var(--bg-0);
+  --pill-ease: cubic-bezier(0.22, 1, 0.36, 1);
+  position: absolute;
+  right: var(--page-pad-x, 16px);
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  z-index: 5;
+  display: flex;
+  align-items: stretch;
+  box-sizing: border-box;
+  width: max-content;
+  max-width: calc(100% - 2 * var(--page-pad-x, 16px));
+  height: 46px;
+  border-radius: 23px;
+  background: var(--pill-bg);
+  color: var(--pill-fg);
+  font-size: 14px;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--pill-fg) 14%, transparent), 0 10px 28px -8px rgba(var(--shadow-rgb, 0, 0, 0), 0.45);
+  transition: opacity 0.2s ease, transform 0.36s var(--pill-ease), visibility 0s;
+}
+body:not(.light-mode) .save-pill { --pill-bg: color-mix(in oklab, var(--bg-elev) 82%, var(--fg-1)); --pill-fg: var(--fg-1); }
+/* Outside the shell's page column it keeps to the end of its host. */
+.save-pill.is-inline { position: sticky; right: auto; bottom: 16px; margin: 16px 0 0 auto; max-width: 100%; }
+.save-pill[hidden] { display: none; }
+.save-pill.is-away { opacity: 0; transform: translateY(16px) scale(0.96); visibility: hidden; transition: opacity 0.2s ease, transform 0.28s ease-in, visibility 0s 0.28s; }
+/* The column the pill floats in is only positioned on narrow screens (shell.css). */
+.save-pill-column { position: relative; }
+/* So the page's last part can scroll clear of it, whatever padding the page sets itself. */
+.has-save-pill::after { content: ""; display: block; height: 60px; }
+
+.save-pill button { margin: 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.save-pill button:focus-visible { outline: 2px solid var(--pill-fg); outline-offset: -4px; }
+.save-pill-level { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 0 16px 0 20px; border-radius: inherit; }
+.save-pill-level[hidden] { display: none; }
+.save-pill-level span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The carets point up, where the popover opens, and turn over while it is open. */
+.save-pill button > svg { flex: none; transform: rotate(180deg); transition: transform 0.28s var(--pill-ease); }
+.save-pill button[aria-expanded="true"] > svg { transform: none; }
+.save-pill button svg { stroke-width: 2.2; }
+
+/* Save's place widens from nothing to Save's own width (measured, save-pill.js), and Save slides in
+   and fades up in it. The pill is fixed at its right, so it grows to the left. */
+.save-pill-slot { flex: none; width: 0; transition: width 0.42s var(--pill-ease); }
+.save-pill.has-changes .save-pill-slot { width: calc(var(--save-width, 0px) + 12px); }
+.save-pill-box { display: flex; justify-content: flex-end; height: 100%; overflow: hidden; border-radius: 0 23px 23px 0; }
+.save-pill-split {
+  display: flex;
+  flex: none;
+  align-items: stretch;
+  margin: 6px;
+  border-radius: 17px;
+  background: var(--pill-fg);
+  color: var(--pill-bg);
+  opacity: 0;
+  transform: translateX(14px) scale(0.86);
+  transform-origin: right center;
+  transition: opacity 0.14s ease, transform 0.3s ease-in;
+}
+.save-pill.has-changes .save-pill-split { opacity: 1; transform: none; transition: opacity 0.26s ease 0.1s, transform 0.46s cubic-bezier(0.34, 1.4, 0.5, 1) 0.06s; }
+.save-pill .save-pill-split button:focus-visible { outline-color: var(--pill-bg); outline-offset: -3px; }
+.save-pill-save { display: flex; align-items: center; gap: 7px; padding: 0 9px 0 16px; border-radius: 17px 0 0 17px; }
+.save-pill-more { position: relative; display: flex; align-items: center; justify-content: center; width: 37px; padding: 0 3px 0 0; border-radius: 0 17px 17px 0; }
+.save-pill-more::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px; background: currentColor; opacity: 0.25; }
+.save-pill button:disabled { cursor: default; }
+.save-pill.is-busy .save-pill-save { opacity: 0.55; }
+.save-pill.is-blocked .save-pill-save > span:first-child { opacity: 0.5; }
+.save-pill-count { box-sizing: border-box; min-width: 20px; padding: 0 6px; border-radius: 9px; background: #b45309; color: #fff; font-size: 12px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; transition: background 0.2s; }
+.save-pill.is-blocked .save-pill-count { background: #dc2626; }
+.save-pill-count.is-new { animation: save-pill-bump 0.34s var(--pill-ease); }
+@keyframes save-pill-bump { 40% { transform: scale(1.28); } }
+@media (hover: hover) {
+  .save-pill-split button:hover { background: color-mix(in oklab, var(--pill-bg) 10%, transparent); }
+}
+
+/* ── In the popover ── */
+/* Why a greyed level can't be edited (save-shelf.js explainLevel), as save-shelf.css draws it. */
+.save-shelf-refusal { display: grid; justify-items: start; gap: 4px; padding: 8px 10px; font-size: 13px; line-height: 1.45; }
+.save-shelf-refusal p { margin: 0; }
+.save-shelf-refusal a { display: inline-flex; align-items: center; min-height: 36px; color: var(--accent); font-weight: 600; -webkit-tap-highlight-color: transparent; }
+.save-pill-popover { --pill-lit: color-mix(in oklab, var(--fg-1) 9%, transparent); }
+/* Dark surfaces sit close together: a step lighter than the cards behind it, with a clearer edge. */
+body:not(.light-mode) .save-pill-popover {
+  --pill-lit: color-mix(in oklab, var(--fg-1) 14%, transparent);
+  background: var(--bg-elev-2);
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--fg-1) 18%, transparent), 0 24px 48px -16px rgba(var(--shadow-rgb, 0, 0, 0), 0.7);
+}
+.save-pill-popover button { margin: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.save-pill-popover button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.save-pill-levels { display: grid; gap: 2px; }
+.save-pill-popover .save-pill-choice { display: flex; align-items: center; justify-content: space-between; min-height: 40px; padding: 0 12px; border-radius: calc(var(--ap-misc-radius, 20px) - 6px); font-size: 14px; font-weight: 500; text-align: left; }
+.save-pill-choice svg { visibility: hidden; }
+.save-pill-popover .save-pill-choice[aria-checked="true"] { background: var(--pill-lit); font-weight: 600; }
+.save-pill-choice[aria-checked="true"] svg { visibility: visible; }
+.save-pill-popover .save-pill-choice[aria-disabled="true"] { color: var(--fg-4); }
+.save-pill-details { outline: none; padding: 6px 4px 4px 10px; font-size: 13px; }
+.save-pill-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.save-pill-title { color: var(--warning); font-weight: 650; }
+.save-pill-popover .save-pill-reset { min-height: 32px; padding: 0 10px; border-radius: 10px; font-weight: 600; }
+.save-pill-popover .save-pill-reset[data-armed] { color: var(--danger); }
+.save-pill-list, .save-pill-problems { margin: 0; padding: 0; list-style: none; }
+.save-pill-list li { display: flex; align-items: center; gap: 8px; min-height: 38px; overflow-wrap: anywhere; }
+.save-pill-list li + li { border-top: var(--border-width) solid var(--pill-lit); }
+.save-pill-list li span { flex: 1 1 auto; min-width: 0; padding: 6px 0; }
+.save-pill-popover .save-pill-undo { display: grid; place-items: center; flex: none; width: 34px; height: 34px; border-radius: 10px; color: var(--fg-2); }
+.save-pill-popover button:disabled { opacity: 0.5; cursor: default; }
+@media (hover: hover) {
+  .save-pill-popover button:not(:disabled):hover { background: var(--pill-lit); }
+}
+.save-pill-problems { display: grid; gap: 4px; margin: 6px 6px 0 0; }
+.save-pill-problems[hidden] { display: none; }
+.save-pill-problems li, .save-pill-result { margin: 0; padding: 7px 10px; border-radius: 10px; background: color-mix(in oklab, var(--danger) 10%, transparent); color: var(--danger); font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.save-pill-result { margin: 6px 6px 0 0; }
+.save-pill-result:empty { display: none; }
+
+@media (prefers-reduced-motion: reduce) { .save-pill, .save-pill * { animation: none !important; transition: none !important; } }

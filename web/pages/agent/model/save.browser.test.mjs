@@ -62,23 +62,23 @@ try{
    const {mountSelectionTable}=await import('/web/pages/agent/model/page.js');
    await mountSelectionTable(document.getElementById('host'),{request,agentId:'one',onAssignment:async()=>{}});
   });
-  const shelf=page.locator('.save-shelf');
-  await page.waitForSelector('.save-shelf:not([hidden])');
-  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/,'the draft change is offered for saving');
-  await shelf.getByRole('button',{name:'Save',exact:true}).click();
+  const shelf=page.locator('.save-pill');
+  await page.waitForSelector('.save-pill.has-changes');
+  assert.equal(await shelf.locator('.save-pill-count').textContent(),'1','the draft change is offered for saving');
+  await shelf.locator('.save-pill-save').click();
   await page.waitForFunction(()=>window.stub.publishCalls===1);
   await new Promise(r=>setTimeout(r,600));
   assert.equal(await page.locator('[data-notification-key="model-published"]').count(),0,'no model-published notification after Save');
   assert.equal(await page.getByText('Model changes saved',{exact:false}).count(),0,'no "Model changes saved" toast');
-  assert.equal(await shelf.isHidden(),true,'the saved draft leaves nothing to save');
+  assert.equal(await page.locator('.save-pill.has-changes').count(),0,'the saved draft leaves nothing to save');
   // The Compaction slider: a key moves the trigger, and Save includes an edit still waiting to be saved.
   assert.doesNotMatch(await page.locator('.mcs').innerText(),/NaN|Infinity|null/,'the slider shows real sizes');
   const nudge=()=>document.querySelector('.mcs-mk-trigger').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
   await page.evaluate(nudge);
-  await page.waitForSelector('.save-shelf:not([hidden])');
+  await page.waitForSelector('.save-pill.has-changes');
   await page.evaluate(()=>{
    document.querySelector('.mcs-mk-trigger').dispatchEvent(new KeyboardEvent('keydown',{key:'ArrowRight',bubbles:true}));
-   [...document.querySelectorAll('.save-shelf button')].find(b=>b.textContent==='Save').click();
+   document.querySelector('.save-pill-save').click();
   });
   await page.waitForFunction(()=>window.stub.publishCalls===2);
   assert.equal(await page.evaluate(()=>window.stub.published.compaction.trigger_percent),62,'Save published the last edit');

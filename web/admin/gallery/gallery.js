@@ -486,6 +486,16 @@ const SPECIMENS = {
     const editor = createRichTextEditor({ value: '**Bold** and _italic_ text.', label: 'Specimen editor', minHeight: 80 });
     body.append(editor.element);
   }),
+  'save-pill': (body) => live(body, '../../components/save-pill/save-pill.js', ({ mountSavePill }) => {
+    const clear = async () => pill.set({ changes: [] });
+    const pill = mountSavePill(body, { leavePrompt: null, onSave: clear, onReset: clear });
+    const change = document.createElement('button'); change.type = 'button'; change.className = 'btn btn-sm'; change.textContent = 'Make a change';
+    change.onclick = () => pill.set({ changes: [{ label: 'Added Specimen model', undo: clear }] });
+    body.prepend(change);
+    const show = (value) => pill.setLevel({ value, onChange: show, levels: [{ id: 'operator', name: 'Operator' }, { id: 'member', name: 'Member' }, { id: 'visitor', name: 'Visitor',
+      refusal: () => ({ text: 'A level that cannot be edited now says why here.', link: { label: 'Open Components', href: '#/admin/components' } }) }] });
+    show('operator');
+  }),
   'save-shelf': (body) => live(body, '../../components/save-shelf/save-shelf.js', ({ mountSaveShelf }) => {
     const shelf = mountSaveShelf(body, { leavePrompt: null, onSave: async () => {}, onReset: async () => {} });
     shelf.set({ changes: [{ label: 'Added Specimen model', undo: async () => {} }, { label: 'Text model: A → B', undo: async () => {} }] });

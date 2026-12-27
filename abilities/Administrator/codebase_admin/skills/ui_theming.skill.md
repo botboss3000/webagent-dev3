@@ -86,8 +86,9 @@ A sticky bar on a page's bottom edge (the save shelf in `web/components/save-she
 page scroller's bottom padding, leaving a gap with content showing below it. The shell's scroller
 (`.content-body` in `web/shell/shell.css`) publishes that padding as **`--page-pad-bottom`** (0 on
 edge-to-edge pages); give the bar `bottom` and `margin-bottom` of `calc(-1 * var(--page-pad-bottom, 0px))`
-so it touches the edge, also at the end of the page. Reuse the save shelf for unsaved changes rather
-than building another bar; never measure the padding from JavaScript, since the bar may appear before
+so it touches the edge, also at the end of the page. For unsaved changes reuse the save pill (`web/components/save-pill/`, which
+floats at the bottom right with the member level: an agent's Models and Abilities pages) or the save
+shelf rather than building another; never measure the padding from JavaScript, since the bar may appear before
 its page is attached.
 
 ## Mobile soft keyboard — `body.kb-open`
