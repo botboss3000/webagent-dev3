@@ -2219,6 +2219,18 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         # Only a running check is stopped: the queued one is left alone.
         self.broker._preempt_checks([job["job_id"]],release)
         self.assertNotIn("preempt_requeue",job)
+    def test_a_check_stopped_for_an_undo_says_so_and_waits_for_no_release(self):
+        item,args=self.request();self.broker.resources.enabled=True
+        with patch.object(self.broker,"_start_next"):
+            queued=self.call("build_work",args);job=self.broker.jobs[queued["job_id"]]
+            def undo(*_args,**_kwargs):
+                with patch.object(self.broker,"_maintenance",return_value={"drained":True,"task_id":"broker-auto-revert"}):self.broker._install_frees_checks()
+                raise PermissionError("host job stop requested")
+            with patch.object(self.runner.executor,"check",side_effect=undo),patch.object(self.broker,"_remove_job_containers",return_value=True):
+                self.broker._execute_check(*self.broker.check_runs[queued["job_id"]])
+        self.assertEqual(("queued","stopped for the undo of a broker install; queued again"),(job["status"],job["reason"]))
+        self.assertIsNone(self.broker._stopped_check_held(job))
+        self.assertEqual(["a broker install","release abcdefgh"],[fixtures.host.set_aside_for(by)for by in("install","abcdefghij")])
     def test_a_check_stopped_for_a_release_waits_until_that_release_switches(self):
         """#422: started again at once, the same release stopped it at its next phase (12-24: 12:41:41 and 12:50:16)."""
         item,args=self.request();self.broker.resources.enabled=True

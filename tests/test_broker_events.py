@@ -166,7 +166,7 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(self.detect(jobs[1:2],busy=True),{})
     def test_installs_are_one_finding_and_ordinary_queueing_is_none(self):
         n=self.N
-        job=lambda k,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-400}
+        job=lambda k,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-1801}
         found=self.detect([job("j1","broker install pending (task fix-a): new releases wait so the install finds a gap"),
             job("j2","broker install pending (task fix-a): new checks wait so the install finds a gap"),
             job("j3","held by the broker install of task fix-a: starts by itself once the install ends"),
@@ -181,6 +181,28 @@ class DetectorTests(unittest.TestCase):
         one=found["wait_other:install:fix-a"]
         self.assertTrue(one["summary"].startswith("3 jobs wait. "))
         self.assertEqual((one["detail"]["blocker_task"],one["detail"]["count"]),("fix-a",3))
+    def test_a_wait_that_ends_by_itself_is_a_problem_only_after_half_an_hour(self):
+        # 12-24 to 12-27: nearly every card was a check set aside for a release, or a job behind an install about to commit.
+        n=self.N;job=lambda k,ago,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-ago}
+        memory="stopped for release 1a2b3c4d (task None) to free memory; starts by itself once that release switches or has ended"
+        install="waits for the release of task fix-b, whose broker install is live and uncommitted (its bytes are untested until it commits)"
+        undo="held by the broker install of task broker-auto-revert: starts by itself once the install ends"
+        self.assertEqual(self.detect([job("j1",1799,memory),job("j2",1799,install)]),{})
+        self.assertEqual(sorted(self.detect([job("j1",1801,memory),job("j2",1801,install)])),["wait_other:install:fix-b","wait_other:j1"])
+        self.assertEqual(sorted(self.detect([job("j1",301,undo)])),["wait_other:install:broker-auto-revert"])
+    def test_a_release_held_for_the_users_answer_to_its_audit_waits_for_the_user(self):
+        # 12-26 (#786): shared-people-r2 waited 2 3/4 hours for an answer and looked like a wait on another task.
+        n=self.N;job=lambda reason:{"job_id":"j1","task":"t1","status":"queued","waiting_reason":"waits for the build audit: "+reason,"queued_since":n-400}
+        source=(Path(ownership.__file__).parent/"audit.py").read_text();held="build audit is waiting for the user's answer on an audit card; deployment held"
+        self.assertIn(held,source)
+        found=self.detect([job(held)])
+        self.assertEqual((sorted(found),found["audit_question:t1"]["waiting_on_user"]),(["audit_question:t1"],True))
+        self.assertNotIn("audit_question",ownership.STEWARD_RUN_AFTER)
+        self.assertEqual(sorted(self.detect([job("the auditor has not decided yet")])),["wait_other:t1"])
+    def test_every_rule_that_starts_a_run_has_a_title_and_the_run_is_told_not_to_ask(self):
+        self.assertLessEqual(set(ownership.STEWARD_RUN_AFTER),set(ownership.RULE_TITLES))
+        text=ownership.run_message({"id":1,"rule":"test_by_chance","task":None,"repeats":0,"summary":"x"})
+        self.assertIn("in one of its tests",text);self.assertIn("never end with a question",text)
     def test_only_the_rust_build_slot_counts_as_a_slot_wait(self):
         # A wait on another task's module claim alone is a blocker at 300 s, never a hidden slot wait.
         n=self.N;job=lambda k,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-400}

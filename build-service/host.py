@@ -915,6 +915,8 @@ PARK_MAX_SECONDS = 3600
 PARK_WATCH_SECONDS = 15
 # How often the install watcher asks lifecycle.rollback_due whether the running broker install must be reverted.
 INSTALL_WATCH_SECONDS = 60
+# A running check younger than this makes way for a waiting broker install (Broker._install_frees_checks).
+INSTALL_FRESH_CHECK_SECONDS = 300
 # Reminders to the owner of a live, uncommitted broker install, at these ages (seconds; the first is the release grace).
 INSTALL_REMINDER_AGES = ("grace", 900)
 # One timer per broker for holds that end by a clock (_wake_queue_at).
@@ -2669,6 +2671,13 @@ GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
 # A gate test that fails only without those files fails the gate until its file is listed here.
 GATE_WHOLE_TREE=("test_ability_files","test_audit_rerun_words","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_wiring",
                  "test_builds_page_contract","test_check_parts_schema","test_context_component_builds")
+
+# A gate failure of a test file the task did not change is run again this often, on the tree it failed on: by itself, and the last
+# time with all the files it failed among (what an earlier test leaves behind can break it every time). Only a test that passes
+# every time failed by chance (12-27, #750: one such failure undid a good broker install and stopped the queue for half an
+# hour). More failing files than GATE_CHANCE_FILES are never chance.
+GATE_RERUNS=3
+GATE_CHANCE_FILES=3
 
 def gate_tree(files):
     """The part of a source tree ({path: (mode, bytes)}) the broker test gate runs on."""
@@ -4955,6 +4964,11 @@ def request_key(name, action=None):
     return key
 
 
+def set_aside_for(by):
+    """What a check was stopped and queued again for (_preempt_checks): `by` is a release's job ID, "undo" or "install"."""
+    return {"undo": "the undo of a broker install", "install": "a broker install"}.get(by) or "release " + str(by)[:8]
+
+
 def preempt_trigger_line(trigger):
     """One plain line for broker-error.log saying which rule stopped a check and on what numbers."""
     trigger = trigger or {}
@@ -6572,7 +6586,8 @@ class Broker:
                 # one is logged by name and the others still show.
                 for name,attr in (("uncertain_hold","_uncertain_incidents"),("helper_outdated","_helper_incidents"),
                                   ("install_uncommitted","_install_incidents"),("audit_paused","_audit_incidents"),
-                                  ("late_audit_fault","_late_audit_incidents")):
+                                  ("late_audit_fault","_late_audit_incidents"),("test_by_chance","_chance_incidents"),
+                                  ("release_fault","_release_fault_incidents"),("closeout_stuck","_closeout_incidents")):
                     try:found.extend(getattr(self,attr)(now).values())
                     except Exception as error:  # noqa: BLE001 - advisory; the other rules stand
                         broker_log("steward detector %s failed: %s"%(name,type(error).__name__))
@@ -6586,6 +6601,63 @@ class Broker:
             # Logged, or a broken detector looks the same as a quiet broker (#406).
             broker_log("steward detector failed: "+type(error).__name__)
             return []
+
+    def _steward_finding(self,rule,ident,since,summary,task,detail):
+        """One finding of a rule about the broker's own faults, with the owner of the task it was seen on."""
+        with self.lock:who=self.event_owner(next((v for v in self.work.values()if v.get("task_id")==task),None))if task else{}
+        key=rule+":"+ident
+        return {key:{"rule":rule,"key":key,"since":since,"summary":summary[:500],"task":task,"session_name":who.get("session_name"),
+                     "session_id":who.get("session_id"),"timer":None,"detail":detail,"waiting_on_user":False}}
+    def _steward_unfixed(self,rule,found):
+        """The findings that happened again since the release of the task that fixes them (steward_action link_fix)."""
+        for incident in self.events.incidents("all",rule=rule,limit=100)["incidents"]if found else():
+            finding=found.get(incident["key"]);task=incident.get("fix_task")
+            if not finding or not task:continue
+            with self.lock:
+                fixed=max((j.get("finished_at")or 0 for j in self.jobs.values()if j.get("task_id")==task
+                           and j.get("operation")!="check"and j.get("status")=="completed"),default=0)
+            if fixed>finding["since"]:del found[incident["key"]]
+        return found
+    def _chance_incidents(self,now):
+        """One problem per test file with a broker test that failed by chance in the last 7 days (python_test_check) and that is
+        unchanged since. It held nothing up; the Steward agent fixes the test before it costs a release."""
+        found,tests={},{}
+        for at,_kind,task,_name,_sid,job,text in self.events.recent(now-7*86400,kinds=("test_by_chance",)):
+            d=scheduler_module.ownership.load_detail(text);path=Path(self.runner.source)/str(d.get("file"))
+            try:same=hashlib.sha256(path.read_bytes()).hexdigest()==d.get("file_sha256")
+            except OSError:same=False
+            if same:
+                names=tests.setdefault(d["file"],[])
+                if d["test"]not in names:names.append(d["test"])
+                found.update(self._steward_finding("test_by_chance",d["file"],at,"Broker test %s%s failed once and passed when run again: by "
+                    "chance, or the change of task %s made it unreliable. %s"%(d["test"]," (and %d more of %s)"%(len(names)-1,d["file"])if names[1:]else"",
+                    task," ".join(str(d.get("error")or"").split())[-200:]),task,{**d,"tests":list(names),"job":job}))
+        return self._steward_unfixed("test_by_chance",found)
+    def _release_fault_incidents(self,now):
+        """One problem per exception, file and function of the broker's code that failed a release in the last 2 days
+        (broker_failures): the broker's fault, not the task's. A ValueError is how the broker refuses something in words, so it is none."""
+        with self.lock:recent=[j for j in self.jobs.values()if j.get("status")=="failed"and(j.get("finished_at")or 0)>now-2*86400]
+        found={}
+        for row in reversed(broker_failures(recent)["releases"]):
+            where=str(row.get("reason")or row["kind"]+" in "+row["phase"])
+            if where.startswith("ValueError "):continue
+            place=re.match(r"\S+ at \S+ in ([\w.<>]+)",str(self.jobs[row["job_id"]].get("failure_line")or""))
+            found.update(self._steward_finding("release_fault",re.sub(r":\d+$","",where)+(" in "+place.group(1)if place else""),row["finished_at"]or now,
+                "Release %s failed in %s on the broker's own fault, not the task's: %s"%(row["job_id"],row["phase"],where),row["task"],row))
+        return self._steward_unfixed("release_fault",found)
+    def _closeout_incidents(self,now):
+        """One problem per completed release whose closing step was refused 3 times or more while its files stay reserved."""
+        with self.lock:
+            stuck=[self.jobs[i["job_id"]]for i in self.work.values()if not i.get("closeout_waived")and self.scheduler.closeout_failed(i)]
+        found={}
+        for job in stuck:
+            close=job["rebuild_closeout"]
+            if(close.get("tries")or 0)<3 or not self._closeout_claims_held(job):continue
+            found.update(self._steward_finding("closeout_stuck",job["job_id"],job.get("finished_at")or now,
+                "Release %s is live, but its closing step was refused %d times and its files stay reserved: %s"%(
+                    job["job_id"],close["tries"],str(close.get("reason"))[:250]),job.get("task_id"),
+                {"job":job["job_id"],"tries":close["tries"],"commit":close.get("commit"),"reason":close.get("reason")}))
+        return found
 
     def steward_agent(self):
         """The agent the Builds page assigns to Steward runs, or None."""
@@ -9924,6 +9996,8 @@ class Broker:
         # README "Release when live": orders whose install went live (or ended) are acted on first, every pass.
         try:self._install_release_pass()
         except Exception as error:broker_log("release-when-live pass failed: "+type(error).__name__+": "+str(error)[:200])
+        try:self._install_frees_checks()
+        except Exception as error:broker_log("checks not set aside for a broker install: "+type(error).__name__+": "+str(error)[:200])  # noqa: BLE001 - it then waits for them
         if not CONFIG.get("install_root"):return
         try:self._install_reminders(time.time())
         except Exception as error:broker_log("install reminder failed: "+type(error).__name__+": "+str(error)[:200])  # noqa: BLE001 - advice only
@@ -9952,6 +10026,26 @@ class Broker:
                   +due["why"]+". Other sessions keep working. "+advice+" The host helper's next note says whether the revert worked.")
             try:self.scheduler.board.call({"action":"post","author":"broker","verified":True,"to_task":task,"text":text[:1000]})
             except Exception:pass  # noqa: BLE001 - a note is advice; the revert request stands
+
+    def _install_frees_checks(self):
+        """Put running checks back in the queue while it stands still for them; they start over when it moves again.
+        During the undo of a broker install: every check, once no release runs (12-27: the undo waited 20 min for one, with 9 jobs
+        behind it). While an install waits for a gap: those of other tasks that began less than INSTALL_FRESH_CHECK_SECONDS ago,
+        unless an older one keeps it waiting anyway (12-27: two checks 2 min in held the install, and the queue, 15 min).
+        Dependency refreshes and side jobs (compile ahead) are left alone: they cannot be queued again."""
+        state,hold,now=self._maintenance(),self._install_hold(),time.time()
+        undo=state.get("drained")and state.get("task_id")==scheduler_module.ownership.UNDO_DRAIN
+        if not undo and hold is None:return []
+        with self.lock:
+            running=[j for j in self.jobs.values()if j.get("status")=="running"and j.get("check_task")!="compile_ahead"]
+            checks=[j for j in running if j.get("operation")=="check"]
+            if undo:wait=len(checks)<len(running)
+            else:wait=any(now-(j.get("started_at")or 0)>=INSTALL_FRESH_CHECK_SECONDS or j.get("task_id")==hold for j in checks)
+            stop=[]if wait else[j["job_id"]for j in checks if not j.get("claim_free")]
+        why="a broker install is being undone"if undo else"a broker install waits for a gap and the check had only just begun"
+        return self._preempt_checks(stop,{"job_id":"undo"if undo else"install","task_id":None},{"rule":"install_undo"if undo else"install_gap"},
+            note="Your check %s was stopped because "+why+", which stops the whole queue; it is queued again and starts over from your "
+                 "draft by itself.")if stop else []
 
     def _uncommitted_installs(self,now):
         """(task, install time, age s, grace s, limit s) of each uncommitted broker install in the running broker's chain."""
@@ -10899,9 +10993,29 @@ class Broker:
             known = sorted(set(failures(whole_text)) & set(failures(run(published, existing)[0]))) if existing else []
         new = sorted(set(failed) - set(known))
         blocks = unittest_failure_blocks(output)
+        by_chance = []
+        files = {name.split(".")[0] for name in new}
+        if (gate and new and len(files) <= GATE_CHANCE_FILES and not any(map(hung_test, parts))
+                and not any(name.endswith(" (import failed)") for name in new)):
+            published = release.entries(self._current_release_blob(), context_digest)
+            body = lambda tree, file: (tree.get("v3/tests/" + file + ".py") or (0, None))[1]
+            same = {file for file in files if body(present, file) is not None and body(present, file) == body(published, file)}
+            for narrow_tree in (True, False):
+                names = [n for n in new if n.split(".")[0] in same and (n not in failures(whole_text)) == narrow_tree]
+                def passes(selected):
+                    try: text, passed = run(candidate, selected, narrow_tree)
+                    except TimeoutError: return False
+                    return passed or bool(failures(text)) and set(failures(text)) <= set(known)
+                alone = [sorted({n.split(".")[0] for n in names})] * (GATE_RERUNS - 1)
+                if names and all(map(passes, [*alone, narrow if narrow_tree else whole])): by_chance += names
+            new = [n for n in new if n not in by_chance]
+            for name in by_chance:
+                file = name.split(".")[0]
+                self.log_event("test_by_chance", job=job, detail={"test": name, "file": "tests/" + file + ".py",
+                    "file_sha256": hashlib.sha256(body(present, file)).hexdigest(), "error": blocks.get(name, "")[-800:]})
         job["python_test_result"] = {"status": "failed" if new else "passed", "tests": targets, "ran": int(ran[-1]) if ran else 0,
                                      "new_failures": new, "failing_on_published_too": known,
-                                     "skipped_tests": skipped,
+                                     "skipped_tests": skipped, **({"by_chance": by_chance} if by_chance else {}),
                                      "published_failure_errors": {n: blocks[n][-300:] for n in known if n in blocks}}
         if record and not failed:
             # Only a run without any failure: a failure excused by the published source depends on that source too.
@@ -10910,8 +11024,11 @@ class Broker:
         summary = "Python tests: ran %s; %d new failure(s)%s%s" % (ran[-1] if ran else "?", len(new),
                   "; skipped %d" % len(skipped) if skipped else "",
                   "; also failing on published source (not caused by this task): " + ", ".join(known) if known else "")
+        if by_chance:
+            summary += ("; failed once and passed %d times when run again, in a test file this task did not change: by chance, or "
+                        "this change made it unreliable (the Steward has it looked at): " % GATE_RERUNS + ", ".join(by_chance))
         if new:
-            alone = sorted(set(narrow_failed) - set(failures(whole_text)))
+            alone = sorted((set(narrow_failed) - set(failures(whole_text))) & set(new))
             hint = "" if not alone else (
                 "\nFailed in the first run (without the app's own files: " + ", ".join(p[3:-1] for p in GATE_LEFT_OUT)
                 + ") and passed in the second (with them): " + ", ".join(alone) + ". Read the error below: if it misses one of "
@@ -11820,8 +11937,9 @@ class Broker:
                 return True
         return False
 
-    def _preempt_checks(self, job_ids, release_job, trigger=None, recheck=None):
-        """Stop running checks so a waiting release phase gets their memory (README "Release priority"): each is
+    def _preempt_checks(self, job_ids, release_job, trigger=None, recheck=None, note=None):
+        """Stop running checks so a waiting release phase gets their memory (README "Release priority"), or for a broker
+        install or its undo (_install_frees_checks, with its own note to the owners): each is
         marked preempt_requeue and its stop event set; _execute_check then queues it again (it starts again from
         its draft when headroom allows) instead of ending it cancelled. Called without the resource lock. Returns
         the checks stopped now: none when memory was no longer low, or when they were stopping already."""
@@ -11846,11 +11964,11 @@ class Broker:
                 self.job_cancellations.setdefault(job_id, threading.Event()).set()
                 stopped.append(job_id)
                 if job.get("task_id"):
-                    notes.append((job["task_id"], "Your check %s was stopped so release %s (task %s) could start its "
+                    notes.append((job["task_id"], note % job_id[:8] if note else "Your check %s was stopped so release %s (task %s) could start its "
                                   "build (release priority: a release never waits for a check's memory); it is queued "
                                   "again and starts over from your draft by itself." % (
                                       job_id[:8], release_job["job_id"][:8], release_job.get("task_id") or "none")))
-                broker_log("check " + job_id[:8] + " pre-empted for release " + release_job["job_id"][:8] + ": "
+                broker_log("check " + job_id[:8] + " pre-empted for " + set_aside_for(release_job["job_id"]) + ": "
                            + preempt_trigger_line(trigger))
         for task, text in notes:
             try:
@@ -13012,7 +13130,7 @@ class Broker:
             if not handle["passed"]:
                 preempted = (job or {}).get("preempt_requeue")
                 reason = (end.get("reason") or handle["reason"]
-                          or ("stopped to free memory for release " + str(preempted.get("by"))[:8] if preempted else None)
+                          or ("stopped to make way for " + set_aside_for(preempted.get("by")) if preempted else None)
                           or str(error) or type(error).__name__)
                 reason = scrub(reason, self.runner.secrets)[:400]
             handle["reason"] = reason
@@ -14534,8 +14652,13 @@ class Broker:
                 raise ValueError("Release files were pruned, so the closeout cannot verify them; an administrator abandon"
                                  " with a reason naming the commit that holds them frees the claims")
             files = self.scheduler_entries(candidate.read_bytes())
+            # An earlier try already committed exactly these files: later changes of the checkout no longer matter (#698:
+            # a committed release was refused 223 times in three days because other releases had moved on).
+            made = commit = self._commit_made_for(job, files, None) if before.get("status") == "failed" else None
+            if made:  # what verified() goes by, without git work under the broker lock
+                self.__dict__.setdefault("_closing_commits", {})[job["job_id"]] = made
             # Every real runner has the checkout; only checkout-free test runners lack it.
-            for archive in job.get("changed_paths", []) if getattr(self.runner, "source", None) else ():
+            for archive in job.get("changed_paths", []) if getattr(self.runner, "source", None) and not commit else ():
                 if not archive.startswith("v3/"):
                     continue
                 path = Path(self.runner.source) / archive.removeprefix("v3/")
@@ -14543,7 +14666,9 @@ class Broker:
                 actual = None if path.is_symlink() or not path.exists() else path.read_bytes()
                 if actual != (None if expected is None else expected[1]) and not self._shared_change_explained(job, archive, actual):
                     raise ValueError("Checkout differs from the released files; release left uncommitted")
-            commit = self.runner.commit_release(paths, message)
+            commit = commit or self.runner.commit_release(paths, message)
+            # Open drafts may already stand on a later release than one whose files an earlier try committed.
+            live = self._current_release_blob() if made else candidate.read_bytes()
             # The broker renews the owner's own identity briefly to close its task; no new authority.
             local = job["user_id"] in scheduler_module.LOCAL_OPERATORS
             trusted = {"user_id": job["user_id"], "session_id": job["workspace"], "lease_until": time.time() + (600 if local else 30),
@@ -14573,7 +14698,7 @@ class Broker:
                 if result.get("state") == "complete":
                     break
             self._record_closeout(job, item, commit, result.get("state"))
-            self._remerge_after_closeout(job, item, candidate.read_bytes())
+            self._remerge_after_closeout(job, item, live)
         except Exception as error:
             if self.stopping:
                 # A broker stop ends the closeout's commands: no result, so the next start finishes it.
@@ -14586,8 +14711,14 @@ class Broker:
                                        **({"commit": commit} if commit else {}),
                                        **({"claims": "held"} if held else {}),
                                        **({"retry": "automatic"} if held and self._closeout_retry_open(job) else {})}
+        finally:
+            self.__dict__.get("_closing_commits", {}).pop(job["job_id"], None)
         with self.lock:
             self._save(job)
+
+    def release_commit_made(self, job):
+        """The commit an earlier try made with exactly this release's files, while _rebuild_closeout closes it; else None."""
+        return self.__dict__.get("_closing_commits", {}).get(job["job_id"])
 
     def _commit_made_for(self, job, files, made):
         """The commit that holds this release's files, when a failed closeout did not get as far as naming it."""
@@ -17360,7 +17491,7 @@ class Broker:
                     else:
                         by=by or{}
                         job.setdefault("preemptions",[]).append({**by,"phase":job.get("phase")})
-                        job.update(status="queued",phase="queued_check",reason="stopped for release %s (release priority); queued again"%str(by.get("by"))[:8])
+                        job.update(status="queued",phase="queued_check",reason="stopped for "+set_aside_for(by.get("by"))+("; queued again"if by.get("by")in("undo","install")else" (release priority); queued again"))
                     self.job_cancellations.pop(job_id,None);self._save(job)
                     # #446: a queued check holds no build slot and no Rust check place, so it gives its place back here,
                     # before the next pass (which may start it again). Kept, it counted as running while it waited, and

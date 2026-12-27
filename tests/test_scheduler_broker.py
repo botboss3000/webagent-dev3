@@ -680,15 +680,31 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(("failed","held","automatic",1,git("rev-parse","HEAD")),tuple(closeout[k]for k in("status","claims","retry","tries","commit")))
         self.assertIn("synchronized",closeout["reason"]);self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
         self.assertEqual((closeout["commit"],"failed","held"),tuple(self.broker._view(job)["summary"][k]for k in("commit","closeout","claims")))
-        # Changed again by a later release: the step stops earlier, and the commit stays known.
-        (self.root/"live/README.md").write_text("a later release\n");self.broker._rebuild_closeout(job)
-        self.assertEqual((closeout["commit"],2),(job["rebuild_closeout"]["commit"],job["rebuild_closeout"]["tries"]));self.assertIn("differs",job["rebuild_closeout"]["reason"])
-        # A receipt from before this change has no commit: the commit made for this job is found, only with exactly its bytes.
-        git("commit","-qam","later");job["rebuild_closeout"]={"status":"failed","reason":"old"};self.broker._rebuild_closeout(job)
-        self.assertEqual(closeout["commit"],job["rebuild_closeout"]["commit"])
+        # The commit made for this job is found, only with exactly its bytes.
         self.assertIsNone(self.runner.released_commit(job["job_id"],{"README.md":(0o644,b"other bytes")}));self.assertIsNone(self.runner.released_commit(job["job_id"],{"README.md":None}))
         self.assertIsNone(self.runner.released_commit(job["job_id"],{"README.md":(0o755,b"rebuilt\n")}));self.assertIsNone(self.runner.released_commit("another-job",{"README.md":(0o644,b"rebuilt\n")}))
         self.assertIsNone(self.runner.released_commit(job["job_id"],{}))
+    def test_a_committed_release_closes_whatever_later_releases_changed(self):
+        """12-24 to 12-27 (#698): release 4929c322 was committed, then refused 223 times because other releases moved on."""
+        job,item,git=self.failed("moved-on-task");commit=job["rebuild_closeout"]["commit"]
+        (self.root/"live/README.md").write_text("a later release\n");git("commit","-qam","another release (broker job other)");head=git("rev-parse","HEAD")
+        moved=patch.object(fixtures.host.scheduler_module,"dependency_moves",return_value=["v3/Cargo.lock"]);merged=[];looked=[];find=self.runner.released_commit
+        def look(*args):looked.append(args[0]);return find(*args)
+        class Live(bytes):pass
+        self.runner.released_commit=look;now=Live(self.broker._current_release_blob())
+        # abandon runs the step directly: open drafts go onto what is live now, not back onto this older release.
+        with moved,patch.object(self.broker,"_start_next"),patch.object(self.broker,"_current_release_blob",lambda:now),\
+                patch.object(self.broker,"_remerge_open_drafts",lambda job,item,live:merged.append(live)):
+            self.call("build_work",{"action":"abandon","task_id":"moved-on-task"})
+        self.assertEqual(([Live],[job["job_id"]]),([type(live)for live in merged],looked))  # Git is asked once, not again to verify
+        self.assertEqual({"status":"complete","commit":commit,"claims":"complete"},job["rebuild_closeout"])
+        self.assertEqual([],self.broker.scheduler.store.get(item["key"])["scopes"]);self.assertEqual(head,git("rev-parse","HEAD"))
+    def test_a_release_that_was_never_committed_is_still_judged_by_the_checkout_and_its_dependencies(self):
+        job,item,git=self.failed("not-made-task",commits=False)
+        with patch.object(fixtures.host.scheduler_module,"dependency_moves",return_value=["v3/Cargo.lock"]),patch.object(self.broker,"_start_next"):
+            job["rebuild_closeout"]["status"]="partial"  # a first try: nothing failed before it
+            self.broker._rebuild_closeout(job)
+        self.assertIn("Release dependency changed",job["rebuild_closeout"]["reason"]);self.assertTrue(self.broker.scheduler.store.get(item["key"])["scopes"])
     def test_a_later_commit_of_a_shared_file_is_not_named_as_the_releases(self):
         """commit_release names the newest commit on the paths when nothing is left to commit."""
         job,item,git=self.failed("shared-later-task");own=job["rebuild_closeout"]["commit"]

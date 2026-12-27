@@ -556,6 +556,57 @@ class BrokerSideTests(unittest.TestCase):
             self.assertEqual((request["release"], request["installed_at"]), ("r1", 2000.0))
             self.assertEqual(len(notes), 2)
 
+    def test_an_undo_puts_running_checks_back_in_the_queue_instead_of_waiting_for_them(self):
+        """12-27: the undo of needless-wakes stood 20 min behind one running check, and the whole queue with it."""
+        self.assertIn('REVERT_LABEL = "%s"' % self.host.scheduler_module.ownership.UNDO_DRAIN, (ROOT / "build-service/host_helper.py").read_text())
+        notes = []
+        check = lambda n, **extra: {"job_id": n * 8, "operation": "check", "status": "running", "task_id": "task-" + n, **extra}
+        jobs = {j["job_id"]: j for j in (check("a"), check("b", status="queued"), check("c", cancel_request=True), check("d", operation="build_deploy"))}
+        state = {"drained": True, "task_id": "task-x"}
+        free = self.freeing(jobs, state, notes)
+        with patch.object(self.host, "broker_log"):
+            self.assertEqual(free(), [])  # an ordinary install waits for running checks, as before
+            state["task_id"] = "broker-auto-revert"
+            self.assertEqual(free(), [])  # the undo waits for the running release anyway: the checks may use that time
+            jobs["d" * 8]["status"] = "completed"
+            self.assertEqual(free(), ["a" * 8])
+            self.assertEqual(free(), [])  # it is stopping already
+            state["drained"] = False
+            self.assertEqual(free(), [])
+        self.assertTrue(free.broker.job_cancellations["a" * 8].is_set())
+        self.assertEqual((jobs["a" * 8]["preempt_requeue"]["by"], list(free.broker.job_cancellations)), ("undo", ["a" * 8]))
+        self.assertEqual([n["to_task"] for n in notes], ["task-a"])
+        self.assertIn("broker install is being undone", notes[0]["text"])
+
+    def freeing(self, jobs, state, notes, hold=None):
+        import functools, threading
+        broker = types.SimpleNamespace(lock=threading.RLock(), jobs=jobs, job_cancellations={}, _maintenance=lambda: state, _save=lambda job: None,
+                                       _install_hold=lambda: hold, scheduler=types.SimpleNamespace(board=types.SimpleNamespace(call=notes.append)))
+        broker._preempt_checks = types.MethodType(self.host.Broker._preempt_checks, broker)
+        free = functools.partial(self.host.Broker._install_frees_checks, broker)
+        free.broker = broker
+        return free
+
+    def test_checks_that_only_just_began_make_way_for_a_waiting_install(self):
+        """12-27: two checks started 1:42 before needless-wakes asked for a gap held its install and the queue for 15 min."""
+        now = time.time()
+        def outcome(hold="task-x", **extra):
+            jobs = {n: {"job_id": n, "operation": "check", "status": "running", "task_id": "task-" + n, "started_at": now - 100} for n in ("aaaaaaaa", "bbbbbbbb")}
+            jobs["release"] = {"job_id": "release", "operation": "ui_deploy", "status": "running", "task_id": "task-r", "started_at": now - 200}
+            jobs["ahead"] = {"job_id": "ahead", "operation": "check", "check_task": "compile_ahead", "status": "running", "started_at": now - 900}
+            jobs["bbbbbbbb"].update(extra)
+            notes = []
+            with patch.object(self.host, "broker_log"):
+                stopped = self.freeing(jobs, {"drained": False, "held": True, "task_id": hold}, notes, hold)()
+            self.assertEqual([jobs[n]["preempt_requeue"]["by"] for n in stopped], ["install"] * len(stopped))
+            self.assertEqual(len(notes), len(stopped))
+            return stopped
+        self.assertEqual(outcome(), ["aaaaaaaa", "bbbbbbbb"])  # beside a release too: once it ends they would no longer be new
+        self.assertEqual(outcome(claim_free=True), ["aaaaaaaa"])  # a dependency refresh cannot be queued again
+        self.assertEqual(outcome(started_at=now - 301), [])  # an older one keeps the install waiting anyway
+        self.assertEqual(outcome(task_id="task-x"), [])  # the install's own check would start again at once
+        self.assertEqual(outcome(hold=None), [])
+
     def test_queued_behind_lists_only_what_starts_first(self):
         """12-20 032cee7c: a broker install's release was shown queued behind older jobs it starts before."""
         order = self.host.Broker._start_order

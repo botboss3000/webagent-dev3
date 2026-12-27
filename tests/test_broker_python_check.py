@@ -1,5 +1,6 @@
 """check=python_test runs named broker tests in a locked container and fails only on failures it introduced."""
 from pathlib import Path
+import hashlib
 import os
 import re
 import subprocess
@@ -303,7 +304,7 @@ class ReleaseGateTests(unittest.TestCase):
     GATE = ["test_a", "test_b", "test_builds_page_contract"]
     IMAGE = "sha256:" + "e" * 64
 
-    def gate_run(self, broker, job, tree, outputs, image=IMAGE, gate=None, call=None, limits=None):
+    def gate_run(self, broker, job, tree, outputs, image=IMAGE, gate=None, call=None, limits=None, live=None):
         """Runs call (a gate check by default) on tree; returns [(files in the container's tree, tests named)] per run."""
         runs = []
         def command(argv, timeout=0):
@@ -322,7 +323,8 @@ class ReleaseGateTests(unittest.TestCase):
             (self.root / "v3/tests" / (name + ".py")).write_text("")
         with patch.object(broker.runner, "command", command, create=True), patch.object(host, "STATE", Path(self.temp.name)), \
                 patch.object(host.release, "snapshot", return_value=b"tree"), patch.object(host.release, "extract", extract), \
-                patch.object(host.release, "entries", return_value=tree), patch.object(broker, "_current_release_blob", return_value=b"live"), \
+                patch.object(host.release, "entries", lambda blob, validate: live if blob == b"live" and live is not None else tree), \
+                patch.object(broker, "_current_release_blob", return_value=b"live"), \
                 patch.object(host, "broker_gate_tests", return_value=gate), \
                 patch.dict(host.CONFIG["scheduler"], {"ui_test_image": image}):
             (call or (lambda: broker.python_test_check(job, self.root, gate, 60, gate=True)))()
@@ -404,9 +406,53 @@ class ReleaseGateTests(unittest.TestCase):
         self.assertNotIn("python_gate_proof", job)
         with self.assertRaisesRegex(RuntimeError, r"passed in the second \(with them\): test_a.A.test_1. .*GATE_WHOLE_TREE.*"
                                     "if not, the test fails by chance") as raised:  # 12-24: a clean-up race was blamed on missing files
-            self.gate_run(self.broker, job, self.TREE, [fail, PASSED])
+            self.gate_run(self.broker, job, self.TREE, [fail, PASSED, fail])  # the last: run again without those files
         self.assertEqual(raised.exception.failed_tests, ["test_a.A.test_1"])
         self.assertNotIn("python_gate_proof", job)
+
+    def chance_failure(self, name="test_1"):
+        fail = failed(name); fail.log = fail.log.replace("test_x", "test_a")
+        return fail
+
+    def test_a_failure_that_passes_every_rerun_of_an_unchanged_test_is_chance_and_goes_to_the_steward(self):
+        """12-27 (#750): one such failure ended release e43f91e0, undid its good install and stopped the queue for 30 min."""
+        logged, fail = [], self.chance_failure()
+        with patch.object(self.broker, "log_event", lambda kind, **fields: logged.append((kind, fields["detail"]))):
+            job = {"job_id": "x"}
+            runs = self.gate_run(self.broker, job, self.TREE, [fail, PASSED, PASSED, PASSED, PASSED])
+            # Failed without the app's files: run again on that same smaller tree, twice its file alone, then with the files it failed among.
+            self.assertEqual([names for _files, names in runs[2:]], [["test_a"], ["test_a"], ["test_a", "test_b"]])
+            self.assertTrue(all(files == runs[0][0] for files, _names in runs[2:]))
+            result = job["python_test_result"]
+            self.assertEqual((result["status"], result["new_failures"], result["by_chance"]), ("passed", [], ["test_a.A.test_1"]))
+            self.assertNotIn("python_gate_proof", job)  # the next release runs the test again
+            [(kind, detail)] = logged
+            self.assertEqual((kind, detail["test"], detail["file"]), ("test_by_chance", "test_a.A.test_1", "tests/test_a.py"))
+            self.assertEqual(detail["file_sha256"], hashlib.sha256(b"a").hexdigest())
+            # Failed on the whole tree (and not in the published source): run again there.
+            runs = self.gate_run(self.broker, {"job_id": "x"}, self.TREE, [fail, fail, PASSED, PASSED, PASSED, PASSED])
+            self.assertTrue(all(files == set(self.TREE) for files, _names in runs[3:]))
+            self.assertEqual(runs[-1][1], runs[1][1])
+
+    def test_a_failure_that_may_be_the_tasks_own_still_fails_the_gate(self):
+        fail, other = self.chance_failure(), self.changed("v3/tests/test_a.py", b"published")
+        hung = RuntimeError("stopped"); hung.log = "WATCHDOG-START test_a.A.test_1\nTimeout (0:01:00)!\n"
+        many = RuntimeError("many"); many.log = "\n".join("FAIL: test_1 (test_%s.A.test_1)" % n for n in "abcd") + "\nRan 4 tests in 1s\n\nFAILED (failures=4)\n"
+        for label, outputs, live, reruns in (("fails again", [fail, PASSED, PASSED, fail], None, 2),
+                                             ("fails every time among the other files", [fail, PASSED, PASSED, PASSED, fail], None, 3), ("the task changed the test", [fail, PASSED], other, 0),
+                                             ("a new test", [fail, PASSED], {}, 0), ("a rerun ran out of time", [fail, PASSED, TimeoutError("540 s")], None, 1),
+                                             ("too many files", [many, PASSED], None, 0)):
+            with self.subTest(label), patch.object(self.broker, "log_event", side_effect=AssertionError("nothing to report")):
+                job = {"job_id": "x"}
+                with self.assertRaises(RuntimeError) as raised:
+                    self.gate_run(self.broker, job, self.TREE, outputs, live=live, gate=[*self.GATE, "test_c", "test_d"] if "many" in label else None)
+                self.assertIn("test_a.A.test_1", raised.exception.failed_tests)
+                self.assertEqual((outputs, job["python_test_result"]["status"]), ([], "failed"))
+        with self.assertRaises(RuntimeError):  # a test that hung is never run again
+            self.gate_run(self.broker, {"job_id": "x"}, self.TREE, [hung, hung, PASSED])
+        with self.assertRaises(RuntimeError):  # a check of named tests keeps every failure
+            self.gate_run(self.broker, {"job_id": "x"}, self.TREE, [fail, PASSED],
+                          call=lambda: self.broker.python_test_check({"job_id": "x"}, self.root, ["test_a"], 60))
 
     def test_a_run_that_does_not_name_every_skipped_test_counts_for_nothing(self):
         cut = PASSED.replace("OK", "OK (skipped=2)")

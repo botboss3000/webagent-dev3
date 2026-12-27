@@ -57,6 +57,7 @@ modules it already lists. Writing the log never fails the operation that logged 
 | `timer_heartbeat` | `docker_retention.py` (docker-disk-guard, every 15 min) and `artifact_prune.py`, through the spool |
 | `approval_opened`, `approval_decided` (who, how long), `turn_needs_input`, `provider_error_stop` | The app, through the `steward_event` request |
 | `steward_action` | The `steward_action` request, with the incident id |
+| `test_by_chance` | The broker test gate (`Broker.python_test_check`), for each test that failed once and then passed every rerun |
 
 **Spool.** Root-run scripts never open the SQLite file: a root-owned journal would lock the
 broker out. Each writes one JSON file into `coordination/events-spool/` (created by the
@@ -94,7 +95,7 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 
 | Rule id | Opens when | Config key (`steward.`) | Default |
 | --- | --- | --- | --- |
-| `wait_other` | A queued job has a `waiting_reason` (a queue hold; jobs waiting for one task's broker install share one incident), or a live task's `claim_waited` has no later grant or release; build-slot and compile-token waits count only after 3 hours (`SLOT_WAIT_SECONDS`), as one incident for all such jobs | `wait_other_seconds` | 300 (> 5 min) |
+| `wait_other` | A queued job has a `waiting_reason` (a queue hold; jobs waiting for one task's broker install share one incident), or a live task's `claim_waited` has no later grant or release; a wait that ends by itself (another task's install or its release, or a check set aside for a release's memory) counts only after 30 minutes (`ORDINARY_WAIT_SECONDS`), but the undo of an install after the usual 5; build-slot and compile-token waits count only after 3 hours (`SLOT_WAIT_SECONDS`), as one incident for all such jobs | `wait_other_seconds` | 300 (> 5 min) |
 | `queued_idle` | A job stays queued while the broker is not busy and no broker install holds or drains the queue | `queued_idle_seconds` | 180 (> 3 min) |
 | `revoked_not_terminal` | A job is revoked but not finished (a job that ended `stale` is finished) | `revoked_not_terminal_seconds` | 0 (immediately) |
 | `needs_input` | A session owning a live task ended its turn needing input and has done nothing since | `needs_input_seconds` | 300 (> 5 min) |
@@ -105,16 +106,33 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 | `provider_error` | A session owning a live task stopped on a provider error and has done nothing since | `provider_error_seconds` | 0 (immediately) |
 | `check_dropped` | A broker restart interrupted a check before any effect, and it is still its open, live task's latest check (nothing reruns it on its own) | `check_dropped_seconds` | 0 (immediately) |
 | `drain_left` | The broker is still drained long after an install began (`DRAIN_LEFT_SECONDS`) | none | 2700 s |
+| `audit_question` | A queued release is held for the user's answer to its build audit; it waits on the user | `wait_other_seconds` | 300 (> 5 min) |
+| `test_by_chance` | A broker test failed once and passed every rerun in the test gate (a release's, or a check of the gate) in the last 7 days, and its file has not changed since; one incident per test file, its detail lists the tests | none | at once |
+| `release_fault` | A release failed in the broker's own code in the last 2 days (`broker_failures`), one incident per exception, file and function; not for a `ValueError`, which is how the broker refuses something in words | none | at once |
+| `closeout_stuck` | A live release's closing step (commit, then free its files) was refused 3 times or more and its files stay reserved | none | at once |
 
 "Done nothing since" means no later `job_created`, `claim_requested`, approval, turn or
-provider-error event from that session. Other `steward` keys: `timer_default_period_seconds`
+provider-error event from that session. `test_by_chance` and `release_fault` also end when the task tied to the incident with
+`link_fix` releases, until the same thing happens again. The last three rules, and the ones about installs, uncertain releases,
+the host helper and the auditors, are found by `Broker` methods listed in `steward_detect`, not by `ownership.detect`. Other `steward` keys: `timer_default_period_seconds`
 (86400, for heartbeats without a period), `reopen_window_seconds` (86400; a closed incident
 recurring within it reopens), and the run keys in section 4 (`max_runs`, `retry_seconds`).
 
 **What the broker clears itself.** After each detector pass `Broker.steward_auto` acts once per occurrence, with no agent:
 a `check_dropped` check is queued again (`resubmit_check`; when the draft changed since, its owner gets a board note
 instead) and a `queued_idle` queue is run once (`kick_queue`). Each act is a `steward_action` event and shows on the card.
-Every other rule is only shown.
+Every other rule is only shown, or starts the Steward agent (section 4).
+
+Three things that used to stop work no longer do, before any incident:
+
+- **A broker test that fails by chance** no longer fails a release and so no longer undoes its install. The gate runs the test
+  file again three times (`GATE_RERUNS`), the last time among the files it failed with; see `build-service/README.md` "Broker test
+  gate". The incident makes the agent find out whether the test or the change it ran with is unreliable, and fix that.
+- **A broker install, or its undo,** no longer keeps the whole queue stopped for checks it need not wait for: an undo puts all
+  running checks back in the queue once no release runs, an install those that began less than 5 minutes ago
+  (`_install_frees_checks`). They start over when the queue moves again.
+- **A release whose exact files an earlier try committed** is closed even though later releases changed the same files or its
+  dependencies (`release_commit_made`).
 
 Incidents live in the `incidents` table of `events.sqlite`, keyed by rule and task (or timer,
 or session for an approval with no task). A finding with the key of an open incident updates
@@ -175,8 +193,9 @@ the chat (`start_steward_launch` in `crates/modules/administration/host/api/audi
 - **Trigger.** After each detector pass `EventLog.queue_run` queues a run for the longest-waiting open incident the broker
   could not clear itself. `STEWARD_RUN_AFTER` in `build-service/ownership.py` lists the rules that may start one and how long
   the incident must have been open, counted from when this occurrence opened and again from the broker's own act; how long its
-  oldest job has queued does not count. `needs_input`, `approval_waiting`,
-  `provider_error`, `uncertain_hold`, `helper_outdated`, `install_uncommitted`, `audit_paused` and `late_audit_fault` never start one.
+  oldest job has queued does not count. A test that fails by chance and a release that failed on the broker's fault start one at once.
+  `needs_input`, `approval_waiting`, `provider_error`, `uncertain_hold`, `helper_outdated`, `install_uncommitted`, `audit_paused`,
+  `audit_question` and `late_audit_fault` never start one.
 - **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
   `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.
 - **Agent.** The `steward` role in the live setting `config/system/build-audit.json`, chosen under Auditors on the Builds page and
@@ -223,7 +242,8 @@ call is logged as a `steward_action` event with the incident id, like `note_owne
 | An install refused over another task's uncommitted change | A note to both owners |
 | A run stopped on a provider error | A message to the user |
 
-**Fixing the cause.** For a repeating rule the steward opens one broker task per cause, with
+**Fixing the cause.** The first message of a started run says that nobody reads its chat: it does the work and records it, and never
+ends with a question. For a repeating rule the steward opens one broker task per cause, with
 the cause, the incident and its event evidence, the test that must fail without the fix and
 the doc to update. A started run writes that fix and checks it; a reviewer outside the agent finishes it. The steward ties
 the incident to that task with `steward_action` `link_fix` (`target_task_id` the fix task's

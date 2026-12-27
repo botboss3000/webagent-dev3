@@ -187,7 +187,14 @@ the live checkout or containers by hand. All commands below run **on the server*
    `PYTHON_TEST_LIMIT` (60 s) faulthandler's own thread ends the run even when the test blocks
    or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
-   (some suites need host access the container lacks), and any other failure does.
+   (some suites need host access the container lacks), and any other failure does, except by chance: in the gate, a failed
+   test whose file the task did not change is run again three times (`GATE_RERUNS`) on the tree it failed on: twice its file by itself, then
+   with all the files it failed among, because something another test left behind breaks it every time but only there. When every
+   run passes, the test failed by chance, or the change made it unreliable: it is listed in `python_test_result.by_chance`, does not fail the gate, and becomes a
+   `test_by_chance` problem the Steward agent looks into (`docs/broker-steward.md`). A failure in more than three files
+   (`GATE_CHANCE_FILES`), a hung test, a file that does not import and a test file the task changed are never chance. Such a check
+   leaves no `python_gate_proof`. Case (12-27, #750): release e43f91e0 failed on one such test, so its good install was undone
+   and the queue stood for half an hour.
    An unfiltered `check=test` is release-grade evidence (`finish --if-checked`, merged releases), so it tests
    the way a release does (`executor.evidence_test`): on the sidekick when it is free, the release's test half
    there (test compile on its warm target, the suite in lanes at `test_threads` / `suite_side_threads`, the
@@ -261,7 +268,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    `install_wait_start` keeps the figures): the first of the queue only, when its usual slow time (p90) is shorter than
    what the longest running job usually still needs (p50), and never beside another install not released yet. The
    install waits for it like for any running release; after `scheduler.park_after_minutes` without a gap it drains as before. The request record shows
-   what it waits for (`install_wait`) and the task gets one board note. A check past its compile is never
+   what it waits for (`install_wait`) and the task gets one board note. Within a minute the broker puts running checks of other tasks
+   that began less than 5 minutes ago back in the queue (`INSTALL_FRESH_CHECK_SECONDS`, `Broker._install_frees_checks`), with a note to their
+   owners, unless an older check keeps the install waiting anyway; they start over after the install (12-27: two checks not two
+   minutes in held an install and the queue for 15 min). A check past its compile is never
    thrown away: it is waited for past the check cap, up to 30 minutes (`checks_past_compile_requeued` names
    one that runs longer). These install-path rules live in the root host helper, which a broker install does
    not update: Host Admin `supervisor_update` does. The broker compares the running helper
@@ -2549,7 +2559,8 @@ with per-task `advice`) and notes those tasks. The host helper looks every 30 s
 `broker_install` installed it, and still so after it takes the install lock (an install that finished
 meanwhile cancels the revert), it writes a mark (`revert-drain.json` in its state), drains with the label
 `broker-auto-revert` (no release starts), waits for running release work (never kills it; releases
-paused on a decision do not hold it), restores that install's last-known-good release with the health
+paused on a decision do not hold it; once none runs, running checks are put back in the queue within a minute,
+`Broker._install_frees_checks`, and start over after it: 12-27 one check held an undo and the whole queue for 20 min), restores that install's last-known-good release with the health
 test (`host_revert`, recorded with `decided_by: auto-rollback`), resumes, and removes the mark. A mark
 left behind (a failed resume, or the helper stopped in between) is resumed on every pass, the first at
 helper start. The answer goes to `broker-rollback.done.json`, owned like its folder so the broker reads it; the
@@ -2970,6 +2981,9 @@ retry the closeout. One that a broker restart cut off (no result on the receipt)
 (`unfinished_closeouts`, `resume_closeouts`): same checks, files already committed are not committed again, files left
 staged by the cut-off commit are unstaged first when they are exactly this release's (`unstage_cut_commit`), and its claims
 are not settled meanwhile. A stop of the broker during a closeout records no failure.
+When a failed try already committed exactly the release's files (`release_commit_made`), the next one makes no new commit and
+compares nothing with today's checkout or dependencies: other releases changing those files later cannot undo the commit (#698:
+release 4929c322 was refused 223 times in three days for that). Open drafts are then re-merged onto what is live now, not onto that older release. The commit's own bytes, the draft and the deployment's health are still checked.
 The broker also runs a failed closeout again by itself, once after its start and once after each completed release
 (`retry_closeouts`: releases of the last 7 days, at most 5 a round, the longest untried first, the same checks, never
 beside a release's own publication; files a stopped try left staged are unstaged first). The receipt's `rebuild_closeout` then has `status: failed`, `reason`, `claims: held` while
@@ -3348,7 +3362,7 @@ release's artifact folder was pruned, and name the commit that holds the
 released files in the reason.
 
 Closeout re-verifies every release dependency against live source (`Scheduler.verified`,
-`dependency_moves` in `scheduler.py`). A `docs/` path that a later completed broker release
+`dependency_moves` in `scheduler.py`), unless an earlier try already committed the release's exact files (above). A `docs/` path that a later completed broker release
 (`host_service_deploy`) changed is excused, also when this release changed the same doc (seen
 12-16: both changed `docs/build-audit.md`): such a release changes only broker files and docs,
 and the released bytes are already built, so a doc cannot alter what this release built. Any other moved path still refuses with "Release dependency
@@ -3774,22 +3788,10 @@ for longer than copying the open jobs and live tasks. The rules (`ownership.dete
 queued, running and revoked jobs plus the last two days of events (seven for timer
 heartbeats). Thresholds are the scheduler JSON `steward` section
 (`scheduler-defaults.json`; an installation may override single keys, each bounded in
-`config.STEWARD_LIMITS`):
+`config.STEWARD_LIMITS`).
+The rules, their thresholds and which of them start the Steward agent: `docs/broker-steward.md` sections 2 and 4.
 
-| Rule | Fires when | Key (default) |
-| --- | --- | --- |
-| `wait_other` | a queued job has a `waiting_reason` (a queue hold), or a live task's `claim_waited` has no later grant or release | `wait_other_seconds` (300) |
-| `queued_idle` | a job is queued while nothing builds or runs | `queued_idle_seconds` (180) |
-| `revoked_not_terminal` | a revoked job is not finished | `revoked_not_terminal_seconds` (0) |
-| `needs_input` | a session with a live task ended its turn needing input and has done nothing since | `needs_input_seconds` (300) |
-| `approval_waiting` | an `approval_opened` has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` (600) |
-| `install_refused` | a tree's last install event is a refusal and its task is live | `install_refused_seconds` (0) |
-| `stage_stalled` | a running job has shown no progress for `STALL_SECONDS` (900, the monitor's rule) | none |
-| `timer_missed` | a timer's last heartbeat is older than the periods times its `period_seconds` (else `timer_default_period_seconds`, 86400) | `timer_missed_periods` (2) |
-| `provider_error` | a session with a live task stopped on a provider error and has done nothing since | `provider_error_seconds` (0) |
-| `check_dropped` | a broker restart interrupted a check (no effects) that is still its open, live task's latest check | `check_dropped_seconds` (0) |
-
-Build-slot and compile-token waits are never flagged. Incidents live in the same
+Incidents live in the same
 `events.sqlite` (`incidents` table), keyed by rule plus task (or timer, or session for an
 approval without a task): a finding for an open key updates it, one for a key closed within
 `reopen_window_seconds` (86400) reopens it and counts a repeat, otherwise a new incident
@@ -3797,8 +3799,7 @@ opens; an open incident with no finding closes. `steward_dismiss` (administrator
 `incident_ids`, 1-100) takes open incidents off the open list and the Builds page: a dismissed
 one closes when its finding ends and shows again if a later occurrence of its key begins. A job
 that ended `stale` is finished, so a revoked one is not an incident. Closed incidents are deleted with the
-events after 30 days. `max_runs` and `retry_seconds` are read by steward runs (step 3, not
-built yet); until then `runs_active` is 0.
+events after 30 days. `max_runs` limits the Steward agent's runs at once.
 
 Requests (administrators only, both work while drained): `broker_incidents` (`state`
 open, closed or all, `since`, `limit` 1-100, `offset`, optional `rule` and `task_id`

@@ -1186,6 +1186,9 @@ class Scheduler:
         committed=set(git("diff-tree","--root","--no-commit-id","--name-only","-r",commit).decode().splitlines())
         released=job.get("write_claim_release",{})
         historical=bool(released and released.get("commit")==commit and released.get("release_id")==job["job_id"] and released.get("generation")==job.get("source_generation"))
+        # Likewise when a failed closeout already committed exactly these files: what moved since cannot change that (#698).
+        made=getattr(self.broker,"release_commit_made",None)
+        historical=historical or bool(made and made(job)==commit)
         def inherited(relative,data,mode):
             """The commit's parent already held these bytes and executable bit: another writer committed them first."""
             parent=subprocess.run(["git","-C",str(source),"show",commit+"^:"+relative],stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=10)
