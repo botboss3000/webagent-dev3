@@ -22,6 +22,7 @@ uuid = "1"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 tokio = { version = "1", features = ["macros", "rt", "sync", "time"] }
 tokio-util = "0.7"
+webagent-shop = { path = "../../shop" }
 webagent-abilities = { path = ".." }
 webagent-abilities-host = { path = "../host/storage" }
 webagent-access = { path = "../../access" }

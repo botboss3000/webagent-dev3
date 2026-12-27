@@ -356,6 +356,15 @@ impl
                     cancel,
                 )
                 .await
+            } else if tools::native::shop::owns(&name) {
+                webagent_boundary::boxed(tools::native::shop::execute(
+                    &tools::native_host::Host(&app),
+                    native_call,
+                    &name,
+                    &args,
+                    cancel,
+                ))
+                .await
             } else if crate::mcp::owns(&name) {
                 crate::mcp::execute(&app, &sid, &name, &args, cancel).await
             } else if tools::core_scripts::owns(&name) {

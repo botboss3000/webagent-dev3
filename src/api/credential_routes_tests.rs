@@ -206,6 +206,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
+        "crates/modules/shop/host/src/lib.rs",
+        "pub fn router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "crates/modules/outside_agents/host/src/handover.rs",
         "pub(crate) fn router()",
         Some(""),

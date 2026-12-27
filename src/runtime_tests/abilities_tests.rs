@@ -738,7 +738,7 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
     // #531: a listed service without working code cannot be switched on, but saves as off.
     let service = |exposure: &str| {
         let mut body = visible.clone();
-        body["level"]["ability_exposure"]["shopify"] = json!(exposure);
+        body["level"]["ability_exposure"]["stripe"] = json!(exposure);
         body
     };
     let mut everything = visible.clone();

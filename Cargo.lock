@@ -3676,6 +3676,7 @@ dependencies = [
  "webagent-issue-reporting",
  "webagent-models",
  "webagent-person-requests",
+ "webagent-shop",
 ]
 
 [[package]]
@@ -3932,6 +3933,38 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-shop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "webagent-host-core",
+ "webagent-web-egress",
+]
+
+[[package]]
+name = "webagent-shop-host"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "webagent-access",
+ "webagent-access-host-storage",
+ "webagent-accounts-host",
+ "webagent-app-runs",
+ "webagent-app-state",
+ "webagent-host-core",
+ "webagent-shop",
+ "webagent-store-host",
+]
+
+[[package]]
 name = "webagent-storage"
 version = "0.1.0"
 dependencies = [
@@ -4184,6 +4217,7 @@ dependencies = [
  "webagent-provider-projection",
  "webagent-push",
  "webagent-run-presentation",
+ "webagent-shop-host",
  "webagent-storage",
  "webagent-storage-host",
  "webagent-store-host",
@@ -4197,13 +4231,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "webagent-web-search"
-version = "1.0.0"
-dependencies = [
- "serde_json",
-]
-
-[[package]]
 name = "webagent-web-egress"
 version = "0.1.0"
 dependencies = [
@@ -4211,6 +4238,13 @@ dependencies = [
  "reqwest",
  "tokio",
  "webagent-platform",
+]
+
+[[package]]
+name = "webagent-web-search"
+version = "1.0.0"
+dependencies = [
+ "serde_json",
 ]
 
 [[package]]

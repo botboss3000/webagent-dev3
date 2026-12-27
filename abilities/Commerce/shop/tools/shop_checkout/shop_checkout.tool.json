@@ -1,0 +1,48 @@
+{
+  "name": "shop_checkout",
+  "description": "Make the shop's own payment link for the items the customer chose, priced by the shop, with at most one discount code the owner allows. Moves no money: the customer pays on the shop's page.",
+  "effect": "read",
+  "task": "exempt",
+  "owner_tier": ["plus", "administrator"],
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "lines": {
+        "type": "array",
+        "minItems": 1,
+        "maxItems": 20,
+        "items": {
+          "type": "object",
+          "properties": {
+            "variant_id": {
+              "type": "string",
+              "pattern": "^[0-9]{1,20}$",
+              "description": "A variant id from shop_products."
+            },
+            "quantity": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 99
+            }
+          },
+          "required": ["variant_id", "quantity"],
+          "additionalProperties": false
+        },
+        "description": "What the customer chose; each variant once."
+      },
+      "code": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "A discount code the customer named. Only codes the owner ticked are used."
+      }
+    },
+    "required": ["lines"],
+    "additionalProperties": false
+  }
+}

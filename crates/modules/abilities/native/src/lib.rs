@@ -53,6 +53,8 @@ pub mod sandbox;
 pub mod self_edit;
 #[path = "../../../../../abilities/Core/base/tools/shared/session.rs"]
 pub mod session;
+#[path = "../../../../../abilities/Commerce/shop/tools/shared/shop.rs"]
+pub mod shop;
 #[path = "../../../../../abilities/Core/base/tools/shared/task.rs"]
 pub mod task;
 #[path = "../../../../../abilities/Core/task_progress/tools/shared/task_list.rs"]
@@ -561,6 +563,7 @@ pub fn argument_types(
         sandbox::ARGUMENT_TYPES,
         self_edit::ARGUMENT_TYPES,
         session::ARGUMENT_TYPES,
+        shop::ARGUMENT_TYPES,
         task::ARGUMENT_TYPES,
         main_notes::ARGUMENT_TYPES,
         task_list::ARGUMENT_TYPES,

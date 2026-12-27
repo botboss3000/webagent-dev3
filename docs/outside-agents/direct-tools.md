@@ -495,11 +495,8 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 | etsy_create_draft_listing | etsy | asks / asks / asks | asks | no (ability off) |
 | paypal_capture_order | paypal | asks / asks / asks | asks | no (ability off) |
 | paypal_create_order | paypal | asks / asks / asks | asks | no (ability off) |
-| shopify_create_product | shopify | asks / asks / asks | asks | no (ability off) |
-| shopify_update_variant_inventory | shopify | asks / asks / asks | asks | no (ability off) |
 | square_create_payment_link | square | asks / asks / asks | asks | no (ability off) |
 | stripe_create_checkout | stripe | asks / asks / asks | asks | no (ability off) |
-| woocommerce_create_checkout | woocommerce | asks / asks / asks | asks | no (ability off) |
 | add_peer | p2p | asks / asks / asks | asks | no (ability off) |
 | cancel_automation | automation | asks / asks / asks | asks | no (ability off) |
 | change_agent_setting | config_controller | runs / runs / off | asks | no (ability off) |

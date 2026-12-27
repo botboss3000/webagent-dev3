@@ -11,7 +11,7 @@ use webagent_platform::egress;
 
 /// For the whole read, the look-up included.
 const LIMIT: Duration = Duration::from_secs(5);
-/// For the look-up and for the connection of a post, each.
+/// For the look-up and for the connection of a request, each.
 const CONNECT: Duration = Duration::from_secs(3);
 
 /// The body at `url`, at most `most` bytes; anything but a plain 200 is an error.
@@ -21,7 +21,7 @@ pub async fn read(url: &reqwest::Url, most: usize) -> Result<Vec<u8>> {
         .map_err(|_| Failure::Timeout)?
 }
 
-/// Why a post got no answer.
+/// Why a request got no answer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Failure {
     /// The host leads to an address that is not public.
@@ -102,10 +102,44 @@ async fn send(
     exchange(client.post(url.clone()).headers(headers).body(body), most).await
 }
 
+/// [`get`] or [`post`] (with `body`), also giving back the answer's headers.
+pub async fn send_keeping_headers(
+    url: &reqwest::Url,
+    headers: HeaderMap,
+    body: Option<Vec<u8>>,
+    limit: Duration,
+    most: usize,
+) -> Result<(Answer, HeaderMap), Failure> {
+    let sent = async {
+        let client = pinned(url)
+            .await
+            .map_err(|error| error.downcast().unwrap_or(Failure::Connection))?;
+        let request = match body {
+            Some(body) => client.post(url.clone()).body(body),
+            None => client.get(url.clone()),
+        };
+        exchange_keeping_headers(request.headers(headers), most).await
+    };
+    tokio::time::timeout(limit, sent)
+        .await
+        .map_err(|_| Failure::Timeout)?
+}
+
 /// Send `request` and keep the status and the first `most` bytes of the body.
 async fn exchange(request: reqwest::RequestBuilder, most: usize) -> Result<Answer, Failure> {
+    exchange_keeping_headers(request, most)
+        .await
+        .map(|(answer, _)| answer)
+}
+
+/// [`exchange`], also giving back the answer's headers.
+async fn exchange_keeping_headers(
+    request: reqwest::RequestBuilder,
+    most: usize,
+) -> Result<(Answer, HeaderMap), Failure> {
     let mut answer = request.send().await.map_err(|error| failure(&error))?;
     let status = answer.status().as_u16();
+    let headers = answer.headers().clone();
     let mut body = Vec::new();
     while let Some(part) = answer.chunk().await.map_err(|error| failure(&error))? {
         let room = most - body.len();
@@ -114,7 +148,7 @@ async fn exchange(request: reqwest::RequestBuilder, most: usize) -> Result<Answe
             break;
         }
     }
-    Ok(Answer { status, body })
+    Ok((Answer { status, body }, headers))
 }
 
 /// The kind of `error`; its own text names the address.
@@ -286,8 +320,9 @@ mod tests {
         let request = client
             .get(url.parse::<reqwest::Url>().unwrap())
             .headers(headers);
-        let answer = exchange(request, 4).await.unwrap();
+        let (answer, kept) = exchange_keeping_headers(request, 4).await.unwrap();
         assert_eq!((answer.status, answer.body.as_slice()), (301, &b"0123"[..]));
+        assert_eq!(kept.get("location").unwrap(), "/x");
         let request = seen.await.unwrap();
         assert!(request.starts_with("GET /orders "));
         assert!(request.contains("x-signature: abc"));
@@ -330,6 +365,9 @@ mod tests {
         )
         .await;
         assert_eq!(got.unwrap_err(), Failure::Address);
+        let url = "https://localhost/x".parse().unwrap();
+        let kept = send_keeping_headers(&url, HeaderMap::new(), Some(vec![]), LIMIT, 4).await;
+        assert_eq!(kept.unwrap_err(), Failure::Address);
         let ip = |text: &str| text.parse::<IpAddr>().unwrap();
         assert!(all_public([ip("8.8.8.8")]));
         assert!(!all_public([ip("8.8.8.8"), ip("10.0.0.1")]));

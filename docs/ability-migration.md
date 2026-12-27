@@ -52,10 +52,9 @@ migration does not deploy or activate new functionality.
 - `ebay`: oauth; pending. Adapt independently in a later functional wave.
 - `etsy`: oauth; pending. Adapt independently in a later functional wave.
 - `paypal`: ability; pending. Adapt independently in a later functional wave.
-- `shopify`: oauth; pending. Adapt independently in a later functional wave.
 - `square`: ability; pending. Adapt independently in a later functional wave.
 - `stripe`: ability; pending. Adapt independently in a later functional wave.
-- `woocommerce`: ability; pending. Adapt independently in a later functional wave.
+- `shop`: ready (docs/shop.md); replaces the former `shopify` and `woocommerce` placeholders.
 
 ### Communication
 

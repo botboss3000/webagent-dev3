@@ -1,0 +1,21 @@
+{
+  "display_name": "Shop",
+  "kind": "ability",
+  "description": "Sell from the agent's own shop (Shopify or WooCommerce): find products with their prices and stock, and give the customer the shop's own payment link. The customer pays on the shop's page, so the agent never moves money; prices and discounts always come from the shop, and the agent offers only the codes the owner ticked. Connect the shop below; only the agent's owner or an operator can, and the secret is never shown again.",
+  "tools": [
+    "shop_products",
+    "shop_checkout"
+  ],
+  "icon": "shopping-cart",
+  "color": "#e0af68",
+  "order": 1,
+  "placeholder": false,
+  "readiness": "ready",
+  "config": {},
+  "migration_note": "Compiled Rust adapter over the webagent-shop module crate (docs/shop.md). The connection is stored on the agent, its secret as a separate sealed application record. Tested against a pretend shop only; not yet proven with a real shop. Replaces the former Shopify and WooCommerce placeholder abilities.",
+  "skill_summary": "Find products in the agent's own shop and give the customer the shop's payment link.",
+  "owner_tier": [
+    "plus",
+    "administrator"
+  ]
+}

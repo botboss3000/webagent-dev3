@@ -327,6 +327,9 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/agents/{id}/saved-scripts/scripts/{name}"),
     none("/api/v3/agents/{id}/shared-people"),
     read("/api/v3/agents/{id}/shared-sessions"),
+    // The Shop connection: its owner or an operator, signed in as themselves (docs/shop.md).
+    none("/api/v3/agents/{id}/shop"),
+    none("/api/v3/agents/{id}/shop/test"),
     read("/api/v3/agents/{id}/slots"),
     none("/api/v3/agents/{id}/tool-use"),
     read("/api/v3/agents/{id}/slots/{name}"),

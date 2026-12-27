@@ -692,6 +692,8 @@ pub(super) fn router(app: App) -> Router {
         .merge(user_api::router())
         .merge(webagent_push::router())
         .merge(webagent_outside_agents_host::signed_in_router())
+        // The Shop ability's connection page (docs/shop.md).
+        .merge(webagent_shop_host::router())
         .merge(agent_members::router())
         .merge(issues_admin::script_errors_router())
         .merge(self::shared_chat::router())

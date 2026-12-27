@@ -6,6 +6,7 @@ import { buildAbilitiesOverview } from './overview.js';
 import { buildAdministratorControls } from './administrator.js';
 import { buildBrowserSites } from './browser-sites.js';
 import { buildMcpControls } from './mcp.js';
+import { buildShopControls } from './shop.js';
 import { renderMainChat } from './main-chat.js';
 import { buildPromptsGroup } from './prompts.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
@@ -380,6 +381,8 @@ export async function renderAbilities(host, send, options) {
     if (detail.childElementCount) return;
     const config = pageShell();
     if (ability.id === 'mcp') config.body.append(buildMcpControls({ ability, request, scope,
+      canManage, levelId, status }));
+    if (ability.id === 'shop') config.body.append(buildShopControls({ ability, request, scope,
       canManage, levelId, status }));
     // Main Notes carries the Main Chat settings; its on/off is this ability's own toggle.
     if (ability.id === 'main_notes' && ability.visibility !== 'off') {
