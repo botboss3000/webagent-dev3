@@ -141,6 +141,27 @@ test('a shared link with a short name opens the agent it names', LIMIT, async ()
   }
 });
 
+// Somebody signed in gets the linked agent's newest chat, or an empty one; never another agent's.
+test('a shared link opens a chat of its own agent for somebody who has others', LIMIT, async () => {
+  guest = true;
+  chats = { active: [{ id: 'chat-new', agent_id: 'agent-other', last_active_at: 9 }, { id: 'chat-old', agent_id: 'agent-shared', last_active_at: 5 }], archived: [] };
+  for (const width of [390, 1280]) {
+    for (const [agent, session] of [['agent-shared', 'chat-old'], ['agent-unused', null]]) {
+      const page = await browser.newPage({ viewport: { width, height: 844 } });
+      page.setDefaultTimeout(8000);
+      await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/${agent}`);
+      const host = page.locator(`[data-chat-agent="${agent}"]`).first();
+      await host.waitFor({ state: 'attached' });
+      await page.waitForLoadState('networkidle');
+      assert.equal(new URL(page.url()).searchParams.get('session_id'), session, `${agent} at ${width}`);
+      assert.equal(await page.locator('[data-chat-agent="agent-other"]').count(), 0, `${agent} at ${width}`);
+      await closePage(page);
+    }
+  }
+  guest = false;
+  chats = { active: [], archived: [] };
+});
+
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
   test(`open mode, signed out at ${viewport.name} width: member app, sign-in form in the account section, guest made on first send`, LIMIT, async () => {
     guest = false;

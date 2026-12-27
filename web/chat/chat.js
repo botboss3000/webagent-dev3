@@ -194,9 +194,10 @@ function loadFlagCatalog(request) {
 
 /* The session an app load opens: the one an old /app link asked for (shell/legacy-url.js), taken
    once by the first chat (an invitation is redeemed into its session, a session id is opened),
-   else, when `newest` is set, the caller's most recently active session of any agent; a pin or
-   Main Chat gives no priority. Null opens no session: the first send creates one. */
-async function requestedSession(newest = false) {
+   else, when `newest` is set, the caller's most recently active session of any agent, or of `only`
+   (the agent a shared link names); a pin or Main Chat gives no priority. Null opens no session: the
+   first send creates one. */
+async function requestedSession(newest = false, only = '') {
   const invite = window.__webagentInvite;
   const id = window.__webagentOpenSession;
   window.__webagentInvite = window.__webagentOpenSession = null;
@@ -226,7 +227,7 @@ async function requestedSession(newest = false) {
   if (!newest) return null;
   try {
     const listing = await api('/sessions?status=active');
-    const sessions = Array.isArray(listing) ? listing : listing.sessions || [];
+    const sessions = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => !only || item.agent_id === only);
     return sessions.reduce((best, item) => ((item.last_active_at || 0) > (best?.last_active_at || 0) ? item : best), null);
   } catch (error) {
     console.warn('chat: the session list could not be read', error);
@@ -493,7 +494,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   };
   if (opening) announceColours();
   if (opening) void attach(opening);
-  else if (transport?.connect !== false && !skipOpenSession) void requestedSession(!transport).then((session) => {
+  else if (transport?.connect !== false && !skipOpenSession) void requestedSession(!transport, mountAgent === window.__webagentChatAgent ? mountAgent : '').then((session) => {
     if (session?.unavailable) {
       void import('../shell/open-chat.js').then(({ showUnavailable }) => showUnavailable(host));
       announceColours();

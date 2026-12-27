@@ -167,7 +167,7 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. One existin
 | `/a/{short name}/a2a/.well-known/agent-card.json` | public; the agent's name and description are in it only when visitors may use A2A there, otherwise after sign-in | P5 |
 | `/.well-known/oauth-protected-resource/{path}`, `/.well-known/oauth-authorization-server`, `/oauth/{token,revoke,register}` | anyone | A4 |
 | `/oauth/authorize`, `/api/v3/oauth/consent/{preview,agents,icon,approve,visitor}` | the person's browser | A5, A6 |
-| `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/app#/chat/{short name}`): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
+| `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/app#/chat/{short name}`; it opens the person’s newest chat with that agent, or an empty one): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
 | `PUT /api/v3/models/agents/{id}/short-name`, `POST …/short-name/check`, `PUT …/findable` | whoever manages the agent | 2026-12-26 |
 | `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
 | `/handover`, `/api/v3/handover/{inspect,visit,open,waiting}` | holder of a link | H3, H4 |
