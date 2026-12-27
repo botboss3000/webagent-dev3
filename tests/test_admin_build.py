@@ -721,7 +721,9 @@ class BuildTests(unittest.TestCase):
 
     def installed_app_input(self, task_id, task_files, installed_files, base=None, administrator=True):
         """Preflight and finish (as an administrator) a task changing task_files (paths under the task tree) while the
-        protected installed broker holds installed_files. Returns (plan, finish job or the refusal text)."""
+        protected installed broker holds installed_files. Returns (plan, finish job or the refusal text). The job stays
+        queued: a release running in the background would promote its files into the next case's source (incident 392)."""
+        self.broker.active = "held"
         admin = {**self.trusted, "administrator": administrator}
         self.runner.blob = context(extra={"v3/build-service/production.py":"p = 0\n", "v3/build-service/deploy.py":"d = 0\n",
                                           "v3/build-service/host.py":"h = 0\n", **(base or {})})
@@ -762,6 +764,22 @@ class BuildTests(unittest.TestCase):
                 self.assertIn("Broker code is not installed", refused)
                 self.assertIn("build-service/%s differs" % name, refused)
                 self.assertEqual(refused, plan["refusal"])
+
+    def test_an_installed_app_input_case_never_changes_the_next_cases_source(self):
+        """12-27 incident 392: the first case's release ran in the background and could promote its files into the
+        fixture's source after the next case had reset it, so that case's edit was no change at all."""
+        submitted, real = [], self.broker.pool.submit
+        def submit(*args, **kwargs):
+            submitted.append(real(*args, **kwargs))
+            return submitted[-1]
+        with patch.object(self.broker.pool, "submit", submit):
+            _, job = self.installed_app_input("production-alone", {"build-service/production.py": "x = 1\n"},
+                                              {"host.py": "h = 0\n", "production.py": "x = 1\n"})
+        for future in submitted:
+            future.result(30)
+        source = host.release.entries(self.runner.blob, host.context_digest)
+        self.assertEqual(source["v3/build-service/production.py"][1], b"p = 0\n")
+        self.assertEqual(job["status"], "queued")
 
     def test_a_differing_app_input_beside_installed_host_lane_files_is_refused(self):
         """12-25 audit: host.py matches the installed broker (host_split), production.py does not: refused, naming it."""

@@ -1772,12 +1772,14 @@ class DeployHoldTests(unittest.TestCase):
         self.store.supersede(self.aid)
         gate = self.install_broker()
         self.assertEqual([gate()["decision"], gate()["decision"]], ["hold", "hold"])
+        self.assertIn("install_asked_at", self.item)  # #790: its draft is not rewritten while the install is asked for
         self.assertEqual(len(self.broker.launched), 1)
         aid = self.item["audit_id"]
         self.store.record_verdict(aid, "pre", "auditor", "revise", [finding("request-u1", "not met", "keep the lock")])
         self.store.finish_launches(aid, "prebuild")
         self.assertEqual(gate()["decision"], "revise")
         self.assertIn("keep the lock", gate()["reason"])
+        self.assertNotIn("install_asked_at", self.item)  # sent back: that install ended
         self.inputs = "b" * 64  # the fix
         self.assertEqual(gate()["decision"], "hold")
         self.assertEqual(len(self.broker.launched), 2)

@@ -4483,13 +4483,18 @@ released source into every open isolated draft that changed a released file, usi
 inspection snapshots are kept). A same-line conflict leaves the draft untouched and posts one
 board notice to that task naming each path and its base line ranges. A draft whose own release
 is queued or running is not rewritten; it merges again at its own turn. Nor is a draft with a pending
-release-when-live order (#611): it is frozen, and its finish merges it. A closeout that runs
+release-when-live order (#611): it is frozen, and its finish merges it. Nor is a draft whose broker
+install is under way (`_install_under_way`, #790), because its approval names the draft's exact files:
+the install asked its audit gate in the last 15 min (a send-back ends that), waits in the install
+queue, holds or drains the build queue, or is live and uncommitted. A request that waits for another
+Host Admin update has not asked yet, so its draft can still change; it is then refused before
+anything is held or drained. A closeout that runs
 inside the publication lock (`_closeout_in_publication`) commits and frees its claims there and
 leaves the re-merge to `_after_publication_work`, called once the lock is released (12-20: the
 re-merge held the slot about 129 s of a 192 s wait). The snapshots, merges and the merged tree
 (`_stage_draft_base`, built beside the draft) all run outside the broker lock; each draft is then
-re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no order, no queued
-or running release, still the bytes merged; then two renames). A finish, which snapshots and seals
+re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no order, no
+install under way, no queued or running release, still the bytes merged; then two renames). A finish, which snapshots and seals
 under that lock, so either seals the swapped tree or makes the swap skip, and a sealed draft never
 differs from its `task.tar` at closeout (12-20: "Source generation changed after submission").
 Afterwards every pair

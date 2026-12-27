@@ -320,6 +320,38 @@ class InstallReleaseOrderTests(_Base):
         item.pop("install_release")
         self.assertTrue(self.broker._remerge_still_open(item, tree, fingerprint))
 
+    def test_another_release_does_not_rewrite_a_draft_whose_install_is_under_way(self):
+        """#790 (12-27): a release was merged into revert-repeat's draft while its approved install drained the queue; the
+        install was then refused because the task's files had changed after approval."""
+        item = self.begin("install-remerge")
+        self.write(item, "README.md", "install\n")
+        tree = Path(item["workspace_path"]).parent
+        fingerprint = self.broker._draft_fingerprint(tree)
+        def rewritten():
+            return self.broker._remerge_still_open(item, tree, fingerprint)
+        self.assertTrue(rewritten())
+        now = time.time()
+        for label, state in (("holds", {"drained": False, "held": True, "since": now}), ("drains", {"drained": True, "since": now})):
+            for task, frozen in ((item["task_id"], True), ("another-task", False)):
+                with self.subTest(label, task=task), \
+                        patch.object(self.broker, "_maintenance", return_value={**state, "task_id": task}):
+                    self.assertEqual(not frozen, rewritten())
+        queue = self.broker.state / self.broker._lifecycle().INSTALL_QUEUE
+        queue.parent.mkdir(parents=True, exist_ok=True)
+        for tree_key, frozen in ((item["key"], True), ("f" * 64, False)):
+            with self.subTest("waits in the install queue", tree=tree_key):
+                queue.write_text(json.dumps([{"tree": "0" * 64}, {"tree": tree_key}]))
+                self.assertEqual(not frozen, rewritten())
+        queue.unlink()
+        for owner, frozen in ((item["task_id"], True), ("another-task", False)):
+            with self.subTest("is live and uncommitted", owner=owner), \
+                    patch.object(self.broker, "_install_owner_times", return_value=((owner, now),)):
+                self.assertEqual(not frozen, rewritten())
+        item["install_asked_at"] = now - 60
+        self.assertFalse(rewritten())
+        item["install_asked_at"] = now - host.INSTALL_ASKED_SECONDS - 1
+        self.assertTrue(rewritten())
+
     def test_the_users_words_go_to_the_audit_with_the_order(self):
         item = self.ordered("order-words", request_texts=["ship the order"])
         self.assertEqual(["ship the order"], item["user_requests"])

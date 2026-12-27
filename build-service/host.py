@@ -806,6 +806,9 @@ THEN_RELEASE_GRACE_SECONDS = 300
 # park_after_minutes waits (gap and install-queue front), before a release-when-live order ends by the clock.
 _ORDER_MARK = threading.local()  # the release order whose finish this thread sends (_install_release_submit)
 INSTALL_RELEASE_SETTLE_SECONDS = 60  # README "Release when live": unconfirmed live install, checked again after this
+# #790: an install asks its audit gate before it holds the queue (again every 30 s while the audit runs); this long after
+# the last ask it still counts as under way, which covers its front check (_install_under_way).
+INSTALL_ASKED_SECONDS = 900
 INSTALL_RELEASE_WORK_SECONDS = 3600  # #2: drain 10+ min, running checks up to 30 min, install and health test
 
 
@@ -14199,14 +14202,32 @@ class Broker:
         """Whether a re-merge may still rewrite this draft: the task is open, no release of it is queued or running (a
         sealed release is not rewritten; it merges again at its own turn), and the draft is unchanged since its
         fingerprint was taken before the snapshot that was merged. A draft with a release-when-live order is frozen: a
-        re-merge would change its digest and end the order (#611); its finish merges onto the live source itself."""
+        re-merge would change its digest and end the order (#611); its finish merges onto the live source itself. So is
+        a draft whose broker install is under way (#790)."""
         if other.get("status") != "open":
             return False
-        if (other.get("install_release") or {}).get("state") in ("pending", "submitting"):
+        if (other.get("install_release") or {}).get("state") in ("pending", "submitting") or self._install_under_way(other):
             return False
         if self.jobs.get(other.get("job_id") or "", {}).get("status") in {"queued", "running"}:
             return False
         return self._draft_fingerprint(tree) == fingerprint
+
+    def _install_under_way(self, item):
+        """Whether this task's broker install was asked for lately, waits in the install queue, holds or drains the build
+        queue, or is live and uncommitted. Its approval names the draft's exact files: 12-27, a release merged into
+        revert-repeat's draft while its install drained, so the queue stood still 9 minutes and the install was then
+        refused ("the task's broker files changed after approval", #790)."""
+        task, state = item.get("task_id"), self._maintenance()
+        if task == (state.get("task_id") if state.get("drained") else self._install_hold()):
+            return True
+        if time.time() - float(item.get("install_asked_at") or 0) < INSTALL_ASKED_SECONDS:
+            return True
+        try:
+            line = json.loads((self.state / self._lifecycle().INSTALL_QUEUE).read_text())
+        except (OSError, ValueError):
+            line = []
+        return any(isinstance(e, dict) and e.get("tree") == item.get("key") for e in line) \
+            or any(owner == task for owner, _ in self._install_owner_times())
 
     @staticmethod
     def _draft_fingerprint(tree, settled_before=None):
@@ -17884,6 +17905,7 @@ class Broker:
             item = next((i for i in self.work.values() if i.get("task_id") == args["task_id"] and i.get("status") == "open"), None)
             if item is None:
                 raise ValueError("no open task has that task_id")
+            item["install_asked_at"] = time.time()  # no release rewrites its draft from here on (_install_under_way)
             if not self._audit_applies(item) or not self._audit_stages()["prebuild"]:
                 return {"decision": "allow", "reason": "no pre-build auditor is assigned"}
             draft = dict(item)
@@ -17902,9 +17924,12 @@ class Broker:
             except ValueError:
                 pass  # Unchanged since its verdict, or waiting for the user: the gate below says which.
             self._audit_skip_unassigned(audit_id)
-            self._save_work()
             # 900 keeps the commands inside the 1000 characters of the installer's board note.
-            return {**self._audit_gate(audit_id, install=True, limit=900), "audit": audit_id}
+            gate = {**self._audit_gate(audit_id, install=True, limit=900), "audit": audit_id}
+            if gate["decision"] in ("revise", "cancel"):
+                item.pop("install_asked_at", None)  # this install ended: its draft takes releases again
+            self._save_work()
+            return gate
 
     def _audit_gate(self, audit_id, install=False, limit=None):
         """The pre-build gate with its builder's text: a local session's commands for an operator's task."""
