@@ -75,7 +75,11 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   files whose change could make it wrong. The pre-build auditor is shown the pages covering a change
   and sends back a release that makes one false (`docs/build-audit.md` "Docs check before a
   release"): correct the page in the same task, or record a decision naming the task that releases
-  it. When a change edits a doc, update its front matter in the same patch. New
+  it. When a change edits a doc, update its front matter in the same patch.
+- A docs page says what a feature does, why, its limits and, in a last section "Where the code is",
+  one bullet per file with its path and function names. Leave out line numbers, pasted code beyond a
+  short example, and history (which release or task changed what). Edit a page only when a reader
+  would act wrongly without the edit. New
   bugs, improvements and friction go to the Issue tracker (`issue_write`, skill
   `issue_reporting`), not to new files under `docs/improvements/`. That folder is a
   legacy backlog the tracker replaced; when a task moves one of its topics into the

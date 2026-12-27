@@ -73,7 +73,7 @@ Corrections by the user (they win over everything else):
 | --- | --- | --- | --- |
 | 1 | When a critical tool asks | `guard_mode` and `apply_guard` as they are (`ENG/runtime/critical_guard.rs:74, 102`). An outside call never counts as asked for by the person, and no model judges it. Guard off or "record": the mode decides, the call is recorded | C1 |
 | 2 | Exempting `request_credential` and `request_site`, which are critical | No exemption. With the guard on the person approves and then answers, on the same open page | one rule |
-| 3 | Tools left out | Ten that cannot work outside: `background_calls_read`, `background_calls_cancel`, `recall_compacted`, `context_assets`, `set_app_view`, `remember_automation_state`, `prebuild_audit_task_view`, `prebuild_audit_verdict`, `prebuild_audit_dispute_result`, `docs_audit_verdict`. Reasons: `direct-tools.md` 11 | C3 |
+| 3 | Tools left out | Nine that cannot work outside: `background_calls_read`, `background_calls_cancel`, `recall_compacted`, `context_assets`, `set_app_view`, `remember_automation_state`, `prebuild_audit_task_view`, `prebuild_audit_verdict`, `prebuild_audit_dispute_result`. Reasons: `direct-tools.md` 11 | C3 |
 | 4 | Guidance | The ordinary `load_skill` and `list_skills`. `load_skill` returns the full text to an outside run; today it may answer only "already supplied" | C3 |
 | 5 | Switching to Auto from outside | Needs nothing new: the engine always asks for it (`ENG/runtime/run.rs:2724`) | read in code |
 | 6 | Scripts as a way round an approval | Needs nothing new: a script step is a reading tool or `browser_input`, never a critical tool (`crates/modules/abilities/src/scripts.rs:94`). A test keeps it so | read in code |
@@ -256,7 +256,7 @@ Each is a test in the build unless stated. Full lists: `access.md` 12.1, `direct
 | A visitor link says where a secret goes | the credential and Git forms on that page show the sentence of `handover.md` 6.2 above the field, at both widths |
 | Nothing runs twice | 20 identical calls at once give 1 run; a crash between each pair of steps; a lost answer sent again |
 | Call-backs reach no private network or stranger | private, mapped and mixed addresses, redirects, a name that changes its address; no delivery before the code came back |
-| Guidance is what the level allows | the list equals the in-app list minus the ten named tools; `load_skill` refused for an ability that is off; the agent's instructions appear only through a tool the level has |
+| Guidance is what the level allows | the list equals the in-app list minus the nine named tools; `load_skill` refused for an ability that is off; the agent's instructions appear only through a tool the level has |
 | A lost phone or changed password ends access | a changed account generation ends every connection at its next use |
 | A stolen refresh token shows itself | two refreshes within 60 s, then both chains refreshed: the connection ends as `token_reuse` |
 

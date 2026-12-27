@@ -6,7 +6,7 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 
 // The Auditors section: a collapsed heading with the saved count, the build-audit choice and an unsaved note;
-// one Build Auditor dropdown with Off / Report only / Blocking, the docs auditor and the Broker Steward over the
+// one Build Auditor dropdown with Off / Report only / Blocking, and the Broker Steward over the
 // signed-in user's agents; a warning for a missing audit ability; and one digest-fenced save through the admin
 // config route.
 const agents=[
@@ -134,14 +134,14 @@ try{
     colorScheme:light?'light':'dark'});
    const page=await context.newPage();const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
    await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===4);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===3);
    if(light)await page.evaluate(()=>document.body.classList.add('light-mode'));
    // The Auditors section starts collapsed; its heading counts the saved auditors.
    const heading=()=>page.evaluate(()=>{const d=document.querySelector('#tab-builds .build-auditors');
     return {open:d.open,text:d.querySelector('.build-auditors-summary').textContent,unsaved:!d.querySelector('.build-auditors-unsaved').hidden};});
    let head=await heading();
    assert.equal(head.open,false);
-   assert.match(head.text,/Auditors.*1\/3 enabled · build audits: Report only/);
+   assert.match(head.text,/Auditors.*1\/2 enabled · build audits: Report only/);
    assert.equal(head.unsaved,false);
    await page.locator('#tab-builds .build-auditors-summary').click();
    assert.equal((await heading()).open,true);
@@ -157,13 +157,13 @@ try{
    assert.equal(new Set([...look.names,...look.hints]).size,1,'headings and help lines share one left edge: '+JSON.stringify(look));
    assert.deepEqual(look.clipped,[]);
    // One Build Auditor at the saved report-only agent, three choices with Report only checked, nothing disabled.
-   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>s.value)),['aud-a','','']);
+   assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>s.value)),['aud-a','']);
    assert.deepEqual(await modes(page),{count:3,checked:'report',disabled:[]});
    const text=await page.locator('#tab-builds .build-auditors').innerText();
-   assert.match(text,/Build Auditor[\s\S]*Build audits[\s\S]*Off[\s\S]*Report only[\s\S]*Blocking[\s\S]*Docs auditor[\s\S]*Broker Steward/);
-   for(const gone of ['Pre-build auditor','Post-build auditor','Second auditor','Report-only auditor'])assert.ok(!text.includes(gone),gone);
+   assert.match(text,/Build Auditor[\s\S]*Build audits[\s\S]*Off[\s\S]*Report only[\s\S]*Blocking[\s\S]*Broker Steward/);
+   for(const gone of ['Pre-build auditor','Post-build auditor','Second auditor','Report-only auditor','Docs auditor'])assert.ok(!text.includes(gone),gone);
    assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#tab-builds .build-auditors select')].map(s=>[...s.options].map(o=>o.textContent))),
-    Array(3).fill(['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer']));
+    Array(2).fill(['None','Preflight reviewer','Release reviewer','Second reviewer','Docs helper','Independent reviewer']));
    // Choosing an agent without the ability warns beside it; the saved agent has it.
    await choose(page,0,'aud-d');
    await page.waitForFunction(()=>{const w=document.querySelectorAll('#tab-builds .build-auditor-warning')[0];return !w.hidden&&w.textContent.includes('pre-build audit ability');});
@@ -227,9 +227,9 @@ try{
    if(mobile)await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click());
    else await page.mouse.click(savePoint.x,savePoint.y);
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
-   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',docs:'',steward:'',report:'',auditor:'aud-a'}},csrf:'fixture-csrf'}]);
+   assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',steward:'',report:'',auditor:'aud-a'}},csrf:'fixture-csrf'}]);
    head=await heading();
-   assert.match(head.text,/1\/3 enabled · build audits: Blocking/);
+   assert.match(head.text,/1\/2 enabled · build audits: Blocking/);
    assert.equal(head.unsaved,false);
    assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
    // Off, saved with the next digest: nothing runs, the agent is kept.
@@ -237,19 +237,19 @@ try{
    await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click();
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.equal(puts.length,2);
-   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',docs:'',steward:'',report:'',auditor:'aud-a'}});
+   assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',steward:'',report:'',auditor:'aud-a'}});
    head=await heading();
-   assert.match(head.text,/0\/3 enabled · build audits: Off/);
+   assert.match(head.text,/0\/2 enabled · build audits: Off/);
    assert.equal(head.unsaved,false);
    // After a reload the remembered agent is still chosen, and audits stay Off.
    await page.reload();
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===4);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===3);
    assert.equal(await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors select').value),'aud-a');
    assert.equal((await modes(page)).checked,'off');
    // An agent outside the user's list stays shown, so running audits never read as Off.
    config={docs:'',prebuild:'',postbuild:'',second:'',report:'agent-elsewhere',auditor:'agent-elsewhere'};
    await page.reload();
-   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===4);
+   await page.waitForFunction(()=>document.querySelectorAll('#tab-builds .build-auditors .cfr-row').length===3);
    assert.equal(await page.evaluate(()=>{const s=document.querySelector('#tab-builds .build-auditors select');return s.options[s.selectedIndex].textContent;}),
     'agent-elsewhere (not in your agent list)');
    assert.equal((await modes(page)).checked,'report');

@@ -26,16 +26,16 @@ and every indicator below, the widget and the site chat follow.
 
 ## How the open chat learns it
 
-1. `web/chat/session/session.js` (`connectSession`, near line 172) polls and streams the
+1. `web/chat/session/session.js` (`connectSession`) polls and streams the
    session's runs and dispatches `chat:runs` with `{ runs }`. `controls/context-summary/
    context-summary.js` also listens to `chat:runs` to fill the context ring around the Chat
    options avatar and its context row; it is not part of the live signal.
-2. `web/chat/chat.js` (`mountChat`, the `chat:runs` listener near line 363) finds the first run
+2. `web/chat/chat.js` (`mountChat`, the `chat:runs` listener) finds the first run
    for which `isLive` holds. On every update it sets the header row's `run_status` and
    `run_started_at` (drawn by `showRow()` into the header title). When live changes it:
    - toggles the class **`session-live`** on the chat host element, and
    - dispatches **`chat:session-live`** on `document` with `{ live }`.
-   The `chat:session` listener (near line 335) clears `session-live` when another session
+   The `chat:session` listener clears `session-live` when another session
    opens, until its runs arrive.
 3. Elements read `.session-live` for their state and listen to `chat:session-live` to redraw
    at once (no polling). Readers match the class on any ancestor (`.session-live *` in CSS,
@@ -79,7 +79,7 @@ The button is built by `controls/stop/stop.js`, placed in the composer's right z
 `web/chat/composer/composer.js` (stages `idle`, `compact` and `primary`, from
 `config/web/chat/chat-footer.json`), disabled without `can_control` by
 `web/chat/session/access.js` `apply()`, and handled by the `.composer-btn-stop` click in
-`web/chat/session/session.js` (`onClick`, near line 322), which calls `stop()`. Its
+`web/chat/session/session.js` (`onClick`), which calls `stop()`. Its
 visibility comes only from `.session-live`.
 
 ### What the progress bar adds

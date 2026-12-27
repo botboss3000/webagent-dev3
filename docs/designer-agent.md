@@ -220,8 +220,9 @@ the administrator included, cannot read the session.
 
 The Chat designer page saves through `/api/v3/agents/{id}/chat-config/{document}` and `/api/v3/agents/{id}/chat-images`,
 which are open to anyone signed in who manages the agent, not only administrators (`src/api/user.rs` router;
-`chat_config::managed`); guests and test sign-ins are refused, and the model documents (`levels`, backup models)
-answer `404` to everyone but an administrator.
+`chat_config::managed`); guests and test sign-ins are refused, and the model documents (`model_levels`, `model_backup`)
+answer `404` to everyone but an administrator. Reading `welcome` is the exception: anyone admitted to the agent gets
+its welcome text (`docs/web-chat-config.md`).
 
 ## Delivery to the page
 

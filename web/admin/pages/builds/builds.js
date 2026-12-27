@@ -360,11 +360,10 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   more.append(...scheduler.root.querySelectorAll(':scope > details.build-retained'), board, leftovers, archived.root, ...host.more);
   const steward = stewardLane(() => pageClock() / 1000 + serverOffset());
   more.append(...steward.more);
-  // Auditors: the Build Auditor (one agent; Off, Report only or Blocking), the docs auditor and the Broker Steward,
+  // Auditors: the Build Auditor (one agent; Off, Report only or Blocking) and the Broker Steward,
   // saved together in config/system/build-audit.json (auditor-setting.js).
   const auditorRoles = [
     ['auditor', 'Build Auditor', 'The agent that judges each release before it goes live.', 'prebuild_audit', 'the pre-build audit ability (prebuild_audit)'],
-    ['docs', 'Docs auditor', 'Judges whether the docs pages covering a build needed an edit (Haiku 5.5, low effort).', 'docs_audit', 'the docs audit ability (docs_audit)'],
     ['steward', 'Broker Steward', 'Starts by itself when the broker meets a problem it cannot clear, and writes a fix for someone else to review and release.', 'broker_steward', 'the Broker Steward ability (broker_steward)']
   ];
   // A collapsed disclosure whose heading shows how many auditors are saved and whether edits are unsaved.
@@ -403,15 +402,15 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
   let auditorRoster = [];
   let auditorBuilt = false;
   let auditorRefresh = 0;
-  // The saved setting as the form's four values.
+  // The saved setting as the form's three values.
   const savedAuditors = () => {
     const {agent, mode} = readAuditor(auditorConfig);
-    return {auditor: agent, mode, docs: auditorConfig.docs || '', steward: auditorConfig.steward || ''};
+    return {auditor: agent, mode, steward: auditorConfig.steward || ''};
   };
   // The heading tells the saved state only; unsaved choices show as "Unsaved changes" until Save.
   function paintAuditorsHeading() {
     const saved = savedAuditors(), values = auditorForm.values();
-    const on = [saved.mode !== 'off', saved.docs, saved.steward].filter(Boolean).length;
+    const on = [saved.mode !== 'off', saved.steward].filter(Boolean).length;
     auditorsCount.textContent = '· ' + on + '/' + auditorRoles.length + ' enabled · build audits: ' + AUDIT_MODES.find(([value]) => value === saved.mode)[1];
     auditorsUnsaved.hidden = !auditorBuilt || Object.keys(saved).every(key => (values[key] || '') === saved[key]);
   }

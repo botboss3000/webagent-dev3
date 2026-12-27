@@ -163,30 +163,6 @@ async fn tick(
             tracing::error!(%error, "Build auditor run check deferred");
         }
     }
-    // Docs reviewer launches have their own broker queue; a poll failure never stops the audit work above.
-    match webagent_administration_host::dashboard::audit(
-        &Host(&caller),
-        json!({"action": "docs_pending"}),
-    )
-    .await
-    {
-        Ok(docs) => {
-            for launch in docs["launches"].as_array().cloned().unwrap_or_default() {
-                if let Err(error) = start_docs_launch(&caller, &launch).await {
-                    // The launch stays pending; the next poll retries it (session and message
-                    // creation are receipt-idempotent, so a retry never starts a second chat).
-                    tracing::error!(%error, "Docs review launch deferred");
-                }
-            }
-            for launch in docs["running"].as_array().cloned().unwrap_or_default() {
-                if let Err(error) = report_ended_docs_review(&caller, &launch).await {
-                    // The launch stays listed; the next poll reads its run again.
-                    tracing::error!(%error, "Docs review run check deferred");
-                }
-            }
-        }
-        Err(error) => tracing::error!(error = %error.1, "Docs review launch poll failed"),
-    }
     // Broker Steward runs: problems the broker could not clear itself (docs/broker-steward.md).
     match webagent_administration_host::dashboard::audit(
         &Host(&caller),
@@ -249,28 +225,6 @@ async fn report_launch_failed(app: &App, id: &str, reason: &str) -> anyhow::Resu
     webagent_administration_host::dashboard::audit(
         &Host(app),
         json!({"action": "launch_failed", "launch_id": id, "reason": reason}),
-    )
-    .await
-    .map_err(|error| anyhow::anyhow!(error.1))?;
-    Ok(())
-}
-
-/// Tells the broker how a docs reviewer's run ended; a failed one is also filed as an issue,
-/// because no release waits for it and nobody would notice.
-async fn report_ended_docs_review(app: &App, launch: &Value) -> anyhow::Result<()> {
-    let (id, sid) = running_chat(launch)?;
-    let last = app.store.followup_last_run(sid).await?;
-    let Some(end) = last.as_ref().and_then(run_end) else {
-        return Ok(());
-    };
-    let status = if end.is_some() { "failed" } else { "finished" };
-    if let Some(reason) = &end {
-        file_failed_run(app, "docs auditor", sid, reason).await;
-    }
-    webagent_administration_host::dashboard::audit(
-        &Host(app),
-        json!({"action": "docs_ended", "launch_id": id, "status": status,
-            "reason": end.unwrap_or_default()}),
     )
     .await
     .map_err(|error| anyhow::anyhow!(error.1))?;
@@ -513,22 +467,6 @@ async fn acknowledge_steward(
     webagent_administration_host::dashboard::audit(
         &Host(app),
         json!({"action": "steward_ack", "launch_id": launch["id"], "session_id": sid, "sent": sent}),
-    )
-    .await
-    .map_err(|error| anyhow::anyhow!(error.1))?;
-    Ok(())
-}
-
-/// Starts the docs reviewer's chat for one launch, then acknowledges it with the agent's model.
-async fn start_docs_launch(app: &App, launch: &Value) -> anyhow::Result<()> {
-    let (sid, text) = open_launch_chat(app, "docs", "Docs review", launch).await?;
-    send_launch_message(app, "docs", launch, &sid, &text).await?;
-    let id = launch["id"].as_str().unwrap_or_default();
-    let agent_id = launch["agent_id"].as_str().unwrap_or_default();
-    let model = auditor_model(app, agent_id, Some(&sid)).await?;
-    webagent_administration_host::dashboard::audit(
-        &Host(app),
-        json!({"action": "docs_ack", "launch_id": id, "session_id": sid, "model": model}),
     )
     .await
     .map_err(|error| anyhow::anyhow!(error.1))?;
@@ -1541,7 +1479,7 @@ mod tests {
 }
 
 #[cfg(test)]
-mod docs_launch_tests {
+mod launch_chat_tests {
     use super::{launch_chat, limited_start};
     use serde_json::json;
     use std::cell::RefCell;
@@ -1571,24 +1509,30 @@ mod docs_launch_tests {
     }
 
     #[test]
-    fn docs_launch_chat_needs_an_id_and_a_message() {
-        let launch = json!({"id": "docs-1a2b", "message": "  Review these docs.  "});
+    fn a_launch_chat_needs_an_id_and_a_message() {
+        let launch = json!({"id": "run-1a2b", "message": "  Read this problem.  "});
         assert_eq!(
-            launch_chat("Docs review", &launch),
+            launch_chat("Broker Steward", &launch),
             Some((
-                "Docs review docs-1a2b".to_owned(),
-                "Review these docs.".to_owned()
+                "Broker Steward run-1a2b".to_owned(),
+                "Read this problem.".to_owned()
             ))
         );
         assert_eq!(
-            launch_chat("Docs review", &json!({"id": "docs-1a2b", "message": "  "})),
+            launch_chat(
+                "Broker Steward",
+                &json!({"id": "run-1a2b", "message": "  "})
+            ),
             None
         );
         assert_eq!(
-            launch_chat("Docs review", &json!({"id": "bad id!", "message": "x"})),
+            launch_chat("Broker Steward", &json!({"id": "bad id!", "message": "x"})),
             None
         );
-        assert_eq!(launch_chat("Docs review", &json!({"message": "x"})), None);
+        assert_eq!(
+            launch_chat("Broker Steward", &json!({"message": "x"})),
+            None
+        );
     }
 }
 

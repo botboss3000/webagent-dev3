@@ -3,16 +3,20 @@ use anyhow::{bail, ensure, Result};
 use serde_json::Value;
 
 /// The auditor roles; each holds an agent id or an empty string when unassigned.
-pub const ROLES: [&str; 2] = ["prebuild", "docs"];
+pub const ROLES: [&str; 1] = ["prebuild"];
 
 /// Roles that hold no release, each optional; empty or absent starts none: the agent the app starts for Broker Steward
 /// runs, the report-only auditor, whose verdicts are recorded and never acted on, and `auditor`, the agent the Builds
-/// page remembers for the Build Auditor. Nothing runs from `auditor`. `postbuild` and `second` are retired
-/// stages: ignored, not refused, because a Builds page that is still open keeps saving them as "".
-pub const OPTIONAL_ROLES: [&str; 5] = ["steward", "report", "auditor", "postbuild", "second"];
-
-/// The model a newly created docs auditor agent starts on, and its reasoning effort.
-pub const DOCS_AUDITOR_MODEL: (&str, &str) = ("Haiku 5.5", "low");
+/// page remembers for the Build Auditor. Nothing runs from `auditor`. `postbuild`, `second` and `docs` are retired
+/// stages: ignored, not refused, because an older file or a Builds page that is still open holds them.
+pub const OPTIONAL_ROLES: [&str; 6] = [
+    "steward",
+    "report",
+    "auditor",
+    "postbuild",
+    "second",
+    "docs",
+];
 
 /// Reject unknown keys, non-string roles and ids that cannot name an agent.
 pub fn validate(value: &Value) -> Result<()> {
@@ -106,8 +110,8 @@ mod tests {
     }
 
     #[test]
-    fn the_retired_post_build_roles_are_accepted_missing_empty_or_filled() {
-        validate(&json!({"prebuild": "", "docs": ""})).unwrap();
+    fn the_retired_roles_are_accepted_missing_empty_or_filled() {
+        validate(&json!({"prebuild": ""})).unwrap();
         validate(&json!({"prebuild": "", "docs": "", "postbuild": "", "second": ""})).unwrap();
         validate(&json!({"prebuild": "", "docs": "", "postbuild": "a-1", "second": "b-2"}))
             .unwrap();
@@ -124,14 +128,8 @@ mod tests {
     }
 
     #[test]
-    fn docs_auditor_defaults_to_haiku_at_low_effort() {
-        assert_eq!(DOCS_AUDITOR_MODEL, ("Haiku 5.5", "low"));
-        assert!(ROLES.contains(&"docs"));
-    }
-
-    #[test]
     fn rejects_unknown_roles_missing_roles_and_bad_ids() {
-        assert!(validate(&json!({"prebuild": "", "postbuild": "", "second": ""})).is_err());
+        assert!(validate(&json!({"postbuild": "", "second": "", "docs": ""})).is_err());
         assert!(validate(
             &json!({"prebuild": "", "postbuild": "", "second": "", "docs": "", "third": ""})
         )

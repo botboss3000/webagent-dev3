@@ -1,6 +1,6 @@
 ---
 status: wip
-summary: Roadmap, partly shipped. Shipped so far - covers front matter and a docs reviewer launched after each release and daily (docs/build-audit.md "Docs reviewer launches"). The pre-build auditor checks covering pages before a release, and 61 pages have covers. Not built - the docs decision at finish, the release-time pointer check with follow-ups, and the daily review of busy docs.
+summary: Roadmap, partly shipped. Shipped - covers front matter on 61 pages, and the pre-build auditor checks the covering pages before each release. Not built - the docs decision at finish and the release-time pointer check with follow-ups. The separate docs reviewer was tried and removed.
 ---
 
 # Docs enforcement and cleanup (roadmap)
@@ -11,9 +11,9 @@ summary: Roadmap, partly shipped. Shipped so far - covers front matter and a doc
 
 Category: broker, build audit, documentation.
 
-Shipped so far: `covers` front matter and a docs reviewer that runs as its own launch after
-each release and daily, in a different form from the plan below (see "Docs reviewer" under
-Planned 1). Everything else below is not built yet.
+Shipped so far: `covers` front matter, and the pre-build auditor's check of the covering pages. A separate
+docs reviewer that ran after each release was tried and removed on 2026-12-26: over 10 releases it found
+one small fault, while the pre-build auditor checked the same pages before the release.
 
 ## Current behaviour (verified against code)
 
@@ -35,16 +35,10 @@ Planned 1). Everything else below is not built yet.
   `Planned`. The session Task Progress "Close out" step asks for a per-doc decision, but it
   is a session task-list feature, not a broker check: no broker code refuses a finish for
   missing docs.
-- **Coverage front matter and the docs reviewer.** A doc may list the code it describes in a
-  flat `covers:` front-matter key (comma-separated globs, `*` crossing `/`; read by
-  `_docs_covers` and matched by `docs_covering` in `build-service/audit.py`). After a
-  deploying release the broker queues one docs reviewer launch for the docs whose `covers`
-  match the changed paths, and a daily timer queues one run on open docs follow-up issues
-  (`DocsLaunchStore`, `docs_review_message`; `_docs_release_launch` and
-  `docs_daily_request` in `build-service/host.py`). The reviewer never holds or blocks a
-  build. Which docs have `covers`, and what it costs: **Planned 2** below. Details and limits:
-  `docs/build-audit.md` "Docs reviewer launches".
-- **Audit pipeline.** Pre- and post-build auditors judge against a frozen intent record
+- **Coverage front matter.** A doc may list the code it describes in a flat `covers:` front-matter key
+  (comma-separated globs, `*` crossing `/`; read by `_docs_covers` and matched by `docs_covering` in
+  `build-service/audit.py`). Which docs have it: **Planned 2** below.
+- **Audit pipeline.** The Build Auditor judges against a frozen intent record
   (`docs/build-audit.md`). The pre-build auditor is told which pages cover a change and holds a
   release that makes one false ("Docs check before a release").
 
@@ -70,53 +64,25 @@ a message naming the docs. Docs-only tasks and paths no doc covers are exempt.
 
 ### Pointer warnings and follow-up
 
-Not built yet. Today the docs reviewer is asked to file one follow-up issue listing dead
-"Where the code is" pointers in the docs it reviews.
+Not built yet.
 
 Backtick paths and symbols in docs (`build-service/host.py`, `AuditStore.deploy_gate`)
 are pointers. At release the broker checks each pointer in changed docs, and in docs
 covering changed paths, against the candidate tree. A dead pointer warns (never refuses)
 and opens one issue-tracker follow-up per doc, deduplicated by error signature.
 
-### Docs reviewer
-
-Shipped in a different form: the reviewer is its own agent (the `docs` auditor role), launched
-after each deploying release and daily, not a sub-step of the post-build audit, and it
-reviews the docs whose `covers` match, not a docs decision (there is no decision gate yet).
-Haiku at low effort is its recommended model, but it runs on its agent's own model. Its
-verdict is not stored and its findings do not reach the audit card or the feedback tracker.
-The original plan follows.
-
-A small, cheap model (Haiku) runs after the docs decision gate, as a sub-step of the
-existing post-build audit, not a new gate. Input: the diff, the matched docs and their
-decisions. It judges only whether each `unchanged` reason is plausible and whether a
-changed doc still matches the diff. Output is advisory findings on the audit card; it
-never refuses a release or edits source. Repeated misses feed the audit feedback tracker.
-
 ## Planned 2: docs cleanup
 
-In progress (broker task `docs-cleanup-top`), one broker task per docs area:
+Steps 1 and 2 are done; one broker task per docs area:
 
 1. Give every doc flat front matter with `status` and `summary` (docs relying on inline
    `Status:` lines move to front matter). Done except `docs/improvements/README.md`.
 2. Add `covers` to each current back-end doc. Done: 61 pages have it. The others are plans,
    history, improvement notes, restore records and rules for new work, which no code change
-   makes wrong. While the docs reviewer is on, each release whose changed code matches any
-   `covers` also queues one reviewer run, so more pages mean more runs.
+   makes wrong.
 3. Fix dead pointers found by a dry run of the pointer check.
 4. Mark shipped roadmap docs current or archive them; flip `Planned` marks whose code
    has released.
-
-### Daily review of busy docs
-
-Not built, and only useful if the docs reviewer stays. The pre-build auditor checks the covering
-pages before each release (`docs/build-audit.md` "Docs check before a release"); both run for a
-while so they can be compared, and the reviewer can then be switched off on the Builds page.
-
-If it stays, a second front matter key, `covers_daily`, in the same form as `covers`, would cut
-its runs. Release launches skip it; the daily request lists the docs whose `covers_daily` matches
-a path changed since the previous daily run, and the reviewer checks those in the same run that
-fixes open follow-up issues.
 
 ## Open questions
 

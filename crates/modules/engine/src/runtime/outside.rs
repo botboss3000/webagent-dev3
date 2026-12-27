@@ -19,11 +19,10 @@ const NAME_CHARS: usize = 80;
 
 /// Tools that only mean something inside a run of this app's own agent or in a tab of the
 /// app: an outside agent is never offered them. A rule about sense, never about rights.
-pub const LEFT_OUT: [&str; 10] = [
+pub const LEFT_OUT: [&str; 9] = [
     "background_calls_cancel",
     "background_calls_read",
     "context_assets",
-    "docs_audit_verdict",
     "prebuild_audit_dispute_result",
     "prebuild_audit_task_view",
     "prebuild_audit_verdict",
