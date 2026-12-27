@@ -473,11 +473,8 @@ account ceilings, agent restrictions and tool denials remain authoritative.
 Administrative viewing and joining are independent agent Identity policies.
 
 Queue withdrawals are public human transcript only: they are never added to interactions,
-compaction or recall input. The same holds for messages written while the agent was switched
-off in a chat, which was possible before the switch was removed on 2026-12-26; every chat now counts as
-active. Participation generations still fence claims, model/tool results, publication,
-background completion and recovery, so work from before an old switch never resumes; nothing raises a
-generation any more.
+compaction or recall input. Participation generations fence claims, model/tool results, publication,
+background completion and recovery; nothing raises a generation today.
 
 Restricted tool credentials use app/secrets-plane tool_credential:<owner>:<kind>
 documents, bound to the authenticated requester. Authorization records bind account,

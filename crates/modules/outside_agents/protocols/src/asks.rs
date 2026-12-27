@@ -271,9 +271,6 @@ async fn admit<P: ChatPort>(
             store::set_run(pool, &row.id, &run).await?;
             row.run = Some(run);
         }
-        Ok(Admitted::AgentOff) => {
-            store::set_state(pool, &row, State::Rejected, Some("agent_off")).await?;
-        }
         Ok(Admitted::Held(request)) => {
             discard(app, chats, &row.id, &chat, opened).await?;
             return Ok(Asked::Held(request));

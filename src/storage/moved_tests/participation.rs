@@ -275,13 +275,12 @@ mod tests {
         );
         assert!(store.get("message_queued:s").await.unwrap().is_none());
     }
-    /// A message prepared under an older generation is refused, also in a chat that an older
-    /// version left switched off.
+    /// A message prepared under an older generation is refused.
     #[tokio::test]
     async fn preparation_generation_fences_admission() {
         let (_root, store) = fixture().await;
         let mut session = store.get("session:s").await.unwrap().unwrap();
-        session["participation"] = json!({"active":false,"revision":2,"generation":2});
+        session["participation"] = json!({"revision":2,"generation":2});
         store.put("session:s", &session).await.unwrap();
         for (id, author, kind) in [
             ("prepared-inactive", "alice", "human_message"),
@@ -326,30 +325,6 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
-    }
-    /// The agent answers in a chat an older version left switched off; the generation still
-    /// fences a run from before.
-    #[tokio::test]
-    async fn a_chat_left_switched_off_is_active_and_keeps_its_fence() {
-        let (_root, store) = fixture().await;
-        let mut session = store.get("session:s").await.unwrap().unwrap();
-        session["participation"] = json!({"active":false,"revision":1,"generation":1});
-        store.put("session:s", &session).await.unwrap();
-        assert_eq!(
-            store.participation_state("s").await.unwrap(),
-            json!({"active":true,"revision":1,"generation":1})
-        );
-        for (generation, allowed) in [(1, true), (0, false)] {
-            let run = json!({"session_id":"s","participation_generation":generation});
-            assert_eq!(store.participation_allows_run(&run).await.unwrap(), allowed);
-        }
-        let (docs, message) = envelope("answered", "alice");
-        let result = store
-            .admit_shared_message(docs, "s", "message", &message)
-            .await
-            .unwrap();
-        assert_eq!(result["run_id"], "answered");
-        assert!(store.get("run:answered").await.unwrap().is_some());
     }
     /// What a run of a joined person reads of a chat: all of it, the part from joining, or with
     /// an unreadable record only the message they wrote.

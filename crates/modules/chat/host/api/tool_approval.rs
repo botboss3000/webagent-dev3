@@ -127,7 +127,7 @@ pub(crate) async fn approval(
         return Err(conflict("Credential authorization changed"));
     }
     if !app.store.participation_allows_run(&run).await? {
-        return Err(conflict("Agent is inactive or participation changed"));
+        return Err(conflict("The chat changed since this run started"));
     }
     if crate::session_messaging::owns(run["pending"]["name"].as_str().unwrap_or("")) {
         let name = run["pending"]["name"]

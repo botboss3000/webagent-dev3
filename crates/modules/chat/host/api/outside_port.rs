@@ -163,9 +163,6 @@ fn admitted(result: &Value) -> Result<Admitted, ApiError> {
     if let Some(request) = result["held"].as_str() {
         return Ok(Admitted::Held(request.to_owned()));
     }
-    if result["agent_active"] == false {
-        return Ok(Admitted::AgentOff);
-    }
     match run_of(result) {
         Some(run) => Ok(Admitted::Run(run)),
         None => Err(anyhow::anyhow!("An ask was admitted without a run").into()),
@@ -263,9 +260,6 @@ pub(super) async fn admit(
         .map_err(admission_error)?;
     if result["queued"] == true {
         return Ok(busy());
-    }
-    if result["agent_active"] == false {
-        return Ok(result);
     }
     move_label(store, &mut tx, sid, connection).await?;
     tx.commit().await.map_err(anyhow::Error::from)?;

@@ -471,7 +471,6 @@ async fn shown(from: &Caller, ask: &Ask, offset: usize, renew: Renew) -> Result<
         State::Cancelled => wrong(with_chat("This request was cancelled.", ask)),
         State::Rejected => {
             let text = match ask.reason.as_deref() {
-                Some("agent_off") => "The person switched the agent off in this chat.",
                 Some("review") => "The app's message check refused this message.",
                 _ => "The app could not check this message. Try again later.",
             };

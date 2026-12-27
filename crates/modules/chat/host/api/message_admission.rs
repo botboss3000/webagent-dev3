@@ -158,7 +158,7 @@ pub(crate) async fn send_message(
 }
 /// [`send_message`], or with `outside` the ask of that connection's outside agent: its words are
 /// never a stop command, and where a person's message would wait for its turn or be stored
-/// without a run, nothing is stored (`busy: true`, `agent_active: false`), nor after the person stopped it (`held`).
+/// without a run, nothing is stored (`busy: true`), nor after the person stopped it (`held`).
 pub(super) async fn send_message_from(
     app: App,
     id: String,
@@ -334,8 +334,7 @@ pub(super) async fn send_message_from(
             .await
             .map_err(admission_error)?,
     };
-    let refused = result["busy"] == true || result["agent_active"] == false;
-    if outside.is_some() && (refused || result["held"].is_string()) {
+    if outside.is_some() && (result["busy"] == true || result["held"].is_string()) {
         return Ok((StatusCode::ACCEPTED, Json(result)));
     }
     record_admitted_turn(&app, &agent_id, &prepared.message["run_id"]).await;
@@ -899,8 +898,7 @@ async fn prepare_message_inner_body(
             format!("message_attachments:{run_id}"),
             json!(prepared.metadata),
         ));
-        let mut result =
-            json!({"run_id":null,"agent_active":false,"attachments":prepared.metadata});
+        let mut result = json!({"run_id":null,"attachments":prepared.metadata});
         // Only its own person's words reach the outside agent, not those of someone who joined.
         if crate::shared_chat::actor(app) == app.store.current_user_id() {
             message["to_outside_agent"] = json!(true);

@@ -415,10 +415,6 @@ struct IdentityUpdate {
     member_access: Option<crate::access::membership::MemberAccess>,
     tool_result_deduplication: Option<crate::tool_output::DedupPolicy>,
     revision: i64,
-    #[serde(
-        default,
-        deserialize_with = "crate::shared_chat::SharedChatPolicy::read_field"
-    )]
     shared_chat: Option<crate::shared_chat::SharedChatPolicy>,
     name: Option<String>,
     description: Option<String>,

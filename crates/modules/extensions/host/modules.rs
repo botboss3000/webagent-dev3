@@ -1385,7 +1385,9 @@ pub(crate) async fn admit_current(
         Err(error) => return refused_message(&error),
     };
     if prepared.kind == "human_message" {
-        return Err(anyhow!("Destination agent inactive"));
+        return Err(anyhow!(
+            "An outside agent answers in this chat; the app's agent does not run here"
+        ));
     }
     separate_automation_message(&mut prepared, prompt, &text);
     let mut binding = json!({"id":id,"generation":gen,"occurrence_id":oid,"automation_id":admission["automation_id"],"definition_revision":admission["revision"],"causal_chain":admission["causal_chain"],"attempt":attempt,"reminder":admission["reminder"]==true,"endorsed":definition["endorsed"]==true,"endorsed_ms":definition["endorsed_ms"],"critical_tools":definition["critical_tools"]});

@@ -453,7 +453,13 @@ async fn the_session_header_moves_only_with_status_agent_or_participation() {
             .as_deref(),
         Some("archived")
     );
-    run(&user, &write(r#"{"status":"archived","agent_id":"a","participation":{"active":true,"revision":1,"generation":1}}"#)).await;
+    run(
+        &user,
+        &write(
+            r#"{"status":"archived","agent_id":"a","participation":{"revision":1,"generation":1}}"#,
+        ),
+    )
+    .await;
     assert_ne!(
         session_header(&user, "s1", unseal)
             .await
@@ -1056,7 +1062,13 @@ async fn the_session_parts_equal_the_separate_reads_and_a_checked_header_costs_o
     )
     .await;
     assert_eq!(check(counted.clone()).await.1, first.1);
-    run(&user, &write(r#"{"status":"archived","agent_id":"a","participation":{"active":true,"revision":1,"generation":1}}"#)).await;
+    run(
+        &user,
+        &write(
+            r#"{"status":"archived","agent_id":"a","participation":{"revision":1,"generation":1}}"#,
+        ),
+    )
+    .await;
     let changed = check(counted.clone()).await;
     assert_eq!(
         changed.1.as_ref().unwrap().status.as_deref(),

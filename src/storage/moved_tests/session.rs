@@ -89,7 +89,7 @@ mod tests {
             ("g-child", json!({"parent_session_id":"d-named"})),
             (
                 "h-shared",
-                json!({"participation":{"active":true,"revision":1,"generation":2}}),
+                json!({"participation":{"revision":1,"generation":2}}),
             ),
             ("i-other-agent", json!({"agent_id":"agent-b"})),
             ("j-to-archive", json!({})),
@@ -561,7 +561,7 @@ mod tests {
         loop_store
             .put(
                 "session:s",
-                &json!({"id":"s","participation":{"active":true,"revision":1,"generation":1}}),
+                &json!({"id":"s","participation":{"revision":1,"generation":1}}),
             )
             .await
             .unwrap();
@@ -582,7 +582,7 @@ mod tests {
         api_store
             .put(
                 "session:s",
-                &json!({"id":"s","participation":{"active":false,"revision":2,"generation":2}}),
+                &json!({"id":"s","participation":{"revision":2,"generation":2}}),
             )
             .await
             .unwrap();

@@ -9,33 +9,12 @@ use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use webagent_platform::secret::SecretBytes;
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 pub struct SharedChatPolicy {
     pub shareable: bool,
     pub admin_view: bool,
     pub admin_join: bool,
     pub help: bool,
-}
-
-impl SharedChatPolicy {
-    /// The policy in `value`, without `initial_active`: the retired setting for starting chats
-    /// with the agent off, still stored in some agents and sent by pages opened before.
-    pub fn read(mut value: Value) -> serde_json::Result<Self> {
-        if let Some(fields) = value.as_object_mut() {
-            fields.remove("initial_active");
-        }
-        serde_json::from_value(value)
-    }
-
-    /// [`Self::read`] for an optional request field.
-    pub fn read_field<'de, D: serde::Deserializer<'de>>(
-        field: D,
-    ) -> std::result::Result<Option<Self>, D::Error> {
-        Option::<Value>::deserialize(field)?
-            .map(Self::read)
-            .transpose()
-            .map_err(serde::de::Error::custom)
-    }
 }
 
 impl Default for SharedChatPolicy {
@@ -84,11 +63,10 @@ pub fn observer_projection(value: &mut Value) {
     }
 }
 
-/// The generation that fences this chat's runs. The agent answers in every chat: a chat left
-/// switched off by the retired switch reads as active too.
+/// The generation that fences this chat's runs.
 pub fn participation_state(session: &Value) -> Value {
     let stored = &session["participation"];
-    json!({"active":true,"revision":stored["revision"].as_u64().unwrap_or(0),
+    json!({"revision":stored["revision"].as_u64().unwrap_or(0),
         "generation":stored["generation"].as_u64().unwrap_or(0)})
 }
 

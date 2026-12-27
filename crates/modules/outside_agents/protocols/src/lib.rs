@@ -112,8 +112,6 @@ pub enum Admitted {
     Run(String),
     /// The chat has live work or messages that wait; nothing was stored.
     Busy,
-    /// The person switched the agent off in this chat; nothing was stored.
-    AgentOff,
     /// The person stopped this outside agent, and this request lets it go on; nothing was stored.
     Held(String),
 }

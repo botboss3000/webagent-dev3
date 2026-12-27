@@ -190,7 +190,7 @@ impl<
                 .context(failure::Step::Authorization)?
             {
                 return Ok(
-                    json!({"status":"denied","output":"Agent is inactive or participation changed"}),
+                    json!({"status":"denied","output":"The chat changed since this run started"}),
                 );
             }
             // A direct call of an outside agent answers with its result, never a start notice.

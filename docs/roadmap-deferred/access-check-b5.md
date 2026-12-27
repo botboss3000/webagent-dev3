@@ -132,7 +132,7 @@ disagreements; counts since R1 on development, read 12-02 7:41AM): model_catalog
 Disagreements: 0 in every kind. Callers seen: administrator and member (one guest check).
 
 **Why three parts cannot be reached through the API.** Header: every writer of the session's
-status, agent or participation (archive, agent change; until 2026-12-26 also switching the agent off in a chat) stops or cancels the
+status, agent or participation (archive, agent change) stops or cancels the
 session's runs itself before any check sees the change. Participant: no writer was found that
 removes the running caller's own participant row without stopping its run. Platform:
 development has one platform catalog in ordinary use, and a publication there cannot be undone;

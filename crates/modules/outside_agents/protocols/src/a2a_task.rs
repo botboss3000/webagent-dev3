@@ -90,10 +90,7 @@ fn note(ask: &Ask) -> Option<String> {
             (None, Some("review" | "review_error")) => "The message was not accepted.".into(),
             (None, _) => "The work was stopped before it finished.".into(),
         },
-        State::Rejected => match ask.reason.as_deref() {
-            Some("agent_off") => "The person switched the agent off in this chat.".into(),
-            _ => "The message was not accepted.".into(),
-        },
+        State::Rejected => "The message was not accepted.".into(),
     })
 }
 

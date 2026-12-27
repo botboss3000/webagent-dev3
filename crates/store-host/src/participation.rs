@@ -346,7 +346,6 @@ impl ParticipationStoreExt for Store {
             result["run_id"] = Value::Null;
             result["review_id"] = Value::Null;
             result["queued"] = json!(queued);
-            result["agent_active"] = current["active"].clone();
         }
         // Typed in a direct chat (docs/outside-agents.md): it waits for the outside agent's next
         // answer, and an answered form ends the request that asked for it.

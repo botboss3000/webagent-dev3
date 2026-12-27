@@ -16,7 +16,7 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
         &store,
         "session:s",
         &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"active":true,"revision":1,"generation":1}}),
+                "participation":{"revision":1,"generation":1}}),
     )
     .await
     .unwrap();
@@ -100,7 +100,7 @@ async fn a_run_read_without_its_history_cannot_be_saved() {
         &store,
         "session:s",
         &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"active":true,"revision":1,"generation":1}}),
+                "participation":{"revision":1,"generation":1}}),
     )
     .await
     .unwrap();
@@ -155,7 +155,7 @@ async fn get_shared_on_a_miss_still_returns_the_history() {
         &store,
         "session:s",
         &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"active":true,"revision":1,"generation":1}}),
+                "participation":{"revision":1,"generation":1}}),
     )
     .await
     .unwrap();

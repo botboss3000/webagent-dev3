@@ -421,7 +421,7 @@ Whoever finds that too much removes the flag in `tool.json`, for the app's own a
 | direct chat | stored as the person's own row; **no run, no model**. Delivered with the next tool result, `check_request` or status read |
 
 Direct chat, exactly (H5b): in `send_message` (`message_admission.rs`) a chat with `outside_agent.way == "mcp_tools"` has no message queue and takes the path that stores a message
-without a run (kind `human_message`), the only use of that path, with the result `{"run_id":null,"agent_active":false,"delivered_to":"outside_agent"}`. `admit_shared_message_in` (`crates/store-host/src/participation.rs`) inserts the
+without a run (kind `human_message`), the only use of that path, with the result `{"run_id":null,"delivered_to":"outside_agent"}`. `admit_shared_message_in` (`crates/store-host/src/participation.rs`) inserts the
 `outside_messages` row in the same transaction. A form answered in a direct chat takes the same path and ends its request there. Only the words of the chat's own person are delivered; what somebody who joined the chat writes stays in the chat.
 `/compact` is refused: no model has a history there.
 

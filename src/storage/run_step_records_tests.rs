@@ -18,7 +18,7 @@ async fn fixture() -> (tempfile::TempDir, Store, Store) {
         .put(
             "session:s",
             &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"active":true,"revision":1,"generation":1}}),
+                "participation":{"revision":1,"generation":1}}),
         )
         .await
         .unwrap();
@@ -301,7 +301,7 @@ async fn a_late_save_writes_no_list_for_a_deleted_chat() {
         (
             "session:s".to_owned(),
             Some(json!({"id":"s","status":"deleted",
-                "participation":{"active":true,"revision":1,"generation":1}})),
+                "participation":{"revision":1,"generation":1}})),
         ),
         (record_key("s"), None),
     ] {
@@ -341,7 +341,7 @@ async fn the_single_session_check_still_refuses_archived_and_removed() {
 
     // The other process takes the agent out of the conversation.
     let mut session = api_store.get("session:s").await.unwrap().unwrap();
-    session["participation"] = json!({"active":false,"revision":2,"generation":2});
+    session["participation"] = json!({"revision":2,"generation":2});
     api_store.put("session:s", &session).await.unwrap();
     let mut removed = run.clone();
     removed["phase"] = json!("after removal");
@@ -349,7 +349,7 @@ async fn the_single_session_check_still_refuses_archived_and_removed() {
     assert!(refused.is_err(), "removed participant refused");
 
     // Taken back in (a new participation generation), the run that carries it saves.
-    session["participation"] = json!({"active":true,"revision":3,"generation":3});
+    session["participation"] = json!({"revision":3,"generation":3});
     api_store.put("session:s", &session).await.unwrap();
     run["participation_generation"] = json!(3);
     store

@@ -20,7 +20,7 @@ pub async fn shared_chat_policy(store: &StorageStore, agent: &str) -> Result<Sha
     if value["shared_chat"].is_null() {
         Ok(SharedChatPolicy::default())
     } else {
-        Ok(SharedChatPolicy::read(value["shared_chat"].clone())?)
+        Ok(serde_json::from_value(value["shared_chat"].clone())?)
     }
 }
 

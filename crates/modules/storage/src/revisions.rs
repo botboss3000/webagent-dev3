@@ -552,7 +552,7 @@ pub fn counted(key: &str) -> Option<(&'static str, &str)> {
 pub struct SessionHeader {
     pub status: Option<String>,
     pub agent_id: Option<String>,
-    /// The session's participation state (active, revision, generation) as JSON text.
+    /// The session's participation state (revision, generation) as JSON text.
     pub participation: String,
 }
 
@@ -563,7 +563,7 @@ impl SessionHeader {
         let participation = session
             .get("participation")
             .cloned()
-            .unwrap_or_else(|| serde_json::json!({"active":true,"revision":0,"generation":0}));
+            .unwrap_or_else(|| serde_json::json!({"revision":0,"generation":0}));
         Self {
             status: session["status"].as_str().map(str::to_owned),
             agent_id: session["agent_id"].as_str().map(str::to_owned),

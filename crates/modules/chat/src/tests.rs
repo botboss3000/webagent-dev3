@@ -728,6 +728,14 @@ mod shared {
         assert!(repo.directory(CHAT).await.unwrap().is_some());
     }
 
+    /// Stored settings may hold fields this version does not know; the agent still opens.
+    #[test]
+    fn a_stored_policy_with_an_unknown_field_is_read() {
+        let policy: crate::shared::SharedChatPolicy =
+            serde_json::from_value(json!({"shareable":true,"retired":false})).unwrap();
+        assert!(policy.shareable && !policy.help);
+    }
+
     #[tokio::test]
     async fn participation_generation_fences_runs_in_the_callers_transaction() {
         let dir = tempfile::tempdir().unwrap();
@@ -735,7 +743,7 @@ mod shared {
         put(
             &pool,
             "session:s",
-            &json!({"participation":{"active":true,"revision":1,"generation":2}}),
+            &json!({"participation":{"revision":1,"generation":2}}),
         )
         .await;
         let mut tx = pool.begin().await.unwrap();
@@ -753,7 +761,7 @@ mod shared {
         )
         .await
         .is_err());
-        assert_eq!(participation_state(&json!({}))["active"], true);
+        assert_eq!(participation_state(&json!({}))["generation"], 0);
         let mut observed = json!({"input":1,"approval":2,"content":"kept"});
         observer_projection(&mut observed);
         assert_eq!(observed, json!({"content":"kept"}));
@@ -890,10 +898,10 @@ mod session {
         let dir = tempfile::tempdir().unwrap();
         let pool = pool(dir.path()).await;
         put(&pool, "session:s", &json!({"id":"s","title":"Renamed","metadata_revision":3,"status":"active",
-            "participation":{"active":false,"revision":4,"generation":1},"main_chat":true,"parent_session_id":"p"})).await;
+            "participation":{"revision":4,"generation":1},"main_chat":true,"parent_session_id":"p"})).await;
         let mut tx = pool.begin().await.unwrap();
         let stale = json!({"id":"s","title":"Old","metadata_revision":1,"status":"active",
-            "participation":{"active":true,"revision":0,"generation":0},"checkpoint_through":7});
+            "participation":{"revision":0,"generation":0},"checkpoint_through":7});
         let merged = prepare_session_document(&TaggedCodec, &mut tx, "session:s", &stale, 50)
             .await
             .unwrap();

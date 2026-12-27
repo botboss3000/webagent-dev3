@@ -169,35 +169,6 @@ async fn only_the_owner_may_compact_a_shared_chat() {
     }
 }
 
-/// The agent can no longer be switched off for a chat: one left switched off, on an agent whose
-/// saved settings still start chats that way, answers.
-#[tokio::test]
-async fn a_chat_left_switched_off_answers() {
-    let (_root, app, requests, server) = answering().await;
-    share_chats(&app, true).await;
-    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
-        .fetch_one(&app.store.agent_pool)
-        .await
-        .unwrap();
-    let mut metadata = app.store.unseal(&raw).unwrap();
-    metadata["shared_chat"]["initial_active"] = json!(false);
-    sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id='shared_default'")
-        .bind(app.store.seal_agent(&metadata).unwrap())
-        .execute(&app.store.agent_pool)
-        .await
-        .unwrap();
-    let sid = conversation(&app).await;
-    let record = key("session", &sid);
-    let mut session = app.store.get(&record).await.unwrap().unwrap();
-    session["participation"] = json!({"active":false,"revision":1,"generation":1});
-    app.store.put(&record, &session).await.unwrap();
-    let id = queued(&app, &sid).await;
-    turn(&app, &id).await;
-    assert_eq!(app.run(&id).await.unwrap()["status"], "completed");
-    assert!(!requests.lock().await.is_empty());
-    server.abort();
-}
-
 /// Ids made for one chat, run or call, replaced so that two chats can be compared.
 fn without_ids(text: &str) -> String {
     let id = |c: char| c.is_ascii_hexdigit() || c == '-';
