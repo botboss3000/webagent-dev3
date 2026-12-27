@@ -15,6 +15,19 @@
   "config": {
     "settings": [
       {
+        "key": "browser",
+        "label": "Browser",
+        "type": "select",
+        "default": "server",
+        "options": [
+          {
+            "value": "server",
+            "label": "Server browser — the app's own private browser"
+          }
+        ],
+        "hint": "Which browser this agent's browser tools drive. Only the server browser is available for now."
+      },
+      {
         "key": "sign_in_app",
         "label": "Sign in to WebAgent",
         "type": "boolean",

@@ -568,6 +568,10 @@ mod optional_settings_schema_tests {
         webagent_abilities::catalog_testing::optional_settings_schema_tests::optional_schema_enforces_full_declared_types_keys_and_numeric_bounds::<crate::abilities::NativeHost>();
     }
     #[test]
+    fn missing_settings_get_their_defaults_and_nothing_else_changes() {
+        webagent_abilities::catalog_testing::optional_settings_schema_tests::missing_settings_get_their_defaults_and_nothing_else_changes::<crate::abilities::NativeHost>();
+    }
+    #[test]
     fn malformed_optional_declarations_fail_closed() {
         webagent_abilities::catalog_testing::optional_settings_schema_tests::malformed_optional_declarations_fail_closed::<crate::abilities::NativeHost>();
     }

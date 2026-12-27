@@ -323,6 +323,16 @@ impl<
             .chat
             .live_access(self.store.records(), self.caller(), sid, agent)
             .await?;
+        // A call asked about in one browser never runs in the other: the chat's browser must
+        // still be the one its card was shown for.
+        if !access::browser_choice::same_browser(
+            name,
+            pending["browser"].as_str(),
+            access::browser_choice::effective(&visibility),
+        ) && pending.get("browser").is_some()
+        {
+            return Ok(false);
+        }
         let decision = self
             .live_tool_decision(&access, name, &visibility, &state, &run["loaded_abilities"])
             .for_execution_mode(&mode)
@@ -352,6 +362,12 @@ impl<
     ) -> Result<Option<Value>> {
         use access::saved_approvals as saved;
         let name = pending["name"].as_str().unwrap_or("").to_owned();
+        // A Browser Control call about to ask records the browser it is asked for, so its
+        // approval never runs in the other browser (`live_tool_allowed`).
+        let browser = access::browser_choice::effective(visibility);
+        if access::browser_choice::own_name(&name).is_some() {
+            pending["browser"] = json!(access::browser_choice::label(browser));
+        }
         let settings = access.saved_approvals;
         let owner = self.store.current_user_id();
         let critical =
@@ -391,17 +407,19 @@ impl<
         let abilities =
             self.abilities
                 .tool_abilities(&name, visibility, state, &run["loaded_abilities"]);
-        // None is saved or used while the chat's browser is unknown; keeping approvals apart per
-        // browser in the saved entry is planned (B2b).
-        let browser = access::browser_choice::effective(visibility);
+        // None is saved or used while the chat's browser is unknown, and an approval for one
+        // browser never matches a call in the other (`saved_approvals::browser_of`).
         let Some(kept_as) = access::browser_choice::approval_name(&name, browser) else {
             return Ok(None);
         };
         let fingerprint = access.tool_permission_fingerprint(&kept_as, &abilities);
         // A messaging approval fixes the destination and delivery; the words stay free.
         let free: &[&str] = if messaging { &saved::MESSAGE_ARGS } else { &[] };
-        pending["remember"] =
-            json!({"agent_wide":settings.agent_wide,"fingerprint":fingerprint,"free":free});
+        // The browser the approval is for: only the own browser is recorded (older entries and
+        // every other tool are server entries).
+        let browser = (kept_as != name).then_some("own");
+        pending["remember"] = json!({"agent_wide":settings.agent_wide,"fingerprint":fingerprint,
+            "free":free,"browser":browser});
         if crate::tools::retry_guard::needs_specific_approval(pending) {
             return Ok(None);
         }
@@ -415,6 +433,7 @@ impl<
             session_id: run["session_id"].as_str().unwrap_or(""),
             owner,
             fingerprint: &fingerprint,
+            browser,
             settings,
         };
         Ok(saved::find(&doc, &call).cloned())
@@ -448,6 +467,29 @@ impl<
         visibility: &Value,
         gate: &webagent_abilities::ToolGate,
     ) -> access::ToolDecision {
+        let browser = access::browser_choice::effective(visibility);
+        self.tool_decision_for_browser(access, name, visibility, gate, browser)
+    }
+    /// `live_tool_decision_gated` for a tool list: the browser comes from the setting alone
+    /// (`browser_choice::listing`), so the offered tools do not change during a chat.
+    pub fn live_tool_listing_gated(
+        &self,
+        access: &LiveAccess,
+        name: &str,
+        visibility: &Value,
+        gate: &webagent_abilities::ToolGate,
+    ) -> access::ToolDecision {
+        let browser = access::browser_choice::listing(visibility);
+        self.tool_decision_for_browser(access, name, visibility, gate, browser)
+    }
+    fn tool_decision_for_browser(
+        &self,
+        access: &LiveAccess,
+        name: &str,
+        visibility: &Value,
+        gate: &webagent_abilities::ToolGate,
+        browser: access::browser_choice::Browser,
+    ) -> access::ToolDecision {
         // Administrator tools serve only Administrator-role accounts, whatever the agent,
         // tier or level grants.
         if self.abilities.administrator_tool(name) && !access.principal.administrator() {
@@ -465,7 +507,6 @@ impl<
             access.tool_decision_for_abilities(name, ability_ids, available, visible);
         // A Browser Control call is decided for the browser the chat uses (never looser than
         // the server browser's decision).
-        let browser = access::browser_choice::effective(visibility);
         let permission = access::browser_choice::decide(name, browser, decision.permission);
         if permission != decision.permission {
             decision = access::ToolDecision {
@@ -523,9 +564,8 @@ impl<
             let ability_ids = self
                 .abilities
                 .tool_abilities(name, visibility, state, loaded);
-            access
-                .tool_decision_for_abilities(name, &ability_ids, available, true)
-                .offered()
+            let decision = access.tool_decision_for_abilities(name, &ability_ids, available, true);
+            listed_for_browser(name, visibility, decision)
         });
         !tools.is_empty()
     }
@@ -536,6 +576,7 @@ impl<
         &self,
         access: &LiveAccess,
         entry: &mut Value,
+        visibility: &Value,
         gates: &std::collections::BTreeMap<String, webagent_abilities::ToolGate>,
     ) -> bool {
         let id = entry["id"].as_str().unwrap_or("");
@@ -551,9 +592,9 @@ impl<
                 return false;
             }
             let gate = gates.get(name).cloned().unwrap_or_default();
-            access
-                .tool_decision_for_abilities(name, &gate.abilities, gate.available, true)
-                .offered()
+            let decision =
+                access.tool_decision_for_abilities(name, &gate.abilities, gate.available, true);
+            listed_for_browser(name, visibility, decision)
         });
         !tools.is_empty()
     }
@@ -625,4 +666,13 @@ pub fn count_tool_use(run: &mut Value, tool: &str, field: &str) {
     }
     let slot = &mut run["_tool_use"][tool][field];
     *slot = json!(slot.as_u64().unwrap_or(0) + 1);
+}
+
+/// Whether a listed tool stays in an ability entry: offered, and for a Browser Control tool
+/// not off for the browser the list is offered for (`browser_choice::listing`).
+fn listed_for_browser(name: &str, visibility: &Value, decision: access::ToolDecision) -> bool {
+    let browser = access::browser_choice::listing(visibility);
+    decision.offered()
+        && access::browser_choice::decide(name, browser, decision.permission)
+            != access::Permission::Off
 }

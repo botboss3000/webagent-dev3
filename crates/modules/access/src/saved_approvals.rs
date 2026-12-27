@@ -134,6 +134,10 @@ pub struct NewEntry<'a> {
     pub agent_id: &'a str,
     pub owner: &'a str,
     pub fingerprint: &'a str,
+    /// `Some("own")` for an approval given for the person's own browser; `None` otherwise
+    /// (`browser_choice::approval_name`). Only an own-browser entry records it, so entries saved
+    /// before it existed stay server entries.
+    pub browser: Option<&'a str>,
     pub created_ms: u64,
     /// Arguments left free whatever their length (`MESSAGE_ARGS` for messaging tools).
     pub always_free: &'a [String],
@@ -166,11 +170,15 @@ impl NewEntry<'_> {
         } else {
             (Value::Null, Value::Null)
         };
-        json!({"id":self.id,"tool":self.tool,
+        let mut entry = json!({"id":self.id,"tool":self.tool,
             "match":if self.choice.values {"values"} else {"any"},"fixed":fixed,"free":free,
             "reach":if self.choice.agent_wide {"agent"} else {"chat"},
             "session_id":self.session_id,"agent_id":self.agent_id,"owner":self.owner,
-            "permission_fingerprint":self.fingerprint,"via":"card","created_ms":self.created_ms})
+            "permission_fingerprint":self.fingerprint,"via":"card","created_ms":self.created_ms});
+        if let Some(browser) = self.browser {
+            entry["browser"] = json!(browser);
+        }
+        entry
     }
 }
 
@@ -182,6 +190,7 @@ pub fn add(doc: &Value, entry: Value) -> Value {
         ["tool", "match", "fixed", "reach"]
             .iter()
             .all(|field| other[field] == entry[field])
+            && browser_of(other) == browser_of(&entry)
             && (entry["reach"] == "agent" || other["session_id"] == entry["session_id"])
     };
     let mut entries: Vec<Value> = doc["entries"]
@@ -202,7 +211,26 @@ pub struct Call<'a> {
     pub owner: &'a str,
     /// The tool's permission fingerprint now (`LiveAccess::tool_permission_fingerprint`).
     pub fingerprint: &'a str,
+    /// The browser the call drives, as [`NewEntry::browser`] records it.
+    pub browser: Option<&'a str>,
     pub settings: Settings,
+}
+
+/// The browser an entry was approved for: `own`, or `server` for every other entry, those
+/// saved before entries recorded it included.
+pub fn browser_of(entry: &Value) -> &str {
+    entry["browser"].as_str().unwrap_or("server")
+}
+
+/// The permission name an entry was approved under: `own_<tool>` for an own-browser entry,
+/// so its lapse check (`view`) compares the own browser's permission.
+pub fn permission_name(entry: &Value) -> String {
+    let tool = entry["tool"].as_str().unwrap_or("");
+    if browser_of(entry) == "own" {
+        format!("own_{tool}")
+    } else {
+        tool.to_owned()
+    }
 }
 
 /// Whether `entry` lets `call` run without asking. An entry whose fingerprint differs has
@@ -212,6 +240,8 @@ pub fn matches(entry: &Value, call: &Call<'_>) -> bool {
         || entry["tool"] != call.tool
         || entry["owner"] != call.owner
         || entry["permission_fingerprint"] != call.fingerprint
+        // An approval for one browser never lets a call in the other run.
+        || browser_of(entry) != call.browser.unwrap_or("server")
     {
         return false;
     }
@@ -261,8 +291,7 @@ pub fn view(doc: &Value, owner: &str, current: &dyn Fn(&str) -> Option<String>) 
                 .iter()
                 .filter(|entry| entry["owner"] == owner)
                 .map(|entry| {
-                    let tool = entry["tool"].as_str().unwrap_or("");
-                    let lapsed = current(tool)
+                    let lapsed = current(&permission_name(entry))
                         .is_none_or(|fingerprint| entry["permission_fingerprint"] != fingerprint);
                     let mut shown = entry.clone();
                     shown["lapsed"] = json!(lapsed);
@@ -332,6 +361,7 @@ mod tests {
             agent_id: "shared_default",
             owner: "admin",
             fingerprint: "fp",
+            browser: None,
             created_ms: 1,
             always_free: &[],
         }
@@ -345,8 +375,76 @@ mod tests {
             session_id,
             owner: "admin",
             fingerprint: "fp",
+            browser: None,
             settings: Settings::default(),
         }
+    }
+
+    #[test]
+    fn an_approval_counts_only_in_the_browser_it_was_given_for() {
+        let args = json!({"action":"click","ref":"e1"});
+        let saved = |browser: Option<&str>| {
+            NewEntry {
+                id: "e1",
+                choice: Choice {
+                    values: false,
+                    agent_wide: false,
+                },
+                tool: "browser_input",
+                args: &args,
+                session_id: "s1",
+                agent_id: "a1",
+                owner: "admin",
+                fingerprint: "fp",
+                browser,
+                created_ms: 1,
+                always_free: &[],
+            }
+            .to_value()
+        };
+        let call = |browser: Option<&'static str>| Call {
+            tool: "browser_input",
+            args: &args,
+            session_id: "s1",
+            owner: "admin",
+            fingerprint: "fp",
+            browser,
+            settings: Settings::default(),
+        };
+        let own = saved(Some("own"));
+        let server = saved(None);
+        assert!(!matches(&own, &call(None)), "own does not match server");
+        assert!(
+            !matches(&server, &call(Some("own"))),
+            "server does not match own"
+        );
+        assert!(matches(&own, &call(Some("own"))));
+        assert!(matches(&server, &call(None)));
+        // An entry saved before entries recorded a browser is a server entry.
+        let mut older = server.clone();
+        older.as_object_mut().unwrap().remove("browser");
+        assert!(server.get("browser").is_none());
+        assert!(matches(&older, &call(None)));
+        assert!(!matches(&older, &call(Some("own"))));
+        // The same approval for each browser is kept as two entries.
+        let doc = add(&add(&Value::Null, server), own);
+        assert_eq!(doc["entries"].as_array().unwrap().len(), 2);
+        // The page checks an own entry against the own browser's permission.
+        assert_eq!(permission_name(&doc["entries"][1]), "own_browser_input");
+        assert_eq!(permission_name(&doc["entries"][0]), "browser_input");
+        let reapproved = edit(
+            &doc,
+            "admin",
+            "e1",
+            Edit::Reapprove("fp2".into()),
+            Settings::default(),
+        )
+        .unwrap();
+        assert!(reapproved["entries"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|e| browser_of(e) == "own"));
     }
 
     #[test]
@@ -482,6 +580,7 @@ mod tests {
             agent_id: "shared_default",
             owner: "admin",
             fingerprint: "fp",
+            browser: None,
             created_ms: 1,
             always_free: &free,
         }
@@ -494,6 +593,7 @@ mod tests {
             session_id: "s1",
             owner: "admin",
             fingerprint: "fp",
+            browser: None,
             settings: Settings::default(),
         };
         assert!(matches(&e, &call2));

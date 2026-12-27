@@ -1799,6 +1799,16 @@ async fn settings_write(
             keep_admin_only(&mut body.settings, &value["settings"][&ability], admin_only);
         }
     }
+    // A setting the save leaves out keeps its stored value, else its default (catalog.rs
+    // `fill_missing_settings`), so settings saved before a newer setting was declared stay
+    // writable; nothing sent is replaced and unknown keys are still refused.
+    if !matches!(ability.as_str(), "git_control" | "optimization") {
+        app.abilities.fill_missing_settings(
+            &ability,
+            &mut body.settings,
+            &value["settings"][&ability],
+        );
+    }
     let valid = match ability.as_str() {
         "git_control" => body.settings.as_object().is_some_and(|m| {
             m.len() == 1 && m.get("notify_repo_changes").is_some_and(Value::is_boolean)
@@ -1897,6 +1907,86 @@ async fn add_browser_site(
     .await?;
     Ok(true)
 }
+#[cfg(test)]
+mod settings_fill_tests {
+    use super::*;
+
+    fn revision(value: &Value) -> u64 {
+        value["revision"].as_u64().unwrap()
+    }
+
+    /// A save that leaves a setting out keeps it as saved, and settings saved before a newer
+    /// setting was declared (or none at all) still take an allowed site.
+    #[tokio::test]
+    async fn a_left_out_setting_keeps_its_saved_value_and_old_settings_take_a_site() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let caller = app.store.current_user_id().to_owned();
+        let identity = json!({"_user_id": caller});
+        let ability = webagent_browser::SERVER_ABILITY;
+        let path = ("shared_default".to_owned(), ability.to_owned());
+        let put = |settings: Value, expected_revision: u64| {
+            settings_set(
+                State(app.clone()),
+                Extension(identity.clone()),
+                Path(path.clone()),
+                Json(SettingsBody {
+                    expected_revision,
+                    settings,
+                }),
+            )
+        };
+        // No stored settings at all: adding a site stores the defaults with it.
+        assert!(
+            save_browser_site(&app, &caller, "shared_default", "a.example")
+                .await
+                .unwrap()
+        );
+        let stored = app.store.agent_abilities().await.unwrap();
+        assert_eq!(stored["settings"][ability]["allow_sites"], "a.example");
+        assert_eq!(stored["settings"][ability]["browser"], "server");
+        assert_eq!(stored["settings"][ability]["sign_in_app"], true);
+        // A value away from its default survives a save that leaves it out.
+        let mut full = stored["settings"][ability].clone();
+        full["sign_in_app"] = json!(false);
+        put(full, revision(&stored)).await.unwrap();
+        let stored = app.store.agent_abilities().await.unwrap();
+        put(json!({"allow_sites":"b.example"}), revision(&stored))
+            .await
+            .unwrap();
+        let stored = app.store.agent_abilities().await.unwrap();
+        assert_eq!(stored["settings"][ability]["sign_in_app"], false);
+        assert_eq!(stored["settings"][ability]["allow_sites"], "b.example");
+        // An unknown key is still refused.
+        let refused = put(json!({"unreviewed":true}), revision(&stored))
+            .await
+            .unwrap_err();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        // Saved before `browser` was declared: three keys only.
+        let mut old = stored.clone();
+        old["settings"][ability] =
+            json!({"sign_in_app":false,"allow_sites":"b.example","block_sites":""});
+        app.store
+            .save_agent_abilities(&old, revision(&stored))
+            .await
+            .unwrap();
+        assert!(
+            save_browser_site(&app, &caller, "shared_default", "c.example")
+                .await
+                .unwrap()
+        );
+        let stored = app.store.agent_abilities().await.unwrap();
+        let settings = &stored["settings"][ability];
+        assert_eq!(settings["allow_sites"], "b.example\nc.example");
+        assert_eq!(settings["sign_in_app"], false);
+        assert_eq!(settings["browser"], "server");
+        assert!(
+            allow_browser_site(&app, &identity, "shared_default", "d.example")
+                .await
+                .unwrap()
+        );
+    }
+}
+
 #[cfg(test)]
 mod optimization_settings_authority_tests {
     use super::*;
@@ -2110,7 +2200,7 @@ mod optional_package_settings_authority_tests {
         .unwrap_err();
         assert_eq!(stale.0, StatusCode::CONFLICT);
         let mut invalid = configured.clone();
-        invalid.as_object_mut().unwrap().remove("require_approval");
+        invalid["require_approval"] = json!("yes");
         let malformed = settings_set(
             State(app.clone()),
             Extension(identity),

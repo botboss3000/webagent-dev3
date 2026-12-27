@@ -458,6 +458,23 @@ impl LiveAccess {
     /// Every permission input behind one tool's decision for this caller: tier, agent, level
     /// and each providing ability. A saved approval stores it and lapses when it differs.
     pub fn tool_permission_fingerprint(&self, name: &str, ability_ids: &[String]) -> String {
+        // An own-browser name (`browser_choice::approval_name`) is decided by its own permission
+        // capped by the server tool's, so both count, and the `own:` prefix keeps it apart from
+        // every server fingerprint. Server names keep their earlier fingerprint, so nothing lapses.
+        if let Some(tool) = name
+            .strip_prefix("own_")
+            .filter(|tool| crate::browser_choice::SHARED_TOOLS.contains(tool))
+        {
+            return format!(
+                "own:{}|{}",
+                self.permission_inputs(name, ability_ids),
+                self.permission_inputs(tool, ability_ids)
+            );
+        }
+        self.permission_inputs(name, ability_ids)
+    }
+
+    fn permission_inputs(&self, name: &str, ability_ids: &[String]) -> String {
         let abilities: Vec<String> = ability_ids
             .iter()
             .map(|id| {

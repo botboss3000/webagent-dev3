@@ -4,14 +4,13 @@
 //! An agent's `browser_control` setting `browser` is `server`, `own` or `both`. Under `both`
 //! the chat's own record (`browser_control_chat:<sid>`) picks one; with no record the browser
 //! is unknown and a call is decided by the stricter of the two browsers' permissions. A shared
-//! tool decided for the own browser is decided under its own name (`own_browser_read`, ...), so
-//! once B2b adds own-browser permissions and per-browser saved approvals, one browser's never
-//! counts for the other.
+//! tool decided for the own browser is decided under its own name (`own_browser_read`, ...), and
+//! a saved approval keeps the browser it was given for, so one browser's never counts for the
+//! other.
 //!
-//! Since B2a only the server browser exists. The setting itself is planned (B2b); a missing
-//! setting means the server browser, so every call keeps its own name and nothing is decided
-//! differently yet. Keeping saved approvals apart per browser is planned too (B2b); today none
-//! is saved or used while the browser is unknown.
+//! Since B2b-1 the setting exists but offers only the server browser (a missing setting means
+//! the server browser too), so every call keeps its own name and nothing is decided differently
+//! yet. No saved approval is saved or used while the browser is unknown.
 
 use crate::Permission;
 use serde_json::Value;
@@ -58,9 +57,36 @@ pub fn effective(visibility: &Value) -> Browser {
     }
 }
 
+/// The browser a tool list is offered for: `own` under the `own` setting, otherwise the server.
+/// It never reads the chat's record, so the offered tools do not change during a chat; under
+/// `both` a tool the server browser has is listed and each call is decided for its browser.
+pub fn listing(visibility: &Value) -> Browser {
+    if visibility["settings"][ABILITY]["browser"] == "own" {
+        Browser::Own
+    } else {
+        Browser::Server
+    }
+}
+
 /// Whether the chat's record decides the browser: only under the `both` setting.
 pub fn reads_chat_record(visibility: &Value) -> bool {
     visibility["settings"][ABILITY]["browser"] == "both"
+}
+
+/// The name a pending call records for the browser it was decided for.
+pub fn label(browser: Browser) -> &'static str {
+    match browser {
+        Browser::Server => "server",
+        Browser::Own => "own",
+        Browser::Unknown => "unknown",
+    }
+}
+
+/// Whether a pending call decided for `recorded` (its `label`, absent for a call decided
+/// before calls recorded one, which was the server browser) may run in `now`: only in the same
+/// browser, so an approval given for one browser never runs in the other.
+pub fn same_browser(tool: &str, recorded: Option<&str>, now: Browser) -> bool {
+    own_name(tool).is_none() || recorded.unwrap_or("server") == label(now)
 }
 
 /// Copy the chat's browser record (as stored, or `None`) into `visibility`, where
@@ -119,8 +145,8 @@ pub fn decide(tool: &str, browser: Browser, server: Permission) -> Permission {
 }
 
 /// The name a saved approval of `tool` is decided under for `browser`; `None` while the
-/// browser is unknown, when none is saved or used. Storing this name in the saved entry, so an
-/// approval in one browser never matches the other, is planned (B2b).
+/// browser is unknown, when none is saved or used. The saved entry records the browser, so an
+/// approval in one browser never matches the other (`saved_approvals::matches`).
 pub fn approval_name(tool: &str, browser: Browser) -> Option<String> {
     match (own_name(tool), browser) {
         (None, _) | (Some(_), Browser::Server) => Some(tool.to_owned()),
@@ -165,6 +191,9 @@ mod tests {
         assert_eq!(effective(&with(Some("nonsense"), None)), Browser::Server);
         assert_eq!(effective(&json!(null)), Browser::Server);
         assert!(reads_chat_record(&with(Some("both"), None)));
+        assert_eq!(listing(&with(Some("own"), None)), Browser::Own);
+        assert_eq!(listing(&with(Some("both"), Some("own"))), Browser::Server);
+        assert_eq!(listing(&with(None, None)), Browser::Server);
         assert!(!reads_chat_record(&with(Some("own"), None)));
         assert!(!reads_chat_record(&with(None, None)));
     }
@@ -212,6 +241,21 @@ mod tests {
             approval_name("file_read", Browser::Unknown).as_deref(),
             Some("file_read")
         );
+    }
+
+    #[test]
+    fn a_call_runs_only_in_the_browser_it_was_decided_for() {
+        assert!(same_browser("browser_input", Some("own"), Browser::Own));
+        assert!(!same_browser("browser_input", Some("server"), Browser::Own));
+        assert!(!same_browser("browser_input", Some("own"), Browser::Server));
+        assert!(!same_browser(
+            "browser_input",
+            Some("unknown"),
+            Browser::Own
+        ));
+        assert!(same_browser("browser_input", None, Browser::Server));
+        assert!(!same_browser("browser_input", None, Browser::Own));
+        assert!(same_browser("file_write", Some("own"), Browser::Server));
     }
 
     #[test]

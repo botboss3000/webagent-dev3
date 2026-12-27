@@ -87,8 +87,10 @@ occurrences by the argument and rule rather than by the tool name.
   `set_execution_mode`, agent messaging in a run an agent message started, another user's
   credential, another person's run, any run while other people are in the chat
   ([shared-conversations.md](shared-conversations.md)), or a Browser Control call while the chat's browser is
-  unknown. Keeping Browser Control approvals apart per browser is planned (B2b,
-  [roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)). Repeat,
+  unknown. A Browser Control approval counts only in the browser it was given for: an own-browser
+  entry records `browser: own` and an `own:` fingerprint, an entry without it is a server entry, and a
+  call asked about in one browser never runs in the other
+  ([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)). Repeat,
   separate-action and guard confirmations still ask, but may offer Remember. An Off permission is never
   changed.
 - *Lapse.* When the tool's permission inputs change, the fingerprint differs: the entry is

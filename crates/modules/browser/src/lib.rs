@@ -362,7 +362,8 @@ pub const OTHER_OWNER_TABS: &str = "Listing and closing the browser's agent tabs
 /// One `browser_extension_action` on another owner's agent (PERSONAL-REACH). The extension's
 /// agent tabs are shared by all the person's agents; it tells apart only tabs opened by
 /// `confined` calls (0.7.2), not which agent opened one, so a page action here reaches only a
-/// tab this chat's own `open` returned. `opened`
+/// tab this chat's own `open` returned or that the extension adopted for it from that chat's own
+/// action (`adopted_tabs`). `opened`
 /// holds those, newest last, as `{tab, device, boot}`, already narrowed to the browser runs
 /// still live (a browser restart numbers tabs again). Gives the arguments to send, with `tab`
 /// filled in, and the `{device, boot}` the call is pinned to (none for `open`), or the refusal.
@@ -460,6 +461,19 @@ pub fn open(call: &Value, at: u64) -> bool {
         Some("offered") => at > since(call, "offered") + LEASE_SECS,
         _ => false,
     }
+}
+
+/// The tabs an extension result says became the agent's: `new_tabs` entries with
+/// `"adopted": true` and a tab id (extension 0.9.0). An entry the person kept
+/// (`"adopted": false`, Firefox popups included, which have no tab) is never one of them.
+pub fn adopted_tabs(output: &Value) -> Vec<i64> {
+    output["new_tabs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|entry| entry["adopted"] == true)
+        .filter_map(|entry| entry["tab"].as_i64())
+        .collect()
 }
 
 /// A call the waiting tool has already given up on, or a finished one kept past the window
@@ -932,5 +946,25 @@ mod tests {
         assert!(!pin_admits(&pin, "laptop", Some("b2")));
         assert!(!pin_admits(&pin, "laptop", None));
         assert!(pin_admits(&Value::Null, "desktop", None));
+    }
+}
+
+#[cfg(test)]
+mod adopted_tabs_tests {
+    use super::adopted_tabs;
+    use serde_json::json;
+
+    #[test]
+    fn only_adopted_tabs_with_an_id_are_kept() {
+        let output = json!({"new_tabs":[
+            {"tab":7,"url":"https://a.example/","title":"A","adopted":true,"current":false},
+            {"tab":8,"host":"b.example","adopted":false,"note":"not on the list"},
+            {"adopted":false,"note":"The page opened a popup window; ..."},
+            {"tab":"9","adopted":true},
+            {"url":"https://c.example/","adopted":true}
+        ]});
+        assert_eq!(adopted_tabs(&output), vec![7]);
+        assert!(adopted_tabs(&json!({})).is_empty());
+        assert!(adopted_tabs(&json!({"new_tabs":"x"})).is_empty());
     }
 }

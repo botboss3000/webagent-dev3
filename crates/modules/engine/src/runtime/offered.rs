@@ -88,7 +88,7 @@ where
                 access.tool_decision(name, true, true).permission != access::Permission::Off
             } else {
                 let gate = gates.get(name).cloned().unwrap_or_default();
-                app.live_tool_decision_gated(access, name, visibility, &gate)
+                app.live_tool_listing_gated(access, name, visibility, &gate)
                     .offered()
             }
         })

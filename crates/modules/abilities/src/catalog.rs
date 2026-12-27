@@ -1639,6 +1639,33 @@ impl<H: Host> Catalog<H> {
             .map(|ability| (ability.id.as_str(), ability.name.as_str()))
     }
 
+    /// Give `settings` every setting ability `id` declares but it lacks: its value in `stored`
+    /// (the settings saved now) when there is one, else its declared default. A value `settings`
+    /// holds is never replaced and an unknown key stays, so [`Self::validate_optional_settings`]
+    /// still refuses it; a save that leaves a setting out keeps it as saved, and settings saved
+    /// before a setting was declared stay writable. Not an object, or an undeclared ability:
+    /// unchanged.
+    pub fn fill_missing_settings(&self, id: &str, settings: &mut Value, stored: &Value) {
+        let Some(ability) = self.abilities.iter().find(|ability| ability.id == id) else {
+            return;
+        };
+        let (Some(declarations), Some(values)) = (
+            ability.config["settings"].as_array(),
+            settings.as_object_mut(),
+        ) else {
+            return;
+        };
+        for declaration in declarations {
+            if let (Some(key), Some(default)) =
+                (declaration["key"].as_str(), declaration.get("default"))
+            {
+                values
+                    .entry(key.to_owned())
+                    .or_insert_with(|| stored.get(key).unwrap_or(default).clone());
+            }
+        }
+    }
+
     /// Optional package configuration is editable independently of installation.
     /// This metadata validator grants neither executable tools nor tenant authority.
     pub fn validate_optional_settings(&self, id: &str, settings: &Value) -> Option<bool> {
@@ -4032,6 +4059,63 @@ pub mod registered_tests {
                 catalog.validate_optional_settings("codebase_admin", &settings),
                 Some(false)
             );
+        }
+
+        pub fn missing_settings_get_their_defaults_and_nothing_else_changes<H: crate::TestHost>() {
+            let catalog = catalog::<H>();
+            let full = defaults::<H>(&catalog);
+            let keys: Vec<String> = full.as_object().unwrap().keys().cloned().collect();
+            assert!(keys.len() > 1, "the fixture needs two settings");
+            // Saved before the last setting was declared: one key short, first value changed.
+            let mut older = full.clone();
+            older.as_object_mut().unwrap().remove(&keys[keys.len() - 1]);
+            let first = keys[..keys.len() - 1]
+                .iter()
+                .find(|key| full[key.as_str()].is_boolean())
+                .expect("the fixture needs a boolean setting");
+            let changed = json!(!full[first.as_str()].as_bool().unwrap());
+            older[first.as_str()] = changed.clone();
+            assert_eq!(
+                catalog.validate_optional_settings("automation", &older),
+                Some(false)
+            );
+            catalog.fill_missing_settings("automation", &mut older, &Value::Null);
+            assert_eq!(
+                catalog.validate_optional_settings("automation", &older),
+                Some(true)
+            );
+            assert_eq!(
+                older[first.as_str()],
+                changed,
+                "a stored value is never replaced"
+            );
+            assert_eq!(older[&keys[keys.len() - 1]], full[&keys[keys.len() - 1]]);
+            // Nothing stored at all: every default.
+            let mut empty = json!({});
+            catalog.fill_missing_settings("automation", &mut empty, &Value::Null);
+            assert_eq!(empty, full);
+            // An unknown key stays and is still refused.
+            let mut unknown = json!({"unreviewed_setting": true});
+            catalog.fill_missing_settings("automation", &mut unknown, &Value::Null);
+            assert_eq!(unknown["unreviewed_setting"], json!(true));
+            assert_eq!(
+                catalog.validate_optional_settings("automation", &unknown),
+                Some(false)
+            );
+            // Not an object, or an undeclared ability: unchanged.
+            let mut null = Value::Null;
+            catalog.fill_missing_settings("automation", &mut null, &Value::Null);
+            assert_eq!(null, Value::Null);
+            // A setting the save leaves out keeps its stored value, not the default.
+            let mut stored = full.clone();
+            stored[first.as_str()] = changed.clone();
+            let mut partial = full.clone();
+            partial.as_object_mut().unwrap().remove(first.as_str());
+            catalog.fill_missing_settings("automation", &mut partial, &stored);
+            assert_eq!(partial[first.as_str()], changed, "the stored value is kept");
+            let mut other = json!({});
+            catalog.fill_missing_settings("unknown", &mut other, &Value::Null);
+            assert_eq!(other, json!({}));
         }
 
         pub fn malformed_optional_declarations_fail_closed<H: crate::TestHost>() {

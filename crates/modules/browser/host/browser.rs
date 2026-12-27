@@ -2194,14 +2194,20 @@ pub(crate) async fn execute(
             // Page text, titles and addresses come from outside: labelled like Browser
             // Control's results.
             Some("replied") => {
-                if !whole && args["action"] == "open" {
-                    if let (Some(tab), Some(device), Some(boot)) = (
-                        doc["output"]["tab"].as_i64(),
-                        doc["device"].as_str(),
-                        doc["boot"].as_str(),
-                    ) {
-                        let entry = json!({"tab":tab,"device":device,"boot":boot});
-                        remember_opened(app, &user, &opened_key, entry).await?;
+                if !whole {
+                    // A confined chat may use the tabs it opened and the ones its clicks opened
+                    // that the extension gave it (`adopted`); never a tab the person kept.
+                    let mut tabs = rules::adopted_tabs(&doc["output"]);
+                    if args["action"] == "open" {
+                        tabs.extend(doc["output"]["tab"].as_i64());
+                    }
+                    if let (Some(device), Some(boot)) =
+                        (doc["device"].as_str(), doc["boot"].as_str())
+                    {
+                        for tab in tabs {
+                            let entry = json!({"tab":tab,"device":device,"boot":boot});
+                            remember_opened(app, &user, &opened_key, entry).await?;
+                        }
                     }
                 }
                 return Ok(json!({"status":"success","output":doc["output"],

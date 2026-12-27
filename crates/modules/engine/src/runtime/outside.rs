@@ -250,10 +250,18 @@ impl<
             let name = tool["name"].as_str().unwrap_or_default().to_owned();
             let gate = gates.get(&name).cloned().unwrap_or_default();
             // Decides for core tools too.
-            let decision = self
+            let mut decision = self
                 .live_tool_decision_gated(&access, &name, &visibility, &gate)
                 .for_execution_mode(&mode)
                 .for_schedule_approval(&mode, &name, &json!({}));
+            // Outside agents never drive a person's own browser (until B5): a browser tool is
+            // off unless the agent's chats use the server browser.
+            if access::browser_choice::own_name(&name).is_some()
+                && access::browser_choice::effective(&visibility)
+                    != access::browser_choice::Browser::Server
+            {
+                decision.permission = access::Permission::Off;
+            }
             let held = Self::guard_mode(&name, &visibility["settings"], warn_only);
             let to_auto = name == "set_execution_mode" && mode["execution_mode"] != "auto";
             let definition = tool_definitions::get(&name);

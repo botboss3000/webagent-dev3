@@ -4195,7 +4195,9 @@ impl<
                 let mut entries =
                     app.abilities
                         .catalog_with_in(&visibility, &ability_state, &presence);
-                entries.retain_mut(|entry| app.filter_ability_entry_gated(&access, entry, &gates));
+                entries.retain_mut(|entry| {
+                    app.filter_ability_entry_gated(&access, entry, &visibility, &gates)
+                });
                 let mut guidance_blocks = app.abilities.capability_guidance_in(
                     &entries,
                     &schemas,

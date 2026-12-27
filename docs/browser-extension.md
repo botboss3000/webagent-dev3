@@ -66,9 +66,9 @@ download's files; the install page and `build.mjs` pack the same bytes.
   Otherwise it stays open as the person's (it may be their sign-in or payment window), is never closed
   and is reported with its host only. The result lists it in `new_tabs` (`adopted`, and `current: true`
   when it became the current tab). For another owner's agent (`confined`) it is recorded with that
-  agent's tabs, never the person's own agents' current tab; the server pins such a chat to tabs its
-  own `open` returned, so it cannot act in that tab yet (Planned with lane B: the server records
-  `new_tabs`).
+  agent's tabs, never the person's own agents' current tab; the server records such a tab with that chat's
+  tabs, as it does the tabs its own `open` returned (`adopted_tabs` in `crates/modules/browser/src/lib.rs`),
+  so the chat can act in it; an entry left to the person is never recorded.
 - Chrome: a tab in the agent's group window joins the group; one in another window (a popup window)
   stays there, recorded as the agent's, since grouping would move it (input to a just-moved tab can
   arrive late enough to look like the person's take-over). Once the person moves it to another window

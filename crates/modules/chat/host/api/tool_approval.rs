@@ -285,6 +285,7 @@ pub(crate) async fn approval(
                 agent_id,
                 owner: app.store.current_user_id(),
                 fingerprint,
+                browser: run["pending"]["remember"]["browser"].as_str(),
                 created_ms,
                 always_free: &always_free,
             }

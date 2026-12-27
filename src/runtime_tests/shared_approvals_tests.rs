@@ -207,6 +207,7 @@ async fn a_saved_approval_answers_nothing_in_a_shared_chat() {
         agent_id: "shared_default",
         owner: "admin",
         fingerprint: card["fingerprint"].as_str().unwrap(),
+        browser: None,
         created_ms: 1,
         always_free: &[],
     }

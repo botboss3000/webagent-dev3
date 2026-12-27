@@ -26,8 +26,13 @@ async fn owner_context(
     Ok((actor, store, access))
 }
 
-/// The tool's permission fingerprint now, or `None` when it can no longer be remembered.
-fn fingerprint(app: &App, access: &access::authority::LiveAccess, tool: &str) -> Option<String> {
+/// The permission fingerprint now of `name` (a tool, or an own-browser `own_<tool>` name from
+/// `saved::permission_name`), or `None` when it can no longer be remembered.
+fn fingerprint(app: &App, access: &access::authority::LiveAccess, name: &str) -> Option<String> {
+    let tool = name
+        .strip_prefix("own_")
+        .filter(|tool| access::browser_choice::SHARED_TOOLS.contains(tool))
+        .unwrap_or(name);
     let critical = webagent_abilities::tool_definitions::get(tool).is_some_and(|t| t.critical);
     if !saved::rememberable_tool(tool, critical) {
         return None;
@@ -35,7 +40,7 @@ fn fingerprint(app: &App, access: &access::authority::LiveAccess, tool: &str) ->
     let abilities = app
         .abilities
         .tool_abilities(tool, &Value::Null, &Value::Null, &Value::Null);
-    Some(access.tool_permission_fingerprint(tool, &abilities))
+    Some(access.tool_permission_fingerprint(name, &abilities))
 }
 
 /// GET: the caller's saved approvals for one agent, lapsed ones flagged.
@@ -91,12 +96,13 @@ pub async fn change(
     }
     let edit = match edit {
         Edit::Reapprove(_) => {
-            let tool = doc["entries"]
+            // An own-browser entry is approved again under the own browser's permission.
+            let name = doc["entries"]
                 .as_array()
                 .and_then(|entries| entries.iter().find(|entry| entry["id"] == id.as_str()))
-                .and_then(|entry| entry["tool"].as_str())
-                .unwrap_or("");
-            let Some(now) = fingerprint(&app, &access, tool) else {
+                .map(saved::permission_name)
+                .unwrap_or_default();
+            let Some(now) = fingerprint(&app, &access, &name) else {
                 return Err(conflict("This tool can no longer be remembered"));
             };
             Edit::Reapprove(now)

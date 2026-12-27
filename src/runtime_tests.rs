@@ -49,6 +49,7 @@ mod outside_tools_tests;
 mod outside_visitor_tests;
 mod outside_waiting_tests;
 pub(crate) use outside_runs_tests::{connected, connected_with_token, label_chat, switches};
+mod browser_choice_tests;
 mod publication_tests;
 mod routes_tests;
 mod runs_tests;
