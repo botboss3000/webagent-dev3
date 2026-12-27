@@ -93,12 +93,12 @@ test('the gallery lists exactly the component folders on disk', async () => {
 
       // The config-rows specimen shows one live form whose options are toggled by the switches above it.
       const configCard = page.locator('.gallery-card[data-component="config-rows"]');
-      await configCard.locator('.g-config-demo .ac-list').waitFor();
+      await configCard.locator('.g-config-demo .list').waitFor();
       assert.equal(await configCard.locator('.g-config-option').count(), 4, `four form option switches at ${width}px`);
       for (const key of ['showDirty', 'showSaved', 'hover', 'bordered']) {
         assert.equal(await configCard.locator(`.g-config-option[data-option="${key}"] input`).isChecked(), true, `${key} starts on`);
       }
-      assert.equal(await configCard.locator('.g-config-demo .ac-list').count(), 1, 'the demo form starts as a bordered list');
+      assert.equal(await configCard.locator('.g-config-demo .list').count(), 1, 'the demo form starts as a bordered list');
       assert.equal(await configCard.locator('.g-config-demo .cfr-stage').count(), 0, 'the demo form does not start on a plain stage');
       assert.equal(await configCard.locator('.g-config-demo .cfr-no-hover').count(), 0, 'demo rows highlight on hover by default');
       const demoInput = configCard.locator('.g-config-demo input[aria-label="Display name"]');
@@ -117,7 +117,7 @@ test('the gallery lists exactly the component folders on disk', async () => {
       assert.equal(await configCard.locator('.g-config-demo .cfr-form-state').textContent(), '', 'the saved text can be hidden');
       await configCard.locator('.g-config-option[data-option="bordered"]').click();
       assert.equal(await configCard.locator('.g-config-demo .cfr-stage').count(), 1, 'the form rows move onto a plain stage');
-      assert.equal(await configCard.locator('.g-config-demo .ac-list').count(), 0, 'the bordered list is gone');
+      assert.equal(await configCard.locator('.g-config-demo .list').count(), 0, 'the bordered list is gone');
       await configCard.locator('.g-config-option[data-option="hover"]').click();
       assert.equal(await configCard.locator('.g-config-demo .cfr-no-hover').count(), 2, 'both demo rows turn row hover off');
 

@@ -50,13 +50,13 @@ const settingsSpec = {
   git_control: ['notify_repo_changes', 'Notify repository changes'],
 };
 function buildOptimizationControls({ ability, data, request, scope, levelId, status }) {
-  const panel = node('div', 'ac-list v3-administrator-settings');
+  const panel = node('div', 'list v3-administrator-settings');
   const enabled = editable(levelId);
   panel.append(node('p', 'ac-hint', enabled
     ? 'Defaults for explicit /optimize requests. Command overrides apply to that request only. Experiments produce a candidate for review.'
     : 'Optimization settings are read-only while viewing another capability level.'));
-  const help = node('div', 'ac-list');
-  help.append(node('p', 'ac-ability-name', 'How to use Optimization'));
+  const help = node('div', 'list');
+  help.append(node('p', 'list-title', 'How to use Optimization'));
   help.append(node('p', 'ac-hint',
     'Start a chat with this agent and send /optimize followed by a code optimization goal. The account and agent need permission for Optimization and Codebase Admin; permitted Discoverable abilities activate automatically.'));
   const example = node('pre', 'ac-hint', '/optimize Optimize for reduced RAM usage.');
@@ -117,7 +117,7 @@ const defaultAgentSettings = { session_scope: 'owned', allow_delegation: true };
 function buildManifestSettings({ ability, data, request, scope, levelId, status }) {
   const declared = Array.isArray(ability.config?.settings) ? ability.config.settings : [];
   if (!declared.length) return null;
-  const panel = node('div', 'ac-list v3-administrator-settings');
+  const panel = node('div', 'list v3-administrator-settings');
   const enabled = editable(levelId);
   panel.append(node('p', 'ac-hint', enabled
     ? 'Agent settings save as soon as you change them.'
@@ -159,7 +159,7 @@ export function buildAdministratorControls({ ability, data, repository, request,
   }
   const spec = settingsSpec[ability.id];
   if (!spec || data.authority?.can_manage !== true) return null;
-  const panel = node('div', 'ac-list v3-administrator-settings');
+  const panel = node('div', 'list v3-administrator-settings');
   const enabled = editable(levelId);
   panel.append(node('p', 'ac-hint', enabled
     ? 'Agent settings.'
@@ -178,7 +178,7 @@ export function buildAdministratorControls({ ability, data, repository, request,
   }
   const connections = Array.isArray(repository.connections) ? repository.connections.slice(0, 8) : [];
   const addConnection = (connection = null) => {
-    const form = node('div', 'ac-list');
+    const form = node('div', 'list');
     const editable = enabled && repository.can_manage === true && (!connection || connection.can_edit === true);
     const id = field('Connection ID', connection?.id || '', 'text', 80);
     id.pattern = '[A-Za-z0-9_-]{1,80}'; id.required = true; id.disabled = !!connection || !editable;

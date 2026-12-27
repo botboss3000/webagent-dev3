@@ -40,15 +40,15 @@
 /* display:block opts this label OUT of the shared `display:contents` stacked-row
    promotion — here the label is a fixed-width form column, not a title+desc. */
 /* Narrow enough to leave the fields room; fits the longest label ("Display name") at 13px. */
-.ac-model-cfg-row > .ac-ability-label { display: block; flex: 0 0 92px; }
+.ac-model-cfg-row > .list-text { display: block; flex: 0 0 92px; }
 /* Rows with several controls or help text put them under the heading at every width, so a
    phone keeps full-width fields instead of squeezing them beside the label column. */
-.ac-model-cfg-row.ac-model-cfg-stacked > .ac-ability-label { flex-basis: 100%; }
+.ac-model-cfg-row.ac-model-cfg-stacked > .list-text { flex-basis: 100%; }
 .ac-model-cfg-stacked > .ac-model-cfg-control { flex: 1 1 100%; flex-wrap: wrap; }
 .ac-model-cfg-stacked > .ac-model-cfg-control > .ac-hint { flex: 1 1 100%; overflow-wrap: anywhere; }
 /* The model row's label is a full-width column, overriding the 92px label column above. */
 .ac-model-config > .ac-model-cfg-model { border-top: none; }
-.ac-model-cfg-model > .ac-ability-label {
+.ac-model-cfg-model > .list-text {
   flex: 1;
   min-width: 0;
   display: flex;

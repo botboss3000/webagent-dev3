@@ -1,9 +1,9 @@
 'use strict';
 
 // Shared configuration rows: one look and one save behaviour for every setting on a
-// config page. A row is the app's option-row frame (.ac-list / .ac-ability-row, styled in
-// legacy shared/option-list/option-list.css) around one control from web/components/config-controls/config-controls.js, in the
-// .ac-config-control slot. What the rows add is styled in config-rows.css.
+// config page. A row is the app's option-row frame (.list / .list-row, styled in
+// components/list/list.css) around one control from web/components/config-controls/config-controls.js, in the
+// .list-control slot. What the rows add is styled in config-rows.css.
 //
 // Saving. A row either saves as you go (pass onSave: it gets the new value and returns a
 // promise; the spinner, check and revert-on-failure come from dom-utils.js) or belongs to
@@ -26,7 +26,7 @@ const node = (tag, className = '', text = '') => {
 
 /** The bordered list a group of rows lives in; plain places the rows directly on the caller's stage. */
 export function createConfigList(host, {label = '', plain = false} = {}) {
-  const list = node('div', plain ? 'cfr-stage' : 'ac-list');
+  const list = node('div', plain ? 'cfr-stage' : 'list');
   if (label) list.setAttribute('aria-label', label);
   host.append(list);
   return list;
@@ -35,14 +35,14 @@ export function createConfigList(host, {label = '', plain = false} = {}) {
 /* Row shell: title (with optional help badge) on the left, the control on the right;
    the hint drops to its own line. Stacked rows put the field under the title. */
 function shell(list, {title, hint, tip, stacked = false, hover = true}) {
-  const row = node('div', 'ac-ability-row cfr-row' + (stacked ? ' cfr-stacked' : '') + (hover ? '' : ' cfr-no-hover'));
-  const label = node('div', 'ac-ability-label cfr-label');
-  const name = node('div', 'ac-ability-name', title);
+  const row = node('div', 'list-row cfr-row' + (stacked ? ' cfr-stacked' : '') + (hover ? '' : ' cfr-no-hover'));
+  const label = node('div', 'list-text cfr-label');
+  const name = node('div', 'list-title', title);
   const badge = tipBadge(tip);
   if (badge) name.append(' ', badge);
   label.append(name);
-  if (hint) label.append(node('div', 'ac-ability-desc', hint));
-  const control = node('div', stacked ? 'cfr-field' : 'ac-config-control');
+  if (hint) label.append(node('div', 'list-hint', hint));
+  const control = node('div', stacked ? 'cfr-field' : 'list-control');
   const error = node('p', 'cfr-error');
   // Announced when it changes, without making every row a status region of the page.
   error.setAttribute('aria-live', 'polite');

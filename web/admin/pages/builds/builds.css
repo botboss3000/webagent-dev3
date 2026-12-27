@@ -621,9 +621,9 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .build-auditors-unsaved{font-size:.82rem;color:var(--warning)}
 #tab-builds .build-auditors[open]>.build-auditors-summary{margin-bottom:8px}
 @media (prefers-reduced-motion:reduce){#tab-builds .build-auditors-chevron{transition:none}}
-#tab-builds .build-auditors .ac-list{width:100%}
+#tab-builds .build-auditors .list{width:100%}
 #tab-builds .build-auditors-status{margin:0 0 8px;font-size:.82rem;color:var(--danger);overflow-wrap:anywhere}
-#tab-builds .build-auditors .ac-config-control{flex:0 1 auto;max-width:100%;min-width:0}
+#tab-builds .build-auditors .list-control{flex:0 1 auto;max-width:100%;min-width:0}
 #tab-builds .build-auditor-warning{flex:0 1 100%;order:2;margin:0;font-size:.78rem;color:var(--warning);overflow-wrap:anywhere}
 /* NOW / COMING / RECENT parts (sections.js). Rows are compact; a recent row opens the full card. */
 #tab-builds .bq-saved{margin:0 0 10px;font-size:.85rem;color:var(--fg-3)}
@@ -723,5 +723,5 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .bc-aside[data-tone=warning]{--state-tone:var(--warning)}
 #tab-builds .bc-aside[data-tone=danger]{--state-tone:var(--danger)}
 /* Every Auditors heading and its help line start on the same edge, and the help wraps in full. */
-#tab-builds .build-auditors .ac-ability-row::before{display:none}
-#tab-builds .build-auditors .ac-ability-desc{margin-left:0;display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}
+#tab-builds .build-auditors .list-row::before{display:none}
+#tab-builds .build-auditors .list-hint{margin-left:0;display:block;-webkit-line-clamp:unset;overflow:visible;overflow-wrap:anywhere}

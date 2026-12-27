@@ -7,7 +7,7 @@ const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
-  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/pages/agent/abilities/ability-table.css"><link rel="stylesheet" href="/web/chat/core/confirm-panel.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/pages/agent/abilities/ability-table.css"><link rel="stylesheet" href="/web/chat/core/confirm-panel.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
   if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":true,"impact":{"enabled":true,"duration_ms":10},"release":{"enabled":true,"duration_ms":17}}');return;}
   const file=path.resolve(root,'.'+u);
   if(!['ui','web'].some(top=>file.startsWith(path.join(root,top)+'/')))throw Error('outside');
@@ -66,7 +66,7 @@ try{
   const title=await page.evaluate(()=>{
    const host=document.getElementById('host');host.replaceChildren();
    const {row}=(window.rowsModule.createToggleRow)(window.rowsModule.createConfigList(host),{title:'Also review staff (owner and members added by hand)',hint:'Hint'});
-   const name=row.querySelector('.ac-ability-name'),box=name.getBoundingClientRect(),control=row.querySelector('.conn-toggle-wrap').getBoundingClientRect();
+   const name=row.querySelector('.list-title'),box=name.getBoundingClientRect(),control=row.querySelector('.conn-toggle-wrap').getBoundingClientRect();
    return {cut:name.scrollWidth>name.clientWidth,dots:getComputedStyle(name).whiteSpace,right:box.right,control:control.left,controlRight:control.right,top:control.top,bottom:box.bottom};
   });
   assert.equal(title.cut,false,'the title is not cut');assert.equal(title.dots,'normal');
@@ -93,7 +93,7 @@ try{
   const beside=await page.evaluate(()=>{
    const host=document.getElementById('host');host.replaceChildren();
    const {row}=rowsModule.createSelectRow(rowsModule.createConfigList(host),{title:'Chat style template',options:[['a','A long option name that makes the dropdown very wide here'],['b','B']],value:'a'});
-   const name=row.querySelector('.ac-ability-name');return {width:name.getBoundingClientRect().width,height:name.getBoundingClientRect().height};
+   const name=row.querySelector('.list-title');return {width:name.getBoundingClientRect().width,height:name.getBoundingClientRect().height};
   });
   assert.ok(beside.width>=100&&beside.height<=40,'the title keeps its room: '+JSON.stringify(beside));
   await page.setViewportSize(touch?{width:390,height:844}:{width:1200,height:900});
@@ -174,7 +174,7 @@ try{
    if(!stage)return null;
    const rows=[...stage.querySelectorAll('.cfr-row')];
    const s=getComputedStyle(stage), r=getComputedStyle(rows[1]);
-   return {list:document.querySelectorAll('#host .ac-list').length, border:s.borderTopWidth,
+   return {list:document.querySelectorAll('#host .list').length, border:s.borderTopWidth,
      background:s.backgroundColor, divider:r.borderTopWidth, noHover:stage.querySelectorAll('.cfr-row.cfr-no-hover').length,
      rows:rows.length, aria:stage.getAttribute('aria-label')};
   });

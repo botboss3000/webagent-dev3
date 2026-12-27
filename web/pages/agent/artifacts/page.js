@@ -8,7 +8,7 @@ export async function renderArtifacts(host,request,{agentId}) {
   host._artifactsNotes?.destroy();host._artifactsNotes=null;
   host.replaceChildren(node('h2','Artifacts'),node('p','What this agent keeps across conversations: your Main Notes, your saved scripts and your UI elements. Agents propose saved scripts, and nothing is saved until you approve it here. UI elements follow the mode of each chat: in Ask mode you approve each save in the chat.','ac-hint'));
   const notes=section('Main Notes');host.append(notes.box);
-  const controller=createMainNotes({request,agentId});controller.element.open=true;notes.box.append(controller.element);host._artifactsNotes=controller;
+  const controller=createMainNotes({request,agentId});controller.element.open=true;controller.element.classList.replace('sub-chip','btn');notes.box.append(controller.element);host._artifactsNotes=controller;
   const elements=section('UI elements');host.append(elements.box);
   void renderElements(elements,request,agentId,()=>host._artifactsGeneration===generation,()=>renderArtifacts(host,request,{agentId}));
   const scripts=section('Saved scripts');host.append(scripts.box);

@@ -207,7 +207,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(await form.getByRole('textbox', { name: 'Username', exact: true }).count(), 1, 'the name field is labelled Username');
     assert.equal(buttons.every((button) => button.inside), true, 'both buttons fit the sidebar width');
     assert.deepEqual(buttons.map((button) => button.padding), ['8px', '8px'], 'the buttons use the reduced inner padding');
-    assert.equal(await form.locator('.ac-list').count(), 0, 'the sign-in form has no bordered list');
+    assert.equal(await form.locator('.list').count(), 0, 'the sign-in form has no bordered list');
     // Passkey sign-in is not validated yet, so nobody is offered it (docs/roadmap/passkey-sign-in.md).
     assert.equal(await form.locator('.account-sign-in-passkey').isVisible(), false, 'the passkey button is hidden');
     // Opening the page asks the server for no passkey challenge.
@@ -262,7 +262,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.deepEqual(await form.locator('.cfr-form-bar button').allTextContents(), ['Log in', 'Create account']);
     assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Create account heading above the fields');
     assert.equal(await form.locator('.cfr-stage').count(), 1, 'Create account keeps the plain stage');
-    assert.equal(await form.locator('.ac-list').count(), 0, 'Create account has no bordered list');
+    assert.equal(await form.locator('.list').count(), 0, 'Create account has no bordered list');
     assert.equal(await form.locator('.cfr-row.cfr-no-hover').count(), 3, 'Create account rows have no hover');
     assert.equal(await form.locator('.cfr-row:not([hidden])').count(), 3, 'Create account shows the repeat-password row');
     assert.equal(await form.getByText('Display name').count(), 0, 'no display name is asked for');

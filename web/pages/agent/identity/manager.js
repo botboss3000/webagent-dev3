@@ -144,8 +144,8 @@ function reviewedRow(list, item, mark) {
     actions:refused&&message?[{label:'',onClick:async()=>{await mark(!wrong);wrong=!wrong;paint();}}]:[]});
   row.row.classList.add('review-outcome');
   const label=row.row.querySelector('.cfr-label');
-  label.querySelector('.ac-ability-desc').classList.toggle('review-outcome-text',!!message?.text);
-  const more=document.createElement('div');more.className='ac-ability-desc';
+  label.querySelector('.list-hint').classList.toggle('review-outcome-text',!!message?.text);
+  const more=document.createElement('div');more.className='list-hint';
   if(refused&&item.by)more.append(item.by==='decision'?'Decision model'+(item.confidence===null?'':', '+Math.round(item.confidence*100)+'% sure'):'Text model');
   if(message){
     const link=document.createElement('a');link.href='/app?session_id='+encodeURIComponent(message.session_id);
@@ -153,7 +153,7 @@ function reviewedRow(list, item, mark) {
     if(more.textContent)more.append(' · ');more.append(link);
   }
   if(more.childNodes.length)label.append(more);
-  const marked=document.createElement('div');marked.className='ac-ability-desc review-outcome-wrong';marked.textContent='You or a colleague marked this refusal as wrong.';label.append(marked);
+  const marked=document.createElement('div');marked.className='list-hint review-outcome-wrong';marked.textContent='You or a colleague marked this refusal as wrong.';label.append(marked);
   const paint=()=>{marked.hidden=!wrong;if(row.buttons[0])row.buttons[0].textContent=wrong?'Take back':'This was wrong';};
   paint();
 }

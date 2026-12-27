@@ -20,7 +20,7 @@ export async function openAccountManager(account,host,status){
   form.onsubmit=async event=>{event.preventDefault();save.disabled=true;try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/profile','PUT',{username:username.value,display_name:display.value});await mountUsers(host);}catch(error){status.textContent=error.message;save.disabled=false;}};
   const sessions=el('div','members-loading','Loading sign-ins…');panel.append(sessions);
   try{const data=await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/sessions');sessions.replaceChildren();if(!data.sessions.length)sessions.textContent='No active sign-ins.';
-    for(const session of data.sessions){const row=el('div','ac-ability-row');row.append(el('span','ac-ability-name',session.user_agent||'Browser session'));const revoke=button('Revoke',async()=>{revoke.disabled=true;try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/sessions/'+encodeURIComponent(session.id),'DELETE');row.remove();}catch(error){status.textContent=error.message;revoke.disabled=false;}});row.append(revoke);sessions.append(row);}
+    for(const session of data.sessions){const row=el('div','list-row');row.append(el('span','list-title',session.user_agent||'Browser session'));const revoke=button('Revoke',async()=>{revoke.disabled=true;try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/sessions/'+encodeURIComponent(session.id),'DELETE');row.remove();}catch(error){status.textContent=error.message;revoke.disabled=false;}});row.append(revoke);sessions.append(row);}
   }catch(error){sessions.textContent=error.message;}
   username.focus();
 }

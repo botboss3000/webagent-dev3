@@ -234,7 +234,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     });
     if (!row) return;
     rows.set(settingKey(setting), row.row);
-    if (own !== undefined) row.row.querySelector('.ac-ability-label')?.append(button('Use app value', () => { setAt(draft, path, undefined); changed(); }));
+    if (own !== undefined) row.row.querySelector('.list-text')?.append(button('Use app value', () => { setAt(draft, path, undefined); changed(); }));
   }
   // A behaviour row: chat settings name their chat.json key by id ("chat.<a>.<b>" → /a/b).
   function behaviourRow(list, setting) {
@@ -248,7 +248,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     });
     if (!row) return;
     rows.set(settingKey(setting), row.row);
-    if (own !== undefined) row.row.querySelector('.ac-ability-label')?.append(button('Use app value', () => { setAt(chatDraft, where, undefined); changed(); }));
+    if (own !== undefined) row.row.querySelector('.list-text')?.append(button('Use app value', () => { setAt(chatDraft, where, undefined); changed(); }));
   }
 
   function draw() {

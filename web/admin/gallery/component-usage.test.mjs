@@ -3,7 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, readdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { components } from '../../components/components.js';
 import { classesWrittenIn, filesNamedIn, placesOf, readComponentUsage } from './component-usage.js';
@@ -44,13 +44,21 @@ test('every component has its group, and every one that stays is used', async ()
   const { users, files } = await readComponentUsage(components, read);
   assert.ok(files.length > 300, `the app's files are reached (${files.length})`);
   assert.ok(users.get('popover').includes('/web/chat/controls/mode/mode.js'), 'a known user is found');
-  // List waits for its standard version (docs/ui-components.md); then it leaves this list.
-  const waiting = ['list'];
-  const unused = components.filter(({ id, mergesInto }) => !mergesInto && !waiting.includes(id) && !users.get(id).length).map(({ id }) => id);
+  const unused = components.filter(({ id, mergesInto }) => !mergesInto && !users.get(id).length).map(({ id }) => id);
   assert.deepEqual(unused, [], 'delete a component nothing uses, with its entry in components.js and its specimen in gallery.js');
 });
 
 test('a merge names a block that exists and stays', () => {
   const staying = new Set(components.filter(({ mergesInto }) => !mergesInto).map(({ title }) => title));
   for (const { id, mergesInto } of components) if (mergesInto) assert.ok(staying.has(mergesInto), `${id}: no block called ${mergesInto} stays`);
+});
+
+test('no file still names the row styles List replaced', async () => {
+  const old = /(?<![\w-])(ac-list|ac-row|ac-row-static|ac-row-chevron|ac-config-control|ac-ability-(row|label|name|desc|body|icon|toggle-wrap))(?![\w-])|option-list\.css/;
+  const found = [];
+  for (const name of await readdir(WEB, { recursive: true })) {
+    if (!/\.(js|css|html)$/.test(name) || name.startsWith('vendor/')) continue;
+    if (old.test(await readFile(WEB + name, 'utf8'))) found.push(name);
+  }
+  assert.deepEqual(found, [], 'use the names in web/components/list/list.css');
 });

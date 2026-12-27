@@ -13,7 +13,7 @@ const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://localhost').pathname;
   if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
    +'<link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">'
-   +'<link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/pages/agent/agents.css"><link rel="stylesheet" href="/web/pages/agent/model/model.css">'
+   +'<link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/pages/agent/agents.css"><link rel="stylesheet" href="/web/pages/agent/model/model.css">'
    +'<link rel="stylesheet" href="/web/pages/agent/settings-look/settings-look.css"><main id="host" style="padding:12px"></main>');return;}
   const file=path.resolve(root,'.'+u);
   if(!file.startsWith(path.join(root,'web')+'/'))throw Error('outside');
@@ -47,8 +47,8 @@ try{
     side.body.textContent='No recorded model usage.';
     // A table inside a wrapper card, as the models table sits: the list is the one box.
     const table=look.lookCard({title:'Your models'});cols.main.prepend(table.element);
-    table.body.innerHTML='<section class="card mt-card"><div class="ac-list"><div hidden></div>'
-     +'<div class="ac-ability-row ac-saved-head">Model</div><div class="ac-ability-row">Fixture one</div></div></section>';
+    table.body.innerHTML='<section class="card mt-card"><div class="list"><div hidden></div>'
+     +'<div class="list-row ac-saved-head">Model</div><div class="list-row">Fixture one</div></div></section>';
     // The abilities context readout and level picker, which sit in the side column there.
     const ctx=look.lookCard({title:'Context'});cols.side.append(ctx.element);
     ctx.body.innerHTML='<section class="agent-context-composition"><aside class="agent-context-composition-details">Legend</aside>'
@@ -66,10 +66,10 @@ try{
      return {count:picks.length,inside:picks.every(r=>r.left>=box.left&&r.right<=box.right+1),stacked:picks[1].top>=picks[0].bottom};})(jobs.querySelector('.model-job-pair'));
     const compHost=document.createElement('div');compHost.className='model-compaction-host';comp.append(compHost);
     compHost.innerHTML='<section class="card mt-card model-compaction-card"><div class="card-head"><h3 class="card-title">Context compaction</h3></div>'
-     +'<div class="ac-list"><div class="ac-ability-row">Fold boundary</div></div></section>';
+     +'<div class="list"><div class="list-row">Fold boundary</div></div></section>';
     await document.fonts.ready;
     const card=body.closest('.look-card');const cs=getComputedStyle(card);
-    const rows=[...body.querySelectorAll('.look-job-list > .ac-ability-row')];
+    const rows=[...body.querySelectorAll('.look-job-list > .list-row')];
     const probe=document.createElement('div');probe.style.background='var(--bg-elev)';shell.append(probe);
     const tokenBg=getComputedStyle(probe).backgroundColor;probe.remove();
     return {pair,emptyHidden,isLook:shell.classList.contains('agent-look'),
@@ -81,11 +81,11 @@ try{
      tile:(c=>[c.backgroundColor,c.boxShadow])(getComputedStyle(rows[0])),
      jobList:(c=>[c.backgroundColor,c.boxShadow!=='none',parseFloat(c.borderTopLeftRadius)])(getComputedStyle(body.querySelector('.look-job-list'))),
      compBox:(c=>[c.backgroundColor,c.boxShadow!=='none'])(getComputedStyle(comp)),
-     compInner:[comp.querySelector('.look-job-list'),comp.querySelector('.model-compaction-card .ac-list')]
+     compInner:[comp.querySelector('.look-job-list'),comp.querySelector('.model-compaction-card .list')]
       .map(el=>(c=>[c.backgroundColor,c.boxShadow])(getComputedStyle(el))),
-     compPickerHeight:comp.querySelector('.look-job-list > .ac-ability-row').getBoundingClientRect().height,
+     compPickerHeight:comp.querySelector('.look-job-list > .list-row').getBoundingClientRect().height,
      wrapper:(c=>[c.backgroundColor,c.boxShadow,parseFloat(c.paddingLeft)])(getComputedStyle(table.body.querySelector('.mt-card'))),
-     list:(c=>[c.backgroundColor,parseFloat(c.borderTopWidth),c.boxShadow!=='none',parseFloat(c.borderTopLeftRadius)])(getComputedStyle(table.body.querySelector('.ac-list'))),
+     list:(c=>[c.backgroundColor,parseFloat(c.borderTopWidth),c.boxShadow!=='none',parseFloat(c.borderTopLeftRadius)])(getComputedStyle(table.body.querySelector('.list'))),
      headLine:parseFloat(getComputedStyle(table.body.querySelector('.ac-saved-head')).borderTopWidth),
      gridColumns:getComputedStyle(body.querySelector('.look-job-list')).gridTemplateColumns.split(' ').length,
      picked:rows.map(r=>r.hasAttribute('data-picked')),

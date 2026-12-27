@@ -62,7 +62,7 @@ export async function mountConnectedAgents(host, request) {
         ...(one.held ? [['Let it continue', () => letContinue(one)]] : []),
         ['Cancel', () => cancel(one)],
       ], { warning: [one.held ? 'You stopped it. It can start nothing until you let it continue.' : '', PAUSED[one.paused] || ''].filter(Boolean).join(' ') });
-      const from = made.row.querySelector('.ac-ability-desc').firstChild;
+      const from = made.row.querySelector('.list-hint').firstChild;
       const used = one.last_used_at ? 'last used ' + lately(one.last_used_at) : 'not used yet';
       from.after(document.createElement('br'), what, document.createElement('br'), `Connected ${day(one.created_at)} · ${used} · ends ${day(one.expires_at)}`);
       for (const button of made.buttons) button.setAttribute('aria-label', `${button.textContent}: ${one.name}, ${what}`);

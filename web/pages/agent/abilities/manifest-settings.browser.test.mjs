@@ -34,7 +34,9 @@ window.render = (ability, levelId) => {
   const controls = [...host.querySelectorAll('input, select, textarea, button, [contenteditable="true"]')];
   // View toggles (aria-expanded) show or hide parts of a row; they change no setting.
   const open = controls.filter(c => !c.disabled && !c.hasAttribute('aria-expanded'));
-  return { text: host.textContent, controls: controls.length, enabled: open.length, open: open.map(c => c.outerHTML.slice(0, 120)) };
+  // The ability's page moves these rows, found as the shared List's, in front of its tools.
+  const rows = panel ? [...panel.querySelectorAll(':scope > .list-row')].map(row => row.textContent).join(' | ') : '';
+  return { text: host.textContent, rows, controls: controls.length, enabled: open.length, open: open.map(c => c.outerHTML.slice(0, 120)) };
 };
 window.ready = true;
 </script></body></html>`;
@@ -65,6 +67,7 @@ test('every declared ability setting is shown, editable only at the Operator lev
       const operator = await page.evaluate(([a]) => window.render(a, 'operator'), [ability]);
       for (const item of ability.config.settings) {
         assert.ok(operator.text.includes(item.label), `${ability.id}: ${item.key} (${item.label}) is not shown`);
+        assert.ok(operator.rows.includes(item.label), `${ability.id}: ${item.key} is not a list row, so the ability's page leaves it out`);
       }
       assert.ok(operator.enabled > 0, `${ability.id}: no editable control at the Operator level`);
       const member = await page.evaluate(([a]) => window.render(a, 'member'), [ability]);

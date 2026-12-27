@@ -82,9 +82,8 @@
    EVERY page, including the admin Agent Settings page (which doesn't load
    agents.css). (SISTER-PANEL: AGENT-ABILITY-TABLE — toggle/eye/permission/config
    saving feedback.) The `.ac-save-overlay` selector covers the overlay spinner on
-   controls (e.g. the toggle wrap) that aren't inside `.ac-config-control`. */
-.ac-ability-status .agents-spinner,
-.ac-config-control .agents-spinner,
+   controls (e.g. the toggle wrap) that aren't inside `.list-control`. */
+.list-control .agents-spinner,
 .ac-save-overlay .agents-spinner,
 .agents-eye-toggle .agents-spinner {
   display: inline-block;

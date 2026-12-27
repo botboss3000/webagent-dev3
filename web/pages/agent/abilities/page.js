@@ -225,7 +225,7 @@ export async function renderAbilities(host, send, options) {
   // A figure sits at the row's right edge, just before its control.
   const attachTokenFigure = (row, key) => {
     const figure = tokenFigure(key);
-    const control = row.querySelector('.ac-config-control');
+    const control = row.querySelector('.list-control');
     if (control) row.insertBefore(figure, control); else row.append(figure);
   };
   // LIVE-CONTEXT-CHART: the composition read is a server-side estimate over the
@@ -416,7 +416,7 @@ export async function renderAbilities(host, send, options) {
       rerender: options => { expandedAbility = ability.id; return rerender(options); } });
     // Web Search's provider settings stay below its tools; other abilities lead with theirs.
     if (administrator && ability.id !== 'web_search') {
-      for (const setting of administrator.querySelectorAll(':scope > .ac-ability-row')) tools.append(setting);
+      for (const setting of administrator.querySelectorAll(':scope > .list-row')) tools.append(setting);
     }
     // Every user sees their own saved sign-ins, whoever manages the agent.
     if (ability.id === 'browser_control') tools.append(buildBrowserSites({ request }));
@@ -577,16 +577,16 @@ export async function renderAbilities(host, send, options) {
     searchIndex.style.display = 'none';
     const openFromSearch = (ability) => (event) => {
       if (!search.value()) return;
-      if (event.target?.closest?.('button, a, input, select, .ac-config-control')) return;
+      if (event.target?.closest?.('button, a, input, select, .list-control')) return;
       search.clear();
       openAbility(ability, true);
     };
     const addSearchRow = (ability, {title, desc, text, kind, toolName}) => {
-      const row = node('div', 'ac-ability-row ac-config-row ab-search-result' + (kind === 'tool' ? ' ac-tool-row' : ' ability-skill-row'));
+      const row = node('div', 'list-row ac-config-row ab-search-result' + (kind === 'tool' ? ' ac-tool-row' : ' ability-skill-row'));
       row.dataset.searchItem = '';
-      const label = node('span', 'ac-ability-label');
-      label.append(node('span', 'ac-ability-name' + (kind === 'tool' ? ' ac-tool-name' : ''), title),
-        node('span', 'ac-ability-desc' + (kind === 'tool' ? ' ac-tool-description' : ''), desc || ''));
+      const label = node('span', 'list-text');
+      label.append(node('span', 'list-title' + (kind === 'tool' ? ' ac-tool-name' : ''), title),
+        node('span', 'list-hint' + (kind === 'tool' ? ' ac-tool-description' : ''), desc || ''));
       row.append(label);
       row.tabIndex = 0;
       const base = [ability.name, title, desc, text || ''].filter(Boolean).join(' ');
@@ -665,7 +665,7 @@ export async function renderAbilities(host, send, options) {
       const status = ['Declared: ' + !!ability.declared, 'Installed: ' + !!ability.installed,
         'Configured: ' + !!ability.configured, readinessLabel(ability), effectiveLabel(projected)]
         .filter(Boolean).join(' · ');
-      const toggleWrap = node('label', 'conn-toggle-wrap ac-ability-toggle-wrap');
+      const toggleWrap = node('label', 'conn-toggle-wrap list-switch');
       // The switch stays inside the page: the register must not adopt it as the page toggle.
       toggleWrap.dataset.inlineSwitch = '';
       const toggle = node('input', 'conn-toggle');

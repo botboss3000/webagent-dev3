@@ -1,39 +1,77 @@
-/* List: flush rows inside one bordered container, hairline dividers between them. */
+/* List: rows of one thing each, flush inside one frame with a hairline between them. Settings,
+   abilities, plans and any other list of titled rows use it.
+
+   <div class="list">
+     <div class="list-row">
+       <span class="list-icon">…</span>                          optional
+       <span class="list-text">
+         <span class="list-title">Web search</span>
+         <span class="list-hint">Look things up online</span>    optional, on its own line below
+       </span>
+       <span class="list-control">…</span>                       optional: a switch, menu, field or button
+     </div>
+   </div>
+
+   In the row's right-hand place: list-control for a control, list-switch for an ability's switch,
+   list-trailing for a short value such as a time.
+   A row to press is a <button> or <a> with list-row.
+   A row that opens in place: list-item around a list-row and a list-body; `expanded` on the
+   list-item opens it and turns a list-chevron. list-item-static is one that does not open.
+   A row whose body is its next sibling carries list-row-open while that is shown.
+   Rows that open another page: list-pages around rows with list-row-page, larger and without a
+   frame, each with a list-tile picture (made by components/subpage-list/subpage-list.js).
+
+   A setting's row comes from components/config-rows/config-rows.js; do not write one by hand. */
 
 .list {
   display: flex;
   flex-direction: column;
+  gap: 0;
   border: var(--border-width) solid var(--border);
-  border-radius: var(--r-lg);
-  background: var(--bg-elev);
+  border-radius: 10px;
   overflow: hidden;
+  background: var(--bg-elev);
 }
 
-.list > * + * {
-  border-top: var(--border-width) solid var(--border-soft);
+/* ── One row ── */
+.list-item {
+  display: flex;
+  flex-direction: column;
 }
 
 .list-row {
   display: flex;
-  align-items: center;
-  gap: 10px;
+  /* The hint takes its own full-width line below icon, title and control. */
+  flex-wrap: wrap;
+  align-items: flex-start;
+  column-gap: 10px;
+  row-gap: 3px;
+  padding: 8px 14px 8px 4px;
+  background: transparent;
+  transition: background 0.15s;
+}
+
+:where(button, a).list-row {
   width: 100%;
-  min-height: var(--row-h);
-  padding: 8px 12px;
   border: 0;
-  background: none;
   color: inherit;
   font: inherit;
   text-align: left;
+  text-decoration: none;
   cursor: pointer;
   -webkit-tap-highlight-color: transparent;
 }
 
-.list-row:hover {
-  background: var(--bg-tint);
+/* The list draws the line between its items, so a bare row and a row that opens line up. */
+.list > * + * {
+  border-top: var(--border-width) solid var(--border);
 }
 
-.list-row:focus-visible {
+.list-row:hover {
+  background: rgba(var(--brand-rgb), 0.04);
+}
+
+:where(button, a).list-row:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
 }
@@ -42,33 +80,199 @@
   background: var(--accent-soft);
 }
 
-.list-text {
+.list[hidden],
+.list-item[hidden],
+.list-row[hidden] {
+  display: none;
+}
+
+/* An empty place as wide as a chevron before every row, so icons line up with and without one;
+   the negative margin cancels the column gap. */
+.list .list-row:not(.ac-saved-row)::before {
+  content: '';
   display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
+  align-items: center;
+  width: 13px;
+  min-width: 13px;
+  flex-shrink: 0;
+  align-self: flex-start;
+  padding-top: 3px;
+  margin-right: -10px;
+}
+
+/* ── Title and hint ── */
+.list-text {
+  /* Makes the title and hint children of the row itself, which lets the hint go below. A page
+     that wants them in one column gives this a display of its own. */
+  display: contents;
   flex: 1;
+  min-width: 0;
 }
 
 .list-title {
-  font-size: 13px;
-  color: var(--fg-1);
+  flex: 1 1 0%;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--fg-1);
+  line-height: 1.3;
 }
 
 .list-hint {
-  font-size: 11.5px;
+  order: 1;
+  flex: 0 1 100%;
+  /* Under the title when the row has an icon; rows without one reset it to 0. */
+  margin-left: 51px;
+  font-size: 10.5px;
   color: var(--fg-3);
+  line-height: 1.4;
+  margin-top: 1px;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
+
+/* An open row shows its whole hint. */
+.list-row.list-row-open .list-hint,
+.list-item.expanded > .list-row .list-hint {
+  -webkit-line-clamp: unset;
+  overflow: visible;
+}
+
+/* ── The right-hand place ── */
+.list-control {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  max-width: 100%;
+  margin-left: auto;
+  align-self: center;
+}
+/* Controls keep their own width here; the shared field is as wide as its box elsewhere. */
+.list-control > .ac-input { width: auto; max-width: 100%; }
+.list-control > .ac-num-stepper { width: 96px; }
+/* A number with a unit or currency inside grows by that text. */
+.list-control .ac-num-stepper.has-unit, .list-control .ac-num-stepper.has-prefix { width: calc(96px + (var(--ctl-unit-ch, 0) + var(--ctl-prefix-ch, 0)) * 1ch); }
+/* A menu is no taller than a switch, so all rows stay the same height. */
+.list-control > select.ac-config-sel { min-width: 132px; padding: 5px 10px; font-size: 12px; }
 
 .list-trailing {
   flex-shrink: 0;
   font-size: 11.5px;
   color: var(--fg-3);
   font-variant-numeric: tabular-nums;
+}
+
+/* An ability's switch: grey when off, green when on, in every theme. */
+.list-switch {
+  flex-shrink: 0;
+  margin-left: auto;
+  padding-top: 1px;
+}
+.list-switch .conn-toggle-track {
+  background: var(--bg-2);
+  border-color: var(--fg-3);
+}
+.list-switch .conn-toggle-track::after {
+  background: var(--fg-3);
+}
+.list-switch .conn-toggle:checked + .conn-toggle-track {
+  background: var(--success-soft);
+  border-color: var(--success);
+}
+.list-switch .conn-toggle:checked + .conn-toggle-track::after {
+  background: var(--success);
+}
+
+/* ── A row that opens ── */
+.list-item > .list-row {
+  cursor: pointer;
+}
+.list-item-static > .list-row {
+  cursor: default;
+}
+
+.list-body {
+  display: none;
+  padding: 8px 14px 10px 20px;
+  border-top: var(--border-width) solid var(--border);
+  background: var(--bg-1);
+}
+.list-item.expanded > .list-body {
+  display: block;
+}
+/* Nothing inside: no empty strip. */
+.list-item.expanded > .list-body:empty {
+  display: none;
+}
+
+.list-chevron {
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+  margin-left: 8px;
+  color: var(--fg-3);
+  transition: transform 0.2s;
+}
+.list-item.expanded > .list-row .list-chevron {
+  transform: rotate(90deg);
+}
+
+/* ── Rows that open another page: larger, without a frame ── */
+.list-pages {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+/* On the row, not under list-pages: a page may show a row's own settings inside the same list. */
+.list-row-page {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 14px;
+  padding: 11px 4px;
+  border-radius: 10px;
+  transition: background-color 0.18s ease;
+}
+.list-row-page:hover {
+  background: color-mix(in srgb, var(--fg-1) 4%, transparent);
+}
+.list-row-page:active {
+  background: color-mix(in srgb, var(--fg-1) 7%, transparent);
+}
+/* :where keeps these as easy to adjust from a page as the plain row's. */
+.list-row-page :where(.list-text) {
+  display: block;
+}
+.list-row-page :where(.list-title) {
+  display: block;
+  overflow: visible;
+  white-space: normal;
+  line-height: inherit;
+  letter-spacing: -0.01em;
+}
+.list-row-page :where(.list-hint) {
+  display: block;
+  margin: 2px 0 0;
+  font-size: 12px;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-tile {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border: var(--border-width) solid var(--border);
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--fg-1) 3%, transparent);
+  color: var(--fg-2);
 }

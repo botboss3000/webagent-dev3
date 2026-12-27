@@ -9,7 +9,7 @@ const when=seconds=>new Date(seconds*1000).toLocaleString(undefined,{year:'numer
 const size=bytes=>bytes>=1048576?(bytes/1048576).toFixed(1)+' MB':(bytes>0?Math.max(1,Math.round(bytes/1024)):0)+' KB';
 const button=(label,cls='btn')=>{const el=node('button',label,cls);el.type='button';el.addEventListener('pointerdown',()=>requestTouchVibration());return el;};
 /** A delete button that asks once more: the first press arms it for four seconds. */
-function confirmButton(label,run){const el=button(label,'btn ga-delete');let armed=0;
+function confirmButton(label,run){const el=button(label,'btn btn-danger ga-delete');let armed=0;
   el.onclick=async()=>{if(!armed){armed=setTimeout(()=>{armed=0;el.textContent=label;},4000);el.textContent='Press again to delete';return;}
     clearTimeout(armed);armed=0;el.disabled=true;try{await run();}finally{el.disabled=false;el.textContent=label;}};return el;}
 

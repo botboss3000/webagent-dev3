@@ -177,10 +177,10 @@ test('the Components page opens each category as its own subpage', async () => {
       await open('blocks', '.gallery-card');
       const blocks = await page.$$eval('.spl-detail-body .gallery-grid > *', (nodes) => nodes.map((node) => node.dataset.component || 'heading'));
       const heading = blocks.indexOf('heading');
-      assert.ok(blocks.indexOf('card') < heading && blocks.indexOf('popover') < heading, 'standard blocks come first');
-      assert.ok(blocks.indexOf('option-list') > heading && blocks.indexOf('subpage-list') > heading, 'merging blocks come last');
+      assert.ok(blocks.indexOf('card') < heading && blocks.indexOf('list') < heading && blocks.indexOf('popover') < heading, 'standard blocks come first');
+      assert.ok(blocks.indexOf('page-search') > heading && blocks.indexOf('session-menu') > heading, 'merging blocks come last');
       const block = (id) => page.locator(`.spl-detail-body .gallery-card[data-component="${id}"]`);
-      assert.match(await block('subpage-list').innerText(), /Will become part of List\./);
+      assert.match(await block('page-search').innerText(), /Will become part of Search field\./);
       assert.match(await block('button').innerText(), /Options: Outlined, primary/);
       // Where each is used comes from the app's own files once the cards are in view.
       await block('popover').locator('.gallery-places').waitFor();

@@ -19,10 +19,10 @@ const DEFAULTS = {
   vibrate: { enabled: true, down_ms: 10, up_ms: 6 },
 };
 
-// Round icon buttons take the full shrink; wide rows, tiles and text buttons a slight one.
+// Round icon buttons take the full shrink; wide rows and text buttons a slight one.
 // Any other element opts in with data-press="round" or data-press="wide".
 const ROUND = '.composer-btn, .btn-icon, .icon-button';
-const WIDE = '.nav-item, .account-button, .list-row, .tile, .btn';
+const WIDE = '.nav-item, .account-button, .btn';
 const TARGET = `[data-press], ${ROUND}, ${WIDE}`;
 
 let settings = DEFAULTS;

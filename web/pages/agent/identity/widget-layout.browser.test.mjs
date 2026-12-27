@@ -7,7 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
-const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','pages/agent/agents.css','pages/agent/identity/identity.css','components/option-list/option-list.css','components/models/save-indicator.css','components/tooltip/tooltip.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
+const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','pages/agent/agents.css','pages/agent/identity/identity.css','components/list/list.css','components/models/save-indicator.css','components/tooltip/tooltip.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
 // The shipped values and settings this page works with (chat-widget.json, chat-ui.settings.json): the check runs without config/.
 const WIDGET={layout:'floating',panel:{side:'right',width:400,width_unit:'px',min_width:300,make_room:'push',page_min_width:700,start_open:false},
  window:{width:440,width_unit:'px',height:620,height_unit:'px',min_width:300,min_height:320,resizable:true,movable:true,radius:null,background:null,theme:null},

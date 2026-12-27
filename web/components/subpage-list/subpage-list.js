@@ -50,7 +50,7 @@ export function createSubpage(host, {id, title, toggleLabel}) {
   let toggle = null;
   if (toggleLabel) {
     const wrap = document.createElement('label');
-    wrap.className = 'conn-toggle-wrap ac-ability-toggle-wrap';
+    wrap.className = 'conn-toggle-wrap list-switch';
     toggle = document.createElement('input');
     toggle.type = 'checkbox';
     toggle.className = 'conn-toggle';
@@ -76,30 +76,30 @@ export function createSubpageLinks(host, {label = 'Settings', items = []} = {}) 
   const shell = document.createElement('div');
   shell.className = 'spl-shell';
   const menu = document.createElement('div');
-  menu.className = 'spl-menu is-intro';
+  menu.className = 'list-pages spl-menu is-intro';
   menu.setAttribute('aria-label', label);
   for (const [index, item] of items.entries()) {
     const row = document.createElement('div');
     row.className = 'spl-item';
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'spl-row';
+    button.className = 'list-row list-row-page spl-row';
     button.dataset.registerLink = item.id;
     button.style.setProperty('--i', String(index));
     button.setAttribute('aria-label', 'Open ' + item.title);
     const tile = document.createElement('span');
-    tile.className = 'spl-tile';
+    tile.className = 'list-tile spl-tile';
     tile.setAttribute('aria-hidden', 'true');
     const custom = safeSvg(item.svg);
     if (custom) tile.append(custom);
     else tile.innerHTML = item.icon ? '<i data-lucide="' + item.icon + '"></i>' : iconMarkup('');
     const text = document.createElement('span');
-    text.className = 'spl-text';
+    text.className = 'list-text spl-text';
     const title = document.createElement('span');
-    title.className = 'spl-title';
+    title.className = 'list-title spl-title';
     title.textContent = item.title;
     const hint = document.createElement('span');
-    hint.className = 'spl-hint';
+    hint.className = 'list-hint spl-hint';
     hint.textContent = item.hint || '';
     text.append(title, hint);
     button.append(tile, text);
@@ -134,7 +134,7 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
   const stack = document.createElement('div');
   stack.className = 'spl-stack';
   const menu = document.createElement('div');
-  menu.className = 'spl-menu is-intro';
+  menu.className = 'list-pages spl-menu is-intro';
   menu.setAttribute('aria-label', label);
   const detail = document.createElement('div');
   detail.className = 'spl-detail';
@@ -235,7 +235,7 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
       const id = section.dataset.registerSection;
       if (!id) return [];
       const body = section.querySelector('[data-register-body]')
-        || section.querySelector('.ac-ability-body')
+        || section.querySelector('.list-body')
         || section;
       // The row's own switch; switches marked data-inline-switch stay inside the page.
       const toggleWrap = section.querySelector('.conn-toggle-wrap:not([data-inline-switch])');
@@ -264,13 +264,13 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
       pages.set(entry.id, entry);
       const row = document.createElement('button');
       row.type = 'button';
-      row.className = 'spl-row';
+      row.className = 'list-row list-row-page spl-row';
       row.dataset.registerFor = entry.id;
       row.style.setProperty('--i', String(index));
       // A category gives raw SVG paths (icon) or a Lucide name (lucide), plus an optional color.
-      row.innerHTML = '<span class="spl-tile">'
+      row.innerHTML = '<span class="list-tile spl-tile">'
         + (entry.lucide ? '<i data-lucide="' + entry.lucide + '"></i>' : iconMarkup(entry.icon)) + '</span>'
-        + '<span class="spl-text"><span class="spl-title"></span><span class="spl-hint"></span></span>'
+        + '<span class="list-text spl-text"><span class="list-title spl-title"></span><span class="list-hint spl-hint"></span></span>'
         + '<span class="spl-state"></span>';
       const custom = safeSvg(entry.svg);
       if (custom) row.querySelector('.spl-tile').replaceChildren(custom);

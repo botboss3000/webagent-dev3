@@ -10,7 +10,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
-const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','components/option-list/option-list.css','components/models/save-indicator.css','components/tooltip/tooltip.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
+const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','components/list/list.css','components/models/save-indicator.css','components/tooltip/tooltip.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
 const DESCRIPTORS={settings:[
  {id:'web.bubble.user_fill',type:'colour',overlay_pointer:'/bubble.user/{layer}/user/surface/fill',pointer:'/components/bubble.user/{layer}/user/surface/fill'},
  {id:'web.bubble.user_radius',type:'integer',overlay_pointer:'/bubble.user/{layer}/user/surface/radius_px',pointer:'/components/bubble.user/{layer}/user/surface/radius_px'},
@@ -79,7 +79,7 @@ try{
   const shelf=page.locator('.save-shelf');
   const save=async()=>{await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(500);};
   const setSelect=(label,value)=>page.evaluate(([label,value])=>{const s=[...document.querySelectorAll('select')].find(n=>n.getAttribute('aria-label')===label&&n.getClientRects!==undefined);s.value=value;s.dispatchEvent(new Event('change',{bubbles:true}));},[label,value]);
-  const row=title=>page.locator('.ac-ability-row,.cfr-row').filter({has:page.locator('.ac-ability-label',{hasText:title})}).first();
+  const row=title=>page.locator('.list-row,.cfr-row').filter({has:page.locator('.list-text',{hasText:title})}).first();
 
   await page.waitForSelector('text=Message box');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');

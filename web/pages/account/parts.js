@@ -35,8 +35,8 @@ export const actions = (...buttons) => { const box = node('div', '', 'cfr-action
  *  action says why under the row. */
 export function item(list, title, hint, buttons = [], { tag = '', warning = '' } = {}) {
   const made = createActionRow(list, { title, hint: hint || ' ', hover: false, actions: buttons.map(([label, onClick, kind = '']) => ({ label, onClick, kind })) });
-  if (tag) made.row.querySelector('.ac-ability-name').append(' ', node('span', tag, 'badge'));
-  if (warning) made.row.querySelector('.ac-ability-desc').append(document.createElement('br'), node('span', warning, 'account-warning'));
+  if (tag) made.row.querySelector('.list-title').append(' ', node('span', tag, 'badge'));
+  if (warning) made.row.querySelector('.list-hint').append(document.createElement('br'), node('span', warning, 'account-warning'));
   return made;
 }
 

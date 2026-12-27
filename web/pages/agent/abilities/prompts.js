@@ -17,26 +17,26 @@ const LABELS = { [PROFILE]: 'Profile', identity: 'Main instructions' };
 
 export async function buildPromptsGroup(request, agentId, { figureFor, onDrawn } = {}) {
   const groupEl = document.createElement('div');
-  groupEl.className = 'ac-row ac-group ac-group-prompts';
+  groupEl.className = 'list-item ac-group ac-group-prompts';
   groupEl.id = 'ac-group-prompts';
 
   const head = document.createElement('div');
-  head.className = 'ac-ability-row ac-group-head';
+  head.className = 'list-row ac-group-head';
 
   const chevron = document.createElement('span');
-  chevron.className = 'ac-row-chevron ac-row-chevron--left';
+  chevron.className = 'list-chevron list-chevron--left';
   chevron.innerHTML = chevronSvg();
   head.appendChild(chevron);
 
   const iconWrap = document.createElement('div');
-  iconWrap.className = 'ac-ability-icon';
+  iconWrap.className = 'list-icon';
   iconWrap.style.color = 'var(--brand)';
   iconWrap.innerHTML = iconHtml('file-text', '18px');
   head.appendChild(iconWrap);
 
   const label = document.createElement('div');
-  label.className = 'ac-ability-label';
-  label.innerHTML = '<div class="ac-ability-name">Prompts</div><div class="ac-ability-desc">Prompt slots configured for this agent</div>';
+  label.className = 'list-text';
+  label.innerHTML = '<div class="list-title">Prompts</div><div class="list-hint">Prompt slots configured for this agent</div>';
   head.appendChild(label);
 
   const countEl = document.createElement('span');
@@ -78,7 +78,7 @@ export async function buildPromptsGroup(request, agentId, { figureFor, onDrawn }
   };
 
   head.addEventListener('click', (e) => {
-    if (e.target.closest('.ac-tri, button')) return;
+    if (e.target.closest('button')) return;
     const willExpand = !groupEl.classList.contains('expanded');
     groupEl.classList.toggle('expanded');
     if (willExpand) ensureBody();
@@ -112,20 +112,20 @@ function _buildPromptItem(slot, overrides, figureFor, agentId) {
   // The same row as a skill or tool: icon, name, figure and badges on the title line,
   // the start of the prompt below, and a click anywhere opens the full prompt under it.
   const head = document.createElement('div');
-  head.className = 'ac-ability-row prompt-item';
+  head.className = 'list-row prompt-item';
   head.dataset.promptSlot = slotId;
   head.dataset.searchItem = '';
   head.dataset.searchIn = 'prompts';
   head.dataset.search = title + ' ' + content;
 
   const label = document.createElement('div');
-  label.className = 'ac-ability-label';
+  label.className = 'list-text';
   const name = document.createElement('div');
-  name.className = 'ac-ability-name';
+  name.className = 'list-title';
   name.textContent = title;
   label.appendChild(name);
   const preview = document.createElement('div');
-  preview.className = 'ac-ability-desc';
+  preview.className = 'list-hint';
   preview.textContent = (content || '').trim().replace(/\s+/g, ' ').slice(0, 160) || '—';
   label.appendChild(preview);
   head.appendChild(label);

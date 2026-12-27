@@ -124,7 +124,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     ...(managed?{rowDetailExtra:(body,row,save)=>rowCompaction.mount(body,row,save)}:{}),sharedAgent,myModelsHref:'/app?tab=account',agentLocalRoster:true,cardText:{savedTitle:''},userCatalog:true,inlineCatalogAdd:true,addToggle:true,providerView:true,subscriptionScope:'agent',manualModelEntry:true,
     fetchFn:bridge.blockedFetch,onRoster:p=>analytics?.setModelLabels(p),onModelFocus:m=>analytics?.setModelFocus(m),onModelChange:()=>{analytics?.reload();},
     advancedExtra:body=>{
-      const row=document.createElement('div');row.className='ac-row';row.dataset.ownUsage='';row.innerHTML='<div class="ac-ability-row"><span class="ac-ability-label"><span class="ac-ability-name">Reset Usage Counters</span><span class="ac-ability-desc">Clear your own usage with this agent: the tokens and cost in the table and graph above. Other users\' usage is unchanged.</span></span></div><div class="ac-ability-body"><select class="ac-input"><option value="all">All (input + output + cost)</option><option value="input">Input Tokens only</option><option value="output">Output Tokens only</option><option value="cost">Cost only</option></select> <button type="button" class="btn" style="color:var(--danger)">Reset</button> <span class="ac-ability-desc" role="status"></span></div>';
+      const row=document.createElement('div');row.className='list-item';row.dataset.ownUsage='';row.innerHTML='<div class="list-row"><span class="list-text"><span class="list-title">Reset Usage Counters</span><span class="list-hint">Clear your own usage with this agent: the tokens and cost in the table and graph above. Other users\' usage is unchanged.</span></span></div><div class="list-body"><select class="ac-input"><option value="all">All (input + output + cost)</option><option value="input">Input Tokens only</option><option value="output">Output Tokens only</option><option value="cost">Cost only</option></select> <button type="button" class="btn" style="color:var(--danger)">Reset</button> <span class="list-hint" role="status"></span></div>';
       row.firstElementChild.onclick=()=>row.classList.toggle('expanded');
       const [select,button,status]=row.querySelectorAll('select,button,[role=status]');
       button.onclick=async()=>{
@@ -149,7 +149,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     }
     // Saved subscription credentials remain unported; API keys use the agent vault.
     for(const row of tableHost.querySelectorAll('.ac-model-cfg-row')){
-      const unported=row.querySelector('.ac-ability-name')?.textContent==='Connection';
+      const unported=row.querySelector('.list-title')?.textContent==='Connection';
       for(const btn of row.querySelectorAll('button'))if(['Load','Save'].includes(btn.textContent)){btn.hidden=unported;btn.style.display=unported?'none':'';}
     }
     if(!canEdit){for(const el of tableHost.querySelectorAll('.ac-model-meta-editable,.ac-saved-drag-handle')){el.style.pointerEvents='none';el.tabIndex=-1;el.setAttribute('aria-disabled','true');}}

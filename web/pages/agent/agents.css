@@ -1678,7 +1678,7 @@ body.light-mode .agent-card-chat-btn:hover { background: rgba(var(--brand-rgb), 
 /* ── Config fields ── */
 /* Expanded Public link URL: a plain inline link with copy + QR actions, not an
    input field. The row intentionally joins the toggle without a divider. */
-.ac-list > .agent-public-link-url-row { border-top: none; }
+.list > .agent-public-link-url-row { border-top: none; }
 .agent-public-link-url-actions {
   display: inline-flex;
   align-items: center;
@@ -1732,9 +1732,9 @@ body.light-mode .agent-card-chat-btn:hover { background: rgba(var(--brand-rgb), 
 .agents-field-hint { font-size: 11px; color: var(--fg-3); margin-bottom: 6px; }
 
 /* ── Config-tab Settings table —
-   The `.ac-config-control` control-slot rules (used by this tab's `.ac-list
+   The `.list-control` control-slot rules (used by this tab's `.list
    .ac-config-list` Settings table, and now ALSO by both ability tables' expanded
-   settings) were MOVED to the shared legacy shared/option-list/option-list.css so the admin ability table —
+   settings) were MOVED to the shared components/list/list.css so the admin ability table —
    which doesn't load this file — shares the identical neat look. Edit them there. */
 .agents-textarea {
   width: 100%;
@@ -3357,15 +3357,15 @@ body.light-mode .lv-edit-save-btn.dirty { background: var(--bg-elev); border-col
 }
 
 /* The agent-card connection list now uses the SHARED expandable-row component
-   (`.ac-list` / `.ac-row` / `.ac-ability-*` in legacy shared/option-list/option-list.css). The `.conn-*` classes
+   (`.list` and its rows in components/list/list.css). The `.conn-*` classes
    below are kept ONLY as JS/behaviour hooks — their visual rules are gutted so
-   the shared component governs the look. Change the look in legacy shared/option-list/option-list.css, not here. */
+   the shared component governs the look. Change the look in components/list/list.css, not here. */
 .conn-grid {
-  /* Container look comes from `.ac-list`. */
+  /* Container look comes from `.list`. */
 }
 
 .conn-card {
-  /* Row box / dividers come from `.ac-row` + `.ac-list`. */
+  /* Row box / dividers come from `.list-item` + `.list`. */
 }
 
 .conn-card.coming-soon {
@@ -3374,15 +3374,15 @@ body.light-mode .lv-edit-save-btn.dirty { background: var(--bg-elev); border-col
 }
 
 .conn-card-header {
-  /* Head-line layout comes from `.ac-ability-row`. */
+  /* Head-line layout comes from `.list-row`. */
 }
 
 .conn-icon {
-  /* Icon box comes from `.ac-ability-icon`. */
+  /* Icon box comes from `.list-icon`. */
 }
 
 .conn-name {
-  /* Name typography comes from `.ac-ability-name`. */
+  /* Name typography comes from `.list-title`. */
 }
 
 .conn-badge {
@@ -3412,9 +3412,9 @@ body.light-mode .lv-edit-save-btn.dirty { background: var(--bg-elev); border-col
 .conn-card-header-clickable:hover .conn-name { color: var(--brand); }
 
 /* Token / config fields — show/hide + padding/border come from the shared
-   `.ac-ability-body` + `.ac-row.expanded`; `.conn-fields` stays as a JS hook. */
+   `.list-body` + `.list-item.expanded`; `.conn-fields` stays as a JS hook. */
 .conn-fields {
-  /* visual rules intentionally empty — see legacy shared/option-list/option-list.css `.ac-ability-body` */
+  /* visual rules intentionally empty — see components/list/list.css `.list-body` */
 }
 
 .conn-field-label {
@@ -3459,7 +3459,7 @@ body.light-mode .lv-edit-save-btn.dirty { background: var(--bg-elev); border-col
 }
 
 /* Light mode (conn-card / conn-name / conn-fields colours now come from the
-   shared `.ac-*` light-mode rules in legacy shared/option-list/option-list.css). */
+   shared rules in components/list/list.css). */
 body.light-mode .conn-section-label { color: var(--fg-3); }
 body.light-mode .conn-section-hint  { color: var(--fg-3); }
 /* (light-mode .conn-toggle-track rules moved to web/components/config-controls/config-controls.css with the switch) */
@@ -4704,10 +4704,10 @@ body.light-mode .agent-card-mock .agent-card-name {
 }
 
 /* Identity: V2 compact visibility row; feedback stays in the expanded body. */
-.agent-message-visibility-route > .ac-ability-row { cursor: pointer; background: var(--bg-1); }
-.agent-message-visibility-route > .ac-ability-row::before { display: none; }
-.agent-message-visibility-route > .ac-ability-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.agent-message-visibility-route > .ac-ability-body[hidden] { display: none; }
+.agent-message-visibility-route > .list-row { cursor: pointer; background: var(--bg-1); }
+.agent-message-visibility-route > .list-row::before { display: none; }
+.agent-message-visibility-route > .list-row:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.agent-message-visibility-route > .list-body[hidden] { display: none; }
 .agent-promotion-mode-wrap { margin-left: auto; max-width: 100%; display: flex; align-items: center; gap: 6px; }
 .agent-promotion-mode { width: auto; max-width: 100%; }
 .agent-promotion-mode-status { color: var(--fg-3); font-size: 11px; }
@@ -4722,8 +4722,8 @@ body.light-mode .agent-card-mock .agent-card-name {
 @media (prefers-reduced-motion: reduce) { .agent-manager-switch::after { transition: none; } }
 
 /* Create agent: full hints; the submit sits apart from the last field. */
-#create-agent-page .ac-model-cfg-row > .ac-ability-label { flex-basis: 100%; }
-#create-agent-page .ac-ability-desc { display: block; -webkit-line-clamp: unset; white-space: normal; }
+#create-agent-page .ac-model-cfg-row > .list-text { flex-basis: 100%; }
+#create-agent-page .list-hint { display: block; -webkit-line-clamp: unset; white-space: normal; }
 #create-agent-page form > .btn { margin-top: 14px; }
 
 /* Archived agents (V2 parity): the archived view replaces the squares and hides every detail region. */
@@ -4748,12 +4748,12 @@ body.light-mode .agent-card-mock .agent-card-name {
 .members-actions .btn { margin-left: 4px; }
 
 /* Members and access: the level groups, and the small forms that add a person or a level. */
-.members-access .ac-list .ac-ability-row .ac-ability-desc { display: block; margin-left: 13px; overflow: visible; -webkit-line-clamp: unset; white-space: normal; }
+.members-access .list .list-row .list-hint { display: block; margin-left: 13px; overflow: visible; -webkit-line-clamp: unset; white-space: normal; }
 .members-access h4 { margin: 0 0 6px; font-size: 13px; }
-.members-access .ac-list + h4, .members-access .member-links { margin-top: 14px; }
+.members-access .list + h4, .members-access .member-links { margin-top: 14px; }
 .member-level { margin: 18px 0; }
-.member-level .ac-list[aria-disabled='true'] { opacity: .55; }
-.member-link .ac-ability-desc { overflow-wrap: anywhere; user-select: text; }
+.member-level .list[aria-disabled='true'] { opacity: .55; }
+.member-link .list-hint { overflow-wrap: anywhere; user-select: text; }
 .member-add, .member-level-add, .member-level-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .member-add { margin-bottom: 12px; }
 .member-level-add { padding: 10px 12px; }

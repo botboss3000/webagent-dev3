@@ -11,7 +11,7 @@ const fields = [
   ['build_command', 'Remote build command', 'npm install --prefix /tmp/webagent-wrangler --ignore-scripts --no-audit --no-fund --package-lock=false --registry=https://registry.npmjs.org wrangler@4.145.0'],
 ];
 export function buildSourceControlControls({ data, request, scope, enabled, status, rerender }) {
-  const content = node('div'); content.className = 'ac-list';
+  const content = node('div'); content.className = 'list';
   content.append(node('p', `Remote sites use GitHub for source and Cloudflare for builds and previews. Nothing is cloned or built on ${brand.name}. Connections belong to your user; credentials use the private vault panel. Live provider testing remains pending until configured.`));
   if (!data || data.load_failed) { content.append(node('p', 'Remote site connections are unavailable. Reload to retry.')); return buildConfigRow({ name: 'Remote sites', control: content }); }
   const sites = data.sites || [];

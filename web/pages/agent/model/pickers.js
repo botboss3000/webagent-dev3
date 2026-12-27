@@ -69,9 +69,9 @@ export function renderPickers(host, draft, slots, {canEdit}) {
   for (const [kind, key, title, hint, cap] of slots) {
     if (!Array.isArray(cap)) { picker(list, kind, key, title, hint, cap); continue; }
     const job = document.createElement('div');
-    job.className = 'ac-ability-row cfr-row cfr-stacked model-job-pair';
+    job.className = 'list-row cfr-row cfr-stacked model-job-pair';
     const label = document.createElement('div'), name = document.createElement('div'), about = document.createElement('div');
-    label.className = 'ac-ability-label cfr-label'; name.className = 'ac-ability-name'; about.className = 'ac-ability-desc';
+    label.className = 'list-text cfr-label'; name.className = 'list-title'; about.className = 'list-hint';
     name.textContent = title; about.textContent = hint; label.append(name, about); job.append(label); list.append(job);
     for (const [role, part, needs, none] of cap)
       picker(job, kind, role, part, '', needs, none).control.setAttribute('aria-label', title + ': ' + part.toLowerCase());

@@ -163,7 +163,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     colorRow.control.value = colorInput.value.toUpperCase();
     colorRow.control.dispatchEvent(new Event('input', {bubbles:true}));
   });
-  const field = colorRow.row.querySelector('.cfr-field, .ac-row-control, .cfr-control, .config-row-control') || colorRow.control.parentElement;
+  const field = colorRow.row.querySelector('.cfr-field, .cfr-control, .config-row-control') || colorRow.control.parentElement;
   (field || colorRow.control).append(colorInput);
   const descriptionRow = createLongTextRow(profileList, {title:'Description', value:agent.description||'', placeholder:'Describe what this agent is for…',
     hint:'The agent reads its name, short name and this text at the start of every chat. Assistants connected to it see them too.',

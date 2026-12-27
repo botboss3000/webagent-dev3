@@ -13,7 +13,7 @@ export const WRENCH_ICON = svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0
 export function makeRowExpandable(row, { icon, load }) {
   if (icon) {
     const iconEl = document.createElement('span');
-    iconEl.className = 'ac-ability-icon ab-row-icon';
+    iconEl.className = 'list-icon ab-row-icon';
     iconEl.setAttribute('aria-hidden', 'true');
     if (icon instanceof Node) iconEl.append(icon); else iconEl.innerHTML = icon;
     row.prepend(iconEl);
@@ -25,17 +25,17 @@ export function makeRowExpandable(row, { icon, load }) {
   row._closeRow = () => {
     band?.remove();
     band = null;
-    row.classList.remove('ac-row-open');
+    row.classList.remove('list-row-open');
     row.setAttribute('aria-expanded', 'false');
   };
   const toggle = () => {
     if (band) { row._closeRow(); return; }
-    for (const other of row.parentElement?.querySelectorAll(':scope > .ab-expandable.ac-row-open') || []) other._closeRow?.();
+    for (const other of row.parentElement?.querySelectorAll(':scope > .ab-expandable.list-row-open') || []) other._closeRow?.();
     const mine = band = document.createElement('div');
     band.className = 'ab-row-band';
     band.textContent = 'Loading…';
     row.after(band);
-    row.classList.add('ac-row-open');
+    row.classList.add('list-row-open');
     row.setAttribute('aria-expanded', 'true');
     Promise.resolve().then(load).then(sections => {
       if (band === mine) mine.replaceChildren(...sections);
@@ -44,7 +44,7 @@ export function makeRowExpandable(row, { icon, load }) {
     });
   };
   row.addEventListener('click', event => {
-    if (event.target.closest('button, a, input, select, .ac-config-control')) return;
+    if (event.target.closest('button, a, input, select, .list-control')) return;
     event.stopPropagation();
     toggle();
   });

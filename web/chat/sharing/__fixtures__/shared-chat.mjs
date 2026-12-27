@@ -17,7 +17,7 @@ const CONFIG = {
   'chat-footer': { surface: elev, controls: { input: { placeholder: 'Send a message', enter_behavior: 'auto' } }, idle: { rows: { 1: { left: [], center: ['input'], right: ['send'] } } } },
   'chat-messages': { padding_top_px: 110, padding_bottom_px: 16, user: { surface: { style: 'plain', fill: 'tint' }, tail: true }, agent: { surface: { style: 'plain' } }, kinds: {}, gutters: {} },
 };
-const SHEETS = ['shell/tokens', 'shell/shell', 'components/option-list/option-list', 'components/config-controls/config-controls', 'components/button/button', 'components/confirm-dialog/confirm-dialog', 'chat/chat',
+const SHEETS = ['shell/tokens', 'shell/shell', 'components/list/list', 'components/config-controls/config-controls', 'components/button/button', 'components/confirm-dialog/confirm-dialog', 'chat/chat',
   'chat/header/header', 'chat/controls/session-title/session-title', 'components/shelf/shelf', 'chat/session/shelf', 'chat/controls/session-dropdown/row', 'chat/composer/composer', 'chat/controls/input/input', 'components/control-box/control-box'];
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${SHEETS.map((name) => `<link rel="stylesheet" href="/web/${name}.css">`).join('')}

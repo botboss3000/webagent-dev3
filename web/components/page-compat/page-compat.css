@@ -490,9 +490,9 @@ button, input, select, textarea {font:inherit}
 #agent-models-page .ac-model-table {background:var(--bg-elev);border:var(--border-width) solid var(--border);border-radius:var(--r-md);padding:18px}
 #agent-models-page .ac-model-table .ac-model-cfg-row {display:flex;align-items:center;justify-content:space-between;gap:18px;padding:12px 0;border-bottom:var(--border-width) solid var(--border-soft)}
 #agent-models-page .ac-model-table .ac-model-cfg-row:last-child {border-bottom:0}
-#agent-models-page .ac-model-table .ac-ability-label {display:flex;flex-direction:column;gap:4px}
-#agent-models-page .ac-model-table .ac-ability-name {font-weight:600}
-#agent-models-page .ac-model-table .ac-ability-desc, #agent-models-page .ac-model-table .ac-hint {font-size:13px;color:var(--fg-3)}
+#agent-models-page .ac-model-table .list-text {display:flex;flex-direction:column;gap:4px}
+#agent-models-page .ac-model-table .list-title {font-weight:600}
+#agent-models-page .ac-model-table .list-hint, #agent-models-page .ac-model-table .ac-hint {font-size:13px;color:var(--fg-3)}
 #agent-models-page .ac-model-table .ac-model-cfg-control {display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 #agent-models-page .ac-model-table input {min-width:210px;background:var(--bg-1);color:var(--fg-1);border:var(--border-width) solid var(--border);border-radius:var(--r-sm);padding:8px}
 #agent-models-page .ac-model-table button:where(:not(.btn)) {background:var(--bg-1);color:var(--fg-1);border:var(--border-width) solid var(--border);border-radius:var(--r-sm);padding:8px 12px;cursor:pointer}
@@ -501,7 +501,7 @@ button, input, select, textarea {font:inherit}
 #rules label {display:flex;justify-content:space-between;gap:10px;margin:8px 0}
 #rules select {background:var(--bg-1);color:var(--fg-1)}
 @media(max-width:800px) {#agent-models-page .ac-model-table .ac-model-cfg-row {align-items:flex-start;flex-direction:column}}
-@media(max-width:800px) {#agent-models-page .ac-model-table .ac-ability-label {flex:0 1 auto!important}}
+@media(max-width:800px) {#agent-models-page .ac-model-table .list-text {flex:0 1 auto!important}}
 @media(max-width:800px) {#agent-models-page .ac-model-table .ac-model-cfg-control {flex:0 1 auto!important;width:100%}}
 @media(max-width:800px) {#agent-models-page .ac-model-table input {width:100%}}
 #abilities-page {padding:5px}
@@ -541,7 +541,7 @@ button, input, select, textarea {font:inherit}
 #ability-drift .ability-drift-status {margin:10px 0 0}
 #app-settings-page {padding:16px;color:var(--fg-1)}
 #app-settings-page .app-settings-note {color:var(--fg-2);margin:12px 0}
-#app-settings-page .ac-ability-desc {display:block;-webkit-line-clamp:unset;overflow:visible;font-size:12px;line-height:1.5}
+#app-settings-page .list-hint {display:block;-webkit-line-clamp:unset;overflow:visible;font-size:12px;line-height:1.5}
 #app-settings-page .app-settings-switch {border:0;padding:0;background:none;color:inherit}
 #app-settings-page .app-settings-switch[aria-checked="true"] .conn-toggle-track {background:rgba(var(--brand-rgb),.4);border-color:var(--accent)}
 #app-settings-page .app-settings-switch[aria-checked="true"] .conn-toggle-track::after {left:18px;background:var(--accent)}
@@ -569,8 +569,8 @@ button, input, select, textarea {font:inherit}
 #app-files-page > #file-manager {height:auto;flex:1;min-height:0}
 #app-files-page .lucide-icon, #app-files-page i[data-lucide], #app-files-page svg {pointer-events:none}
 @media(max-width:800px) {#tab-app .agent-config-star {margin-right:14px}}
-#tab-app details[open] > .ac-ability-body {display:block}
-#tab-app .v3-user-form, #tab-app .ac-ability-body form {display:flex;flex-direction:column;gap:10px}
+#tab-app details[open] > .list-body {display:block}
+#tab-app .v3-user-form, #tab-app .list-body form {display:flex;flex-direction:column;gap:10px}
 #tab-app .members-policy form label {display:flex;flex-direction:column;gap:4px;margin:8px 0}
 #app-functions-page {padding:16px;color:var(--fg-1)}
 #app-functions-page .app-runtime {border:1px solid var(--border);border-radius:8px}

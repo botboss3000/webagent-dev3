@@ -154,7 +154,7 @@ export async function mountAppModels(host) {
     revokeBridgeClient:clientId=>request('/models/bridge/clients/'+encodeURIComponent(clientId)+'?scope=catalog','DELETE'),
   };
   function markPending() {
-    for(const element of host.querySelectorAll('.ac-model-meta-defaultline,.ac-saved-credentials .ac-ability-name')) {
+    for(const element of host.querySelectorAll('.ac-model-meta-defaultline,.ac-saved-credentials .list-title')) {
       if(element.querySelector('.v3-contract-pending'))continue;const label=document.createElement('span');label.className='v3-contract-pending';label.textContent=MISSING;element.append(label);
     }
     for(const control of host.querySelectorAll('.ac-model-meta-defaultline input'))control.disabled=true;

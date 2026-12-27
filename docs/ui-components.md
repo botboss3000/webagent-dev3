@@ -34,7 +34,9 @@ where it fits, and a page-made one is a follow-up, not a hold.
 | Cards or blocks lined up across and down, or under each other | `grid` | Standard |
 | A box around one idea, a box to press, a number with its label | `card` | Standard |
 | A button, or a link that looks like one | `button` | Standard |
-| Rows of one thing each, rows that open | `option-list`, `expand-list`, `subpage-list` | Being built: one List |
+| Rows of one thing each, rows that open in place | `list` | Standard |
+| Setting categories, each opening its own page | `subpage-list` | Standard |
+| Tasks or steps with their state | `expand-list` | Standard |
 | A floating panel or menu | `popover` | Being built: one Popover with an app and a chat look |
 | Filter or search a list | `page-search`, `search-field` | Being built: one Search field |
 
@@ -62,7 +64,20 @@ Settings rows, dialogs, chat panels and pages share it. A panel with its own loo
 `--btn-fill` and `--btn-edge` on itself; a page only places its buttons. `createButton`
 (`web/components/button/button.js`) makes one with an icon or one that asks for a confirming second
 press. The composer's and chat header's round controls take their look from the agent's configuration
-and are not this button; rows, tabs and menu entries that can be pressed are not either.
+and are not this button; rows, tabs and menu entries that can be pressed are not either. The Builds,
+Notifications, Dashboard and Capacity pages still style some buttons with rules of their own; those move
+to `btn` in the clean-up phase, so do not copy them.
+
+## List
+
+A `list` is one frame around rows with a hairline between them, whatever the rows are about. A row has a
+title, an optional hint on its own line below, and one thing at its right: a control, an ability's switch
+or a short value. It can be pressed (a `button` or link with `list-row`), or open in place (`list-item`
+around the row and a `list-body`). The markup and options are listed at the top of
+`web/components/list/list.css`. A setting's row comes from `config-rows`, never written by hand. Rows that
+open another page come from `subpage-list`, which draws them larger, without a frame. `expand-list` is for
+tasks and steps: its rows carry a state, so it stays a part of its own. A page places its lists and may set
+what its rows hold; it does not redraw the frame, lines or text. Test: `web/components/list/list.browser.test.mjs`.
 
 ## Whose look a floating panel takes
 

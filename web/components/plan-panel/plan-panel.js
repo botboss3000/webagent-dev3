@@ -16,10 +16,10 @@ function tierText(tier){
   return 'A larger server allowance; your agents\' runs go first when the server is busy.';
 }
 
-/** One row of the shared option-list look: title, hint below it, value on the right. */
+/** One row of the shared List look: title, hint below it, value on the right. */
 function row(list,title,hint,value){
-  const item=node('div','','ac-ability-row ac-row-static plan-row'),label=node('span','','ac-ability-label');
-  label.append(node('span',title,'ac-ability-name'));if(hint)label.append(node('span',hint,'ac-ability-desc'));
+  const item=node('div','','list-row list-item-static plan-row'),label=node('span','','list-text');
+  label.append(node('span',title,'list-title'));if(hint)label.append(node('span',hint,'list-hint'));
   item.append(label);if(value!=null)item.append(node('span',value,'plan-value'));list.append(item);return item;
 }
 
@@ -30,7 +30,7 @@ function row(list,title,hint,value){
  * billing connection is configured; each asks the app for a one-time link and opens it.
  */
 export function renderPlanPanel(host,{plan,billing=null,request=null,actions=false}){
-  const list=node('div','','ac-list plan-panel');list.setAttribute('aria-label','Plan');
+  const list=node('div','','list plan-panel');list.setAttribute('aria-label','Plan');
   const until=plan.until?'Until '+date(plan.until)+(plan.source==='paid'||plan.source==='both'?' (paid)':''):'No end date';
   const timed=plan.tier!=='free'&&plan.tier!=='administrator';
   row(list,plan.name||plan.tier,tierText(plan.tier),timed?until:null);

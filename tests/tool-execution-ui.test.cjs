@@ -251,17 +251,3 @@ test('duplicate protection is independently configurable and retains the complet
   await failed.items().find(item => item.label === 'Off for new actions').action();
   assert(failed.items().find(item => item.label === 'On').checked);
 });
-
-test('tool and skill rows show their declared default read-only', () => {
-  const page = fs.readFileSync(path.join(__dirname, '../web/pages/agent/abilities/page.js'), 'utf8');
-  const start = page.indexOf('  const markDefault =');
-  const end = page.indexOf('};', start) + 2;
-  const appended = [];
-  const anchor = { after: el => appended.push(el) };
-  const context = { node: (tag, cls, text) => ({ tag, cls, text, style: {} }), modeLabel: mode => ({ loaded: 'Skill loaded', on_request: 'Skill on request' })[mode] || mode };
-  const mark = vm.runInNewContext('(() => {' + page.slice(start, end) + '; return markDefault; })()', context);
-  const row = { querySelector: sel => (sel === '.ac-ability-desc' ? anchor : null) };
-  mark(row, 'deny'); mark(row, 'allow'); mark(row, 'on_request'); mark(row, undefined);
-  assert.deepEqual(appended.map(el => el.text), ['Default: Deny', 'Default: Allow', 'Default: Skill on request']);
-  for (const call of ['markDefault(toolRow, effectiveTool.default)', 'markDefault(skill.row, entry.default_mode)']) assert(page.includes(call), call);
-});

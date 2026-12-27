@@ -27,12 +27,12 @@ const httpsEndpoint = value => {
 
 export function buildMcpControls({ ability, request, scope, canManage, levelId, status }) {
   if (ability.id !== 'mcp') return null;
-  const panel = node('section', 'ac-list v3-mcp-settings');
+  const panel = node('section', 'list v3-mcp-settings');
   const notice = node('p', 'ac-hint', 'Loading MCP connections…');
   notice.setAttribute('role', 'status');
-  const list = node('div', 'ac-list');
-  const editor = node('div', 'ac-list');
-  const discovery = node('div', 'ac-list');
+  const list = node('div', 'list');
+  const editor = node('div', 'list');
+  const discovery = node('div', 'list');
   const reload = button('Reload MCP connections');
   panel.append(node('h4', '', 'MCP connections'), notice, list, discovery, editor, reload);
   const editable = canManage === true && !levelId;
@@ -126,7 +126,7 @@ export function buildMcpControls({ ability, request, scope, canManage, levelId, 
     const bearer = input('Bearer credential (optional)', '', 'password');
     bearer.autocomplete = 'new-password';
     const enabled = input('Enable this connection', '', 'checkbox'); enabled.checked = connection.enabled === true;
-    const tools = node('div', 'ac-list');
+    const tools = node('div', 'list');
     const inspect = button('Inspect server tools');
     const save = button('Save connection');
     const cancel = button('Cancel'); cancel.onclick = () => editor.replaceChildren();
@@ -173,7 +173,7 @@ export function buildMcpControls({ ability, request, scope, canManage, levelId, 
     const query = createTextRow(discovery, { title: 'Search MCP servers', maxLength: 200 });
     const search = button('Search MCP servers');
     const add = button('Add HTTPS endpoint'); add.onclick = () => openEditor();
-    const results = node('div', 'ac-list');
+    const results = node('div', 'list');
     search.onclick = () => act(() => request(base + '/search', 'POST', { query: query.getValue().trim() }), result => {
       results.replaceChildren();
       for (const server of output(result).servers || []) {

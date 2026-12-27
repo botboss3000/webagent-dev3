@@ -10,13 +10,13 @@ const minutes=seconds=>seconds>=7200?(seconds/3600).toFixed(1).replace(/\.0$/,''
 const megabytes=bytes=>number(Math.ceil(Number(bytes||0)/1048576))+' MB';
 const dollars=micros=>'$'+(Number(micros)/1e6).toFixed(Number(micros)<1e5?4:2);
 
-/** A section: heading, then one shared option-list of rows. */
-function section(host,title){host.append(node('h3',title,'dash-heading'));const list=node('div','','ac-list dash-list');list.setAttribute('aria-label',title);host.append(list);return list;}
+/** A section: heading, then one shared List of rows. */
+function section(host,title){host.append(node('h3',title,'dash-heading'));const list=node('div','','list dash-list');list.setAttribute('aria-label',title);host.append(list);return list;}
 
 /** One read-only row: title with its hint below, the value on the right and, with a limit, a meter. */
 function row(list,title,hint,value,share=null){
-  const item=node('div','','ac-ability-row ac-row-static dash-row'),label=node('span','','ac-ability-label');
-  label.append(node('span',title,'ac-ability-name'));if(hint)label.append(node('span',hint,'ac-ability-desc'));
+  const item=node('div','','list-row list-item-static dash-row'),label=node('span','','list-text');
+  label.append(node('span',title,'list-title'));if(hint)label.append(node('span',hint,'list-hint'));
   item.append(label,node('span',value,'dash-value'));
   if(share!=null){const bar=node('span','','dash-meter'),fill=node('span','','dash-meter-fill');
     fill.style.width=Math.min(100,Math.round(share*100))+'%';bar.dataset.level=share>=1?'full':share>=0.8?'high':'ok';

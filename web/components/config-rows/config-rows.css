@@ -1,5 +1,5 @@
 /* Setting rows from legacy shared/config-rows/config-rows.js. The list and row frame are the
-   app's option-row look (.ac-list / .ac-ability-row in legacy shared/option-list/option-list.css); the
+   app's option-row look (.list / .list-row in components/list/list.css); the
    controls inside are in web/components/config-controls/config-controls.css. This file holds only what the
    rows add: stacked rows, the error line, button rows and a form's Save bar. */
 /* A plain stage holds rows directly on the caller's surface, with no list frame or dividers. */
@@ -9,8 +9,8 @@
 body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
 /* A setting's title wraps instead of ending in dots (#570). It keeps room for a word or two: a control too wide
    to stand beside that drops to its own line. */
-.cfr-row .ac-ability-name { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
-.cfr-row:not(.cfr-stacked) .ac-ability-name { flex-basis: 8em; min-width: min(8em, 100%); }
+.cfr-row .list-title { overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.cfr-row:not(.cfr-stacked) .list-title { flex-basis: 8em; min-width: min(8em, 100%); }
 .cfr-stacked { flex-direction: column; align-items: stretch; gap: 8px; }
 .cfr-stacked > .cfr-label { display: block; }
 .cfr-stacked > .cfr-field { width: 100%; min-width: 0; }

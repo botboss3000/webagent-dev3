@@ -52,15 +52,15 @@
 .account-more[open] summary { margin-bottom: 6px; }
 
 /* The shared rows line up with the page's edge, and their hints show whole. */
-.account-section .cfr-row:not(.ac-model-cfg-row), .account-section .plan-panel .ac-ability-row { align-items: center; padding: 8px 0; }
+.account-section .cfr-row:not(.ac-model-cfg-row), .account-section .plan-panel .list-row { align-items: center; padding: 8px 0; }
 .account-section .cfr-stacked.cfr-row { align-items: stretch; gap: 4px; }
 .account-section .cfr-stage > .cfr-row:not(.cfr-stacked) + .cfr-row:not(.cfr-stacked) { border-top: var(--border-width) solid var(--border-soft); }
-.account-section .cfr-row .ac-ability-desc { display: block; margin-left: 0; overflow: visible; font-size: 12px; }
-.account-section .cfr-row .ac-ability-desc[hidden], .account-section .cfr-row[hidden], .account-section .cfr-stage[hidden], .account-section .cfr-form-bar[hidden], .account-section .btn[hidden] { display: none; }
+.account-section .cfr-row .list-hint { display: block; margin-left: 0; overflow: visible; font-size: 12px; }
+.account-section .cfr-row .list-hint[hidden], .account-section .cfr-row[hidden], .account-section .cfr-stage[hidden], .account-section .cfr-form-bar[hidden], .account-section .btn[hidden] { display: none; }
 .account-section .cfr-form-bar { flex-wrap: wrap; padding: 6px 0 0; }
 .account-section a.btn { text-decoration: none; }
 .account-section .plan-panel { max-width: none; border: 0; border-radius: 0; background: none; }
-.account-section .plan-panel .ac-ability-row:hover { background: none; }
+.account-section .plan-panel .list-row:hover { background: none; }
 
 /* My models: the table is the one box, drawn as on the agent's Models page. The wrappers around it and
    around the paired computers only hold them. */
@@ -74,8 +74,8 @@
 .account-section .ac-saved-head { border-top: 0; }
 /* A highlighted row follows the table's round corners, and the column names never light up. */
 .account-section .ac-saved-head:hover { background: transparent; }
-.account-section .mt-unified:not(.is-joined) > .ac-list > .ac-row:last-child,
-.account-section .mt-unified:not(.is-joined) > .ac-list > .ac-row:last-child:not(.expanded) > .ac-ability-row { border-radius: 0 0 var(--mt-in-r) var(--mt-in-r); }
+.account-section .mt-unified:not(.is-joined) > .list > .list-item:last-child,
+.account-section .mt-unified:not(.is-joined) > .list > .list-item:last-child:not(.expanded) > .list-row { border-radius: 0 0 var(--mt-in-r) var(--mt-in-r); }
 /* The provider's model list runs edge to edge inside the table's box, not in a box of its own. */
 .account-section .ac-model-cfg-model { padding: 4px 0 0; }
 .account-section .ac-model-cfg-model::before { display: none !important; }

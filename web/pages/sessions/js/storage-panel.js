@@ -70,10 +70,10 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
   bar.append(fill);
   usage.append(usageText, bar);
 
-  const rows = el('div', 'ac-list storage-panel-actions');
+  const rows = el('div', 'list storage-panel-actions');
   const controls = new Map();
   for (const action of ACTIONS) {
-    const row = el('label', 'ac-ability-row storage-panel-row');
+    const row = el('label', 'list-row storage-panel-row');
     const check = el('input');
     check.type = 'checkbox';
     const days = el('input', 'storage-panel-days');
@@ -98,7 +98,7 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
   const uses = el('dl', 'storage-panel-uses');
   uses.hidden = true;
   const largestHead = el('h3', '', 'Largest sessions');
-  const largest = el('div', 'ac-list storage-panel-largest');
+  const largest = el('div', 'list storage-panel-largest');
   largest.append(el('p', 'storage-panel-help', 'Loading…'));
   const picked = new Set();
 
@@ -213,7 +213,7 @@ export function openStoragePanel({request, onChanged = () => {}, documentObject 
       largest.replaceChildren();
       if (!data.sessions?.length) { largest.append(el('p', 'storage-panel-help', 'No sessions to clean up.')); return; }
       for (const session of data.sessions) {
-        const row = el('label', 'ac-ability-row storage-panel-row');
+        const row = el('label', 'list-row storage-panel-row');
         const check = el('input');
         check.type = 'checkbox';
         check.checked = picked.has(session.id);

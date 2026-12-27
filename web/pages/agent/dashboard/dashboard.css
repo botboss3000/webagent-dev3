@@ -1,4 +1,4 @@
-/* The agent Dashboard page: shared option-list rows with a value on the right and, under a
+/* The agent Dashboard page: shared List rows with a value on the right and, under a
    limit, a meter across the row. Headings and the Refresh button stack on phones. */
 .dash-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .dash-head h2 { margin: 0; flex: 1 1 auto; }
@@ -7,14 +7,14 @@
 .dash-heading { font-size: 14px; font-weight: 600; color: var(--fg-1); margin: 20px 0 8px; max-width: 750px; }
 .dash-list { max-width: 750px; }
 /* Each section is a borderless raised surface, like the shared card and the admin Dashboard tiles. */
-.ac-list.dash-list { border: none; border-radius: var(--r-lg); background: var(--bg-elev); box-shadow: var(--elevation-1-ambient), var(--elevation-1-drop), var(--elevation-1-contact); }
+.list.dash-list { border: none; border-radius: var(--r-lg); background: var(--bg-elev); box-shadow: var(--elevation-1-ambient), var(--elevation-1-drop), var(--elevation-1-contact); }
 .dash-row { flex-wrap: wrap; row-gap: 6px; }
 /* Read-only rows never expand: no chevron slot, so titles line up with their hints. */
-.ac-list .ac-ability-row.dash-row:not(.ac-saved-row)::before { display: none; }
-.dash-row .ac-ability-label { min-width: 0; }
+.list .list-row.dash-row:not(.ac-saved-row)::before { display: none; }
+.dash-row .list-text { min-width: 0; }
 /* Titles (model names) and hints wrap instead of being cut off on phones. */
-.dash-row .ac-ability-name { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
-.dash-row .ac-ability-desc { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; margin-left: 0; }
+.dash-row .list-title { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
+.dash-row .list-hint { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; margin-left: 0; }
 .dash-value { margin-left: auto; color: var(--fg-1); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .dash-meter { flex: 0 0 100%; order: 2; height: 4px; border-radius: 2px; background: var(--bg-tint); overflow: hidden; }
 .dash-meter-fill { display: block; height: 100%; background: var(--accent); }

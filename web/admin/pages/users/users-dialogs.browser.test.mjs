@@ -58,7 +58,7 @@ try{
   assert.equal((await asks(()=>page.getByRole('button',{name:'Uninstall'}).click(),'Uninstall Automation?','Uninstall'))[1].action,'uninstall');
   sent.length=1;
   await page.evaluate(async()=>{const {mountPolicies}=await import('/web/admin/pages/user-policies/user-policies-page.js');await mountPolicies(document.querySelector('#host'));});
-  await page.locator('details.ac-row > summary',{hasText:'Plus'}).click();
+  await page.locator('details.list-item > summary',{hasText:'Plus'}).click();
   const move=page.getByRole('button',{name:'Move down'}).first();
   await move.click();await dialog.getByRole('button',{name:'Cancel'}).click();await gone();assert.equal(sent.length,1);
   await move.click();

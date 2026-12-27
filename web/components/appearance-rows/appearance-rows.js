@@ -3,7 +3,7 @@
 // One row of the appearance editor: a title with a state badge, the value the app (or the
 // agent's Common layer) gives it, the control that edits it, and the two escape hatches, "None"
 // (paint nothing) and "Use app value" (inherit again). Drawn in the shared settings register
-// look (.ac-list / .ac-ability-row, the same rows config-rows.js draws); its own styles are in
+// look (.list / .list-row, the same rows config-rows.js draws); its own styles are in
 // appearance-rows.css, loaded here so the row works wherever it is placed.
 //
 // A row saves as you go: the control calls onAction(leaf, {set|none|unset}); the promise's
@@ -59,13 +59,13 @@ export function createAppearanceRow(list, firstLeaf, firstCtx, onAction) {
   ensureStyles();
   let leaf = firstLeaf;
   let ctx = firstCtx;
-  const row = node('div', 'ac-ability-row cfr-row cfr-stacked apr-row');
+  const row = node('div', 'list-row cfr-row cfr-stacked apr-row');
   row.dataset.leaf = leaf.id;
-  const label = node('div', 'ac-ability-label cfr-label');
-  const name = node('div', 'ac-ability-name', leaf.title);
+  const label = node('div', 'list-text cfr-label');
+  const name = node('div', 'list-title', leaf.title);
   const badge = node('span', 'apr-badge');
   name.append(' ', badge);
-  const inheritedLine = node('div', 'ac-ability-desc apr-app');
+  const inheritedLine = node('div', 'list-hint apr-app');
   label.append(name, inheritedLine);
   const field = node('div', 'cfr-field apr-field');
   const editor = node('div', 'apr-editor');

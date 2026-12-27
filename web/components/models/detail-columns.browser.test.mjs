@@ -95,7 +95,7 @@ try{
    list.querySelector('.ac-saved-name-click').click();
    await new Promise(r=>setTimeout(r,300));
    list.scrollLeft=list.scrollWidth;await new Promise(r=>requestAnimationFrame(r));
-   const body=list.querySelector('.ac-saved-injected.expanded > .ac-ability-body').getBoundingClientRect();const box=list.getBoundingClientRect();
+   const body=list.querySelector('.ac-saved-injected.expanded > .list-body').getBoundingClientRect();const box=list.getBoundingClientRect();
    return {left:body.left-box.left,right:box.right-body.right};
   });
   assert.ok(Math.abs(detail.left)<2&&detail.right>-2,where+': an opened row\'s details stay in view ('+JSON.stringify(detail)+')');

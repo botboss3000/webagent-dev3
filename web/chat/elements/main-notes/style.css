@@ -11,6 +11,9 @@
 #chat-sub-header .sub-chip.chip-notes .chip-status { color: var(--brand); }
 #chat-sub-header .sub-chip.chip-notes .chip-status svg { width: 12px; height: 12px; }
 #chat-sub-header .sub-chip.chip-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* On a page the chip is a shared Button. */
+.btn.chip-notes .chip-status { display: inline-flex; }
+.btn.chip-notes .chip-status svg { width: 16px; height: 16px; }
 .main-notes-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .main-notes-chip-meta { color: var(--fg-3); font-weight: 500; }
 .main-notes-chip-badge { min-width: 15px; padding: 0 4px; border-radius: 999px; background: rgba(var(--warning-rgb), .18); color: var(--warning); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }

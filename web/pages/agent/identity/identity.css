@@ -61,16 +61,16 @@
 .instr-same { color: var(--fg-2); }
 /* The picture picker needs the row's whole width: it sits under the title. */
 .identity-picture { flex-wrap: wrap; }
-.identity-picture > .ac-config-control, .identity-picture .cfr-actions { flex: 1 1 100%; width: 100%; min-width: 0; }
+.identity-picture > .list-control, .identity-picture .cfr-actions { flex: 1 1 100%; width: 100%; min-width: 0; }
 
 /* The message test under the review settings. */
 .ac-hint.review-trial-about{margin-top:24px}
 /* The refused and failed messages under it. */
 .review-outcomes{margin-top:24px}
-.review-outcome .ac-ability-desc{padding-left:13px;white-space:normal;overflow:visible;overflow-wrap:anywhere}
-.review-limits .ac-ability-desc{display:block;padding-left:13px;overflow:visible;white-space:normal}
-.review-outcome .ac-ability-desc[hidden]{display:none}
-.review-outcome .ac-ability-desc.review-outcome-text{display:block;max-height:9em;overflow:auto;white-space:pre-wrap;color:var(--fg-1)}
+.review-outcome .list-hint{padding-left:13px;white-space:normal;overflow:visible;overflow-wrap:anywhere}
+.review-limits .list-hint{display:block;padding-left:13px;overflow:visible;white-space:normal}
+.review-outcome .list-hint[hidden]{display:none}
+.review-outcome .list-hint.review-outcome-text{display:block;max-height:9em;overflow:auto;white-space:pre-wrap;color:var(--fg-1)}
 .review-outcome a{color:var(--brand)}
 .review-outcomes-more[hidden]{display:none}
 

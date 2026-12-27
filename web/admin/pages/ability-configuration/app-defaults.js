@@ -249,7 +249,7 @@ function collapsedPanel(app, { title, desc = '', paths = [], load, body }) {
   row.setAttribute('role', 'button');
   row.tabIndex = 0;
   row.setAttribute('aria-expanded', 'false');
-  const chevron = node('span', 'ac-row-chevron ac-row-chevron--left');
+  const chevron = node('span', 'list-chevron list-chevron--left');
   chevron.innerHTML = CHEVRON;
   row.insertBefore(chevron, row.firstChild);
   body.hidden = true;

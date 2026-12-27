@@ -193,10 +193,10 @@ export const components = [
   {
     id: 'list',
     title: 'List',
-    summary: 'Rows of one thing each, with an optional hint and trailing slot.',
+    summary: 'Titled rows inside one frame: settings, abilities, plans. A hint below the title, a control or short value on the right; a row can be pressed, open in place, or open another page.',
     css: 'list/list.css',
     group: 'block',
-    options: 'Title, hint and a trailing value',
+    options: 'Icon, title, hint; on the right a control, switch or value; pressed (button or link), opening in place (list-item with list-body), or opening a page (list-pages, made by Subpage list)',
     classes: ['list', 'list-row'],
   },
   {
@@ -283,8 +283,7 @@ export const components = [
     summary: 'A list of tasks that open to show subtasks, notes or custom content, with status pills.',
     css: 'expand-list/expand-list.css',
     js: 'expand-list/expand-list.js',
-    group: 'block',
-    mergesInto: 'List',
+    group: 'feature',
   },
   {
     id: 'grab-handle',
@@ -300,15 +299,6 @@ export const components = [
     css: 'models/delete-control.css',
     js: 'models/model-table.js',
     group: 'feature',
-  },
-  {
-    id: 'option-list',
-    title: 'Option list',
-    summary: 'The shared toggle-list look: titled rows with a hint below and a control on the right.',
-    css: 'option-list/option-list.css',
-    group: 'block',
-    mergesInto: 'List',
-    classes: ['ac-list', 'ac-ability-row'],
   },
   {
     id: 'page-compat',
@@ -398,11 +388,10 @@ export const components = [
   {
     id: 'subpage-list',
     title: 'Subpage list',
-    summary: 'The settings category list that opens each category as its own sub-page, with Back support.',
+    summary: 'The settings category list that opens each category as its own sub-page, with Back support. Its rows are the List\'s.',
     css: 'subpage-list/subpage-list.css',
     js: 'subpage-list/subpage-list.js',
-    group: 'block',
-    mergesInto: 'List',
+    group: 'feature',
   },
   {
     id: 'vibrate',

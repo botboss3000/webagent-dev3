@@ -45,9 +45,9 @@ export function buildStaleSettings({ data, abilities, request, scope, rerender, 
   const stale = staleSettings(data, abilities);
   if (!stale.length) return null;
   const levels = data.capability_levels?.levels || {};
-  const panel = node('div', 'ac-list v3-stale-settings');
-  const head = node('div', 'ac-ability-row');
-  head.append(node('span', 'ac-ability-name', 'Saved settings for removed items'));
+  const panel = node('div', 'list v3-stale-settings');
+  const head = node('div', 'list-row');
+  head.append(node('span', 'list-title', 'Saved settings for removed items'));
   const clearAll = node('button', 'btn btn-sm', 'Clear all');
   clearAll.type = 'button';
   head.append(clearAll);
@@ -91,10 +91,10 @@ export function buildStaleSettings({ data, abilities, request, scope, rerender, 
   };
   clearAll.onclick = () => run(stale, clearAll);
   for (const entry of stale) {
-    const row = node('div', 'ac-ability-row');
-    const label = node('span', 'ac-ability-label');
-    label.append(node('span', 'ac-ability-name', entry.key),
-      node('span', 'ac-ability-desc', (entry.source === 'level' ? (levels[entry.level]?.name || entry.level) + ' level · ' : 'Agent permissions · ') + KINDS[entry.map]));
+    const row = node('div', 'list-row');
+    const label = node('span', 'list-text');
+    label.append(node('span', 'list-title', entry.key),
+      node('span', 'list-hint', (entry.source === 'level' ? (levels[entry.level]?.name || entry.level) + ' level · ' : 'Agent permissions · ') + KINDS[entry.map]));
     const button = node('button', 'btn btn-sm', 'Clear');
     button.type = 'button';
     button.onclick = () => run([entry], button);

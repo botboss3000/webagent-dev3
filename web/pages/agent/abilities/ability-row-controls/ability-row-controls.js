@@ -70,20 +70,20 @@ function _refreshLucideIcons(host) {
 
 export function buildConfigRow(opts = {}) {
   const row = document.createElement('div');
-  row.className = 'ac-ability-row ac-config-row' + (opts.className ? (' ' + opts.className) : '');
+  row.className = 'list-row ac-config-row' + (opts.className ? (' ' + opts.className) : '');
   if (opts.name != null || opts.desc) {
     const label = document.createElement('span');
-    label.className = 'ac-ability-label';
+    label.className = 'list-text';
     if (opts.name != null) {
       const nameEl = document.createElement('span');
-      nameEl.className = 'ac-ability-name' + (opts.nameClass ? (' ' + opts.nameClass) : '');
+      nameEl.className = 'list-title' + (opts.nameClass ? (' ' + opts.nameClass) : '');
       nameEl.textContent = String(opts.name);
       nameEl.title = String(opts.name);
       label.appendChild(nameEl);
     }
     if (opts.desc) {
       const descEl = document.createElement('span');
-      descEl.className = 'ac-ability-desc';
+      descEl.className = 'list-hint';
       descEl.textContent = String(opts.desc);
       // Clamped to one line by default, so keep the full text reachable on hover
       // (the same treatment `_buildToolRow` gives a tool description).
@@ -93,7 +93,7 @@ export function buildConfigRow(opts = {}) {
     row.appendChild(label);
   }
   const ctrl = document.createElement('span');
-  ctrl.className = 'ac-config-control';
+  ctrl.className = 'list-control';
   if (opts.control) ctrl.appendChild(opts.control);
   row.appendChild(ctrl);
   return row;
@@ -105,17 +105,17 @@ export function _buildToolRow(toolMeta, opts) {
   const onVisibilityChange = (opts && opts.onVisibilityChange) || (async () => {});
 
   const row = document.createElement('div');
-  row.className = 'ac-ability-row ac-tool-row';
+  row.className = 'list-row ac-tool-row';
 
   // Name (+ description) — promoted to flex children of the row by the shared
-  // `.ac-ability-label` (display:contents), so the name sits on the title line
+  // `.list-text` (display:contents), so the name sits on the title line
   // and the description drops to its own full-width line below it.
   const label = document.createElement('span');
-  label.className = 'ac-ability-label';
+  label.className = 'list-text';
   // The name is plain text: the whole row opens the tool's description, skill and
   // parameters (makeRowExpandable in rows.js), so no part of it is a separate link.
   const nameEl = document.createElement('span');
-  nameEl.className = 'ac-ability-name ac-tool-name';
+  nameEl.className = 'list-title ac-tool-name';
   nameEl.textContent = toolMeta.name;
   nameEl.title = toolMeta.name;
   // The semantic header wraps the name while `display: contents` preserves the
@@ -134,7 +134,7 @@ export function _buildToolRow(toolMeta, opts) {
     const descLine = document.createElement('span');
     descLine.className = 'ac-tool-description-line';
     const descEl = document.createElement('span');
-    descEl.className = 'ac-ability-desc ac-tool-description';
+    descEl.className = 'list-hint ac-tool-description';
     descEl.textContent = description;
     if (calls) descEl.title = `${toolMeta.callCount} recorded calls in your sessions with this agent`;
     descLine.appendChild(descEl);
@@ -142,10 +142,10 @@ export function _buildToolRow(toolMeta, opts) {
   }
   row.appendChild(label);
 
-  // The control slot — the SAME right-aligned `.ac-config-control` a config row
+  // The control slot — the SAME right-aligned `.list-control` a config row
   // uses, so a tool's control and a setting's field/menu land on the same edge.
   const ctrl = document.createElement('span');
-  ctrl.className = 'ac-config-control';
+  ctrl.className = 'list-control';
   row.appendChild(ctrl);
 
   // TOOL-STATE-PANEL: the row owns NO interactive toggle. Its only control is a
@@ -625,6 +625,6 @@ function renderFloatingMenu(list, items, owner) {
 
 export function _buildAbilitySettingsList() {
   const list = document.createElement('div');
-  list.className = 'ac-list ac-config-list ac-config-settings';
+  list.className = 'list ac-config-list ac-config-settings';
   return list;
 }

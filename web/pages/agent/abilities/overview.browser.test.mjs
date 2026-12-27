@@ -479,7 +479,7 @@ test('the prompts start with the profile, which links to its fields', async () =
       await waitForChart(page, '1,000 tokens');
       await page.click('.spl-row[data-register-for="prompts"]');
       await page.waitForSelector('.prompt-item');
-      assert.deepEqual(await page.$$eval('.prompt-item .ac-ability-name', names => names.map(name => name.textContent)),
+      assert.deepEqual(await page.$$eval('.prompt-item .list-title', names => names.map(name => name.textContent)),
         ['Profile', 'Main instructions', 'system']);
       assert.equal((await page.textContent('[data-token-for="slot:__profile__"]')).trim(), '120');
       await page.click('.prompt-item');

@@ -540,7 +540,7 @@ export function mountModelTable(host, opts = {}) {
     cardText.saved || (catalogOnly ? 'The models in the app catalog. Once published, every agent can use them.'
       : 'The models this agent can use. Open a row for its details and roles.'));
   const saved = document.createElement('div');
-  saved.className = 'ac-list ac-model-config ac-model-saved-list';
+  saved.className = 'list ac-model-config ac-model-saved-list';
   savedCard.appendChild(saved);
   // MODEL-DETAIL-COLUMNS: opts.detailColumns [{key, label, title, width, value(p, info, ctx)}]
   // adds a column per model detail (context, ceiling, effort...). A table wide enough for them
@@ -568,7 +568,7 @@ export function mountModelTable(host, opts = {}) {
   const addWrap = document.createElement('div');
 
   const table = document.createElement('div');
-  table.className = 'ac-list ac-model-config';
+  table.className = 'list ac-model-config';
   table.style.display = 'none';
 
   // Provider row: the shared dropdown row (createSelectRow). Its <select>
@@ -577,7 +577,7 @@ export function mountModelTable(host, opts = {}) {
   // The extra classes give it the same label column and control slot as the
   // other add-model rows; the auto-save check sits in that slot.
   const provRow = createSelectRow(table, { title: 'Provider' });
-  provRow.row.classList.add('ac-model-cfg-row', 'ac-row-static');
+  provRow.row.classList.add('ac-model-cfg-row', 'list-item-static');
   const provSel = provRow.control;
   const provCtrl = provSel.parentElement;
   provCtrl.classList.add('ac-model-cfg-control');
@@ -586,8 +586,8 @@ export function mountModelTable(host, opts = {}) {
 
   // Base URL row
   const urlRow = document.createElement('div');
-  urlRow.className = 'ac-ability-row ac-model-cfg-row ac-row-static';
-  urlRow.innerHTML = `<span class="ac-ability-label"><span class="ac-ability-name">Base URL</span></span>`;
+  urlRow.className = 'list-row ac-model-cfg-row list-item-static';
+  urlRow.innerHTML = `<span class="list-text"><span class="list-title">Base URL</span></span>`;
   const urlCtrl = document.createElement('span');
   urlCtrl.className = 'ac-model-cfg-control';
   const urlInput = document.createElement('input');
@@ -600,8 +600,8 @@ export function mountModelTable(host, opts = {}) {
 
   // API Key row
   const keyRow = document.createElement('div');
-  keyRow.className = 'ac-ability-row ac-model-cfg-row ac-model-cfg-stacked ac-row-static';
-  keyRow.innerHTML = `<span class="ac-ability-label"><span class="ac-ability-name">API Key</span></span>`;
+  keyRow.className = 'list-row ac-model-cfg-row ac-model-cfg-stacked list-item-static';
+  keyRow.innerHTML = `<span class="list-text"><span class="list-title">API Key</span></span>`;
   const keyCtrl = document.createElement('span');
   keyCtrl.className = 'ac-model-cfg-control';
   const keyInput = document.createElement('input');
@@ -657,7 +657,7 @@ export function mountModelTable(host, opts = {}) {
 
   // Bridge providers: the common harness bridge client, served beside this module, answers the calls.
   const bridgeClientRow = document.createElement('div');
-  bridgeClientRow.className = 'ac-ability-row ac-model-cfg-row ac-model-cfg-stacked ac-row-static';
+  bridgeClientRow.className = 'list-row ac-model-cfg-row ac-model-cfg-stacked list-item-static';
   bridgeClientRow.hidden = true;
   // BRIDGE-ROUTE-CHOICE: the model being added runs on one computer and one of its routes for
   // this provider. Only computers with such a route are offered; a single choice is made for you.
@@ -668,8 +668,8 @@ export function mountModelTable(host, opts = {}) {
       return bridgeClientRow.replaceChildren();
     }
     const provider = S.currentProvider;
-    const label = document.createElement('span'); label.className = 'ac-ability-label';
-    label.innerHTML = '<span class="ac-ability-name">Runs on</span>';
+    const label = document.createElement('span'); label.className = 'list-text';
+    label.innerHTML = '<span class="list-title">Runs on</span>';
     const ctrl = document.createElement('span'); ctrl.className = 'ac-model-cfg-control model-bridge-route-pick';
     bridgeClientRow.replaceChildren(label, ctrl);
     if (!S.bridgeClients) { ctrl.append(Object.assign(document.createElement('span'), { className: 'ac-hint', textContent: 'Loading paired computers…' })); return; }
@@ -722,8 +722,8 @@ export function mountModelTable(host, opts = {}) {
 
   // Saved-key controls get their own row so the API key input keeps the full width.
   const savedKeyRow = document.createElement('div');
-  savedKeyRow.className = 'ac-ability-row ac-model-cfg-row ac-model-cfg-stacked ac-row-static';
-  savedKeyRow.innerHTML = `<span class="ac-ability-label"><span class="ac-ability-name">Saved key</span></span>`;
+  savedKeyRow.className = 'list-row ac-model-cfg-row ac-model-cfg-stacked list-item-static';
+  savedKeyRow.innerHTML = `<span class="list-text"><span class="list-title">Saved key</span></span>`;
   const savedKeyCtrl = document.createElement('span');
   savedKeyCtrl.className = 'ac-model-cfg-control';
   savedKeyCtrl.append(credentialSelect, credentialLabelInput, saveCredentialBtn, loadCredentialBtn, credentialSaveCheck);
@@ -737,9 +737,9 @@ export function mountModelTable(host, opts = {}) {
   // OpenAI subscription account row. Issuing a code never opens a browser;
   // opening OpenAI is a separate, explicit user action.
   const subscriptionRow = document.createElement('div');
-  subscriptionRow.className = 'ac-ability-row ac-model-cfg-row ac-row-static';
+  subscriptionRow.className = 'list-row ac-model-cfg-row list-item-static';
   subscriptionRow.style.display = 'none';
-  subscriptionRow.innerHTML = '<span class="ac-ability-label"><span class="ac-ability-name">Connection</span></span>';
+  subscriptionRow.innerHTML = '<span class="list-text"><span class="list-title">Connection</span></span>';
   const subscriptionCtrl = document.createElement('span');
   subscriptionCtrl.className = 'ac-model-cfg-control';
   subscriptionCtrl.style.cssText = 'display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;flex-direction:column;';
@@ -770,10 +770,10 @@ export function mountModelTable(host, opts = {}) {
   // Optional nickname for the model row being added. The saved-row details
   // retain their existing editor so the name can also be changed later.
   const displayNameRow = document.createElement('div');
-  displayNameRow.className = 'ac-ability-row ac-model-cfg-row ac-row-static';
-  displayNameRow.innerHTML = '<span class="ac-ability-label"><span class="ac-ability-name">Display name</span></span>';
+  displayNameRow.className = 'list-row ac-model-cfg-row list-item-static';
+  displayNameRow.innerHTML = '<span class="list-text"><span class="list-title">Display name</span></span>';
   const displayNameTip = tipBadge(displayNameHelp);
-  if (displayNameTip) displayNameRow.querySelector('.ac-ability-label').appendChild(displayNameTip);
+  if (displayNameTip) displayNameRow.querySelector('.list-text').appendChild(displayNameTip);
   const displayNameCtrl = document.createElement('span');
   displayNameCtrl.className = 'ac-model-cfg-control';
   const displayNameInput = document.createElement('input');
@@ -859,9 +859,9 @@ export function mountModelTable(host, opts = {}) {
 
   // Model row (search + caps + Add/Clear)
   const modelRow = document.createElement('div');
-  modelRow.className = 'ac-ability-row ac-model-cfg-row ac-model-cfg-model ac-row-static';
+  modelRow.className = 'list-row ac-model-cfg-row ac-model-cfg-model list-item-static';
   const modelLabel = document.createElement('span');
-  modelLabel.className = 'ac-ability-label';
+  modelLabel.className = 'list-text';
   const searchWrap = document.createElement('span');
   searchWrap.className = 'ac-model-search-wrap ac-model-catalog-control';
   const capFilters = document.createElement('div');
@@ -944,9 +944,9 @@ export function mountModelTable(host, opts = {}) {
 
   // Advanced / + action row
   const advRow = document.createElement('div');
-  advRow.className = 'ac-row'; advRow.dataset.role = 'mt-advanced-row';
+  advRow.className = 'list-item'; advRow.dataset.role = 'mt-advanced-row';
   const advHead = document.createElement('div');
-  advHead.className = 'ac-ability-row ac-model-advanced-head';
+  advHead.className = 'list-row ac-model-advanced-head';
   const advActions = document.createElement('span');
   advActions.className = 'ac-model-row-actions';
   const advToggle = document.createElement('button');
@@ -962,19 +962,19 @@ export function mountModelTable(host, opts = {}) {
   advActions.appendChild(advToggle);
   advHead.appendChild(advActions);
   const advBody = document.createElement('div');
-  advBody.className = 'ac-ability-body';
+  advBody.className = 'list-body';
   advRow.appendChild(advHead); advRow.appendChild(advBody);
 
   // Advanced body content: caller extras only (parallel model racing removed —
   // the agent runs a single default model, switchable per-chat by the user).
   if (typeof opts.advancedExtra === 'function') opts.advancedExtra(advBody);
   const savedCredentialsSection = document.createElement('div');
-  savedCredentialsSection.className = 'ac-row ac-saved-credentials';
+  savedCredentialsSection.className = 'list-item ac-saved-credentials';
   const savedCredentialsHead = document.createElement('div');
-  savedCredentialsHead.className = 'ac-ability-row';
-  savedCredentialsHead.innerHTML = '<span class="ac-ability-label"><span class="ac-ability-name">Saved credentials</span><span class="ac-ability-desc">API keys and connected subscriptions saved in this model table’s vault.</span></span>';
+  savedCredentialsHead.className = 'list-row';
+  savedCredentialsHead.innerHTML = '<span class="list-text"><span class="list-title">Saved credentials</span><span class="list-hint">API keys and connected subscriptions saved in this model table’s vault.</span></span>';
   const savedCredentialsBody = document.createElement('div');
-  savedCredentialsBody.className = 'ac-ability-body';
+  savedCredentialsBody.className = 'list-body';
   savedCredentialsSection.append(savedCredentialsHead, savedCredentialsBody);
   advBody.appendChild(savedCredentialsSection);
 
@@ -987,9 +987,9 @@ export function mountModelTable(host, opts = {}) {
   skelRoot.style.display = 'none';
   // Header
   const skelHead = document.createElement('div');
-  skelHead.className = 'ac-ability-row ac-saved-head ac-saved-row';
+  skelHead.className = 'list-row ac-saved-head ac-saved-row';
   skelHead.style.gridTemplateColumns = GRID;
-  skelHead.innerHTML = '<span></span><span class="ac-ability-label"><span class="ac-saved-th">Model</span></span>'
+  skelHead.innerHTML = '<span></span><span class="list-text"><span class="ac-saved-th">Model</span></span>'
     + '<span class="ac-saved-th ac-saved-usage-th">Usage</span>'
     + '<span class="ac-saved-cap ac-saved-th" style="font-size:10px;font-weight:700;letter-spacing:0.4px;color:var(--fg-3);">More</span>';
   skelRoot.appendChild(skelHead);
@@ -998,11 +998,11 @@ export function mountModelTable(host, opts = {}) {
   const SKEL_NAMES = ['gpt-4o', 'claude-sonnet-4', 'claude-3-haiku'];
   for (let i = 0; i < 3; i++) {
     const row = document.createElement('div');
-    row.className = 'ac-ability-row ac-saved-row';
+    row.className = 'list-row ac-saved-row';
     row.style.gridTemplateColumns = GRID;
     const nmSpan = 50 + Math.round((SKEL_NAMES[i].length / 14) * 40);
     row.innerHTML = '<span></span>'
-      + `<span class="ac-ability-label"><span class="sk-shimmer sk-line" style="width:${nmSpan}%"></span></span>`
+      + `<span class="list-text"><span class="sk-shimmer sk-line" style="width:${nmSpan}%"></span></span>`
       + '<span class="ac-saved-usage" style="display:flex;flex-direction:column;align-items:flex-end;gap:4px">'
       + '<span class="sk-shimmer sk-line" style="width:70%;height:8px"></span>'
       + '<span class="sk-shimmer sk-line" style="width:55%;height:8px"></span>'
@@ -1018,7 +1018,7 @@ export function mountModelTable(host, opts = {}) {
     // remove every authoring affordance from the user-facing catalog surface.
     table.querySelectorAll('.ac-model-cfg-row').forEach(row => {
       row.hidden = true;
-      // `.ac-ability-row { display:flex }` is intentionally high-specificity in
+      // `.list-row { display:flex }` is intentionally high-specificity in
       // shared CSS, so the HTML hidden attribute alone is not sufficient here.
       row.style.display = 'none';
     });
@@ -1089,7 +1089,7 @@ export function mountModelTable(host, opts = {}) {
     setAddOpen(false, false);
   }
 
-  // Status line lives INSIDE the table (as a footer row of the .ac-list) so it
+  // Status line lives INSIDE the table (as a footer row of the .list) so it
   // reads as part of the model table and hides together with it while loading —
   // never floats as orphan text above/below a not-yet-visible table.
   const statusEl = document.createElement('div');
@@ -1473,7 +1473,7 @@ export function mountModelTable(host, opts = {}) {
     bridgeClientRow.hidden = !bridge;
     // The read-only and catalog paths above hide it with display:none too; restore it here.
     bridgeClientRow.style.display = bridge ? '' : 'none';
-    keyRow.querySelector('.ac-ability-name').textContent = bridge ? 'Link token' : 'API Key';
+    keyRow.querySelector('.list-title').textContent = bridge ? 'Link token' : 'API Key';
     const keyless = subscription || bridge || isRelayProvider();
     urlRow.style.display = keyless ? 'none' : '';
     keyRow.style.display = keyless ? 'none' : '';
@@ -1750,10 +1750,10 @@ export function mountModelTable(host, opts = {}) {
     }
     credentials.forEach((credential) => {
       const row = document.createElement('div');
-      row.className = 'ac-ability-row ac-row-static';
-      const label = document.createElement('span'); label.className = 'ac-ability-label';
-      const name = document.createElement('span'); name.className = 'ac-ability-name'; name.textContent = credential.label || 'Unnamed credential';
-      const details = document.createElement('span'); details.className = 'ac-ability-desc';
+      row.className = 'list-row list-item-static';
+      const label = document.createElement('span'); label.className = 'list-text';
+      const name = document.createElement('span'); name.className = 'list-title'; name.textContent = credential.label || 'Unnamed credential';
+      const details = document.createElement('span'); details.className = 'list-hint';
       if (credential.kind === 'subscription') {
         details.textContent = `ChatGPT subscription${credential.credential_email ? ` · ${credential.credential_email}` : ''}${credential.credential_plan_type ? ` · ${credential.credential_plan_type}` : ''}${credential.credential_configured ? ' · Connected' : ' · Not connected'}`;
       } else {
@@ -2189,7 +2189,7 @@ export function mountModelTable(host, opts = {}) {
   async function _reopenSavedRow(uid) {
     const wrap = saved.querySelector(`.ac-saved-injected[data-mt-uid="${uid}"]`);
     const provider = S.providers.find(x => x._uid === uid);
-    const body = wrap && wrap.querySelector('.ac-ability-body');
+    const body = wrap && wrap.querySelector('.list-body');
     if (!wrap || !provider || !body) return null;
     wrap.classList.add('expanded');
     const stats = wrap.querySelectorAll('.ac-saved-usage-v');
@@ -2788,16 +2788,16 @@ export function mountModelTable(host, opts = {}) {
     }
     const cells = [];
     for (const [name, models] of groups) {
-      const wrap = document.createElement('div'); wrap.className = 'ac-row ac-saved-injected mt-provider-row';
-      const row = document.createElement('div'); row.className = 'ac-ability-row ac-saved-row';
+      const wrap = document.createElement('div'); wrap.className = 'list-item ac-saved-injected mt-provider-row';
+      const row = document.createElement('div'); row.className = 'list-row ac-saved-row';
       if (!detailCols.length) row.style.gridTemplateColumns = SAVED_GRID;
       row.appendChild(document.createElement('span'));
-      const label = document.createElement('span'); label.className = 'ac-ability-label';
+      const label = document.createElement('span'); label.className = 'list-text';
       const details = models.some(showsProviderDetails);
       const connected = models.every(m => m.credential_configured);
       const status = !details ? '' : (connected ? 'Connected' : 'Not connected');
       const over = details && models.some(m => showsProviderDetails(m) && overLimit(accountsOf(m)));
-      label.innerHTML = `<span class="ac-ability-name ac-saved-model-name"><span class="ac-saved-model-text"><bdi dir="ltr">${esc(name)}</bdi></span>`
+      label.innerHTML = `<span class="list-title ac-saved-model-name"><span class="ac-saved-model-text"><bdi dir="ltr">${esc(name)}</bdi></span>`
         + (over ? '<span class="ac-saved-over" title="The provider reports an account is over its usage limit.">Over limit</span>' : '') + '</span>'
         + `<span class="mt-provider-meta">${models.length} ${models.length === 1 ? 'model' : 'models'}: ${models.map(m => esc(rowDisplayName(m))).join(', ')}`
         + (status ? ` · <span class="${connected ? 'mt-provider-ok' : 'mt-provider-off'}">${status}</span>` : '') + '</span>';
@@ -2835,11 +2835,11 @@ export function mountModelTable(host, opts = {}) {
   // collapses the table or disturbs the scroll position.
   function _buildSavedRow(p, readOnly, checked, cfgAnchor, rolesEditable) {
     const isRoleAssigned = DEFAULT_ROLES.some(([role]) => hasRole(p, role));
-    const rowWrap = document.createElement('div'); rowWrap.className = 'ac-row ac-saved-injected' + (readOnly ? ' ac-saved-inherited' : ' ac-saved-own') + (isRoleAssigned ? ' ac-saved-role' : '');
+    const rowWrap = document.createElement('div'); rowWrap.className = 'list-item ac-saved-injected' + (readOnly ? ' ac-saved-inherited' : ' ac-saved-own') + (isRoleAssigned ? ' ac-saved-role' : '');
     rowWrap.dataset.mtUid = p._uid;
     rowWrap.dataset.id = String(p._uid);  // for makeRowsReorderable's rowIdList()
     rowWrap.dataset.entryId = String(p.entry_id || '');  // a page's draft tint finds its model's row
-    const row = document.createElement('div'); row.className = 'ac-ability-row ac-saved-row';
+    const row = document.createElement('div'); row.className = 'list-row ac-saved-row';
     if (!detailCols.length) row.style.gridTemplateColumns = SAVED_GRID;
     // Every writable roster row shares one persisted order. Role assignment is
     // metadata shown beside its model name, never a separate fixed row class.
@@ -2854,7 +2854,7 @@ export function mountModelTable(host, opts = {}) {
     }
     // Single-line label: just the model name (the provider moved into the expanded
     // detail panel, so the row stays one line tall).
-    const label = document.createElement('span'); label.className = 'ac-ability-label ac-saved-name-click';
+    const label = document.createElement('span'); label.className = 'list-text ac-saved-name-click';
     label.title = 'Show usage details';
     const badge = readOnly
       ? ' <span class="ac-cap-badge on" title="Inherited from the app default — read-only reference" style="margin-left:6px;">Inherited</span>'
@@ -2864,7 +2864,7 @@ export function mountModelTable(host, opts = {}) {
     const subscriptionMeta = p.provider === 'openai_subscription' && !catalogReadOnly
       ? `<span class="ac-model-credential-email">${readOnly ? 'Managed by app admin' : esc(p.credential_email || (p.credential_configured ? 'ChatGPT account connected' : 'ChatGPT account not connected'))}</span>`
       : '';
-    label.innerHTML = `<span class="ac-ability-name ac-saved-model-name"><span class="ac-saved-model-text"><bdi dir="ltr">${esc(rowDisplayName(p))}</bdi></span>${badge}</span>${subscriptionMeta}`;
+    label.innerHTML = `<span class="list-title ac-saved-model-name"><span class="ac-saved-model-text"><bdi dir="ltr">${esc(rowDisplayName(p))}</bdi></span>${badge}</span>${subscriptionMeta}`;
     row.appendChild(label);
 
     // Compact role markers follow the model name, keeping the usage column clear.
@@ -3035,7 +3035,7 @@ export function mountModelTable(host, opts = {}) {
     row.appendChild(usageCell);
     row.appendChild(rolesCell);
     for (const [, cell] of detailEntry.cells) row.appendChild(cell);
-    const body = document.createElement('div'); body.className = 'ac-ability-body';
+    const body = document.createElement('div'); body.className = 'list-body';
     body.innerHTML = '<div class="ac-hint" style="margin:0;">Loading details…</div>';
     label.addEventListener('click', () => {
       const open = rowWrap.classList.toggle('expanded');
@@ -3116,11 +3116,11 @@ export function mountModelTable(host, opts = {}) {
   // Build the saved-list header (Model · Usage · (empty for More)) once.
   function _buildSavedHead(cfgAnchor) {
     const head = document.createElement('div');
-    head.className = 'ac-ability-row ac-saved-head ac-saved-row ac-saved-injected';
+    head.className = 'list-row ac-saved-head ac-saved-row ac-saved-injected';
     if (!detailCols.length) head.style.gridTemplateColumns = SAVED_GRID;
     // Empty slot for the drag-handle column
     head.appendChild(document.createElement('span'));
-    const headName = document.createElement('span'); headName.className = 'ac-ability-label';
+    const headName = document.createElement('span'); headName.className = 'list-text';
     if (providerView) {
       // PROVIDER-VIEW: "Models / Providers" switches the list; the view not shown is the link.
       const th = document.createElement('span'); th.className = 'ac-saved-th mt-view-switch';

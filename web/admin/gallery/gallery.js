@@ -177,14 +177,18 @@ const SPECIMENS = {
     </button>`,
   list: `
     <div class="list">
+      <div class="list-row">
+        <span class="list-text"><span class="list-title">A setting</span><span class="list-hint">What it changes, on its own line</span></span>
+        <span class="list-control"><button type="button" class="btn btn-sm">Change</button></span>
+      </div>
       <button type="button" class="list-row">
-        <span class="list-text"><span class="list-title">First row</span><span class="list-hint">With a hint line</span></span>
+        <span class="list-text"><span class="list-title">A row to press</span></span>
         <span class="list-trailing">2m</span>
       </button>
-      <button type="button" class="list-row">
-        <span class="list-text"><span class="list-title">Second row</span></span>
-        <span class="list-trailing">1h</span>
-      </button>
+      <div class="list-item expanded">
+        <div class="list-row"><span class="list-text"><span class="list-title">A row that opens in place</span></span><span class="list-chevron">${icon('chevron', 13)}</span></div>
+        <div class="list-body">What the open row shows.</div>
+      </div>
     </div>`,
   // Every icon in the set, named, so a new icon appears here by itself.
   icon: () => `
@@ -311,8 +315,8 @@ const SPECIMENS = {
     ], { resolve: () => {} });
   }),
   'appearance-rows': `
-    <div class="ac-list"><div class="ac-ability-row ac-row-static apr-row">
-      <span class="ac-ability-label"><span class="ac-ability-name">Composer fill</span><span class="ac-ability-desc">Common · inherits from the app</span></span>
+    <div class="list"><div class="list-row list-item-static apr-row">
+      <span class="list-text"><span class="list-title">Composer fill</span><span class="list-hint">Common · inherits from the app</span></span>
       <span class="apr-badge">tint</span>
     </div></div>
     <p class="card-note">The live rows edit an agent's appearance file on Agents → Identity → Appearance.</p>`,
@@ -405,11 +409,6 @@ const SPECIMENS = {
     note.textContent = 'Two-press delete: the first press arms it, the second confirms. The model table and analytics draw on the Models pages.';
     body.append(button, note);
   }),
-  'option-list': `
-    <div class="ac-list">
-      <div class="ac-ability-row ac-row-static"><span class="ac-ability-label"><span class="ac-ability-name">Web search</span><span class="ac-ability-desc">Look things up online</span></span></div>
-      <div class="ac-ability-row ac-row-static"><span class="ac-ability-label"><span class="ac-ability-name">Files</span><span class="ac-ability-desc">Read and write workspace files</span></span></div>
-    </div>`,
   'page-compat': `
     <div class="g-row">
       <span class="health-dot health-dot-green"></span><span class="health-dot health-dot-orange"></span><span class="health-dot health-dot-red"></span>

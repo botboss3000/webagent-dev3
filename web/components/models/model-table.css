@@ -127,18 +127,18 @@
 .mt-card-text { display: grid; gap: 2px; flex: 1; min-width: 0; }
 
 /* ══ Models — configurator table (4 rows, each field auto-saves) ══════════════
-   A flush `.ac-list` table where each row is a label + its input/select on the
+   A flush `.list` table where each row is a label + its input/select on the
    right, plus the shared green auto-save check. overflow:visible so the model
    search dropdown can escape the table. */
-.ac-list.ac-model-config { overflow: visible; }
-/* beat .ac-list's overflow:hidden */
+.list.ac-model-config { overflow: visible; }
+/* beat .list's overflow:hidden */
 /* First/last child round the table corners — the last row may now be an injected
-   saved-model `.ac-row` wrapper, so match any element, not just `.ac-ability-row`. */
+   saved-model `.list-item` wrapper, so match any element, not just `.list-row`. */
 .ac-model-config > :first-child { border-top-left-radius: 9px; border-top-right-radius: 9px; }
 .ac-model-config > :last-child { border-bottom-left-radius: 9px; border-bottom-right-radius: 9px; }
 /* display:block opts this label OUT of the shared `display:contents` stacked-row
    promotion — here the label is a fixed-width form column, not a title+desc. */
-.ac-model-cfg-row > .ac-ability-label { display: block; flex: 0 0 116px; }
+.ac-model-cfg-row > .list-text { display: block; flex: 0 0 116px; }
 .ac-model-cfg-control {
   flex: 1;
   display: flex;
@@ -174,7 +174,7 @@
    set, whose default 2px stroke is a hair heavier than the 1.8px row chevron
    the rest of this subpage uses (grep CHEVRON-CONSISTENCY). Normalise it so
    every chevron in the models subpage is the same glyph at the same weight. */
-.ac-model-config .ac-row-chevron svg {
+.ac-model-config .list-chevron svg {
   stroke-width: 1.8;
 }
 /* Model catalog CAPABILITY filters (Text / Vision / Image / Voice / Video) are
@@ -227,7 +227,7 @@
    above the field: the field + bar read as one "add a model" composer. The bar
    wraps so caps + buttons are inline when wide and stack when narrow. ── */
 .ac-model-config > .ac-model-cfg-model { border-top: none; }
-.ac-model-cfg-model > .ac-ability-label {
+.ac-model-cfg-model > .list-text {
   flex: 1;
   min-width: 0;
   display: flex;
@@ -248,8 +248,8 @@
    the bar is too narrow it's the Add/Clear group (later flex item) that wraps below. */
 .ac-model-caps { display: flex; gap: 5px; margin-top: 4px; flex-wrap: nowrap; }
 /* Action row: two icon buttons pinned to the right; the row is not clickable
-   (beat the generic `.ac-row > .ac-ability-row { cursor: pointer }` rule). */
-.ac-row > .ac-ability-row.ac-model-advanced-head { cursor: default; }
+   (beat the generic `.list-item > .list-row { cursor: pointer }` rule). */
+.list-item > .list-row.ac-model-advanced-head { cursor: default; }
 .ac-model-row-actions {
   margin-left: auto;          /* push both buttons to the right edge */
   display: flex;
@@ -323,7 +323,7 @@
 /* The shared ability label uses display:contents for flex rows. Saved-model
    rows are CSS grids, so restore a real grid item; otherwise its children
    consume extra grid cells and push the roles menu onto an off-screen row. */
-.ac-model-config .ac-saved-row > .ac-ability-label {
+.ac-model-config .ac-saved-row > .list-text {
   display: block;
   min-width: 0;
   overflow: hidden;
@@ -334,11 +334,11 @@
 }
 
 /* MODEL-ROW-GROUP: an opened row's detail IS that row's content, not a separate box
-   hanging off it. The base `.ac-ability-body` draws a hairline directly under the
+   hanging off it. The base `.list-body` draws a hairline directly under the
    model name, which cuts the panel away from the row that opened it; drop that line
    here and carry the divider down instead, so the opened row and its detail read as
    one block — bounded below the group rather than split down the middle. */
-.ac-model-config > .ac-saved-injected.expanded > .ac-ability-body {
+.ac-model-config > .ac-saved-injected.expanded > .list-body {
   border-top: none;
 }
 .ac-model-config > .ac-saved-injected.expanded + .ac-saved-injected {
@@ -722,13 +722,13 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
   width: calc(100cqi + var(--mt-cols-w, 0px));
 }
 .ac-model-saved-list.mt-has-cols > :not(.ac-saved-injected),
-.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .ac-ability-body {
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .list-body {
   position: sticky;
   left: 0;
   box-sizing: border-box;
   max-width: 100cqi;
 }
-.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .ac-ability-body { width: 100cqi; }
+.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .list-body { width: 100cqi; }
 .ac-model-config.mt-has-cols .ac-saved-row {
   grid-template-columns: 20px minmax(0, 1fr) 64px 20px var(--mt-col-tpl);
 }
@@ -800,20 +800,20 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
   box-shadow: var(--look-card-shadow, none);
 }
 .agent-look .mt-unified { --mt-bw: 0px; border: 0; }
-.mt-unified.mt-unified.mt-unified > .ac-list.ac-model-config.ac-model-saved-list,
-.mt-unified.mt-unified.mt-unified .mt-add-slide-inner > .ac-list.ac-model-config {
+.mt-unified.mt-unified.mt-unified > .list.ac-model-config.ac-model-saved-list,
+.mt-unified.mt-unified.mt-unified .mt-add-slide-inner > .list.ac-model-config {
   border: 0; box-shadow: none; background: transparent; border-radius: var(--mt-in-r);
 }
-.mt-unified.mt-unified.mt-unified.is-joined:not(.mt-add-only) > .ac-list.ac-model-config.ac-model-saved-list {
+.mt-unified.mt-unified.mt-unified.is-joined:not(.mt-add-only) > .list.ac-model-config.ac-model-saved-list {
   border-radius: var(--mt-in-r) var(--mt-in-r) 0 0;
 }
 .mt-unified.is-joined:not(.mt-add-only) > .ac-model-saved-list > :last-child {
   border-bottom-left-radius: 0; border-bottom-right-radius: 0;
 }
-.mt-unified.mt-unified.mt-unified.is-joined:not(.mt-add-only) .mt-add-slide-inner > .ac-list.ac-model-config {
+.mt-unified.mt-unified.mt-unified.is-joined:not(.mt-add-only) .mt-add-slide-inner > .list.ac-model-config {
   border-radius: 0 0 var(--mt-in-r) var(--mt-in-r);
 }
-.mt-unified.is-joined:not(.mt-add-only) .mt-add-slide-inner > .ac-list > :first-child {
+.mt-unified.is-joined:not(.mt-add-only) .mt-add-slide-inner > .list > :first-child {
   border-top-left-radius: 0; border-top-right-radius: 0;
 }
 /* The add panel slides open: its height grows from 0 to its content while it fades in. */
@@ -826,15 +826,15 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .mt-add-slide.is-open { grid-template-rows: 1fr; opacity: 1; }
 .mt-add-slide-inner { min-height: 0; overflow: hidden; }
 .mt-add-slide.is-open.is-settled > .mt-add-slide-inner { overflow: visible; }
-.mt-add-slide > .mt-add-slide-inner > .ac-list {
+.mt-add-slide > .mt-add-slide-inner > .list {
   transform: translateY(-8px);
   transition: transform 280ms cubic-bezier(.2, .7, .2, 1);
 }
-.mt-add-slide.is-open > .mt-add-slide-inner > .ac-list { transform: none; }
+.mt-add-slide.is-open > .mt-add-slide-inner > .list { transform: none; }
 .mt-unified.is-joined:not(.mt-add-only) > .mt-add-slide { border-top: var(--border-width) solid var(--border); }
-.mt-add-slide.mt-add-instant, .mt-add-slide.mt-add-instant > .mt-add-slide-inner > .ac-list { transition: none; }
+.mt-add-slide.mt-add-instant, .mt-add-slide.mt-add-instant > .mt-add-slide-inner > .list { transition: none; }
 @media (prefers-reduced-motion: reduce) {
-  .mt-add-slide, .mt-add-slide > .mt-add-slide-inner > .ac-list { transition: none; }
+  .mt-add-slide, .mt-add-slide > .mt-add-slide-inner > .list { transition: none; }
 }
 
 /* PROVIDER-VIEW: the header's "Models / Providers" switch. The list holds both kinds of row and

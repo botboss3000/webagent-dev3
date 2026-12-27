@@ -126,12 +126,12 @@
    under the name when both don't fit on one line. */
 .agent-look .look-side .cfr-row { flex-wrap: wrap; }
 .agent-look .look-side .cfr-row:not(.cfr-stacked) > .cfr-label { flex: 1 1 150px; }
-.agent-look .look-side .ac-ability-name { overflow-wrap: normal; word-break: normal; }
+.agent-look .look-side .list-title { overflow-wrap: normal; word-break: normal; }
 /* A status line with nothing to say takes no room between the cards. */
 .agent-look .look-main > p:empty { display: none; }
 
 /* ── Shared rows inside a card: rounder lists, roomier rows, readable hints ─ */
-.agent-look .look-card .ac-list:not(.ac-list .ac-list),
+.agent-look .look-card .list:not(.list .list),
 .agent-look .look-card .model-bridge-computers,
 .agent-look .look-card .agent-context-composition,
 .agent-look .look-card .member-policy-selector {
@@ -179,7 +179,7 @@
 
 /* Job tiles: a list of model pickers (Modes, App jobs, Compaction). The list is the one box;
    each job sits on it with no box of its own. */
-.agent-look .look-jobs .ac-list.look-job-list {
+.agent-look .look-jobs .list.look-job-list {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 250px), 1fr));
   gap: 0 12px;
@@ -190,20 +190,20 @@
   box-shadow: var(--look-card-shadow);
   overflow: visible;
 }
-.agent-look .look-jobs .ac-list.look-job-list > * + * { border-top: 0; }
-.agent-look .look-jobs .look-job-list > .ac-ability-row {
+.agent-look .look-jobs .list.look-job-list > * + * { border-top: 0; }
+.agent-look .look-jobs .look-job-list > .list-row {
   align-content: flex-start;
   padding: 12px 10px;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
-.agent-look .look-jobs .look-job-list .ac-ability-name { font-size: 14px; }
-.agent-look .look-jobs .look-job-list .ac-ability-desc { margin-left: 0; font-size: 12.5px; }
+.agent-look .look-jobs .look-job-list .list-title { font-size: 14px; }
+.agent-look .look-jobs .look-job-list .list-hint { margin-left: 0; font-size: 12.5px; }
 .agent-look .look-jobs .look-job-list select,
 .agent-look .look-jobs .look-job-list .ac-input { border-radius: 12px; }
 /* A job given its own model, not the Default, has its picker ringed in the accent. */
-.agent-look .look-jobs .look-job-list > .ac-ability-row[data-picked] select {
+.agent-look .look-jobs .look-job-list > .list-row[data-picked] select {
   border-color: color-mix(in oklab, var(--accent) 60%, var(--border));
   box-shadow: 0 0 0 var(--border-width, 1px) color-mix(in oklab, var(--accent) 45%, transparent);
 }
@@ -216,21 +216,21 @@
   background: var(--look-card-bg);
   box-shadow: var(--look-card-shadow);
 }
-.agent-look .look-jobs.model-compaction-one .ac-list.look-job-list {
+.agent-look .look-jobs.model-compaction-one .list.look-job-list {
   display: block;
   padding: 0;
   border-radius: 0;
   background: transparent;
   box-shadow: none;
 }
-.agent-look .look-jobs.model-compaction-one .look-job-list > .ac-ability-row { padding: 14px 16px; }
+.agent-look .look-jobs.model-compaction-one .look-job-list > .list-row { padding: 14px 16px; }
 .agent-look .model-compaction-one .model-compaction-host {
   margin-top: 0;
   border-top: var(--border-width, 1px) solid var(--look-card-ring);
 }
 .agent-look .model-compaction-one .look-card-body .model-compaction-card { gap: 8px; padding: 14px 16px 0; }
 .agent-look .model-compaction-one .model-compaction-card .card-title { font-size: 14px; }
-.agent-look .look-card.model-compaction-one .model-compaction-card .ac-list:not(.ac-list .ac-list) {
+.agent-look .look-card.model-compaction-one .model-compaction-card .list:not(.list .list) {
   margin: 0 -16px;
   border: 0;
   border-top: var(--border-width, 1px) solid var(--look-card-ring);

@@ -104,7 +104,7 @@ export async function openChatSignIn(surface, { agentId, register = false, say =
     });
     return;
   }
-  styles(['button/button.css', 'option-list/option-list.css', 'config-controls/config-controls.css', 'config-rows/config-rows.css', 'account-sign-in/account-sign-in.css', 'confirm-dialog/confirm-dialog.css']
+  styles(['button/button.css', 'list/list.css', 'config-controls/config-controls.css', 'config-rows/config-rows.css', 'account-sign-in/account-sign-in.css', 'confirm-dialog/confirm-dialog.css']
     .map((file) => '../../components/' + file));
   const { createAccountSignIn } = await import('../../components/account-sign-in/account-sign-in.js');
   const agent = surface.chatAgentMeta?.name || 'this agent';
