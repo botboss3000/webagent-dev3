@@ -11109,8 +11109,9 @@ class Broker:
                            and value.get("operation") == "host_service_deploy" and value.get("task_id") in first)
         for task, text in notes:
             try:
-                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task,
-                                           "text": text[:1000]})
+                # Passive: shown on the board, never a wake; a passed session has nothing to do (user, 12-27).
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "passive": True,
+                                           "to_task": task, "text": text[:1000]})
             except Exception:  # noqa: BLE001 - a note is information; the move stands
                 broker_log("queue move note to " + str(task)[:60] + " not posted")
         return {"job_id": job["job_id"], "disposition": "bump_requested" if bump else "moved", "status": job["status"],
@@ -11849,8 +11850,9 @@ class Broker:
                            + preempt_trigger_line(trigger))
         for task, text in notes:
             try:
-                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "to_task": task,
-                                           "text": text[:1000]})
+                # Passive: the check queues again by itself, so its session has nothing to do (user, 12-27).
+                self.scheduler.board.call({"action": "post", "author": "broker", "verified": True, "passive": True,
+                                           "to_task": task, "text": text[:1000]})
             except Exception:  # noqa: BLE001 - a note is information; the requeue stands
                 pass
         return stopped
@@ -14416,7 +14418,8 @@ class Broker:
                                        **({"kinds": kinds} if kinds is not None else {})}
             if not crates and "ui" in affected:
                 self._draft_notice(other, "Automatic: the release of task " + item["task_id"] + " changed UI files. Your earlier "
-                                   "Rust checks still count for finish --if-checked; run check=ui_test on the merged draft before finish.")
+                                   "Rust checks still count for finish --if-checked; run check=ui_test on the merged draft before finish.",
+                                   passive=True)  # matters only at finish, which lists open notes (user, 12-27)
             if kinds is None or "ui_test" in kinds:
                 if not crates:
                     return

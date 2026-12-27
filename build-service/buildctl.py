@@ -569,8 +569,8 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
     """Follow one release and return at the next event its agent should report; relaunch until 0, 1 or 2.
 
     Exit 0 completed with healthy containers; 1 failed, cancelled, uncertain, interrupted, needs a decision,
-    or completed unhealthy; 2 no job appeared for the task within timeout; 3 the job queued, its queue
-    changed, it started, or a stage finished (it waits up to PARALLEL_HOLD for a parallel partner to start,
+    or completed unhealthy; 2 no job appeared for the task within timeout; 3 the job queued,
+    it started, or a stage finished (a queued job's queue changing, or a long wait, never wakes) (it waits up to PARALLEL_HOLD for a parallel partner to start,
     so 3a and 3b show together); 4 a live step reported nothing for STALL_SECONDS, nothing started after a
     stage, or a background item failed. A stage that is only slow or a job that is only queued does not
     wake; the Builds page shows both against their normal range. State between relaunches lives under ~/.cache/webagent-buildctl/monitor/."""
@@ -665,8 +665,7 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         queue = [[a.get("job_id"), a.get("phase")] for a in progress.get("queued_behind") or []]
         current = {"job_id": job_id, "status": status, "finished": finished, "queue": queue,
                    "stalled": (saved or {}).get("stalled", []),
-                   "notes_seen": (saved or {}).get("notes_seen", []),
-                   "queue_notice_next": (saved or {}).get("queue_notice_next", 600)}
+                   "notes_seen": (saved or {}).get("notes_seen", [])}
         if first_read and (saved is None or saved.get("job_id") != job_id):
             # Notes already on the board when this job is first followed are shown, not woken on: they were posted
             # before it (12-22: fix 10's own install notices and another task's stopped-check note ended three
@@ -684,8 +683,11 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
             # A release waiting in or for a merged build (README "Merged releases") is silent until its own outcome:
             # its wait and the rebuild after another member failed are no stage, queue or stall change.
             saved = dict(current, stalled=[]);save(saved)
-        changed = (status != saved["status"] or set(finished) - set(saved["finished"])
-                   or (status == "queued" and queue != saved["queue"]))
+        if status == "queued" and saved["status"] == "queued" and queue != saved["queue"]:
+            # A queued job's queue changing (a move, the job ahead finishing) is no wake (user, 12-27): record it
+            # silently, as the merge wait does. Leaving the queue (started, ended) still wakes below.
+            saved = dict(current, stalled=saved.get("stalled", []));save(saved)
+        changed = status != saved["status"] or set(finished) - set(saved["finished"])
         if changed:
             running_ids = {str(s.get("id", "")).rstrip("abcdefgh") for s in progress.get("running_stages", [])}
             partner = any(str(s.get("id", ""))[-1:].isalpha() and str(s["id"]).rstrip("abcdefgh") in running_ids
@@ -723,12 +725,8 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
                 stalled.append(row["name"])
                 print(f"background {row['name']} failed: {row.get('result') or 'no detail'}")
                 save(current);show(progress);return DECISION_EXIT
-        if status == "queued":
-            elapsed = progress.get("job_seconds") or 0
-            if elapsed >= current.get("queue_notice_next", 600):
-                current["queue_notice_next"] = elapsed + 1200
-                print(f"queued {minutes(elapsed)} without starting: " + status_line(progress), flush=True)
-                save(current); show(progress); return DECISION_EXIT
+        # A job that is only queued never wakes, however long it waits (user, 12-27): its session hears when the
+        # job leaves the queue or needs it. A stuck queue is the Broker Steward's and the Dashboard's to report.
         idle = progress.get("idle_seconds") or 0
         if status == "running" and not progress.get("running_stages") and idle > STALL_SECONDS and "between stages" not in stalled:
             # No command running and nothing reported: the runner never started its next step.

@@ -3,6 +3,7 @@
 12-19 incident: task module-stamps-tests' broker install went live before any of its own release stages ran; its UI-test
 mount copy wrote into the frozen release's read-only files, so every session's UI stage failed with Errno 13, and the
 uncommitted-install refusal then blocked every other install until its owner committed."""
+import threading
 import importlib.util
 import io
 import json
@@ -717,7 +718,10 @@ class FrontCheckTests(unittest.TestCase):
         def runner(value, tree, code, names, timeout, scratch):
             limits.append(timeout)
             return failing, True
-        with patch.object(lifecycle.time, "time", lambda: next(clock)):
+        # lifecycle.time is the shared time module: only this test's thread reads the fake clock, so tests
+        # running beside it neither use up its readings nor see fake time (issue 750).
+        real, me = time.time, threading.current_thread()
+        with patch.object(lifecycle.time, "time", lambda: next(clock) if threading.current_thread() is me else real()):
             self.run_turn(runner)
         self.assertEqual(limits, [self.LIMIT, 100])
 

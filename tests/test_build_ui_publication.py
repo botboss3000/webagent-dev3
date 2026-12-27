@@ -881,7 +881,18 @@ class PacedRollbackSaveTests(unittest.TestCase):
                 before=set(os.listdir("/proc/self/fd"));started=time.monotonic()
                 with self.assertRaises(PermissionError):self.save("\nfor _ in range(200):o.write(bytes(65536))",paced)
                 self.assertLess(time.monotonic()-started,8);self.assert_nothing_left()
-                self.assertEqual(before,set(os.listdir("/proc/self/fd")))
+                # The fd table is the whole process's: a test beside this one may hold a file open for a while.
+                # A leak is a pipe this save opened that stays open (issue 788).
+                def leaked():
+                    found=set()
+                    for fd in set(os.listdir("/proc/self/fd"))-before:
+                        try:
+                            if os.readlink("/proc/self/fd/"+fd).startswith("pipe:"):found.add(fd)
+                        except OSError:pass
+                    return found
+                deadline=time.monotonic()+3
+                while leaked()and time.monotonic()<deadline:time.sleep(0.05)
+                self.assertEqual(leaked(),set())
     def test_the_save_during_deployment_stays_at_full_speed(self):
         with unittest.mock.patch.object(self.runner,"command",side_effect=lambda argv,**kwargs:Path(argv[argv.index("-o")+1]).write_bytes(b"x"))as command:
             self.runner.export(["sha256:"+"a"*64],self.path)

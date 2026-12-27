@@ -371,12 +371,16 @@ the next thing worth reporting, printing a status line and the stage tables:
   over a receipt still queued or running keeps following); `1` failed, cancelled, uncertain,
   interrupted, needs a decision, or completed unhealthy; `2` no job appeared for
   the task within `--timeout` (default 3600 s).
-- `3` the job queued (naming the task and session it waits behind), its queue
-  changed, it started, or a stage finished. It waits up to 2 min for a parallel
+- `3` the job queued (naming the task and session it waits behind), it started,
+  or a stage finished. A change in what a queued job waits behind is recorded silently (12-27). It waits up to 2 min for a parallel
   partner to start so 3a and 3b show together.
 - `4` the live step reported nothing for 15 min, nothing started after a finished stage, or
   a background item failed. A stage that is only slow, or a job that is only queued, does
-  not wake: the Builds page shows both against their normal range.
+  not wake: the Builds page shows both against their normal range. However long a job waits in the queue, its
+  monitor does not wake (12-27); a stuck queue is the Broker Steward's and the Dashboard's to report.
+  Passive (informational) board notes never wake a monitor, the local `--notes` watcher or an in-app chat:
+  queue moves, a check stopped for a release and queued again, overlapping drafts, a release that changed
+  UI files (shown again by `tools/broker-cycle.py finish`), merge holds.
 Relaunch the same command after 3 or 4; it keeps its state under
 `~/.cache/webagent-buildctl/monitor/` so an event wakes it once. Run it as a
 background command so your harness wakes you when it exits; do not end your turn
@@ -4433,7 +4437,7 @@ passed job of another session counts it (`passed_count`, shown in its note); an 
 appended to the job's `queue_moves` (who, session, agent or not, place, target, reason, passed job
 IDs, outcome; newest 20 kept). Each other session whose jobs were passed gets one board note naming
 who moved which job where and why, and the owning task of a job someone else moved or bumped gets
-one note too. `wait_cycles` counts a queued job as ahead in the same start order.
+one note too. Both notes are passive: on the board, never a wake (user, 12-27). `wait_cycles` counts a queued job as ahead in the same start order.
 
 On the Builds page an open build card has the buttons First, Up, Down and Last for a waiting job and
 "Send back to the queue" for a running release (`web/admin/pages/builds/queue-order.js`, app route
