@@ -450,6 +450,66 @@ mod tests {
             webagent_manager::incoming_message::EARLIER_EACH
         );
     }
+    /// Switched on in a running chat, review does not take what a visitor wrote before as approved.
+    #[tokio::test]
+    async fn a_visitors_unreviewed_messages_are_not_approved_conversation() {
+        use webagent_store_host::review_context::earlier;
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        submitted(&store, "session", "review").await;
+        let by = |more: Value| {
+            let mut meta = json!({"author_id":"visitor","context_eligible":true,"queued":false});
+            for (key, value) in more.as_object().unwrap() {
+                meta[key] = value.clone();
+            }
+            Some(meta)
+        };
+        said(&store, "user", "off", "You approved poems", by(json!({}))).await;
+        said(&store, "assistant", "off", "Fine, poems", None).await;
+        store
+            .put("manager_review:shirt", &json!({"status":"acceptable"}))
+            .await
+            .unwrap();
+        said(&store, "user", "shirt", "Any shirts?", by(json!({}))).await;
+        said(&store, "assistant", "shirt", "Which color?", None).await;
+        // From the queue, or copied by a fork: the mark is all there is.
+        said(
+            &store,
+            "user",
+            "queued",
+            "Blue",
+            by(json!({"reviewed":true})),
+        )
+        .await;
+        let owner = Some(json!({"author_id":"admin","context_eligible":true,"queued":false}));
+        said(&store, "user", "staff", "We have blue ones", owner).await;
+        let seen = earlier(&store, "session", "review", "admin").await.unwrap();
+        let seen: Vec<_> = seen.iter().map(|turn| turn.text.as_str()).collect();
+        assert_eq!(
+            seen,
+            ["Any shirts?", "Which color?", "Blue", "We have blue ones"]
+        );
+    }
+    /// Beyond the agent's limit a person's failed reviews count as messages again.
+    #[tokio::test]
+    async fn only_some_failed_reviews_are_given_back_a_day() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        submitted(&store, "session", "review").await; // makes the account
+        for id in 0..4 {
+            let key = format!("turn:shared_default:000000000001:m{id}");
+            store.put(&key, &json!(1)).await.unwrap();
+            let record = json!({"id":format!("m{id}"),"agent_id":"shared_default",
+                "settings":{"enabled":true,"criteria":"Clothes","limits":{"failed_per_day":2}}});
+            // Twice for one message gives back one.
+            for _ in 0..2 {
+                webagent_store_host::review_outcome::uncount(&store, &record)
+                    .await
+                    .unwrap();
+            }
+        }
+        assert_eq!(store.count("turn:shared_default:").await.unwrap(), 2);
+    }
     #[tokio::test]
     async fn a_failed_review_gives_the_message_count_back() {
         let root = tempfile::tempdir().unwrap();

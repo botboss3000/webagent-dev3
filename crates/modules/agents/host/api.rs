@@ -302,7 +302,7 @@ async fn identity_get(
     let short_name = agent_short_names::ensure(&app.store.app_pool, &id, called).await?;
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
-        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"short_name":short_name,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
+        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"manager_limits":review_limits(),"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"short_name":short_name,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
         "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"agent_ceiling_tokens":effective.ceiling_tokens,"agent_output_tokens":effective.output_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_percent":effective.merge_percent,"merge_floor_tokens":effective.merge_floor_tokens,"min_fold_tokens":effective.min_fold_tokens,"keep_alive":effective.keep_alive},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_percent":defaults.merge_percent,"merge_floor_tokens":defaults.merge_floor_tokens,"min_fold_tokens":defaults.min_fold_tokens,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy((&store),&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
@@ -454,12 +454,13 @@ struct TrialMessage {
     /// As typed in the settings, saved or not.
     criteria: String,
     message: String,
+    /// The limits as typed, saved or not.
+    #[serde(default)]
+    limits: webagent_manager::limits::Chosen,
     /// The approved conversation before it, oldest first.
     #[serde(default)]
     earlier: Vec<TrialTurn>,
 }
-/// Trial reviews one person may run in a day: each asks the agent's review model.
-const TRIAL_REVIEWS_PER_DAY: u32 = 200;
 /// What the agent's reviewer would decide about a message, without a chat; nothing is stored.
 async fn try_review(
     State(app): State<App>,
@@ -482,10 +483,17 @@ async fn try_review(
             "The conversation before the message is too long",
         ));
     }
+    let app_limits = webagent_manager::decision_settings::Settings::live();
+    body.limits
+        .check(&app_limits)
+        .map_err(|error| crate::bad(&error.to_string()))?;
     let user = identity["_user_id"].as_str().unwrap_or_default();
+    // The saved limit: the typed one must not lift itself.
+    let saved = crate::manager::config::incoming(&app.store, &id).await?;
+    // Each asks the agent's review model.
     let allowed = app.login_attempts.hit_shared(
-        format!("trial-review:{user}"),
-        TRIAL_REVIEWS_PER_DAY,
+        format!("trial-review:{id}:{user}"),
+        saved.limits.applied(&app_limits).tests_per_day,
         86_400,
         webagent_host_core::now(),
     );
@@ -502,6 +510,7 @@ async fn try_review(
     });
     let trial = crate::manager::Trial {
         criteria: body.criteria,
+        limits: body.limits,
         message: body.message,
         earlier: earlier.collect(),
     };
@@ -552,6 +561,11 @@ async fn mark_review(
         ));
     }
     Ok(Json(json!({"id":row,"wrong":body.wrong})))
+}
+/// The app's limits of message review for the settings page: what an empty one means, and the most.
+fn review_limits() -> Value {
+    let settings = webagent_manager::decision_settings::Settings::live();
+    json!({"defaults":settings.limits,"most":settings.most})
 }
 /// Whether `link` may be this agent's avatar: no picture, one kept with the agent, or the app's.
 fn avatar_link_ok(agent: &str, link: &str) -> bool {
@@ -749,6 +763,10 @@ async fn identity_put(
     if let Some(settings) = body.manager_incoming_message {
         settings
             .validate()
+            .and_then(|()| {
+                let app_limits = webagent_manager::decision_settings::Settings::live();
+                settings.limits.check(&app_limits)
+            })
             .map_err(|e| crate::bad(&e.to_string()))?;
         if settings.enabled {
             let mut scoped = app.clone();
@@ -3357,11 +3375,10 @@ mod manager_identity_tests {
             assert_eq!(refused.0, StatusCode::BAD_REQUEST);
         }
         let now = webagent_host_core::now();
-        for _ in 0..TRIAL_REVIEWS_PER_DAY {
-            let key = "trial-review:admin".to_owned();
-            app.login_attempts
-                .hit_shared(key, TRIAL_REVIEWS_PER_DAY, 86_400, now)
-                .await;
+        let most = webagent_manager::limits::Limits::default().tests_per_day;
+        for _ in 0..most {
+            let key = "trial-review:shared_default:admin".to_owned();
+            app.login_attempts.hit_shared(key, most, 86_400, now).await;
         }
         let refused = ask("admin", "Clothing", "blue").await.unwrap_err();
         assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
@@ -3427,7 +3444,7 @@ mod manager_identity_tests {
         .0;
         assert_eq!(
             before["manager_incoming_message"],
-            json!({"enabled":false,"criteria":"","review_staff":false,"rejection":"","allow_unreviewed":false,"attachments":"review"})
+            json!({"enabled":false,"criteria":"","review_staff":false,"rejection":"","allow_unreviewed":false,"attachments":"review","limits":{}})
         );
         let revision = before["revision"].as_i64().unwrap();
         let body = |revision, criteria: &str| {
@@ -3535,7 +3552,7 @@ mod manager_disabled_prompt_tests {
         .unwrap()
         .0;
         let body=serde_json::from_value::<IdentityUpdate>(json!({
-            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true,"attachments":"refuse"}})).unwrap();
+            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true,"attachments":"refuse","limits":{"at_once":7}}})).unwrap();
         let saved = identity_put(
             State(app.clone()),
             Extension(identity.clone()),
@@ -3547,7 +3564,7 @@ mod manager_disabled_prompt_tests {
         .0;
         assert_eq!(
             saved["manager_incoming_message"],
-            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true,"attachments":"refuse"})
+            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true,"attachments":"refuse","limits":{"at_once":7}})
         );
         let reload = identity_get(
             State(app.clone()),

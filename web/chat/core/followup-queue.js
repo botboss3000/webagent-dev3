@@ -1,4 +1,5 @@
 // Projects durable queued-message state, including held-queue resume, beside transcript rows and commits revision-fenced user choices.
+import { updateAdmission } from '../messages/admission-status.js';
 // Durable delivery state is display-only until a revision-checked user action commits.
 /**
  * Mount the session queued-message delivery controls beside its transcript.
@@ -17,7 +18,7 @@ export function mountFollowupQueue({root,client,getSession,guard,note,keyId,forg
   const terminal=new Set(['delivered','cancelled','rejected']);
   // Translate durable queue states into short status text for transcript controls.
   // Every message joins the conversation at the agent's next step; Send now forces that step.
-  const label=entry=>held&&['pending','held'].includes(entry.status)?'Held'+(reason?': '+reason:''):entry.status==='pending'&&entry.send_now?'Sending now…':entry.status==='pending'&&entry.waiting_for_compaction?'Waiting for compaction':({pending:'Sending — next step',reviewing:'Reviewing…',held:'Held — waiting to resume',delivered:'Delivered',cancelled:'Cancelled',rejected:entry.review_status==='review_error'?'Not sent — the review could not be completed. Send it again.':(entry.review_notice||'Not sent — rejected')})[entry.status]||entry.status;
+  const label=entry=>held&&['pending','held'].includes(entry.status)?'Held'+(reason?': '+reason:''):entry.status==='pending'&&entry.send_now?'Sending now…':entry.status==='pending'&&entry.waiting_for_compaction?'Waiting for compaction':({pending:'Sending — next step',reviewing:'Reviewing…',held:'Held — waiting to resume',delivered:'Delivered',cancelled:'Cancelled',rejected:'Not sent — rejected'})[entry.status]||entry.status;
   // Create a text-only action button and pass its callback through the panel guard.
   function makeButton(text,action){const b=document.createElement('button');b.type='button';b.textContent=text;b.onclick=guard(action);return b;}
   // Reconcile visible delivery rows from the current queue while retaining focused controls.
@@ -38,6 +39,9 @@ export function mountFollowupQueue({root,client,getSession,guard,note,keyId,forg
       const focused=box.contains(document.activeElement)?document.activeElement:null;
       box.queuePaintKey=paintKey;box.replaceChildren();row.dataset.deliveryStatus=entry.status;
       const status=document.createElement('p');status.className='followup-delivery-status';status.setAttribute('role','status');status.setAttribute('aria-live','polite');status.textContent=label(entry);box.append(status);
+      // A message its review stopped shows the notice an unqueued one shows.
+      const refused=entry.status==='rejected'&&['unacceptable','review_error'].includes(entry.review_status);
+      if(refused){updateAdmission(box,{status:entry.review_status,notice:entry.review_notice,error:'The review could not be completed. This message was not sent. Send it again.'});status.hidden=true;}
       if(entry.reason){const reason=document.createElement('p');reason.textContent=entry.reason;box.append(reason);}
       // A message whose review failed is sent again as a new one; files already sent cannot be.
       if(entry.status==='rejected'&&entry.review_status==='review_error'&&resend&&canWrite()&&entry.content&&!entry.attachments?.length){

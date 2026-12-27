@@ -126,16 +126,24 @@ test('the gallery lists exactly the component folders on disk', async () => {
       await page.waitForSelector('.gallery-panel[data-panel="connect"] .connect h1');
       const panels = await page.$$eval('.gallery-panel:not([data-panel="connect"])', (nodes) => nodes.map((node) => ({
         id: node.dataset.panel,
-        drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body, .composer-suggestion'),
+        drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body, .composer-suggestion, .message-admission-status'),
         text: node.textContent,
       })));
       assert.deepEqual(panels.map((panel) => panel.id), [
         'credential', 'credential-saved', 'access', 'access-revoke', 'access-removed', 'site',
         'tool-approval', 'messaging-approval', 'run-waiting', 'send-error',
+        'review-checking', 'review-refused', 'review-refused-own', 'review-failed',
         'choice', 'choice-answered', 'form', 'form-paged', 'form-answered', 'form-dismissed', 'status', 'todo',
         'activity', 'run-activity', 'activity-group', 'activity-group-open', 'mini-transcript',
       ], `every panel variant is listed at ${width}px`);
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
+      const refused = await page.$eval('.gallery-panel[data-panel="review-refused-own"] .message-admission-status', (node) => ({ text: node.textContent, border: getComputedStyle(node).borderTopWidth }));
+      assert.deepEqual(refused, { text: 'We can only help with questions about our shop.', border: '1px' }, 'a refusal shows the owner’s text as the chat’s own card');
+      assert.equal(await page.locator('.gallery-panel[data-panel="review-failed"] .message-admission-retry').count(), 1, 'a failed review offers Try again');
+      if (process.env.SHOT) {
+        await page.locator('.gallery-panel[data-panel="review-refused"]').scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `${process.env.SHOT}cards${width}${light ? 'light' : 'dark'}.png` });
+      }
       const toolRows = await page.$eval('.gallery-panel[data-panel="activity"] .chat-activity-panel', (node) => node.childElementCount);
       assert.equal(toolRows, 3, 'the activity panel lists its three sample tool calls');
       const group = await page.$eval('.gallery-panel[data-panel="activity-group"] .v2-activity-group', (node) => ({ open: node.open, label: node.querySelector('.tc-head-label')?.textContent || '' }));

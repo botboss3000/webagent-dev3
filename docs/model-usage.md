@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/usage/src/**, crates/modules/engine/src/usage_*.rs, crates/modules/models/src/transport/meter.rs
+covers: src/api/model_usage.rs, crates/modules/storage/host/src/review_usage.rs, crates/modules/usage/src/**, crates/modules/engine/src/usage_*.rs, crates/modules/models/src/transport/meter.rs
 summary: Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time, one record per Model catalog call
 ---
 
@@ -57,9 +57,24 @@ status is asked for again after publication. They are left
 out of the daily turn counts (`usage_daily`, `docs/person-limits.md`). Runs recorded before
 2026-12-22 keep their Run status calls under the run's model.
 
-The model calls of an incoming-message review are in none of these totals: a review is not a run,
-and its usage stays in its own record (docs/manager.md, "When models fail"). A review of a text that
-is not a message (docs/manager.md, "Texts that are not messages") keeps no usage at all.
+## Message review
+
+A review is not a run, so its model calls are counted apart, in `review_usage` of the agent's own
+database: one row per minute and model with calls, tokens and cost, no text and no person. Every
+answered call counts: of a message, of a text that is not a message (docs/manager.md, "Texts that
+are not messages") and of a test on the settings page, by the text model or the decision model. A
+decision model reports no usage, so its input is estimated from the bytes sent (four to a token), its output counts
+as none and its cost is unknown. Counting began with this table on 2026-12-27; earlier reviews are missing.
+The table is for these reports only: charging reads `catalog_calls`, which has its own row for each
+review call on a catalog entry.
+
+The Model page of an agent adds these calls to its totals and chart for those who may edit the
+agent, whoever wrote the messages; everybody else sees only their own runs. `total_review_tokens`
+and the chart's `review_tokens` say how much of a model's figure they are, and the chart's
+sum names it. Grouped by session they are the series "Message review". The administrator's
+catalog view adds the calls of Model catalog entries over all agents, except agents of test accounts and
+stopped agents. Reset and clear markers apply as to runs. Session totals and the usage
+feed do not include them.
 
 ## Cost and limits
 
@@ -70,7 +85,7 @@ clear markers, which applies the markers and returns the totals or the chart
 
 - Run views are read 200 at a time (`RUN_PAGE`) and each is dropped once its numbers
   are taken. A sample keeps only input and output tokens, known cost and the compaction
-  mark (`report_fields`), the only fields the reports read. The administrator view
+  or message review mark (`report_fields`), the only fields the reports read. The administrator view
   drops each user's non-catalog runs before reading the next user's.
 - The Model page asks for its rows in batched requests of at most 30 rows (rows travel in
   the address; about 80 would pass the proxy's address length limit), sent one after

@@ -52,6 +52,7 @@ async fn set_up_agent_pool(pool: SqlitePool) -> Result<SqlitePool> {
     for schema in [
         crate::prompt_versions::SCHEMA,
         crate::review_outcomes::SCHEMA,
+        crate::review_usage::SCHEMA,
     ] {
         sqlx::raw_sql(schema).execute(&pool).await?;
     }

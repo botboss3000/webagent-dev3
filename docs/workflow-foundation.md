@@ -172,7 +172,8 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 | `started_programs`, `agent_stop_times` | App; programs that completed a start, and when and why each agent was last stopped | Operational; no content | Written by the start; a time outlives the agent's return |
 | `agent_names` | App; copy of each agent's last known name, for the page of a stopped agent | Private identity metadata | Written at start, creation, rename and return; deleted with the directory row |
 | `agents`, `agent_connections`, `agent_prompts` | Agent; canonical configuration | Private | Revisioned agent lifecycle; nondefault agents use separate validated files |
-| `review_outcomes` | Agent; one row per reviewed message for the owner's list ([manager.md](manager.md)) | Ids of the chat and its account, no message text | Written after the verdict; deleted after `keep_days` (`config/chat/message-review.json`) |
+| `review_outcomes` | Agent; one row per reviewed message for the owner's list ([manager.md](manager.md)) | Ids of the chat and its account, no message text | Written after the verdict; deleted after the agent's `keep_days` ([manager.md](manager.md#limits)) |
+| `review_usage` | Agent; model calls of its message review per minute and model ([model-usage.md](model-usage.md#message-review)) | Numbers only, no text and no person | Added with each answered call; kept |
 | `prompt_slots` | Agent; legacy compatibility source | Private | Retain for rollback; active reads use `agent_prompts` |
 | `chat` | User; canonical accepted publication | Private content | Append once per accepted message |
 | `people_messages`, `people_reads` | User (the chat's owner); canonical messages between the people of a shared chat, and how far each has read | Private content, sealed; never read by the agent | The newest `people_messages_kept` per chat; a read mark goes when its person leaves; both go with the chat ([shared-conversations.md](shared-conversations.md)) |

@@ -14,6 +14,7 @@ use axum::{
 use serde::Deserialize;
 use std::collections::HashMap;
 use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_usage::Sample;
 
@@ -207,6 +208,25 @@ async fn respond(
     .ok_or_else(|| bad("Invalid usage interval or grouping"))
 }
 
+/// The message review calls of `agent` as samples marked `review`: numbers only, without a chat
+/// or a person. They belong to no run, so they are never counted twice.
+async fn reviews(store: &Store, agent: &str, samples: &mut Vec<Sample>) -> anyhow::Result<()> {
+    let store = store.for_agent(agent).await?;
+    for used in webagent_storage_host::review_usage::all(&store.agent_pool).await? {
+        samples.push(Sample {
+            at: used.at,
+            session: String::new(),
+            agent: agent.to_owned(),
+            entry: used.entry,
+            model: used.model,
+            usage: serde_json::json!({"input_tokens":used.input,"output_tokens":used.output,
+                "reported_calls":used.calls,"known_cost_usd":used.cost,
+                "unknown_cost_calls":used.unpriced,"review":true}),
+        });
+    }
+    Ok(())
+}
+
 async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
     totals_items(&args)?;
     let _turn = REPORTS.acquire().await.map_err(anyhow::Error::from)?;
@@ -220,6 +240,14 @@ async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
         &mut labels,
     )
     .await?;
+    // Reviews are made for the agent, whoever wrote: shown to those who may edit it.
+    if let Some(agent) = args.agent_id.as_deref().filter(|agent| !agent.is_empty()) {
+        let rights = app.store.agent_authority(user, agent).await;
+        if rights.is_ok_and(|rights| rights["can_manage"] == true) {
+            reviews(&app.store, agent, &mut samples).await?;
+            labels.insert(String::new(), "Message review".into());
+        }
+    }
     let mut resets = HashMap::new();
     for sample in &samples {
         if !resets.contains_key(&sample.agent) {
@@ -235,7 +263,19 @@ async fn own(app: App, args: UsageArgs, totals: bool) -> Api {
     respond(&args, &samples, &resets, &labels, totals).await
 }
 
-/// Catalog model runs of every user, keyed by catalog entry. Agents, sessions and
+/// `sample` for the catalog totals, or `None` when it did not use a catalog model. Adopted
+/// catalog models run as `platform:<catalog entry id>`.
+fn platform(sample: Sample) -> Option<Sample> {
+    let entry = sample.entry.strip_prefix("platform:")?.to_owned();
+    Some(Sample {
+        session: String::new(),
+        agent: String::new(),
+        entry,
+        ..sample
+    })
+}
+
+/// Catalog model runs and message reviews of every user, keyed by catalog entry. Agents, sessions and
 /// BYO models are their owners' data, so they are neither grouped nor filtered here.
 async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
     if args.group_by.as_deref().is_some_and(|g| g != "models") {
@@ -263,17 +303,26 @@ async fn everyone(app: App, mut args: UsageArgs, totals: bool) -> Api {
             &mut labels,
         )
         .await?;
-        // Adopted catalog models run as `platform:<catalog entry id>`; each user's
-        // other runs are dropped before the next user's are read.
-        samples.extend(own.into_iter().filter_map(|sample| {
-            let entry = sample.entry.strip_prefix("platform:")?.to_owned();
-            Some(Sample {
-                session: String::new(),
-                agent: String::new(),
-                entry,
-                ..sample
-            })
-        }));
+        // Each user's other runs are dropped before the next user's are read.
+        samples.extend(own.into_iter().filter_map(platform));
+    }
+    for agent in app.store.agent_ids().await? {
+        let owner: Option<String> =
+            sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id=?")
+                .bind(&agent)
+                .fetch_optional(&app.store.app_pool)
+                .await
+                .map_err(anyhow::Error::from)?;
+        if owner.is_some_and(|owner| tests.contains(&owner)) {
+            continue;
+        }
+        let mut own = Vec::new();
+        // A stopped agent cannot be read; the others still count.
+        if let Err(error) = reviews(&app.store, &agent, &mut own).await {
+            tracing::warn!("The review usage of an agent could not be read: {error}");
+            continue;
+        }
+        samples.extend(own.into_iter().filter_map(platform));
     }
     labels.clear();
     // One global marker set; every sample's agent is "".
@@ -362,4 +411,64 @@ pub(crate) async fn admin_clear(State(app): State<App>, Query(args): Query<Usage
 }
 pub(crate) async fn admin_undo(State(app): State<App>) -> Api {
     mark(&app, None, "", "undo", "").await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use webagent_storage_host::review_usage::{add, Used};
+
+    fn row(entry: &str, model: &str) -> Query<UsageArgs> {
+        let args = json!({"agent_id":"shared_default","entry_id":entry,"model":model});
+        Query(serde_json::from_value(args).unwrap())
+    }
+
+    /// The agent's managers see what its reviews used, other members do not, and the
+    /// administrator's catalog view counts only catalog models.
+    #[tokio::test]
+    async fn review_calls_are_shown_to_those_who_manage_the_agent() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = app.store.for_agent("shared_default").await.unwrap();
+        for (entry, input) in [("own", 10), ("platform:shared", 200)] {
+            let used = Used {
+                entry,
+                model: "judge",
+                input,
+                output: 1,
+                cost: None,
+            };
+            add(&agent.agent_pool, &used, crate::now() as i64)
+                .await
+                .unwrap();
+        }
+        let seen = |totals: Json<serde_json::Value>| totals.0["total_review_tokens"].clone();
+        let manager = totals(Extension(app.clone()), row("own", "judge")).await;
+        assert_eq!(seen(manager.unwrap()), 11);
+
+        let account = app
+            .store
+            .create_user_account("usage-member", "fixture-long-password-hash")
+            .await
+            .unwrap();
+        let member = account["user_id"].as_str().unwrap();
+        app.store
+            .set_agent_membership(
+                member,
+                "shared_default",
+                crate::access::Relationship::Member,
+                0,
+            )
+            .await
+            .unwrap();
+        let mut theirs = app.clone();
+        theirs.store = app.store.for_user(member).await.unwrap();
+        let other = totals(Extension(theirs), row("own", "judge")).await;
+        assert_eq!(seen(other.unwrap()), 0);
+
+        let catalog = admin_totals(State(app.clone()), row("shared", "judge")).await;
+        assert_eq!(seen(catalog.unwrap()), 201);
+        let private = admin_totals(State(app), row("own", "judge")).await;
+        assert_eq!(seen(private.unwrap()), 0);
+    }
 }

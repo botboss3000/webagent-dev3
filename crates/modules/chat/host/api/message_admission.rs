@@ -985,6 +985,12 @@ async fn prepare_message_inner_body(
         return Err(bad("Message text or attachments required"));
     }
     if let Some(manager) = &mut manager {
+        let most = webagent_manager::limits::of(manager).message_chars;
+        if text.chars().count() > most as usize {
+            return Err(bad(&format!(
+                "Your message is too long: send at most {most} characters"
+            )));
+        }
         crate::manager::admit_attachments(manager, &mut prepared).map_err(|text| bad(&text))?;
     }
     let mut message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app),"participation_generation":participation["generation"].as_u64().unwrap_or(0)});

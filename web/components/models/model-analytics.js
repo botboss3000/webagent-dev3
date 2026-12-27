@@ -422,7 +422,9 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const cost = formatCost(total('cost_usd'));
     const [lead, other] = metric === 'cost' ? [cost, `${tokens} tokens`] : [`${tokens} tokens`, cost];
     sum.querySelector('b').textContent = lead;
-    sum.querySelector('span').textContent = `${other} · ${label}`;
+    // Calls that reviewed incoming messages; they belong to no chat.
+    const reviews = total('review_tokens');
+    sum.querySelector('span').textContent = `${other} · ${label}${reviews > 0 ? ` · ${formatTokens(reviews)} tokens for message review` : ''}`;
   }
 
   function paintList(days) {

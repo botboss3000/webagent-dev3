@@ -159,6 +159,41 @@ pub fn identifier(s: &str) -> bool {
 }
 
 impl Contribution {
+    /// Every text of it the agent reads, one per line, for the agent's message review. Taking the
+    /// fields apart here makes a new one fail to compile until it is added.
+    pub fn words(&self) -> String {
+        let Self {
+            topic_id: _,
+            title,
+            scope,
+            groups,
+            entry,
+        } = self;
+        let Entry {
+            id: _,
+            text,
+            state: _,
+            sources,
+            subtopic,
+            timing,
+            condition,
+            progress,
+            outcome,
+        } = entry;
+        let timing = timing.as_ref().map(Value::to_string);
+        [title, scope, text]
+            .into_iter()
+            .chain(
+                [subtopic, condition, progress, outcome, &timing]
+                    .into_iter()
+                    .flatten(),
+            )
+            .chain(groups)
+            .chain(sources)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
     pub fn validate(&self) -> Result<()> {
         if !identifier(&self.topic_id)
             || !identifier(&self.entry.id)

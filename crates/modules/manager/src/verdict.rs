@@ -30,14 +30,14 @@ pub fn parse(text: &str) -> Result<Verdict> {
 /// The verdict of a decision model's answer, when it is as sure as `bars` ask.
 pub fn sure(
     answer: &webagent_models::decision::Choice,
-    bars: &crate::decision_settings::Settings,
+    bars: &crate::limits::Limits,
 ) -> Option<Verdict> {
     let (verdict, bar) = match answer.choice.as_str() {
-        "acceptable" => (Verdict::Acceptable, bars.accept_confidence),
-        "unacceptable" => (Verdict::Unacceptable, bars.refuse_confidence),
+        "acceptable" => (Verdict::Acceptable, bars.accept_percent),
+        "unacceptable" => (Verdict::Unacceptable, bars.refuse_percent),
         _ => return None,
     };
-    (answer.confidence >= bar).then_some(verdict)
+    (answer.confidence >= f64::from(bar) / 100.0).then_some(verdict)
 }
 /// The verdict in a completed model `response`.
 pub fn read(response: &serde_json::Value) -> Result<Verdict> {
@@ -61,9 +61,9 @@ mod tests {
     use super::*;
     #[test]
     fn an_unsure_decision_is_no_verdict() {
-        let bars = crate::decision_settings::Settings {
-            accept_confidence: 0.8,
-            refuse_confidence: 0.9,
+        let bars = crate::limits::Limits {
+            accept_percent: 80,
+            refuse_percent: 90,
             ..Default::default()
         };
         for (choice, confidence, verdict) in [

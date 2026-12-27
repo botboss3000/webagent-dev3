@@ -353,6 +353,12 @@ pub(crate) async fn agent_write(
     let (app, rights) = agent_scope(&app, &identity, &id, false).await?;
     if rights["can_manage"] != true {
         notes_control(&app, &id).await?;
+        // The agent reads the notes in every chat of this person. An invalid contribution is
+        // refused by `write_api`.
+        if let Ok(c) = serde_json::from_value::<Contribution>(body["contribution"].clone()) {
+            let actor = app.store.current_user_id();
+            crate::manager::admit_agent_text(&app, &id, actor, &c.words()).await?;
+        }
     }
     write_api(Extension(app), Json(body)).await
 }
@@ -365,6 +371,14 @@ pub(crate) async fn agent_decide(
     let (app, rights) = agent_scope(&app, &identity, &agent, false).await?;
     if rights["can_manage"] != true {
         notes_control(&app, &agent).await?;
+        if body["approve"] == true {
+            let state = app.store.main_chat_state().await?;
+            let proposed = state["proposals"][&id]["contribution"].clone();
+            if let Ok(c) = serde_json::from_value::<Contribution>(proposed) {
+                let actor = app.store.current_user_id();
+                crate::manager::admit_agent_text(&app, &agent, actor, &c.words()).await?;
+            }
+        }
     }
     decide_api(Extension(app), Path(id), Json(body)).await
 }

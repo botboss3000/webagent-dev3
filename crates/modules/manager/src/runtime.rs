@@ -1,6 +1,6 @@
 //! Manager reviews and scheduling compose concrete Models services with exact owner effects.
 use crate::{
-    decision_settings, incoming_message, settings,
+    decision_settings, incoming_message, limits, settings,
     storage::{RecordEffects, Repository},
     verdict, Verdict,
 };
@@ -25,8 +25,6 @@ use webagent_models::{
 pub(crate) fn send_future<F: Future + Send>(future: F) -> impl Future<Output = F::Output> + Send {
     future
 }
-/// All model calls of one review, inside the 45 seconds its callers allow.
-const REVIEW_TIME: Duration = Duration::from_secs(38);
 /// One model, while a backup is left to ask.
 const MODEL_TIME: Duration = Duration::from_secs(17);
 /// The longest wait before asking the same model again.
@@ -314,6 +312,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         agent: &str,
         id: &str,
         criteria: &str,
+        limits: limits::Chosen,
         message: &str,
     ) -> Result<(Verdict, Value)> {
         if self.trial.is_none() {
@@ -322,6 +321,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         let settings = crate::configuration::IncomingMessage {
             enabled: true,
             criteria: criteria.to_owned(),
+            limits,
             ..Default::default()
         };
         settings.validate()?;
@@ -406,10 +406,12 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         record: &'a mut Value,
     ) -> impl Future<Output = Result<Verdict>> + Send + 'a + use<'a, C, A, P> {
         async move {
-            let until = tokio::time::Instant::now() + REVIEW_TIME;
+            // At most 38 seconds, inside the 45 its callers allow.
+            let limits = limits::of(record);
+            let until = tokio::time::Instant::now() + Duration::from_secs(limits.seconds.into());
             self.unchanged(record).await?;
             let pinned = crate::configuration::IncomingMessage::stored(&record["settings"])?;
-            let earlier = {
+            let mut earlier = {
                 let id = record["id"].as_str().unwrap_or("");
                 let sid = record["session_id"].as_str().unwrap_or("");
                 let writer = record["message"]["author_id"].as_str().unwrap_or("");
@@ -418,7 +420,11 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                     None => send_future(self.storage.earlier_messages(sid, id, writer)).await?,
                 }
             };
-            if let Some(verdict) = self.decide(record, &pinned.criteria, &earlier).await {
+            incoming_message::keep_newest(&mut earlier, limits.earlier as usize);
+            if let Some(verdict) = self
+                .decide(record, &pinned.criteria, &earlier, &limits)
+                .await
+            {
                 return Ok(verdict);
             }
             let plan: model_selection::SelectionPlan =
@@ -457,6 +463,10 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 let (kind, asked_wait, wait) = match answer {
                     Ok(Ok(response)) => {
                         self.storage.record_usage(record, &response);
+                        let asked = &plan.candidates[state.candidate_index];
+                        // The text only: pictures are no text tokens.
+                        let sent = instructions.len() + incoming_message::text_len(&input);
+                        self.used(record, asked, &response, sent).await;
                         match verdict::read(&response) {
                             Err(error) => unreadable = Some(error),
                             Ok(verdict) => {
@@ -542,12 +552,13 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         record: &mut Value,
         criteria: &str,
         earlier: &[incoming_message::Earlier],
+        limits: &limits::Limits,
     ) -> Option<Verdict> {
         let plan: model_selection::SelectionPlan =
             serde_json::from_value(record["decision_plan"].clone()).ok()?;
-        let bars = decision_settings::Settings::live();
+        let seconds = decision_settings::Settings::live().seconds;
         let started = tokio::time::Instant::now();
-        let until = started + Duration::from_secs(bars.seconds);
+        let until = started + Duration::from_secs(seconds.min(limits.seconds.into()));
         record["by"] = json!(BY_DECISION);
         record["decision"] = json!({});
         let mut open = "the decision model did not answer";
@@ -578,7 +589,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             record["answered"] = json!(true);
             record["decision"] = json!({"model":plan.candidates[index].upstream_model,
                 "choice":choice.choice,"confidence":choice.confidence});
-            decided = match verdict::sure(&choice, &bars) {
+            decided = match verdict::sure(&choice, limits) {
                 Some(verdict) if self.still_valid(record, verdict).await.is_ok() => Some(verdict),
                 Some(_) => {
                     open = "the review's settings or access changed";
@@ -639,6 +650,9 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             let limit = until.saturating_duration_since(tokio::time::Instant::now());
             let asked = decision::ask_selected(&self.provider, &selection, &tokens, &body, limit);
             let mut choices = start_under(dispatch_guard, asked).await?;
+            // Decision models report no usage.
+            self.used(record, &candidate, &Value::Null, body.to_string().len())
+                .await;
             choices
                 .remove(incoming_message::QUESTION)
                 .map(Some)
@@ -655,6 +669,23 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             send_future(call),
         ))
         .await
+    }
+    /// Counts one answered call of `candidate` for the agent's owner.
+    async fn used(
+        &self,
+        record: &Value,
+        candidate: &model_selection::Candidate,
+        response: &Value,
+        sent: usize,
+    ) {
+        let call = crate::ReviewCall {
+            entry: &candidate.entry_id,
+            model: &candidate.upstream_model,
+            response,
+            sent,
+        };
+        let agent = record["agent_id"].as_str().unwrap_or("");
+        send_future(self.storage.review_used(agent, &call)).await;
     }
     /// One call to the text model `record` now points at.
     async fn ask(

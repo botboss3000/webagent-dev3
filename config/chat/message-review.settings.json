@@ -2,10 +2,167 @@
   "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults. Message review is described in docs/manager.md.",
   "settings": [
     {
-      "id": "chat.message_review.accept_confidence",
-      "description": "How sure the decision model of Message review must be (0.5 to 1) to accept a visitor's message by itself; when it is less sure, the text model decides.",
-      "type": "number",
-      "pointer": "/accept_confidence",
+      "id": "chat.message_review.limits.at_once",
+      "description": "Message review, for agents whose owner chose nothing else: reviews of one agent that run at the same time; further messages wait.",
+      "type": "integer",
+      "pointer": "/limits/at_once",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "review more messages of an agent at once",
+        "let a busy agent check 50 messages at the same time"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 1,
+      "max": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.failed_per_day",
+      "description": "Message review, for agents whose owner chose nothing else: failed reviews a day that do not use up one of a person's messages.",
+      "type": "integer",
+      "pointer": "/limits/failed_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "count every failed review as a message",
+        "give back more failed messages"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.texts_per_day",
+      "description": "Message review, for agents whose owner chose nothing else: task edits, saved memories, note edits and other texts that are not messages, reviewed for one person a day.",
+      "type": "integer",
+      "pointer": "/limits/texts_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow fewer reviewed task edits a day"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
+      "max": 10000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.tests_per_day",
+      "description": "Message review, for agents whose owner chose nothing else: test messages one person may try a day on an agent's review settings.",
+      "type": "integer",
+      "pointer": "/limits/tests_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow 500 review tests a day"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 1,
+      "max": 10000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.message_chars",
+      "description": "Message review, for agents whose owner chose nothing else: characters of a reviewed visitor's message.",
+      "type": "integer",
+      "pointer": "/limits/message_chars",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "limit visitors to 2000 characters"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "characters",
+      "min": 100,
+      "max": 65536,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.pictures",
+      "description": "Message review, for agents whose owner chose nothing else: pictures a reviewed visitor may send with one message.",
+      "type": "integer",
+      "pointer": "/limits/pictures",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let visitors send only two pictures"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 1,
+      "max": 8,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.picture_mb",
+      "description": "Message review, for agents whose owner chose nothing else: megabytes of the pictures of one reviewed message together.",
+      "type": "integer",
+      "pointer": "/limits/picture_mb",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "limit reviewed pictures to 5 MB"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 15,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.seconds",
+      "description": "Message review, for agents whose owner chose nothing else: seconds all review models of an agent together have for a verdict.",
+      "type": "integer",
+      "pointer": "/limits/seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "give up on a review after 20 seconds"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "seconds",
+      "min": 10,
+      "max": 38,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.accept_percent",
+      "description": "Message review, for agents whose owner chose nothing else: how sure in percent the decision model must be to accept a visitor's message by itself; when it is less sure, the text model decides.",
+      "type": "integer",
+      "pointer": "/limits/accept_percent",
       "layers": [
         "app"
       ],
@@ -17,15 +174,16 @@
         "models",
         "message_review"
       ],
-      "min": 0.5,
-      "max": 1,
+      "unit": "percent",
+      "min": 50,
+      "max": 100,
       "bounds": "validator"
     },
     {
-      "id": "chat.message_review.refuse_confidence",
-      "description": "How sure the decision model of Message review must be (0.5 to 1) to refuse a visitor's message by itself; never lower than the certainty needed to accept.",
-      "type": "number",
-      "pointer": "/refuse_confidence",
+      "id": "chat.message_review.limits.refuse_percent",
+      "description": "Message review, for agents whose owner chose nothing else: how sure in percent the decision model must be to refuse a visitor's message by itself; never lower than the certainty needed to accept.",
+      "type": "integer",
+      "pointer": "/limits/refuse_percent",
       "layers": [
         "app"
       ],
@@ -37,8 +195,49 @@
         "models",
         "message_review"
       ],
-      "min": 0.5,
-      "max": 1,
+      "unit": "percent",
+      "min": 50,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.earlier",
+      "description": "Message review, for agents whose owner chose nothing else: earlier messages of the visitor, and as many replies, the reviewer sees.",
+      "type": "integer",
+      "pointer": "/limits/earlier",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "show the reviewer only the last two messages"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
+      "max": 4,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.limits.keep_days",
+      "description": "Message review, for agents whose owner chose nothing else: days an agent's list of reviewed messages goes back; older entries are deleted, the chats are not affected.",
+      "type": "integer",
+      "pointer": "/limits/keep_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep the list of refused messages for two weeks",
+        "show refused messages of the last 60 days"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "days",
+      "min": 1,
+      "max": 365,
       "bounds": "validator"
     },
     {
@@ -63,18 +262,251 @@
       "bounds": "validator"
     },
     {
-      "id": "chat.message_review.keep_days",
-      "description": "Days an agent's list of reviewed messages (Identity, Review incoming messages) goes back; older entries are deleted. The chats themselves are not affected.",
+      "id": "chat.message_review.app_at_once",
+      "description": "Reviews of all agents together that run at the same time in one process of the app; a safety limit above every agent's own.",
       "type": "integer",
-      "pointer": "/keep_days",
+      "pointer": "/app_at_once",
       "layers": [
         "app"
       ],
       "examples": [
-        "keep the list of refused messages for two weeks",
-        "show refused messages of the last 60 days"
+        "let the whole app review 400 messages at once"
       ],
       "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.at_once",
+      "description": "Message review, the most an agent's owner may choose: reviews of one agent that run at the same time; further messages wait.",
+      "type": "integer",
+      "pointer": "/most/at_once",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for at once"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 1,
+      "max": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.failed_per_day",
+      "description": "Message review, the most an agent's owner may choose: failed reviews a day that do not use up one of a person's messages.",
+      "type": "integer",
+      "pointer": "/most/failed_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for failed per day"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.texts_per_day",
+      "description": "Message review, the most an agent's owner may choose: task edits, saved memories, note edits and other texts that are not messages, reviewed for one person a day.",
+      "type": "integer",
+      "pointer": "/most/texts_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for texts per day"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
+      "max": 10000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.tests_per_day",
+      "description": "Message review, the most an agent's owner may choose: test messages one person may try a day on an agent's review settings.",
+      "type": "integer",
+      "pointer": "/most/tests_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for tests per day"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 1,
+      "max": 10000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.message_chars",
+      "description": "Message review, the most an agent's owner may choose: characters of a reviewed visitor's message.",
+      "type": "integer",
+      "pointer": "/most/message_chars",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for message chars"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "characters",
+      "min": 100,
+      "max": 65536,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.pictures",
+      "description": "Message review, the most an agent's owner may choose: pictures a reviewed visitor may send with one message.",
+      "type": "integer",
+      "pointer": "/most/pictures",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for pictures"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 1,
+      "max": 8,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.picture_mb",
+      "description": "Message review, the most an agent's owner may choose: megabytes of the pictures of one reviewed message together.",
+      "type": "integer",
+      "pointer": "/most/picture_mb",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for picture mb"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "MB",
+      "min": 1,
+      "max": 15,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.seconds",
+      "description": "Message review, the most an agent's owner may choose: seconds all review models of an agent together have for a verdict.",
+      "type": "integer",
+      "pointer": "/most/seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for seconds"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "seconds",
+      "min": 10,
+      "max": 38,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.accept_percent",
+      "description": "Message review, the most an agent's owner may choose: how sure in percent the decision model must be to accept a visitor's message by itself; when it is less sure, the text model decides.",
+      "type": "integer",
+      "pointer": "/most/accept_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for accept percent"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "percent",
+      "min": 50,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.refuse_percent",
+      "description": "Message review, the most an agent's owner may choose: how sure in percent the decision model must be to refuse a visitor's message by itself; never lower than the certainty needed to accept.",
+      "type": "integer",
+      "pointer": "/most/refuse_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for refuse percent"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "unit": "percent",
+      "min": 50,
+      "max": 100,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.earlier",
+      "description": "Message review, the most an agent's owner may choose: earlier messages of the visitor, and as many replies, the reviewer sees.",
+      "type": "integer",
+      "pointer": "/most/earlier",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for earlier"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
+      "max": 4,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.keep_days",
+      "description": "Message review, the most an agent's owner may choose: days an agent's list of reviewed messages goes back; older entries are deleted, the chats are not affected.",
+      "type": "integer",
+      "pointer": "/most/keep_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap what owners may choose for keep days"
+      ],
+      "areas": [
+        "models",
         "message_review"
       ],
       "unit": "days",

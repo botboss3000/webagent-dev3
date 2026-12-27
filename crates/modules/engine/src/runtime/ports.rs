@@ -77,6 +77,13 @@ pub trait ScopedStorage:
     ) -> impl Future<Output = Result<()>> + Send + 'a;
     /// Delete a document (absent: nothing changes).
     fn delete<'a>(&'a self, key: &'a str) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// Whether a run of `person` may read the message `run_id` of chat `sid`.
+    fn message_readable<'a>(
+        &'a self,
+        sid: &'a str,
+        run_id: &'a str,
+        person: &'a str,
+    ) -> impl Future<Output = Result<bool>> + Send + 'a;
     /// An attachment record with its file bytes filled into `data`, in memory only.
     fn attachment_with_data(
         &self,

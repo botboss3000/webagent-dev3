@@ -1,4 +1,5 @@
 //! Agent-owned incoming-message settings; filesystem and storage remain in the host.
+use crate::limits::Chosen;
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 /// What happens to attachments the reviewer cannot read as text in full: pictures and long files.
@@ -32,6 +33,9 @@ pub struct IncomingMessage {
     pub allow_unreviewed: bool,
     #[serde(default)]
     pub attachments: AttachmentRule,
+    /// The owner's own limits; what is empty follows the app's defaults.
+    #[serde(default)]
+    pub limits: Chosen,
 }
 /// Longest refusal text, in characters.
 const REJECTION_CHARS: usize = 500;
@@ -49,9 +53,13 @@ impl IncomingMessage {
                     "rejection",
                     "allow_unreviewed",
                     "attachments",
+                    "limits",
                 ]
                 .contains(&key.as_str())
             });
+            if let Some(limits) = fields.get_mut("limits").and_then(|v| v.as_object_mut()) {
+                limits.retain(|key, _| Chosen::KEYS.contains(&key.as_str()));
+            }
         }
         Ok(serde_json::from_value(known)?)
     }

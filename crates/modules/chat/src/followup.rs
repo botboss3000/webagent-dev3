@@ -190,6 +190,8 @@ pub fn legacy_message_meta_doc(
     }
     if entry["review"]["not_reviewed"] == true {
         meta["not_reviewed"] = json!(true);
+    } else if entry["review"]["status"] == "acceptable" {
+        meta["reviewed"] = json!(true);
     }
     if eligible {
         meta["context_content"] = entry["context_content"].clone();

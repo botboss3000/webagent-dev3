@@ -1832,3 +1832,29 @@ fn a_look_version_is_stable_for_equal_inputs_and_moves_with_either_one() {
     assert_eq!(look_file("shared_default"), "control/look/shared_default");
     assert_eq!(look_file("../etc/passwd"), "control/look/___etc_passwd");
 }
+
+/// What the message review reads of a note covers every text the agent will read.
+#[test]
+fn a_note_shows_its_reviewer_every_text() {
+    let note: crate::main_chat::Contribution = serde_json::from_value(serde_json::json!({
+        "topic_id":"t","title":"w-title","scope":"w-scope","groups":["w-group"],
+        "entry":{"id":"e","text":"w-text","state":"open","sources":["w-source"],
+            "subtopic":"w-subtopic","timing":{"kind":"w-timing"},"condition":"w-condition",
+            "progress":"w-progress","outcome":"w-outcome"}}))
+    .unwrap();
+    let words = note.words();
+    for text in [
+        "title",
+        "scope",
+        "group",
+        "text",
+        "source",
+        "subtopic",
+        "timing",
+        "condition",
+        "progress",
+        "outcome",
+    ] {
+        assert!(words.contains(&format!("w-{text}")), "{text}: {words}");
+    }
+}

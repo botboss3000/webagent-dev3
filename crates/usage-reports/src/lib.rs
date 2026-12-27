@@ -194,6 +194,13 @@ pub fn analytics(
                 .unwrap_or(0)
                 .saturating_add(tokens(&s.usage)));
         }
+        // So do the calls that reviewed incoming messages.
+        if s.usage["review"] == true {
+            cell["review_tokens"] = json!(cell["review_tokens"]
+                .as_u64()
+                .unwrap_or(0)
+                .saturating_add(tokens(&s.usage)));
+        }
         *totals.entry(key).or_default() += tokens(&s.usage);
     }
     let mut models: Vec<(String, u64)> = totals.into_iter().collect();
@@ -212,6 +219,7 @@ pub fn model_totals(
     include_unassigned: bool,
 ) -> Value {
     let (mut input, mut output, mut usd, mut compaction) = (0u64, 0u64, 0f64, 0u64);
+    let mut review = 0u64;
     for s in samples.iter().filter(|s| {
         if entry.is_empty() {
             s.model == model
@@ -225,8 +233,11 @@ pub fn model_totals(
         if s.usage["compaction"] == true {
             compaction = compaction.saturating_add(tokens(&s.usage));
         }
+        if s.usage["review"] == true {
+            review = review.saturating_add(tokens(&s.usage));
+        }
     }
-    json!({"total_input_tokens":input,"total_output_tokens":output,"total_cost_usd":usd,"total_compaction_tokens":compaction})
+    json!({"total_input_tokens":input,"total_output_tokens":output,"total_cost_usd":usd,"total_compaction_tokens":compaction,"total_review_tokens":review})
 }
 
 /// Record a reset at `now`: `model` clears that model's history; `all`, `input`,
@@ -321,6 +332,22 @@ mod tests {
         }
     }
     #[test]
+    fn message_reviews_count_in_their_model_and_are_marked() {
+        let mut reviewed = sample(60, "a", "e1", "m1", 100, 5, 0.1);
+        reviewed.session = String::new();
+        reviewed.usage["review"] = json!(true);
+        let samples = [sample(60, "a", "e1", "m1", 10, 1, 0.2), reviewed];
+        let totals = model_totals(&samples, "e1", "m1", false);
+        assert_eq!(totals["total_input_tokens"], 110);
+        assert_eq!(totals["total_review_tokens"], 105);
+        let chart = analytics(&samples, "minute", "models", &HashMap::new(), 100).unwrap();
+        let cell = &chart["days"].as_array().unwrap().last().unwrap()["models"]["m1"];
+        assert_eq!(
+            (&cell["usage_tokens"], &cell["review_tokens"]),
+            (&json!(116), &json!(105))
+        );
+    }
+    #[test]
     fn analytics_buckets_and_totals_match_samples() {
         let day = 86400;
         let now = 20_000 * day + 3600;
@@ -351,7 +378,7 @@ mod tests {
         assert_eq!(stamp(951_782_400, false), "2000-02-29");
         assert_eq!(
             model_totals(&samples, "e1", "m1", false),
-            json!({"total_input_tokens":14,"total_output_tokens":7,"total_cost_usd":0.5,"total_compaction_tokens":0})
+            json!({"total_input_tokens":14,"total_output_tokens":7,"total_cost_usd":0.5,"total_compaction_tokens":0,"total_review_tokens":0})
         );
         // A compaction share counts in its model's series and totals, marked in the details.
         let mut folded = sample(now, "a", "e1", "m1", 20, 2, 0.);
@@ -406,7 +433,7 @@ mod tests {
         apply_resets(&mut late, &resets);
         assert_eq!(
             model_totals(&[late], "", "m2", false),
-            json!({"total_input_tokens":0,"total_output_tokens":0,"total_cost_usd":0.0,"total_compaction_tokens":0})
+            json!({"total_input_tokens":0,"total_output_tokens":0,"total_cost_usd":0.0,"total_compaction_tokens":0,"total_review_tokens":0})
         );
         // Undo restores the markers from before the latest reset, once.
         assert!(undo_reset(&mut resets));

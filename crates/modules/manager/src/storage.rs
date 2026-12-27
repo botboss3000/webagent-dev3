@@ -61,6 +61,13 @@ pub trait RecordEffects: Sync {
         &'a self,
         record: &'a Value,
     ) -> impl Future<Output = Result<Vec<String>>> + Send + 'a;
+    /// A model answered a review for `agent`: adds its call to the agent's review usage. Never
+    /// fails the review: what goes wrong here is logged.
+    fn review_used<'a>(
+        &'a self,
+        agent: &'a str,
+        used: &'a crate::ReviewCall<'a>,
+    ) -> impl Future<Output = ()> + Send + 'a;
     /// The review of `record` failed: its message does not count toward its sender's limit.
     fn review_uncounted<'a>(
         &'a self,

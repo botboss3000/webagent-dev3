@@ -145,8 +145,10 @@ async fn uncount(app: &App, review: &Value) {
     }
 }
 async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
-    static REVIEW_LIMIT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
-    let Ok(_permit) = REVIEW_LIMIT.try_acquire() else {
+    let limits = webagent_manager::limits::of(&e["review"]);
+    let app_at_once = webagent_manager::decision_settings::Settings::live().app_at_once;
+    let agent = e["review"]["agent_id"].as_str().unwrap_or("");
+    let Some(_place) = webagent_manager::limits::Place::take(agent, &limits, app_at_once) else {
         return Ok(());
     };
     let id = e["id"].as_str().unwrap();

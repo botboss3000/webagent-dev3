@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler, the owner's list of refused messages
-covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, crates/modules/storage/host/src/review_outcomes.rs, config/chat/message-review.json, config/chat/message-review.settings.json, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js
+covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, crates/modules/storage/host/src/review_outcomes.rs, crates/modules/storage/host/src/review_usage.rs, config/chat/message-review.json, config/chat/message-review.settings.json, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js, web/chat/messages/admission-status.js
 ---
 
 # V3 session manager — incoming-message gate
@@ -21,20 +21,47 @@ results and answers to an agent's request, `prepare_notice`) are not reviewed; a
 agent sends is, and so are events from a website widget's page. Existing permissions,
 account ceilings, provider ownership, CSRF and session ownership remain mandatory.
 
+## Limits
+
+An owner sets the limits below the review's settings on the Identity page. An empty one follows the
+app's default. `config/chat/message-review.json` holds the defaults (`limits`) and the most an owner may
+choose (`most`); `Limits::CEILING` in `crates/modules/manager/src/limits.rs` is what the app itself can hold.
+A saved value above a most that was lowered later counts as that most.
+
+| Limit | Default | Most | What happens at the limit |
+| --- | --- | --- | --- |
+| `at_once` | 20 | 200 | Further messages of the agent wait; other agents are not held up |
+| `message_chars` | 65,536 | 65,536 | The message is not sent and the visitor reads the limit |
+| `pictures`, `picture_mb` | 8, 15 MB | 8, 15 MB | The message is refused before a review |
+| `texts_per_day` | 200 | 10,000 | Per person: further texts that are not messages are refused until the next day |
+| `failed_per_day` | 10 | 1,000 | Per person: further failed reviews use up a message |
+| `tests_per_day` | 200 | 10,000 | Per person: no more tests on the settings page |
+| `seconds` | 38 | 38 | The review fails (see "When models fail") |
+| `accept_percent`, `refuse_percent` | 80, 90 | 100, 100 | Below it the text model decides |
+| `earlier` | 4 | 4 | Older messages and replies are left out |
+| `keep_days` | 30 | 365 | Older rows of the owner's list are deleted |
+
+`app_at_once` (200, not an owner's setting) limits the reviews of all agents in one process. Both
+places that review messages count together (`limits::Place`); each app process counts its own. Tests and
+texts that are not messages are not counted there, their daily limits hold them. The review record
+keeps the owner's choices with the other settings, so a change during a review ends it as any other
+settings change does. Of a long file the reviewer and the agent read the first 16,384 characters, which is
+no setting.
+
 ## Testing a message
 
 Below the settings, an owner types a message (and, if wanted, one earlier visitor message and the
 agent's reply to it) and presses Test. `POST /models/agents/{id}/review-test` asks the reviewer with
 the live request, model, backups and time limits (`Runtime::try_message`) and the prompt as typed,
-saved or not. The answer says which model decided, and what the decision model said and how sure it
+saved or not, with the limits as typed. The answer says which model decided, and what the decision model said and how sure it
 was. Nothing is stored, no chat or run starts, and the agent does not get the message. Only
-those who may edit the agent can use it, 200 times a day each. Invented messages with the right
+those who may edit the agent can use it, `tests_per_day` times a day each. Invented messages with the right
 verdicts are in `crates/modules/manager/tests/review_cases.json`.
 
 ## What the owner sees
 
 Below the test, those who may edit the agent see what became of real messages in the last
-`keep_days` days (30, `config/chat/message-review.json`): how many were accepted, refused, failed
+`keep_days` days (30 unless the owner chose otherwise): how many were accepted, refused, failed
 or let through without a review, and the refused and failed ones, newest first, 20 at a time.
 
 Each finished review adds one row to `review_outcomes` in the agent's own database, after the
@@ -86,13 +113,17 @@ that something was not checked. The message carries no mark, because its words w
 
 ## Texts that are not messages
 
-Three other texts of a reviewed person reach the agent: edits in the Tasks panel, a saved memory
-and the focus of `/compact`. `admit_text` (`manager/host/review.rs`) asks the same models with the same
+Other texts of a reviewed person reach the agent: edits in the Tasks panel, a saved memory, the
+focus of `/compact`, what the person types as the result of an interrupted action ("Use my result"), and
+Main Notes entries the person writes or approves, with their progress, outcome, condition and timing
+(`Contribution::words`, `admit_agent_text`, without a conversation because notes
+belong to no chat; those who manage the agent skip it). `admit_text` (`manager/host/review.rs`) asks the same models with the same
 criteria and conversation before anything is stored, and the request waits for the verdict. Only new
 words are reviewed: a tick, a restored request, an unchanged text or an empty focus asks no model.
 Refused, the person reads the owner's reply to a refused message or the standard text (HTTP 422). When no
 model gives a verdict the text is not stored either, whatever `allow_unreviewed` says, and can be
-sent again. Each person has 200 such reviews a day. They are not on the owner's list and their usage is not kept.
+sent again. Each person has `texts_per_day` such reviews a day per agent. They are not on the owner's list; their
+usage counts like that of any review.
 
 ## Lifecycle
 
@@ -104,22 +135,29 @@ The message keeps its actual user-owned session ID. Until it is accepted its `me
 `context_eligible: false`, so no model or tool reads it, in a shared chat too.
 
 A message sent while the agent works joins the chat's follow-up queue instead and is reviewed
-there (`chat/host/followup_queue.rs`), with the same time limits and its own two places. Refused or
+there (`chat/host/followup_queue.rs`), with the same limits. Refused or
 failed, its queue entry ends as `rejected`; it is never held for a later try.
 
 A separate manager scheduler in the existing loop process claims pending reviews.
-There are at most two concurrent reviews, independent of agent run concurrency.
+How many run at once is a limit of the agent ("Limits"), independent of agent run concurrency.
 The Message review job on the Models page has two models. The decision model is asked first and
 the text model decides what it leaves open (see "The decision model" below). The tool-free call
 to the text model has the administrator's criteria in its trusted instructions and sees, as untrusted data (`incoming_message::input`):
 
 - the submitted text and what the visitor attached, without the lines the app adds for the agent;
 - whether the message answers a panel the agent showed;
-- the approved conversation before it (`store-host/src/review_context.rs`): the visitors' last four
-  messages the agent may read and the agent's closing replies between them, at most four, each
-  shortened. Refused and undecided messages, what the agent wrote between tool calls, other
-  agents' messages, notices and page events are left out, and so are the replies a forked chat copied. When the
+- the approved conversation before it (`store-host/src/review_context.rs`): the visitors' last
+  approved messages and the agent's closing replies between them, at most `earlier` (four) of each,
+  shortened. Approved means accepted by a review, or written by the owner or a member added by
+  hand. Refused and undecided messages, those sent while review was off or passed on without one
+  with the replies to them, what the agent wrote between tool calls, other
+  agents' messages, notices and page events are left out, and so are the replies a forked chat copied.
+  A forked chat keeps which copied messages were approved, or passed on without a review
+  (`reviewed`, `not_reviewed` in `message_meta`). When the
   writer sees a shared chat only from joining, so does the reviewer ([shared-conversations.md](shared-conversations.md)).
+
+A picture is shown to the agent only with a message a run of that person may read: naming the file of a refused
+message in typed text does not load it (`message_readable`, `engine/src/runtime/run.rs`).
 
 A message is acceptable when it meets the criteria itself or directly continues the approved
 conversation ("yes", "the blue one"); a new subject must meet the criteria itself. A greeting,
@@ -166,27 +204,27 @@ model the oldest earlier messages are left out, never the newest exchange or par
 
 The text model decides instead when the answer is unclear or not sure enough, the message does not
 fit, no decision model answers in time, or the job has none: "None" is chosen for it, or it is empty
-and the agent has no Decision default. `config/chat/message-review.json` holds how sure the decision
-model must be to accept (`accept_confidence`) and to refuse (`refuse_confidence`, never lower), and
-the `seconds` it and its backups get.
+and the agent has no Decision default. How sure the decision model must be to accept and to refuse
+are limits of the agent (`accept_percent`, `refuse_percent`, never lower); `seconds` in
+`config/chat/message-review.json` is the time it and its backups get.
 
 The review record keeps `by` (`decision` or `text`) and `decision`: the model, its choice and
 confidence, the time taken and, when the text model had to decide, why (`left_open`). Decision
-models report no usage, so none is recorded for them. A review saved before the job had a decision
+models report no usage, so the record has none for them. A review saved before the job had a decision
 model goes straight to the text model.
 
 ### When models fail
 
 When the text model gives no usable verdict (an outage, a limit, a time-out, an unreadable answer), it is
 asked once more if that can help soon, then the job's backup models from the Models page are asked,
-all within 38 seconds, the decision model's time included, and at most 17 seconds for a model that has a backup left (`Runtime::judge`).
+all within the agent's `seconds` (38), the decision model's time included, and at most 17 seconds for a model that has a backup left (`Runtime::judge`).
 A provider that denies the account access to the model (HTTP 403) counts as such a failure. A content
 refusal by the provider ends the review.
 
 The usage of every text model answer is kept in the message's own review record and sent with its status to the
-chat. It is counted nowhere else: not in the Models page totals and chart, the usage feed that the
-Dashboards read, or the daily usage limits, which all count runs, and a review is not a run
-(docs/model-usage.md).
+chat. Every answered call also counts for the agent on the Models pages (docs/model-usage.md, "Message
+review"). The usage feed that the Dashboards read and the daily usage limits count runs only, and a
+review is not a run.
 
 When no model of the job answered (an outage, a limit, a time-out, no access), the owner's choice
 decides (`allow_unreviewed`, "Let messages through when no review model answers", off by default).
@@ -209,7 +247,8 @@ models, an own model that stands in for them (docs/model-assignment.md) counts a
 
 A failed review does not count toward the sender's message limit, unless a model did answer and
 the answer was unsure, refused, unreadable or broken off (as at its output limit): a message can cause that itself, and could otherwise be sent without
-limit (`review_outcome::uncount`). A rejected message counts.
+limit (`review_outcome::uncount`). At most `failed_per_day` failures of a person are given back on one
+day per agent (`turn_failed:<agent>` in that person's records); further ones count. A rejected message counts.
 
 Criteria/model assignment changes, revocation, global shutoff, malformed responses,
 timeouts and provider failures never admit a message. A claimed review expires
@@ -226,14 +265,14 @@ or bypass reviews already submitted under an enabled gate.
 
 ## Record authority
 
-Agent metadata owns manager_incoming_message (enablement, criteria, staff review, refusal text, the unanswered-review choice and the choice for pictures and long files) beneath the
+Agent metadata owns manager_incoming_message (enablement, criteria, staff review, refusal text, the unanswered-review choice, the choice for pictures and long files and the owner's limits) beneath the
 Identity revision. An internal gate revision advances when its settings change; pending
 reviews pin it, so toggling off and back on cannot resurrect an older verdict. User docs own manager_review:<review-id> (submission, pinned settings,
 model plans, proposed run, state, generation, deadline and verdict) and
 manager_pending:<session-id> (temporary queue pointer). Existing message retry
 receipts, attachments, chat and admitted runs stay in their current user plane.
 Saved settings with keys this version does not know load without them, so going back a version
-keeps review working. The agent's database owns `review_outcomes` ("What the owner sees"). No new database file or runtime-data source snapshot is introduced.
+keeps review working. The agent's database owns `review_outcomes` ("What the owner sees") and `review_usage` (docs/model-usage.md). No new database file or runtime-data source snapshot is introduced.
 
 Future publication and tool gates should get separate modules in the manager crate
 (`crates/modules/manager`) with explicit event, evidence and effect contracts.

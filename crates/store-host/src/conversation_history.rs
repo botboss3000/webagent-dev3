@@ -264,6 +264,20 @@ impl ConversationHistoryStoreExt for Store {
                         }
                         metadata["queued"] = json!(false);
                         metadata["session_id"] = json!(id);
+                        // The copy has no review of its own to look the result up in.
+                        let review: Option<Vec<u8>> =
+                            sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+                                .bind(format!("manager_review:{old}"))
+                                .fetch_optional(&mut *tx)
+                                .await?;
+                        let review = review.map(|raw| self.unseal(&raw)).transpose()?;
+                        if let Some(review) = review {
+                            if review["not_reviewed"] == true {
+                                metadata["not_reviewed"] = json!(true);
+                            } else if review["status"] == "acceptable" {
+                                metadata["reviewed"] = json!(true);
+                            }
+                        }
                         self.write_document(&mut tx, &new_key, &metadata).await?;
                     }
                 }

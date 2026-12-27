@@ -1,6 +1,8 @@
 //! What the incoming-message reviewer sees of the chat before the message it judges.
 use super::{anyhow, Result, Store, Value};
 use crate::participation::ParticipationStoreExt;
+use webagent_access::{authority::LiveAccess, Relationship};
+use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
 use webagent_files_host_storage::AttachmentStoreExt;
 use webagent_manager::incoming_message::{shortened, Earlier, EARLIER_EACH};
 
@@ -33,8 +35,41 @@ pub async fn pictures(store: &Store, record: &Value) -> Result<Vec<String>> {
     Ok(urls)
 }
 
-/// The newest visitor messages of chat `sid` the agent may read (approved, or sent while review
-/// did not apply) and the agent's closing replies, without message `id`, oldest first.
+/// Whether a stored membership was added by hand by the owner or an agent administrator (origin `explicit`, or none on
+/// records from before origins were kept), not by an app login, a visitor path or leaving.
+fn added_by_hand(membership: &Value) -> bool {
+    membership["relationship"] == "member"
+        && matches!(membership["origin"].as_str(), None | Some("explicit"))
+}
+
+/// Whether `access` is the agent's owner or a member added by hand; false when the membership
+/// cannot be read.
+pub async fn is_staff(store: &Store, agent: &str, access: &LiveAccess) -> bool {
+    match access.relationship {
+        Relationship::Owner => true,
+        Relationship::Member => store
+            .agent_membership(&access.principal.user_id, agent)
+            .await
+            .ok()
+            .flatten()
+            .is_some_and(|membership| added_by_hand(&membership)),
+        _ => false,
+    }
+}
+
+/// Whether the message or run `run` with record `meta` was approved by a review.
+pub(crate) async fn approved(store: &Store, run: &str, meta: &Value) -> Result<bool> {
+    if meta["reviewed"] == true {
+        return Ok(true);
+    }
+    let review = store.get(&format!("manager_review:{run}")).await?;
+    Ok(review
+        .is_some_and(|review| review["status"] == "acceptable" && review["not_reviewed"] != true))
+}
+
+/// The newest approved visitor messages of chat `sid` and the agent's closing replies, without
+/// message `id`, oldest first. What staff wrote counts as approved. What a visitor wrote while
+/// review was off does not, nor does the reply to it: nobody checked it.
 ///
 /// Only a run's published reply counts, or the words it left beside a panel it ended with; not
 /// what it wrote between tool calls. A forked chat's copied replies carry no such mark and are
@@ -53,6 +88,12 @@ pub async fn earlier(store: &Store, sid: &str, id: &str, writer: &str) -> Result
     .bind(ROWS)
     .fetch_all(&store.pool)
     .await?;
+    let session = store.get(&format!("session:{sid}")).await?;
+    let agent_id = session
+        .as_ref()
+        .and_then(|session| session["agent_id"].as_str())
+        .unwrap_or("shared_default");
+    let mut staff: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
     let (mut said, mut replies) = (0, 0);
     let mut found = Vec::new();
     for row in &rows {
@@ -76,22 +117,41 @@ pub async fn earlier(store: &Store, sid: &str, id: &str, writer: &str) -> Result
         {
             continue;
         }
-        // Passed on without a review, so neither it nor its reply was approved.
-        let review = store.get(&format!("manager_review:{run}")).await?;
-        if review.is_some_and(|review| review["not_reviewed"] == true) {
+        let meta = store
+            .get(&format!("message_meta:{run}"))
+            .await?
+            .unwrap_or_default();
+        // Another agent's message or a notice: not the visitor's words, though the reply to it is
+        // the agent's.
+        let notice = !meta["message_kind"].is_null();
+        if (notice && !agent) || meta["not_reviewed"] == true {
             continue;
+        }
+        if !notice && !approved(store, run, &meta).await? {
+            let author = meta["author_id"]
+                .as_str()
+                .unwrap_or_else(|| store.current_user_id());
+            let by_staff = match staff.get(author) {
+                Some(known) => *known,
+                None => {
+                    let known = match store.live_access(author, agent_id).await {
+                        Ok(access) => is_staff(store, agent_id, &access).await,
+                        Err(_) => false,
+                    };
+                    staff.insert(author.to_owned(), known);
+                    known
+                }
+            };
+            // Passed on although its review failed, staff or not.
+            let review = store.get(&format!("manager_review:{run}")).await?;
+            if !by_staff || review.is_some_and(|review| review["not_reviewed"] == true) {
+                continue;
+            }
         }
         if agent {
             // It also answered a queued message that was passed on without a review.
             let run = store.get(&format!("run:{run}")).await?;
             if run.is_some_and(|run| run["read_unreviewed"] == true) {
-                continue;
-            }
-        } else {
-            let meta = store.get(&format!("message_meta:{run}")).await?;
-            if meta
-                .is_some_and(|meta| !meta["message_kind"].is_null() || meta["not_reviewed"] == true)
-            {
                 continue;
             }
         }
@@ -107,4 +167,29 @@ pub async fn earlier(store: &Store, sid: &str, id: &str, writer: &str) -> Result
     }
     found.reverse();
     Ok(found)
+}
+
+#[cfg(test)]
+mod review_skip_tests {
+    use super::added_by_hand;
+    use serde_json::json;
+
+    #[test]
+    /// Only a member the owner added by hand skips review; an app-login member, a visitor
+    /// membership, one that left or was removed, and an unknown origin are reviewed.
+    fn only_members_added_by_hand_skip_review() {
+        assert!(added_by_hand(
+            &json!({"relationship":"member","origin":"explicit"})
+        ));
+        assert!(added_by_hand(&json!({"relationship":"member"})));
+        for origin in ["app_login", "visitor", "left", "removed", "share_link"] {
+            assert!(
+                !added_by_hand(&json!({"relationship":"member","origin":origin})),
+                "{origin}"
+            );
+        }
+        assert!(!added_by_hand(
+            &json!({"relationship":"caller","origin":"explicit"})
+        ));
+    }
 }

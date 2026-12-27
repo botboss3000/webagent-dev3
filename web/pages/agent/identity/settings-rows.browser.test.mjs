@@ -30,7 +30,7 @@ try{
    const {consumeBack}=await import('/web/shell/history-back.js');
    window.__unclaimed=0;window.__alive=true;
    window.addEventListener('popstate',()=>{if(!consumeBack())window.__unclaimed+=1;});
-   const agent={name:'Fixture',short_name:'fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
+   const agent={name:'Fixture',short_name:'fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false},manager_limits:{defaults:{at_once:20,failed_per_day:10,texts_per_day:200,tests_per_day:200,message_chars:65536,pictures:8,picture_mb:15,seconds:38,accept_percent:80,refuse_percent:90,earlier:4,keep_days:30},most:{at_once:50,failed_per_day:1000,texts_per_day:10000,tests_per_day:10000,message_chars:65536,pictures:8,picture_mb:15,seconds:38,accept_percent:100,refuse_percent:100,earlier:4,keep_days:365}},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
    const widget={revision:5,config:{enabled:false,new_guests_per_day:7,allowed_origins:['https://example.com']}};
    window.fixture={agent,widget,writes:[],fail:false,reviewsFail:true};
    const request=async(url,method='GET',body)=>{
@@ -137,6 +137,14 @@ try{
   await page.getByLabel('Pictures and long files',{exact:true}).selectOption({label:'Refuse them'});
   for(const name of ['Reply to a refused message','Let messages through when no review model answers','Pictures and long files']){const box=await page.getByLabel(name,{exact:true}).boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width,name+' '+JSON.stringify(box));}
   if(process.env.SHOT)await page.screenshot({path:process.env.SHOT+page.viewportSize().width+'.png'});
+  // Every limit shows its default and its most; a higher number is marked as invalid.
+  const limits=page.getByRole('group',{name:'Review limits'}).or(page.locator('[aria-label="Review limits"]')).first(),atOnce=page.getByLabel('Reviews at once',{exact:true});
+  assert.match(await limits.innerText(),/Reviews at once[\s\S]*Default 20, at most 50\.[\s\S]*Certainty to refuse[\s\S]*Days the list below goes back/);
+  assert.equal(await atOnce.inputValue(),'20');
+  await atOnce.fill('70');await atOnce.blur();assert.equal(await atOnce.getAttribute('aria-invalid'),'true');await page.getByRole('button',{name:'Save review settings'}).click();await page.getByText('Reviews at once must be a whole number from 1 to 50').first().waitFor();await atOnce.fill('50');await atOnce.blur();assert.equal(await atOnce.getAttribute('aria-invalid'),null);
+  await page.getByLabel('Earlier messages the reviewer sees',{exact:true}).fill('0');await page.getByLabel('Earlier messages the reviewer sees',{exact:true}).blur();
+  for(const input of await limits.locator('input').all()){const box=await input.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width,JSON.stringify(box));}
+  if(process.env.SHOT){await limits.scrollIntoViewIfNeeded();await page.screenshot({path:process.env.SHOT+'limits'+page.viewportSize().width+(light?'light':'dark')+'.png'});}
   // Tries the prompt as typed, before it is saved, and saves nothing.
   const test=page.getByRole('button',{name:'Test',exact:true}),outcome=page.locator('.review-trial-outcome');
   await test.click();await page.getByText('Enter a message to test',{exact:true}).waitFor();
@@ -146,7 +154,7 @@ try{
    await page.getByLabel('Message to test',{exact:true}).fill(text);await test.click();
    await page.waitForFunction(source=>new RegExp(source).test(document.querySelector('.review-trial-outcome').textContent),shown.source);
   }
-  assert.deepEqual(await page.evaluate(()=>fixture.trial),{criteria:'Accept relevant requests',message:'broken',earlier:[{from:'visitor',text:'Any shirts?'},{from:'agent',text:'Yes. Which colour?'}]});
+  assert.deepEqual(await page.evaluate(()=>fixture.trial),{criteria:'Accept relevant requests',limits:{at_once:50,earlier:0},message:'broken',earlier:[{from:'visitor',text:'Any shirts?'},{from:'agent',text:'Yes. Which colour?'}]});
   await page.getByLabel('Message to test',{exact:true}).fill('down');await test.click();await page.getByText('Too many test messages today',{exact:true}).waitFor();
   assert.equal(await outcome.textContent(),'');
   await test.scrollIntoViewIfNeeded();{const box=await test.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width&&box.height>=28,JSON.stringify(box));}
@@ -180,6 +188,8 @@ try{
   await page.getByRole('button',{name:'Save review settings',exact:true}).click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.criteria==='Accept relevant requests');
   assert.equal(await page.evaluate(()=>fixture.agent.manager_incoming_message.enabled),false);
   assert.deepEqual(await page.evaluate(()=>[fixture.agent.manager_incoming_message.rejection,fixture.agent.manager_incoming_message.allow_unreviewed,fixture.agent.manager_incoming_message.attachments]),['Ask us about clothes.',false,'refuse']);
+  // Only what differs from the default is stored.
+  assert.deepEqual(await page.evaluate(()=>fixture.agent.manager_incoming_message.limits),{at_once:50,earlier:0});
   await page.locator('.spl-toggle-slot .conn-toggle-wrap').click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.enabled);
   await page.evaluate(()=>fixture.fail=true);await page.locator('.spl-toggle-slot .conn-toggle-wrap').click();
   await page.waitForFunction(()=>document.querySelector('.spl-toggle-slot input[type=checkbox]').checked===true);

@@ -58,6 +58,8 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("receipt:module:")
         || key.starts_with("session:")
         || key.starts_with("turn:")
+        // Failed reviews that gave a person's message back today, per agent.
+        || key.starts_with("turn_failed:")
         || key.starts_with("access_notice:")
         || key.starts_with("manager_review:")
         || key.starts_with("manager_pending:")

@@ -1,7 +1,7 @@
 //! Actual review control flow lives in the Manager package.
 use super::*;
-use webagent_access::{authority::LiveAccess, Relationship};
-use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_access::authority::LiveAccess;
+use webagent_access_host_storage::AccessPolicyStore;
 use webagent_manager::storage::RecordEffects;
 use webagent_models::catalog_switch::CatalogBlocked;
 pub(super) async fn judge(app: &App, record: &mut Value) -> Result<Verdict> {
@@ -11,6 +11,7 @@ pub(super) async fn judge(app: &App, record: &mut Value) -> Result<Verdict> {
 /// A message an owner tries on the settings page, with what was said before it.
 pub(crate) struct Trial {
     pub criteria: String,
+    pub limits: webagent_manager::limits::Chosen,
     pub message: String,
     pub earlier: Vec<webagent_manager::incoming_message::Earlier>,
 }
@@ -32,7 +33,7 @@ pub(crate) async fn try_message(
     runtime.trial = Some(trial.earlier);
     let id = format!("trial-{}", uuid());
     let judged = runtime
-        .try_message(agent, &id, &trial.criteria, &trial.message)
+        .try_message(agent, &id, &trial.criteria, trial.limits, &trial.message)
         .await;
     Ok(
         judged
@@ -45,28 +46,10 @@ pub(crate) async fn try_message(
 /// staff. A member who only has an app login (or came through a visitor path) is reviewed, and so
 /// is anyone whose membership record cannot be read.
 pub(crate) async fn staff_exempt(app: &App, agent: &str, access: &LiveAccess) -> bool {
-    let staff = match access.relationship {
-        Relationship::Owner => true,
-        Relationship::Member => app
-            .store
-            .agent_membership(&access.principal.user_id, agent)
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|membership| added_by_hand(&membership)),
-        _ => false,
-    };
-    staff
+    webagent_store_host::review_context::is_staff(&app.store, agent, access).await
         && config::incoming(&app.store, agent)
             .await
             .is_ok_and(|settings| !settings.review_staff)
-}
-
-/// Whether a stored membership was added by hand by the owner or an agent administrator (origin `explicit`, or none on
-/// records from before origins were kept), not by an app login, a visitor path or leaving.
-fn added_by_hand(membership: &Value) -> bool {
-    membership["relationship"] == "member"
-        && matches!(membership["origin"].as_str(), None | Some("explicit"))
 }
 
 /// What someone reads when the agent's review cannot start.
@@ -77,8 +60,6 @@ pub(crate) fn not_ready(error: &anyhow::Error) -> ApiError {
     ))
 }
 
-/// Texts one person may have reviewed in a day through [`admit_text`]: each asks a model.
-const TEXTS_PER_DAY: u32 = 200;
 const REFUSED: &str = "Not accepted: this is outside the topics this assistant can help with.";
 const UNCHECKED: &str = "Your text could not be checked, so nothing was changed. Try again.";
 
@@ -98,18 +79,45 @@ pub(crate) async fn admit_text(
     let actor = crate::shared_chat::actor(app);
     let agent = crate::session_agent_id(app, sid).await?;
     let access = crate::shared_chat::live_access(&app.store, actor, sid, &agent).await?;
-    if staff_exempt(app, &agent, &access).await {
+    admit(app, &agent, actor, &access, Some(sid), text).await
+}
+
+/// [`admit_text`] for a text of `actor` that belongs to `agent` and to no chat: a Main Notes edit.
+pub(crate) async fn admit_agent_text(
+    app: &App,
+    agent: &str,
+    actor: &str,
+    text: &str,
+) -> std::result::Result<(), ApiError> {
+    let access = app.store.live_access(actor, agent).await?;
+    admit(app, agent, actor, &access, None, text).await
+}
+
+async fn admit(
+    app: &App,
+    agent: &str,
+    actor: &str,
+    access: &LiveAccess,
+    sid: Option<&str>,
+    text: &str,
+) -> std::result::Result<(), ApiError> {
+    if staff_exempt(app, agent, access).await {
         return Ok(());
     }
-    let Some(review) = prepare(app, &agent)
+    let Some(review) = prepare(app, agent)
         .await
         .map_err(|error| not_ready(&error))?
     else {
         return Ok(());
     };
+    let settings = config::IncomingMessage::stored(&review["settings"])?;
+    let limits = settings
+        .limits
+        .applied(&webagent_manager::decision_settings::Settings::live());
+    // Each asks a model, at the owner's cost.
     let allowed = app.login_attempts.hit_shared(
-        format!("review-text:{actor}"),
-        TEXTS_PER_DAY,
+        format!("review-text:{agent}:{actor}"),
+        limits.texts_per_day,
         86_400,
         crate::now(),
     );
@@ -119,12 +127,14 @@ pub(crate) async fn admit_text(
             "Too many changes to check today. Try again tomorrow.".into(),
         ));
     }
-    let settings = config::IncomingMessage::stored(&review["settings"])?;
     let mut runtime = bridge::runtime(app);
-    runtime.trial = Some(app.store.earlier_messages(sid, "", actor).await?);
+    runtime.trial = Some(match sid {
+        Some(sid) => app.store.earlier_messages(sid, "", actor).await?,
+        None => Vec::new(),
+    });
     let id = format!("text-{}", uuid());
     let judged = runtime
-        .try_message(&agent, &id, &settings.criteria, text)
+        .try_message(agent, &id, &settings.criteria, settings.limits, text)
         .await;
     let refusal = match judged {
         Ok((Verdict::Acceptable, _)) => return Ok(()),
@@ -141,29 +151,4 @@ pub(crate) async fn admit_text(
         axum::http::StatusCode::UNPROCESSABLE_ENTITY,
         refusal.into(),
     ))
-}
-
-#[cfg(test)]
-mod review_skip_tests {
-    use super::added_by_hand;
-    use serde_json::json;
-
-    #[test]
-    /// Only a member the owner added by hand skips review; an app-login member, a visitor
-    /// membership, one that left or was removed, and an unknown origin are reviewed.
-    fn only_members_added_by_hand_skip_review() {
-        assert!(added_by_hand(
-            &json!({"relationship":"member","origin":"explicit"})
-        ));
-        assert!(added_by_hand(&json!({"relationship":"member"})));
-        for origin in ["app_login", "visitor", "left", "removed", "share_link"] {
-            assert!(
-                !added_by_hand(&json!({"relationship":"member","origin":origin})),
-                "{origin}"
-            );
-        }
-        assert!(!added_by_hand(
-            &json!({"relationship":"caller","origin":"explicit"})
-        ));
-    }
 }

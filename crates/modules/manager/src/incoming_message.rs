@@ -18,6 +18,21 @@ const VISITOR_CHARS: usize = 600;
 const REPLY_START: usize = 300;
 const REPLY_END: usize = 500;
 
+/// Keeps the newest `each` messages of the visitor and as many replies of the agent.
+pub fn keep_newest(earlier: &mut Vec<Earlier>, each: usize) {
+    let (mut said, mut replies) = (0, 0);
+    let mut kept: Vec<Earlier> = Vec::new();
+    for turn in earlier.drain(..).rev() {
+        let count = if turn.agent { &mut replies } else { &mut said };
+        *count += 1;
+        if *count <= each {
+            kept.push(turn);
+        }
+    }
+    kept.reverse();
+    *earlier = kept;
+}
+
 /// `text` within what the reviewer sees of one earlier message.
 pub fn shortened(agent: bool, text: &str) -> String {
     let count = text.chars().count();
@@ -119,6 +134,23 @@ pub fn input(record: &Value, earlier: &[Earlier], pictures: &[String]) -> Vec<Va
     vec![json!({"role":"user","content":content})]
 }
 
+/// Bytes of the text in `input` from [`input`]; pictures are no text.
+pub(crate) fn text_len(input: &[Value]) -> usize {
+    let len = |text: &Value| text.as_str().map_or(0, str::len);
+    let parts = |content: &Value| {
+        content
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|p| len(&p["text"]))
+            .sum::<usize>()
+    };
+    input
+        .iter()
+        .map(|item| len(&item["content"]) + parts(&item["content"]))
+        .sum()
+}
+
 /// The one question a decision model is asked, and its answer when it cannot tell.
 pub const QUESTION: &str = "review";
 pub const UNCLEAR: &str = "unclear";
@@ -179,6 +211,24 @@ mod tests {
         serde_json::from_str(projected[0]["content"].as_str().unwrap()).unwrap()
     }
     /// The invented messages for trying the reviewer stay usable by the settings page's route.
+    #[test]
+    fn the_owner_chooses_how_much_conversation_is_shown() {
+        let turn = |agent, text: &str| Earlier {
+            agent,
+            text: text.into(),
+        };
+        let mut all = vec![
+            turn(false, "one"),
+            turn(true, "reply one"),
+            turn(false, "two"),
+            turn(true, "reply two"),
+        ];
+        keep_newest(&mut all, 1);
+        let kept: Vec<_> = all.iter().map(|turn| turn.text.as_str()).collect();
+        assert_eq!(kept, ["two", "reply two"]);
+        keep_newest(&mut all, 0);
+        assert!(all.is_empty());
+    }
     #[test]
     fn the_invented_test_messages_are_well_formed() {
         let file: Value = serde_json::from_str(include_str!("../tests/review_cases.json")).unwrap();

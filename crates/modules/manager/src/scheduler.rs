@@ -1,4 +1,5 @@
 //! A separate bounded review queue inside the V3 loop process.
+use crate::limits::Place;
 use crate::runtime::*;
 use crate::storage::RecordEffects;
 use crate::Verdict;
@@ -103,12 +104,13 @@ pub async fn scheduler<
         if app.stop.is_cancelled() || !app.ready.load(Ordering::Acquire) {
             break;
         }
-        if jobs.len() < 2 {
+        let app_at_once = crate::decision_settings::Settings::live().app_at_once;
+        if jobs.len() < app_at_once as usize {
             // C8: only the accounts written since this scheduler last finished them, or not
             // looked at for `FALLBACK` (a review's claim deadline is time-based).
             if let Ok(users) = owners.user_ids().await {
                 for (account, mark) in users {
-                    if jobs.len() >= 2 {
+                    if jobs.len() >= app_at_once as usize {
                         break;
                     }
                     let Some(user) = owners.user(&account).await else {
@@ -121,10 +123,6 @@ pub async fn scheduler<
                         Err(_) => finished = false,
                         Ok(pending) => {
                             for pointer in pending {
-                                if jobs.len() >= 2 {
-                                    finished = false;
-                                    break;
-                                }
                                 if let Some(id) = pointer["id"].as_str() {
                                     let mut record = match user
                                         .storage
@@ -139,7 +137,19 @@ pub async fn scheduler<
                                         }
                                     };
                                     if record["status"] == "pending_review" {
-                                        jobs.spawn(process(user.clone(), id.to_owned()));
+                                        // Another agent's review may still find a place.
+                                        let agent = record["agent_id"].as_str().unwrap_or("");
+                                        let limits = crate::limits::of(&record);
+                                        let Some(place) = Place::take(agent, &limits, app_at_once)
+                                        else {
+                                            finished = false;
+                                            continue;
+                                        };
+                                        let review = process(user.clone(), id.to_owned());
+                                        jobs.spawn(async move {
+                                            let _place = place;
+                                            review.await
+                                        });
                                     } else if record["status"] == "reviewing"
                                         && record["deadline"].as_u64().unwrap_or(0) <= now()
                                     {

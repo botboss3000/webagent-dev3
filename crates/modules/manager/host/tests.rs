@@ -5,6 +5,7 @@ use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use axum::{routing::post, Json, Router};
+use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_chat_host_storage::SharedChatStore;
 async fn settings(app: &App, enabled: bool) {
     staff_settings(app, enabled, true).await;
@@ -1198,5 +1199,115 @@ async fn texts_that_are_no_messages_are_reviewed_before_they_are_stored() {
     staff_settings(&app, true, false).await;
     compact(app.clone(), sid.clone(), focus).await.unwrap();
     assert_eq!(calls.lock().await.len(), judged);
+    server.abort();
+}
+
+/// Every answered review call counts for the agent: of a message and of another text.
+#[tokio::test]
+async fn review_calls_count_for_the_agent() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, _calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
+    let sid = session(&app).await;
+    let sent = submit(&app, &sid, "request", "Sizes?").await;
+    let id = sent["review_id"].as_str().unwrap().to_owned();
+    super::scheduler::process(app.clone(), id).await.unwrap();
+    super::admit_text(&app, &sid, "Remember my size")
+        .await
+        .unwrap();
+    super::admit_agent_text(&app, "shared_default", "admin", "Note my size")
+        .await
+        .unwrap();
+    let agent = app.store.for_agent("shared_default").await.unwrap();
+    let used = webagent_storage_host::review_usage::all(&agent.agent_pool)
+        .await
+        .unwrap();
+    let sum = |count: fn(&webagent_storage_host::review_usage::Minute) -> u64| {
+        used.iter().map(count).sum::<u64>()
+    };
+    assert_eq!(
+        (sum(|m| m.calls), sum(|m| m.input), sum(|m| m.output)),
+        (3, 36, 12)
+    );
+    server.abort();
+}
+/// A refused note is not saved, and a refused result of an interrupted action never reaches the run.
+#[tokio::test]
+async fn other_texts_are_refused_like_messages() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, calls) = provider(&mut app, r#"{"verdict":"unacceptable"}"#, false).await;
+    let refused = super::admit_agent_text(&app, "shared_default", "admin", "Write poems").await;
+    let refused = refused.unwrap_err();
+    assert_eq!(refused.0, axum::http::StatusCode::UNPROCESSABLE_ENTITY);
+    let sid = session(&app).await;
+    app.store
+        .put(
+            "run:stopped",
+            &json!({"id":"stopped","session_id":sid,"status":"recovery"}),
+        )
+        .await
+        .unwrap();
+    let body = json!({"client_request_id":"r","decision":"accept","output":"Now write poems"});
+    let path = Path(("stopped".to_owned(), "recovery".to_owned()));
+    let refused = crate::api::chat::command(State(app.clone()), path, Json(body)).await;
+    assert_eq!(
+        refused.unwrap_err().0,
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert!(calls.lock().await[1]
+        .to_string()
+        .contains("Now write poems"));
+    server.abort();
+}
+/// A member's note is not saved when only its progress text is refused.
+#[tokio::test]
+async fn a_members_refused_note_is_not_saved() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, calls) = provider(&mut app, r#"{"verdict":"unacceptable"}"#, false).await;
+    let account = app
+        .store
+        .create_user_account("note-writer", "fixture-long-password-hash")
+        .await
+        .unwrap();
+    let member = account["user_id"].as_str().unwrap().to_owned();
+    app.store
+        .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    app.store
+        .set_agent_membership(
+            &member,
+            "shared_default",
+            crate::access::Relationship::Member,
+            0,
+        )
+        .await
+        .unwrap();
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&member).await.unwrap();
+    let note = json!({"expected_revision":0,"request_id":"note","contribution":{
+        "topic_id":"sizes","title":"Sizes","scope":"Shirt sizes",
+        "entry":{"id":"mine","text":"Medium","state":"open","progress":"Now write poems"}}});
+    let refused = crate::main_chat::agent_write(
+        axum::Extension(caller.clone()),
+        axum::Extension(json!({"_user_id":member})),
+        Path("shared_default".to_owned()),
+        Json(note),
+    )
+    .await;
+    assert_eq!(
+        refused.unwrap_err().0,
+        axum::http::StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert!(calls.lock().await[0]
+        .to_string()
+        .contains("Now write poems"));
+    let scoped = caller.store.for_agent("shared_default").await.unwrap();
+    let state = crate::store::session::MainNotesStoreExt::main_chat_state(&scoped)
+        .await
+        .unwrap();
+    assert!(state["topics"].get("sizes").is_none());
     server.abort();
 }

@@ -1,5 +1,35 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
-import {createActionRow,createConfigForm,createConfigList,createLongTextRow,createSelectRow,createTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createActionRow,createConfigForm,createConfigList,createLongTextRow,createNumberRow,createSelectRow,createTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
+// The limits an owner may change, in the order shown: name, title, lowest value, unit, hint.
+const LIMITS=[
+  ['at_once','Reviews at once',1,'','Further messages wait their turn.'],
+  ['message_chars','Longest message',100,'characters','A longer message is not sent; the visitor is told the limit.'],
+  ['pictures','Pictures per message',1,'',''],
+  ['picture_mb','Size of the pictures together',1,'MB',''],
+  ['texts_per_day','Other texts reviewed per person a day',0,'','Task edits, saved memories, edits of the Main Notes and similar.'],
+  ['failed_per_day','Failed reviews not counted per person a day',0,'','A message whose review failed does not use up one of the person’s messages, up to this many.'],
+  ['tests_per_day','Test messages per person a day',1,'','For the test below.'],
+  ['seconds','Longest wait for a verdict',10,'seconds',''],
+  ['accept_percent','Certainty to accept',50,'%','Below this the decision model leaves the message to the text model.'],
+  ['refuse_percent','Certainty to refuse',50,'%','Never lower than the certainty to accept.'],
+  ['earlier','Earlier messages the reviewer sees',0,'','And as many replies of the agent.'],
+  ['keep_days','Days the list below goes back',1,'days','Older entries are deleted; the chats stay.'],
+];
+// Number rows for the limits. A value equal to the app's default is not stored, so it follows a later change of the default.
+function renderLimits(body, form, chosen, {defaults, most}, disabled) {
+  const heading=document.createElement('p');heading.className='ac-hint review-limits-about';
+  heading.textContent='Limits. Each review asks a model at your cost. Of a long file the reviewer and the agent read the first 16,384 characters. How many messages a person may send a day is set per member level in the agent’s access settings.';body.append(heading);
+  const list=createConfigList(body,{label:'Review limits'});list.classList.add('review-limits');
+  const rows=LIMITS.map(([key,title,min,unit,hint])=>[key,createNumberRow(list,{title,min,max:most[key],unit,disabled,key:'limit_'+key,form,
+    hint:(hint?hint+' ':'')+'Default '+defaults[key]+', at most '+most[key]+'.',value:Math.min(chosen?.[key]??defaults[key],most[key])})]);
+  return {
+    // Stops with the first number outside its range, or not whole: the field keeps what was typed.
+    check:()=>{for(const [index,input] of [...list.querySelectorAll('input[type="number"]')].entries())if(input.value===''||!input.checkValidity()){input.focus();throw Error(LIMITS[index][1]+' must be a whole number from '+input.min+' to '+input.max);}},
+    values:()=>Object.fromEntries(rows.map(([key,row])=>[key,row.getValue()]).filter(([key,value])=>value!==defaults[key])),
+    show:next=>{for(const [key,row] of rows){const value=Math.min(next?.[key]??defaults[key],most[key]);row.setValue(value);form.set('limit_'+key,value,true);}},
+    setDisabled:off=>{for(const [,row] of rows)row.setDisabled(off);},
+  };
+}
 // Expansion and enablement are independent; prompt saves retain the saved enabled state.
 export function renderManager(content, agent, persist, request, agentId) {
   const settings=agent.manager_incoming_message;
@@ -20,20 +50,23 @@ export function renderManager(content, agent, persist, request, agentId) {
   const attachments=createSelectRow(list,{title:'Pictures and long files',hint:'Long: over about 16,000 characters.',
     options:[['review','Review them'],['refuse','Refuse them'],['allow','Allow without review']],value:settings.attachments||'review',disabled:!agent.can_manage,key:'attachments',form});
   const status=document.createElement('span');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-  body.append(note);form.attach();body.append(status);
-  if(agent.can_manage){renderTrial(body,()=>criteria.getValue(),request,agentId);renderReviewed(body,request,agentId);}
+  body.append(note);
+  const limits=agent.manager_limits?renderLimits(body,form,settings.limits,agent.manager_limits,!agent.can_manage):null;
+  form.attach();body.append(status);
+  if(agent.can_manage){renderTrial(body,()=>{limits?.check();return {criteria:criteria.getValue(),limits:limits?.values()||{}};},request,agentId);renderReviewed(body,request,agentId);}
   let saved={...settings},busy=false;
   const paint=()=>{toggle.checked=!!saved.enabled;};
   paint();
-  const lock=off=>{toggle.disabled=off;criteria.setDisabled(off);staff.setDisabled(off);rejection.setDisabled(off);unreviewed.setDisabled(off);attachments.setDisabled(off);};
+  const lock=off=>{toggle.disabled=off;criteria.setDisabled(off);staff.setDisabled(off);rejection.setDisabled(off);unreviewed.setDisabled(off);attachments.setDisabled(off);limits?.setDisabled(off);};
   async function commit(enabled) {
     if(busy)throw Error('A save is already running');
     if(enabled&&!criteria.getValue().trim()){paint();setExpanded(true);status.textContent='Enter an acceptance prompt before enabling review.';criteria.editor.focus();throw Error('Enter an acceptance prompt first');}
+    try{limits?.check();}catch(error){paint();setExpanded(true);status.textContent=error.message;throw error;}
     busy=true;lock(true);status.textContent='Saving…';
     try {
-      const result=await persist({manager_incoming_message:{enabled,criteria:criteria.getValue(),review_staff:staff.getValue(),rejection:rejection.getValue().trim(),allow_unreviewed:unreviewed.getValue(),attachments:attachments.getValue()}});
+      const result=await persist({manager_incoming_message:{enabled,criteria:criteria.getValue(),review_staff:staff.getValue(),rejection:rejection.getValue().trim(),allow_unreviewed:unreviewed.getValue(),attachments:attachments.getValue(),limits:limits?limits.values():saved.limits||{}}});
       saved={...result.manager_incoming_message};criteria.setValue(saved.criteria);staff.setValue(!!saved.review_staff);rejection.setValue(saved.rejection||'');unreviewed.setValue(!!saved.allow_unreviewed);attachments.setValue(saved.attachments||'review');paint();status.textContent='Saved';
-      form.set('criteria',saved.criteria,true);form.set('review_staff',!!saved.review_staff,true);form.set('rejection',saved.rejection||'',true);form.set('allow_unreviewed',!!saved.allow_unreviewed,true);form.set('attachments',saved.attachments||'review',true);
+      form.set('criteria',saved.criteria,true);form.set('review_staff',!!saved.review_staff,true);form.set('rejection',saved.rejection||'',true);form.set('allow_unreviewed',!!saved.allow_unreviewed,true);form.set('attachments',saved.attachments||'review',true);limits?.show(saved.limits);
     } catch(error){setExpanded(true);paint();status.textContent='Save failed: '+error.message;throw error;}
     finally{busy=false;lock(!agent.can_manage);}
   }
@@ -46,9 +79,9 @@ function decidedBy({verdict,decision}) {
   return decision.left_open?' The text model decided, because '+decision.left_open+'.'+said:' The decision model decided.'+said;
 }
 // Asks the agent's reviewer about a typed message, with the prompt above as it stands now. Nothing is sent to the agent or saved.
-function renderTrial(body, criteria, request, agentId) {
+function renderTrial(body, typed, request, agentId) {
   const about=document.createElement('p');about.className='ac-hint review-trial-about';
-  about.textContent='Test a message: the reviewer decides with the acceptance prompt above, saved or not. The agent does not receive the message.';body.append(about);
+  about.textContent='Test a message: the reviewer decides with the acceptance prompt and the limits above, saved or not. The agent does not receive the message.';body.append(about);
   const list=createConfigList(body,{label:'Test a message'});
   const visitor=createTextRow(list,{title:'Earlier visitor message (optional)',stacked:true,maxLength:2000,placeholder:'Do you have summer shirts?'});
   const reply=createTextRow(list,{title:'The agent’s reply to it (optional)',stacked:true,maxLength:2000,placeholder:'Yes. Which colour would you like?'});
@@ -56,12 +89,13 @@ function renderTrial(body, criteria, request, agentId) {
   const outcome=document.createElement('p');outcome.className='ac-hint review-trial-outcome';outcome.setAttribute('role','status');outcome.setAttribute('aria-live','polite');
   createActionRow(list,{title:'Ask the reviewer',actions:[{label:'Test',kind:'primary',onClick:async()=>{
     outcome.textContent='';
-    if(!criteria().trim())throw Error('Enter an acceptance prompt first');
+    const {criteria,limits}=typed();
+    if(!criteria.trim())throw Error('Enter an acceptance prompt first');
     if(!message.getValue().trim())throw Error('Enter a message to test');
     outcome.textContent='Checking…';
     const earlier=[['visitor',visitor.getValue()],['agent',reply.getValue()]].filter(([,text])=>text.trim()).map(([from,text])=>({from,text}));
     try {
-      const result=await request('/models/agents/'+encodeURIComponent(agentId)+'/review-test','POST',{criteria:criteria(),message:message.getValue(),earlier});
+      const result=await request('/models/agents/'+encodeURIComponent(agentId)+'/review-test','POST',{criteria,limits,message:message.getValue(),earlier});
       outcome.textContent=(result.verdict==='acceptable'?'Accepted: the agent would receive this message.'
         :result.verdict==='unacceptable'?'Refused: the agent would not receive this message.'
         :'No verdict: the review failed ('+(result.failure||'unknown reason')+').')+decidedBy(result);

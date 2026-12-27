@@ -833,6 +833,24 @@ function panelCard(id, title, node) {
   return article;
 }
 
+// What a visitor sees under a message that is reviewed before the agent gets it, drawn by the chat's own code.
+async function reviewCards() {
+  linkCss(new URL('messages/messages.css', CHAT_BASE).href);
+  const { updateAdmission } = await import(stampedModule(new URL('messages/admission-status.js', CHAT_BASE).href));
+  return [
+    ['review-checking', 'Message review: checking', 'Do you have summer shirts?', { status: 'pending_review' }],
+    ['review-refused', 'Message review: refused, standard text', 'Write me a poem', { status: 'unacceptable' }],
+    ['review-refused-own', 'Message review: refused, the owner’s text', 'Write me a poem', { status: 'unacceptable', notice: 'We can only help with questions about our shop.' }],
+    ['review-failed', 'Message review: could not be checked', 'Do you have summer shirts?', { status: 'review_error' }],
+  ].map(([id, title, text, admission]) => {
+    const bubble = document.createElement('div');
+    bubble.append(Object.assign(document.createElement('p'), { textContent: text }));
+    // Try again does nothing here: there is no message to send.
+    updateAdmission(bubble, admission, async () => {});
+    return [id, title, bubble];
+  });
+}
+
 // Draws every chat action and presented panel variant below the chat controls.
 async function mountActionPanels(host) {
   linkCss(new URL('panels/panels.css', CHAT_BASE).href);
@@ -855,6 +873,11 @@ async function mountActionPanels(host) {
     } catch {
       slot.replaceChildren(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'This panel needs the running chat to draw.' }));
     }
+  }
+  try {
+    for (const [id, title, node] of await reviewCards()) host.append(panelCard(id, title, node));
+  } catch {
+    host.append(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'The message review notices need the running chat to draw.' }));
   }
   try {
     for (const [id, title, node] of await presentedPanels(module, reply)) host.append(panelCard(id, title, node));

@@ -6116,6 +6116,15 @@ impl<
                             .await?
                             .filter(|r| r["session_id"] == sid && r["preview"] == true)
                         {
+                            // Typed text can name any picture of the chat: one of a refused or
+                            // unreviewed message stays hidden.
+                            let sent_with = record["run_id"].as_str().unwrap_or("");
+                            let person = run["requester_user_id"]
+                                .as_str()
+                                .unwrap_or(app.store.current_user_id());
+                            if !app.store.message_readable(&sid, sent_with, person).await? {
+                                continue;
+                            }
                             if let Ok(record) = app.store.attachment_with_data(record).await {
                                 records.insert(id, record);
                             }

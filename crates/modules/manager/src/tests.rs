@@ -172,6 +172,7 @@ impl RecordEffects for Fixture {
         Ok(())
     }
     async fn review_recorded<'a>(&'a self, _: &'a Value) {}
+    async fn review_used<'a>(&'a self, _: &'a str, _: &'a crate::ReviewCall<'a>) {}
     async fn review_refused_in<'a, 'c>(
         &'a self,
         _: &'a mut Transaction<'c, Sqlite>,
@@ -574,6 +575,7 @@ mod independent_runtime_io {
             Ok(())
         }
         async fn review_recorded<'a>(&'a self, _: &'a Value) {}
+        async fn review_used<'a>(&'a self, _: &'a str, _: &'a crate::ReviewCall<'a>) {}
         async fn review_refused_in<'a, 'c>(
             &'a self,
             _: &'a mut Transaction<'c, Sqlite>,
@@ -1513,7 +1515,13 @@ mod independent_runtime_io {
             let fixture = Fixture::new(server.endpoint.clone()).await;
             let mut runtime = fixture.runtime.clone();
             assert!(runtime
-                .try_message(AGENT, "trial-1", "Typed criteria", "light blue")
+                .try_message(
+                    AGENT,
+                    "trial-1",
+                    "Typed criteria",
+                    Default::default(),
+                    "light blue"
+                )
                 .await
                 .is_err());
             assert!(server.requests.lock().await.is_empty());
@@ -1524,7 +1532,13 @@ mod independent_runtime_io {
                 text: "Which color?".into(),
             }]);
             let judged = runtime
-                .try_message(AGENT, "trial-1", "Typed criteria", "light blue")
+                .try_message(
+                    AGENT,
+                    "trial-1",
+                    "Typed criteria",
+                    Default::default(),
+                    "light blue",
+                )
                 .await;
             assert_eq!(
                 judged.ok().map(|(verdict, _)| verdict),

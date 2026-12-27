@@ -28,13 +28,20 @@ pub(crate) fn admit_attachments(
         }
         AttachmentRule::Review => {
             prepared.keep_to_shown_text();
-            show_pictures(manager, prepared)
+            let limits = settings
+                .limits
+                .applied(&webagent_manager::decision_settings::Settings::live());
+            show_pictures(manager, prepared, &limits)
         }
     }
 }
 
 /// Has the pictures the agent can see judged by the review models that see images, and by no other.
-fn show_pictures(manager: &mut Value, prepared: &Prepared) -> std::result::Result<(), String> {
+fn show_pictures(
+    manager: &mut Value,
+    prepared: &Prepared,
+    limits: &webagent_manager::limits::Limits,
+) -> std::result::Result<(), String> {
     let pictures: Vec<&Value> = prepared
         .pictures()
         .filter(|record| record["preview"] == true)
@@ -55,10 +62,13 @@ fn show_pictures(manager: &mut Value, prepared: &Prepared) -> std::result::Resul
         .iter()
         .map(|record| record["bytes"].as_u64().unwrap_or(0).div_ceil(3) * 4)
         .sum();
-    if pictures.len() > MAX_IMAGES || bytes > MAX_BYTES as u64 {
+    // Base64 makes four bytes of three.
+    let most_bytes = (u64::from(limits.picture_mb) * 1_048_576 / 3 * 4).min(MAX_BYTES as u64);
+    let most = (limits.pictures as usize).min(MAX_IMAGES);
+    if pictures.len() > most || bytes > most_bytes {
         return Err(format!(
-            "This assistant can check at most {MAX_IMAGES} pictures, {} MB in all, with one message. Send fewer or smaller ones.",
-            MAX_BYTES / 4 * 3 / 1_048_576
+            "This assistant can check at most {most} pictures, {} MB in all, with one message. Send fewer or smaller ones.",
+            limits.picture_mb
         ));
     }
     manager["pictures"] = pictures.iter().map(|record| record["id"].clone()).collect();

@@ -481,6 +481,17 @@ impl webagent_engine::runtime::ports::ScopedStorage for Store {
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         StoreCore::delete(self, key)
     }
+    async fn message_readable<'a>(
+        &'a self,
+        sid: &'a str,
+        run_id: &'a str,
+        person: &'a str,
+    ) -> Result<bool> {
+        crate::participation::ParticipationStoreExt::model_message_allowed(
+            self, sid, run_id, person,
+        )
+        .await
+    }
     fn attachment_with_data(
         &self,
         record: Value,

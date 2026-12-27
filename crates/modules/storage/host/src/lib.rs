@@ -33,6 +33,7 @@ pub mod reasoning_cleanup;
 pub mod requester_quota;
 pub mod review;
 pub mod review_outcomes;
+pub mod review_usage;
 pub mod scan;
 pub mod session_migrations;
 pub mod user_plane;

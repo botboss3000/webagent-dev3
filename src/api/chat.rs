@@ -617,6 +617,17 @@ pub(crate) async fn command(
     Path((id, action)): Path<(String, String)>,
     Json(body): Json<Value>,
 ) -> Api {
+    // The agent reads a typed result of an interrupted call, so it is reviewed like a message.
+    if action == "recovery" && body["decision"] == "accept" {
+        let output = required(&body, "output", 1_048_576)?;
+        let run = app
+            .run_fields(&id)
+            .await
+            .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
+        let sid = run["session_id"].as_str().unwrap_or("");
+        let said = format!("My answer to what an interrupted action of the agent did: {output}");
+        crate::manager::admit_text(&app, sid, &said).await?;
+    }
     let (row, whose) = run_command(&app, &id, &action, &body, false).await?;
     // The owner stopped another person's run while an action of it was under way: that person may
     // be gone, so nobody could review it and it would hold the chat. The run ends; the action's

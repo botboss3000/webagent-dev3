@@ -1560,6 +1560,9 @@ impl webagent_manager::storage::RecordEffects for Store {
     async fn review_pictures<'a>(&'a self, record: &'a Value) -> Result<Vec<String>> {
         crate::review_context::pictures(self, record).await
     }
+    async fn review_used<'a>(&'a self, agent: &'a str, used: &'a webagent_manager::ReviewCall<'a>) {
+        crate::review_outcome::used(self, agent, used).await
+    }
     async fn review_uncounted<'a>(&'a self, record: &'a Value) -> Result<()> {
         crate::review_outcome::uncount(self, record).await
     }

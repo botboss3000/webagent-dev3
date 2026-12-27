@@ -541,25 +541,31 @@ mod tests {
         }
     }
 
-    /// The message review's certainty levels are checked on save by the review's own rules, with
-    /// its message: too low a level, or refusing on less certainty than accepting.
+    /// The message review's limits are checked on save by the review's own rules, with its
+    /// message: too low a level, or refusing on less certainty than accepting.
     #[test]
     fn message_review_settings_are_checked_on_save() {
-        let save = |accept: f64, refuse: f64| {
+        let save = |limits: Value| {
             validate(
                 "message_review",
-                &json!({"schema_version": 1, "accept_confidence": accept,
-                    "refuse_confidence": refuse, "seconds": 5}),
+                &json!({"schema_version": 2, "seconds": 5, "limits": limits}),
             )
         };
-        save(0.8, 0.9).unwrap();
-        for (accept, refuse) in [(0.1, 0.9), (0.9, 0.8)] {
-            let refused = save(accept, refuse).unwrap_err().to_string();
-            assert!(refused.contains("refuse_confidence at least accept_confidence"));
+        save(json!({"accept_percent": 80, "refuse_percent": 90, "keep_days": 30})).unwrap();
+        for (limits, said) in [
+            (
+                json!({"accept_percent": 10}),
+                "Certainty to accept must be from 50",
+            ),
+            (
+                json!({"accept_percent": 95}),
+                "at least the certainty to accept",
+            ),
+            (json!({"keep_days": 0}), "Days the list goes back"),
+        ] {
+            let refused = save(limits).unwrap_err().to_string();
+            assert!(refused.contains(said), "{refused}");
         }
-        let kept = |days: u32| validate("message_review", &json!({"keep_days": days}));
-        kept(30).unwrap();
-        assert!(kept(0).unwrap_err().to_string().contains("keep_days"));
     }
 
     /// STORAGE-SETTINGS-SAVE: the shipped storage settings file passes its administrator

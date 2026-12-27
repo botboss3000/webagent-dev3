@@ -6,7 +6,7 @@ covers: web/page-catalog.json, web/pages/agent/catalog.json, web/admin/pages/cat
 
 # WebAgent v3 UI journeys
 
-- Incoming-message manager: /app?tab=agents&agent=<authorized-agent-id>&agentView=identity. Verify row-click and keyboard expansion, a separate On/Off switch, Acceptance prompt saving while off, administrator-only edits, the Pictures and long files choice (Review them, Refuse them, Allow without review), the Message review text model requirement (else the System default, else the Modes default) and save/reload persistence. In a disposable conversation, submit an accepted and rejected message; verify review badges after reload, exactly one accepted run, no rejected run and no rejected content in later agent context.
+- Incoming-message manager: /app?tab=agents&agent=<authorized-agent-id>&agentView=identity. Verify row-click and keyboard expansion, a separate On/Off switch, Acceptance prompt saving while off, administrator-only edits, the Pictures and long files choice (Review them, Refuse them, Allow without review), the Limits rows (default and most shown, a value above the most is marked invalid and refused on save), the Message review text model requirement (else the System default, else the Modes default) and save/reload persistence. In a disposable conversation, submit an accepted and rejected message; verify review badges after reload, exactly one accepted run, no rejected run and no rejected content in later agent context.
 
 These routes belong to the independent v3 application and must use its development origin. Do not use the v2 route registry to navigate v3.
 

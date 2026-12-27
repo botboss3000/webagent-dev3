@@ -14,7 +14,11 @@ const SHOWN: usize = 1000;
 /// The counts for the days kept, and the refused and failed messages from before row `before`.
 pub(crate) async fn list(app: &App, user: &str, agent: &str, before: Option<i64>) -> Result<Value> {
     let store = app.store.for_agent(agent).await?;
-    let days = webagent_manager::decision_settings::Settings::live().keep_days;
+    let days = config::incoming(&store, agent)
+        .await?
+        .limits
+        .applied(&webagent_manager::decision_settings::Settings::live())
+        .keep_days;
     let since = review_outcomes::kept_since(days, i64::try_from(now())?);
     let counts = review_outcomes::counts(&store.agent_pool, since).await?;
     let limit = i64::try_from(PAGE + 1)?;

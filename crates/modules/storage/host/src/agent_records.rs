@@ -33,6 +33,7 @@ impl StorageStore {
         for schema in [
             crate::prompt_versions::SCHEMA,
             crate::review_outcomes::SCHEMA,
+            crate::review_usage::SCHEMA,
         ] {
             sqlx::raw_sql(schema).execute(&self.agent_pool).await?;
         }

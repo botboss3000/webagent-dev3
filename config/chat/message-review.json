@@ -1,7 +1,33 @@
 {
-  "accept_confidence": 0.8,
-  "keep_days": 30,
-  "refuse_confidence": 0.9,
-  "schema_version": 1,
+  "app_at_once": 200,
+  "limits": {
+    "accept_percent": 80,
+    "at_once": 20,
+    "earlier": 4,
+    "failed_per_day": 10,
+    "keep_days": 30,
+    "message_chars": 65536,
+    "picture_mb": 15,
+    "pictures": 8,
+    "refuse_percent": 90,
+    "seconds": 38,
+    "tests_per_day": 200,
+    "texts_per_day": 200
+  },
+  "most": {
+    "accept_percent": 100,
+    "at_once": 200,
+    "earlier": 4,
+    "failed_per_day": 1000,
+    "keep_days": 365,
+    "message_chars": 65536,
+    "picture_mb": 15,
+    "pictures": 8,
+    "refuse_percent": 100,
+    "seconds": 38,
+    "tests_per_day": 10000,
+    "texts_per_day": 10000
+  },
+  "schema_version": 2,
   "seconds": 5
 }

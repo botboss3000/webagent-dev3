@@ -65,7 +65,8 @@ pub fn turn_prefix(agent: &str) -> String {
 
 /// A review that failed through no fault of the message does not use up one of its sender's
 /// messages. An answer the model gave but nobody could read stays counted (`answered`): the
-/// message itself can cause that, and could otherwise be sent without limit.
+/// message itself can cause that, and could otherwise be sent without limit. For the same reason
+/// only the agent's `failed_per_day` failures of a person are given back on one day.
 pub async fn uncount(store: &Store, record: &Value) -> Result<()> {
     let (Some(id), Some(agent)) = (record["id"].as_str(), record["agent_id"].as_str()) else {
         return Ok(());
@@ -76,16 +77,66 @@ pub async fn uncount(store: &Store, record: &Value) -> Result<()> {
     let sender = record["run"]["requester_user_id"]
         .as_str()
         .unwrap_or(store.current_user_id());
+    let most = webagent_manager::limits::of(record).failed_per_day;
+    let sender = store.for_user(sender).await?;
     let prefix = turn_prefix(agent);
+    let mut tx = sender.pool.begin().await?;
     // A queued follow-up is counted as `user:<id>`; both forms end the same.
-    sqlx::query("DELETE FROM docs WHERE substr(key,1,?)=? AND substr(key,-?)=?")
+    let removed = sqlx::query("DELETE FROM docs WHERE substr(key,1,?)=? AND substr(key,-?)=?")
         .bind(prefix.len() as i64)
         .bind(&prefix)
         .bind(id.len() as i64 + 1)
         .bind(format!(":{id}"))
-        .execute(&store.for_user(sender).await?.pool)
+        .execute(&mut *tx)
         .await?;
+    if removed.rows_affected() == 0 {
+        return Ok(());
+    }
+    let key = format!("turn_failed:{agent}");
+    let today = webagent_host_core::now() / 86_400;
+    let before = document(&sender, &mut tx, &key).await?.unwrap_or_default();
+    let given = match before["day"].as_u64() {
+        Some(day) if day == today => before["count"].as_u64().unwrap_or(0),
+        _ => 0,
+    };
+    // Dropped without a commit, the message stays counted.
+    if given < u64::from(most) {
+        let now = json!({"day":today,"count":given + 1});
+        sender.write_document(&mut tx, &key, &now).await?;
+        tx.commit().await?;
+    }
     Ok(())
+}
+
+/// Adds one answered review call to the usage of `agent`
+/// (`webagent_storage_host::review_usage`). A failure is only logged: the verdict matters more.
+pub async fn used(store: &Store, agent: &str, call: &webagent_manager::ReviewCall<'_>) {
+    if let Err(error) = try_used(store, agent, call).await {
+        tracing::warn!("A review call is missing from the agent's usage: {error}");
+    }
+}
+
+async fn try_used(
+    store: &Store,
+    agent: &str,
+    call: &webagent_manager::ReviewCall<'_>,
+) -> Result<()> {
+    let reported = webagent_usage::reported(call.response);
+    let count = |name: &str| reported.as_ref().and_then(|usage| usage[name].as_u64());
+    // As `webagent_usage::catalog_calls` estimates what a provider leaves out.
+    let sent = (call.sent / 4) as u64;
+    let used = webagent_storage_host::review_usage::Used {
+        entry: call.entry,
+        model: call.model,
+        input: count("input_tokens").unwrap_or(sent),
+        output: count("output_tokens").unwrap_or(0),
+        cost: reported
+            .as_ref()
+            .and_then(|usage| usage["cost_usd"].as_f64()),
+    };
+    let agent = store.for_agent(agent).await?;
+    let now = i64::try_from(webagent_host_core::now())?;
+    webagent_storage_host::review_usage::add(&agent.agent_pool, &used, now).await
 }
 
 /// Notes what became of the finished review `record` of a chat in this account, for the agent's
@@ -122,7 +173,7 @@ async fn try_record(store: &Store, record: &Value) -> Result<()> {
         not_reviewed,
     };
     let agent = store.for_agent(text("agent_id")?).await?;
-    let keep_days = webagent_manager::decision_settings::Settings::live().keep_days;
+    let keep_days = webagent_manager::limits::of(record).keep_days;
     let now = i64::try_from(webagent_host_core::now())?;
     review_outcomes::record(&agent.agent_pool, &outcome, keep_days, now).await
 }

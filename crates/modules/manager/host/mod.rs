@@ -10,7 +10,9 @@ mod scheduler;
 #[cfg(test)]
 mod tests;
 pub(crate) use attachments::admit_attachments;
-pub(crate) use review::{admit_text, not_ready, staff_exempt, try_message, Trial};
+pub(crate) use review::{
+    admit_agent_text, admit_text, not_ready, staff_exempt, try_message, Trial,
+};
 pub(crate) use scheduler::scheduler;
 pub(crate) use webagent_manager::Verdict;
 pub(crate) async fn prepare(app: &App, agent: &str) -> Result<Option<Value>> {

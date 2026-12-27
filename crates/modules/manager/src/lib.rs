@@ -2,6 +2,7 @@
 pub mod configuration;
 pub mod decision_settings;
 pub mod incoming_message;
+pub mod limits;
 pub mod verdict;
 pub use verdict::Verdict;
 
@@ -30,3 +31,15 @@ pub fn refusal(record: &serde_json::Value) -> Option<&str> {
 
 #[cfg(test)]
 mod tests;
+
+/// One answered call of a review model, for the agent's usage.
+#[derive(Clone, Copy, Debug)]
+pub struct ReviewCall<'a> {
+    /// The model catalog entry and the provider's name of its model.
+    pub entry: &'a str,
+    pub model: &'a str,
+    /// The provider's answer, whose own counts are taken when it has them.
+    pub response: &'a serde_json::Value,
+    /// Bytes sent, from which the input is estimated when the provider reports none.
+    pub sent: usize,
+}
