@@ -4,6 +4,7 @@ use crate::{
     catalog_switch::CatalogBlocked,
     model_selection, provider,
     storage::{Repository, RuntimeStorage},
+    transport::meter::FACTS,
 };
 use anyhow::{anyhow, Result};
 use axum::Json;
@@ -37,6 +38,26 @@ fn now() -> u64 {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_secs()
+}
+/// What a call with `run`'s credential is recorded as: its own `call_kind`, set on the temporary
+/// run of a call whose model role says something else, or the role its model was chosen for.
+fn call_kind(run: &Value) -> &str {
+    use model_selection::ModelRole;
+    if let Some(kind) = run["call_kind"].as_str() {
+        return kind;
+    }
+    let role = serde_json::from_value(run["selection_plan"]["role"].clone()).unwrap_or_default();
+    match role {
+        ModelRole::Standard => "reply",
+        ModelRole::Compaction => "summary",
+        ModelRole::RunStatus => "status",
+        ModelRole::SessionNaming => "naming",
+        ModelRole::Manager | ModelRole::ReviewDecision => "safety_check",
+        ModelRole::Decision | ModelRole::DecisionDefault | ModelRole::Scout => "decision",
+        ModelRole::Helper => "helper",
+        ModelRole::Image => "image",
+        ModelRole::SystemDefault | ModelRole::Voice | ModelRole::Dictation => "other",
+    }
 }
 impl<'a, C: RuntimeStorage> Runtime<'a, C> {
     pub fn new(
@@ -126,6 +147,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 .store
                 .platform_tokens_with_access(requester, pin, &access)
                 .await?;
+            if tokens[FACTS].is_object() {
+                tokens[FACTS]["kind"] = json!(call_kind(run));
+            }
             if selection.provider.is_bridge() {
                 tokens["bridge_agent"] = run["agent_id"].clone();
             }

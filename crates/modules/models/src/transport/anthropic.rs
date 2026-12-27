@@ -2,7 +2,9 @@
 //! Anthropic's OpenAI-compatible route ignores effort and prompt caching, so calls use
 //! `/v1/messages`: adaptive thinking, `output_config.effort`, and cache breakpoints on the
 //! system prompt (covering tools before it) plus automatic caching of the growing history.
-use super::{required, response_failure, transport_failure, typed_failure, Frames, Provider};
+use super::{
+    required, response_failure, transport_failure, typed_failure, CallMeter, Frames, Provider,
+};
 use crate::model_selection::FailureKind;
 use anyhow::{anyhow, bail, Result};
 use futures_util::StreamExt;
@@ -253,8 +255,43 @@ impl Reply {
         Ok(())
     }
 
+    /// The usage so far in the form the app reads: `input_tokens` is the whole input, although
+    /// Anthropic reports new, cached and cache-write tokens apart.
+    fn usage(&self) -> Value {
+        let n = |k: &str| self.usage.get(k).and_then(Value::as_u64).unwrap_or(0);
+        let (read, written) = (
+            n("cache_read_input_tokens"),
+            n("cache_creation_input_tokens"),
+        );
+        json!({"input_tokens":n("input_tokens") + read + written,
+            "output_tokens":n("output_tokens"),
+            "input_tokens_details":{"cached_tokens":read,"cache_write_tokens":written}})
+    }
+
+    /// Tell `meter` what `event`, already folded in, added. Usage counts only once Anthropic
+    /// reported the input: the zeros of [`Self::usage`] would look like a report.
+    fn measure(&self, event: &Value, meter: &CallMeter) {
+        match event["type"].as_str() {
+            Some("message_start" | "message_delta") if self.usage.contains_key("input_tokens") => {
+                meter.usage(&json!({"usage":self.usage()}));
+            }
+            Some("content_block_delta") => {
+                let delta = &event["delta"];
+                let field = match delta["type"].as_str() {
+                    Some("text_delta") => "text",
+                    Some("input_json_delta") => "partial_json",
+                    Some("thinking_delta") => "thinking",
+                    _ => return,
+                };
+                meter.received(delta[field].as_str().map_or(0, str::len));
+            }
+            _ => {}
+        }
+    }
+
     /// Responses-shaped output with usage the app reads (cached reads as `cached_tokens`).
     fn result(self) -> Result<Value> {
+        let usage = self.usage();
         let mut output = Vec::new();
         if !self.text.is_empty() || self.calls.is_empty() {
             output.push(json!({"type":"message","role":"assistant",
@@ -270,14 +307,6 @@ impl Reply {
                 .map_err(|_| anyhow!("Invalid Provider tool arguments"))?;
             output.push(call);
         }
-        let n = |k: &str| self.usage.get(k).and_then(Value::as_u64).unwrap_or(0);
-        let (read, written) = (
-            n("cache_read_input_tokens"),
-            n("cache_creation_input_tokens"),
-        );
-        let usage = json!({"input_tokens":n("input_tokens") + read + written,
-            "output_tokens":n("output_tokens"),
-            "input_tokens_details":{"cached_tokens":read,"cache_write_tokens":written}});
         Ok(json!({"status":"completed","output":output,"usage":usage}))
     }
 }
@@ -291,6 +320,7 @@ impl Provider {
         response_start: Duration,
         delta: mpsc::Sender<String>,
         cancel: CancellationToken,
+        meter: &CallMeter,
     ) -> Result<Value> {
         #[cfg(not(any(test, feature = "test-support")))]
         let endpoint = ENDPOINT;
@@ -351,8 +381,10 @@ impl Provider {
                         .result()
                         .map_err(|e| typed_failure(FailureKind::Protocol, started, e.to_string()));
                 }
-                let text = reply
-                    .push(&event)
+                let pushed = reply.push(&event);
+                // Also when it fails: a refusal and the output limit come with their usage.
+                reply.measure(&event, meter);
+                let text = pushed
                     .map_err(|e| typed_failure(FailureKind::Protocol, started, e.to_string()))?;
                 if !text.is_empty() {
                     tokio::select! {

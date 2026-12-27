@@ -1,7 +1,7 @@
 ---
 status: living
-covers: crates/modules/usage/src/**, crates/modules/engine/src/usage_*.rs
-summary: Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time
+covers: crates/modules/usage/src/**, crates/modules/engine/src/usage_*.rs, crates/modules/models/src/transport/meter.rs
+summary: Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time, one record per Model catalog call
 ---
 
 # Model usage
@@ -84,3 +84,59 @@ clear markers, which applies the markers and returns the totals or the chart
 Access is decided fresh on every request and nothing is shared between requests or kept
 after one. The older `UsageReports` methods (`model_totals`, `apply_resets`, `analytics`)
 remain on interface version 1 for compatibility; the routes no longer call them.
+
+## One record per Model catalog call
+
+Every call to a model of the installation's Model catalog leaves one row in `catalog_calls`
+(`app.db`), so that a later release can bill agent owners for them. Calls to owners' own models
+and to self-hosted Local models leave none. The numbers above come from runs and are not made from
+this table: `usage_turns` holds what a run used, this table holds single calls, also of work that
+belongs to no run (chat names, picture requests, safety checks, files read for an upload).
+
+A row holds ids, counts and times, never text, a chat or a run:
+
+| Column | Meaning |
+| --- | --- |
+| `seq`, `call_id` | Order of writing, and the call's own random id |
+| `owner_id`, `agent_id`, `requester_id` | The agent's owner (who pays), the agent, and who caused the call |
+| `entry_id`, `model` | The catalog's own id of the model, and the provider's name for it |
+| `kind` | `reply`, `summary`, `status`, `naming`, `safety_check`, `decision`, `helper`, `image`; `other` is the call that keeps a chat's cache warm |
+| `input`, `cached_input`, `cache_write`, `output` | Tokens; input includes both cache counts |
+| `estimated`, `cost_micros` | Whether a count is estimated, and the cost when the provider names one |
+| `outcome` | `completed`, `stopped` or `failed` |
+| `billable` | Always 0 for now. Planned: whether billing is on for the owner |
+| `started_at`, `finished_at` | Unix seconds |
+
+- **Outcome:** `completed` only when the call returned a usable answer. `stopped` when a person's
+  Stop, or a message sent now, cut off a reply or a summary. Everything else is `failed`: a
+  provider error, a time limit, a lost connection, a restart, an unusable decision answer, and any
+  other side call that Stop cut off. A call refused before it was sent leaves no row.
+- **Counts:** the provider's own report is used as it is. Without one, four bytes count as one
+  token: a completed call takes its input from the request's text (1,500 tokens for each picture)
+  and its output from the text received; a stopped call does the same once something was received.
+  A failed call's input is never estimated.
+  When a cut-off call received more than was reported so far, its output is estimated.
+- **How it gets there:** the key a catalog model is called with carries who pays
+  ([model-assignment.md](model-assignment.md#sources-access-and-pinning)). `CallMeter` follows
+  the call from the request to its end, and its last holder hands the row to the process's
+  `Recorder`, which writes it a moment later
+  ([capacity.md](capacity.md#the-writer-of-catalog-calls)). A catalog call in a process without a
+  recorder is refused before it is sent.
+- **Kept for:** 35 days while nobody reads the table. Planned (billing): rows stay until billing
+  confirmed them and for 7 days after that, read through `page`. The newest row always stays, so
+  `seq` never starts again; `catalog_feed` holds a random name of this list, which shows a reader
+  that the database was replaced.
+- **Can be missing:** the calls of a process that was killed, or that were still going when a
+  stopping process ended.
+
+A test reads the sources and fails when a model provider is called anywhere else
+(`src/runtime_tests/catalog_calls_tests.rs`). A new way to call a model goes through
+`Provider::dispatch`, `generate_image` or `decide`.
+
+## Where the code is
+
+- `crates/modules/usage/src/catalog_calls.rs`: rows, count rules, table, writer, retention, `page`.
+- `crates/modules/models/src/transport/meter.rs`: what is measured during a call.
+- `crates/modules/models/src/account_catalog.rs`, `runtime.rs`: who pays and what the call is for.
+- `crates/modules/engine/src/runtime/run.rs`: which calls a person stopped.
+- `crates/modules/usage/src/lib.rs`, `crates/modules/engine/src/usage_ledger.rs`: the usage totals.

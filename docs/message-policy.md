@@ -52,7 +52,7 @@ agent in all its chats until the person presses **Let NAME continue** ([outside-
 The run is marked at once: `cancelled` with `stopped_by: "user"`. Two exceptions:
 - a write tool that was executing leaves the run in **`recovery`**, because the write may or may
   not have happened. The chat shows the recovery panel (Run again, Use my result, End run) and
-  holds queued messages until it is resolved;
+  holds queued messages until it is resolved. Continuing the run removes the `stopped_by` mark;
 - a broker build that finished while the stop landed leaves the run **`stopped`** with the job
   reference kept.
 

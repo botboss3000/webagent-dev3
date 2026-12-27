@@ -37,6 +37,10 @@ impl Provider {
     ) -> Self {
         Self(self.0.with_bridge(queue))
     }
+    #[must_use]
+    pub fn with_recorder(self, recorder: webagent_models::transport::Recorder) -> Self {
+        Self(self.0.with_recorder(recorder))
+    }
     pub fn instructions_for_turn(pinned: &str) -> String {
         crate::context::instructions::instructions_for_turn(pinned)
     }

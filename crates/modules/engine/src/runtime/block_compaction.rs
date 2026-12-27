@@ -418,7 +418,8 @@ impl<
         let input = vec![json!({"role":"user","content":prompt})];
         let session = summary_session(fold.sid, &model.selection, slot);
         let time_limit = config.summary_timeout_seconds;
-        tokio::time::timeout(Duration::from_secs(time_limit), async {
+        let mut receipt = None;
+        let response = tokio::time::timeout(Duration::from_secs(time_limit), async {
             let prepared = provider::CallDraft::new(
                 &model.selection,
                 input,
@@ -438,6 +439,7 @@ impl<
             let ready = prepared
                 .bind_credentials(&tokens, cancel)?
                 .with_response_start(response_start(&model.run));
+            receipt = Some(ready.receipt());
             let (sender, mut receiver) = tokio::sync::mpsc::channel::<String>(32);
             let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
             let response = app.provider.dispatch(ready, sender, cancel.clone()).await;
@@ -445,7 +447,10 @@ impl<
             response
         })
         .await
-        .unwrap_or_else(|_| Err(super::run::summary_timed_out(time_limit)))
+        .unwrap_or_else(|_| Err(super::run::summary_timed_out(time_limit)));
+        let id = model.run["id"].as_str().unwrap_or("");
+        Self::settle_summary_call(app, id, cancel, receipt).await;
+        response
     }
 }
 

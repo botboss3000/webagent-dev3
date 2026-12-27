@@ -241,6 +241,14 @@ pub trait NativeHost: Sync {
         agent: &'a str,
         pin: &'a PlatformPin,
     ) -> Pending<'a, Result<Value>>;
+    /// Ask TypeSafe's decision model `body` with the authorized `tokens` and return its answer,
+    /// which `check` must accept; a Model catalog call is recorded.
+    fn decide<'a>(
+        &'a self,
+        tokens: &'a Value,
+        body: &'a Value,
+        check: &'a (dyn Fn(&Value) -> Result<()> + Sync),
+    ) -> Pending<'a, Result<Value>>;
     /// Session `sid`'s mode revision, ability visibility and ability state.
     fn ability_controls<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<(u64, Value, Value)>>;
     /// `ability_controls` for discovery: abilities whose required model role `agent` cannot

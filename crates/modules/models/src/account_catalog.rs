@@ -820,13 +820,19 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 return Err(blocked.error());
             }
         }
-        self.platform_tokens_with_access(user, pin, &access).await
+        use crate::transport::meter::FACTS;
+        let mut tokens = self.platform_tokens_with_access(user, pin, &access).await?;
+        if tokens[FACTS].is_object() {
+            tokens[FACTS]["kind"] = json!("decision");
+        }
+        Ok(tokens)
     }
     /// [`Self::platform_dispatch_tokens`] with the access the caller read just now for this
     /// call: a run reads it with its own chat (a hidden Designer chat lifts its owner), which the
     /// plain agent check cannot see. Refused unless it admits; the account entitlement and the
     /// pin are checked here as well. Runs are recovered and their tools authorized through this
     /// too, so the owner's catalog switch is asked by the callers that start a model call.
+    /// A catalog model's key carries who pays for its calls; the caller adds what the call is for.
     pub(crate) async fn platform_tokens_with_access(
         &self,
         user: &str,
@@ -849,8 +855,15 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             bail!("Platform transport changed");
         }
         // Rename or publication alone cannot reroute the accepted upstream model.
-        self.platform_tokens_pinned(&pin.entry, &pin.credential_generation)
-            .await
+        let mut tokens = self
+            .platform_tokens_pinned(&pin.entry, &pin.credential_generation)
+            .await?;
+        if covers(&pin.entry.transport) {
+            tokens[crate::transport::meter::FACTS] = json!({"owner":access.agent_owner_id,"agent":access.agent_id,
+                "requester":user,"entry_id":pin.entry.id,"model":pin.entry.upstream_model,
+                "billable":false});
+        }
+        Ok(tokens)
     }
 }
 /// The entry and connection an adopted platform entry gets in the agent catalog.

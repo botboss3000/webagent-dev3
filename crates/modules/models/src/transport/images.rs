@@ -1,5 +1,5 @@
 //! Fixed image-output transports. Provider-selected remote URLs are never fetched.
-use super::{call, response_failure, Provider, ProviderId, ProviderSelection};
+use super::{call, response_failure, CallMeter, Provider, ProviderId, ProviderSelection};
 use anyhow::{anyhow, bail, Result};
 use base64::{engine::general_purpose::STANDARD, Engine};
 use futures_util::StreamExt;
@@ -117,6 +117,15 @@ fn image_tool(compact: bool) -> Value {
     }
 }
 
+/// A picture request ready to send: over the subscription's stream, or as one plain request.
+enum ImageRequest<'a> {
+    Subscription(
+        call::SubscriptionRequest<'a>,
+        call::SubscriptionCredentials<'a>,
+    ),
+    Direct(reqwest::RequestBuilder),
+}
+
 impl Provider {
     /// One picture for `prompt`; `compact` asks for a small file (WebP) where the model can make one.
     #[allow(clippy::too_many_arguments)]
@@ -133,99 +142,138 @@ impl Provider {
         {
             bail!("Invalid image request or unsupported assigned Image transport");
         }
-        let value = if selection.provider == ProviderId::OpenaiSubscription {
-            let request = call::SubscriptionRequest {
-                max_output_tokens: call::output_cap(selection),
-                reasoning_effort: None,
-                model: &selection.model,
-                input: vec![json!({"role":"user","content":[{"type":"input_text","text":prompt}]})],
-                tools: vec![image_tool(compact)],
-                session: sid,
-                cache_key: sid,
-                instructions: "Generate the image requested by the user.",
-            };
-            let credentials = call::SubscriptionCredentials {
-                access_token: tokens["access_token"]
-                    .as_str()
-                    .filter(|v| !v.is_empty())
-                    .ok_or_else(|| anyhow!("Image connection unavailable"))?,
-                account_id: tokens["account_id"].as_str(),
-                residency: tokens["residency"].as_str(),
-            };
-            let (tx, mut rx) = mpsc::channel(16);
-            let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
-            let result = self
-                .send_subscription(
-                    request,
-                    credentials,
-                    std::time::Duration::from_secs(
-                        crate::backup_policy::BackupPolicy::live().response_start_seconds,
-                    ),
-                    tx,
-                    cancel.clone(),
-                )
-                .await;
-            drain.abort();
-            result?
+        let meter = CallMeter::of(tokens)?;
+        let request = if selection.provider == ProviderId::OpenaiSubscription {
+            ImageRequest::Subscription(
+                call::SubscriptionRequest {
+                    max_output_tokens: call::output_cap(selection),
+                    reasoning_effort: None,
+                    model: &selection.model,
+                    input: vec![
+                        json!({"role":"user","content":[{"type":"input_text","text":prompt}]}),
+                    ],
+                    tools: vec![image_tool(compact)],
+                    session: sid,
+                    cache_key: sid,
+                    instructions: "Generate the image requested by the user.",
+                },
+                call::SubscriptionCredentials {
+                    access_token: tokens["access_token"]
+                        .as_str()
+                        .filter(|v| !v.is_empty())
+                        .ok_or_else(|| anyhow!("Image connection unavailable"))?,
+                    account_id: tokens["account_id"].as_str(),
+                    residency: tokens["residency"].as_str(),
+                },
+            )
         } else {
-            let api_key = tokens["api_key"]
-                .as_str()
-                .filter(|v| !v.is_empty())
-                .ok_or_else(|| anyhow!("Image connection unavailable"))?;
-            let (endpoint, body) = match selection.provider {
-                ProviderId::OpenaiApi => (
-                    "https://api.openai.com/v1/images/generations".to_owned(),
-                    images_body(selection.provider, &selection.model, prompt, compact),
-                ),
-                ProviderId::Openrouter => (
-                    "https://openrouter.ai/api/v1/images".to_owned(),
-                    images_body(selection.provider, &selection.model, prompt, compact),
-                ),
-                ProviderId::Gemini => {
-                    let mut url = reqwest::Url::parse(
-                        "https://generativelanguage.googleapis.com/v1beta/models/",
-                    )?;
-                    url.path_segments_mut()
-                        .map_err(|_| anyhow!("Invalid image route"))?
-                        .pop_if_empty()
-                        .push(&format!("{}:generateContent", selection.model));
-                    (
-                        url.to_string(),
-                        json!({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseModalities":["TEXT","IMAGE"]}}),
-                    )
-                }
-                _ => bail!("Unsupported image transport"),
-            };
-            #[cfg(not(any(test, feature = "test-support")))]
-            let endpoint = endpoint.as_str();
-            #[cfg(any(test, feature = "test-support"))]
-            let endpoint = self.responses_endpoint.as_deref().unwrap_or(&endpoint);
-            let request = self.client.post(endpoint).json(&body);
-            let request = if selection.provider == ProviderId::Gemini {
-                request.header("x-goog-api-key", api_key)
-            } else {
-                request.bearer_auth(api_key)
-            };
-            let response = tokio::select! {biased;_=cancel.cancelled()=>bail!("Image request cancelled"),
-            response=tokio::time::timeout(Duration::from_secs(180),request.send())=>response.map_err(|_|anyhow!("Image request timed out"))?.map_err(|_|anyhow!("Image connection failed"))?};
-            if !response.status().is_success() {
-                return Err(response_failure(response, &cancel).await);
-            }
-            let mut stream = response.bytes_stream();
-            let mut bytes = Vec::new();
-            loop {
-                let chunk = tokio::select! {biased;_=cancel.cancelled()=>bail!("Image request cancelled"),
-                chunk=tokio::time::timeout(Duration::from_secs(30),stream.next())=>chunk.map_err(|_|anyhow!("Image response timed out"))?};
-                let Some(chunk) = chunk else { break };
-                let chunk = chunk.map_err(|_| anyhow!("Image response interrupted"))?;
-                if bytes.len() + chunk.len() > 32 * 1024 * 1024 {
-                    bail!("Image response exceeded limit");
-                }
-                bytes.extend_from_slice(&chunk);
-            }
-            serde_json::from_slice(&bytes).map_err(|_| anyhow!("Invalid image response"))?
+            ImageRequest::Direct(self.image_request(selection, tokens, prompt, compact)?)
         };
-        image_output(selection.provider, &value)
+        // Nothing was sent, so there is nothing to record.
+        if cancel.is_cancelled() {
+            bail!("Image request cancelled");
+        }
+        let sending = meter.sent(self.recorder.as_ref(), || prompt.len() as u64)?;
+        let picture = async {
+            let value = self.send_image(request, &cancel, &meter).await?;
+            image_output(selection.provider, &value)
+        }
+        .await;
+        sending.ended(&picture);
+        picture
+    }
+
+    /// The request for a provider with a plain images route.
+    fn image_request(
+        &self,
+        selection: &ProviderSelection,
+        tokens: &Value,
+        prompt: &str,
+        compact: bool,
+    ) -> Result<reqwest::RequestBuilder> {
+        let api_key = tokens["api_key"]
+            .as_str()
+            .filter(|v| !v.is_empty())
+            .ok_or_else(|| anyhow!("Image connection unavailable"))?;
+        let (endpoint, body) = match selection.provider {
+            ProviderId::OpenaiApi => (
+                "https://api.openai.com/v1/images/generations".to_owned(),
+                images_body(selection.provider, &selection.model, prompt, compact),
+            ),
+            ProviderId::Openrouter => (
+                "https://openrouter.ai/api/v1/images".to_owned(),
+                images_body(selection.provider, &selection.model, prompt, compact),
+            ),
+            ProviderId::Gemini => {
+                let mut url = reqwest::Url::parse(
+                    "https://generativelanguage.googleapis.com/v1beta/models/",
+                )?;
+                url.path_segments_mut()
+                    .map_err(|_| anyhow!("Invalid image route"))?
+                    .pop_if_empty()
+                    .push(&format!("{}:generateContent", selection.model));
+                (
+                    url.to_string(),
+                    json!({"contents":[{"parts":[{"text":prompt}]}],"generationConfig":{"responseModalities":["TEXT","IMAGE"]}}),
+                )
+            }
+            _ => bail!("Unsupported image transport"),
+        };
+        #[cfg(not(any(test, feature = "test-support")))]
+        let endpoint = endpoint.as_str();
+        #[cfg(any(test, feature = "test-support"))]
+        let endpoint = self.responses_endpoint.as_deref().unwrap_or(&endpoint);
+        let request = self.client.post(endpoint).json(&body);
+        Ok(if selection.provider == ProviderId::Gemini {
+            request.header("x-goog-api-key", api_key)
+        } else {
+            request.bearer_auth(api_key)
+        })
+    }
+
+    /// Send `request` and return the provider's whole answer, its usage told to `meter`.
+    async fn send_image(
+        &self,
+        request: ImageRequest<'_>,
+        cancel: &CancellationToken,
+        meter: &CallMeter,
+    ) -> Result<Value> {
+        let request = match request {
+            ImageRequest::Direct(request) => request,
+            ImageRequest::Subscription(request, credentials) => {
+                let (tx, mut rx) = mpsc::channel(16);
+                let drain = tokio::spawn(async move { while rx.recv().await.is_some() {} });
+                let start = Duration::from_secs(
+                    crate::backup_policy::BackupPolicy::live().response_start_seconds,
+                );
+                let result = self
+                    .send_subscription(request, credentials, start, tx, cancel.clone(), meter)
+                    .await;
+                drain.abort();
+                return result;
+            }
+        };
+        let response = tokio::select! {biased;_=cancel.cancelled()=>bail!("Image request cancelled"),
+        response=tokio::time::timeout(Duration::from_secs(180),request.send())=>response.map_err(|_|anyhow!("Image request timed out"))?.map_err(|_|anyhow!("Image connection failed"))?};
+        if !response.status().is_success() {
+            return Err(response_failure(response, cancel).await);
+        }
+        let mut stream = response.bytes_stream();
+        let mut bytes = Vec::new();
+        loop {
+            let chunk = tokio::select! {biased;_=cancel.cancelled()=>bail!("Image request cancelled"),
+            chunk=tokio::time::timeout(Duration::from_secs(30),stream.next())=>chunk.map_err(|_|anyhow!("Image response timed out"))?};
+            let Some(chunk) = chunk else { break };
+            let chunk = chunk.map_err(|_| anyhow!("Image response interrupted"))?;
+            if bytes.len() + chunk.len() > 32 * 1024 * 1024 {
+                bail!("Image response exceeded limit");
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let value: Value =
+            serde_json::from_slice(&bytes).map_err(|_| anyhow!("Invalid image response"))?;
+        meter.usage(&value);
+        Ok(value)
     }
 }
 #[cfg(test)]

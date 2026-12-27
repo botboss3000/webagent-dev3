@@ -3567,6 +3567,7 @@ dependencies = [
  "webagent-module-service",
  "webagent-provider-contracts",
  "webagent-provider-projection",
+ "webagent-usage",
 ]
 
 [[package]]
@@ -4099,7 +4100,9 @@ dependencies = [
  "serde",
  "serde_json",
  "sqlx",
+ "tempfile",
  "tokio",
+ "tracing",
  "webagent-module-service",
 ]
 

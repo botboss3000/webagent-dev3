@@ -1,6 +1,9 @@
 //! Ephemeral call preparation, not proof of live authorization.
 //! No state is persisted or cloneable; callers revalidate authority at dispatch.
-use super::{projection_id, required, typed_failure, Provider, ProviderId, ProviderSelection};
+use super::meter::text_bytes;
+use super::{
+    projection_id, required, typed_failure, CallMeter, Provider, ProviderId, ProviderSelection,
+};
 use crate::transport::Projection;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
@@ -29,6 +32,7 @@ pub struct ValidatedCall<'a> {
 pub struct ReadyCall<'a> {
     transport: ReadyTransport<'a>,
     response_start_seconds: Option<u64>,
+    meter: CallMeter,
 }
 
 impl ReadyCall<'_> {
@@ -37,6 +41,12 @@ impl ReadyCall<'_> {
     pub fn with_response_start(mut self, seconds: u64) -> Self {
         self.response_start_seconds = Some(seconds);
         self
+    }
+
+    /// A second holder of this call's record, for a caller that may stop the call: the record is
+    /// kept back until the receipt is dropped too.
+    pub fn receipt(&self) -> CallMeter {
+        self.meter.clone()
     }
 }
 
@@ -491,8 +501,46 @@ impl<'a> ValidatedCall<'a> {
         Ok(ReadyCall {
             transport,
             response_start_seconds: None,
+            meter: CallMeter::of(tokens)?,
         })
     }
+}
+
+impl ReadyTransport<'_> {
+    /// Whether only the host's bridge queue can send this call.
+    fn needs_queue(&self) -> bool {
+        matches!(self, Self::Bridge { provider, .. } if *provider != ProviderId::Loadtest)
+    }
+
+    /// The size of the request's text, for a call whose provider reports no usage.
+    fn text_bytes(&self) -> u64 {
+        match self {
+            Self::Subscription(request, _) => {
+                request.instructions.len() as u64
+                    + request.input.iter().map(text_bytes).sum::<u64>()
+                    + request.tools.iter().map(text_bytes).sum::<u64>()
+            }
+            Self::Compatible { body, .. }
+            | Self::Anthropic(body, _)
+            | Self::Bridge { body, .. } => text_bytes(body),
+        }
+    }
+}
+
+fn cancelled() -> anyhow::Error {
+    typed_failure(
+        crate::model_selection::FailureKind::Cancelled,
+        false,
+        "Provider request cancelled",
+    )
+}
+
+fn no_queue() -> anyhow::Error {
+    typed_failure(
+        crate::model_selection::FailureKind::ModelUnavailable,
+        false,
+        "Bridge is unavailable here",
+    )
 }
 
 impl Provider {
@@ -507,9 +555,32 @@ impl Provider {
             Duration::from_secs(call.response_start_seconds.unwrap_or_else(|| {
                 crate::backup_policy::BackupPolicy::live().response_start_seconds
             }));
-        match call.transport {
+        let (transport, meter) = (call.transport, call.meter);
+        // Neither of these sends anything, so neither leaves a record.
+        if cancel.is_cancelled() {
+            return Err(cancelled());
+        }
+        if self.bridge.is_none() && transport.needs_queue() {
+            return Err(no_queue());
+        }
+        let sending = meter.sent(self.recorder.as_ref(), || transport.text_bytes())?;
+        let result = self.send(transport, start, delta, cancel, &meter).await;
+        sending.ended(&result);
+        result
+    }
+
+    /// The request of [`Self::dispatch`], measured by `meter`.
+    async fn send(
+        &self,
+        transport: ReadyTransport<'_>,
+        start: Duration,
+        delta: mpsc::Sender<String>,
+        cancel: CancellationToken,
+        meter: &CallMeter,
+    ) -> Result<Value> {
+        match transport {
             ReadyTransport::Subscription(request, credentials) => {
-                self.send_subscription(request, credentials, start, delta, cancel)
+                self.send_subscription(request, credentials, start, delta, cancel, meter)
                     .await
             }
             ReadyTransport::Compatible {
@@ -517,11 +588,11 @@ impl Provider {
                 endpoint,
                 api_key,
             } => {
-                self.send_compatible(body, endpoint, api_key, start, delta, cancel)
+                self.send_compatible(body, endpoint, api_key, start, delta, cancel, meter)
                     .await
             }
             ReadyTransport::Anthropic(body, api_key) => {
-                self.send_messages(body, api_key, start, delta, cancel)
+                self.send_messages(body, api_key, start, delta, cancel, meter)
                     .await
             }
             ReadyTransport::Bridge {
@@ -538,24 +609,15 @@ impl Provider {
                 if provider == ProviderId::Loadtest {
                     let (message, wait) = super::loadtest::reply(&body);
                     tokio::select! {
-                        () = cancel.cancelled() => return Err(typed_failure(
-                            crate::model_selection::FailureKind::Cancelled,
-                            false,
-                            "Provider request cancelled",
-                        )),
+                        () = cancel.cancelled() => return Err(cancelled()),
                         () = tokio::time::sleep(wait) => {}
                     }
                     let size = serde_json::to_vec(&body).map_or(0, |bytes| bytes.len());
-                    return super::deepseek::bridge_result(&json!({"message":message,
-                        "usage":{"input_tokens":size / 4,"output_tokens":5}}));
+                    let reply = json!({"message":message,
+                        "usage":{"input_tokens":size / 4,"output_tokens":5}});
+                    return super::deepseek::bridge_result(&reply, meter);
                 }
-                let queue = self.bridge.as_ref().ok_or_else(|| {
-                    typed_failure(
-                        crate::model_selection::FailureKind::ModelUnavailable,
-                        false,
-                        "Bridge is unavailable here",
-                    )
-                })?;
+                let queue = self.bridge.as_ref().ok_or_else(no_queue)?;
                 let reply = queue
                     .exchange(super::BridgeCall {
                         link: link.to_owned(),
@@ -571,7 +633,7 @@ impl Provider {
                         late: Some(delta),
                     })
                     .await?;
-                super::deepseek::bridge_result(&reply)
+                super::deepseek::bridge_result(&reply, meter)
             }
         }
     }

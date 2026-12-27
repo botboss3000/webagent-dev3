@@ -13,6 +13,7 @@ use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};
 // The public run projection is pure and lives in its own small crate (root split run presentation).
 use webagent_run_presentation::{public_context_summary, public_run};
+use webagent_usage::catalog_calls::{unread, Recorder};
 // Shared handler helpers live below the root (root split T3.3).
 use webagent_app_chat_access::session_agent_id;
 use webagent_app_state::{
@@ -731,6 +732,8 @@ pub(crate) async fn run_process() -> Result<()> {
     let catalog = abilities::Catalog::load(&PathBuf::from(abilities_root))?;
     store.ensure_agent_connections(&catalog.ids()).await?;
     let bridge = Arc::new(harness_bridge::Queue(store.clone()));
+    // Model catalog calls; nobody reads them yet.
+    let recorder = Recorder::start(&store.app_pool, unread());
     warn_retired_environment(|name| std::env::var_os(name).is_some());
     let step_parallelism = runtime.scheduler.step_parallelism;
     let app = App {
@@ -744,7 +747,9 @@ pub(crate) async fn run_process() -> Result<()> {
         identity: None,
         abilities: Arc::new(catalog),
         gate: Arc::new(webagent_gate::Gate::with_step_parallelism(step_parallelism)),
-        provider: provider::Provider::new().with_bridge(bridge),
+        provider: provider::Provider::new()
+            .with_bridge(bridge)
+            .with_recorder(recorder),
         refresh: Arc::new(Mutex::new(())),
         login: Arc::new(RwLock::new(None)),
         active: Arc::new(Mutex::new(HashMap::new())),
@@ -974,6 +979,7 @@ async fn serve_loop(app: App, lock: Option<std::fs::File>, stop: CancellationTok
     tokio::time::sleep(Duration::from_secs(1)).await;
     app.store.pool.close().await;
     app.store.agent_pool.close().await;
+    app.provider.drain_records().await;
     app.store.app_pool.close().await;
     drop(lock);
     Ok(())
@@ -1089,6 +1095,7 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     if close_pools {
         app.store.pool.close().await;
         app.store.agent_pool.close().await;
+        app.provider.drain_records().await;
         app.store.app_pool.close().await;
     }
     Ok(())

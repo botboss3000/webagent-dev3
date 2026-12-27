@@ -22,7 +22,9 @@ use webagent_context_contracts::context_compaction::Config as CompactionConfig;
 use webagent_files::uploads::AttachmentLimits;
 use webagent_host_core::StoreCore;
 use webagent_models::account_catalog::PlatformPin;
+use webagent_models::decision::Decide;
 use webagent_models::model_selection::{Catalog, ModelRole, SelectionPlan};
+use webagent_models::provider::ProviderId;
 use webagent_native_tools::{Call, NativeHost, Pending};
 
 pub(crate) struct Host<'a>(pub(crate) &'a App);
@@ -282,6 +284,24 @@ impl NativeHost for Host<'_> {
         pin: &'a PlatformPin,
     ) -> Pending<'a, Result<Value>> {
         Box::pin(self.0.store.platform_dispatch_tokens(user, agent, pin))
+    }
+    fn decide<'a>(
+        &'a self,
+        tokens: &'a Value,
+        body: &'a Value,
+        check: &'a (dyn Fn(&Value) -> Result<()> + Sync),
+    ) -> Pending<'a, Result<Value>> {
+        let ask = Decide {
+            provider: ProviderId::Typesafe,
+            tokens,
+            body,
+            limit: std::time::Duration::from_secs(20),
+            https_only: true,
+        };
+        Box::pin(async move {
+            let checked = |answer: Value| check(&answer).map(|()| answer);
+            self.0.provider.decide(ask, checked).await
+        })
     }
     fn dependency<'a>(
         &'a self,

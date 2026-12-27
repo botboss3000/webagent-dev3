@@ -401,19 +401,15 @@ impl<
             "requester_user_id": run["requester_user_id"],
             "selection_plan": plan,
             "failover_state": FailoverState::default(),
+            "call_kind": "safety_check",
         });
         if decision {
             use webagent_models::decision;
             let (selection, tokens) = self.lane_selection(&lane).await.map_err(lane_error)?;
             let limit = Duration::from_secs(120);
             let body = decision::request(&selection.model, state.clone(), &money::questions());
-            let choices = if selection.provider == ProviderId::Local {
-                decision::ask_local(&selection.model, &body, limit).await?
-            } else {
-                let provider = webagent_models::providers::load(selection.provider)?
-                    .ok_or_else(|| anyhow!("Decision provider file missing"))?;
-                decision::ask(&provider.base_url, tokens["api_key"].as_str(), &body, limit).await?
-            };
+            let choices =
+                decision::ask_selected(&self.provider, &selection, &tokens, &body, limit).await?;
             return money::from_choices(&choices, &selection.model);
         }
         let model = plan
@@ -529,6 +525,7 @@ impl<
             "requester_user_id": run["requester_user_id"],
             "selection_plan": plan,
             "failover_state": FailoverState::default(),
+            "call_kind": "safety_check",
         });
         if decision {
             use webagent_models::decision;
@@ -548,11 +545,9 @@ impl<
                 }
                 return Ok(verdict);
             } else {
-                let provider = webagent_models::providers::load(selection.provider)?
-                    .ok_or_else(|| anyhow!("Decision provider file missing"))?;
                 let body =
                     decision::request(&selection.model, state.clone(), &rules::questions(messages));
-                decision::ask(&provider.base_url, tokens["api_key"].as_str(), &body, limit).await?
+                decision::ask_selected(&self.provider, &selection, &tokens, &body, limit).await?
             };
             return rules::from_choices(&choices, &selection.model);
         }

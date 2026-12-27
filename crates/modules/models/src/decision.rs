@@ -7,7 +7,8 @@
 //! carry a [`FailureKind`] so a caller can move on to its next model.
 use crate::model_selection::FailureKind;
 use crate::provider::{ProviderId, ProviderSelection};
-use crate::transport::{typed_failure, Provider};
+use crate::transport::meter::text_bytes;
+use crate::transport::{typed_failure, CallMeter, Provider};
 use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 use std::path::{Path, PathBuf};
@@ -139,29 +140,21 @@ fn failure(status: u16) -> anyhow::Error {
     typed_failure(kind, false, format!("Decision provider HTTP {status}"))
 }
 
-/// Send `body` to the System One endpoint of `base_url` with bearer `key` (when given) and
-/// return its checked choices, within `limit`.
-pub async fn ask(
-    base_url: &str,
-    key: Option<&str>,
-    body: &Value,
+/// Send `bytes` to the System One endpoint `url` with bearer `key` (when given) and return the
+/// answer, unchecked; `meter` takes the usage it reports.
+async fn send_decision(
+    url: String,
+    key: &str,
+    bytes: Vec<u8>,
     limit: Duration,
-) -> Result<BTreeMap<String, Choice>> {
-    let url = endpoint(base_url)?;
-    let bytes = serde_json::to_vec(body)?;
-    if bytes.len() > MAX_REQUEST {
-        return Err(typed_failure(
-            FailureKind::MalformedRequest,
-            false,
-            "Decision request exceeds 64 KiB",
-        ));
-    }
+    meter: &CallMeter,
+) -> Result<Value> {
     let mut request = client()?
         .post(url)
         .header("content-type", "application/json")
         .timeout(limit)
         .body(bytes);
-    if let Some(key) = key.filter(|key| !key.is_empty()) {
+    if !key.is_empty() {
         request = request.bearer_auth(key);
     }
     let mut response = request.send().await.map_err(|error| {
@@ -193,15 +186,58 @@ pub async fn ask(
         }
         raw.extend_from_slice(&chunk);
     }
-    let answer: Value = serde_json::from_slice(&raw).map_err(|_| {
+    let answer = serde_json::from_slice(&raw).map_err(|_| {
         typed_failure(
             FailureKind::Protocol,
             true,
             "Invalid decision response JSON",
         )
     })?;
-    choices(body, &answer)
-        .map_err(|error| typed_failure(FailureKind::Protocol, true, error.to_string()))
+    meter.usage(&answer);
+    Ok(answer)
+}
+
+/// One decision request to a provider over the network.
+pub struct Decide<'a> {
+    pub provider: ProviderId,
+    /// The credential the call was authorized with; its `api_key` is sent when it has one.
+    pub tokens: &'a Value,
+    pub body: &'a Value,
+    /// The whole call's time limit.
+    pub limit: Duration,
+    /// Refuse a provider file that names a plain HTTP address.
+    pub https_only: bool,
+}
+
+impl Provider {
+    /// Ask the decision model of `ask` and return what `check` makes of its raw answer. An answer
+    /// that `check` refuses is a failed call, also in the record of a Model catalog call.
+    pub async fn decide<T>(
+        &self,
+        ask: Decide<'_>,
+        check: impl FnOnce(Value) -> Result<T>,
+    ) -> Result<T> {
+        let url = endpoint(&self.decision_address(ask.provider, ask.https_only)?)?;
+        let bytes = serde_json::to_vec(ask.body)?;
+        if bytes.len() > MAX_REQUEST {
+            return Err(typed_failure(
+                FailureKind::MalformedRequest,
+                false,
+                "Decision request exceeds 64 KiB",
+            ));
+        }
+        let key = ask.tokens["api_key"].as_str().unwrap_or("");
+        let meter = CallMeter::of(ask.tokens)?;
+        let sending = meter.sent(self.recorder.as_ref(), || text_bytes(ask.body))?;
+        let result = async {
+            let answer = send_decision(url, key, bytes, ask.limit, &meter).await?;
+            check(answer)
+                .map_err(|error| typed_failure(FailureKind::Protocol, true, error.to_string()))
+        }
+        .await;
+        sending.ended(&result);
+        result
+    }
 }
 
 /// The local models relay's socket, in the runtime folder the app's containers mount.
@@ -373,8 +409,18 @@ pub async fn ask_selected(
     if selection.provider == ProviderId::Local {
         return ask_local(&selection.model, body, limit).await;
     }
-    let address = transport.decision_address(selection.provider)?;
-    ask(&address, tokens["api_key"].as_str(), body, limit).await
+    transport
+        .decide(
+            Decide {
+                provider: selection.provider,
+                tokens,
+                body,
+                limit,
+                https_only: false,
+            },
+            |answer| choices(body, &answer),
+        )
+        .await
 }
 
 #[cfg(test)]

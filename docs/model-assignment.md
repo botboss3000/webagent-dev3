@@ -210,6 +210,11 @@ retried. Session naming does the same on its own pinned plan; only blank titles 
   changed) is dropped from the plan, as selection drops unusable aliases; only a primary
   that no longer pins fails, with `Model "<name>" is no longer available in the Model
   Catalog`, which message admission returns as its 409 text.
+- A catalog model's key also carries who pays for its calls: the agent's owner, the agent, who asked,
+  the model and what the call is for (`catalog_call`, never sent to a provider). Every such call is
+  recorded from it ([model-usage.md](model-usage.md#one-record-per-model-catalog-call)); a key of an
+  own or Local model carries nothing. A new kind of call whose role does not say what it is for sets
+  `call_kind` on its temporary run.
 - `authorize_candidate`: ordinary roster edits do not reroute a pinned plan; deleting the
   entry, replacing its credential, revoking its connection or removing the agent's grant
   blocks it.

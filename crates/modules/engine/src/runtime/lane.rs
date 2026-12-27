@@ -142,13 +142,18 @@ impl<
         self.pin_model_plan_in(&mut plan, Some(sid))
             .await
             .map_err(|error| refused(&error, "Required model is unavailable"))?;
-        Ok(json!({
+        let mut run = json!({
             "agent_id": agent,
             "session_id": sid,
             "session_execution_epoch": session["execution_epoch"].as_u64().unwrap_or(0),
             "selection_plan": plan,
             "failover_state": FailoverState::default(),
-        }))
+        });
+        // These models also write replies; here they help a tool or an upload.
+        if matches!(role, ModelRole::Standard | ModelRole::Voice) {
+            run["call_kind"] = json!("helper");
+        }
+        Ok(run)
     }
 
     /// Rechecks session/agent identity and the pinned epoch, then the current candidate. Asks

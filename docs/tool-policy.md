@@ -391,7 +391,9 @@ asked for this action and which of their messages did
   each is offered on every agent's Models page and is stored for an agent when its saved
   roster uses it. Such a model reads only `max_input_tokens` (from the relay's list), so
   the guard shows it the newest messages whose whole request still fits (about four
-  characters a token). The `decide_with_jev` tool stays TypeSafe-only.
+  characters a token). The `decide_with_jev` tool stays TypeSafe-only; the app sends its request
+  for it, like every other decision request to a provider (`Provider::decide`), with the tool's own
+  limits: HTTPS only and 20 seconds.
 - **When:** the question is asked with the loop's lock let go, so other chats go on meanwhile; the
   critical calls of a parallel turn are asked together. The answer is saved on the run, bound to
   the call and its arguments, and the step starts again with every check made afresh. A run

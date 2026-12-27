@@ -447,10 +447,12 @@ impl<
             &cancel,
         )
         .await?;
-        let tokens = self.tokens_for(&selection, &saved["token_run"]).await?;
+        let mut run = saved["token_run"].clone();
+        run["call_kind"] = json!("other");
+        let tokens = self.tokens_for(&selection, &run).await?;
         let ready = prepared
             .bind_credentials(&tokens, &cancel)?
-            .with_response_start(super::failure::response_start(&saved["token_run"]));
+            .with_response_start(super::failure::response_start(&run));
         let (sender, mut receiver) = tokio::sync::mpsc::channel::<String>(32);
         let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
         let response = self.provider.dispatch(ready, sender, cancel).await;

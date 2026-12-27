@@ -459,6 +459,19 @@ in `config/engine/loop-runtime.json`. A full queue makes the run step wait; noth
   process's turns are seen after its next drain, so a requester on several loops can pass a daily
   limit by at most one model call per loop, as calls already in flight could before.
 
+### The writer of catalog calls
+
+Every process that opens the app's state has a second, separate writer on its own connection to
+`app.db`, for the [records of Model catalog calls](model-usage.md#one-record-per-model-catalog-call).
+A call only puts its row in memory, so it never waits for the database. The writer commits the
+waiting rows at most every 250 ms, up to 1,000 at a time, and tries again (at most 5 s apart) while
+the database is locked or fails. It also deletes old rows. The limits are constants in
+`crates/modules/usage/src/catalog_calls.rs`.
+
+- **Full queue:** at 100,000 waiting rows new ones are dropped, counted and logged as an error.
+- **Stopping:** a process that ends normally writes what is waiting for at most 5 s. A killed process
+  loses the rows of about the last 250 ms and of the calls still going.
+
 ## 4b. When run slots are recounted (admission-lock R5)
 
 A full recount (`reconcile_requester_slots`, every account changed since the last one) runs once

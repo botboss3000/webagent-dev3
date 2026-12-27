@@ -21,12 +21,15 @@ use webagent_chat::naming::clean;
 use webagent_chat::naming::fallback;
 pub(crate) use webagent_chat::naming::validate_source_settings;
 fn dispatch(session: &Value, state: &model_selection::FailoverState) -> Result<Value> {
-    webagent_chat::naming::dispatch_at(
+    let mut run = webagent_chat::naming::dispatch_at(
         session,
         state,
         None,
         &crate::live_assets::fallback_directory(),
-    )
+    )?;
+    // The role that names chats is a setting, so its model does not say what the call is for.
+    run["call_kind"] = json!("naming");
+    Ok(run)
 }
 /// Recheck naming claim, participation, shared-chat access, model authorization and global shutdown before using a private title result.
 async fn permitted(app: &App, session: &Value, run: &Value) -> bool {
@@ -700,11 +703,9 @@ mod acceptance_tests {
             .naming_pin_plan(&sid, "stale", &pinned["auto_naming"]["system_plan"])
             .await
             .unwrap());
-        assert_eq!(
-            dispatch(&pinned, &model_selection::FailoverState::default()).unwrap()
-                ["selection_plan"]["role"],
-            "standard"
-        );
+        let run = dispatch(&pinned, &model_selection::FailoverState::default()).unwrap();
+        assert_eq!(run["selection_plan"]["role"], "standard");
+        assert_eq!(run["call_kind"], "naming");
     }
     /// Verify legacy queued work gains a settings snapshot and an expired final lease cannot publish a late title.
     #[tokio::test]

@@ -10,6 +10,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use webagent_module_service::module_interface;
 
+pub mod catalog_calls;
+
 const COUNTERS: [&str; 8] = [
     "input_tokens",
     "output_tokens",
@@ -63,7 +65,19 @@ pub fn limits(value: &Value) -> Value {
         "updated":object.get("updated").and_then(Value::as_u64)})
 }
 
-fn reported(response: &Value) -> Option<Value> {
+/// The counts a provider reported with an answer, in one form for every spelling; `None` when it
+/// reported none. `input_tokens` is the whole input, with cached and cache-write tokens in it.
+/// Gemini's picture answers carry `usageMetadata` instead of `usage`.
+pub fn reported(response: &Value) -> Option<Value> {
+    let gemini = &response["usageMetadata"];
+    if gemini.is_object() && !response["usage"].is_object() {
+        let count = |name: &str| gemini[name].as_u64();
+        let output = count("candidatesTokenCount")
+            .unwrap_or(0)
+            .saturating_add(count("thoughtsTokenCount").unwrap_or(0));
+        return reported(&json!({"usage":{"input_tokens":count("promptTokenCount")?,
+            "output_tokens":output,"cached_input_tokens":count("cachedContentTokenCount")}}));
+    }
     let usage = &response["usage"];
     let input = usage["input_tokens"]
         .as_u64()

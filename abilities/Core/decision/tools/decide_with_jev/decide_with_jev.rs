@@ -1,16 +1,15 @@
-//! Native TypeSafe decision adapter. Rust owns model authority and credentials.
+//! Native TypeSafe decision adapter. Rust owns model authority and credentials; the host sends
+//! the request, so that a Model catalog call is recorded.
 use crate::{Call, NativeHost};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{sync::OnceLock, time::Duration};
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 use webagent_host_core::key;
 use webagent_models::model_selection::{ModelRole, Transport};
 
-const ENDPOINT: &str = "https://api.typesafe.ai/v1/systemone";
 const MAX_REQUEST: usize = 64 * 1024;
-const MAX_RESPONSE: usize = 512 * 1024;
 
 /// Whether this module executes tool `name`.
 #[must_use]
@@ -167,46 +166,6 @@ fn validate_answer(body: &Value, answer: &Value) -> Result<()> {
     Ok(())
 }
 
-fn client() -> Result<&'static reqwest::Client> {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    if let Some(client) = CLIENT.get() {
-        return Ok(client);
-    }
-    let client = reqwest::Client::builder()
-        .https_only(true)
-        .no_proxy()
-        .redirect(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(20))
-        .build()?;
-    let _ = CLIENT.set(client);
-    Ok(CLIENT.get().expect("Decision client initialized"))
-}
-
-async fn response_json(mut response: reqwest::Response) -> Result<Value> {
-    if response.status() != reqwest::StatusCode::OK {
-        bail!("TypeSafe HTTP {}", response.status().as_u16());
-    }
-    if response
-        .content_length()
-        .is_some_and(|n| n > MAX_RESPONSE as u64)
-    {
-        bail!("TypeSafe response exceeds limit");
-    }
-    let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .context("TypeSafe response unavailable")?
-    {
-        if bytes.len() + chunk.len() > MAX_RESPONSE {
-            bail!("TypeSafe response exceeds limit");
-        }
-        bytes.extend_from_slice(&chunk);
-    }
-    serde_json::from_slice(&bytes).context("Invalid TypeSafe response JSON")
-}
-
 /// The run record `id`; "Run not found" otherwise.
 pub(crate) async fn run(host: &dyn NativeHost, id: &str) -> Result<Value> {
     host.store()
@@ -266,19 +225,13 @@ async fn work(host: &dyn NativeHost, sid: &str, run_id: &str, args: &Value) -> R
             .await?
             .context("Decision model API key is not configured")?
     };
-    let key = tokens["api_key"]
+    tokens["api_key"]
         .as_str()
         .filter(|key| !key.is_empty())
         .context("Decision model API key is not configured")?;
-    let response = client()?
-        .post(ENDPOINT)
-        .bearer_auth(key)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|_| anyhow::anyhow!("TypeSafe request unavailable"))?;
-    let answer = response_json(response).await?;
-    validate_answer(&body, &answer)?;
+    let answer = host
+        .decide(&tokens, &body, &|answer| validate_answer(&body, answer))
+        .await?;
     // A result from a revoked or replaced model must not return to the agent.
     let current = self::run(host, run_id).await?;
     let live = host.agent_model_catalog(&agent).await?;

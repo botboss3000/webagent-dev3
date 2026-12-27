@@ -1,7 +1,7 @@
 //! Shared fixed-endpoint OpenAI-compatible transport, including DeepSeek.
 use super::{
-    required, response_failure, transport_failure, typed_failure, Frames, Provider, ProviderId,
-    MAX_FRAME,
+    required, response_failure, transport_failure, typed_failure, CallMeter, Frames, Provider,
+    ProviderId, MAX_FRAME,
 };
 use crate::model_selection::FailureKind;
 use anyhow::{anyhow, bail, Result};
@@ -135,8 +135,25 @@ impl Completion {
         Ok(json!({"status":"completed","output":output,"usage":self.usage}))
     }
 }
+/// Tell `meter` the usage and the size of the text, thinking and tool arguments of one event.
+fn measure(event: &Value, meter: &CallMeter) {
+    meter.usage(event);
+    let delta = &event["choices"][0]["delta"];
+    let size = |text: &Value| text.as_str().map_or(0, str::len);
+    let thinking = match size(&delta["reasoning_content"]) {
+        0 => size(&delta["reasoning"]),
+        bytes => bytes,
+    };
+    let arguments: usize = delta["tool_calls"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|call| size(&call["function"]["arguments"]))
+        .sum();
+    meter.received(size(&delta["content"]) + thinking + arguments);
+}
 /// Validate one whole bridge reply exactly as a finished compatible stream.
-pub(super) fn bridge_result(reply: &Value) -> Result<Value> {
+pub(super) fn bridge_result(reply: &Value, meter: &CallMeter) -> Result<Value> {
     let message = &reply["message"];
     let calls: Vec<Value> = message["tool_calls"]
         .as_array()
@@ -158,7 +175,10 @@ pub(super) fn bridge_result(reply: &Value) -> Result<Value> {
         "tool_calls"
     };
     let mut completion = Completion::default();
-    completion.push(&json!({"choices":[{"delta":{"content":message["content"],"tool_calls":calls},"finish_reason":finish}],"usage":reply["usage"]}))
+    let event = json!({"choices":[{"delta":{"content":message["content"],"tool_calls":calls},"finish_reason":finish}],"usage":reply["usage"]});
+    measure(&event, meter);
+    completion
+        .push(&event)
         .map_err(|e| typed_failure(FailureKind::Protocol, true, e.to_string()))?;
     completion
         .result()
@@ -286,6 +306,7 @@ impl Provider {
         }
     }
     /// Send only the fixed endpoint and selected API key, then consume bounded SSE with cancellation and trailing-usage retention.
+    #[allow(clippy::too_many_arguments)]
     pub(super) async fn send_compatible(
         &self,
         body: Value,
@@ -294,6 +315,7 @@ impl Provider {
         response_start: Duration,
         delta: mpsc::Sender<String>,
         cancel: CancellationToken,
+        meter: &CallMeter,
     ) -> Result<Value> {
         #[cfg(not(any(test, feature = "test-support")))]
         let endpoint = fixed_endpoint;
@@ -353,6 +375,8 @@ impl Provider {
             })? {
                 // Any choice means generation began, even if only reasoning arrived.
                 started |= event["choices"].as_array().is_some_and(|v| !v.is_empty());
+                // Before `push`, which fails at the output limit and on a provider's error.
+                measure(&event, meter);
                 let (content, finished) = completion
                     .push(&event)
                     .map_err(|e| typed_failure(FailureKind::Protocol, started, e.to_string()))?;

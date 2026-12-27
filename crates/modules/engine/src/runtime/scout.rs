@@ -311,11 +311,9 @@ impl<
                 let body = decision::request(&selection.model, state, &questions);
                 decision::ask_local(&selection.model, &body, limit).await
             } else {
-                let provider = webagent_models::providers::load(selection.provider)?
-                    .ok_or_else(|| anyhow!("Decision provider file missing"))?;
                 let (state, questions) = rules::question(source, focus, offered, rules::EXCERPT);
                 let body = decision::request(&selection.model, state, &questions);
-                decision::ask(&provider.base_url, tokens["api_key"].as_str(), &body, limit).await
+                decision::ask_selected(&self.provider, selection, tokens, &body, limit).await
             }
         };
         let choices = tokio::time::timeout(limit, ask)

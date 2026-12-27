@@ -14,8 +14,10 @@ mod loadtest;
 pub use call::CallDraft;
 mod capabilities;
 mod images;
-mod media;
+pub(crate) mod meter;
 pub use images::{image_transport, GeneratedImage};
+pub use meter::CallMeter;
+pub use webagent_usage::catalog_calls::Recorder;
 
 const ISSUER: &str = "https://auth.openai.com";
 const CLIENT_ID: &str = "app_EMoamEEZ73f0CkXaXp7hrann";
@@ -307,6 +309,8 @@ pub trait BridgeQueue: Send + Sync {
 pub struct Provider {
     client: reqwest::Client,
     bridge: Option<std::sync::Arc<dyn BridgeQueue>>,
+    /// Where Model catalog calls are recorded; without one they are refused.
+    pub(crate) recorder: Option<Recorder>,
     #[cfg(any(test, feature = "test-support"))]
     responses_endpoint: Option<String>,
 }
@@ -640,6 +644,7 @@ impl Provider {
                 .build()
                 .expect("HTTP client initialization"),
             bridge: None,
+            recorder: None,
             #[cfg(any(test, feature = "test-support"))]
             responses_endpoint: None,
         }
@@ -651,23 +656,55 @@ impl Provider {
         self
     }
 
+    /// Attach the recorder of Model catalog calls; without one those calls are refused.
+    #[must_use]
+    pub fn with_recorder(mut self, recorder: Recorder) -> Self {
+        self.recorder = Some(recorder);
+        self
+    }
+
+    /// Save the calls recorded so far, for at most five seconds; for a process about to end.
+    pub async fn drain_records(&self) {
+        if let Some(recorder) = &self.recorder {
+            let _ = recorder
+                .drain(webagent_usage::catalog_calls::DRAIN_LIMIT)
+                .await;
+        }
+    }
+
+    /// The recorder attached to this provider.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn recorder(&self) -> Option<&Recorder> {
+        self.recorder.as_ref()
+    }
+
     /// Override the Responses/compatible endpoint only in test builds so local fixtures can observe exact wire behavior.
+    /// Catalog calls are recorded in memory.
     #[cfg(any(test, feature = "test-support"))]
     pub fn for_test(endpoint: String) -> Self {
-        let mut provider = Self::new();
+        let mut provider = Self::new().with_recorder(Recorder::in_memory());
         provider.responses_endpoint = Some(endpoint);
         provider
     }
 
-    /// Where decision requests for `provider` go: its file's address, or the fixture's server.
-    pub(crate) fn decision_address(&self, provider: ProviderId) -> Result<String> {
+    /// Where decision requests for `provider` go: its file's address, which must be HTTPS when
+    /// `https_only`, or the fixture's server.
+    pub(crate) fn decision_address(
+        &self,
+        provider: ProviderId,
+        https_only: bool,
+    ) -> Result<String> {
         #[cfg(any(test, feature = "test-support"))]
         if let Some(endpoint) = self.responses_endpoint.as_deref() {
             return Ok(endpoint.trim_end_matches("/responses").to_owned());
         }
-        Ok(crate::providers::load(provider)?
+        let address = crate::providers::load(provider)?
             .ok_or_else(|| anyhow!("Decision provider file missing"))?
-            .base_url)
+            .base_url;
+        if https_only && !address.starts_with("https://") {
+            bail!("Decision provider address must be HTTPS");
+        }
+        Ok(address)
     }
 
     /// Select the fixed subscription endpoint, allowing a local override only under cfg(test).
@@ -821,6 +858,7 @@ impl Provider {
         response_start: Duration,
         delta: mpsc::Sender<String>,
         cancel: CancellationToken,
+        meter: &CallMeter,
     ) -> Result<Value> {
         let call::SubscriptionRequest {
             max_output_tokens,
@@ -919,7 +957,22 @@ impl Provider {
                 }) {
                     response_started = true;
                 }
-                match event["type"].as_str().unwrap_or("") {
+                match event_type {
+                    // Text and tool arguments, and thinking that is not shown; never picture data.
+                    "response.output_text.delta"
+                    | "response.refusal.delta"
+                    | "response.function_call_arguments.delta"
+                    | "response.custom_tool_call_input.delta"
+                    | "response.reasoning_text.delta"
+                    | "response.reasoning_summary_text.delta" => {
+                        meter.received(event["delta"].as_str().map_or(0, str::len));
+                    }
+                    "response.completed" | "response.failed" | "response.incomplete" => {
+                        meter.usage(&event["response"]);
+                    }
+                    _ => {}
+                }
+                match event_type {
                     "response.output_text.delta" => {
                         if let Some(text) = event["delta"].as_str() {
                             tokio::select! {

@@ -979,6 +979,10 @@ async fn run_command(
         && matches!(status(&run), "queued" | "waiting_external")
     {
         app.store.retake_requester_slot(&run).await?;
+        // The person's earlier Stop is over: what ends this run from here on is not that Stop.
+        if let Some(fields) = run.as_object_mut() {
+            fields.remove("stopped_by");
+        }
     }
     let result = public_run(&run);
     let resolved = action == "recovery" && status(&run) != "recovery";

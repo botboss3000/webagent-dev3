@@ -143,10 +143,8 @@ impl<
                 let budget = decision::local_input_limit(model).await?.saturating_mul(4);
                 decision::ask_local(model, &body(model, request, reply, budget), LIMIT).await?
             } else {
-                let provider = webagent_models::providers::load(selection.provider)?
-                    .ok_or_else(|| anyhow!("Decision provider file missing"))?;
                 let body = body(model, request, reply, usize::MAX);
-                decision::ask(&provider.base_url, tokens["api_key"].as_str(), &body, LIMIT).await?
+                decision::ask_selected(&self.provider, &selection, &tokens, &body, LIMIT).await?
             };
             answer(&choices, model)
         };

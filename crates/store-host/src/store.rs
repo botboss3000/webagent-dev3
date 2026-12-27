@@ -381,6 +381,7 @@ impl StoreExt for Store {
             .execute(&store.app_pool)
             .await?;
         webagent_engine::usage_ledger::schema(&store.app_pool).await?;
+        webagent_usage::catalog_calls::schema(&store.app_pool).await?;
         // A loop process opens (and migrates) only the accounts it serves; the API opens every
         // account.
         let mut users = store.all_user_ids().await?;

@@ -1734,7 +1734,7 @@ impl<
                 request.schemas.to_vec(),
                 request.instructions.to_owned(),
                 request.effort.map(str::to_owned),
-                run.clone(),
+                summary_view(run.clone()),
                 request.entry_id.to_owned(),
             )
         } else {
@@ -1880,7 +1880,9 @@ impl<
             summary_output,
         );
         let time_limit = config.summary_timeout_seconds;
+        let run_id = token_run["id"].as_str().unwrap_or("").to_owned();
         tokio::spawn(async move {
+            let mut receipt = None;
             let response = tokio::time::timeout(Duration::from_secs(time_limit), async {
                 let draft = crate::provider::CallDraft::new(
                     &selection,
@@ -1907,6 +1909,7 @@ impl<
                 let ready = prepared
                     .bind_credentials(&tokens, &cancel)?
                     .with_response_start(response_start(&token_run));
+                receipt = Some(ready.receipt());
                 let (sender, mut receiver) = tokio::sync::mpsc::channel::<String>(32);
                 let drain = tokio::spawn(async move { while receiver.recv().await.is_some() {} });
                 let response = app.provider.dispatch(ready, sender, cancel.clone()).await;
@@ -1915,6 +1918,7 @@ impl<
             })
             .await
             .unwrap_or_else(|_| Err(summary_timed_out(time_limit)));
+            Self::settle_summary_call(&app, &run_id, &cancel, receipt).await;
             match &response {
                 Ok(value) => match background_compaction::summary_text(value) {
                     Some(summary) => {
@@ -2337,6 +2341,23 @@ impl<
             tokio::time::sleep(Duration::from_millis(100)).await;
         }
         false
+    }
+    /// Let go of a summary call's `receipt` (`None` when nothing was sent), recorded as stopped
+    /// when the user's Stop of run `id` cut it off. A shutdown does not ask: the answer can take
+    /// a second for each call.
+    pub(super) async fn settle_summary_call(
+        app: &Self,
+        id: &str,
+        cancel: &CancellationToken,
+        receipt: Option<webagent_models::transport::CallMeter>,
+    ) {
+        let Some(receipt) = receipt.filter(webagent_models::transport::CallMeter::cut_off) else {
+            return;
+        };
+        if cancel.is_cancelled() && !app.stop.is_cancelled() && Self::stopped_by_user(app, id).await
+        {
+            receipt.stopped();
+        }
     }
     pub async fn preserve_restart_interruption(app: &Self, run: &mut Value) -> Result<bool> {
         let draining = !app.ready.load(std::sync::atomic::Ordering::Acquire);
@@ -5732,13 +5753,13 @@ impl<
                         return Ok(());
                     }
                     super::step_counters::note(super::step_counters::Event::Dispatch);
+                    let ready = prepared_summary
+                        .bind_credentials(&tokens, &cancel)
+                        .map(|ready| ready.with_response_start(response_start(&compaction_run)));
+                    let receipt = ready.as_ref().ok().map(|ready| ready.receipt());
                     let mut completion = Box::pin(async {
-                        let tokens = &tokens;
                         let cancel = cancel.clone();
-                        let ready = prepared_summary
-                            .bind_credentials(tokens, &cancel)?
-                            .with_response_start(response_start(&compaction_run));
-                        app.provider.dispatch(ready, sender, cancel).await
+                        app.provider.dispatch(ready?, sender, cancel).await
                     });
                     let mut immediate = None;
                     futures_util::future::poll_fn(|cx| {
@@ -5765,6 +5786,7 @@ impl<
                     };
                     drop(completion);
                     let _ = drain.await;
+                    Self::settle_summary_call(&app, &id, &cancel, receipt).await;
                     // An unreadable answer is no refusal (#605): the summary is kept and the
                     // check repeated without the lock.
                     let mut unread_return = 0u32;
@@ -6645,13 +6667,15 @@ impl<
                     "requester_user_id":current["requester_user_id"]});
                 drop(current);
                 drop(run);
+                let ready = prepared_provider
+                    .bind_credentials(&tokens, &cancel)
+                    .map(|ready| ready.with_response_start(response_start));
+                // Keeps the call's record open until it is known why the call ended.
+                let receipt = ready.as_ref().ok().map(|ready| ready.receipt());
+                let mut stopped_or_replaced = false;
                 let mut completion = Box::pin(async {
-                    let tokens = &tokens;
-                    let ready = prepared_provider
-                        .bind_credentials(tokens, &cancel)?
-                        .with_response_start(response_start);
                     app.provider
-                        .dispatch(ready, sender, model_cancel.clone())
+                        .dispatch(ready?, sender, model_cancel.clone())
                         .await
                 });
                 let mut immediate = None;
@@ -6675,6 +6699,8 @@ impl<
                                 // had written (a bridge client posts its harness's text after
                                 // interrupting it). A shutdown or restart does not wait.
                                 if Self::stopped_by_user(&app, &id).await {
+                                    // A shutdown that comes with it is recorded as the reason.
+                                    stopped_or_replaced = !app.stop.is_cancelled();
                                     let _ = tokio::time::timeout(AFTER_STOP_GRACE, &mut completion).await;
                                 }
                                 break Err(anyhow!("Execution cancelled"));
@@ -6683,6 +6709,7 @@ impl<
                             _=tokio::time::sleep(Duration::from_millis(250))=>{
                                 if app.message_forced(&steer_probe).await.unwrap_or(false) {
                                     model_cancel.cancel();
+                                    stopped_or_replaced = true;
                                     break Err(anyhow!("Model call replaced by a sent-now message"));
                                 }
                             }
@@ -6691,6 +6718,9 @@ impl<
                 };
                 drop(completion);
                 let written = collector.await.unwrap_or_default();
+                if let Some(receipt) = receipt.filter(|_| stopped_or_replaced) {
+                    receipt.stopped();
+                }
                 // As the reply arrived: a restart during the question below must not discard it.
                 let stopping = cancel.is_cancelled();
                 let replaced = model_cancel.is_cancelled();
@@ -7243,6 +7273,13 @@ struct BackgroundRequest<'a> {
     entry_id: &'a str,
 }
 
+/// Marks `run`, a temporary view that is never saved, so that its model calls are recorded as
+/// summaries whichever model answers them.
+fn summary_view(mut run: Value) -> Value {
+    run["call_kind"] = json!("summary");
+    run
+}
+
 /// The Compaction model's next call for a fold: the dispatch view of the run on that role's
 /// admission-pinned plan and cursor, its provider selection and roster entry, and the effort
 /// it runs at: its row's default effort, else the provider's (D13).
@@ -7256,7 +7293,7 @@ struct CompactionCall {
 impl CompactionCall {
     /// The call for `run`'s pinned Compaction plan; an error names a missing Compaction model.
     fn of(run: &Value, default_model: &str) -> Result<Self> {
-        let dispatch = role_dispatch_run(run, ModelRole::Compaction)?;
+        let dispatch = summary_view(role_dispatch_run(run, ModelRole::Compaction)?);
         let selection =
             provider::ProviderSelection::parse(&dispatch["provider_selection"], default_model)?;
         let index = dispatch["failover_state"]["candidate_index"]
@@ -7335,7 +7372,7 @@ impl CompactionCall {
             candidate["default_effort"].as_str(),
         );
         Ok(super::block_compaction::BlockModel {
-            run: run.clone(),
+            run: summary_view(run.clone()),
             entry_id: candidate["entry_id"]
                 .as_str()
                 .unwrap_or_default()
