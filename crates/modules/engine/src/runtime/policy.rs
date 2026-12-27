@@ -30,7 +30,17 @@ impl<
     pub async fn session_agent_abilities(&self, sid: &str) -> Result<Value> {
         let agent_id = self.session_agent_id(sid).await?;
         let scoped = self.store.for_agent(&agent_id).await?;
-        self.native.abilities(scoped.records(), &agent_id).await
+        let mut visibility = self.native.abilities(scoped.records(), &agent_id).await?;
+        // The chat's browser choice, read with the rest so every decision sees the same one;
+        // it counts only under the `both` setting, so it is read only then.
+        if access::browser_choice::reads_chat_record(&visibility) {
+            let chat = self
+                .store
+                .get(&format!("{}{sid}", access::browser_choice::CHAT_RECORD))
+                .await?;
+            access::browser_choice::decorate(&mut visibility, chat);
+        }
+        Ok(visibility)
     }
     /// Who this runtime acts for: the bound actor, else the chat's owner.
     fn caller(&self) -> &str {
@@ -381,7 +391,13 @@ impl<
         let abilities =
             self.abilities
                 .tool_abilities(&name, visibility, state, &run["loaded_abilities"]);
-        let fingerprint = access.tool_permission_fingerprint(&name, &abilities);
+        // None is saved or used while the chat's browser is unknown; keeping approvals apart per
+        // browser in the saved entry is planned (B2b).
+        let browser = access::browser_choice::effective(visibility);
+        let Some(kept_as) = access::browser_choice::approval_name(&name, browser) else {
+            return Ok(None);
+        };
+        let fingerprint = access.tool_permission_fingerprint(&kept_as, &abilities);
         // A messaging approval fixes the destination and delivery; the words stay free.
         let free: &[&str] = if messaging { &saved::MESSAGE_ARGS } else { &[] };
         pending["remember"] =
@@ -445,7 +461,21 @@ impl<
             return access.tool_decision(name, true, true);
         }
         let (available, visible, ability_ids) = (gate.available, gate.visible, &gate.abilities);
-        let decision = access.tool_decision_for_abilities(name, ability_ids, available, visible);
+        let mut decision =
+            access.tool_decision_for_abilities(name, ability_ids, available, visible);
+        // A Browser Control call is decided for the browser the chat uses (never looser than
+        // the server browser's decision).
+        let browser = access::browser_choice::effective(visibility);
+        let permission = access::browser_choice::decide(name, browser, decision.permission);
+        if permission != decision.permission {
+            decision = access::ToolDecision {
+                permission,
+                reason: match permission {
+                    access::Permission::Off => access::Reason::Unavailable,
+                    _ => access::Reason::ApprovalRequired,
+                },
+            };
+        }
         // A tool switched off for this agent is denied as if it did not exist, so no
         // denial reason confirms a hidden capability. Only the reason changes.
         if decision.permission == access::Permission::Off

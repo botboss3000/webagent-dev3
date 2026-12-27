@@ -2214,17 +2214,21 @@ pub(crate) async fn execute(
                 } else {
                     "failed"
                 };
-                return Ok(json!({"status":status,"output":format!("Browser: {error}")}));
+                // The error text can quote the page, so it is labelled like a result.
+                return Ok(json!({"status":status,"output":format!("Browser: {error}"),
+                    "source_kind":"untrusted_browser_observation"}));
             }
             Some("pending" | "offered") if rules::stale(&doc, at) => {
                 let _ = withdraw(&app.store, &key).await;
                 return Ok(
-                    json!({"status":"failed","output":"The browser extension did not pick up the action; it may have disconnected"}),
+                    json!({"status":"failed","output":"The browser extension did not pick up the action; it may have disconnected",
+                        "source_kind":"untrusted_browser_observation"}),
                 );
             }
             Some("claimed") if rules::stale(&doc, at) => {
                 return Ok(
-                    json!({"status":"uncertain","output":"The browser took the action but sent no result; read the page before acting again"}),
+                    json!({"status":"uncertain","output":"The browser took the action but sent no result; read the page before acting again",
+                        "source_kind":"untrusted_browser_observation"}),
                 );
             }
             _ => {}

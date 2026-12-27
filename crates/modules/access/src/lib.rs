@@ -1026,6 +1026,7 @@ mod tests {
 pub mod authority;
 pub mod billing;
 pub mod billing_link;
+pub mod browser_choice;
 pub mod capabilities;
 pub mod chat_people;
 pub mod credential_authorization;

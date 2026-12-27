@@ -1,13 +1,14 @@
 ---
 status: wip
-covers: crates/modules/browser/src/split.rs
-summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split is live
+covers: crates/modules/browser/src/split.rs, crates/modules/access/src/browser_choice.rs
+summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split and the per-browser decision are live; the browser setting is planned, so every chat uses the server browser
 ---
 
 # One Browser Control for both browsers (in progress)
 
 Being built since 2026-12-27 in small releases. Live so far: release B1 (broker task `browser-split-b1`), the tool
-split below for the server browser only. Everything about the person's own browser is still planned. Today there are two abilities: Browser Control (a private
+split below for the server browser only, and release B2a (broker task `browser-choice-b2a`), the
+per-browser decision below; the browser setting itself is planned, so every chat uses the server browser. Everything about the person's own browser is still planned. Today there are two abilities: Browser Control (a private
 browser on the server) and Browser Extension (the person's own Chrome or Firefox).
 
 ## Decided by the user
@@ -45,6 +46,21 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
 - The worker still runs only `browser_read` and `browser_input`: `browser_test` calls run as `browser_read`,
   `browser_sign_in` calls as `browser_input`, after the permission of the called tool was decided.
 - Agents' existing settings are not changed; tools without a saved level permission follow the new defaults.
+
+## Which browser a chat uses (decision live since B2a; setting planned)
+
+- Browser Control's setting `browser` (`server`, `own` or `both`) will choose it; the setting itself is planned
+  (B2b). A missing setting means the server browser (`crates/modules/access/src/browser_choice.rs`). Under `both` a
+  chat's own record `browser_control_chat:<sid>` will pick one, read only under `both`; with no record the browser is
+  unknown.
+- The engine decides each shared tool (`browser_read`, `browser_input`, `browser_sign_in`, `browser_test`,
+  `browser_record`) for that browser in `live_tool_decision_gated`: unchanged on the server browser; on the own
+  browser never looser than the server browser and at most Auto for reading, Ask for input and sign-in, Off for the
+  developer tools until own-browser permissions exist (B2b); unknown takes the stricter of the two.
+- Saved approvals: none is saved or used while the browser is unknown. Keeping them apart per browser, so one
+  browser's never matches the other's, is planned (B2b). Ask does not stop a call in Auto-mode chats or unattended
+  runs; that is B4's check.
+- Nothing is decided differently yet: with no setting every call keeps its tool's own permission.
 
 ## Design points
 
