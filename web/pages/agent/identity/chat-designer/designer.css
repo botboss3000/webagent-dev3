@@ -163,10 +163,10 @@
 .cd-pop-titles { flex: 1; min-width: 0; }
 .cd-pop-titles .ac-hint { margin: 2px 0 0; }
 .cd-pop-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
-/* On a phone the page's Save bar sits over the sheet's foot: room to scroll past it, and a scrolled-to answer
-   stops above it (save-shelf.js keeps --save-shelf-room). */
-.cd-pop.is-sheet .cd-pop-body { padding-bottom: calc(16px + var(--save-shelf-room, 0px));
-  scroll-padding-bottom: calc(12px + var(--save-shelf-room, 0px)); }
+/* On a phone the save pill floats over the sheet's foot: room to scroll the last options past it, and a
+   scrolled-to answer stops above it (--pill-room, set by designer.js). */
+.cd-pop.is-sheet .cd-pop-body { padding-bottom: calc(16px + var(--pill-room, 0px));
+  scroll-padding-bottom: calc(12px + var(--pill-room, 0px)); }
 .cd-pop.is-sheet { left: 0 !important; right: 0 !important; top: auto !important; width: 100%; max-height: none;
   border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom);
   box-shadow: 0 -10px 30px color-mix(in srgb, var(--bg-0) 45%, transparent); }
@@ -201,7 +201,7 @@
   .cd-canvas[data-view="mobile"] .cd-device { height: 70vh; }
   .cd-canvas[data-view="widget"] .cd-device { height: 65vh; }
   .cd-pop.is-sheet .cd-columns { padding: 4px 14px 6px; }
-  .cd-pop.is-sheet .cd-pop-body { padding: 0 14px 16px; }
+  .cd-pop.is-sheet .cd-pop-body { padding-inline: 14px; }
   .cd-pop.is-sheet .cd-number { width: 54px; }
   .cd-pop.is-sheet .cd-range { min-width: 50px; }
 }
@@ -336,8 +336,8 @@ body.light-mode .cd-pop { color-scheme: light; }
 
 @media (max-width: 800px) {
   .cd-content-layout { grid-template-columns: minmax(0, 1fr); }
-  /* The warehouse is a sheet over the lower edge, above the save bar. */
-  .cd-warehouse { position: sticky; top: auto; bottom: 136px; z-index: 4; box-shadow: 0 -4px 16px rgba(0, 0, 0, .18); }
+  /* The warehouse is a sheet over the lower edge, above the save pill. */
+  .cd-warehouse { position: sticky; top: auto; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); z-index: 4; box-shadow: 0 -4px 16px rgba(0, 0, 0, .18); }
   .cd-warehouse-toggle { min-height: 32px; pointer-events: auto; cursor: pointer; }
   .cd-warehouse-toggle::after { content: ' ▴'; }
   .cd-warehouse[data-open="true"] .cd-warehouse-toggle::after { content: ' ▾'; }

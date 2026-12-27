@@ -15,7 +15,7 @@ import { lookHero, lookColumns, count } from '../settings-look/settings-look.js'
 
 // Agent Models mount, in the settings look: a hero with summary chips, the Models list (one marked
 // Modes and System defaults), then the jobs (chat Modes and System pickers, beside Compaction), the usage graph, and
-// the save shelf, through the agent catalog adapter. Edits save to the shared model draft; Save publishes it.
+// the save pill, through the agent catalog adapter. Edits save to the shared model draft; Save publishes it.
 export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   let levels=null,shelf=null,card=null,rowCompaction=null,table=null,paintPickers=()=>{},paintStats=()=>{};
   const bridge=createModelAdapter(request,agentId,onAssignment,{
@@ -42,7 +42,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   const pendingCss=document.createElement('link');pendingCss.rel='stylesheet';pendingCss.href='/web/components/models/pending.css';
   const modelCss=document.createElement('link');modelCss.rel='stylesheet';modelCss.href='/web/pages/agent/model/model.css';
   const group=document.createElement('div');group.className='v3-reference-models';
-  const shelfCss=document.createElement('link');shelfCss.rel='stylesheet';shelfCss.href='/web/components/save-shelf/save-shelf.css';
+  const shelfCss=document.createElement('link');shelfCss.rel='stylesheet';shelfCss.href='/web/components/save-pill/save-pill.css';
   const analyticsHost=document.createElement('div');analyticsHost.className='agent-model-analytics-host';
   const compactionHost=document.createElement('div');compactionHost.className='model-compaction-host';
   tableHost=document.createElement('div');tableHost.style.marginTop='8px';
@@ -88,7 +88,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   paintStats();
   const managed=canEdit&&!!bridge.draft.view();
   if(managed){
-    // The bar's level picker: Operator is this whole page, a lower level its own models only.
+    // The pill's level picker: Operator is this whole page, a lower level its own models only.
     const ladder=identity.value?.capability_levels;
     const levelHost=document.createElement('div');levelHost.className='model-level-host';levelHost.hidden=true;hero.element.after(levelHost);
     const order=ladder?.order?.length?ladder.order:['operator','member','visitor'];
@@ -97,7 +97,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
       modes:(identity.value?.execution_modes||[]).map(m=>[m.id,m.label||m.id]),changed:()=>shelf?.update()});
     const showLevel=id=>{
       const own=id===order[0];levelHost.hidden=own;
-      for(const part of group.children)if(part!==hero.element&&part!==levelHost&&!part.classList.contains('save-shelf'))part.hidden=!own;
+      for(const part of group.children)if(part!==hero.element&&part!==levelHost&&!part.classList.contains('save-pill'))part.hidden=!own;
       levels.draw(id);
       shelf.setLevel({levels:order.map(level=>({id:level,name:names[level]?.name||level,refusal:()=>levelRefusal(agentId,identity.value,level,names[level]?.name)})),value:id,onChange:showLevel});
     };

@@ -98,12 +98,12 @@ try{
   // The configurator links here for the layout and size, and has taken the saved values in: nothing of it is an unsaved change.
   await page.evaluate(()=>register.open('chat-configurator'));
   const configurator=page.locator('[data-chat-configurator]');
-  assert.equal(await configurator.locator('.save-shelf').isHidden(),true,'no unsaved change');
+  assert.equal(await page.locator('.save-pill.has-changes').isHidden(),true,'no unsaved change');
   assert.equal(await configurator.getByRole('spinbutton',{name:/Website widget window (width|height)/}).count(),0,'the sizes moved');
   assert.equal(await configurator.getByRole('spinbutton',{name:/window radius/i}).inputValue(),'9','the rest stayed');
   // Going back to the app's look keeps where the chat sits.
   await configurator.getByRole('button',{name:'Use the app’s look for everything'}).click();
-  await configurator.locator('.save-shelf').getByRole('button',{name:'Save',exact:true}).click();
+  await page.locator('.save-pill.has-changes .save-pill-save').click();
   await page.waitForFunction(()=>stub.patches.length===2);
   assert.deepEqual(await page.evaluate(()=>stub.overlay),{'widget.layout':{widget:{layout:'panel',panel:{side:'left',width:35,width_unit:'%'}}},'widget.window':{widget:{window:{height:700,height_unit:'px'}}}});
   await configurator.getByRole('button',{name:'Website chat widget'}).click();

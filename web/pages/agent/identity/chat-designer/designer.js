@@ -21,7 +21,7 @@ import { brand } from '../../../../shared-assets/brand/brand.js';
 import {confirmDialog} from '../../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
 import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, redraft, setAt} from '../../../../components/appearance-rows/appearance-model.js';
-import {mountSaveShelf} from '../../../../components/save-shelf/save-shelf.js';
+import {mountSavePill} from '../../../../components/save-pill/save-pill.js';
 import {levelRefusal} from '../../visitor-level.js';
 import {createShelf} from '../../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
@@ -41,7 +41,7 @@ import {dropArrangement, lookOnly, pickStyle, whoHas, withArrange, withWidgetLay
 import {LAYOUT_SAVED} from '../widget-layout.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
-const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
+const PILL_CSS = '/web/components/save-pill/save-pill.css';
 // The app's shared slide-in shelf, which slides the phone sheet up and away.
 const SLIDE_CSS = '/web/components/shelf/shelf.css';
 const WINDOW_CSS = new URL('../../../../chat/widget/window.css', import.meta.url).href;
@@ -94,7 +94,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     + 'starts from. Each option starts as one Common value; tick Desktop, Mobile or Widget to give that layout its own.'));
   if (!canManage) { body.append(node('p', 'ac-hint', 'Only people who manage this agent can change its chats.')); return; }
   linkCss(CSS);
-  linkCss(SHELF_CSS);
+  linkCss(PILL_CSS);
   linkCss(WINDOW_CSS);
   const controlsPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/controls';
   const webPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';
@@ -156,7 +156,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     effective = draftEffective(web.inherited, draft, web.effective);
     const rightsChanges = rights ? diffPaths(rights.overlay, rightsDraft).map(path => ({label: rightsLabel(path),
       undo: async () => { setAt(rightsDraft, path, getAt(rights.overlay, path)); changed(); }})) : [];
-    shelf.set({changes: [...rightsChanges, ...diffPaths(web.overlay, draft).map(path => ({label: titled(path),
+    pill.set({changes: [...rightsChanges, ...diffPaths(web.overlay, draft).map(path => ({label: titled(path),
       undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }}))]});
     drawTemplates();
     drawSetups();
@@ -165,7 +165,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     popover.settle();
     schedulePreview();
   }
-  const shelf = mountSaveShelf(body, {
+  const pill = mountSavePill(body, {
     leavePrompt: 'The chat designer has unsaved changes. Leave it?',
     async onReset() { draft = structuredClone(web.overlay); rightsDraft = structuredClone(rights?.overlay || {}); memory.clear(); changed(); },
     async onSave() {
@@ -732,9 +732,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       const scroller = pageScroller();
       const box = element.getBoundingClientRect();
       const view = scroller === document.scrollingElement ? {top: 0, bottom: window.innerHeight} : scroller.getBoundingClientRect();
-      // The save shelf covers the end of the page while the draft has changes.
-      const shelf = body.querySelector('.save-shelf')?.getBoundingClientRect();
-      const end = shelf?.height ? Math.min(view.bottom, shelf.top) : view.bottom;
+      // The save pill floats over the end of the page.
+      const end = Math.min(view.bottom, window.innerHeight - pill.room());
       if (box.top < view.top + 12 || box.bottom > end - 12) scroller.scrollBy({top: box.top - view.top - Math.max(12, (view.bottom - view.top - box.height) / 3)});
     }
     popover.open({part, sub, element, listed: true}, (element || partPicker).getBoundingClientRect());
@@ -1470,13 +1469,19 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   let launcher = null;
   let bubbles = null;
   let bubbleTimer = 0;
+  let sampleUntil = 0; // when the sample message goes again; a redraw of the button meanwhile keeps it
   // A sample message by the button: its bubble, its count, and how its pictures react.
   function tryMessage() {
-    if (!bubbles) return;
+    sampleUntil = Date.now() + 5000;
+    showSample();
+  }
+  function showSample() {
+    const left = sampleUntil - Date.now();
+    if (!bubbles || left <= 0) return;
     clearTimeout(bubbleTimer);
     bubbles.setItems([]);
     bubbles.setItems([{id: 'sample', text: 'Need a hand? Ask me anything.'}]);
-    bubbleTimer = setTimeout(() => bubbles?.setItems([]), 5000);
+    bubbleTimer = setTimeout(() => bubbles?.setItems([]), left);
   }
   async function drawLauncher(docs) {
     clearTimeout(bubbleTimer);
@@ -1491,6 +1496,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       storageKey: 'webagent.designer.launcher'});
     launcherSlot.append(launcher.element);
     bubbles = createLauncherBubbles(launcher);
+    showSample();
   }
 
   // ---- the whole-chat templates, above the sample
@@ -1581,9 +1587,13 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     content.element.hidden = !editing;
     canvas.hidden = themePanel.hidden = partPicker.hidden = clickTip.hidden = editing;
     layout.classList.toggle('is-content', editing);
-    shelf.setLevel(editing ? {levels: ladder.map(id => ({id, name: levelName(id), refusal: () => levelRefusal(agentId, identity(), id, levelName(id))})), value: level, onChange: id => { level = id; content.draw(); }} : null);
     if (editing) content.draw(); else schedulePreview(0);
   }
+
+  // The level is always in the pill. It decides only which controls show, so picking one while the
+  // look is edited opens Content at that level.
+  const showLevel = () => pill.setLevel({levels: ladder.map(id => ({id, name: levelName(id), refusal: () => levelRefusal(agentId, identity(), id, levelName(id))})), value: level,
+    onChange: id => { level = id; if (mode === 'content') content.draw(); else setMode('content'); }});
 
   // ---- a part's templates: the app's look, or a template or look cut to this part
   function templateStrip(part, sub, title) {
@@ -1677,7 +1687,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         const list = next.querySelector('.cd-template-list');
         if (list) list.scrollLeft = left;
       },
-      // The save shelf comes and goes with the draft; the sheet sits above it.
+      // The save pill comes and goes with the draft; the options keep clear of it.
       settle() {
         if (!api.current) return;
         place();
@@ -1790,6 +1800,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         if (slide.isOpen()) slide.close({after: () => { if (!api.current) panel.hidden = true; }});
         else panel.hidden = true;
         scrim.hidden = true;
+        pill.raise(false);
         unfollow();
         body.style.paddingBottom = '';
         device.style.height = '';
@@ -1799,14 +1810,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     let sheetHeight = 0; // the height the person last swiped the sheet to; 0 is the low height
     let dragMoved = false;
     const lowHeight = () => Math.round(window.innerHeight * 0.45);
-    const highHeight = () => Math.max(lowHeight(), window.innerHeight - 24 - shelfRoom());
-    // The room the save shelf takes at the bottom of the screen while it is pinned there.
-    function shelfRoom() {
-      const shelf = body.querySelector('.save-shelf');
-      if (!shelf || shelf.hidden) return 0;
-      const rect = shelf.getBoundingClientRect();
-      return rect.bottom >= window.innerHeight - 2 ? Math.max(0, Math.round(window.innerHeight - rect.top)) : 0;
-    }
+    const highHeight = () => Math.max(lowHeight(), window.innerHeight - 24);
     function snap(height, {animate = true} = {}) {
       sheetHeight = height <= lowHeight() + 20 ? 0 : height;
       panel.classList.toggle('is-animating', animate);
@@ -1816,7 +1820,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     // Fits the whole sample into the room above the sheet, so every change shows as it is made.
     function keepInView() {
       if (!sheet() || panel.hidden) { reveal(api.current?.element); return; }
-      const room = window.innerHeight - panel.offsetHeight - shelfRoom();
+      const room = window.innerHeight - panel.offsetHeight;
       // The widget's launcher sits under the sample, so with it picked the sample leaves it room too.
       const under = api.current?.part === 'launcher' && launcherSlot.firstElementChild
         ? Math.max(0, launcherSlot.getBoundingClientRect().bottom - device.getBoundingClientRect().bottom) + 12 : 0;
@@ -1867,15 +1871,16 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     }
     // A pop-up that grew past the window's foot (a picked cell, a new mode) moves up to fit.
     function fit() {
-      if (!sheet() && !panel.hidden && panel.getBoundingClientRect().bottom > window.innerHeight - 12 - shelfRoom()) place();
+      if (!sheet() && !panel.hidden && panel.getBoundingClientRect().bottom > window.innerHeight - 12 - pill.room()) place();
     }
     function place() {
       panel.classList.toggle('is-sheet', sheet());
       if (sheet()) {
-        const room = shelfRoom();
-        const height = Math.min(sheetHeight || lowHeight(), window.innerHeight - 24 - room);
-        Object.assign(panel.style, {left: '', top: '', right: '', bottom: room + 'px', height: height + 'px'});
-        panel.style.setProperty('--shelf-lift', room + 'px');
+        const height = Math.min(sheetHeight || lowHeight(), window.innerHeight - 24);
+        Object.assign(panel.style, {left: '', top: '', right: '', bottom: '0', height: height + 'px'});
+        // The save pill floats over the sheet's foot; its last options scroll clear of it.
+        pill.raise(true);
+        panel.style.setProperty('--pill-room', pill.room() + 'px');
         if (api.current && !slide.isOpen()) slide.open();
         panel.dataset.snap = sheetHeight ? 'tall' : 'low';
         // Room under the sample, so the page can scroll any part above the sheet.
@@ -1883,11 +1888,12 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         return;
       }
       // Wider than a phone it is a pop-up beside the click, not a shelf.
+      pill.raise(false);
       if (slide.isOpen()) slide.destroy();
       panel.style.height = '';
       body.style.paddingBottom = '';
-      // Clear of the save shelf, so Save stays in reach while the options are open.
-      const below = shelfRoom();
+      // Clear of the save pill, so Save stays in reach while the options are open.
+      const below = pill.room();
       panel.style.maxHeight = (window.innerHeight - 24 - below) + 'px';
       const width = Math.min(480, window.innerWidth - 24);
       const height = Math.min(panel.scrollHeight, window.innerHeight - 24 - below);
@@ -2300,6 +2306,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         if (!rights) rightsDraft = structuredClone(own);
         rights = {...access, overlay: own, base: catalogue.agent_setups?.[agentId] || catalogue.default_setup};
         modes.hidden = false;
+        showLevel();
       }
       if (presets) looks = presets.looks || [];
       if (saved) chatTemplates = saved;

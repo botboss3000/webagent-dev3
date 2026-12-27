@@ -137,7 +137,7 @@ or dark on its window and chat (`data-theme-mode`, which `web/shell/tokens.css` 
 base as in the website widget; the column keeps the address bar, the chat toggle and the
 screen-wake control. Its closed launcher stands 120 px above the bottom edge (a bottom position;
 `body>.wa-chat-launcher` in `web/chat/widget/window.css`) so it never covers the chat column's
-Send and microphone buttons, and higher while a page's Save bar is taller than that (`--save-shelf-room`);
+Send and microphone buttons, and higher while what a page's save pill opens is taller than that (`--save-pill-room`);
 a launcher the user dragged keeps its place. While a chat composer
 outside the corner chat holds a draft, the launcher is hidden, so a growing draft never runs under it.
 At phone width (900 px and narrower) it also hides while a sheet or a dialog is open (`web/shell/shell.css`). A run that ends while the window is closed rings the launcher as above.

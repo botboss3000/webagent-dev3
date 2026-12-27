@@ -40,6 +40,7 @@ where it fits, and a page-made one is a follow-up, not a hold.
 | A floating panel or menu | `popover` | Standard |
 | Filter or search a list | `search-field` | Standard |
 | Find a setting on a page of settings | `page-search` | Standard |
+| Save a whole page's changes at once, with a list to undo each | `save-pill` | Standard |
 
 An entry with `mergesInto` in the inventory will become part of the block it names. Use that block for
 something new when it already covers the need.

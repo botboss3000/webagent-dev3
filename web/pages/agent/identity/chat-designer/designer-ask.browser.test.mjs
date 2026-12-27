@@ -127,7 +127,9 @@ try{
     if(Date.now()>end)assert.fail((message||'condition')+' never held: '+(last instanceof Error?last.message:JSON.stringify(last)));await wait(25);}};
   const idle=()=>page.locator('.cd-device:not([aria-busy])').waitFor({state:'attached'});
   const pop=page.locator('.cd-pop');
-  const shelf=page.locator('[data-chat-designer] .save-shelf');
+  // The save pill while it holds unsaved changes.
+  const shelf=page.locator('.save-pill.has-changes:not([hidden])');
+  const resetAll=async()=>{await shelf.locator('.save-pill-more').click();const reset=page.locator('.popover.is-open .save-pill-reset');await reset.click();await reset.click();};
   const calls=(pattern,method='POST')=>page.evaluate(([p,m])=>stub.calls.filter(c=>c.method===m&&new RegExp(p).test(c.url)).length,[pattern,method]);
   const openPart=async title=>{await idle();const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
    await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
@@ -191,10 +193,10 @@ try{
     const lum=v=>{const [r,g,b]=rgb(v);return .2126*r+.7152*g+.0722*b;};const [l1,l2]=[lum(c.color),lum(c.backgroundColor)].sort((x,y)=>y-x);
     return !n.disabled&&n.matches(':hover')&&(l1+.05)/(l2+.05)>=3;}),'Send under the pointer is readable');
    await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'ask-hover-desktop.png'):'/dev/null'}).catch(()=>{});}
-  // On a phone the answer and its Undo stand clear of the page's Save bar, without a scroll by hand.
-  if(touch)await until(()=>page.evaluate(()=>{const bar=document.querySelector('[data-chat-designer] .save-shelf');
-   const undo=document.querySelector('.cd-pop .cd-ask-undo');if(!bar||bar.hidden||!undo)return false;
-   return undo.getBoundingClientRect().bottom<=bar.getBoundingClientRect().top+1&&undo.getBoundingClientRect().top>=0;}),'the answer and Undo are above the Save bar');
+  // On a phone the answer and its Undo stand clear of the page's save pill, without a scroll by hand.
+  if(touch)await until(()=>page.evaluate(()=>{const bar=document.querySelector(".save-pill.has-changes:not([hidden])");
+   const undo=document.querySelector('.cd-pop .cd-ask-undo');if(!bar||!undo)return false;
+   return undo.getBoundingClientRect().bottom<=bar.getBoundingClientRect().top+1&&undo.getBoundingClientRect().top>=0;}),'the answer and Undo are above the save pill');
   assert.match(await pop.locator('.cd-ask-summary').textContent(),/squarer/);
   assert.match(await pop.locator('.cd-ask-changed').textContent(),/^Changed: .+/);
   assert.equal(await pop.locator('.cd-ask-chip').count(),2);
@@ -236,20 +238,18 @@ try{
   assert.equal(await pop.locator('.cd-ask-busy').count(),0,'unlocked at once');
   assert.equal(await field().inputValue(),'Rounder','the typed text is back');
   await until(()=>calls('^/runs/'+rid+'/cancel$'),'the run is stopped on the server');
-  const draftBefore=await page.evaluate(()=>document.querySelector('[data-chat-designer] .save-shelf')?.hidden);
+  const draftBefore=await shelf.isHidden();
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:30}}}}},'Rounder.'),rid);
   await wait(1500);
   assert.equal(await pop.locator('.cd-ask-ready, .cd-ask-result .cd-ask-summary:text("Rounder.")').count(),0,'a cancelled result is ignored');
-  assert.equal(await page.evaluate(()=>document.querySelector('[data-chat-designer] .save-shelf')?.hidden),draftBefore,'the draft did not move');
+  assert.equal(await shelf.isHidden(),draftBefore,'the draft did not move');
 
   // Still locked, but another part was changed meanwhile by a whole-draft action: the result does not overwrite it.
   await page.evaluate(()=>{stub.designer.unlock_seconds=30;});
   await sendText('Match the card corners');
   rid=await lastRun();
-  const reset2=shelf.locator('.save-shelf-reset');
   if(await pop.isVisible()&&touch){await page.keyboard.press('Escape');await pop.waitFor({state:'hidden'});}
-  await reset2.click();
-  if(await shelf.isVisible()&&await reset2.getAttribute('data-armed')!==null)await reset2.click();
+  await resetAll();
   await until(()=>shelf.isHidden(),'Reset while locked');
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{radius_px:12}}}},frame:{common:{surface:{radius_px:12}}}},'Matched the corners.'),rid);
   if(!await askTab().isVisible())await openPart('Your messages');
@@ -268,9 +268,7 @@ try{
   await until(()=>pop.locator('.cd-pop-body').evaluate(n=>!n.inert),'a lost connection unlocks');
   // The person's own edit before the result comes: Reset, a whole-draft action, puts back the corner the
   // request changes, so the late result waits behind Apply instead of overwriting it.
-  const reset=shelf.locator('.save-shelf-reset');
-  await reset.click();
-  if(await shelf.isVisible()&&await reset.getAttribute('data-armed')!==null)await reset.click();
+  await resetAll();
   await until(()=>shelf.isHidden(),'Reset empties the draft');
   // Reset redraws the page; the element's Ask state is kept, so opening it again shows the same request.
   if(!await askTab().isVisible())await openPart('Your messages');
@@ -315,7 +313,7 @@ try{
   rid=await lastRun();
   await page.keyboard.press('Escape');await pop.waitFor({state:'hidden'});
   const patches=await calls('/chat-config/web$','PATCH');
-  await shelf.getByRole('button',{name:'Save',exact:true}).click();
+  await shelf.locator('.save-pill-save').click();
   await until(()=>calls('/chat-config/web$','PATCH').then(n=>n===patches+1),'Save is not held back');
   await until(()=>shelf.isHidden(),'saved');
   await page.evaluate(r=>propose(r,{composer:{common:{surface:{style:'glass'}}}},'Made the bar glassy.'),rid);
@@ -587,7 +585,7 @@ try{
   await page.evaluate(r=>propose(r,{'bubble.user':{common:{user:{surface:{fill:{light:'#ffffff',dark:'#000000'}}}}}},'Light and dark.'),rid);
   await pop.locator('.cd-ask-undo').waitFor();
   if(await pop.isVisible()){await page.keyboard.press('Escape');await pop.waitFor({state:'hidden'});}
-  await shelf.getByRole('button',{name:'Save',exact:true}).click();
+  await shelf.locator('.save-pill-save').click();
   await until(()=>shelf.isHidden(),'saved');
   const savedFill=await page.evaluate(()=>stub.web.overlay['bubble.user'].common.user.surface.fill);
   assert.deepEqual(savedFill,{light:'#ffffff',dark:'#000000'},'no mix of a pair and nothing');
@@ -602,12 +600,12 @@ try{
   if(await pop.isVisible()){await page.keyboard.press('Escape');await pop.waitFor({state:'hidden'});}
   const refused='chat-messages.json /gutters: user text colour is too close to its fill';
   await page.evaluate(m=>{stub.fail={url:'/chat-config/web$',method:'PATCH',status:400,message:m};},refused);
-  await shelf.getByRole('button',{name:'Save',exact:true}).click();
-  await until(()=>shelf.textContent().then(t=>t.includes(refused)),'the refusal names the setting');
+  await shelf.locator('.save-pill-save').click();
+  await until(()=>page.locator('.save-pill-result').textContent().then(t=>t.includes(refused)),'the refusal names the setting');
   assert.ok(await shelf.isVisible(),'the draft is kept');
   const kept=await page.evaluate(()=>stub.web.overlay['bubble.user'].common.user.text);
   assert.equal(kept,undefined,'nothing was saved');
-  await shelf.getByRole('button',{name:'Save',exact:true}).click();
+  await shelf.locator('.save-pill-save').click();
   await until(()=>shelf.isHidden(),'saved once the refusal is gone');
 
   // A dead session (erased by the server): the page forgets it and sends once more in a new one.
@@ -835,13 +833,13 @@ try{
   await until(async()=>(await bubbleRadius())!==radiusBefore,'the sample took the matched change');
   await pop.locator('.cd-ask-not-meant').waitFor();
   assert.equal(await field().inputValue(),'','a sure match clears the box');
-  // On a phone the last suggestion chip sits fully above the Save bar (the sheet's scroll padding keeps room for it).
+  // On a phone the last suggestion chip sits fully above the save pill (the sheet's scroll padding keeps room for it).
   const chipClear=async what=>{if(!touch)return;
    const gap=await page.evaluate(()=>{const chips=[...document.querySelectorAll('.cd-pop:not([hidden]) .cd-ask-actions button')];
-    const bar=[...document.querySelectorAll('[data-chat-designer] .save-shelf')].filter(n=>n.offsetParent&&n.getBoundingClientRect().height).at(-1);
+    const bar=document.querySelector('.save-pill.has-changes:not([hidden])');
     if(!chips.length||!bar)return null;return {chip:chips.at(-1).getBoundingClientRect().bottom,bar:bar.getBoundingClientRect().top};});
-   assert.ok(gap,'a chip and the Save bar are on screen: '+what);
-   assert.ok(gap.chip<=gap.bar+0.5,'the last chip ('+what+') ends at '+gap.chip+', below the Save bar\'s top at '+gap.bar);};
+   assert.ok(gap,'a chip and the save pill are on screen: '+what);
+   assert.ok(gap.chip<=gap.bar+0.5,'the last chip ('+what+') ends at '+gap.chip+', below the save pill\'s top at '+gap.bar);};
   await chipClear('Not what I meant');
   await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'matcher-sure-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
   await pop.locator('.cd-ask-undo').click();

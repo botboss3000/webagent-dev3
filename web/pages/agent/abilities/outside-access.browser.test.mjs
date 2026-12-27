@@ -9,7 +9,7 @@ import http from 'node:http';
 const root = new URL('../../../../', import.meta.url);
 const css = ['shell/tokens.css', 'shared-assets/shared/css/design-system.css', ...['agent-page.css', 'agents.css', 'abilities/ability-table.css',
   'settings-look/settings-look.css'].map(name => 'pages/agent/' + name), ...['button/button.css', 'config-controls/config-controls.css', 'config-rows/config-rows.css',
-  'subpage-list/subpage-list.css', 'list/list.css', 'models/models-base.css', 'models/save-indicator.css'].map(name => 'components/' + name)];
+  'subpage-list/subpage-list.css', 'list/list.css', 'popover/popover.css', 'save-pill/save-pill.css', 'models/models-base.css', 'models/save-indicator.css'].map(name => 'components/' + name)];
 const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' + css.map(name => `<link rel="stylesheet" href="/web/${name}">`).join('')
   + '<body style="background:var(--bg-0);margin:0"><div id="tab-agents" style="padding:12px"><div id="agents-detail-panel"><section class="agent-page-body agent-detail-body" id="host"></section></div></div>'
   + '<script type="module" src="/fixture.js"></script>';
@@ -87,6 +87,9 @@ const card = page => page.locator('.oa-card');
 const toggle = (page, name) => card(page).getByRole('switch', { name }).or(card(page).getByRole('checkbox', { name }));
 const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 const puts = page => page.evaluate(() => window.fixture.puts);
+// The save pill lists the changes behind its chevron (web/components/save-pill).
+const openChanges = page => page.locator('.save-pill-more').click();
+const save = page => page.locator('.save-pill-save').click();
 
 for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
   test('every way starts off and a switch waits for Save: ' + label, () => withPage(options, '', async page => {
@@ -97,9 +100,10 @@ for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
     await page.keyboard.press('Space');
     await card(page).getByText('No way is switched on for this level yet').waitFor({ state: 'detached' });
     assert.deepEqual(await puts(page), [], 'nothing is sent before Save');
-    await page.getByText('Member: outside agents ask this agent over MCP → on').first().waitFor({ state: 'attached' });
+    await openChanges(page);
+    await page.getByText('Member: outside agents ask this agent over MCP → on').first().waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no sideways scroll');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await save(page);
     await page.waitForFunction(() => window.fixture.puts.length === 1);
     assert.deepEqual((await puts(page))[0].level.outside_access, { a2a: false, mcp_agent: true, mcp_tools: false });
   }));
@@ -112,7 +116,7 @@ test('a level that never had a way open is saved without the field', () => withP
   await card(page).getByText(/\/a2a$/).waitFor({ state: 'detached' });
   await page.fill('input[name=max_steps]', '5');
   await page.locator('input[name=max_steps]').blur();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await save(page);
   await page.waitForFunction(() => window.fixture.puts.length === 1);
   const [{ level }] = await puts(page);
   assert.equal(level.runtime.max_steps, 5);
@@ -137,9 +141,10 @@ for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
     // The search switch waits for Save as well.
     assert.equal(await toggle(page, 'Can be found by name').isChecked(), false);
     await toggle(page, 'Can be found by name').press('Space');
-    await page.getByText('Can be found by name → on').first().waitFor({ state: 'attached' });
+    await openChanges(page);
+    await page.getByText('Can be found by name → on').first().waitFor();
     assert.deepEqual(await puts(page), [], 'nothing is sent before Save');
-    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await save(page);
     await page.waitForFunction(() => window.fixture.puts.length === 2);
     assert.deepEqual((await puts(page))[1], { url: '/models/agents/a/findable', body: { findable: true } });
     await page.waitForFunction(() => document.querySelector('input[aria-label="Can be found by name"]')?.checked);
@@ -163,7 +168,7 @@ test('a guard switched off at a higher level is named', () => withPage({}, 'oper
   await page.fill('input[name=max_steps]', '5');
   await guard.check();
   await card(page).getByText('The Tool guard is on for this level').waitFor();
-  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await save(page);
   await page.waitForFunction(() => window.fixture.puts.length === 1);
   assert.deepEqual((await puts(page))[0].level.runtime, { max_steps: 5, critical_guard: true });
 }));

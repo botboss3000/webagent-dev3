@@ -8,8 +8,8 @@
 // changes); a Surface choice picks the layer (Common, or Desktop / Mobile / Widget on top of it).
 // Advanced lists every remaining value of either document as raw rows.
 //
-// Every edit, of either document, goes to a draft held on this page: the save shelf (the
-// Abilities page's Reset/Save bar) lists them, and Save sends each changed document as one merge
+// Every edit, of either document, goes to a draft held on this page: the save pill (the
+// one the Abilities page has) lists them, and Save sends each changed document as one merge
 // patch with the revision the page loaded. A 409 keeps the draft and offers Reload. "Open chat"
 // shows a sample conversation in the chat panel with the draft look (chat/preview) and every edit
 // redraws it; "Open widget" does the same for the website widget. The plain-words box applies its
@@ -19,7 +19,7 @@ import { createActionRow, createConfigList, createNumberRow, createSelectRow, cr
 import { SURFACES, createComposerBox, createRawRows, createSettingRow, highlight, settingKey, settingTitle,
   webSettingTitle } from '../../../components/config-rows/settings-page.js';
 import { diffPaths, draftEffective, draftPatch, getAt, redraft, setAt, styleNameProblem } from '../../../components/appearance-rows/appearance-model.js';
-import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { withWidgetLayout } from './chat-designer/arrangement.js';
 import { LAYOUT_SAVED } from './widget-layout.js';
 import { AGENT_FILES, loadChatConfig } from '../../../components/chat-config/chat-config.js';
@@ -42,7 +42,7 @@ const button = (label, onClick, className = 'btn btn-sm') => {
 };
 const words = text => text.replace(/[_-]+/g, ' ').trim();
 const capital = text => text.charAt(0).toUpperCase() + text.slice(1);
-const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
+const PILL_CSS = '/web/components/save-pill/save-pill.css';
 const CHAT = 'config/chat/chat-preferences.json';
 const WEB = 'agent_web_overlay';
 // The chat file that owns each component (docs/web-chat-config.md).
@@ -136,7 +136,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     body.append(node('p', 'ac-hint', 'Only people who manage this agent can change its chats.'));
     return;
   }
-  if (!document.querySelector(`link[href="${SHELF_CSS}"]`)) document.head.append(Object.assign(node('link'), {rel: 'stylesheet', href: SHELF_CSS}));
+  if (!document.querySelector(`link[href="${PILL_CSS}"]`)) document.head.append(Object.assign(node('link'), {rel: 'stylesheet', href: PILL_CSS}));
   const webPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/web';
   const chatPath = '/agents/' + encodeURIComponent(agentId) + '/chat-config/chat';
   const openWidgetPage = () => stage.__settingsRegister?.open('website-chat-widget');
@@ -187,11 +187,11 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
       label: 'Behaviour ' + titled(path),
       undo: async () => { setAt(chatDraft, path, getAt(chat.overlay, path)); changed(); },
     }));
-    shelf.set({changes: [...lookChanges, ...chatChanges]});
+    pill.set({changes: [...lookChanges, ...chatChanges]});
     draw();
     schedulePreview();
   }
-  const shelf = mountSaveShelf(body, {
+  const pill = mountSavePill(body, {
     leavePrompt: 'The chat configurator has unsaved changes. Leave it?',
     async onReset() { draft = structuredClone(web.overlay); chatDraft = structuredClone(chat.overlay); changed(); },
     async onSave() {
@@ -460,7 +460,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
   }, 'btn');
   opens.append(openChat, openWidget);
 
-  // ---- back to the app's values, as drafts the shelf can still undo
+  // ---- back to the app's values, as drafts the pill can still undo
   actions.append(
     button('Use the app’s look for everything', () => {
       draft = withWidgetLayout({}, draft);

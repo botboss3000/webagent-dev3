@@ -1,4 +1,4 @@
-/* Model Catalog page: a status line for load errors; edits use the shared save shelf. */
+/* Model Catalog page: a status line for load errors; edits use the shared save pill. */
 .model-scope-status:empty { display: none; }
 /* No overflow here: a scrolling holder gets the shared scrollbar gutter, which would
    make the table cards narrower than the cards above them. */

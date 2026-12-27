@@ -85,7 +85,7 @@ try{
   const shut=()=>pop.waitFor({state:'hidden'});
   const save=async()=>{await idle();if(await pop.isVisible()){await page.keyboard.press('Escape');await shut();}
    const sent=await page.evaluate(()=>stub.calls.length);
-   await page.locator('[data-chat-designer] .save-shelf').getByRole('button',{name:'Save',exact:true}).click();
+   await page.locator('.save-pill.has-changes .save-pill-save').click();
    await until(()=>page.evaluate(n=>stub.calls.length>n,sent),'Save sends its patch');await idle();};
   const openPart=async title=>{await idle();const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
    await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};

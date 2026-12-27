@@ -341,7 +341,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
   const draftActions={
     view:()=>draftView,
     reload:()=>queued(read),
-    // The save shelf's per-change undo writes the whole draft back with one piece restored.
+    // The save pill's per-change undo writes the whole draft back with one piece restored.
     save:next=>queued(()=>putDraft(next)),
     // The roster the page shows (the draft's for managers, else the live one) and an entry's
     // capabilities with drafted details applied, for the Modes, Compaction and System pickers.

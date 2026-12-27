@@ -10,7 +10,7 @@ import { buildMcpControls } from './mcp.js';
 import { buildShopControls } from './shop.js';
 import { renderMainChat } from './main-chat.js';
 import { buildPromptsGroup, promptsOf } from './prompts.js';
-import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { levelRefusal } from '../visitor-level.js';
 import { createAbilityDraft } from './draft.js';
 import { effectiveLabel, notYetAvailable, readinessLabel } from './policy.js';
@@ -67,8 +67,9 @@ const paintTokenFigure = (figure, parts) => {
 };
 
 // The selected tenant and server authority govern every read and save on this page.
-const SHELF_CSS = '/web/components/save-shelf/save-shelf.css';
+const PILL_CSS = '/web/components/save-pill/save-pill.css';
 export async function renderAbilities(host, send, options) {
+  if (!document.querySelector('link[href="' + PILL_CSS + '"]')) document.head.append(Object.assign(node('link'), { rel: 'stylesheet', href: PILL_CSS }));
   // Settings wait for Save (draft.js). A redraw of the page, such as another level, keeps the draft.
   const draft = options.draft || createAbilityDraft(send);
   const request = draft.request;
@@ -299,7 +300,7 @@ export async function renderAbilities(host, send, options) {
   reload.type = 'button';
   reload.onclick = () => rerender({ administratorNotice: '' }).catch(error => { status.textContent = error.message; });
   overview.querySelector('[data-tier-selector]').replaceChildren(node('div', 'ac-hint', canManage
-    ? 'Editing ' + (data.capability_levels?.levels?.[levelId]?.name || 'Operator') + '. Pick the level in the bar below. Higher agent levels and app account policy cap effective access.'
+    ? 'Editing ' + (data.capability_levels?.levels?.[levelId]?.name || 'Operator') + '. Pick the level at the bottom right. Higher agent levels and app account policy cap effective access.'
     : 'Read-only effective access for your agent membership.'), reload);
 
   // The spinner covers the control until the save returns, then a check; the page
@@ -740,16 +741,24 @@ export async function renderAbilities(host, send, options) {
     canManage ? null : { text: 'Read only', title: 'Only this agent’s managers can change its abilities.' }]);
   paintHeroStats();
   closeFloatingMenu();
-  host.replaceChildren(page);
+  // Where the pill has no page column to float in, it is in the host itself and stays there.
+  const kept = host._abilityPill?.pill?.element;
+  host.replaceChildren(page, ...(kept?.parentElement === host ? [kept] : []));
   if (canManage) {
-    if (!document.querySelector('link[href="' + SHELF_CSS + '"]')) document.head.append(Object.assign(node('link'), { rel: 'stylesheet', href: SHELF_CSS }));
-    const shelf = mountSaveShelf(page, {
-      leavePrompt: 'This page has unsaved ability settings. Leave it?',
-      onReset: async () => { draft.reset(); await rerender({ administratorNotice: '' }); },
-      onSave: async () => {
+    // The page draws itself again after a save, an undo or another level; the pill stays, so it
+    // widens and narrows instead of starting over.
+    const bar = host._abilityPill ||= {};
+    if (!bar.pill?.element.isConnected) {
+      bar.pill?.destroy();
+      bar.pill = mountSavePill(host, { leavePrompt: 'This page has unsaved ability settings. Leave it?', onSave: () => bar.save(), onReset: () => bar.reset() });
+    }
+    const pill = bar.pill;
+    Object.assign(bar, {
+      reset: async () => { draft.reset(); await rerender({ administratorNotice: '' }); },
+      save: async () => {
         try {
           const kept = await draft.save();
-          await rerender({ administratorNotice: (draft.changes().length ? 'Saved, except the changes still listed in the bar below.' : 'Saved.') + (kept.length ? ' These levels kept their stricter value: ' + kept.join(', ') + '.' : '') });
+          await rerender({ administratorNotice: (draft.changes().length ? 'Saved, except the changes still listed at the bottom right.' : 'Saved.') + (kept.length ? ' These levels kept their stricter value: ' + kept.join(', ') + '.' : '') });
         } catch (error) {
           const saveError = error.status === 409
             ? 'Some settings changed elsewhere. The changes listed here are not saved yet: check them, then press Save again.' : error.message;
@@ -766,19 +775,19 @@ export async function renderAbilities(host, send, options) {
       },
     });
     const heldText = 'Someone else changed some of these settings meanwhile, so your change to them is not sent. Make it again to use yours, or undo it.';
-    const showChanges = result => shelf.set({ result: [result, draft.changes().some(change => change.held) && heldText].filter(Boolean).join(' '), changes: draft.changes().map(({ label, undo }) => ({ label, undo: async () => { undo(); await rerender({ administratorNotice: '' }); } })) });
+    const showChanges = result => pill.set({ result: [result, draft.changes().some(change => change.held) && heldText].filter(Boolean).join(' '), changes: draft.changes().map(({ label, undo }) => ({ label, undo: async () => { undo(); await rerender({ administratorNotice: '' }); } })) });
     draft.onChange(() => showChanges());
     showChanges(options.saveError);
     if (options.saveError && !options.administratorNotice && !draft.changes().length) status.textContent = 'Saved.';
     const ladder = data.capability_levels || {};
-    const showLevel = () => ladder.order?.length && shelf.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id, refusal: () => levelRefusal(agentId, identity, id, ladder.levels?.[id]?.name) })), value: levelId,
+    const showLevel = () => ladder.order?.length && pill.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id, refusal: () => levelRefusal(agentId, identity, id, ladder.levels?.[id]?.name) })), value: levelId,
       label: 'Capability level to configure', onChange: id => rerender({ levelId: id, administratorNotice: '' }).catch(error => {
         // The page still edits the old level, so the picker says so.
         status.textContent = error.message;
         showLevel();
       }) });
     showLevel();
-  }
+  } else { host._abilityPill?.pill?.destroy(); host._abilityPill = null; }
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();
   if (promptsSection) {

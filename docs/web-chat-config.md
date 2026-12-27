@@ -1,7 +1,7 @@
 ---
 status: living (surface layer released)
 summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, background images behind any element, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
-covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-controls.json, config/web/chat-ui.settings.json, crates/modules/webapp/src/web_config.rs, crates/modules/webapp/src/chat_images.rs, crates/modules/chat/src/controls.rs, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/identity/chat-designer/designer-model.js, web/pages/agent/identity/chat-designer/arrangement.js, web/pages/agent/visitor-level.js, web/components/save-shelf/save-shelf.js
+covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-controls.json, config/web/chat-ui.settings.json, crates/modules/webapp/src/web_config.rs, crates/modules/webapp/src/chat_images.rs, crates/modules/chat/src/controls.rs, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/identity/chat-designer/designer-model.js, web/pages/agent/identity/chat-designer/arrangement.js, web/pages/agent/visitor-level.js, web/components/save-pill/save-pill.js
 ---
 
 # Web chat appearance and configuration
@@ -304,15 +304,16 @@ setup may carry its own arrangement (`arrange`, shaped as a `web` overlay), whic
 
 **Content mode of the Chat designer** (`web/pages/agent/identity/chat-designer/arrangement.js` and
 `content-board.js`) edits both: every place at once with the warehouse beside it. A control has one place in
-its group; drag it, or press it for Move to, earlier, later and the warehouse. The save bar holds the member
-level: Operators is the full arrangement, a lower level only hides or shows. Choosing a setup clears the
+its group; drag it, or press it for Move to, earlier, later and the warehouse. The save pill holds the member
+level: Operators is the full arrangement, a lower level only hides or shows. It stays in the pill in
+Design mode and with nothing changed; the look is the same for every level, so picking one there opens Content. Choosing a setup clears the
 agent's own arrangement and levels; choosing a chat style keeps them (an agent whose header and message box still sit as a chat style, or the app, laid them out gets the new style's layout: `pickStyle` in `arrangement.js`). A control added to the app after the
 agent was last arranged waits in the warehouse marked New (`added` in the catalogue).
 
-The Abilities page uses the same bar: its settings for every level wait for one Save
+The Abilities page has the same pill at its bottom right (`web/components/save-pill/`): its settings for every level wait for one Save there
 (`web/pages/agent/abilities/draft.js`); forms with a Save of their own keep it.
 
-The Models page has the bar too: below Operator it shows the level's models, defaults and
+The Models page has the pill too: below Operator it shows the level's models, defaults and
 highest effort (docs/model-assignment.md, "Models per member level").
 
 **While an agent takes no visitors** (Registered, `member_access.visitor_access` off; docs/person-limits.md, "Who
@@ -321,7 +322,7 @@ that says so, with a link to the agent's Members and access page (it asks first 
 Visitor settings are kept and can be edited again once visitors are let in. For the built-in
 Designer, which is always private, the dialog says that instead. When the setting cannot be read, Visitor stays open. This is guidance on the page only:
 the server still accepts a change to that level. The rule is `web/pages/agent/visitor-level.js`, the picker
-`setLevel` in `web/components/save-shelf/save-shelf.js`.
+`setLevel` in `web/components/save-pill/save-pill.js`.
 
 ## Merge rules
 
@@ -671,11 +672,11 @@ rows (`web/components/config-rows/`):
   appearance value** and **Advanced: every chat behaviour value** (raw rows over the effective
   documents for the surface), and **Use the app's look / behaviour for everything**.
 
-- Edits of either document are a **draft** held on the page. The save shelf (`web/components/save-shelf/`, the bar
-  the Abilities and Models pages use) lists them, each with its own undo; **Reset** drops them.
+- Edits of either document are a **draft** held on the page. The save pill (`web/components/save-pill/`, as
+  on the Abilities and Models pages) counts them; its chevron lists them, each with its own undo, and **Reset all** drops them.
   **Save** sends each changed document as one `PATCH` (`draftPatch`: each changed key,
   `null` for a removed one, a removed group as one `null` no higher than a layer or a style
-  name) with the revision the page loaded. A `400`'s reason shows on the shelf and the draft
+  name) with the revision the page loaded. A `400`'s reason shows in that list and the draft
   stays; a `409` shows the "changed elsewhere" banner, and **Reload** reads the latest documents
   and keeps the draft, compared with them. Leaving the page with a draft asks first.
 - **Open chat** shows the **mock chat** (`web/chat/preview/`) in the real chat panel: the
@@ -809,12 +810,12 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   every look in `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
-- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`,
-  lifted by `--shelf-lift` over the save shelf), so it slides up to open and down to close. It opens low, above the save shelf, and the sample eases (0.2 s, as the shelf slides) to fit the
+- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`), so it slides up to open and down to close. The save pill floats over its foot (`raise` in
+  `save-pill.js`), and the last options scroll clear of it. It opens low, and the sample eases (0.2 s, as the shelf slides) to fit the
   room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
   or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
   switches between the two heights. On a wide screen the pop-up sits beside the sample, or over
-  the Theme panel, clear of the save shelf.
+  the Theme panel, clear of the save pill.
 - **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
   colours. It follows the part through the resize and any scroll; over a message it is cut at the
   header's lower edge and the message box's upper edge, and once the sample has resized the
@@ -849,8 +850,8 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   current value; ticking a layout on a split row moves it there, unticking drops its own value,
   and ticking Common on a split row makes that row's value everyone's. `appearance` keys other
   than `shape` exist only in the common layer and show "Same on every layout".
-- **Saving**: every change is a draft held in the page, counted on the save shelf with undo and
-  Reset. Save sends one PATCH with the loaded `expected_revision`; a 409 shows a banner and keeps
+- **Saving**: every change is a draft held in the page, counted on the save pill, whose list has an undo for each and
+  Reset all. Save sends one PATCH with the loaded `expected_revision`; a 409 shows a banner and keeps
   the draft until Reload. There is no Save to JSON here.
 
 ## Live look updates

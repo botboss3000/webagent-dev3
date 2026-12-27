@@ -1,5 +1,5 @@
 // Browser fixture: the shared confirm dialog and callers whose old browser popup blocked the page:
-// the save shelf's "leave?" question, a member level select and a member's Block button.
+// the save pill's "leave?" question, a member level select and a member's Block button.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -70,12 +70,12 @@ try{
   assert.equal(await page.getByLabel('Secret').getAttribute('type'),'password');
   await page.getByLabel('Secret').fill('typed');await dialog.getByRole('button',{name:'Rotate'}).click();await gone();assert.equal(await page.evaluate(()=>answer),'typed');
 
-  // The save shelf: a link waits for the answer, then opens once.
+  // The save pill: a link waits for the answer, then opens once.
   await page.evaluate(async()=>{
-   const {mountSaveShelf}=await import('/web/components/save-shelf/save-shelf.js');
+   const {mountSavePill}=await import('/web/components/save-pill/save-pill.js');
    const host=document.querySelector('#host');host.innerHTML='<a href="#/other"><span>Other page</span></a><div></div>';
    window.clicks=0;host.querySelector('a').addEventListener('click',()=>{window.clicks++;});
-   mountSaveShelf(host.lastElementChild,{onSave:async()=>{},onReset:async()=>{}}).set({changes:[{label:'Name',undo:async()=>{}}]});
+   mountSavePill(host.lastElementChild,{onSave:async()=>{},onReset:async()=>{}}).set({changes:[{label:'Name',undo:async()=>{}}]});
   });
   for(const stay of [()=>press('Stay'),()=>page.keyboard.press('Escape')]){
    await page.getByText('Other page').click();await dialog.waitFor();await stay();await gone();
@@ -108,5 +108,5 @@ try{
   assert.deepEqual(await page.evaluate(()=>sent),[{user_id:'ann',level_id:'operator',blocked:false,expected_revision:4},{user_id:'ann',level_id:null,blocked:true,expected_revision:4}]);
   assert.deepEqual(errors,[]);await context.close();
  }
- console.log('Confirm dialog: Cancel, Escape, page change and approve; save shelf links; member levels and Block; phone and desktop, dark and light.');
+ console.log('Confirm dialog: Cancel, Escape, page change and approve; save pill links; member levels and Block; phone and desktop, dark and light.');
 }finally{await browser?.close();server.close();}

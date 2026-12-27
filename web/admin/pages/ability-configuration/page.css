@@ -1,4 +1,4 @@
-/* Ability configuration page: the Save bar on top, the group list, and the file editors. */
+/* Ability configuration page: the group list, and the file editors. */
 .ability-configuration-head{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:10px}
 .ability-configuration-head>.ac-hint{margin:0}
 .v3-abilities-page .spl-shell{margin-top:2px}
@@ -6,7 +6,7 @@
 .v3-abilities-page .spl-detail-body{padding-left:0;padding-right:0}
 .v3-abilities-page .ab-page{padding:0;margin:0}
 
-/* The draft editors: the header above the shelf, collapsed file panels, forms and the change preview. */
+/* The draft editors: the header, collapsed file panels and forms. */
 .adf-head{display:flex;flex-direction:column;align-items:flex-start;gap:8px;align-self:stretch}
 .adf-head>[hidden]{display:none}
 .adf-head>.ac-hint{margin:0}
@@ -16,8 +16,6 @@
 .adf-panel{border-bottom:var(--border-width) solid var(--border-soft)}
 .adf-panel>.adf-panel-body{padding:4px 0 14px 22px}
 .adf-panel>.adf-panel-body[hidden]{display:none}
-.adf-diff{margin:0;max-height:320px;overflow:auto;font-family:var(--font-mono,monospace);font-size:12px;white-space:pre-wrap;overflow-wrap:anywhere;border:var(--border-width) solid var(--border-soft);border-radius:8px;padding:6px}
-.adf-diff .adf-add{color:var(--success)}.adf-diff .adf-del{color:var(--danger)}.adf-diff .adf-gap{color:var(--fg-3)}
 .adf-form,.adf-panel-body{display:flex;flex-direction:column;gap:10px}
 .adf-field{display:flex;flex-direction:column;gap:4px;min-width:0}
 .adf-label{font-size:13px;font-weight:600;color:var(--fg-2)}

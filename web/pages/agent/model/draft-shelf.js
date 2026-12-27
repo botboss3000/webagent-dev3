@@ -1,8 +1,8 @@
 'use strict';
-// The agent Model page's save shelf: each difference between the shared draft and the
+// The agent Model page's save pill: each difference between the shared draft and the
 // published setup, with its own undo, including each model's drafted details and each pending
 // key (never its value). Save publishes the draft; Reset discards it.
-import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { COMPACTION_TITLES } from './compaction.js';
 
 const ROLE_TITLES = {standard: 'Modes default', system_default: 'System default', compaction: 'Compaction', session_naming: 'Session naming', run_status: 'Run status', decision: 'Critical tool guard', decision_default: 'Decision default', scout: 'Scout', helper: 'Helper',
@@ -111,11 +111,11 @@ export function draftedEntries(view) {
   return ids;
 }
 
-/** Mounts the shelf for the adapter's draft actions; `onChanged` reloads the page's setup and
+/** Mounts the pill for the adapter's draft actions; `onChanged` reloads the page's setup and
  * `flush` sends an edit still waiting to be saved, so Save, Reset and undo include it. `levels`
- * ({changes, save, reset}, levels.js) joins the models per member level to the same bar. */
+ * ({changes, save, reset}, levels.js) joins the models per member level to the same pill. */
 export function mountDraftShelf(host, draft, {onChanged, flush = () => {}, levels = null}) {
-  const shelf = mountSaveShelf(host, {
+  const shelf = mountSavePill(host, {
     leavePrompt: 'This agent has unsaved model changes. They stay as a draft. Leave the page?',
     onSave: async () => {
       await flush();

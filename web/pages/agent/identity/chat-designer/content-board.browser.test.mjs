@@ -73,14 +73,26 @@ try{
   const names=async box=>(await box.locator('.cd-chip').allInnerTexts()).map(text=>text.trim());
   const until=async(check,message)=>{const end=Date.now()+8000;let last;for(;;){last=await check().catch(error=>error);if(last===true)return;if(Date.now()>end)assert.fail(message+': '+last);await new Promise(r=>setTimeout(r,25));}};
   const is=(key,list,message)=>until(async()=>JSON.stringify(await names(spot(key)))===JSON.stringify(list)||JSON.stringify(await names(spot(key))),message);
-  const shelf=page.locator('[data-chat-designer] .save-shelf');
-  await page.locator('.cd-whole-modes [data-mode="content"]').click();
+  const pill=page.locator('.save-pill');
+  const pickLevel=async name=>{await pill.locator('.save-pill-level').click();await page.locator('.popover.is-open').getByRole('menuitemradio',{name}).click();await until(async()=>await page.locator('.popover').count()===0,'the levels close');};
+  // The level is in the pill in Design mode too, before any change; picking one opens Content there.
+  await until(async()=>await pill.locator('.save-pill-level').isVisible());
+  assert.equal(await pill.locator('.save-pill-level').textContent(),'Operator');
+  assert.equal(await page.locator('.cd-whole-modes [data-mode="design"]').getAttribute('aria-checked'),'true');
+  await pickLevel('Member');
+  assert.equal(await page.locator('.cd-whole-modes [data-mode="content"]').getAttribute('aria-checked'),'true');
+  await page.locator('.cd-whole-modes [data-mode="design"]').click();
+  assert.equal(await pill.locator('.save-pill-level').textContent(),'Member','the level stays in the pill in Design mode');
+  await pickLevel('Operator');
   await board.waitFor();
   assert.equal(await page.locator('.cd-canvas').isVisible(),false,'the places stand in for the sample');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
-  // The bar stays with its level picker, and offers no Save before a change.
-  assert.deepEqual(await shelf.locator('.save-shelf-level option').allTextContents(),['Operator','Member','Visitor']);
-  assert.equal(await shelf.getByRole('button',{name:'Save',exact:true}).isVisible(),false);
+  // The pill stays with its level picker, and offers no Save before a change.
+  assert.equal(await pill.locator('.save-pill-level').textContent(),'Operator');
+  assert.equal(await page.locator('.save-pill.has-changes').count(),0);
+  await pill.locator('.save-pill-level').click();
+  assert.deepEqual(await page.locator('.popover.is-open [role=menuitemradio] span:first-child').allTextContents(),['Operator','Member','Visitor']);
+  await page.keyboard.press('Escape');await until(async()=>await page.locator('.popover').count()===0,'the levels close');
   // From its menu: Mode goes from Chat options to the header, and is nowhere else.
   await spot('options').locator('[data-control="mode"]').click();
   await menu.getByRole('menuitem',{name:'Header, row 1, left'}).click();
@@ -109,15 +121,15 @@ try{
   assert.equal(await menu.getByRole('menuitem',{name:'Back to the warehouse'}).isDisabled(),true);
   await page.keyboard.press('Escape');await until(async()=>await page.locator('.popover-menu').count()===0,'the menu closes');
   // Members: Fork is hidden, which Operators do not notice; the setup's Visitors lack it already.
-  await shelf.locator('.save-shelf-level select').selectOption('member');
+  await pickLevel('Member');
   const fork=spot('replies').locator('[data-control="fork"]');
   assert.equal(await fork.getAttribute('aria-pressed'),'true');
   await fork.click();
   await until(async()=>await fork.getAttribute('aria-pressed')==='false','hidden from Members');
-  await shelf.locator('.save-shelf-level select').selectOption('visitor');
+  await pickLevel('Visitor');
   await fork.click();
   assert.match(await board.locator('.cd-content-status').innerText(),/hidden from the level above/);
-  await shelf.getByRole('button',{name:'Save',exact:true}).click();
+  await pill.locator('.save-pill-save').click();
   await until(async()=>await page.evaluate(()=>stub.calls.length)===2,'two patches');
   const [levels,web]=await page.evaluate(()=>stub.calls);
   assert.deepEqual(levels.body,{patch:{who:{'replies.fork':'operator'}},expected_revision:0});

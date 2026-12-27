@@ -2,9 +2,10 @@
 // files (groups, manifests, skills and tool definitions) as drafts, then Save them as one release.
 // The server owns the checks, drafts and the broker task; this page only shows and edits.
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
-import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { buildConfigRow } from '../../../pages/agent/abilities/ability-row-controls/ability-row-controls.js';
 import { startAgentChat } from '../../../components/agent-chat/agent-chat.js';
+import { draftLines } from './draft-lines.js';
 
 const DRAFTS = '/admin/app-defaults/drafts';
 const LEVELS = ['operator', 'member', 'visitor'];
@@ -43,7 +44,7 @@ const text = (value, label, type = 'text') => {
 };
 const pretty = value => JSON.stringify(value, null, 2) + '\n';
 
-/** Shared state for one page: drafts, the shelf to refresh, and debounced draft writes. */
+/** Shared state for one page: drafts, the pill to refresh, and debounced draft writes. */
 export function createAppDefaults(request, initial) {
   const state = { drafts: initial, listeners: new Set(), timers: new Map(), reloaders: new Map(), pending: Promise.resolve() };
   const notify = () => { for (const listener of state.listeners) listener(state.drafts); };
@@ -67,15 +68,20 @@ export function createAppDefaults(request, initial) {
   };
   /** Draft `content` for path (or revert it when it equals the checkout), after a pause. */
   const edit = (path, content, original) => {
-    clearTimeout(state.timers.get(path));
-    state.timers.set(path, setTimeout(() => {
-      state.timers.delete(path);
-      write(path, content === original ? null : { content });
-    }, 600));
+    clearTimeout(state.timers.get(path)?.timer);
+    const send = () => { state.timers.delete(path); return write(path, content === original ? null : { content }); };
+    state.timers.set(path, { timer: setTimeout(send, 600), send });
+  };
+  /** Sends the edit of `path` still waiting for its pause. */
+  const flush = path => {
+    const waiting = state.timers.get(path);
+    if (!waiting) return state.pending;
+    clearTimeout(waiting.timer);
+    return waiting.send();
   };
   const draftOf = path => state.drafts.files?.[path]?.draft || null;
   const revert = path => {
-    clearTimeout(state.timers.get(path));
+    clearTimeout(state.timers.get(path)?.timer);
     state.timers.delete(path);
     return write(path, null);
   };
@@ -88,24 +94,19 @@ export function createAppDefaults(request, initial) {
     if (!state.reloaders.has(path)) state.reloaders.set(path, new Set());
     state.reloaders.get(path).add(reload);
   };
-  return { state, refresh, edit, write, revert, draftOf, reloadPanels, onReload,
+  return { state, refresh, edit, flush, write, revert, draftOf, reloadPanels, onReload,
     onChange: listener => state.listeners.add(listener), request };
 }
 
-/** The page's save shelf, one line per drafted file with its own undo (Reset discards every
- *  draft), mounted at the end of `shelfHost`; and the returned header for what the shelf cannot
- *  hold: the preview of what Save would change, other administrators' drafts and the last release. */
-export function buildAppDefaultsShelf(app, shelfHost, { onStatus }) {
+/** The page's save pill for `page`, one line per change with its own undo (Reset all discards every
+ *  draft; `names` are the abilities' and groups' names by id), and the returned header for what the
+ *  pill cannot hold: other administrators' drafts and the last release. */
+export function buildAppDefaultsPill(app, page, { onStatus, names }) {
   const head = node('div', 'adf-head');
-  const previewButton = node('button', 'btn btn-sm', 'Preview changes');
-  previewButton.type = 'button';
-  previewButton.setAttribute('aria-expanded', 'false');
-  const preview = node('div', 'adf-form');
-  preview.hidden = true;
   const others = node('p', 'ac-hint');
   const release = node('div', 'adf-release');
-  head.append(previewButton, preview, others, release);
-  const shelf = mountSaveShelf(shelfHost, {
+  head.append(others, release);
+  const pill = mountSavePill(page, {
     leavePrompt: 'Ability configuration has unsaved edits. They stay as drafts. Leave the page?',
     onSave: async () => {
       await app.state.pending;
@@ -131,17 +132,38 @@ export function buildAppDefaultsShelf(app, shelfHost, { onStatus }) {
       }
     },
   });
-  const paint = drafts => {
-    const paths = Object.keys(drafts.files || {});
-    shelf.set({
-      changes: paths.map(path => ({
-        label: path.replace(/^abilities\//, '') + (drafts.files[path].stale ? ' · changed on the server since you started; Save overwrites it' : ''),
-        undo: async () => { await app.revert(path); app.reloadPanels([path]); },
-      })),
+  // The files as they are now, read once to say what a draft changes. A Save, a Reset and a reread of the
+  // drafts replace `state.drafts`, and then they are read again.
+  let originals = new Map(), readFor = null;
+  const originalOf = path => {
+    if (!originals.has(path)) {
+      const files = originals;
+      files.set(path, null);
+      app.request('/admin/app-defaults/file?' + new URLSearchParams({ path }))
+        .then(file => { files.set(path, file); if (files === originals) paint(app.state.drafts); }, () => {});
+    }
+    return originals.get(path);
+  };
+  const undo = async (path, key) => {
+    // The line is taken back from the draft as it is now, with an edit still on its way.
+    await app.flush(path);
+    const draft = app.draftOf(path);
+    if (!draft) return;
+    const line = draftLines(path, draft, originals.get(path), names).find(item => item.key === key);
+    if (!line) return;
+    if (line.without) await app.write(path, line.without);
+    else await app.revert(path);
+    app.reloadPanels([path]);
+  };
+  function paint(drafts) {
+    if (readFor !== drafts) { readFor = drafts; originals = new Map(); }
+    pill.set({
+      changes: Object.entries(drafts.files || {}).flatMap(([path, { draft, stale }]) => draftLines(path, draft, originalOf(path), names).map(({ key, label }) => ({
+        label: label + (stale ? ' · changed on the server since you started; Save overwrites it' : ''),
+        undo: () => undo(path, key),
+      }))),
       problems: drafts.release?.status === 'releasing' ? ['Your last Save is still releasing; Save again once it finishes.'] : [],
     });
-    previewButton.hidden = !paths.length;
-    if (!paths.length) { preview.hidden = true; previewButton.setAttribute('aria-expanded', 'false'); }
     others.textContent = (drafts.others || []).map(other => other.user + ' is drafting ' + other.paths.length + ' file(s)').join(' · ');
     others.hidden = !others.textContent;
     release.replaceChildren();
@@ -161,65 +183,16 @@ export function buildAppDefaultsShelf(app, shelfHost, { onStatus }) {
       }
     }
     release.hidden = !job;
-  };
-  // What Save would change: each drafted file against the checkout, as added and removed lines.
-  previewButton.onclick = async () => {
-    preview.hidden = !preview.hidden;
-    previewButton.setAttribute('aria-expanded', String(!preview.hidden));
-    if (preview.hidden) return;
-    preview.replaceChildren(node('p', 'ac-hint', 'Comparing with the server…'));
-    await app.state.pending;
-    const files = Object.entries(app.state.drafts.files || {});
-    const blocks = await Promise.all(files.map(async ([path, { draft }]) => {
-      const current = await app.request('/admin/app-defaults/file?' + new URLSearchParams({ path })).catch(() => ({ exists: false }));
-      const block = node('div', 'adf-field');
-      const verb = draft.delete ? 'delete' : current.exists ? 'change' : 'create';
-      block.append(node('span', 'adf-label', verb + ' ' + path.replace(/^abilities\//, '')));
-      if (!draft.delete) block.append(diffView(current.exists ? current.content : '', draft.content));
-      return block;
-    }));
-    preview.replaceChildren(...blocks);
-  };
+  }
   app.onChange(paint);
   paint(app.state.drafts);
   // A running Save has no push source on this page: check its state while it runs and
-  // the page is visible, patching only the shelf and this header.
+  // the page is visible, patching only the pill and this header.
   const timer = setInterval(() => {
-    if (!head.isConnected) { clearInterval(timer); shelf.destroy(); return; }
+    if (!head.isConnected) { clearInterval(timer); pill.destroy(); return; }
     if (document.visibilityState === 'visible' && app.state.drafts.release?.status === 'releasing') app.refresh().catch(() => {});
   }, 20000);
   return head;
-}
-
-/** Added and removed lines between two texts, with two lines of context around each change. */
-function diffView(before, after) {
-  const view = node('pre', 'adf-diff');
-  const a = before.split('\n'), b = after.split('\n');
-  if (a.length * b.length > 4e6) {
-    view.textContent = 'Too large to compare line by line: ' + a.length + ' lines become ' + b.length + '.';
-    return view;
-  }
-  // Longest common subsequence table, filled from the end so the walk below runs forwards.
-  const table = Array.from({ length: a.length + 1 }, () => new Uint32Array(b.length + 1));
-  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--)
-    table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
-  const lines = [];
-  let i = 0, j = 0;
-  while (i < a.length || j < b.length) {
-    if (i < a.length && j < b.length && a[i] === b[j]) { lines.push([' ', a[i]]); i++; j++; }
-    // Removed lines come before the lines that replace them, as in a usual diff.
-    else if (i < a.length && (j === b.length || table[i + 1][j] >= table[i][j + 1])) { lines.push(['-', a[i]]); i++; }
-    else { lines.push(['+', b[j]]); j++; }
-  }
-  const near = lines.map((_, k) => lines.slice(Math.max(0, k - 2), k + 3).some(([mark]) => mark !== ' '));
-  let skipped = false;
-  lines.forEach(([mark, line], k) => {
-    if (!near[k]) { if (!skipped) view.append(node('span', 'adf-gap', '…\n')); skipped = true; return; }
-    skipped = false;
-    view.append(node('span', mark === '+' ? 'adf-add' : mark === '-' ? 'adf-del' : '', mark + ' ' + line + '\n'));
-  });
-  if (!lines.some(([mark]) => mark !== ' ')) view.textContent = 'No change.';
-  return view;
 }
 
 const CHEVRON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><polyline points="9 18 15 12 9 6"/></svg>';
@@ -242,7 +215,7 @@ function collapsedPanel(app, { title, desc = '', paths = [], load, body }) {
   };
   app.onChange(sync);
   sync();
-  // The shelf's undo and Reset drop this panel's drafts from outside it.
+  // The pill's undo and Reset drop this panel's drafts from outside it.
   for (const path of paths) app.onReload(path, () => { if (loaded) load(); });
   const row = buildConfigRow({ name: title, desc, descTitle: desc, control: revert, className: 'adf-row' });
   row.classList.add('conn-card-header-clickable');

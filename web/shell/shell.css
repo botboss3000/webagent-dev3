@@ -891,7 +891,7 @@ body.chat-hidden #chat-divider {
 }
 
 .content-body {
-  /* The scroller's bottom padding, read by anything pinned to the bottom edge (the save shelf):
+  /* The scroller's bottom padding, read by anything pinned to the bottom edge:
      a sticky bar with bottom and margin-bottom of calc(-1 * var(--page-pad-bottom)) touches the edge. */
   --page-pad-bottom: var(--page-pad-y);
   padding: var(--space-2) var(--page-pad-x) var(--page-pad-bottom);

@@ -1,5 +1,5 @@
 // Browser fixture: the Identity → Chat configurator against stubbed chat-config/web, chat-config/chat
-// and config/settings APIs. It runs the real appearance.js, settings rows, model and save shelf in
+// and config/settings APIs. It runs the real appearance.js, settings rows, model and save pill in
 // Chromium at phone and desktop width: look rows from the descriptors' overlay pointers, behaviour
 // rows on the chat overlay, every edit held as a draft until Save sends one patch per document with
 // its loaded revision, Use app value, the whole look, undo and Reset on the shelf, a 409 keeping the
@@ -76,29 +76,29 @@ try{
   const wait=ms=>new Promise(r=>setTimeout(r,ms));
   const calls=()=>page.evaluate(()=>stub.calls.length);
   const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
-  const shelf=page.locator('.save-shelf');
-  const save=async()=>{await shelf.getByRole('button',{name:'Save',exact:true}).click();await wait(500);};
+  const shelf=page.locator('.save-pill.has-changes');
+  const save=async()=>{await shelf.locator('.save-pill-save').click();await wait(500);};
   const setSelect=(label,value)=>page.evaluate(([label,value])=>{const s=[...document.querySelectorAll('select')].find(n=>n.getAttribute('aria-label')===label&&n.getClientRects!==undefined);s.value=value;s.dispatchEvent(new Event('change',{bubbles:true}));},[label,value]);
   const row=title=>page.locator('.list-row,.cfr-row').filter({has:page.locator('.list-text',{hasText:title})}).first();
 
   await page.waitForSelector('text=Message box');
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
 
-  // A look row edits the draft only: nothing is sent, the shelf counts it.
+  // A look row edits the draft only: nothing is sent, the pill counts it.
   const radius=page.locator('input[aria-label="Messages user radius"]');
   assert.equal(await radius.inputValue(),'18','the effective value shows');
   await radius.fill('24');await radius.blur();await wait(150);
   assert.equal(await calls(),0,'an edit sends nothing');
-  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/);
+  assert.equal(await shelf.locator('.save-pill-count').textContent(),'1');
   // A colour's "none" is stored as {$none: true}.
   await setSelect('Messages user fill','none');await wait(150);
   // A behaviour row edits the chat overlay's draft.
   await page.evaluate(()=>{const t=[...document.querySelectorAll('input[type=checkbox],[role=switch]')].at(-1);t.click();});await wait(150);
-  assert.match(await shelf.locator('.save-shelf-count').textContent(),/3 unsaved changes/);
-  // Undo one change from the shelf's list.
-  await shelf.locator('.save-shelf-count').click();
-  await shelf.locator('.save-shelf-undo').first().click();await wait(150);
-  assert.match(await shelf.locator('.save-shelf-count').textContent(),/2 unsaved changes/);
+  assert.equal(await shelf.locator('.save-pill-count').textContent(),'3');
+  // Undo one change from the pill's list.
+  await shelf.locator('.save-pill-more').click();
+  await page.locator('.popover.is-open .save-pill-undo').first().click();await wait(150);
+  assert.equal(await shelf.locator('.save-pill-count').textContent(),'2');
   await save();
   const sent=await page.evaluate(()=>stub.calls.map(c=>({doc:c.doc,patch:c.body.patch,rev:c.body.expected_revision})));
   assert.deepEqual(sent,[{doc:'web',patch:{'bubble.user':{common:{user:{surface:{fill:{$none:true}}}}}},rev:2},
@@ -113,7 +113,7 @@ try{
   // The whole look lays a preset over the draft; Default empties it.
   await setSelect('Whole look','night');await wait(150);
   assert.equal(await page.evaluate(()=>[...document.querySelectorAll('select')].find(s=>s.getAttribute('aria-label')==='Message box style').value),'glass');
-  await shelf.getByRole('button',{name:'Reset'}).click();await shelf.getByRole('button',{name:'Confirm reset'}).click();await wait(500);
+  await shelf.locator('.save-pill-more').click();await page.getByRole('button',{name:'Reset all'}).click();await page.getByRole('button',{name:'Confirm reset'}).click();await wait(500);
   assert.equal(await shelf.isHidden(),true,'Reset drops the draft');
 
   // A surface: Mobile edits go under mobile.
@@ -128,7 +128,9 @@ try{
   await radius.fill('12');await radius.blur();await wait(150);
   await save();
   assert.equal(await page.locator('.apr-banner').isVisible(),true);
-  assert.match(await shelf.locator('.save-shelf-result').textContent(),/changed elsewhere/);
+  assert.match(await page.locator('.save-pill-result').textContent(),/changed elsewhere/);
+  // The list opened by itself with the reason; a press outside, or Escape, closes it first.
+  await page.keyboard.press('Escape');
   await page.locator('.apr-banner button',{hasText:'Reload'}).click();await wait(300);
   assert.equal(await page.locator('.apr-banner').isHidden(),true);
   assert.equal(await radius.inputValue(),'12','Reload keeps the draft');

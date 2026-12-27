@@ -671,7 +671,7 @@ export function createAsk(host) {
       }, 'btn btn-sm cd-ask-chip cd-ask-not-meant'));
       line.append(actions);
       box.append(line);
-      // A new answer is brought into view once, above a phone's Save bar (the sheet's scroll-padding).
+      // A new answer is brought into view once, above a phone's save pill (the sheet's scroll-padding).
       if (!result.shown) {
         result.shown = true;
         requestAnimationFrame(() => { if (line.isConnected) line.scrollIntoView({block: 'nearest'}); });

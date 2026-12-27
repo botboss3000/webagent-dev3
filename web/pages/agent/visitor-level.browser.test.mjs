@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/button/button.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css',
- 'components/subpage-list/subpage-list.css','components/confirm-dialog/confirm-dialog.css','pages/agent/settings-look/settings-look.css','components/save-shelf/save-shelf.css'];
+ 'components/subpage-list/subpage-list.css','components/confirm-dialog/confirm-dialog.css','pages/agent/settings-look/settings-look.css','components/save-pill/save-pill.css'];
 const types={'.css':'text/css','.json':'application/json','.js':'text/javascript'};
 const server=http.createServer(async(req,res)=>{
  try{
@@ -76,7 +76,10 @@ try{
    if(touch)await page.evaluate(()=>document.body.classList.add('light-mode'));
    await page.evaluate(mount,{kind,visitors:access==='Visitors',isPrivate:access==='Private',unreadable:access==='Unreadable'});
    if(kind==='Chat designer'){await page.locator('.cd-whole-modes [data-mode="content"]').click();await page.locator('.cd-spot').first().waitFor();await page.waitForTimeout(300);}
-   const picker=page.locator('.save-shelf-level select'),list=page.locator('.ctl-select-panel'),visitor=list.getByRole('option',{name:'Visitor'}),why=page.getByRole('dialog',{name:'Visitor level'});
+   const picker=page.locator('.save-pill-level'),list=page.locator('.popover.is-open:not([inert]) .save-pill-levels');
+   const levels=()=>list.getByRole('menuitemradio'),option=name=>list.getByRole('menuitemradio',{name}),visitor=option('Visitor');
+   const isAt=level=>page.waitForFunction(level=>document.querySelector('.save-pill-level')?.textContent.trim().toLowerCase()===level,level);
+   const why=page.getByRole('dialog',{name:'Visitor level'});
    const link=why.getByRole('link',{name:'Open '+title});
    // At its place on the screen: Playwright itself refuses to press a greyed option.
    const press=async target=>{await target.scrollIntoViewIfNeeded();const b=await target.boundingBox(),x=b.x+b.width/2,y=b.y+b.height/2;await (touch?page.touchscreen.tap(x,y):page.mouse.click(x,y));};
@@ -84,16 +87,16 @@ try{
    const closed=()=>why.waitFor({state:'detached'});
    const shot=name=>process.env.SHOTS?page.screenshot({path:path.join(process.env.SHOTS,where.replace(/\W+/g,'-').toLowerCase()+'-'+name+'.png')}):null;
    await picker.waitFor();
-   assert.equal(await picker.inputValue(),'operator');
+   await isAt('operator');
 
    // Pointer or touch.
-   await press(picker);
-   assert.deepEqual(await list.getByRole('option').allTextContents(),['Operator','Member','Visitor'],'Visitor stays listed');
+   await press(picker);await list.waitFor();
+   assert.deepEqual(await levels().locator('span:first-child').allTextContents(),['Operator','Member','Visitor'],'Visitor stays listed');
    assert.equal(await visitor.getAttribute('aria-disabled'),visitors?null:'true');
    await shot('list');
    await press(visitor);
    if(visitors){
-    await page.waitForFunction(()=>document.querySelector('.save-shelf-level select')?.value==='visitor');
+    await isAt('visitor');
     assert.equal(await why.count(),0,'nothing to explain');
     if(kind==='Abilities')await page.getByText('Editing level: Visitor').waitFor();
     if(kind==='Models')await page.locator('.model-level-host').waitFor();
@@ -101,9 +104,9 @@ try{
     await link.waitFor();
     assert.equal(await why.locator('p').textContent(),text);
     assert.equal(await link.getAttribute('href'),'#/agents/one/members');
-    assert.equal(await picker.inputValue(),'operator','the level does not change');
+    await isAt('operator');
     assert.equal(await list.count(),0);
-    await page.waitForFunction(()=>document.activeElement?.matches('.save-shelf-refusal a'));
+    await page.waitForFunction(()=>document.activeElement?.matches('.save-pill-refusal a'));
     const box=await why.boundingBox(),width=page.viewportSize().width;
     assert.ok(box.x>=0&&box.x+box.width<=width&&box.y>=0,'inside the window: '+JSON.stringify(box));
     assert.ok((await link.boundingBox()).height>=36,'tall enough to tap');
@@ -115,35 +118,36 @@ try{
     // Keyboard: the arrows reach the greyed level and tell a screen reader; Enter says why.
     await picker.focus();await page.keyboard.press('Enter');await list.waitFor();
     await page.keyboard.press('ArrowDown');await page.keyboard.press('ArrowDown');
-    assert.equal(await page.evaluate(()=>document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.textContent),'Visitor');
+    assert.equal(await page.evaluate(()=>document.activeElement.firstChild.textContent),'Visitor');
     await page.keyboard.press('Enter');await link.waitFor();
-    assert.equal(await page.evaluate(()=>document.getElementById(document.querySelector('.popover').getAttribute('aria-describedby')).textContent),text);
-    await page.waitForFunction(()=>document.activeElement?.matches('.save-shelf-refusal a'));
+    assert.equal(await page.evaluate(()=>document.getElementById(document.querySelector('.popover:not([inert])').getAttribute('aria-describedby')).textContent),text);
+    await page.waitForFunction(()=>document.activeElement?.matches('.save-pill-refusal a'));
     await page.keyboard.press('Escape');await closed();assert.equal(await focused(),true,'Escape goes back to the picker');
-    await page.keyboard.press('v');await link.waitFor();await page.waitForFunction(()=>document.activeElement?.matches('.save-shelf-refusal a'));
+    for(const key of ['Enter','ArrowDown','ArrowDown','Enter'])await page.keyboard.press(key);
+    await link.waitFor();await page.waitForFunction(()=>document.activeElement?.matches('.save-pill-refusal a'));
     await page.keyboard.press('Tab');await closed();assert.equal(await focused(),true,'so does Tab');
-    assert.equal(await picker.inputValue(),'operator');
+    await isAt('operator');
 
     // The other levels work as before.
-    await press(picker);await press(list.getByRole('option',{name:'Member'}));
-    await page.waitForFunction(()=>document.querySelector('.save-shelf-level select')?.value==='member');
+    await press(picker);await list.waitFor();await press(option('Member'));
+    await isAt('member');
     if(kind==='Abilities'){
      await page.getByText('Editing level: Member').waitFor();
      // Unsaved changes: the link asks first.
      await page.locator('.oa-card input.conn-toggle').first().evaluate(n=>n.click());
-     await page.getByText('1 unsaved change',{exact:true}).waitFor();
+     await page.locator('.save-pill.has-changes').waitFor();
      const ask=page.getByRole('dialog',{name:'Leave with unsaved changes?'});
-     await press(picker);await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);await ask.waitFor();await shot('unsaved');
+     await press(picker);await list.waitFor();await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);await ask.waitFor();await shot('unsaved');
      await press(ask.getByRole('button',{name:'Stay'}));await ask.waitFor({state:'detached'});
      assert.equal(await page.evaluate(()=>location.hash),'','Stay keeps the page');
      await press(link);await press(ask.getByRole('button',{name:'Leave'}));
-    }else{await press(picker);await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);}
+    }else{await press(picker);await list.waitFor();await press(visitor);await link.waitFor();await page.waitForTimeout(350);await press(link);}
     await page.waitForFunction(()=>location.hash==='#/agents/one/members');await closed();
     if(kind==='Chat designer'){
      // The setting can change on the same page (Identity); the picker asks again when it is used.
      await page.evaluate(()=>{document.activeElement.blur();setVisitors(true);});
      await press(picker);assert.equal(await visitor.getAttribute('aria-disabled'),null);await press(visitor);
-     await page.waitForFunction(()=>document.querySelector('.save-shelf-level select')?.value==='visitor');
+     await isAt('visitor');
     }
    }
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');

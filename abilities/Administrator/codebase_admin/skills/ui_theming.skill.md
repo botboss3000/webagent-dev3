@@ -82,13 +82,14 @@ For rounded corners that **stay put while content scrolls**, use **`.rounded-scr
 
 ## Bars pinned to the bottom edge — `--page-pad-bottom`
 
-A sticky bar on a page's bottom edge (the save shelf in `web/components/save-shelf/`) stops at the
+A sticky bar on a page's bottom edge stops at the
 page scroller's bottom padding, leaving a gap with content showing below it. The shell's scroller
 (`.content-body` in `web/shell/shell.css`) publishes that padding as **`--page-pad-bottom`** (0 on
 edge-to-edge pages); give the bar `bottom` and `margin-bottom` of `calc(-1 * var(--page-pad-bottom, 0px))`
-so it touches the edge, also at the end of the page. Reuse the save shelf for unsaved changes rather
-than building another bar; never measure the padding from JavaScript, since the bar may appear before
-its page is attached.
+so it touches the edge, also at the end of the page; never measure the padding from JavaScript, since the
+bar may appear before its page is attached. For a page saved as a whole, reuse the save pill
+(`web/components/save-pill/`), which floats at the bottom right with the changes, Save and, where a page
+has one, the member level; never build another bar for that.
 
 ## Mobile soft keyboard — `body.kb-open`
 

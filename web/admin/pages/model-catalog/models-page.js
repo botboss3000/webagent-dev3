@@ -3,18 +3,18 @@ import { mountModelTable } from '../../../components/models/model-table.js';
 import { initModelAnalytics } from '../../../components/models/model-analytics.js';
 import { batchedUsage, usageFetch } from '../../../components/models/v3-adapter.js';
 import { showNotification } from '../../../chat/core/chat-action-panel.js';
-import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
+import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
 import { createRowCompaction } from '../../../pages/agent/model/compaction.js';
 const MISSING='NEED BACKEND CONTRACT';
 const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:501,headers:{'Content-Type':'application/json'}});
 
 // Actual reference template + renderer. Edits save to the catalog draft as they are made; the save
-// shelf lists each change from the published catalog, and its Save publishes the draft.
+// pill lists each change from the published catalog, and its Save publishes the draft.
 export async function mountAppModels(host) {
   let providers={};
   const controller=new AbortController();let disposed=false,table,analytics,observer;
-  let loadGeneration=0,roster,published={},pendingKeys=[],staged=[],shelf;
+  let loadGeneration=0,roster,published={},pendingKeys=[],staged=[],pill;
   const signal=controller.signal;
   const live=()=>!disposed;
   async function request(path,method='GET',body) {
@@ -34,7 +34,7 @@ export async function mountAppModels(host) {
   if(!live())return()=>{};
   host.replaceChildren(template.content.querySelector('template').content.cloneNode(true));
   host.classList.add('v3-reference-models');host.querySelector('#settings-page-models').hidden=false;
-  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-shelf/save-shelf.css','/web/components/config-text/config-text.css','/web/pages/agent/model/model.css','/web/admin/pages/model-catalog/models.css']) {
+  for(const href of ['/web/components/models/reference.css','/web/components/models/pending.css','/web/components/save-pill/save-pill.css','/web/components/config-text/config-text.css','/web/pages/agent/model/model.css','/web/admin/pages/model-catalog/models.css']) {
     const link=document.createElement('link');link.rel='stylesheet';link.href=href;host.prepend(link);
   }
   const q=selector=>host.querySelector(selector);
@@ -103,7 +103,7 @@ export async function mountAppModels(host) {
     for(const id of pendingKeys)list.push({label:'API key replaced for '+label(now[id]||before[id]||{display_name:id}),undo:()=>queued(()=>dropKey(id))});
     return list;
   }
-  function paint() {if(live())shelf?.set({changes:changes(),problems:[]});tint();}
+  function paint() {if(live())pill?.set({changes:changes(),problems:[]});tint();}
   // Tints each model row the draft adds or changes, or that has a pending key; repainted after
   // every change and table redraw.
   function tint() {
@@ -179,14 +179,14 @@ export async function mountAppModels(host) {
     markPending();paint();
   }
   // Save publishes the draft; Reset writes the published catalog back as the draft.
-  shelf=mountSaveShelf(q('.ac-category-body'),{leavePrompt:'The model catalog has unsaved changes. They stay as a draft. Leave the page?',
+  pill=mountSavePill(q('.ac-category-body'),{leavePrompt:'The model catalog has unsaved changes. They stay as a draft. Leave the page?',
     onSave:()=>queued(async()=>{
       await request(path+'/publish','POST',{expected_revision:roster.revision});setRoster(await request(path));paint();
       showNotification({key:'catalog-published',title:'Model catalog saved',message:'Its models are available to every user from their next model call.'});
     }),
     onReset:()=>queued(async()=>{for(const id of [...pendingKeys])await dropKey(id);await putDraft(entries(rows(published)));await table?.reload();})});
   observer=new MutationObserver(()=>{markPending();tint();});observer.observe(q('#ac-model-host'),{subtree:true,childList:true});
-  const dispose=()=>{if(disposed)return;disposed=true;++loadGeneration;controller.abort();observer?.disconnect();shelf?.destroy();table?.destroy();analytics?.destroy?.();staged=[];host.replaceChildren();};
+  const dispose=()=>{if(disposed)return;disposed=true;++loadGeneration;controller.abort();observer?.disconnect();pill?.destroy();table?.destroy();analytics?.destroy?.();staged=[];host.replaceChildren();};
   try{await load();}catch(e){error(e);}
   return dispose;
 }

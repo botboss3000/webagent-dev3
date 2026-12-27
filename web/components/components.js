@@ -361,11 +361,11 @@ export const components = [
     group: 'feature',
   },
   {
-    id: 'save-shelf',
-    title: 'Save shelf',
-    summary: 'The bar that slides up from the bottom of a page with unsaved changes: the change list with undo, Reset and Save, and a member level picker that says why a greyed level cannot be edited.',
-    css: 'save-shelf/save-shelf.css',
-    js: 'save-shelf/save-shelf.js',
+    id: 'save-pill',
+    title: 'Save pill',
+    summary: 'The floating pill at a page\'s bottom right: the member level, and once there are changes Save with their number and a chevron that opens the list with undo and Reset all. A greyed level says why it cannot be edited.',
+    css: 'save-pill/save-pill.css',
+    js: 'save-pill/save-pill.js',
     group: 'feature',
   },
   {

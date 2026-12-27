@@ -1,5 +1,5 @@
 // Browser fixture: Identity → Chat designer against a stubbed chat-config/web API. It runs the real
-// designer.js, its option model, the sample chat and the save shelf in Chromium at phone and desktop
+// designer.js, its option model, the sample chat and the save pill in Chromium at phone and desktop
 // width: a part's popover opens from the part list and from a press on the sample, Common holds one
 // value until a layout's box splits the row, every edit stays a draft until Save sends one patch with
 // its loaded revision, a recipe lays its look over the draft, and a 409 keeps the draft until Reload.
@@ -66,15 +66,16 @@ try{
   // A box that has stopped moving: smooth scrolls, sheet slides and the designer's 220 ms settle are over.
   const still=async locator=>{await idle();return until(async()=>{const a=await locator.boundingBox();await wait(250);const b=await locator.boundingBox();
    return a&&b&&['x','y','width','height'].every(k=>Math.abs(a[k]-b[k])<0.5)&&b;},'a still box');};
-  const shelf=page.locator('[data-chat-designer] .save-shelf');
+  // The save pill while it holds unsaved changes; over a phone's sheet it is lifted out of the page.
+  const shelf=page.locator('.save-pill.has-changes:not([hidden])');
   const pop=page.locator('.cd-pop');
   const shut=()=>pop.waitFor({state:'hidden'});
   // The popover closes first: on a phone its sheet covers the page, as a dialog does.
   const save=async()=>{await idle();if(await pop.isVisible()){await page.keyboard.press('Escape');await shut();}
    const sent=await page.evaluate(()=>stub.calls.length);
-   await shelf.getByRole('button',{name:'Save',exact:true}).click();
+   await shelf.locator('.save-pill-save').click();
    await until(()=>page.evaluate(n=>stub.calls.length>n,sent),'Save sends its patch');
-   // Saved (the shelf goes with the draft) or refused (the conflict banner loses its hidden attribute).
+   // Saved (Save goes with the draft) or refused (the conflict banner loses its hidden attribute).
    await until(async()=>await shelf.isHidden()||await page.locator('.cd-banner:not([hidden])').count()>0,'the save settles');await idle();};
   const openPart=async title=>{await idle();const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
    await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
@@ -120,8 +121,8 @@ try{
   await until(async()=>await fill.locator('.cd-row').count()===2);
   assert.equal(await fill.locator('.cd-row').count(),2,'Mobile gets its own row');
   await fill.locator('.cd-row').first().locator('select').first().selectOption('accent');
-  await until(async()=>/1 unsaved change/.test(await shelf.locator('.save-shelf-count').textContent()));
-  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/);
+  await until(async()=>await shelf.locator('.save-pill-count').textContent()==='1');
+  assert.equal(await shelf.locator('.save-pill-count').textContent(),'1');
   assert.equal(await page.evaluate(()=>stub.calls.length),0,'an edit sends nothing');
   await save();
   assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{mobile:{user:{surface:{fill:'accent'}}}}},expected_revision:2});
@@ -213,13 +214,17 @@ try{
   await pop.locator('.cd-template[data-template="default"]').click();
   await until(async()=>await pop.locator('.cd-template[aria-checked="true"]').textContent()==='App look');
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').textContent(),'App look');
-  assert.match(await shelf.locator('.save-shelf-count').textContent(),/1 unsaved change/,'App look clears the part');
+  assert.equal(await shelf.locator('.save-pill-count').textContent(),'1','App look clears the part');
   if(touch){
-   // The sheet sits above the save shelf, so Save stays in reach while it is open.
+   // The save pill floats over the sheet, so Save stays in reach while it is open.
    await still(pop);
-   const reach=await shelf.getByRole('button',{name:'Save',exact:true}).evaluate(b=>{const r=b.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===b;});
+   const reach=await shelf.locator('.save-pill-save').evaluate(b=>{const r=b.getBoundingClientRect();return b.contains(document.elementFromPoint(r.x+r.width/2,r.y+r.height/2));});
    assert.equal(reach,true,'Save is not under the sheet');
    assert.equal(await pop.getAttribute('data-snap'),'low');
+   // The sheet reaches the window's foot, and its last option scrolls clear of the pill.
+   assert.ok(await pop.evaluate(n=>Math.abs(n.getBoundingClientRect().bottom-innerHeight)<1),'the sheet reaches the foot');
+   assert.ok(await pop.locator('.cd-pop-body').evaluate(n=>{const at=n.scrollTop;n.scrollTop=n.scrollHeight;const last=n.lastElementChild.getBoundingClientRect().bottom;n.scrollTop=at;
+    return last<=document.querySelector('.save-pill').getBoundingClientRect().top;}),'the last option clears the pill');
    const device=await page.locator('.cd-device').boundingBox();const sheetBox=await pop.boundingBox();
    assert.ok(device.y>=0&&device.y+device.height<=sheetBox.y+1,'the whole sample shows above the low sheet');
    // A swipe up on the handle makes the sheet tall; a swipe down brings it back; another closes it.
@@ -228,7 +233,7 @@ try{
     await page.mouse.move(x,y);await page.mouse.down();for(let i=1;i<=8;i++){await page.mouse.move(x,y+dy*i/8);await wait(25);}await wait(120);await page.mouse.up();};
    await swipe(-320);await until(async()=>await pop.getAttribute('data-snap')==='tall');assert.equal(await pop.getAttribute('data-snap'),'tall');
    await swipe(300);await until(async()=>await pop.getAttribute('data-snap')==='low');assert.equal(await pop.getAttribute('data-snap'),'low');
-   // Night is the saved look: the save shelf goes, and the sheet settles lower before the swipe.
+   // Night is the saved look: Save goes with the draft before the swipe.
    await still(pop);await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor({state:'hidden'});
    await swipe(400);await shut().catch(()=>{});assert.equal(await pop.isHidden(),true,'a swipe down from low slides the sheet away');
    assert.equal(await pop.evaluate(n=>n.classList.contains('shelf')),false,'the shelf lets it go once it is down');
@@ -244,6 +249,8 @@ try{
   await page.locator('.cd-recipe[data-look="default"]').click();await shelf.waitFor();
   await save();
   assert.equal(await page.locator('.cd-banner').isVisible(),true);
+  // The list opened by itself with the reason; Escape, or a press outside, closes it first.
+  await page.keyboard.press('Escape');
   await page.locator('.cd-banner button',{hasText:'Reload'}).click();await page.locator('.cd-banner[hidden]').waitFor({state:'attached'});
   assert.equal(await page.locator('.cd-banner').isVisible(),false,'after Reload the banner is off screen again');
   await save();

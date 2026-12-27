@@ -8,6 +8,13 @@ import http from 'node:http';
 
 const root = new URL('../../../../', import.meta.url);
 
+// The save pill (web/components/save-pill): how many changes it shows, 0 at rest, and its two lists.
+const pillCount = page => page.evaluate(() => document.querySelector('.save-pill.has-changes') ? +document.querySelector('.save-pill-count').textContent : 0);
+const pillShows = (page, number) => page.waitForFunction(n => (document.querySelector('.save-pill.has-changes') ? +document.querySelector('.save-pill-count').textContent : 0) === n && !document.querySelector('.save-pill.is-busy'), number);
+const pickLevel = async (page, name) => { await page.locator('.save-pill-level').click(); await page.getByRole('menuitemradio', { name }).click(); };
+const openChanges = async page => { if (!await page.locator('.save-pill-popover.is-open .save-pill-list').count()) await page.locator('.save-pill-more').click(); };
+const saysResult = (page, text) => page.waitForFunction(t => document.querySelector('.save-pill-result')?.textContent.includes(t) && !document.querySelector('.save-pill.is-busy'), text);
+
 const html = `<!doctype html><html><body><div id="host"></div><script type="module" src="/fixture.js"></script></body></html>`;
 
 const fixture = `
@@ -157,11 +164,9 @@ test('a save repaints only the chart, not the abilities page', async () => {
       abilityReads: window.fixture.abilityReads(),
       marker: (document.getElementById('host').dataset.marker = 'kept'),
     }));
-    // The ability switch joins the draft: the row shows it, nothing is sent, and the bar counts it.
+    // The ability switch joins the draft: the row shows it, nothing is sent, and the pill counts it.
     await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').click());
-    const count = page.locator('.save-shelf-count');
-    await count.waitFor();
-    assert.match(await count.textContent(), /1 unsaved change/);
+    await pillShows(page, 1);
     const puts = () => page.evaluate(() => window.fixture.requests.filter(item => item.method === 'PUT').map(item => item.url));
     const after = await page.evaluate(() => ({
       abilityReads: window.fixture.abilityReads(),
@@ -176,21 +181,23 @@ test('a save repaints only the chart, not the abilities page', async () => {
     assert.equal(after.rows, 2);
     assert.equal(after.exposure, 'off', 'ability exposure: ' + JSON.stringify(after));
     assert.equal(after.toggle, false, 'ability toggle state: ' + JSON.stringify(after));
-    // The level picker sits in the same bar.
-    assert.equal(await page.locator('.save-shelf-level select').getAttribute('aria-label'), 'Capability level to configure');
-    await page.locator('.save-shelf').getByRole('button', { name: 'Save', exact: true }).click();
+    // The level picker sits in the same pill.
+    assert.equal(await page.locator('.save-pill-level').getAttribute('aria-label'), 'Capability level to configure: Operator');
+    await page.evaluate(() => { document.querySelector('.save-pill').dataset.marker = 'kept'; });
+    await page.locator('.save-pill-save').click();
     await waitForChart(page, '1,400 tokens');
     assert.deepEqual(await puts(), ['/agents/a/capability-levels/operator']);
-    await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+    await pillShows(page, 0);
+    assert.equal(await page.locator('.save-pill[data-marker="kept"]').count(), 1, 'the pill stays through a save');
     assert.equal(await page.evaluate(() => performance.timeOrigin), baseline.origin, 'browser page must not reload');
     assert.equal(await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').checked), false);
     // Another level draws that level: the hero, the hint and a change all name it.
-    await page.locator('.save-shelf-level select').selectOption('visitor');
+    await pickLevel(page, 'Visitor');
     await page.waitForFunction(() => /Editing level: Visitor/.test(document.querySelector('.v3-abilities-page').textContent));
     await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').click());
-    await count.waitFor();
-    await count.click();
-    assert.match(await page.locator('.save-shelf-list').textContent(), /^Visitor: /);
+    await pillShows(page, 1);
+    await openChanges(page);
+    assert.match(await page.locator('.save-pill-list').textContent(), /^Visitor: /);
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));
@@ -209,53 +216,52 @@ test('a Save refused part way lists only what is not saved, and Save again sends
       await page.goto('http://127.0.0.1:' + server.address().port + '/');
       await waitForChart(page, '1,000 tokens');
       const toggle = () => page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').click());
-      const count = page.locator('.save-shelf-count');
-      const save = page.locator('.save-shelf').getByRole('button', { name: 'Save', exact: true });
+      const save = page.locator('.save-pill-save');
       await toggle();
-      await page.locator('.save-shelf-level select').selectOption('visitor');
+      await pickLevel(page, 'Visitor');
       await page.waitForFunction(() => /Editing level: Visitor/.test(document.querySelector('.v3-abilities-page').textContent));
       await toggle();
-      await page.waitForFunction(() => /2 unsaved changes/.test(document.querySelector('.save-shelf-count').textContent));
+      await pillShows(page, 2);
       await page.evaluate(() => window.fixture.refuse('visitor'));
       await save.click();
-      await page.waitForFunction(() => /Visitor is not available/.test(document.querySelector('.save-shelf-result')?.textContent));
-      assert.match(await count.textContent(), /1 unsaved change/);
-      await count.click();
-      assert.match(await page.locator('.save-shelf-list').textContent(), /^Visitor: /);
-      const box = await page.locator('.save-shelf').boundingBox();
-      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the bar fits: ' + JSON.stringify(box));
+      await saysResult(page, 'Visitor is not available');
+      assert.equal(await pillCount(page), 1);
+      await openChanges(page);
+      assert.match(await page.locator('.save-pill-list').textContent(), /^Visitor: /);
+      const box = await page.locator('.save-pill').boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, 'the pill fits: ' + JSON.stringify(box));
       await save.click();
-      await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+      await pillShows(page, 0);
       assert.ok((await page.evaluate(() => window.fixture.visitor())).ability_exposure.web_access);
       assert.match(await page.locator('.v3-ability-status').textContent(), /^Saved\./);
-      // Someone else changes the same item while this change waits: it is not sent, and the bar says so.
+      // Someone else changes the same item while this change waits: it is not sent, and the pill says so.
       await toggle();
-      await count.waitFor();
+      await pillShows(page, 1);
       await page.evaluate(() => window.fixture.elsewhere('on_request'));
       await save.click();
-      await page.waitForFunction(() => /Someone else changed/.test(document.querySelector('.save-shelf-result')?.textContent));
+      await saysResult(page, 'Someone else changed');
       assert.equal(await page.evaluate(() => window.fixture.visitor().ability_exposure.web_access), 'on_request');
-      await count.click();
-      assert.match(await page.locator('.save-shelf-list').textContent(), /changed by someone else meanwhile, now: on request/);
+      await openChanges(page);
+      assert.match(await page.locator('.save-pill-list').textContent(), /changed by someone else meanwhile, now: on request/);
       assert.match(await page.locator('.v3-ability-status').textContent(), /^Saved, except/);
-      const held = await page.locator('.save-shelf').boundingBox();
-      assert.ok(held.x >= 0 && held.x + held.width <= viewport.width, 'the bar fits: ' + JSON.stringify(held));
+      const held = await page.locator('.save-pill-popover:not([inert])').boundingBox();
+      assert.ok(held.x >= 0 && held.x + held.width <= viewport.width, 'the pill fits: ' + JSON.stringify(held));
       if (process.env.SHOT_DIR) await page.screenshot({path: process.env.SHOT_DIR + '/held-' + viewport.width + '.png'});
-      await page.locator('.save-shelf-undo').click();
-      await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+      await page.locator('.save-pill-undo').click();
+      await pillShows(page, 0);
       // Found by a re-read instead: the switch shows the present value, and one press chooses again.
       const checked = () => page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').checked);
       await toggle();
-      await page.waitForFunction(() => document.querySelector('.save-shelf-count').textContent === '1 unsaved change');
+      await pillShows(page, 1);
       assert.equal(await checked(), false);
       await page.evaluate(() => { window.fixture.elsewhere('loaded'); window.fixture.slowMain(); });
       await page.getByRole('button', { name: 'Reload abilities' }).click();
-      await page.waitForFunction(() => /Someone else changed/.test(document.querySelector('.save-shelf-result')?.textContent));
+      await saysResult(page, 'Someone else changed');
       assert.equal(await checked(), true, 'the present value');
       await toggle();
-      await page.waitForFunction(() => document.querySelector('.save-shelf-result').textContent === '');
+      await page.waitForFunction(() => !document.querySelector('.save-pill-result')?.textContent);
       await save.click();
-      await page.waitForFunction(() => document.querySelector('.save-shelf-count')?.hidden === true);
+      await pillShows(page, 0);
       assert.equal(await page.evaluate(() => window.fixture.visitor().ability_exposure.web_access), 'off');
       await page.close();
     }

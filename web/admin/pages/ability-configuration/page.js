@@ -1,12 +1,12 @@
 // Ability configuration: administrators edit the app's own ability source files (groups,
 // manifests, skills and tool definitions) as drafts, then Save them as one release from the shared
-// save shelf. Gated by web/admin/.
+// save pill. Gated by web/admin/.
 
 import { api } from '../../../shell/api.js';
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpageLinks, createSubpageList, createSubpage } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
-import { buildAbilityDefaultsPanels, buildAppDefaultsShelf, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults } from './app-defaults.js';
+import { buildAbilityDefaultsPanels, buildAppDefaultsPill, buildGroupDefaultsPanel, buildToolDefaultsPanel, createAppDefaults } from './app-defaults.js';
 import { notYetAvailable } from '../../../pages/agent/abilities/policy.js';
 
 export const meta = { title: 'Ability configuration' };
@@ -25,7 +25,7 @@ const groupHint = group => {
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url,
-    { css: ['page.css', '../../../pages/agent/abilities/ability-table.css', '../../../components/save-shelf/save-shelf.css', '../../../components/page-search/page-search.css'] });
+    { css: ['page.css', '../../../pages/agent/abilities/ability-table.css', '../../../components/save-pill/save-pill.css', '../../../components/page-search/page-search.css'] });
   return renderAbilityConfiguration(mount);
 }
 
@@ -101,9 +101,10 @@ async function renderAbilityConfiguration(host) {
     }
   }
   page.append(status);
-  // The shelf goes last so it can stick to the bottom of the page's column.
-  head.append(buildAppDefaultsShelf(app, page, { onStatus: message => { status.textContent = message; } }), reload);
   host.replaceChildren(page);
+  // The pill looks for the page column to float in, so the page is on screen first.
+  const names = new Map((data.abilities || []).flatMap(ability => [[ability.group || 'Other', ability.group_name || ability.group || 'Other'], [ability.id, ability.name]]));
+  head.append(buildAppDefaultsPill(app, page, { onStatus: message => { status.textContent = message; }, names }), reload);
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();
   // A group row is the group; its ability rows are what a search shows as results.

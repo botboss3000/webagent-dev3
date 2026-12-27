@@ -2,7 +2,7 @@
 // The Models page at a member level below Operator: which of the agent's models that level may use,
 // what its chats start on (also per chat mode) and its highest effort. Operators have the agent's own
 // setup, which the rest of the page edits. The choices are the `model_levels` document
-// (docs/model-assignment.md, Models per member level); they wait in the page's save bar.
+// (docs/model-assignment.md, Models per member level); they wait in the page's save pill.
 import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
 import {diffPaths, draftPatch, getAt, setAt} from '../../../components/appearance-rows/appearance-model.js';
 import {above, levelEntries} from './level-rules.js';

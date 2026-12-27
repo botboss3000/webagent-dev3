@@ -249,16 +249,6 @@
 }
 .agent-look .look-jobs-hint { margin: -4px 0 10px; font-size: 13px; color: var(--look-muted); }
 
-/* ── Save shelf: a rounded bar floating over the page's bottom edge ─────── */
-.agent-look .save-shelf {
-  border: 0;
-  border-radius: var(--look-radius) var(--look-radius) 0 0;
-  background: color-mix(in oklab, var(--bg-elev) 92%, var(--fg-1));
-  box-shadow: 0 -18px 40px -24px rgba(var(--shadow-rgb), calc(0.7 * var(--shadow-strength, 1))),
-    0 0 0 var(--border-width, 1px) var(--look-card-ring);
-}
-.agent-look .save-shelf-btn { min-height: 40px; padding: 0 18px; border-radius: var(--r-pill); }
-
 /* ── Phone ────────────────────────────────────────────────────────── */
 @container agent-look (max-width: 640px) {
   /* A query can't restyle its own container, so the narrow sizes go on its children. */
