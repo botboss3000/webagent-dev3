@@ -338,7 +338,7 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
   /** A menu over the host's list, at its top right; any press outside it closes it. The list is itself in a
    *  popover, and only one opens at a time, so this one is the popover's surface placed here. */
   function float(menu) {
-    const box = el('div', 'popover is-open'); box.append(menu);
+    const box = el('div', 'popover is-open'); box.dataset.overPopover = ''; box.append(menu);
     void popoverStyle();
     wearLook(box, host, 'popup');
     document.body.append(box);

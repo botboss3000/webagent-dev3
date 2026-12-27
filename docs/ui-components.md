@@ -97,8 +97,10 @@ magnifier, clear button and Escape are always the same. `page-search` is that fi
 `openPopover` (`web/components/popover/popover.js`) opens every floating panel: it keeps it on the screen and
 above a phone's keyboard, closes it, and gives it the look of what opened it. Never place a panel by hand.
 A menu inside it uses the `popover-menu` rows listed at the top of the menu part of `popover.css`; a page adds
-no row style of its own. One popover is open at a time. `session-menu` and `control-popover-panel` are finished
-pieces built on it. Test: `web/components/popover/popover.browser.test.mjs`.
+no row style of its own. One popover is open at a time. With `closeOnScroll` it closes once a scroll moves the row
+it belongs to; a scroll elsewhere, such as a chat following a new message, leaves it open. A menu that must sit over an
+open popover carries `data-over-popover`, so pressing it does not close the popover. `session-menu` and
+`control-popover-panel` are finished pieces built on it. Test: `web/components/popover/popover.browser.test.mjs`.
 
 ## Whose look a floating panel takes
 

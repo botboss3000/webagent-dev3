@@ -11,7 +11,8 @@
 //
 // placement: 'above' (default), 'below', or 'auto' (the side of the anchor that holds it, else the roomier
 // one, no taller than the room there); with a point it opens at the pointer.
-// closeOnScroll: scrolling the page behind closes it, unless a field inside is being typed in.
+// closeOnScroll: closes once a scroll has moved its anchor (or what is under the point), unless a field
+// inside is being typed in. A scroll elsewhere, such as a chat following a new message, leaves it open.
 // A menu's rows are the `popover-menu` markup listed in popover.css; never draw rows of your own.
 // width: px cap, or null to size to the content. Returns { element, place, close };
 // call place() after changing the content's size.
@@ -42,6 +43,8 @@ export function openPopover({ anchor = null, point = null, from = null, content,
   // frame for the panel (web/embed/embed-app.js) and the chat moves inside it.
   const under = point ? document.elementFromPoint(point.x, point.y) : null;
   const opened = under?.getBoundingClientRect();
+  const held = anchor || under;
+  let placedAt = null;   // where `held` was when the panel was last placed
   wearLook(element, from || anchor || under, 'popup');
   document.body.append(element);
 
@@ -50,6 +53,7 @@ export function openPopover({ anchor = null, point = null, from = null, content,
   const clamp = (value, size, limit) => Math.max(12, Math.min(value, limit - size - 12));
   // Positions the panel beside its anchor (or point) for the current viewport.
   const place = () => {
+  placedAt = held?.getBoundingClientRect();
   if (placement === 'auto' && !point) {
     const rect = anchor.getBoundingClientRect();
     const under = window.innerHeight - rect.bottom - 24, over = rect.top - 24;
@@ -96,8 +100,8 @@ export function openPopover({ anchor = null, point = null, from = null, content,
   const outside = (event) => {
     if (element.contains(event.target) || anchor?.contains(event.target)) return;
     // A dropdown's list (config-controls createSelect) floats on the body: a press in it belongs
-    // to a control inside the panel, so the panel stays open.
-    if (event.target.closest?.('.ctl-select-panel')) return;
+    // to a control inside the panel, so the panel stays open. So does a press in a menu placed over the panel.
+    if (event.target.closest?.('.ctl-select-panel, [data-over-popover]')) return;
     if (event.button === 0) {
       event.preventDefault();
       document.addEventListener('click', swallow, { capture: true, once: true });
@@ -118,6 +122,10 @@ export function openPopover({ anchor = null, point = null, from = null, content,
   };
   const scrolled = (event) => {
     const active = document.activeElement;
+    if (held?.isConnected) {
+      const now = held.getBoundingClientRect();
+      if (!event.target.contains(held) || Math.hypot(now.left - placedAt.left, now.top - placedAt.top) < 4) return;
+    }
     if (element.contains(event.target) || event.target.closest?.('.ctl-select-panel') || (active?.matches?.('input, textarea') && element.contains(active))) return;
     popover.close();
   };

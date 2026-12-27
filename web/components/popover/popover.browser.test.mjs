@@ -1,5 +1,5 @@
 // The one floating panel: it picks the side with room, lets a field inside take the press, closes on a
-// scroll behind it or an outside press, and is switched off while it fades.
+// scroll that moves its anchor or an outside press, and is switched off while it fades.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
@@ -13,7 +13,7 @@ test('a popover stays on screen, takes typing and closes', async () => {
   const server = http.createServer(async (request, response) => {
     const name = new URL(request.url, 'http://x').pathname;
     if (name === '/') { response.setHeader('content-type', 'text/html'); response.end(`<!doctype html><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css">
-      <body style="margin:0;height:3000px"><button id="top" style="position:fixed;top:10px;left:300px">Top</button><button id="low" style="position:fixed;bottom:10px;left:10px">Low</button></body>`); return; }
+      <body style="margin:0;height:3000px"><button id="top" style="position:fixed;top:10px;left:300px">Top</button><button id="low" style="position:fixed;bottom:10px;left:10px">Low</button><div id="list" style="position:fixed;top:300px;left:10px;height:90px;width:200px;overflow:auto"><button id="row">Row</button><div style="height:600px"></div></div><div id="chat" style="position:fixed;top:300px;right:10px;height:90px;width:100px;overflow:auto"><div style="height:600px"></div></div></body>`); return; }
     const file = path.resolve(root, '.' + name);
     try { if (!file.startsWith(root + '/web/')) throw Error('outside'); const body = await readFile(file); response.setHeader('content-type', TYPES[path.extname(file)] || 'text/plain'); response.end(body); } catch { response.statusCode = 404; response.end(); }
   });
@@ -49,8 +49,20 @@ test('a popover stays on screen, takes typing and closes', async () => {
 
       await open('low');
       assert.equal(await page.locator('.popover').getAttribute('data-placement'), 'above'); assert.ok(await inside());
-      await page.evaluate(() => scrollTo(0, 90)); await page.locator('.popover').waitFor({state: 'detached'});
-      assert.equal(await page.evaluate(() => window.closings), 2, 'a scroll behind it closes it');
+      await page.keyboard.press('Escape'); await page.locator('.popover').waitFor({state: 'detached'});
+
+      // Its list was scrolled just before the press, so that scroll's event arrives with the menu open.
+      await page.evaluate(() => { document.getElementById('list').scrollTop = 6; });
+      await open('row');
+      await page.evaluate(() => { document.getElementById('chat').scrollTop = 200; }); await page.waitForTimeout(80);
+      assert.equal(await page.locator('.popover.is-open').count(), 1, 'a scroll elsewhere, such as the chat, leaves it open');
+      await page.evaluate(() => { document.getElementById('list').dispatchEvent(new Event('scroll')); });
+      assert.equal(await page.locator('.popover.is-open').count(), 1, 'a scroll that did not move its row leaves it open');
+      await page.evaluate(() => { const over = document.createElement('button'); over.id = 'over'; over.dataset.overPopover = ''; over.style.cssText = 'position:fixed;top:0;left:0;z-index:99999'; over.onclick = () => { window.overPressed = true; }; document.body.append(over); });
+      await page.locator('#over').click({force: true});
+      assert.deepEqual([await page.evaluate(() => window.overPressed), await page.locator('.popover.is-open').count()], [true, 1], 'a menu over the panel takes its first press');
+      await page.evaluate(() => { document.getElementById('list').scrollTop = 40; }); await page.locator('.popover').waitFor({state: 'detached'});
+      assert.equal(await page.evaluate(() => window.closings), 3, 'a scroll that moves its row closes it');
       assert.deepEqual(errors, []);
       await page.close();
     }
