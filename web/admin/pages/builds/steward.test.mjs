@@ -48,4 +48,7 @@ test('repeats count per rule, most recurring first, zeros dropped', () => {
   // #406: the two problems the Steward card now shows.
   assert.equal(ruleLabel('helper_outdated'), 'Host helper out of date');
   assert.equal(ruleLabel('install_uncommitted'), 'Broker install not released');
+  // 12-27: the broker's own faults, and a release only the user can let go on.
+  assert.deepEqual(['audit_question', 'test_by_chance', 'release_fault', 'closeout_stuck'].map(ruleLabel),
+    ['Audit needs your answer', 'Broker test fails by chance', 'Broker fault in a release', 'Release not closed']);
 });

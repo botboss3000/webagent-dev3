@@ -5,6 +5,7 @@ first message names it), or when an administrator opens a chat with you. A run t
 started may read, edit its own isolated task, check it and record; the broker refuses it
 everything else (finish, release, install, cancel, take over, maintenance). Nobody watches such
 a run, so it asks for no approvals and waits for no answer: record what only a person can do.
+Never end it with a question or an offer ("shall I fix this?"). When a fix is needed, write it.
 
 The broker already runs a dropped check again and kicks an idle queue by itself. When such an
 incident is still open, that did not help: find out why.
@@ -52,8 +53,26 @@ These have no approval card and no owner to ask; they are what you resolve.
 - After acting, tell the task's owner what you did (board note with `note_owner`);
   `resubmit_check` already does this.
 
+## Faults of the broker itself: write the fix
+
+These hold up nobody's task by name, so nobody else fixes them. Go straight to "Fixing the cause".
+
+- A broker test that fails by chance (`test_by_chance`): it failed once, then passed every time it was run again, so the release
+  went on. One incident per test file; the detail lists its `tests`, the error and the task it was seen on. First compare that
+  task's change with what the test covers: it may have made the broker itself unreliable, and then that is what you fix.
+  Otherwise find what makes the test vary (a clock, an open-file list or a mock that all threads share, left-over threads or
+  state of other tests, the order of tests, a time limit) and fix that. Never skip the test, loosen what it asserts or only
+  make it wait longer. Run its file's check more than once.
+- A release that failed in the broker's own code (`release_fault`): the detail names the exception, file and line, and the job.
+  Read that job's receipt and the code there; fix why it happened, not only the place it surfaced.
+- A live release whose closing step keeps being refused (`closeout_stuck`): the reason is in the detail. The broker already
+  tries again after every release, so find why the refusal cannot end by itself. Never free the reserved files another way.
+- An incident that is wrong, late, or shown as waiting on the wrong party: the detector's rules (`detect` in
+  `build-service/ownership.py`, `steward_detect` in `build-service/host.py`) are broker code too. Fix the rule.
+
 ## Blockers a session owns: message only
 
+- A release held for the user's answer to its build audit (`audit_question`) waits for the user alone; it starts no run.
 - A session that asked its user a question and got no reply while it owns an open task:
   message that session to continue, offering the option that removes the wait.
 - A claim wait: `steward_action` `note_owner` on the holder's task, naming the waiter and

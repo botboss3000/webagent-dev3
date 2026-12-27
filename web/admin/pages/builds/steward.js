@@ -22,6 +22,10 @@ export const RULE_LABELS = {
   install_uncommitted: 'Broker install not released',
   audit_paused: 'Build auditors paused',
   late_audit_fault: 'Fault found after release',
+  audit_question: 'Audit needs your answer',
+  test_by_chance: 'Broker test fails by chance',
+  release_fault: 'Broker fault in a release',
+  closeout_stuck: 'Release not closed',
 };
 
 // A rule's plain label; unknown rules show their own name.
