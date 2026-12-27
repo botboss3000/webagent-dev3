@@ -448,7 +448,7 @@ function renderGitPanel(rootEl) {
   if (_state.err && !_state.status) {
     body.innerHTML = renderRepoSelector() +
       `<div class="fg-error fg-click-copy">${_esc(_state.err)}</div>
-      <button class="fg-btn" data-act="retry">Retry</button>`;
+      <button class="btn btn-sm" data-act="retry">Retry</button>`;
     const r = body.querySelector('[data-act="retry"]');
     if (r) r.addEventListener('click', () => refreshGit(rootEl, { remote: true }));
     wireRepoSelector(rootEl);
@@ -563,7 +563,7 @@ function renderRepoForm() {
     ? `<input type="text" id="fg-repo-f-folder" class="fg-input" value="${folder}" autocomplete="off" disabled title="This app's own folder — fixed">`
     : `<div class="fg-repo-folder-row">
         <input type="text" id="fg-repo-f-folder" class="fg-input" placeholder="Local folder path…" value="${folder}" autocomplete="off" data-lpignore="true">
-        <button type="button" class="fg-btn fg-repo-browse-btn" id="fg-repo-browse-btn" title="Browse folders on this computer">Browse…</button>
+        <button type="button" class="btn btn-sm fg-repo-browse-btn" id="fg-repo-browse-btn" title="Browse folders on this computer">Browse…</button>
       </div>
       <div class="fg-repo-browser" id="fg-repo-browser" hidden></div>`;
   return `
@@ -602,8 +602,8 @@ function renderRepoForm() {
       <input type="text" id="fg-repo-f-user-name" class="fg-input" placeholder="Git user name (e.g. Your Name)" value="${gitUserName}" autocomplete="off" data-lpignore="true">
       <input type="text" id="fg-repo-f-user-email" class="fg-input" placeholder="Git user email (e.g. you@example.com)" value="${gitUserEmail}" autocomplete="off" data-lpignore="true">
       <div class="fg-repo-form-actions">
-        <button type="button" class="fg-btn fg-btn-primary" id="fg-repo-save-btn">${saveLbl}</button>
-        <button type="button" class="fg-btn" id="fg-repo-cancel-btn">Cancel</button>
+        <button type="button" class="btn btn-sm btn-primary" id="fg-repo-save-btn">${saveLbl}</button>
+        <button type="button" class="btn btn-sm" id="fg-repo-cancel-btn">Cancel</button>
       </div>
       <div id="fg-repo-form-result" class="fg-result" hidden></div>
     </div>
@@ -808,7 +808,7 @@ async function loadFolderBrowser(rootEl, path) {
     <div class="fg-repo-browser-path" title="${_esc(_repoBrowsePath)}">${_esc(_repoBrowsePath)}</div>
     <div class="fg-repo-browser-list">${up}${list || '<div class="fg-repo-browser-empty">No sub-folders here</div>'}</div>
     <div class="fg-repo-browser-actions">
-      <button type="button" class="fg-btn fg-btn-primary fg-repo-browser-use">Use this folder</button>
+      <button type="button" class="btn btn-sm btn-primary fg-repo-browser-use">Use this folder</button>
     </div>`;
   browser.querySelectorAll('.fg-repo-browser-item').forEach((it) => {
     it.addEventListener('click', (e) => { e.stopPropagation(); loadFolderBrowser(rootEl, it.dataset.path); });
@@ -914,10 +914,10 @@ function renderCommitButtons(s) {
     ? 'Commit & push now — auto-writes the note, safety-checks, commits & pushes instantly'
     : 'Nothing to commit or push';
   return `
-    <button class="fg-btn" id="fg-commit-btn" ${enabled ? '' : 'disabled'} title="Save changes locally — commits everything, auto-writes the note, and does not push">
+    <button class="btn btn-sm" id="fg-commit-btn" ${enabled ? '' : 'disabled'} title="Save changes locally — commits everything, auto-writes the note, and does not push">
       <i data-lucide="check" class="lucide-icon"></i> Commit
     </button>
-    <button class="fg-btn" id="fg-sc-star-btn" ${starEnabled ? '' : 'disabled'} title="${starTitle}" aria-label="Commit and push now">
+    <button class="btn btn-sm" id="fg-sc-star-btn" ${starEnabled ? '' : 'disabled'} title="${starTitle}" aria-label="Commit and push now">
       <i data-lucide="star" class="lucide-icon"></i> Commit &amp; Push
     </button>
   `;
@@ -928,12 +928,12 @@ function renderSyncSection(s) {
     <div class="fg-section fg-sync">
       ${renderCommitButtons(s)}
       ${s.has_remote ? `
-        <button class="fg-btn" id="fg-pull-btn" title="Pull current branch"><i data-lucide="arrow-up" class="lucide-icon"></i> Pull</button>
-        <button class="fg-btn" id="fg-push-btn" title="Push current branch"><i data-lucide="arrow-down" class="lucide-icon"></i> Push</button>
-        <button class="fg-btn" id="fg-merge-btn" title="Merge another branch into the current branch"><i data-lucide="git-merge" class="lucide-icon"></i> Merge…</button>
+        <button class="btn btn-sm" id="fg-pull-btn" title="Pull current branch"><i data-lucide="arrow-up" class="lucide-icon"></i> Pull</button>
+        <button class="btn btn-sm" id="fg-push-btn" title="Push current branch"><i data-lucide="arrow-down" class="lucide-icon"></i> Push</button>
+        <button class="btn btn-sm" id="fg-merge-btn" title="Merge another branch into the current branch"><i data-lucide="git-merge" class="lucide-icon"></i> Merge…</button>
         ${renderReleaseButton()}
       ` : ''}
-      <button class="fg-btn fg-refresh-btn" id="fg-refresh-btn" title="Refresh Git Control — re-check recent changes and reload the commit graph" aria-label="Refresh Git Control"><i data-lucide="refresh-cw" class="lucide-icon"></i></button>
+      <button class="btn btn-sm fg-refresh-btn" id="fg-refresh-btn" title="Refresh Git Control — re-check recent changes and reload the commit graph" aria-label="Refresh Git Control"><i data-lucide="refresh-cw" class="lucide-icon"></i></button>
       <div class="fg-merge-menu" id="fg-merge-menu" hidden role="listbox" aria-label="Pick branch to merge in">
         <div class="fg-branch-menu-loading">Loading branches…</div>
       </div>
@@ -972,7 +972,7 @@ function renderGraphSection(s, g, graphErr) {
       ${branchBar}
       <div class="fg-section-title">Commit graph <span class="fg-graph-hint">(all branches)</span></div>
       <div class="fg-graph-list">
-        <div class="fg-error fg-click-copy">${_esc(graphErr)} <button class="fg-btn" data-act="retry-graph">Retry</button></div>
+        <div class="fg-error fg-click-copy">${_esc(graphErr)} <button class="btn btn-sm" data-act="retry-graph">Retry</button></div>
       </div>
     </div>`;
   }

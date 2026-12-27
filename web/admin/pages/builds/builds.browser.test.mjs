@@ -75,7 +75,7 @@ const server=http.createServer(async(req,res)=>{
   res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+
    '<link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">'+
    // The app shell's own stylesheets (web/index.html), so the page is checked with its real styles.
-   '<link rel="stylesheet" href="/web/boot/boot.css"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/scrollbars/scrollbars.css"><link rel="stylesheet" href="/web/shell/shell.css"><link rel="stylesheet" href="/web/components/page-compat/page-compat.css"><link rel="stylesheet" href="/web/components/models/models-base.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/model-menu.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/models/delete-control.css"><link rel="stylesheet" href="/web/components/search-field/search-field.css"><link rel="stylesheet" href="/web/components/plan-panel/plan-panel.css"><link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><link rel="stylesheet" href="/web/content/content.css"><link rel="stylesheet" href="/web/components/badge/badge.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/card/card.css"><link rel="stylesheet" href="/web/components/confirm-dialog/confirm-dialog.css"><link rel="stylesheet" href="/web/components/grid/grid.css"><link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/header/header.css"><link rel="stylesheet" href="/web/chat/controls/session-title/session-title.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><link rel="stylesheet" href="/web/chat/controls/session-dropdown/row.css"><link rel="stylesheet" href="/web/chat/composer-above.css"><link rel="stylesheet" href="/web/chat/composer/composer.css"><link rel="stylesheet" href="/web/chat/controls/input/input.css"><link rel="stylesheet" href="/web/components/refresh/refresh.css"><link rel="stylesheet" href="/web/components/sidebar-button/sidebar-button.css"><link rel="stylesheet" href="/web/components/control-box/control-box.css"><link rel="stylesheet" href="/web/components/press/press.css">'+
+   '<link rel="stylesheet" href="/web/boot/boot.css"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/scrollbars/scrollbars.css"><link rel="stylesheet" href="/web/shell/shell.css"><link rel="stylesheet" href="/web/components/page-compat/page-compat.css"><link rel="stylesheet" href="/web/components/models/models-base.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/model-menu.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/models/delete-control.css"><link rel="stylesheet" href="/web/components/search-field/search-field.css"><link rel="stylesheet" href="/web/components/plan-panel/plan-panel.css"><link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><link rel="stylesheet" href="/web/content/content.css"><link rel="stylesheet" href="/web/components/badge/badge.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/card/card.css"><link rel="stylesheet" href="/web/components/confirm-dialog/confirm-dialog.css"><link rel="stylesheet" href="/web/components/grid/grid.css"><link rel="stylesheet" href="/web/components/list/list.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/header/header.css"><link rel="stylesheet" href="/web/chat/controls/session-title/session-title.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><link rel="stylesheet" href="/web/chat/controls/session-dropdown/row.css"><link rel="stylesheet" href="/web/chat/composer-above.css"><link rel="stylesheet" href="/web/chat/composer/composer.css"><link rel="stylesheet" href="/web/chat/controls/input/input.css"><link rel="stylesheet" href="/web/components/refresh/refresh.css"><link rel="stylesheet" href="/web/components/control-box/control-box.css"><link rel="stylesheet" href="/web/components/press/press.css">'+
    '<link rel="stylesheet" href="/web/components/option-list/option-list.css">'+
    '<link rel="stylesheet" href="/web/components/config-controls/config-controls.css">'+
    '<link rel="stylesheet" href="/web/components/config-rows/config-rows.css">'+
@@ -110,7 +110,7 @@ const auditStyle=page=>page.evaluate(()=>{
  const rows=[...document.querySelectorAll('#tab-builds .build-auditors .cfr-row')];
  const choices=[...document.querySelectorAll('#tab-builds .build-auditors .ctl-choice')];
  const selects=[...document.querySelectorAll('#tab-builds .build-auditors select')];
- const save=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary');
+ const save=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary');
  // Each control is scrolled into view first, so what stands above it never pushes it off screen.
  const box=element=>{element.scrollIntoView({block:'center'});const r=element.getBoundingClientRect();return {left:r.left,right:r.right,top:r.top,bottom:r.bottom,width:r.width,height:r.height,
   hit:(()=>{const x=r.left+r.width/2,y=r.top+r.height/2;const found=document.elementFromPoint(x,y);return found===element||element.contains(found);})()};};
@@ -147,7 +147,7 @@ try{
    assert.equal((await heading()).open,true);
    // With the app's real styles: the Save button's label shows, every heading and help line starts on one edge,
    // and help lines wrap instead of ending in "…".
-   const look=await page.evaluate(()=>{const save=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary');const c=getComputedStyle(save);
+   const look=await page.evaluate(()=>{const save=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary');const c=getComputedStyle(save);
      const left=e=>Math.round(e.getBoundingClientRect().left);const rows=[...document.querySelectorAll('#tab-builds .build-auditors .cfr-row')];
      return {label:save.textContent.trim(),fg:c.color,bg:c.backgroundColor,visible:save.getBoundingClientRect().width>0,
       names:rows.map(r=>left(r.querySelector('.ac-ability-name'))),hints:rows.map(r=>r.querySelector('.ac-ability-desc')).filter(Boolean).map(left),
@@ -213,7 +213,7 @@ try{
     return a?{text:a.textContent,href:a.getAttribute('href')}:null;});
    assert.deepEqual(sessionLink,{text:'Owner chat',href:'/app?session_id=sess-owner-1'});
    // Save is disabled until a choice changes.
-   assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
+   assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .btn-primary').isDisabled(),true);
    // None turns build audits Off and allows only Off; choosing the agent again leaves them Off.
    await choose(page,0,'');
    assert.deepEqual(await modes(page),{count:3,checked:'off',disabled:['report','blocking']});
@@ -222,19 +222,19 @@ try{
    assert.deepEqual(await modes(page),{count:3,checked:'off',disabled:[]});
    // Blocking, saved: the whole setting with the digest it was read at and the CSRF token; retired roles empty.
    await pick(page,'blocking');
-   const savePoint=await page.evaluate(()=>{const b=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary');
+   const savePoint=await page.evaluate(()=>{const b=document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary');
     b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
-   if(mobile)await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click());
+   if(mobile)await page.evaluate(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-bar .btn-primary').click());
    else await page.mouse.click(savePoint.x,savePoint.y);
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.deepEqual(puts,[{body:{expected_digest:'digest-1',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'aud-a',steward:'',report:'',auditor:'aud-a'}},csrf:'fixture-csrf'}]);
    head=await heading();
    assert.match(head.text,/1\/2 enabled · build audits: Blocking/);
    assert.equal(head.unsaved,false);
-   assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').isDisabled(),true);
+   assert.equal(await page.locator('#tab-builds .build-auditors .cfr-form-bar .btn-primary').isDisabled(),true);
    // Off, saved with the next digest: nothing runs, the agent is kept.
    await pick(page,'off');
-   await page.locator('#tab-builds .build-auditors .cfr-form-bar .ac-btn-primary').click();
+   await page.locator('#tab-builds .build-auditors .cfr-form-bar .btn-primary').click();
    await page.waitForFunction(()=>document.querySelector('#tab-builds .build-auditors .cfr-form-state')?.textContent==='Saved');
    assert.equal(puts.length,2);
    assert.deepEqual(puts[1].body,{expected_digest:'digest-2',config:{_instructions:'Auditor roles for the build audit pipeline.',prebuild:'',steward:'',report:'',auditor:'aud-a'}});

@@ -173,8 +173,7 @@
 .agent-look .look-card .ac-model-search-wrap .ac-model-search-field { border-bottom-color: var(--look-card-ring); }
 .agent-look .look-card .ac-model-search-wrap .ac-model-search-field > .ac-input { padding-left: 14px; }
 .agent-look .look-card .ac-hint { color: var(--look-muted); }
-.agent-look .ac-btn { border-radius: var(--r-pill); }
-.agent-look .ac-btn-primary { font-weight: 600; }
+.agent-look { --btn-radius: var(--r-pill); }
 .agent-look .conn-toggle:checked + .conn-toggle-track { background: var(--accent); border-color: var(--accent); }
 .agent-look .conn-toggle:checked + .conn-toggle-track::after { background: var(--bg-0); }
 

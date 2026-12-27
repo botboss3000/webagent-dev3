@@ -1018,7 +1018,7 @@ body.page-full-bleed .content-body {
   padding-inline: var(--nav-pad-x);
 }
 
-.account-panel .account-sign-in .cfr-form-bar .ac-btn-primary,
+.account-panel .account-sign-in .cfr-form-bar .btn-primary,
 .account-panel .account-sign-in .account-sign-in-toggle,
 .account-panel .account-sign-in .account-sign-in-passkey {
   padding-inline: 8px;

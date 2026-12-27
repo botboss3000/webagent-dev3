@@ -7,7 +7,7 @@ export function mountSharedChat({ statusHost, client, people, guard }) {
   let busy = false;
   const help = document.createElement('button');
   help.type = 'button';
-  help.className = 'ac-btn chat-shared-control';
+  help.className = 'btn chat-shared-control';
   help.dataset.headerControl = 'request_help';
   help.textContent = 'Request help';
   help.disabled = true;

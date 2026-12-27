@@ -295,7 +295,7 @@ export async function renderAbilities(host, send, options) {
     { figureFor: name => tokenFigure('slot:' + name) }) : null;
   if (host._abilityGeneration !== generation) return;
   // Reload sits with the level selector so it is reachable without scrolling the whole list.
-  const reload = node('button', 'ac-btn ac-btn-sm', 'Reload abilities');
+  const reload = node('button', 'btn btn-sm', 'Reload abilities');
   reload.type = 'button';
   reload.onclick = () => rerender({ administratorNotice: '' }).catch(error => { status.textContent = error.message; });
   overview.querySelector('[data-tier-selector]').replaceChildren(node('div', 'ac-hint', canManage

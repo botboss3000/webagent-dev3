@@ -14,7 +14,7 @@
 
 import { api } from '../../shell/api.js';
 import { cachedFirstPage, refreshFirstPage, sessionPage } from './shelf-pages.js';
-import { createActionButton } from '../../components/action-button/action-button.js';
+import { createButton } from '../../components/button/button.js';
 import { createExpandingComposer } from '../../components/expanding-composer/expanding-composer.js';
 import { openPopover } from '../../components/popover/popover.js';
 import { bindSessionMenu, mutateSession, renameInline, rowActions } from '../../components/session-menu/session-menu.js';
@@ -77,9 +77,9 @@ function swipeFrameFor(item, row, order, { pin, rename, archive }) {
   const actions = document.createElement('div');
   actions.className = 'chat-shelf-swipe-actions';
   const make = {
-    pin: () => createActionButton({ label: item.pinned ? 'Unpin' : 'Pin', iconHtml: icon('pin', 18), stacked: true, className: 'chat-shelf-swipe-btn is-pin', onPress: () => pin(wrap) }),
-    rename: () => createActionButton({ label: 'Rename', iconHtml: icon('pencil', 18), stacked: true, className: 'chat-shelf-swipe-btn is-rename', onPress: () => rename(wrap) }),
-    archive: () => createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), stacked: true, tone: 'danger', confirm: 'Archive?', className: 'chat-shelf-swipe-btn is-archive', onPress: () => archive(wrap) }),
+    pin: () => createButton({ size: 'lg', label: item.pinned ? 'Unpin' : 'Pin', iconHtml: icon('pin', 18), stacked: true, className: 'chat-shelf-swipe-btn is-pin', onPress: () => pin(wrap) }),
+    rename: () => createButton({ size: 'lg', label: 'Rename', iconHtml: icon('pencil', 18), stacked: true, className: 'chat-shelf-swipe-btn is-rename', onPress: () => rename(wrap) }),
+    archive: () => createButton({ size: 'lg', label: 'Archive', iconHtml: icon('archive', 18), stacked: true, kind: 'danger', confirm: 'Archive?', className: 'chat-shelf-swipe-btn is-archive', onPress: () => archive(wrap) }),
   };
   for (const id of rowActions(item, order).filter((id) => make[id]).slice(0, MOST_SWIPE)) {
     const button = make[id]();

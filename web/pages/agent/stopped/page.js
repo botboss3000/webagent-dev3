@@ -44,7 +44,7 @@ export function renderStopped(host, request, row, reload) {
     card.append(text('To repair it, stop the app on its server, replace the agent’s database together with its -wal and -shm files with a good copy, start the app and check again. The agent returns only if it passes.'));
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'ac-btn ac-btn-ghost';
+    button.className = 'btn';
     button.textContent = 'Check again';
     const status = document.createElement('p');
     status.setAttribute('role', 'status');

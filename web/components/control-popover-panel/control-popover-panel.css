@@ -22,7 +22,6 @@
 .cpp-option input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); }
 .cpp-option-hint { flex: 1 0 100%; font-size: 11px; color: var(--fg-3); padding-left: 22px; }
 .cpp-buttons { display: flex; gap: 8px; }
-.cpp-buttons > .action-button { flex: 1 1 0; }
-.cpp-save:not(:disabled) { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.cpp-buttons > .btn { flex: 1 1 0; }
 
 .cpp-control > .ctl-select { width: 100%; box-sizing: border-box; }

@@ -30,7 +30,7 @@ export function addressList(items) {
   for (const { use, address: value } of items.filter(one => one.address)) {
     const item = node('li', 'oa-address');
     const address = node('code', 'oa-address-text', value);
-    const copy = node('button', 'ac-btn', 'Copy');
+    const copy = node('button', 'btn', 'Copy');
     copy.type = 'button';
     copy.setAttribute('aria-label', 'Copy the address: ' + use);
     const said = node('span', 'oa-address-said');

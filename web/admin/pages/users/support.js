@@ -10,13 +10,13 @@ export async function request(path,method='GET',body){
   const r=await fetch('/api/v3'+path,{method,credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json',...(method==='GET'?{}:{'x-csrf-token':me.csrf_token})},...(body===undefined?{}:{body:JSON.stringify(body)})});
   const data=await r.json().catch(()=>({}));if(!r.ok)throw Error(data.error||data.message||'Request failed ('+r.status+')');return data;
 }
-export function button(text,action){const b=el('button','members-btn',text);b.type='button';b.onclick=action;return b;}
+export function button(text,action){const b=el('button','btn btn-sm',text);b.type='button';b.onclick=action;return b;}
 export async function openAccountManager(account,host,status){
   host.querySelector('[data-account-manager]')?.remove();
   const panel=el('section','members-policy');panel.dataset.accountManager=account.user_id;panel.append(el('div','members-policy-title','Manage '+account.username));
   const form=el('form','v3-user-form'),username=el('input','ac-input'),display=el('input','ac-input');username.value=account.username;display.value=account.profile?.display_name||account.username;
   for(const [title,input] of [['Username',username],['Display name',display]]){const label=el('label','',title);input.required=true;input.maxLength=128;label.append(input);form.append(label);}
-  const save=el('button','members-btn','Save profile');save.type='submit';form.append(save);panel.append(form,button('Close',()=>panel.remove()));host.append(panel);
+  const save=el('button','btn btn-sm','Save profile');save.type='submit';form.append(save);panel.append(form,button('Close',()=>panel.remove()));host.append(panel);
   form.onsubmit=async event=>{event.preventDefault();save.disabled=true;try{await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/profile','PUT',{username:username.value,display_name:display.value});await mountUsers(host);}catch(error){status.textContent=error.message;save.disabled=false;}};
   const sessions=el('div','members-loading','Loading sign-ins…');panel.append(sessions);
   try{const data=await request('/admin/access/accounts/'+encodeURIComponent(account.user_id)+'/sessions');sessions.replaceChildren();if(!data.sessions.length)sessions.textContent='No active sign-ins.';

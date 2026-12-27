@@ -79,5 +79,5 @@
 .identity-short-name p { margin: 0; }
 .identity-short-name p:empty { display: none; }
 .identity-short-name p.is-bad { color: var(--danger); }
-.identity-short-name .ac-btn { -webkit-tap-highlight-color: transparent; }
-@media (max-width: 800px) { .identity-short-name .ac-btn { min-height: 44px; } }
+.identity-short-name .btn { -webkit-tap-highlight-color: transparent; }
+@media (max-width: 800px) { .identity-short-name .btn { min-height: 44px; } }

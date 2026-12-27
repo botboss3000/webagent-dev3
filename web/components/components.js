@@ -117,20 +117,12 @@ export const components = [
   {
     id: 'button',
     title: 'Button',
-    summary: 'The one clickable primitive: default, primary, quiet, danger, small.',
+    summary: 'The one button of the app and the chat; it takes the corners and edge of the panel around it. From script it can ask for a confirming second press.',
     css: 'button/button.css',
+    js: 'button/button.js',
     group: 'block',
-    options: 'Default, primary, quiet, danger, small, full width',
+    options: 'Outlined, primary, quiet or danger; small or large; full width; round with only an icon; icon above the label; chosen, working, done and press-again states',
     classes: ['btn'],
-  },
-  {
-    id: 'action-button',
-    title: 'Action button',
-    summary: 'The chat panels\' outlined 44 px button for one action (Compact now, swipe Rename and Archive); optionally asks for a confirming second press.',
-    css: 'action-button/action-button.css',
-    js: 'action-button/action-button.js',
-    group: 'block',
-    mergesInto: 'Button',
   },
   {
     id: 'expanding-composer',
@@ -251,8 +243,7 @@ export const components = [
     title: 'Sidebar button',
     summary: 'Round icon button that asks the host to open the sidebar via shell:sidebar.',
     js: 'sidebar-button/sidebar-button.js',
-    group: 'block',
-    mergesInto: 'Button',
+    group: 'feature',
   },
   {
     id: 'actions',

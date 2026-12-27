@@ -257,7 +257,7 @@ export function createActionRow(list, {title, hint, tip, hover = true, actions =
   const {row, control, error} = shell(list, {title, hint, tip, hover});
   const bar = node('div', 'cfr-actions');
   const buttons = actions.map(action => {
-    const button = node('button', 'ac-btn' + (action.kind ? ' ac-btn-' + action.kind : ''), action.label);
+    const button = node('button', 'btn' + (action.kind ? ' btn-' + action.kind : ''), action.label);
     button.type = 'button';
     button.addEventListener('click', async event => {
       requestTouchVibration(event);
@@ -284,8 +284,8 @@ export function createConfigForm(host, {onSave, onReset, saveLabel = 'Save', res
   const bar = node('div', 'cfr-form-bar');
   const state = node('span', 'cfr-form-state');
   state.setAttribute('role', 'status');
-  const reset = resetLabel ? node('button', 'ac-btn', resetLabel) : null;
-  const save = node('button', 'ac-btn ac-btn-primary', saveLabel);
+  const reset = resetLabel ? node('button', 'btn', resetLabel) : null;
+  const save = node('button', 'btn btn-primary', saveLabel);
   if (reset) reset.type = 'button';
   save.type = 'button';
   save.disabled = true;

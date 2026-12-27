@@ -137,7 +137,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       <header class="ac-model-analytics-head">
         <div class="ac-model-analytics-sum" data-model-analytics-sum><b></b><span></span></div>
         <div class="ac-model-analytics-controls" aria-label="Chart controls">
-          <div class="ac-model-analytics-toggle ac-model-analytics-range" role="radiogroup" aria-label="Date range"><button type="button" class="ac-btn ac-btn-sm active" role="radio" aria-checked="true" data-model-analytics-range="week">Week</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-range="month">4 weeks</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-range="custom" data-chart-popover="range" aria-haspopup="true">Custom</button></div>
+          <div class="ac-model-analytics-toggle ac-model-analytics-range" role="radiogroup" aria-label="Date range"><button type="button" class="btn btn-sm active" role="radio" aria-checked="true" data-model-analytics-range="week">Week</button><button type="button" class="btn btn-sm" role="radio" aria-checked="false" data-model-analytics-range="month">4 weeks</button><button type="button" class="btn btn-sm" role="radio" aria-checked="false" data-model-analytics-range="custom" data-chart-popover="range" aria-haspopup="true">Custom</button></div>
           <button type="button" class="ac-model-analytics-reset-range" data-model-analytics-reset-range aria-label="Show the whole range again" title="Show the whole range again" hidden><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M13.5 7.25A5.7 5.7 0 1 1 11.9 3.2"></path><path d="M12 1.75v3.1H8.9"></path></svg></button>
           <button type="button" class="ac-model-analytics-more" data-chart-popover="more" aria-label="More chart options" aria-haspopup="true" title="More chart options"><svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><circle cx="8" cy="3.2" r="1.45"></circle><circle cx="8" cy="8" r="1.45"></circle><circle cx="8" cy="12.8" r="1.45"></circle></svg></button>
         </div>
@@ -146,7 +146,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       <div class="ac-model-analytics-popover" id="${idBase}-range" popover="auto">
         <span class="ac-model-analytics-menu-label">Custom range (UTC)</span>
         <div class="ac-model-analytics-dates"><label>From <input type="date" class="ac-input ac-input-sm" data-model-analytics-from></label><label>To <input type="date" class="ac-input ac-input-sm" data-model-analytics-to></label></div>
-        <div class="ac-model-analytics-popover-actions"><button type="button" class="ac-btn ac-btn-sm" data-model-analytics-all>All history</button><button type="button" class="ac-btn ac-btn-sm ac-btn-primary" data-model-analytics-apply>Show</button></div>
+        <div class="ac-model-analytics-popover-actions"><button type="button" class="btn btn-sm" data-model-analytics-all>All history</button><button type="button" class="btn btn-sm btn-primary" data-model-analytics-apply>Show</button></div>
       </div>
       <div class="ac-model-analytics-popover" id="${idBase}-models" popover="auto"><span class="ac-model-analytics-menu-label" data-model-analytics-picker-title>Show</span><div data-model-analytics-models></div></div>
       <div class="ac-model-analytics-popover" id="${idBase}-more" popover="auto">
@@ -157,17 +157,17 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
         <hr class="ac-model-analytics-sep">
         <div class="ac-model-analytics-menu-group">
           <span class="ac-model-analytics-menu-label">Metric</span>
-          <div class="ac-model-analytics-toggle" role="radiogroup" aria-label="Metric"><button type="button" class="ac-btn ac-btn-sm active" role="radio" aria-checked="true" data-model-analytics-metric="tokens">Tokens</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-metric="cost">Cost</button></div>
+          <div class="ac-model-analytics-toggle" role="radiogroup" aria-label="Metric"><button type="button" class="btn btn-sm active" role="radio" aria-checked="true" data-model-analytics-metric="tokens">Tokens</button><button type="button" class="btn btn-sm" role="radio" aria-checked="false" data-model-analytics-metric="cost">Cost</button></div>
         </div>
         <hr class="ac-model-analytics-sep">
         <div class="ac-model-analytics-menu-group">
           <span class="ac-model-analytics-menu-label">Chart</span>
-          <div class="ac-model-analytics-toggle" role="radiogroup" aria-label="Chart"><button type="button" class="ac-btn ac-btn-sm active" role="radio" aria-checked="true" data-model-analytics-layout="stacked">Stacked bars</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-layout="lines">Lines</button></div>
+          <div class="ac-model-analytics-toggle" role="radiogroup" aria-label="Chart"><button type="button" class="btn btn-sm active" role="radio" aria-checked="true" data-model-analytics-layout="stacked">Stacked bars</button><button type="button" class="btn btn-sm" role="radio" aria-checked="false" data-model-analytics-layout="lines">Lines</button></div>
         </div>
         <hr class="ac-model-analytics-sep">
         <div class="ac-model-analytics-menu-group">
           <span class="ac-model-analytics-menu-label">Group by</span>
-          <div class="ac-model-analytics-toggle" role="radiogroup" aria-label="Group by"><button type="button" class="ac-btn ac-btn-sm active" role="radio" aria-checked="true" data-model-analytics-group="models">Models</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-group="sessions">Sessions</button><button type="button" class="ac-btn ac-btn-sm" role="radio" aria-checked="false" data-model-analytics-group="agents">Agents</button></div>
+          <div class="ac-model-analytics-toggle" role="radiogroup" aria-label="Group by"><button type="button" class="btn btn-sm active" role="radio" aria-checked="true" data-model-analytics-group="models">Models</button><button type="button" class="btn btn-sm" role="radio" aria-checked="false" data-model-analytics-group="sessions">Sessions</button><button type="button" class="btn btn-sm" role="radio" aria-checked="false" data-model-analytics-group="agents">Agents</button></div>
         </div>
       </div>
       <div class="ac-model-analytics-chart" aria-live="polite"></div>

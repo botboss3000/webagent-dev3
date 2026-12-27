@@ -48,7 +48,7 @@ function usage(list,rows,empty){
 export async function renderDashboard(host,request,{agentId}){
   const generation=(host._dashboardGeneration||0)+1;host._dashboardGeneration=generation;
   const current=()=>host._dashboardGeneration===generation;
-  const head=node('div','','dash-head'),refresh=node('button','Refresh','ac-btn ac-btn-sm'),stamp=node('span','','ac-hint dash-stamp');
+  const head=node('div','','dash-head'),refresh=node('button','Refresh','btn btn-sm'),stamp=node('span','','ac-hint dash-stamp');
   refresh.type='button';refresh.style.webkitTapHighlightColor='transparent';
   refresh.addEventListener('click',event=>{requestTouchVibration(event);void renderDashboard(host,request,{agentId});});
   head.append(node('h2','Dashboard'),stamp,refresh);

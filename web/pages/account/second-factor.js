@@ -19,11 +19,11 @@ export function mountSecondFactor(host, { request }, turn) {
 
   async function setup() {
     const data = await request('/auth/totp/setup', 'POST', {});
-    const open = node('a', 'Open in the app', 'ac-btn'); open.href = data.link;
+    const open = node('a', 'Open in the app', 'btn'); open.href = data.link;
     const box = node('div', '', 'account-section');
     box.append(help('1. Add WebAgent to your authenticator app, with the button on this phone or by typing the key.'), node('code', data.key, 'account-codes'),
       actions(open, button('Copy key', '', () => copy(data.key.replace(/ /g, '')))));
-    form(box, { label: 'Turn on', saved: false, extra: [button('Cancel', 'ghost', () => turn.reload())], fields: [{ key: 'totp-code', title: '2. Type the 6-digit code it shows', autocomplete: 'one-time-code', inputMode: 'numeric', maxLength: 6 }],
+    form(box, { label: 'Turn on', saved: false, extra: [button('Cancel', '', () => turn.reload())], fields: [{ key: 'totp-code', title: '2. Type the 6-digit code it shows', autocomplete: 'one-time-code', inputMode: 'numeric', maxLength: 6 }],
       save: async (values) => showCodes(adopt(await request('/auth/totp/enable', 'POST', { code: values['totp-code'].trim() })).recovery_codes) });
     say(line);
     turn.show([box, line]);

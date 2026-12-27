@@ -77,7 +77,7 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
   // Empties a field and its draft value; this also clears the form's last message.
   const clear = (row, key) => { row.setValue(''); form.set(key, ''); };
   form.attach();
-  const save = form.element.querySelector('.ac-btn-primary');
+  const save = form.element.querySelector('.btn-primary');
   // Enter in any field signs in, as on any sign-in form.
   box.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && event.target.matches('.cfr-row input') && !save.disabled) save.click();
@@ -131,7 +131,7 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
   box.addEventListener('click', async (event) => {
     // The passkey button signs in also while the form shows Create account, so it asks there too.
     const button = event.target.closest('.account-sign-in-passkey')
-      || (!register && event.target.closest('.cfr-form-bar .ac-btn-primary'));
+      || (!register && event.target.closest('.cfr-form-bar .btn-primary'));
     if (approved || sample || !button) return;
     event.preventDefault();
     event.stopPropagation();

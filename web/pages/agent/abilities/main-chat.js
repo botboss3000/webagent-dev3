@@ -28,9 +28,9 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
   }
   const policy=document.createElement('p');policy.className='ac-hint';policy.textContent='The notes read/write tools belong to the Main Notes ability and follow their tool permissions. Saving notes or editing skills never authorizes execution.';form.append(policy);
   const status=document.createElement('p');status.className='ac-hint';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
-  const save=document.createElement('button');save.type='submit';save.className='ac-btn ac-btn-ghost';save.textContent='Save Main Chat';save.disabled=true;
-  const reload=document.createElement('button');reload.type='button';reload.className='ac-btn ac-btn-ghost';reload.textContent='Reload settings';
-  const open=document.createElement('a');open.className='ac-btn ac-btn-ghost';open.textContent='Open Main Chat';open.hidden=true;
+  const save=document.createElement('button');save.type='submit';save.className='btn';save.textContent='Save Main Chat';save.disabled=true;
+  const reload=document.createElement('button');reload.type='button';reload.className='btn';reload.textContent='Reload settings';
+  const open=document.createElement('a');open.className='btn';open.textContent='Open Main Chat';open.hidden=true;
   form.append(save,reload,open,status);
   let state=null,pending=null,busy=false,generation=0;
   const alive=()=>section.isConnected;

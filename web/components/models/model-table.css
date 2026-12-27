@@ -639,14 +639,6 @@ body.light-mode .ac-saved-roles-popover {
 
 /* ── Delete control inside the expanded panel ── */
 .ac-saved-del-row { margin-top: 10px; }
-.ac-saved-del-btn {
-  color: var(--danger);
-  border-color: var(--border);
-}
-.ac-saved-del-btn:hover {
-  color: var(--danger);
-  border-color: var(--danger);
-}
 body.light-mode .ac-cap-badge { color: var(--fg-3); border-color: var(--border-strong); }
 body.light-mode .ac-cap-badge.on { color: var(--brand); border-color: var(--brand); }
 body.light-mode .ac-saved-th { color: var(--fg-3); }
@@ -705,7 +697,7 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .model-bridge-computers-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .model-bridge-client { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
 .model-bridge-client-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; overflow-wrap: anywhere; }
-.model-bridge-client-head .model-bridge-revoke { margin-left: auto; color: var(--danger); }
+.model-bridge-client-head .model-bridge-revoke { margin-left: auto; }
 .model-bridge-route { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 12px; overflow-wrap: anywhere; }
 .model-bridge-pairing { margin: 0; overflow-wrap: anywhere; }
 .model-bridge-pairing[hidden] { display: none; }

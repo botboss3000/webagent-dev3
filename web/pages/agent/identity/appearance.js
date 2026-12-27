@@ -33,7 +33,7 @@ const node = (tag, className = '', text = '') => {
   if (text) element.textContent = text;
   return element;
 };
-const button = (label, onClick, className = 'ac-btn ac-btn-sm') => {
+const button = (label, onClick, className = 'btn btn-sm') => {
   const element = node('button', className, label);
   element.type = 'button';
   element.style.webkitTapHighlightColor = 'transparent';
@@ -445,7 +445,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     } finally {
       element.disabled = false;
     }
-  }, 'ac-btn');
+  }, 'btn');
   const openWidget = button('Open widget', async element => {
     element.disabled = true;
     try {
@@ -457,7 +457,7 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     } finally {
       element.disabled = false;
     }
-  }, 'ac-btn');
+  }, 'btn');
   opens.append(openChat, openWidget);
 
   // ---- back to the app's values, as drafts the shelf can still undo
@@ -466,12 +466,12 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
       draft = withWidgetLayout({}, draft);
       changed();
       status.textContent = 'Every look change is back to the app’s value in the draft. Save to apply it.';
-    }, 'ac-btn'),
+    }, 'btn'),
     button('Use the app’s behaviour for everything', () => {
       chatDraft = {};
       changed();
       status.textContent = 'Every behaviour change is back to the app’s value in the draft. Save to apply it.';
-    }, 'ac-btn'));
+    }, 'btn'));
 
   // ---- Save to JSON (app administrators): the draft look into the app's own files, through an
   // agent chat that edits them and releases them with the broker. The agent's overlay is untouched.
@@ -503,14 +503,14 @@ export function renderAppearance(stage, request, {agentId, canManage}) {
     } finally {
       element.disabled = false;
     }
-  }, 'ac-btn');
+  }, 'btn');
   const copyButton = button('Copy hand-off', async () => {
     try { handoff.value = saveToJsonPrompt(await withAppImages(request, draft)); }
     catch (failure) { jsonStatus.textContent = failure.message; return; }
     handoff.hidden = false;
     try { await navigator.clipboard.writeText(handoff.value); jsonStatus.textContent = 'Hand-off copied: paste it into an agent chat.'; }
     catch { handoff.select(); jsonStatus.textContent = 'Select the hand-off below and copy it.'; }
-  }, 'ac-btn');
+  }, 'btn');
   jsonHost.append(node('p', 'ac-hint', 'Save to JSON (administrators): make this look the app’s default for every agent by '
     + 'writing it into the app’s config files. An agent chat edits them and releases them; this agent’s own settings stay as they are.'),
     jsonButton, copyButton, jsonStatus, handoff);

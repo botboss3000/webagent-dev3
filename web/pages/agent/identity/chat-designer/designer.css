@@ -206,20 +206,6 @@
   .cd-pop.is-sheet .cd-range { min-width: 50px; }
 }
 
-/* The popover sits on the page body, outside the Identity page's styles, so its buttons carry their own. */
-.cd-pop .ac-btn {
-  display: inline-flex; align-items: center; justify-content: center; min-height: 30px; padding: 0 12px;
-  border: var(--border-width) solid var(--border); border-radius: var(--r-md);
-  background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 13px; font-weight: 500;
-  cursor: pointer; -webkit-tap-highlight-color: transparent;
-}
-.cd-pop .ac-btn:hover { background: var(--bg-tint); border-color: var(--border-strong); }
-/* A main button keeps its accent fill under the pointer: the plain hover above would put its light text on a light
-   tint (both themes). It dims a little instead, as .ac-btn does elsewhere. A waiting one keeps its own rule. */
-.cd-pop .ac-btn-primary:not(:disabled), .cd-pop .ac-btn-primary:not(:disabled):hover {
-  background: var(--accent); color: var(--on-accent, var(--bg-0)); border-color: var(--accent); }
-.cd-pop .ac-btn-primary:not(:disabled):hover { opacity: .88; }
-.cd-pop .ac-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cd-pop:focus { outline: none; }
 /* Native boxes and menus follow the app's theme, as #page-body does. */
 .cd-pop { color-scheme: dark; }
@@ -310,7 +296,6 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-placed-row { display: flex; align-items: center; gap: 4px; }
 .cd-placed-name { flex: 1; min-width: 0; font-size: 13px; color: var(--fg-1); }
 .cd-pop .cd-shift { min-width: 30px; padding: 0; }
-.cd-pop .ac-btn:disabled { opacity: .45; cursor: default; }
 .cd-placed-empty { margin: 0; }
 .cd-addlist { display: flex; flex-wrap: wrap; gap: 6px; }
 .cd-add-control { min-height: 28px; font-size: 12px; padding: 0 10px; }

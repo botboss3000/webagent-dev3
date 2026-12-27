@@ -48,7 +48,7 @@ export function buildStaleSettings({ data, abilities, request, scope, rerender, 
   const panel = node('div', 'ac-list v3-stale-settings');
   const head = node('div', 'ac-ability-row');
   head.append(node('span', 'ac-ability-name', 'Saved settings for removed items'));
-  const clearAll = node('button', 'ac-btn ac-btn-sm', 'Clear all');
+  const clearAll = node('button', 'btn btn-sm', 'Clear all');
   clearAll.type = 'button';
   head.append(clearAll);
   panel.append(head, node('p', 'ac-hint', 'These settings name a tool, ability or skill that was renamed or removed, so they no longer apply.'));
@@ -95,7 +95,7 @@ export function buildStaleSettings({ data, abilities, request, scope, rerender, 
     const label = node('span', 'ac-ability-label');
     label.append(node('span', 'ac-ability-name', entry.key),
       node('span', 'ac-ability-desc', (entry.source === 'level' ? (levels[entry.level]?.name || entry.level) + ' level · ' : 'Agent permissions · ') + KINDS[entry.map]));
-    const button = node('button', 'ac-btn ac-btn-sm', 'Clear');
+    const button = node('button', 'btn btn-sm', 'Clear');
     button.type = 'button';
     button.onclick = () => run([entry], button);
     row.append(label, button);

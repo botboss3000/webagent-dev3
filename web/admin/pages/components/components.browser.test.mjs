@@ -40,7 +40,7 @@ const TYPES = {
 const PRIMITIVES = [
   'badge/badge.css', 'button/button.css', 'card/card.css', 'grid/grid.css',
   'list/list.css', 'scrollbars/scrollbars.css',
-  'refresh/refresh.css', 'sidebar-button/sidebar-button.css', 'control-box/control-box.css', 'press/press.css',
+  'refresh/refresh.css', 'control-box/control-box.css', 'press/press.css',
 ];
 
 const FIXTURE = `<!DOCTYPE html>
@@ -181,7 +181,7 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.ok(blocks.indexOf('option-list') > heading && blocks.indexOf('subpage-list') > heading, 'merging blocks come last');
       const block = (id) => page.locator(`.spl-detail-body .gallery-card[data-component="${id}"]`);
       assert.match(await block('subpage-list').innerText(), /Will become part of List\./);
-      assert.match(await block('button').innerText(), /Options: Default, primary/);
+      assert.match(await block('button').innerText(), /Options: Outlined, primary/);
       // Where each is used comes from the app's own files once the cards are in view.
       await block('popover').locator('.gallery-places').waitFor();
       const chat = block('popover').locator('.gallery-places a', { hasText: 'Chat' }).first();

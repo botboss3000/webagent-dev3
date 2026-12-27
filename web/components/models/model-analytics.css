@@ -44,10 +44,11 @@
 .ac-model-analytics-head p { margin: 3px 0 0; font-size: 12px; color: var(--fg-3); }
 .ac-model-analytics-controls { display: flex; align-items: center; gap: 8px; margin-left: auto; }
 .ac-model-analytics-toggle[hidden] { display: none; }
-.ac-model-analytics-range .ac-btn { padding: 4px 10px; }
+.ac-model-analytics-range .btn { padding: 4px 10px; }
 /* In a segmented control only the chosen segment is filled. */
-.ac-model-analytics-toggle .ac-btn:not(.active) { background: transparent; color: var(--fg-2); }
-.ac-model-analytics-toggle .ac-btn:not(.active):hover { color: var(--fg-1); }
+/* One box around the choices, so the choices themselves have none. */
+.ac-model-analytics-toggle { --btn-edge: transparent; --btn-fill: transparent; }
+.ac-model-analytics-toggle .btn.active { border-color: transparent; }
 .ac-model-analytics-toggle { display: inline-flex; gap: 3px; padding: 2px; border: var(--border-width) solid var(--border); border-radius: 7px; background: var(--bg-0); }
 .ac-model-analytics-chart { margin-top: 10px; min-height: 38px; }
 /* USAGE-CHART-SIZE: the drawing is laid out at its real pixel width (render()

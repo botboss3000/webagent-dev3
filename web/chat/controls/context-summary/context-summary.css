@@ -8,7 +8,7 @@
    filling the rest. Both components draw themselves; this only lays out the row. */
 .context-panel-actions { display: flex; align-items: flex-end; gap: 8px; }
 /* Writing a note: the pencil's box grows across the footer while Compact now shrinks away. */
-.context-panel-foot .context-compact { flex: 1 1 auto; max-width: 100%;
+.context-panel-foot .context-compact { flex: 1 1 auto; min-width: 0; overflow: hidden; max-width: 100%;
   transition: max-width 0.42s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.3s ease, padding 0.42s ease, border-width 0.42s ease, margin 0.42s ease, background 0.15s ease, border-color 0.15s ease; }
 .context-panel-actions:has(> .expanding-composer.is-open) .context-compact { max-width: 0; opacity: 0; padding-left: 0; padding-right: 0; border-width: 0; margin-left: -8px; pointer-events: none; }
 .context-panel-foot[hidden], .context-compact-toggle[hidden], .context-compact-details[hidden], .context-compact-status[hidden] { display: none; }

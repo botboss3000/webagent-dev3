@@ -34,7 +34,7 @@ export async function renderInstructions(content, request, {agentId, canManage})
     area.setAttribute('aria-label', slot.slot_name === MAIN ? 'Main instructions' : 'Instructions ' + slot.slot_name);
     const status = el('span', 'instr-status');
     status.setAttribute('role', 'status');
-    const save = button('Save', 'ac-btn ac-btn-primary');
+    const save = button('Save', 'btn btn-primary');
     save.disabled = slot.lock;
     save.addEventListener('click', async () => {
       try {
@@ -44,7 +44,7 @@ export async function renderInstructions(content, request, {agentId, canManage})
         if (!history.hidden) void showHistory();
       } catch (error) { status.textContent = error.status === 409 || /revision/i.test(error.message) ? 'Changed elsewhere; reload the page before saving.' : error.message; }
     });
-    const toggle = button('History', 'ac-btn');
+    const toggle = button('History', 'btn');
     const history = el('div', 'instr-history');
     history.hidden = true;
     toggle.addEventListener('click', () => { history.hidden = !history.hidden; if (!history.hidden) void showHistory(); });
@@ -58,7 +58,7 @@ export async function renderInstructions(content, request, {agentId, canManage})
         row.addEventListener('click', () => void openVersion(version));
         return row;
       });
-      const wipe = button('Delete old versions', 'ac-btn ac-btn-danger');
+      const wipe = button('Delete old versions', 'btn btn-danger');
       wipe.disabled = slot.lock;
       wipe.addEventListener('click', async () => {
         if (!await confirmDialog({title: 'Delete every kept version of this text?', text: 'The current text stays. This cannot be undone.', approveLabel: 'Delete', danger: true})) return;
@@ -75,7 +75,7 @@ export async function renderInstructions(content, request, {agentId, canManage})
       for (const [mark, line] of lineDiff(area.value, data.content)) {
         diff.append(el('span', mark === '+' ? 'instr-add' : mark === '-' ? 'instr-del' : 'instr-same', mark + ' ' + line + '\n'));
       }
-      const restore = button('Restore this version', 'ac-btn ac-btn-primary');
+      const restore = button('Restore this version', 'btn btn-primary');
       restore.disabled = slot.lock;
       restore.addEventListener('click', async () => {
         try {

@@ -4,7 +4,7 @@
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
-const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/controls/broker-chip.css"><link rel="stylesheet" href="/web/components/confirm-dialog/confirm-dialog.css"><body></body>';
+const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/controls/broker-chip.css"><link rel="stylesheet" href="/web/components/confirm-dialog/confirm-dialog.css"><body></body>';
 const server=http.createServer(async(req,res)=>{try{if(req.url==='/'){res.setHeader('content-type','text/html');res.end(html);return;}
  const rel=new URL(req.url,'http://localhost').pathname,file=path.resolve(root,'.'+rel);if(!file.startsWith(path.join(root,'web')+path.sep))throw Error('outside');
  res.setHeader('content-type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/plain');res.end(await fs.readFile(file));}catch{res.statusCode=404;res.end('missing');}});

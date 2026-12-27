@@ -21,7 +21,7 @@ const DEFAULTS = {
 
 // Round icon buttons take the full shrink; wide rows, tiles and text buttons a slight one.
 // Any other element opts in with data-press="round" or data-press="wide".
-const ROUND = '.composer-btn, .sidebar-button, .icon-button';
+const ROUND = '.composer-btn, .btn-icon, .icon-button';
 const WIDE = '.nav-item, .account-button, .list-row, .tile, .btn';
 const TARGET = `[data-press], ${ROUND}, ${WIDE}`;
 

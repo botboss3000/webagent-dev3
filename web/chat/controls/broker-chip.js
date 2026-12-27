@@ -162,7 +162,7 @@ function beforeRelease(jobs, hold) {
 export function auditAgain(rerun) {
   const box = el('div', 'broker-audit');
   box.append(el('p', '', 'The build auditor gave no verdict, so nobody has checked this release against your request.'));
-  const button = el('button', 'ac-btn ac-btn-primary ac-btn-sm', 'Run the auditor again'); button.type = 'button';
+  const button = el('button', 'btn btn-primary btn-sm', 'Run the auditor again'); button.type = 'button';
   const refusal = el('p', 'broker-blocker'); refusal.setAttribute('role', 'alert'); refusal.hidden = true;
   button.onclick = async e => {
     e.stopPropagation();

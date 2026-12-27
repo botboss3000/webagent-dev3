@@ -14,7 +14,7 @@
 // line follows a fold started here with the activity group's own row for it.
 
 import { icon } from '../../../components/icon/icon.js';
-import { createActionButton } from '../../../components/action-button/action-button.js';
+import { createButton } from '../../../components/button/button.js';
 import { createControlPanel } from '../../../components/control-popover-panel/control-popover-panel.js';
 import { createExpandingComposer } from '../../../components/expanding-composer/expanding-composer.js';
 import { contextCeiling, contextTokens } from '../../gutter/more-menu.js';
@@ -573,7 +573,7 @@ function contextView(context, usage) {
   foot.classList.add('context-panel-foot');
   const status = compactStatus(context);
   const details = compactionDetails();
-  const action = createActionButton({ label: 'Compact now', className: 'context-compact', onPress: () => void compactNow(context, action, status) });
+  const action = createButton({ size: 'lg', label: 'Compact now', className: 'context-compact', onPress: () => void compactNow(context, action, status) });
   const actions = document.createElement('div');
   actions.className = 'context-panel-actions';
   actions.append(noteButton(context, action, status), action.element);

@@ -408,36 +408,6 @@
 }
 .wiki-article[hidden] { display: none; }
 
-/* ── Buttons ── */
-.wiki-btn {
-  height: 34px;
-  min-width: 34px;
-  padding: 0 12px;
-  border: var(--border-width) solid var(--border);
-  border-radius: 9px;
-  background: var(--bg-elev);
-  color: var(--fg-1);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 500;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex: 0 0 auto;
-}
-.wiki-btn .lucide-icon { width: 15px; height: 15px; }
-.wiki-btn:hover { background: var(--bg-elev-2); border-color: var(--border-strong); }
-.wiki-btn:active { transform: translateY(1px); }
-.wiki-btn-primary {
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
-  font-weight: 600;
-}
-.wiki-btn-primary:hover { background: var(--accent-hover); border-color: var(--accent-hover); }
-.wiki-btn-danger { color: var(--danger); }
-.wiki-btn-danger:hover { background: var(--danger-soft); border-color: var(--danger); }
 
 /* ── Floating "+" (start a new article) ──
    A round FAB that hovers over the content bottom-right. Shown only when
@@ -875,7 +845,6 @@ select.wiki-editor-input { cursor: pointer; }
   gap: 6px;
   align-self: center;
 }
-.wiki-btn-sm { height: 28px; padding: 0 11px; font-size: 12px; border-radius: 7px; }
 
 /* ── Loading shimmer ── */
 .wiki-loading {
@@ -908,10 +877,8 @@ select.wiki-editor-input { cursor: pointer; }
 
 /* ── v3 additions ── */
 .wiki-toolbar-actions { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
-.wiki-btn { font-family: inherit; text-decoration: none; }
-.wiki-btn:disabled, .wiki-btn[aria-disabled="true"] { opacity: 0.5; cursor: not-allowed; transform: none; }
-.wiki-btn:focus-visible, .wiki-tree-item:focus-visible, .wiki-tree-cat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.wiki-btn-danger.confirming { background: var(--danger-soft); border-color: var(--danger); }
+.wiki-tree-item:focus-visible, .wiki-tree-cat:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.wiki-page .btn-danger.confirming { background: var(--danger-soft); border-color: var(--danger); }
 .wiki-tree-item { background: none; border-top: none; border-right: none; border-bottom: none; font: inherit; text-align: left; width: 100%; }
 .wiki-tree-items li { list-style: none; }
 .wiki-reader-raw {
@@ -930,7 +897,7 @@ select.wiki-editor-input { cursor: pointer; }
 .wiki-revision-current { font-size: 11px; font-weight: 600; color: var(--accent); margin-left: 8px; }
 .wiki-chip, .wiki-backlink { font-family: inherit; }
 .wiki-delete-label:empty { display: none; }
-.wiki-page.wiki-busy .wiki-btn { cursor: progress; }
+.wiki-page.wiki-busy .btn { cursor: progress; }
 
 @container (max-width: 980px) {
   .wiki-welcome-cards { grid-template-columns: repeat(2, 1fr); }
@@ -953,7 +920,7 @@ select.wiki-editor-input { cursor: pointer; }
   .wiki-search-kbd { display: none; }
   .wiki-welcome-cards { grid-template-columns: 1fr; }
   .wiki-toolbar { flex-wrap: wrap; padding: 10px 14px; }
-  .wiki-toolbar-actions[data-mode="reading"] .wiki-btn > span:not(.wiki-publish-label):not(.wiki-delete-label) { display: none; }
+  .wiki-toolbar-actions[data-mode="reading"] .btn > span:not(.wiki-publish-label):not(.wiki-delete-label) { display: none; }
   .wiki-banner { padding: 0 12px; gap: 10px; }
   .wiki-banner-title { display: none; }
 }

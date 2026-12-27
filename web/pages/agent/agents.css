@@ -1440,7 +1440,7 @@ body.light-mode .agent-card-chat-btn:hover { background: rgba(var(--brand-rgb), 
 @media (max-width: 640px) {
   .agent-member-access-registration { align-items: stretch; flex-direction: column; }
   .agent-member-access-new-level { flex-direction: column; }
-  .agent-member-access-new-level .ac-btn { width: 100%; justify-content: center; }
+  .agent-member-access-new-level .btn { width: 100%; justify-content: center; }
 }
 
 /* Per-agent Sessions is the same live table used by the All Agents tile. */
@@ -3213,18 +3213,7 @@ body.light-mode .lv-edit-save-btn.dirty { background: var(--bg-elev); border-col
   min-height: 0;
 }
 .agent-abilities-sync:empty { display: none; }
-.agent-abilities-sync .ac-btn {
-  min-height: 24px;
-  padding: 0 9px;
-  border: 1px solid var(--border);
-  border-radius: 999px;
-  background: transparent;
-  color: var(--fg-2);
-  font-size: 11px;
-  line-height: 22px;
-  white-space: nowrap;
-}
-.agent-abilities-sync .ac-btn:hover:not(:disabled) { background: var(--bg-2); color: var(--fg-1); }
+.agent-abilities-sync .btn { min-height: 24px; padding: 0 9px; font-size: 11px; white-space: nowrap; }
 @media (max-width: 700px) {
   /* CONTEXT-TOUCH-SQUARE: stacked on a phone the card sheds its own surface — no
      background, no border, no radius — so the only painted container around the radial
@@ -3770,28 +3759,6 @@ body.light-mode .members-policy-opt-label { color: var(--fg-1); }
   border: 1px solid rgba(var(--warning-rgb),0.3);
 }
 .members-actions { text-align: right; white-space: nowrap; }
-.members-btn {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 4px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  background: transparent;
-  font-family: inherit;
-  transition: background 0.12s, border-color 0.12s;
-}
-.members-btn:disabled { opacity: 0.5; cursor: not-allowed; }
-.members-btn.authorize {
-  color: var(--success);
-  border-color: rgba(var(--success-rgb),0.4);
-}
-.members-btn.authorize:hover { background: rgba(var(--success-rgb),0.12); }
-.members-btn.restrict {
-  color: var(--danger);
-  border-color: rgba(var(--danger-rgb),0.4);
-}
-.members-btn.restrict:hover { background: rgba(var(--danger-rgb),0.12); }
 
 /* ── Mock agent card ──────────────────────────────────────────────────── */
 .agent-card-mock .agent-card-name {
@@ -4744,7 +4711,7 @@ body.light-mode .agent-card-mock .agent-card-name {
 .agent-promotion-mode-wrap { margin-left: auto; max-width: 100%; display: flex; align-items: center; gap: 6px; }
 .agent-promotion-mode { width: auto; max-width: 100%; }
 .agent-promotion-mode-status { color: var(--fg-3); font-size: 11px; }
-.agent-message-visibility-route .ac-btn.is-saved { color: var(--success); border-color: var(--success); background: var(--success-soft); box-shadow: 0 0 12px rgba(var(--success-rgb), .35); }
+.agent-message-visibility-route .btn.is-saved { color: var(--success); border-color: var(--success); background: var(--success-soft); box-shadow: 0 0 12px rgba(var(--success-rgb), .35); }
 
 /* A switch is independent of the clickable manager configuration row. */
 .agent-manager-switch { position: relative; flex: 0 0 42px; width: 42px; height: 24px; min-width: 42px; padding: 0; border-radius: 14px; background: var(--bg-3); border: 1px solid var(--border); font-size: 0; }
@@ -4757,7 +4724,7 @@ body.light-mode .agent-card-mock .agent-card-name {
 /* Create agent: full hints; the submit sits apart from the last field. */
 #create-agent-page .ac-model-cfg-row > .ac-ability-label { flex-basis: 100%; }
 #create-agent-page .ac-ability-desc { display: block; -webkit-line-clamp: unset; white-space: normal; }
-#create-agent-page form > .ac-btn { margin-top: 14px; }
+#create-agent-page form > .btn { margin-top: 14px; }
 
 /* Archived agents (V2 parity): the archived view replaces the squares and hides every detail region. */
 #agents-grid.agents-archive-view > [id$="-region"] { display: none !important; }
@@ -4778,8 +4745,7 @@ body.light-mode .agent-card-mock .agent-card-name {
 /* Members: V2 table (styles from the shared agents.css); blocked rows get the danger tone and buttons drop the tap wash. */
 .members-status.blocked { color: var(--danger); background: rgba(var(--danger-rgb),0.12); border: 1px solid rgba(var(--danger-rgb),0.3); }
 .members-table td { vertical-align: middle; }
-.members-actions .members-btn { -webkit-tap-highlight-color: transparent; margin-left: 4px; }
-.members-btn:not(.authorize):not(.restrict) { color: var(--fg-2); border-color: var(--border); }
+.members-actions .btn { margin-left: 4px; }
 
 /* Members and access: the level groups, and the small forms that add a person or a level. */
 .members-access .ac-list .ac-ability-row .ac-ability-desc { display: block; margin-left: 13px; overflow: visible; -webkit-line-clamp: unset; white-space: normal; }
@@ -4808,7 +4774,6 @@ body.light-mode .agent-card-mock .agent-card-name {
 .artifacts-steps li { margin-bottom: 6px; }
 .artifacts-args { margin: 4px 0 0; padding: 6px 8px; border-radius: 6px; background: var(--bg-2); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
 .artifacts-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-.artifacts-actions .members-btn { -webkit-tap-highlight-color: transparent; }
 /* Permissions & Actions: each saved approval's Match and Where pickers stack under their labels. */
 .permissions-picker { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; max-width: 360px; }
 .permissions-picker-label { font-size: 12px; color: var(--fg-3); }

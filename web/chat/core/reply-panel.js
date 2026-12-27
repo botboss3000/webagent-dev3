@@ -108,18 +108,18 @@ export function buildReplyForm({fields,paged=false,state='',values={},comments={
     if(state==='answered')for(const item of items)if(!item.filled())item.page.lastElementChild.before(el('p','v3-reply-skipped','Skipped'));
     const foot=el('div','v3-reply-foot');if(state==='answered')foot.append(el('span','v3-reply-complete','Complete'));if(foot.childElementCount)form.append(foot);return form;}
   // Dismiss sits at the card's top right, away from the answer buttons.
-  dismiss.className='v3-reply-btn is-quiet v3-reply-dismiss';form.prepend(dismiss);
+  dismiss.className='btn btn-sm btn-quiet v3-reply-dismiss';form.prepend(dismiss);
   const foot=el('div','v3-reply-foot');
   const nav=el('div','v3-reply-nav'),step=el('span','v3-reply-step');
   const prev=el('button','v3-reply-chev');prev.type='button';prev.setAttribute('aria-label','Previous question');prev.append(chevron(true));
   const fwd=el('button','v3-reply-chev');fwd.type='button';fwd.setAttribute('aria-label','Next question');fwd.append(chevron(false));
   nav.append(prev,step,fwd);
-  const main=el('button','v3-reply-btn');main.type='button';
-  const done=el('button','v3-reply-btn is-primary','Submit');done.type='submit';
+  const main=el('button','btn btn-sm');main.type='button';
+  const done=el('button','btn btn-sm btn-primary','Submit');done.type='submit';
   foot.append(nav,main,done);form.append(foot);
   const pages=paged&&items.length>1;let index=0;
   // The main button reads Skip while the page is empty, otherwise Continue.
-  const label=()=>{const item=items[index],skip=!item.filled();main.textContent=skip?'Skip':'Continue';main.className='v3-reply-btn'+(skip?'':' is-primary');};
+  const label=()=>{const item=items[index],skip=!item.filled();main.textContent=skip?'Skip':'Continue';main.className='btn btn-sm'+(skip?'':' btn-primary');};
   const show=()=>{const last=!pages||index===items.length-1;items.forEach((item,i)=>{item.page.hidden=pages&&i!==index;});nav.hidden=!pages;step.textContent=(index+1)+' of '+items.length;prev.classList.toggle('is-off',index===0);prev.disabled=index===0;fwd.classList.toggle('is-off',last);fwd.disabled=last;main.hidden=last;done.hidden=!last;if(!last)label();};
   // Moving forward checks the page; an empty page counts as skipped.
   const advance=()=>{const item=items[index];if(!item.filled()){item.clear();item.valid();}else if(!item.valid())return;index++;show();};

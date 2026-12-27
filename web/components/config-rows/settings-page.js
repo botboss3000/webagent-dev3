@@ -303,7 +303,7 @@ export function createComposerBox(host, {request, page, onOpen, onApplied, place
   form.setAttribute('role', 'search');
   const field = createTextField({label: 'Describe a change or find a setting',
     placeholder: placeholder || 'e.g. "bigger chat text"', maxLength: 300});
-  const find = node('button', 'ac-btn', 'Find');
+  const find = node('button', 'btn', 'Find');
   find.type = 'submit';
   find.style.webkitTapHighlightColor = 'transparent';
   form.append(field.element, find);
@@ -312,7 +312,7 @@ export function createComposerBox(host, {request, page, onOpen, onApplied, place
   const results = node('div', 'stp-results');
   host.append(form, status, results);
   const button = (label, kind, onClick) => {
-    const element = node('button', 'ac-btn ac-btn-sm' + (kind ? ' ac-btn-' + kind : ''), label);
+    const element = node('button', 'btn btn-sm' + (kind ? ' btn-' + kind : ''), label);
     element.type = 'button';
     element.style.webkitTapHighlightColor = 'transparent';
     element.addEventListener('click', async event => { requestTouchVibration(event); await onClick(element); });

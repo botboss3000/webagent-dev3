@@ -71,7 +71,7 @@ const node = (tag, className = '', text = '') => {
   if (text) element.textContent = text;
   return element;
 };
-const button = (label, onClick, className = 'ac-btn ac-btn-sm') => {
+const button = (label, onClick, className = 'btn btn-sm') => {
   const element = node('button', className, label);
   element.type = 'button';
   element.style.webkitTapHighlightColor = 'transparent';
@@ -458,7 +458,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     const wrap = node('div', 'cd-art');
     const put = (next, open = artOpen) => { artOpen = open; commit(next.length ? next : Array.isArray(getAt(web.inherited, ['components', option.component, 'common', ...option.path])) ? undefined : []); };
     const small = (label, text, onPress, off = false) => {
-      const item = button(label, onPress, 'ac-btn ac-btn-sm');
+      const item = button(label, onPress, 'btn btn-sm');
       item.setAttribute('aria-label', text);
       item.disabled = off;
       return item;
@@ -511,7 +511,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       add.append(imageControl({}, {kind: 'common', layers: [], value: undefined}, src => { if (src) put([...layers, {src}], layers.length); }, 'New picture', 'Add a picture…'));
       wrap.append(add);
     }
-    const play = button('Show how it reacts to a message', () => tryMessage(), 'ac-btn ac-btn-sm');
+    const play = button('Show how it reacts to a message', () => tryMessage(), 'btn btn-sm');
     play.dataset.tryMessage = '';
     actions.append(play);
     wrap.append(actions);
@@ -1719,11 +1719,11 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         const titles = node('div', 'cd-pop-titles');
         titles.append(node('h3', 'cd-heading', title), node('p', 'ac-hint', hint));
         if (layingOut) {
-          const back = button('‹ Back', () => goBack(), 'ac-btn ac-btn-sm cd-back');
+          const back = button('‹ Back', () => goBack(), 'btn btn-sm cd-back');
           back.setAttribute('aria-label', control ? 'Back to the ' + bar + '’s grid' : 'Back to the sample chat');
           head.append(back);
         }
-        head.append(titles, button('Close', () => api.close(), 'ac-btn ac-btn-sm cd-pop-close'));
+        head.append(titles, button('Close', () => api.close(), 'btn btn-sm cd-pop-close'));
         const modes = LAYOUT_PARTS.has(api.current.part) && !control ? modeSwitch(bar) : null;
         const grip = node('button', 'cd-grip');
         grip.type = 'button';
@@ -1933,7 +1933,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     function lockNote() {
       const note = node('div', 'cd-ask-busy');
       note.setAttribute('role', 'status');
-      note.append(node('span', '', 'Designer is working…'), button('Cancel and edit', () => ask.cancel(), 'ac-btn ac-btn-sm cd-ask-cancel'));
+      note.append(node('span', '', 'Designer is working…'), button('Cancel and edit', () => ask.cancel(), 'btn btn-sm cd-ask-cancel'));
       return note;
     }
     // ---- Content mode: the footer's or header's grid in the sample, and its cell or control in the shelf
@@ -2184,10 +2184,10 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       cell.ids.forEach((id, index) => {
         const line = node('li', 'cd-placed-row');
         line.dataset.control = id;
-        const earlier = button('‹', () => editLayout(shiftControl(cells, cell.key, id, -1)), 'ac-btn ac-btn-sm cd-shift');
+        const earlier = button('‹', () => editLayout(shiftControl(cells, cell.key, id, -1)), 'btn btn-sm cd-shift');
         earlier.setAttribute('aria-label', 'Move ' + controlName(id) + ' earlier');
         earlier.disabled = index === 0;
-        const later = button('›', () => editLayout(shiftControl(cells, cell.key, id, 1)), 'ac-btn ac-btn-sm cd-shift');
+        const later = button('›', () => editLayout(shiftControl(cells, cell.key, id, 1)), 'btn btn-sm cd-shift');
         later.setAttribute('aria-label', 'Move ' + controlName(id) + ' later');
         later.disabled = index === cell.ids.length - 1;
         const change = button('Change', () => pickControl(cell.key, id));

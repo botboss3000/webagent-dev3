@@ -8,7 +8,7 @@ const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const html=`<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">
-<link rel="stylesheet" href="/web/components/config-controls/config-controls.css">
+<link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css">
 <link rel="stylesheet" href="/web/components/models/model-table.css">
 <style>
  body{margin:0}

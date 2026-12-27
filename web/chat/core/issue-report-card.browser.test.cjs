@@ -5,7 +5,7 @@ const {test}=require('node:test'),assert=require('node:assert/strict');
 const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
 const {chromium}=require(process.env.PLAYWRIGHT_MODULE||'playwright');
 const ROOT=process.env.SOURCE_ROOT||path.resolve(__dirname,'../../..'),WEB=path.join(ROOT,'web');
-const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/panels/panels.css"><main id="chat-panel"><div id="chat-action-panel"></div></main>';
+const html='<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/chat/chat.css"><link rel="stylesheet" href="/web/chat/panels/panels.css"><main id="chat-panel"><div id="chat-action-panel"></div></main>';
 const REPORT={items:[{id:'r1',fields:{kind:'bug',feature:'Chat',title:'Reply cut off',symptom:'The reply stopped halfway.',evidence:'Seen twice today.'}}],count:1};
 
 // A page with the panel mounted; `reply(path, method, body)` in the page decides each answer route reply.

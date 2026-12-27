@@ -59,7 +59,7 @@ async function renderApprovals(part,request,agentId,current,rerender){
   status.textContent=!data.enabled?'Saved approvals are switched off for this app: these are kept but not used.':'Approved by you with "Remember this approval". A matching call runs without asking; a lapsed one asks again until you approve it again here.';
   if(!entries.length){part.box.append(node('div','No saved approvals yet. Tick "Remember this approval" on an approval card to add one.','members-empty'));return;}
   const send=(id,body)=>request(path+'/'+encodeURIComponent(id),'POST',{expected_revision:data.revision,...body});
-  const act=(label,tone,run)=>{const button=node('button',label,'members-btn '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';
+  const act=(label,tone,run)=>{const button=node('button',label,'btn btn-sm '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';
     button.onclick=async event=>{requestTouchVibration(event);button.disabled=true;try{if(await run()===null){button.disabled=false;return;}await rerender();}catch(error){status.textContent=error.message;button.disabled=false;}};return button;};
   for(const entry of [...entries].sort((a,b)=>(b.created_ms||0)-(a.created_ms||0))){
     const card=node('details','','artifacts-script'),summary=node('summary');
@@ -76,9 +76,9 @@ async function renderApprovals(part,request,agentId,current,rerender){
     const reach=picker('Where',[['chat','This chat',true],['agent','This agent, all my chats',data.agent_wide||entry.reach==='agent']],entry.reach);
     card.append(match.box,reach.box);
     const buttons=node('div','','artifacts-actions');
-    buttons.append(act('Save change','authorize',()=>{if(match.value()===entry.match&&reach.value()===entry.reach)return null;return send(entry.id,{action:'change',match:match.value(),reach:reach.value()});}));
-    if(entry.lapsed)buttons.append(act('Approve again','authorize',async()=>{if(!await confirmDialog({title:'Approve “'+entry.tool+'” again?',text:'It uses the permission the tool has now. Matching calls will run without asking.',approveLabel:'Approve again'}))return null;return send(entry.id,{action:'reapprove'});}));
-    buttons.append(act('Revoke','restrict',async()=>{if(!await confirmDialog({title:'Revoke the saved approval for “'+entry.tool+'”?',text:'Matching calls will ask again.',approveLabel:'Revoke',danger:true}))return null;return send(entry.id,{action:'revoke'});}));
+    buttons.append(act('Save change','btn-primary',()=>{if(match.value()===entry.match&&reach.value()===entry.reach)return null;return send(entry.id,{action:'change',match:match.value(),reach:reach.value()});}));
+    if(entry.lapsed)buttons.append(act('Approve again','btn-primary',async()=>{if(!await confirmDialog({title:'Approve “'+entry.tool+'” again?',text:'It uses the permission the tool has now. Matching calls will run without asking.',approveLabel:'Approve again'}))return null;return send(entry.id,{action:'reapprove'});}));
+    buttons.append(act('Revoke','btn-danger',async()=>{if(!await confirmDialog({title:'Revoke the saved approval for “'+entry.tool+'”?',text:'Matching calls will ask again.',approveLabel:'Revoke',danger:true}))return null;return send(entry.id,{action:'revoke'});}));
     card.append(buttons);part.box.append(card);
   }
 }

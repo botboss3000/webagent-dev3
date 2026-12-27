@@ -5,7 +5,7 @@
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const CSS=['shell/tokens.css','components/option-list/option-list.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css','pages/account/account.css'];
+const CSS=['shell/tokens.css','components/option-list/option-list.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css','pages/account/account.css'];
 const FIXTURE='<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>'<link rel="stylesheet" href="/web/'+c+'">').join('')+'</head><body style="background:var(--bg-0)"><div id="tab-account"><div class="account-page"><div id="account-push" class="account-section" hidden></div></div></div></body></html>';
 const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(pathname==='/fixture'){res.setHeader('content-type','text/html');res.end(FIXTURE);return;}const file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+'/'))throw Error('bad');const data=await fs.readFile(file);res.setHeader('content-type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(data);}catch{res.statusCode=404;res.end('Not found');}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));

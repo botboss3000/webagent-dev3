@@ -657,18 +657,6 @@ body.light-mode .members-policy-opt-label { color: var(--fg-1); }
   justify-content: flex-end;
   white-space: nowrap;
 }
-.members-btn {
-  font-size: 11px;
-  font-weight: 600;
-  padding: 4px 10px;
-  border-radius: 4px;
-  cursor: pointer;
-  border: 1px solid transparent;
-  background: transparent;
-  font-family: inherit;
-  transition: background 0.12s, border-color 0.12s;
-}
-.members-btn:disabled { opacity: 0.5; cursor: not-allowed; }
 /* A tier's optional end date, stacked under its tier drop-down; wraps on narrow screens. */
 .members-tier-end {
   display: flex;
@@ -687,26 +675,6 @@ body.light-mode .members-policy-opt-label { color: var(--fg-1); }
   min-width: 0;
   max-width: 100%;
 }
-.members-btn.authorize {
-  color: var(--success);
-  border-color: rgba(var(--success-rgb),0.4);
-}
-.members-btn.authorize:hover { background: rgba(var(--success-rgb),0.12); }
-.members-btn.restrict {
-  color: var(--danger);
-  border-color: rgba(var(--danger-rgb),0.4);
-}
-.members-btn.restrict:hover { background: rgba(var(--danger-rgb),0.12); }
-.members-btn.reject {
-  color: var(--danger);
-  border-color: rgba(var(--danger-rgb),0.4);
-}
-.members-btn.reject:hover { background: rgba(var(--danger-rgb),0.12); }
-.members-btn.make-admin {
-  color: var(--brand);
-  border-color: rgba(var(--brand-rgb),0.4);
-}
-.members-btn.make-admin:hover { background: rgba(var(--brand-rgb),0.12); }
 
 /* Guest creations: filters stack under the heading on phones; tables scroll in their wrapper. */
 .guest-log-controls { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 6px 0 8px; }

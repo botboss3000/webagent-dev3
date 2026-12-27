@@ -39,7 +39,7 @@ async function renderAbilityConfiguration(host) {
   const status = node('p', 'v3-ability-status');
   status.setAttribute('role', 'status');
   app.state.error = message => { status.textContent = 'Draft not saved: ' + message; };
-  const reload = node('button', 'ac-btn ac-btn-sm', 'Reload abilities');
+  const reload = node('button', 'btn btn-sm', 'Reload abilities');
   reload.type = 'button';
   reload.onclick = () => renderAbilityConfiguration(host).catch(error => { status.textContent = error.message; });
   const head = node('div', 'ability-configuration-head');

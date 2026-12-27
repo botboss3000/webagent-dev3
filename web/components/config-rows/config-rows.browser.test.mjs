@@ -7,7 +7,7 @@ const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
-  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/pages/agent/abilities/ability-table.css"><link rel="stylesheet" href="/web/chat/core/confirm-panel.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/components/option-list/option-list.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/model-analytics.css"><link rel="stylesheet" href="/web/components/models/save-indicator.css"><link rel="stylesheet" href="/web/pages/agent/abilities/ability-table.css"><link rel="stylesheet" href="/web/chat/core/confirm-panel.css"><link rel="stylesheet" href="/web/components/tooltip/tooltip.css"><link rel="stylesheet" href="/web/components/skeleton/skeleton.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/config-controls/config-controls.css"><link rel="stylesheet" href="/web/components/config-rows/config-rows.css"><link rel="stylesheet" href="/web/components/subpage-list/subpage-list.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
   if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":true,"impact":{"enabled":true,"duration_ms":10},"release":{"enabled":true,"duration_ms":17}}');return;}
   const file=path.resolve(root,'.'+u);
   if(!['ui','web'].some(top=>file.startsWith(path.join(root,top)+'/')))throw Error('outside');
@@ -121,7 +121,7 @@ try{
    rows.createToggleRow(list,{title:'Flag',value:true,key:'flag',form});
    rows.createTextRow(list,{title:'Label',value:'x',key:'label',form});
    form.attach();
-   return {disabled:host.querySelector('.cfr-form-bar .ac-btn-primary').disabled};
+   return {disabled:host.querySelector('.cfr-form-bar .btn-primary').disabled};
   });
   assert.equal(form.disabled,true,'nothing to save yet');
   // Every shared form keeps its buttons together at the right by default.
@@ -130,7 +130,7 @@ try{
   assert.ok(Math.abs(bar.end)<1&&bar.gap<=8.5,'the form buttons are right aligned');
   await page.fill('input[aria-label="Label"]','y');
   assert.equal(await page.locator('.cfr-form-state').textContent(),'Unsaved changes');
-  await page.click('.cfr-form-bar .ac-btn-primary');await wait(200);
+  await page.click('.cfr-form-bar .btn-primary');await wait(200);
   assert.deepEqual(await page.evaluate(()=>formSaves.at(-1)),{flag:true,label:'y'});
   assert.equal(await page.locator('.cfr-form-state').textContent(),'Saved');
 
@@ -147,12 +147,12 @@ try{
    new MutationObserver(records=>{for(const record of records)for(const added of record.addedNodes)quietStates.push(added.textContent);}).observe(state,{childList:true});
   });
   await page.fill('input[aria-label="Quiet field"]','a');
-  await page.evaluate(()=>{const save=document.querySelector('#host .cfr-form-bar .ac-btn-primary');save.click();save.click();});
+  await page.evaluate(()=>{const save=document.querySelector('#host .cfr-form-bar .btn-primary');save.click();save.click();});
   await page.waitForTimeout(200);
   assert.deepEqual(await page.evaluate(()=>[quietSaves,quietStates.filter(Boolean)]),[1,[]],'one save, no saved text');
   await page.evaluate(()=>{quietFail=true;});
   await page.fill('input[aria-label="Quiet field"]','b');
-  await page.click('#host .cfr-form-bar .ac-btn-primary');
+  await page.click('#host .cfr-form-bar .btn-primary');
   await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state').textContent==='Refused');
   // Form options: hide the dirty note while keeping Saving, Saved and errors; plain rows with no list frame; optional row hover.
   await page.evaluate(async()=>{
@@ -182,7 +182,7 @@ try{
   assert.deepEqual(plainStyle,{list:0,border:'0px',background:'rgba(0, 0, 0, 0)',divider:'0px',noHover:1,rows:2,aria:'Plain form'},'plain rows sit directly on the stage');
   await page.fill('input[aria-label="Plain field"]','changed');
   assert.equal(await page.locator('#host .cfr-form-state').textContent(),'','the dirty note is hidden');
-  assert.equal(await page.locator('#host .cfr-form-bar .ac-btn-primary').isDisabled(),false,'Save is ready while the dirty note is hidden');
+  assert.equal(await page.locator('#host .cfr-form-bar .btn-primary').isDisabled(),false,'Save is ready while the dirty note is hidden');
   // Every text the state line shows, in order: a quick save can pass "Saving…" between two polls,
   // so the test records the changes instead of trying to catch it live.
   await page.evaluate(()=>{const state=document.querySelector('#host .cfr-form-state');window.formStates=[];
@@ -190,7 +190,7 @@ try{
    new MutationObserver(records=>{for(const record of records)for(const added of record.addedNodes){
     const text=added.textContent;if(window.formStates.at(-1)!==text)window.formStates.push(text);}})
     .observe(state,{childList:true,characterData:true,subtree:true});});
-  await page.click('#host .cfr-form-bar .ac-btn-primary');
+  await page.click('#host .cfr-form-bar .btn-primary');
   await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state')?.textContent==='Saved');
   const shown=await page.evaluate(()=>window.formStates);
   assert.ok(shown.indexOf('Saving…')>=0&&shown.indexOf('Saving…')<shown.lastIndexOf('Saved'),'Saving… shows before Saved: '+JSON.stringify(shown));
@@ -198,10 +198,10 @@ try{
   await page.fill('input[aria-label="Plain field"]','again');
   await page.evaluate(()=>{window.optionFail=true;});
   assert.equal(await page.locator('#host .cfr-form-state').textContent(),'','no dirty note before the failing save');
-  await page.click('#host .cfr-form-bar .ac-btn-primary');
+  await page.click('#host .cfr-form-bar .btn-primary');
   await page.waitForFunction(()=>document.querySelector('#host .cfr-form-state')?.textContent==='Server refused');
   assert.equal(await page.locator('#host .cfr-form-state').getAttribute('data-state'),'error','errors still show with the dirty note hidden');
-  assert.equal(await page.locator('#host .cfr-form-bar .ac-btn-primary').isDisabled(),false,'a failed save keeps Save available');
+  assert.equal(await page.locator('#host .cfr-form-bar .btn-primary').isDisabled(),false,'a failed save keeps Save available');
   for(const light of [false,true]){
    await page.evaluate(on=>document.body.classList.toggle('light-mode',on),light);
    const rows=page.locator('.cfr-stage .cfr-row');

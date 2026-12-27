@@ -2255,7 +2255,7 @@ body.admin-restricted #main-panel { display: flex !important; }
 /* ── Repo selector strip ────────────────────────────────────────────
    The multi-repo dropdown at the very top of the Git Control panel: pick which
    repo (this app's, or another local folder + GitHub remote + key) the page acts
-   on. Reuses .fg-section / .fg-input / .fg-btn / .fg-result and the same tokens +
+   on. Reuses .fg-section / .fg-input / .btn / .fg-result and the same tokens +
    dropdown look as the branch menu, so it sits in visually in both themes. */
 .fg-repo-selector { position: relative; padding-top: 10px; padding-bottom: 8px; border-bottom: none; }
 /* Trigger + the active repo's Edit/Remove buttons sit on one always-visible row;
@@ -2343,7 +2343,7 @@ body.admin-restricted #main-panel { display: flex !important; }
 .fg-repo-folder-row .fg-input { flex: 1 1 0; }
 .fg-repo-browse-btn { flex: 0 0 auto; white-space: nowrap; }
 .fg-repo-form-actions { display: flex; gap: 6px; margin-top: 2px; }
-.fg-repo-form-actions .fg-btn { flex: 1 1 0; justify-content: center; }
+.fg-repo-form-actions .btn { flex: 1 1 0; justify-content: center; }
 .fg-repo-form-section-title {
   font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
   color: var(--files-text-faint); margin-top: 4px; padding-top: 6px;
@@ -2375,13 +2375,13 @@ body.admin-restricted #main-panel { display: flex !important; }
 .fg-repo-browser-empty, .fg-repo-browser-err { padding: 8px; font-size: 11px; color: var(--files-text-muted); text-align: center; }
 .fg-repo-browser-err { color: var(--files-danger); }
 .fg-repo-browser-actions { display: flex; }
-.fg-repo-browser-actions .fg-btn { flex: 1 1 0; justify-content: center; }
+.fg-repo-browser-actions .btn { flex: 1 1 0; justify-content: center; }
 .fg-repo-error { margin-top: 6px; font-size: 11px; color: var(--files-danger); }
 
 /* ── Production (trimmed mirror) section ─────────────────────────────
    The "Release to production" panel: edit the prod repo URL + folder, see the
    exclude count + last release, and push a trimmed copy. Reuses .fg-section,
-   .fg-input, .fg-btn, .fg-result; only the layout bits below are new. */
+   .fg-input, .btn, .fg-result; only the layout bits below are new. */
 .fg-prod-title .fg-prod-status { margin-left: auto; }
 .fg-prod-badge {
   font-size: 9px;
@@ -2599,24 +2599,6 @@ input.fg-remote-input-inline {
 }
 .fg-input:focus { outline: none; border-color: var(--files-active-indicator); }
 
-.fg-btn {
-  display: inline-flex; align-items: center; gap: 4px;
-  background: var(--files-btn-hover);
-  border: var(--border-width) solid var(--files-border-strong);
-  color: var(--files-text);
-  padding: 4px 8px;
-  border-radius: 3px;
-  font-size: 11px;
-  cursor: pointer;
-}
-.fg-btn:hover:not(:disabled) { background: var(--files-btn-hover-strong); }
-.fg-btn:disabled { opacity: 0.5; cursor: default; }
-.fg-btn .lucide-icon { width: 12px; height: 12px; }
-.fg-btn-deploy {
-  background: linear-gradient(90deg, #f59e0b, #ef4444);  /* KEEP (intentional): git status colours (amber→red deploy) */
-  border-color: transparent;
-  color: #fff;                                  /* KEEP (intentional): contrast ink on coloured fill */
-}
 
 .fg-result {
   padding: 4px 6px;
@@ -2629,29 +2611,8 @@ input.fg-remote-input-inline {
 .fg-result.info { color: var(--files-text-muted); }
 .fg-result.warn { color: var(--warning); }
 
-/* Live commit/push progress (runCommitFlow in files-git.js) — a spinner over the
-   action button while it works, swapped for a green check on success; and a small
-   inline spinner before each streamed step in the status line. The spinner ring +
-   check keep their own accent width/colour: loading affordances are exempt from
-   the global border knob (see the ui_theming skill "Global border control"). */
-.fg-btn.is-working, .fg-btn.is-done { position: relative; color: transparent; pointer-events: none; }
-.fg-btn.is-working .lucide-icon, .fg-btn.is-done .lucide-icon { opacity: 0; }
-/* keep the spinner/check at full strength even while the button is disabled */
-.fg-btn.is-working:disabled, .fg-btn.is-done:disabled { opacity: 1; }
-.fg-btn.is-working::after {
-  content: ''; position: absolute; inset: 0; margin: auto;
-  width: 13px; height: 13px;
-  border: 2px solid var(--files-border-strong);
-  border-top-color: var(--warning);
-  border-radius: 50%;
-  animation: files-icon-spin 0.7s linear infinite;
-}
-.fg-btn.is-done::after {
-  content: ''; position: absolute; inset: 0; margin: auto;
-  width: 5px; height: 9px;
-  border: solid var(--success); border-width: 0 2px 2px 0;
-  transform: translateY(-1px) rotate(45deg);
-}
+/* Live commit/push progress (runCommitFlow in files-git.js): the button shows its own spinner and tick
+   (button.css); a small inline spinner stands before each streamed step in the status line. */
 .fg-result-spin {
   display: inline-block; width: 9px; height: 9px; margin-right: 6px;
   vertical-align: -1px;

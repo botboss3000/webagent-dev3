@@ -41,7 +41,7 @@ export async function renderLifecycle(content, request, {agentId}) {
   const button = (label, action, danger) => {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = 'ac-btn ' + (danger ? 'ac-btn-danger' : 'ac-btn-ghost');
+    b.className = 'btn ' + (danger ? 'btn-danger' : '');
     b.textContent = label;
     b.dataset.lifecycle = action;
     row.append(b);
@@ -73,7 +73,7 @@ export async function renderLifecycle(content, request, {agentId}) {
     input.dataset.lifecycle = 'delete-name';
     const go = document.createElement('button');
     go.type = 'button';
-    go.className = 'ac-btn ac-btn-danger';
+    go.className = 'btn btn-danger';
     go.textContent = 'Delete forever';
     go.dataset.lifecycle = 'delete-confirm';
     go.disabled = true;

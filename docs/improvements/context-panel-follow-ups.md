@@ -50,7 +50,7 @@ Follow-ups from the 2026-12-09 context-summary chat panel work (releases `1cd851
 - **Category:** test coverage, verification gap
 - **Symptom:** release `4f81eccf` (2026-12-09, task `shelf-swipe-actions-components`)
   replaced the panel's own pencil note composer and Compact now button with the new shared
-  `web/components/expanding-composer/` and `web/components/action-button/`. No browser test
+  `web/components/expanding-composer/` and action button (now `web/components/button/`). No browser test
   exercises the context panel, so the migration shipped unchecked there. One behaviour changed
   on purpose: Escape while writing a note now folds the note instead of closing the panel.
   The same release's session shelf swipe (Rename and Archive) was tested only with

@@ -7,7 +7,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
-const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','pages/agent/agents.css','shared-assets/shell/app.css','components/option-list/option-list.css','components/models/save-indicator.css','components/skeleton/skeleton.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
+const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','pages/agent/agents.css','shared-assets/shell/app.css','components/option-list/option-list.css','components/models/save-indicator.css','components/skeleton/skeleton.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;

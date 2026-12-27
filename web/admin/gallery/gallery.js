@@ -123,15 +123,16 @@ const SPECIMENS = {
       <span class="avatar avatar-sm">W</span>
       <span class="avatar avatar-accent">A</span>
     </div>`,
-  button: `
-    <div class="g-row">
-      <button type="button" class="btn">Default</button>
-      <button type="button" class="btn btn-primary">Primary</button>
-      <button type="button" class="btn btn-quiet">Quiet</button>
-      <button type="button" class="btn btn-danger">Danger</button>
-      <button type="button" class="btn btn-sm">Small</button>
-      <button type="button" class="btn" disabled>Disabled</button>
-    </div>`,
+  // Plain class names; the last row's Archive is made by button.js and asks for a second press (it does nothing here).
+  button: (body) => live(body, '../../components/button/button.js', ({ createButton }) => {
+    const b = (text, names = '', rest = '') => `<button type="button" class="btn ${names}" ${rest}>${text}</button>`;
+    body.innerHTML = [
+      b('Ordinary') + b('Primary', 'btn-primary') + b('Quiet', 'btn-quiet') + b('Danger', 'btn-danger') + b('Disabled', '', 'disabled'),
+      b('Small', 'btn-sm') + b('Large', 'btn-lg') + b(icon('plus', 18), 'btn-quiet btn-icon', 'aria-label="Only an icon"') + b('Chosen', 'btn-sm active'),
+      b('Working', 'is-working') + b('Done', 'is-done'),
+    ].map((row) => `<div class="g-row">${row}</div>`).join('');
+    body.lastElementChild.append(createButton({ label: 'Archive', kind: 'danger', size: 'lg', stacked: true, iconHtml: icon('archive', 18), confirm: 'Archive?', onPress: () => {} }).element);
+  }),
   card: `
     <div class="grid" style="--grid-min: 180px">
       <article class="card">
@@ -161,16 +162,16 @@ const SPECIMENS = {
   'control-box': `
     <div class="g-row" style="background: var(--bg-tint); border-radius: var(--r-pill); --control-space: 4px; gap: 0; width: max-content">
       ${['plus', 'sidebar', 'message']
-        .map((name) => `<button type="button" class="sidebar-button" data-control-box aria-label="${name}" style="background: var(--bg-0)">${icon(name, 18)}</button>`)
+        .map((name) => `<button type="button" class="btn btn-quiet btn-icon" data-control-box aria-label="${name}" style="background: var(--bg-0)">${icon(name, 18)}</button>`)
         .join('')}
     </div>`,
   press: `
     <div class="g-row">
-      <button type="button" class="sidebar-button" aria-label="Round press">${icon('plus', 18)}</button>
+      <button type="button" class="btn btn-quiet btn-icon" aria-label="Round press">${icon('plus', 18)}</button>
       <button type="button" class="btn">Wide press</button>
     </div>`,
   'sidebar-button': `
-    <button type="button" class="sidebar-button" aria-label="Menu" title="Menu">
+    <button type="button" class="btn btn-quiet btn-icon" aria-label="Menu" title="Menu">
       <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="3.5"/><path d="M9.5 3v18"/></svg>
     </button>`,
   list: `
@@ -233,14 +234,6 @@ const SPECIMENS = {
   'drawer-swipe': `
     <p class="card-note">On a phone (or at phone width), swipe in from the left edge: the sidebar follows your finger.
       Swipe back toward the edge before letting go to cancel. Swipe anywhere on an open drawer to push it closed.</p>`,
-  // A plain action button and an Archive that asks for a second tap; pressing them does nothing here.
-  'action-button': (body) => live(body, '../../components/action-button/action-button.js', ({ createActionButton }) => {
-    const row = document.createElement('div');
-    row.className = 'g-row';
-    row.append(createActionButton({ label: 'Compact now', onPress: () => {} }).element,
-      createActionButton({ label: 'Archive', iconHtml: icon('archive', 18), tone: 'danger', confirm: 'Archive?', onPress: () => {} }).element);
-    body.append(row);
-  }),
   // The form itself, out of reach: a real sign-in would leave this administrator's own.
   'account-sign-in': (body) => live(body, '../../components/account-sign-in/account-sign-in.js', ({ createAccountSignIn }) => {
     const form = createAccountSignIn({ register: true }).element;

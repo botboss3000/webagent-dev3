@@ -54,12 +54,12 @@ export function renderPlanPanel(host,{plan,billing=null,request=null,actions=fal
     finally{button.disabled=false;}
   };
   const bar=node('div','','plan-actions');
-  const button=(label,kind,onClick)=>{const el=node('button',label,'ac-btn'+(kind?' ac-btn-'+kind:''));el.type='button';el.style.webkitTapHighlightColor='transparent';
+  const button=(label,kind,onClick)=>{const el=node('button',label,'btn'+(kind?' btn-'+kind:''));el.type='button';el.style.webkitTapHighlightColor='transparent';
     el.addEventListener('click',event=>{requestTouchVibration(event);onClick(el);});bar.append(el);return el;};
   if(plan.tier==='free')button('Upgrade to Plus','primary',el=>open(offers.find(offer=>offer.what.startsWith('plus'))?.what,el));
   const credits=offers.filter(offer=>offer.what.startsWith('credit'));
   const choices=node('div','','plan-actions plan-credits');choices.hidden=true;
-  for(const offer of credits){const el=node('button',offer.label,'ac-btn');el.type='button';el.style.webkitTapHighlightColor='transparent';
+  for(const offer of credits){const el=node('button',offer.label,'btn');el.type='button';el.style.webkitTapHighlightColor='transparent';
     el.addEventListener('click',event=>{requestTouchVibration(event);open(offer.what,el);});choices.append(el);}
   button('Buy credits','',()=>{if(!credits.length){status.textContent=UNAVAILABLE;return;}choices.hidden=!choices.hidden;});
   button('All billing details','',el=>open('billing_details',el));

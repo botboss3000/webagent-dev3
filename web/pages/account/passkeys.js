@@ -12,7 +12,7 @@ export function mountPasskeys(host, { request }, turn) {
   function nameStep(text, label, value, work) {
     const box = node('div', '', 'account-section');
     if (text) box.append(help(text));
-    form(box, { label, saved: false, extra: [button('Cancel', 'ghost', () => turn.reload())], save: (values) => work(values['passkey-name'].trim()),
+    form(box, { label, saved: false, extra: [button('Cancel', '', () => turn.reload())], save: (values) => work(values['passkey-name'].trim()),
       fields: [{ key: 'passkey-name', title: 'Name', value, placeholder: 'For example: Work laptop', maxLength: 64 }] });
     say(line);
     turn.show([box, line]);

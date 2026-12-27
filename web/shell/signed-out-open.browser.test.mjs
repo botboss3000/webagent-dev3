@@ -185,7 +185,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     assert.equal(await form.locator('.account-panel-label').count(), 0, 'no Sign in heading above the fields');
     const buttons = await form.evaluate((el) => {
       const box = el.getBoundingClientRect();
-      return [...el.querySelectorAll('.cfr-form-bar .ac-btn-primary, .account-sign-in-toggle')].map((button) => {
+      return [...el.querySelectorAll('.cfr-form-bar .btn-primary, .account-sign-in-toggle')].map((button) => {
         const rect = button.getBoundingClientRect();
         return {
           text: button.textContent,
@@ -219,23 +219,23 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await inputs.nth(1).fill('wrong-password');
     assert.equal(await inputs.nth(1).getAttribute('type'), 'password');
     assert.equal(await form.locator('.cfr-form-state').textContent(), '', 'no unsaved-changes note');
-    assert.equal(await form.locator('.cfr-form-bar .ac-btn-primary').isDisabled(), false, 'Sign in is ready after typing');
+    assert.equal(await form.locator('.cfr-form-bar .btn-primary').isDisabled(), false, 'Sign in is ready after typing');
     assert.equal(apiCalls.includes('POST /api/v3/auth/login'), false, 'typing sends nothing');
     // No guest account, so no warning: the first click signs in.
-    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.locator('.cfr-form-bar .btn-primary').click();
     await form.getByText('Incorrect username or password').waitFor();
     assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/login').length, 1, 'the first click signs in');
     assert.equal(await page.getByText('Your guest chats stay').count(), 0, 'no warning without guest chats');
     // A guest without a chat is not asked either.
     guest = true;
-    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.locator('.cfr-form-bar .btn-primary').click();
     await waitForCalls('POST /api/v3/auth/login', 2);
     assert.equal(await page.getByText('Your guest chats stay').count(), 0, 'no warning for a guest with no chats');
     // With a guest chat (here an archived one) a dialog asks first; Cancel and Escape send nothing.
     chats = { active: [], archived: [{ id: 'chat-1' }] };
     const dialog = page.getByRole('dialog', { name: 'Leave your guest chats?' });
     for (const leave of [() => dialog.getByRole('button', { name: 'Cancel' }).click(), () => page.keyboard.press('Escape')]) {
-      await form.locator('.cfr-form-bar .ac-btn-primary').click();
+      await form.locator('.cfr-form-bar .btn-primary').click();
       await dialog.waitFor();
       const box = await dialog.boundingBox();
       assert.equal(box.x >= 0 && box.x + box.width <= viewport.width, true, 'the dialog fits the screen');
@@ -245,11 +245,11 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     }
     assert.equal(apiCalls.filter((call) => call === 'POST /api/v3/auth/login').length, 2, 'cancelling sends nothing');
     assert.equal(await inputs.nth(0).inputValue(), 'someone', 'cancelling keeps what was typed');
-    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.locator('.cfr-form-bar .btn-primary').click();
     await dialog.getByRole('button', { name: 'Sign in' }).click();
     await waitForCalls('POST /api/v3/auth/login', 3);
     // Approved once: another try is not asked again.
-    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.locator('.cfr-form-bar .btn-primary').click();
     await waitForCalls('POST /api/v3/auth/login', 4);
     assert.equal(await dialog.count(), 0, 'asked once per page');
     guest = false;
@@ -286,11 +286,11 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await differ.waitFor();
     await inputPassword.fill(typed);
     await repeat.fill('other-words');
-    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.locator('.cfr-form-bar .btn-primary').click();
     await form.getByText('The two passwords do not match.').waitFor();
     assert.equal(registerBodies.length, 0, 'different passwords send nothing');
     await repeat.fill(typed);
-    await form.locator('.cfr-form-bar .ac-btn-primary').click();
+    await form.locator('.cfr-form-bar .btn-primary').click();
     await form.getByText('Account created and waiting for administrator approval.').waitFor();
     assert.deepEqual(registerBodies, [{ username: 'new-person', password: typed }], 'only the login and one password are sent');
     assert.deepEqual([await inputs.nth(1).inputValue(), await repeat.inputValue()], ['', ''], 'both passwords are cleared');
@@ -359,12 +359,12 @@ test('a password sign-in finishes with a passkey as the second step', LIMIT, asy
   const inputs = form.locator('.cfr-row:not([hidden]) input');
   await inputs.nth(0).fill('passkey-owner');
   await inputs.nth(1).fill('fixture-words');
-  await form.locator('.cfr-form-bar .ac-btn-primary').click();
+  await form.locator('.cfr-form-bar .btn-primary').click();
   // Back from the second step: the form never says Saved, and Sign in can be pressed again.
   await page.getByRole('button', { name: 'Back' }).click();
   await form.getByText('Sign-in was not finished. Please try again.').waitFor();
   assert.equal(await form.getByText(/Saved|Saving/).count(), 0, 'no saved text on a sign-in');
-  await form.locator('.cfr-form-bar .ac-btn-primary').click();
+  await form.locator('.cfr-form-bar .btn-primary').click();
   await page.getByRole('button', { name: 'Use your passkey' }).click();
   await new Promise((resolve) => { const started = Date.now(); const poll = () => (secondSteps.length || Date.now() - started > 8000 ? resolve() : setTimeout(poll, 50)); poll(); });
   assert.equal(secondSteps.length, 1, 'the passkey answered the second step');
@@ -450,7 +450,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await inputs.nth(0).fill('new-person');
     await inputs.nth(1).fill(typed);
     await inputs.nth(2).fill(typed);
-    await card.locator('.cfr-form-bar .ac-btn-primary').click();
+    await card.locator('.cfr-form-bar .btn-primary').click();
     await card.getByText('Account created and waiting for administrator approval.').waitFor();
     assert.deepEqual(registerBodies, [{ username: 'new-person', password: typed }]);
     await card.getByRole('button', { name: 'Dismiss' }).click();
@@ -505,7 +505,7 @@ test('/login says who is signed in, and a guest who signs in comes back without 
   await page.evaluate(() => { const url = new URL(location.href); url.searchParams.set('session_id', 'guest-chat'); history.replaceState(history.state, '', url); });
   await card.locator('input').nth(0).fill('someone');
   await card.locator('input').nth(1).fill(['fixture', 'words'].join('-'));
-  await Promise.all([page.waitForEvent('load'), card.locator('.cfr-form-bar .ac-btn-primary').click()]);
+  await Promise.all([page.waitForEvent('load'), card.locator('.cfr-form-bar .btn-primary').click()]);
   assert.equal(signedIn, 1);
   assert.equal(new URL(page.url()).searchParams.has('session_id'), false, 'the guest chat is not opened for the account');
   assert.equal(new URL(page.url()).hash, '#/chat/agent-shared');

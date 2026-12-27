@@ -4,7 +4,7 @@ import { createTextRow } from '../../../components/config-rows/config-rows.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
-const button = text => { const el = node('button', 'ac-btn ac-btn-sm', text); el.type = 'button'; return el; };
+const button = text => { const el = node('button', 'btn btn-sm', text); el.type = 'button'; return el; };
 const input = (label, value = '', type = 'text') => {
   const el = node('input', 'ac-input'); el.type = type; el.value = value;
   el.maxLength = 2048; el.setAttribute('aria-label', label); return el;

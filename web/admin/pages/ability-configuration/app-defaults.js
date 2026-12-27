@@ -97,7 +97,7 @@ export function createAppDefaults(request, initial) {
  *  hold: the preview of what Save would change, other administrators' drafts and the last release. */
 export function buildAppDefaultsShelf(app, shelfHost, { onStatus }) {
   const head = node('div', 'adf-head');
-  const previewButton = node('button', 'ac-btn ac-btn-sm', 'Preview changes');
+  const previewButton = node('button', 'btn btn-sm', 'Preview changes');
   previewButton.type = 'button';
   previewButton.setAttribute('aria-expanded', 'false');
   const preview = node('div', 'adf-form');
@@ -153,7 +153,7 @@ export function buildAppDefaultsShelf(app, shelfHost, { onStatus }) {
         : 'Your last Save did not release: ' + (job.reason || 'see Builds') + '. Drafts are kept; Save again to retry. ';
       release.append(node('span', job.status === 'releasing' ? '' : 'adf-failed', label), link);
       if (job.status === 'failed') {
-        const diagnose = node('button', 'ac-btn ac-btn-sm', 'Diagnose in a new chat');
+        const diagnose = node('button', 'btn btn-sm', 'Diagnose in a new chat');
         diagnose.type = 'button';
         diagnose.title = 'Start a chat where the agent finds why this Save failed, fixes it and releases it';
         diagnose.onclick = () => diagnoseFailedSave(app, job, onStatus).catch(error => onStatus('Could not start the chat: ' + error.message));
@@ -229,7 +229,7 @@ const CHEVRON = '<svg width="13" height="13" viewBox="0 0 24 24" fill="none" str
  *  right while any of `paths` has a draft. */
 function collapsedPanel(app, { title, desc = '', paths = [], load, body }) {
   const panel = node('div', 'adf-panel');
-  const revert = node('button', 'ac-btn ac-btn-sm', 'Revert');
+  const revert = node('button', 'btn btn-sm', 'Revert');
   revert.type = 'button';
   revert.title = 'Discard this panel\'s drafts and show the file as it is now';
   let loaded = false;
@@ -329,7 +329,7 @@ export function buildToolDefaultsPanel(app, ability, tool) {
       app.edit(definitionPath, raw.value, original);
     };
     if (value) body.append(buildDefinitionForm(value, changed, tool.name));
-    const rawToggle = node('button', 'ac-btn ac-btn-sm', 'Raw JSON');
+    const rawToggle = node('button', 'btn btn-sm', 'Raw JSON');
     rawToggle.type = 'button';
     rawToggle.setAttribute('aria-expanded', 'false');
     const rawBox = node('div', 'adf-raw-box');
@@ -499,7 +499,7 @@ function jsonPanel(app, title, path, fields, extraPaths = [], desc = '') {
       try { value = JSON.parse(raw.value); rawError.textContent = ''; app.edit(path, raw.value, original); }
       catch (error) { rawError.textContent = 'Not valid JSON yet: ' + error.message; }
     };
-    const toggle = node('button', 'ac-btn ac-btn-sm', 'Raw JSON');
+    const toggle = node('button', 'btn btn-sm', 'Raw JSON');
     toggle.type = 'button';
     toggle.setAttribute('aria-expanded', 'false');
     const box = node('div', 'adf-raw-box');
@@ -545,7 +545,7 @@ function svgUpload(app, path, label) {
   input.accept = '.svg,image/svg+xml';
   input.setAttribute('aria-label', label + ' custom icon file');
   const state = node('span', 'ac-hint');
-  const remove = node('button', 'ac-btn ac-btn-sm', 'Use the Lucide icon');
+  const remove = node('button', 'btn btn-sm', 'Use the Lucide icon');
   remove.type = 'button';
   const paint = () => {
     const draft = app.draftOf(path);
@@ -592,7 +592,7 @@ function iconPicker(current, onPick) {
     results.replaceChildren();
     if (!query) return;
     for (const icon of names.filter(icon => icon.includes(query)).slice(0, 40)) {
-      const button = node('button', 'ac-btn ac-btn-sm adf-icon-choice');
+      const button = node('button', 'btn btn-sm adf-icon-choice');
       button.type = 'button';
       button.title = icon;
       button.setAttribute('aria-label', 'Use icon ' + icon);
@@ -665,7 +665,7 @@ function skillPanel(app, ability, skillId, title) {
     });
     body.append(editor.element);
     if (skillId === 'core') return;
-    const remove = node('button', 'ac-btn ac-btn-sm', deleted ? 'Keep this skill' : 'Delete this skill');
+    const remove = node('button', 'btn btn-sm', deleted ? 'Keep this skill' : 'Delete this skill');
     remove.type = 'button';
     remove.onclick = () => {
       const now = app.draftOf(path)?.delete === true;
@@ -676,7 +676,7 @@ function skillPanel(app, ability, skillId, title) {
     body.classList.toggle('adf-deleted', deleted);
     const rename = text('', 'Rename ' + title + ' skill');
     rename.placeholder = 'new_skill_name';
-    const renameButton = node('button', 'ac-btn ac-btn-sm', 'Rename');
+    const renameButton = node('button', 'btn btn-sm', 'Rename');
     renameButton.type = 'button';
     const renameStatus = node('p', 'ac-hint', 'Renaming moves the file on Save. Agents and skills that load it by its old name lose it, and agents\' saved settings for it stop applying.');
     renameButton.onclick = async () => {
@@ -700,7 +700,7 @@ function addSkillPanel(app, ability) {
   name.placeholder = 'skill_name';
   const editor = createRichTextEditor({ value: '', label: 'New skill text', minHeight: 100, maxHeight: 300,
     placeholder: '---\nid: skill_name\ntitle: …\nwhen_to_use: …\n---\n\n# …' });
-  const add = node('button', 'ac-btn ac-btn-sm', 'Add skill draft');
+  const add = node('button', 'btn btn-sm', 'Add skill draft');
   add.type = 'button';
   const status = node('p', 'ac-hint', 'Lowercase letters, digits and underscores. It is created on Save.');
   add.onclick = () => {

@@ -19,7 +19,7 @@
   display: none;
 }
 
-.account-sign-in .cfr-form-bar .ac-btn-primary,
+.account-sign-in .cfr-form-bar .btn-primary,
 .account-sign-in .account-sign-in-toggle,
 .account-sign-in .account-sign-in-passkey {
   max-width: 100%;

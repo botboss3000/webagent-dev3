@@ -235,7 +235,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
       const summary=document.createElement('summary');summary.style.cssText='cursor:pointer;display:flex;gap:8px;font-size:12px;font-weight:650';
       const nameText=document.createElement('span');summary.append(nameText);card.append(summary);
       const fields=document.createElement('div');fields.style.cssText='display:flex;flex-direction:column;gap:8px;margin-top:10px';card.append(fields);
-      const save=document.createElement('button');save.type='button';save.className='ac-btn ac-btn-ghost';save.textContent='SAVE CHANGES';save.disabled=!mode._new;save.dataset.modeCardSave='';
+      const save=document.createElement('button');save.type='button';save.className='btn';save.textContent='SAVE CHANGES';save.disabled=!mode._new;save.dataset.modeCardSave='';
       const status=document.createElement('span');status.setAttribute('role','status');
       const updateSummary=()=>{nameText.textContent=(mode.label||mode.id)+(mode._deleted?' (will be removed)':'');};updateSummary();
       // The card saves every mode together with its own button, so its rows only collect edits.
@@ -257,7 +257,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
           disabled:!agent.can_manage,onSave:value=>saveModeModel(mode.id,value)});
         picker.control.dataset.modeField='model';
       }
-      if(!mode.builtin&&agent.can_manage){const remove=document.createElement('button');remove.type='button';remove.className='ac-btn ac-btn-ghost';remove.textContent='Remove mode';remove.addEventListener('click',()=>{mode._deleted=true;rows.forEach(row=>row.setDisabled(true));save.disabled=false;remove.disabled=true;updateSummary();});fields.append(remove);}
+      if(!mode.builtin&&agent.can_manage){const remove=document.createElement('button');remove.type='button';remove.className='btn';remove.textContent='Remove mode';remove.addEventListener('click',()=>{mode._deleted=true;rows.forEach(row=>row.setDisabled(true));save.disabled=false;remove.disabled=true;updateSummary();});fields.append(remove);}
       if(agent.can_manage){fields.append(save,status);save.addEventListener('click',async()=>{
         save.disabled=true;status.textContent='Saving…';
         const payload=modes.filter(m=>!m._deleted).map(({_deleted,_new,permission_policy,...m})=>m);
@@ -269,7 +269,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
       });}
       editor.append(card);
     });
-    if(agent.can_manage){const add=document.createElement('button');add.type='button';add.className='ac-btn ac-btn-ghost';add.textContent='Add mode';add.addEventListener('click',()=>{let n=1;while(modes.some(m=>m.id==='custom-'+n))n++;modes.push({id:'custom-'+n,label:'New mode',description:'',prompt:'',turn_label:'Harness guidance:',turn_guidance:'',builtin:false,_new:true});renderModes();});editor.append(add);}
+    if(agent.can_manage){const add=document.createElement('button');add.type='button';add.className='btn';add.textContent='Add mode';add.addEventListener('click',()=>{let n=1;while(modes.some(m=>m.id==='custom-'+n))n++;modes.push({id:'custom-'+n,label:'New mode',description:'',prompt:'',turn_label:'Harness guidance:',turn_guidance:'',builtin:false,_new:true});renderModes();});editor.append(add);}
   };renderModes();
   void renderInstructions(stage, request, {agentId, canManage: agent.can_manage});
   renderManager(stage, agent, persist, request, agentId);

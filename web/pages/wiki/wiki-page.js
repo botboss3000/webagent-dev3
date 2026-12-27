@@ -500,13 +500,13 @@ export async function start(mount) {
     const isCurrent = revision.revision === state.history.current_revision;
     if (isCurrent) meta.append(el('span', 'wiki-revision-current', 'Current'));
     const actions = el('div', 'wiki-revision-actions');
-    const view = el('button', 'wiki-btn wiki-btn-sm', 'View');
+    const view = el('button', 'btn btn-sm', 'View');
     view.type = 'button';
     view.dataset.revAct = 'view';
     view.dataset.revId = revision.revision_id;
     actions.append(view);
     if (!isCurrent) {
-      const restore = el('button', 'wiki-btn wiki-btn-sm', 'Restore');
+      const restore = el('button', 'btn btn-sm', 'Restore');
       restore.type = 'button';
       restore.dataset.revAct = 'restore';
       restore.dataset.revId = revision.revision_id;

@@ -56,9 +56,9 @@
 .account-section .cfr-stacked.cfr-row { align-items: stretch; gap: 4px; }
 .account-section .cfr-stage > .cfr-row:not(.cfr-stacked) + .cfr-row:not(.cfr-stacked) { border-top: var(--border-width) solid var(--border-soft); }
 .account-section .cfr-row .ac-ability-desc { display: block; margin-left: 0; overflow: visible; font-size: 12px; }
-.account-section .cfr-row .ac-ability-desc[hidden], .account-section .cfr-row[hidden], .account-section .cfr-stage[hidden], .account-section .cfr-form-bar[hidden], .account-section .ac-btn[hidden] { display: none; }
+.account-section .cfr-row .ac-ability-desc[hidden], .account-section .cfr-row[hidden], .account-section .cfr-stage[hidden], .account-section .cfr-form-bar[hidden], .account-section .btn[hidden] { display: none; }
 .account-section .cfr-form-bar { flex-wrap: wrap; padding: 6px 0 0; }
-.account-section a.ac-btn { text-decoration: none; }
+.account-section a.btn { text-decoration: none; }
 .account-section .plan-panel { max-width: none; border: 0; border-radius: 0; background: none; }
 .account-section .plan-panel .ac-ability-row:hover { background: none; }
 
@@ -94,7 +94,7 @@
 @media (pointer: coarse) {
   .account-section { --ctl-h: 46px; --ctl-field-h: 44px; }
   .account-section .cfr-row .ac-input { font-size: 16px; }
-  .account-section :is(.cfr-actions, .cfr-form-bar) .ac-btn { min-height: 44px; }
+  .account-section :is(.cfr-actions, .cfr-form-bar) .btn { min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) {
   .account-row.expanded > .account-body { animation: none; }

@@ -30,4 +30,4 @@
 .apr-style-head { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; justify-content: space-between; margin: 12px 0 6px; }
 .apr-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 10px; }
 .apr-add .ac-input { flex: 1 1 180px; min-width: 0; }
-@media (max-width: 520px) { .apr-buttons .ac-btn { flex: 1 1 auto; } }
+@media (max-width: 520px) { .apr-buttons .btn { flex: 1 1 auto; } }

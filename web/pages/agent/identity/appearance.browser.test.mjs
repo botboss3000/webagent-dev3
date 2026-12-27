@@ -10,7 +10,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
-const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','components/option-list/option-list.css','components/models/save-indicator.css','components/tooltip/tooltip.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
+const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','components/option-list/option-list.css','components/models/save-indicator.css','components/tooltip/tooltip.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
 const DESCRIPTORS={settings:[
  {id:'web.bubble.user_fill',type:'colour',overlay_pointer:'/bubble.user/{layer}/user/surface/fill',pointer:'/components/bubble.user/{layer}/user/surface/fill'},
  {id:'web.bubble.user_radius',type:'integer',overlay_pointer:'/bubble.user/{layer}/user/surface/radius_px',pointer:'/components/bubble.user/{layer}/user/surface/radius_px'},

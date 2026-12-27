@@ -33,7 +33,7 @@ where it fits, and a page-made one is a follow-up, not a hold.
 | A switch, menu, text or number input, and the setting row around it | `config-controls`, `config-rows` | Standard |
 | Cards or blocks lined up across and down, or under each other | `grid` | Standard |
 | A box around one idea, a box to press, a number with its label | `card` | Standard |
-| A button | `button`; `.ac-btn` inside setting rows; `action-button` in chat panels | Being built: one Button |
+| A button, or a link that looks like one | `button` | Standard |
 | Rows of one thing each, rows that open | `option-list`, `expand-list`, `subpage-list` | Being built: one List |
 | A floating panel or menu | `popover` | Being built: one Popover with an app and a chat look |
 | Filter or search a list | `page-search`, `search-field` | Being built: one Search field |
@@ -53,6 +53,16 @@ A `card` holds one idea and never another card; divide its inside with lines. Th
 for a state, its colour (`--card-tone`). The options and markup are listed at the top of
 `web/components/grid/grid.css` and `web/components/card/card.css`. Boxes made by hand before this are
 moved over page by page. Test: `web/components/grid/grid.browser.test.mjs`.
+
+## Button
+
+Every ordinary button is `btn` with the options listed at the top of `web/components/button/button.css`:
+one main action per view is `btn-primary`, one that deletes is `btn-danger`, dense rows use `btn-sm`.
+Settings rows, dialogs, chat panels and pages share it. A panel with its own look sets `--btn-radius`,
+`--btn-fill` and `--btn-edge` on itself; a page only places its buttons. `createButton`
+(`web/components/button/button.js`) makes one with an icon or one that asks for a confirming second
+press. The composer's and chat header's round controls take their look from the agent's configuration
+and are not this button; rows, tabs and menu entries that can be pressed are not either.
 
 ## Whose look a floating panel takes
 

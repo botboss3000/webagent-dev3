@@ -35,7 +35,7 @@ try {
     page.setDefaultTimeout(6000);
     await page.goto('http://127.0.0.1:' + server.address().port + '/');
     await page.evaluate(async () => {
-      for (const href of ['/web/boot/boot.css', '/web/components/config-controls/config-controls.css', '/web/chat/controls/broker-chip.css']) {
+      for (const href of ['/web/boot/boot.css', '/web/components/button/button.css', '/web/components/config-controls/config-controls.css', '/web/chat/controls/broker-chip.css']) {
         const link = Object.assign(document.createElement('link'), { rel: 'stylesheet', href });
         await new Promise((done) => { link.onload = done; link.onerror = done; document.head.append(link); });
       }

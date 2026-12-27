@@ -8,7 +8,7 @@
 //   createSurfaceLevers({ styles, onChange, state })  -> { element, spec(), set(state), reset(), recipe(name) }
 //   panelActions({ onReset, onSave, option })  -> { element, setBusy(busy), checked() }
 
-import { createActionButton } from '../action-button/action-button.js';
+import { createButton } from '../button/button.js';
 import { createSelect } from '../config-controls/config-controls.js';
 
 const CSS = new URL('./control-popover-panel.css', import.meta.url).href;
@@ -219,8 +219,8 @@ export function panelActions({ onReset, onSave, option = null }) {
   }
   const row = document.createElement('div');
   row.className = 'cpp-buttons';
-  const reset = createActionButton({ label: 'Reset', className: 'cpp-reset', onPress: () => onReset?.() });
-  const save = createActionButton({ label: 'Save', className: 'cpp-save', onPress: () => onSave?.() });
+  const reset = createButton({ size: 'lg', label: 'Reset', className: 'cpp-reset', onPress: () => onReset?.() });
+  const save = createButton({ kind: 'primary', size: 'lg', label: 'Save', className: 'cpp-save', onPress: () => onSave?.() });
   row.append(reset.element, save.element);
   element.append(row);
   return {

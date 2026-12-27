@@ -186,7 +186,7 @@ const node = (tag, className = '', text = '') => {
   if (text) element.textContent = text;
   return element;
 };
-const button = (label, onClick, className = 'ac-btn ac-btn-sm') => {
+const button = (label, onClick, className = 'btn btn-sm') => {
   const element = node('button', className, label);
   element.type = 'button';
   element.addEventListener('click', onClick);
@@ -613,7 +613,7 @@ export function createAsk(host) {
     field.addEventListener('input', () => typed.set(key, field.value));
     field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); form.requestSubmit(); } });
     const mine = pending?.key === key;
-    const go = node('button', 'ac-btn ac-btn-sm ac-btn-primary cd-ask-send', 'Send');
+    const go = node('button', 'btn btn-sm btn-primary cd-ask-send', 'Send');
     go.type = 'submit';
     go.disabled = !!pending;
     form.append(field, go);
@@ -630,7 +630,7 @@ export function createAsk(host) {
       const busy = node('div', 'cd-ask-busy');
       busy.setAttribute('role', 'status');
       busy.append(node('span', '', mine ? 'Designer is working…' : 'The Designer is working on another part.'));
-      busy.append(button(mine && pending.locked ? 'Cancel and edit' : 'Cancel', () => cancel(), 'ac-btn ac-btn-sm cd-ask-cancel'));
+      busy.append(button(mine && pending.locked ? 'Cancel and edit' : 'Cancel', () => cancel(), 'btn btn-sm cd-ask-cancel'));
       box.append(busy);
     }
     const result = results.get(key);
@@ -639,7 +639,7 @@ export function createAsk(host) {
     else if (result?.ready) {
       const ready = node('div', 'cd-ask-ready');
       ready.append(node('p', '', 'Designer’s change is ready: ' + result.summary + ' You edited this part meanwhile, so nothing was overwritten.'),
-        button('Apply', () => { apply(result); host.onChange(); }, 'ac-btn ac-btn-sm ac-btn-primary'),
+        button('Apply', () => { apply(result); host.onChange(); }, 'btn btn-sm btn-primary'),
         button('Dismiss', () => { results.delete(key); host.onChange(); }));
       box.append(ready);
     } else if (result) {
@@ -657,18 +657,18 @@ export function createAsk(host) {
         if (kept.length < result.undo.length) results.set(key, {error: 'Undone, except the values you changed since.'});
         else results.delete(key);
         host.onChange();
-      }, 'ac-btn ac-btn-sm cd-ask-undo'));
-      for (const chip of result.chips || []) actions.append(button(chip, () => send(part, sub, chip, {fromChip: true}), 'ac-btn ac-btn-sm cd-ask-chip'));
+      }, 'btn btn-sm cd-ask-undo'));
+      for (const chip of result.chips || []) actions.append(button(chip, () => send(part, sub, chip, {fromChip: true}), 'btn btn-sm cd-ask-chip'));
       // The matcher's own chips: its best settings, then the request as typed to the Designer.
-      for (const change of result.choices || []) actions.append(button(change.name, () => applyMatch(key, change, result.matched), 'ac-btn ac-btn-sm cd-ask-chip cd-ask-choice'));
-      if (result.choices) actions.append(button('Ask the AI designer', () => send(part, sub, result.matched, {handOver: true}), 'ac-btn ac-btn-sm cd-ask-chip cd-ask-ai'));
+      for (const change of result.choices || []) actions.append(button(change.name, () => applyMatch(key, change, result.matched), 'btn btn-sm cd-ask-chip cd-ask-choice'));
+      if (result.choices) actions.append(button('Ask the AI designer', () => send(part, sub, result.matched, {handOver: true}), 'btn btn-sm cd-ask-chip cd-ask-ai'));
       if (result.matched && result.undo) actions.append(button('Not what I meant', () => {
         // The matcher's change goes back first, then the request goes on as a hand-over.
         const now = host.draft();
         host.setDraft(restore(now, result.undo.filter((_, index) => same(at(now, result.set[index][0]), result.set[index][1]))));
         results.delete(key);
         send(part, sub, result.matched, {handOver: true});
-      }, 'ac-btn ac-btn-sm cd-ask-chip cd-ask-not-meant'));
+      }, 'btn btn-sm cd-ask-chip cd-ask-not-meant'));
       line.append(actions);
       box.append(line);
       // A new answer is brought into view once, above a phone's Save bar (the sheet's scroll-padding).

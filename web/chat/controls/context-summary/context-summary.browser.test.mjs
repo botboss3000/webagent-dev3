@@ -1,6 +1,6 @@
 // Browser fixture: the Context view of Chat options (context-summary.js), mounted through its real
 // panelItem row with the real shared components (control-popover-panel, expanding-composer,
-// action-button). Only the client's usage read is stubbed. It proves, in Chromium:
+// button). Only the client's usage read is stubbed. It proves, in Chromium:
 //   - the scrolling body's edge classes and chevrons follow real overflow (follow-ups item 2);
 //   - at phone and desktop width, in light and dark, the bar, legend, note composer and
 //     Compact now render with no horizontal overflow (follow-ups item 3, render part);
@@ -31,7 +31,7 @@ const USAGE = {
 };
 
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<link rel="stylesheet" href="/web/shell/tokens.css">
+<link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/button/button.css">
 <body><div id="host" style="height:440px;display:flex;flex-direction:column;box-sizing:border-box;padding:8px"></div>
 <script type="module">
 import { panelItem } from '/web/chat/controls/context-summary/context-summary.js';

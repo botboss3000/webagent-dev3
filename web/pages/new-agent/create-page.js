@@ -6,7 +6,7 @@ const requestId=()=>globalThis.crypto?.randomUUID?.()||'create-'+Date.now()+'-'+
 /** One request ID per draft: a retried submit is idempotent, a changed draft gets a new ID. */
 export function renderCreateAgent(host,request,{onCreated,templates=loadTemplates}) {
   host.replaceChildren(node('h2','Create agent'),node('p','You own the new agent. Choose its model, abilities and members next.','ac-hint'));
-  const form=node('form','','ac-model-table'),submit=node('button','Create agent','ac-btn ac-btn-primary');
+  const form=node('form','','ac-model-table'),submit=node('button','Create agent','btn btn-primary');
   // The shared rows only collect the draft here: the agent is created by the submit below.
   const list=createConfigList(form,{label:'New agent'});
   const name=createTextRow(list,{title:'Name',hint:'Shown on the agent card and in chat.',placeholder:'Research assistant',maxLength:200}).control;

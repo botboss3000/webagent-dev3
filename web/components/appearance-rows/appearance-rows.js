@@ -33,7 +33,7 @@ const BADGES = {inherited: 'Inherited', own: 'This agent', none: 'None (this age
 const DEFAULT_PAIR = ['#ffffff', '#1c1c1c'];
 
 const actionButton = (label, onClick) => {
-  const button = node('button', 'ac-btn ac-btn-sm', label);
+  const button = node('button', 'btn btn-sm', label);
   button.type = 'button';
   button.style.webkitTapHighlightColor = 'transparent';
   button.addEventListener('click', event => { requestTouchVibration(event); onClick(); });

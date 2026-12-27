@@ -21,9 +21,9 @@ export function say(line, text = '', error = false) { line.textContent = text; l
 /** Rows directly on the page, without a frame. */
 export const rows = (label = '') => createConfigList(document.createElement('div'), { label, plain: true });
 
-/** One shared button: kind is 'primary', 'danger', 'ghost' or ''. */
+/** One shared button: kind is 'primary', 'danger' or ''. */
 export function button(label, kind = '', onClick = null) {
-  const b = node('button', label, 'ac-btn' + (kind ? ' ac-btn-' + kind : ''));
+  const b = node('button', label, 'btn' + (kind ? ' btn-' + kind : ''));
   b.type = 'button';
   b.addEventListener('click', requestTouchVibration);
   if (onClick) b.addEventListener('click', onClick);
@@ -72,8 +72,8 @@ export function form(host, { fields, label = 'Save', danger = false, save, saved
     if (inputMode) row[key].control.inputMode = inputMode;
   }
   made.attach();
-  const go = made.element.querySelector('.ac-btn-primary');
-  if (danger) go.classList.replace('ac-btn-primary', 'ac-btn-danger');
+  const go = made.element.querySelector('.btn-primary');
+  if (danger) go.classList.replace('btn-primary', 'btn-danger');
   go.before(...extra);
   host.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.defaultPrevented && !event.isComposing && event.target.matches('input') && list.contains(event.target)) { event.preventDefault(); if (!go.disabled) go.click(); }
@@ -103,7 +103,7 @@ export function confirmStep({ request, factors, text, label = 'Continue', danger
     ...(withCode ? [{ key: 'confirm-code', title: 'Code from your authenticator app', hint: passkey ? 'Or a recovery code, or use a passkey instead.' : 'Or a recovery code.', autocomplete: 'one-time-code', inputMode: 'numeric', maxLength: 13 }] : [])];
   const values = () => Object.fromEntries(fields.map(({ key }) => [key, made.value(key)]));
   const password = () => (byPassword ? made.value('confirm-password') : '');
-  const quit = button('Cancel', 'ghost', cancel);
+  const quit = button('Cancel', '', cancel);
   const use = passkey ? button(go ? 'Use a passkey' : label + ' with a passkey', go ? '' : danger ? 'danger' : 'primary', async () => {
     use.disabled = true;
     made?.say('');

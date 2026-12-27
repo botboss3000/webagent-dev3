@@ -40,8 +40,8 @@ function startServer() {
   });
 }
 
-const ROUND = '[data-component="press"] .sidebar-button';
-const WIDE = '[data-component="press"] .btn';
+const ROUND = '[data-component="press"] .btn-icon';
+const WIDE = '[data-component="press"] .btn:not(.btn-icon)';
 
 test('press: shrink and wash on down, activate once, cancel on drag-off, vibrate on touch', async () => {
   const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');

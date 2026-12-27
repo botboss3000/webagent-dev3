@@ -54,9 +54,9 @@ export function createDataTable({host, columns, storageKey, onRow = () => {}, de
   const search = el('input', 'ac-input dt-search');
   search.type = 'search'; search.placeholder = 'Search'; search.setAttribute('aria-label', 'Search the table');
   const count = el('span', 'dt-count');
-  const restore = el('button', 'members-btn dt-restore', 'Show hidden columns');
+  const restore = el('button', 'btn btn-sm dt-restore', 'Show hidden columns');
   restore.type = 'button';
-  const clear = el('button', 'members-btn dt-clear', 'Clear filters');
+  const clear = el('button', 'btn btn-sm dt-clear', 'Clear filters');
   clear.type = 'button';
   bar.append(search, count, clear, restore);
   const wrap = el('div', 'dt-wrap');
@@ -80,11 +80,11 @@ export function createDataTable({host, columns, storageKey, onRow = () => {}, de
     menu.setAttribute('aria-label', column.label + ' column');
     const actions = el('div', 'dt-menu-actions');
     for (const [label, dir] of [['Sort A → Z', 'asc'], ['Sort Z → A', 'desc']]) {
-      const b = el('button', 'members-btn', label); b.type = 'button';
+      const b = el('button', 'btn btn-sm', label); b.type = 'button';
       b.onclick = () => { state.sort = {key: column.key, dir}; closeMenu(); changed(); };
       actions.append(b);
     }
-    const hide = el('button', 'members-btn', 'Hide column'); hide.type = 'button';
+    const hide = el('button', 'btn btn-sm', 'Hide column'); hide.type = 'button';
     hide.onclick = () => { state.hidden = [...new Set([...state.hidden, column.key])]; closeMenu(); changed(); };
     actions.append(hide);
     const find = el('input', 'ac-input dt-menu-search');
@@ -110,7 +110,7 @@ export function createDataTable({host, columns, storageKey, onRow = () => {}, de
     allBox.onchange = () => { if (allBox.checked) excluded.clear(); else values.forEach((v) => excluded.add(v)); drawValues(); };
     find.oninput = drawValues;
     drawValues();
-    const apply = el('button', 'members-btn dt-apply', 'Apply'); apply.type = 'button';
+    const apply = el('button', 'btn btn-sm dt-apply', 'Apply'); apply.type = 'button';
     apply.onclick = () => {
       if (excluded.size) state.excluded = {...state.excluded, [column.key]: [...excluded]};
       else { const next = {...state.excluded}; delete next[column.key]; state.excluded = next; }
@@ -162,7 +162,7 @@ export function createDataTable({host, columns, storageKey, onRow = () => {}, de
     table.replaceChildren(head, body);
     pager.replaceChildren();
     if (pages > 1) {
-      const prev = el('button', 'members-btn', 'Previous'), next = el('button', 'members-btn', 'Next');
+      const prev = el('button', 'btn btn-sm', 'Previous'), next = el('button', 'btn btn-sm', 'Next');
       prev.type = next.type = 'button';
       prev.disabled = state.page === 0; next.disabled = state.page >= pages - 1;
       prev.onclick = () => { state.page--; draw(); }; next.onclick = () => { state.page++; draw(); };

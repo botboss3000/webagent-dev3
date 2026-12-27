@@ -73,7 +73,7 @@ function grantEditor({ grant, credential, credentials, provider, agentId, reques
   const bar = node('div', 'authorized-access-editor-actions');
   const state = node('span', 'cfr-form-state');
   state.setAttribute('role', 'status');
-  const save = button('Save access', 'ac-btn ac-btn-primary', async () => {
+  const save = button('Save access', 'btn btn-primary', async () => {
     const values = form.values();
     const repos = parseList(values.repos);
     const branches = parseList(values.branches);
@@ -116,7 +116,7 @@ function grantEditor({ grant, credential, credentials, provider, agentId, reques
     }
     onSaved(grant ? 'Access updated.' : 'Access granted.');
   });
-  bar.append(state, save, button('Cancel', 'ac-btn', onCancel));
+  bar.append(state, save, button('Cancel', 'btn', onCancel));
   wrap.append(bar);
   return wrap;
 }
@@ -153,7 +153,7 @@ function tokenForm({ credentialName, provider, request, onSaved, onCancel }) {
   form.addEventListener('submit', save);
   const actions = node('div', 'authorized-access-editor-actions');
   actions.append(node('span', 'ac-hint', 'The token goes straight to your vault.'),
-    button('Save token', 'ac-btn ac-btn-primary', save), button('Cancel', 'ac-btn', onCancel));
+    button('Save token', 'btn btn-primary', save), button('Cancel', 'btn', onCancel));
   const wrap = node('div', 'authorized-access-editor');
   wrap.append(form, actions);
   return wrap;
@@ -164,8 +164,8 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
   const section = node('section', 'authorized-access');
   const head = node('div', 'authorized-access-head');
   head.append(node('strong', 'authorized-access-title', 'Authorized access'));
-  const saveFirst = button('Save ' + providerName + ' token', 'ac-btn ac-btn-primary', () => openFirstToken());
-  const add = button('Add access', 'ac-btn ac-btn-primary', () => openEditor(null));
+  const saveFirst = button('Save ' + providerName + ' token', 'btn btn-primary', () => openFirstToken());
+  const add = button('Add access', 'btn btn-primary', () => openEditor(null));
   head.append(saveFirst, add);
   const note = node('p', 'ac-hint', '');
   const list = node('div', 'authorized-access-list');
@@ -267,11 +267,11 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
     }
     text.append(chips);
     const actions = node('div', 'authorized-access-grant-actions');
-    actions.append(button('Edit', 'ac-btn', () => openEditor(grant)));
-    const remove = button('Remove', 'ac-btn authorized-access-danger', async () => {
+    actions.append(button('Edit', 'btn', () => openEditor(grant)));
+    const remove = button('Remove', 'btn btn-danger', async () => {
       const confirm = node('span', 'authorized-access-confirm');
       confirm.append(node('span', 'ac-hint', 'Remove this access?'),
-        button('Remove access', 'ac-btn authorized-access-danger', async () => {
+        button('Remove access', 'btn btn-danger', async () => {
           try {
             await request('/git-hosts/grants/' + encodeURIComponent(grant.grant_id), 'DELETE');
           } catch (error) {
@@ -281,7 +281,7 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
           setStatus('Access removed. The agent must ask again.');
           await refresh();
         }),
-        button('Keep', 'ac-btn', () => render()));
+        button('Keep', 'btn', () => render()));
       actions.replaceChildren(confirm);
     });
     actions.append(remove);
@@ -305,7 +305,7 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
       state === 'expired' ? 'token expired' : expiry);
     identity.append(chip);
     const actions = node('div', 'authorized-access-credential-actions');
-    const check = button('Check now', 'ac-btn', async () => {
+    const check = button('Check now', 'btn', async () => {
       check.disabled = true;
       setStatus('Checking ' + entry.credential + '…');
       try {
@@ -318,7 +318,7 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
       setStatus('Token checked.');
       await refresh();
     });
-    actions.append(check, button('Replace token', 'ac-btn', () => toggleTokenForm(card, entry.credential)));
+    actions.append(check, button('Replace token', 'btn', () => toggleTokenForm(card, entry.credential)));
     top.append(identity, actions);
     // A replaced token keeps working for every agent that has grants on it.
     const kept = node('p', 'ac-hint', 'Replacing the token keeps its grants: agents with access go on using the new token.');

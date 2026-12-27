@@ -99,7 +99,7 @@ export function paintSupplyChain(view,{tile,badge,body,needs},node){
   if(model.findings.length>50)items.append(node('li','and '+(model.findings.length-50)+' more'));
   list.append(items);body.append(list);
  }
- const actions=node('div',undefined,'dashboard-tile-actions');
+ const actions=node('div',undefined,'dashboard-tile-actions card-foot');
  const button=node('button','Prepare update');button.type='button';
  button.disabled=!model.findings.length||view?.state==='unavailable';
  button.title='Opens a chat with the default agent and a brief proposing the version bumps; nothing is changed until that work is built, tested and released.';

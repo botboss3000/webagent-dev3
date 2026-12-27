@@ -77,7 +77,7 @@ export function mountBridgeComputers(host, api, { presets = () => ({}), onChange
   section.append(node('h3', 'Paired computers', 'model-bridge-computers-title'));
   const list = node('div', null, 'model-bridge-computers-list');
   const actions = node('div', null, 'model-bridge-computers-actions');
-  const pairBtn = node('button', 'Pair a computer', 'ac-btn ac-btn-ghost ac-btn-sm');
+  const pairBtn = node('button', 'Pair a computer', 'btn btn-sm');
   pairBtn.type = 'button';
   actions.append(pairBtn);
   const pairing = node('div', null, 'ac-hint model-bridge-pairing');
@@ -100,7 +100,7 @@ export function mountBridgeComputers(host, api, { presets = () => ({}), onChange
       const head = node('div', null, 'model-bridge-client-head');
       const state = client.processes > 1 ? `online (${client.processes} processes)`
         : client.processes === 1 ? 'online' : client.last_seen ? `last seen ${ago(now - client.last_seen)}` : 'never connected';
-      const revoke = node('button', 'Revoke', 'ac-btn ac-btn-ghost ac-btn-sm model-bridge-revoke');
+      const revoke = node('button', 'Revoke', 'btn btn-sm btn-danger model-bridge-revoke');
       revoke.type = 'button';
       revoke.addEventListener('click', async event => {
         event.stopPropagation(); requestTouchVibration(event);
@@ -134,7 +134,7 @@ export function mountBridgeComputers(host, api, { presets = () => ({}), onChange
       const minutes = Math.round(expires / 60);
       const prompt = bridgeSetupPrompt(location.origin, code, minutes);
       const head = node('div', null, 'ac-bridge-handoff-head');
-      const copy = node('button', 'Copy', 'ac-btn ac-btn-ghost ac-btn-sm');
+      const copy = node('button', 'Copy', 'btn btn-sm');
       copy.type = 'button';
       copy.addEventListener('click', async e => {
         e.stopPropagation(); requestTouchVibration(e);

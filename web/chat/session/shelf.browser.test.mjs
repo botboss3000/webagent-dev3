@@ -15,7 +15,7 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     if (url.pathname === '/') {
       res.setHeader('content-type', 'text/html');
-      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><button id="trigger" type="button">Sessions</button>');
+      res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/button/button.css"><link rel="stylesheet" href="/web/components/shelf/shelf.css"><link rel="stylesheet" href="/web/chat/session/shelf.css"><button id="trigger" type="button">Sessions</button>');
       return;
     }
     const file = path.resolve(root, '.' + url.pathname);
@@ -166,13 +166,13 @@ try {
       };
       await swipeLeft('s2');
       await slidOpen('s2');
-      assert.deepEqual(await frame('s2').locator('.action-button .action-button-label').allInnerTexts(), ['Unpin', 'Rename', 'Archive']);
-      const archive = frame('s2').locator('.action-button.is-archive');
+      assert.deepEqual(await frame('s2').locator('.btn .btn-label').allInnerTexts(), ['Unpin', 'Rename', 'Archive']);
+      const archive = frame('s2').locator('.btn.is-archive');
       const shown = await archive.boundingBox();
       assert.ok(shown.x > 200 && shown.x + shown.width <= 391, 'Archive slid in at the right edge ' + JSON.stringify(shown));
       // Archive asks for a second tap before it archives.
       await archive.click();
-      assert.equal(await archive.locator('.action-button-label').innerText(), 'Archive?');
+      assert.equal(await archive.locator('.btn-label').innerText(), 'Archive?');
       assert.equal((await page.evaluate(() => window.calls)).some((call) => call.url === '/sessions/s2/archive'), false, 'one tap does not archive');
       await archive.click();
       await page.waitForFunction(() => window.calls.some((call) => call.url === '/sessions/s2/archive' && call.method === 'POST'));
@@ -180,7 +180,7 @@ try {
       // Rename opens an expanding composer over the row with the session's name; Enter saves it.
       await swipeLeft('s1');
       await slidOpen('s1');
-      await frame('s1').locator('.action-button.is-rename').click();
+      await frame('s1').locator('.btn.is-rename').click();
       const field = frame('s1').locator('.chat-shelf-rename .expanding-composer.is-open .expanding-composer-field');
       await field.waitFor();
       assert.equal(await field.inputValue(), 'First session');
@@ -192,7 +192,7 @@ try {
       // Escape cancels a rename without closing the shelf or saving.
       await swipeLeft('s1');
       await slidOpen('s1');
-      await frame('s1').locator('.action-button.is-rename').click();
+      await frame('s1').locator('.btn.is-rename').click();
       await field.waitFor();
       const patches = (await page.evaluate(() => window.calls)).filter((call) => call.method === 'PATCH').length;
       await page.keyboard.press('Escape');

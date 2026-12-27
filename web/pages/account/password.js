@@ -7,7 +7,7 @@ export function mountPassword(host, page, turn) {
   function change() {
     const box = node('div', '', 'account-section');
     box.append(help('Changing your password signs you out everywhere, here too.'));
-    const made = form(box, { label: 'Change password', saved: false, extra: [button('Cancel', 'ghost', () => turn.reload())], fields: [
+    const made = form(box, { label: 'Change password', saved: false, extra: [button('Cancel', '', () => turn.reload())], fields: [
       { key: 'current-password', title: 'Current password', type: 'password', autocomplete: 'current-password' },
       { key: 'new-password', title: 'New password', hint: 'At least 8 characters.', type: 'password', autocomplete: 'new-password' },
       { key: 'new-password-again', title: 'New password again', type: 'password', autocomplete: 'new-password' }],

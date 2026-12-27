@@ -19,7 +19,7 @@ export async function renderArtifacts(host,request,{agentId}) {
   if(host._artifactsGeneration!==generation)return;
   const rerender=()=>renderArtifacts(host,request,{agentId});
   // Each action carries the revision this view was drawn from, so a stale page cannot overwrite a newer decision.
-  const act=(label,tone,run)=>{const button=node('button',label,'members-btn '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';
+  const act=(label,tone,run)=>{const button=node('button',label,'btn btn-sm '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';
     button.onclick=async event=>{requestTouchVibration(event);button.disabled=true;try{if(await run()===null){button.disabled=false;return;}await rerender();}catch(error){status.textContent=error.message;button.disabled=false;}};return button;};
   const proposals=Object.values(data.proposals||{}).sort((a,b)=>(a.created_at||0)-(b.created_at||0));
   const saved=Object.entries(data.scripts||{}).sort(([a],[b])=>a.localeCompare(b));
@@ -32,8 +32,8 @@ export async function renderArtifacts(host,request,{agentId}) {
       const card=scriptCard(proposal.script,replaces?'Replaces your saved script of the same name':'New saved script');card.open=true;
       card.append(node('p','Source conversation: '+proposal.origin_session_id,'artifacts-meta'),node('p','Approving saves exactly these steps. They still meet the agent\'s current permissions each time the script runs.','ac-hint'));
       const actions=node('div','','artifacts-actions');
-      actions.append(act('Approve','authorize',()=>request(path+'/proposals/'+encodeURIComponent(proposal.id),'POST',{expected_revision:data.revision,approve:true})),
-        act('Reject','restrict',()=>request(path+'/proposals/'+encodeURIComponent(proposal.id),'POST',{expected_revision:data.revision,approve:false})));
+      actions.append(act('Approve','btn-primary',()=>request(path+'/proposals/'+encodeURIComponent(proposal.id),'POST',{expected_revision:data.revision,approve:true})),
+        act('Reject','btn-danger',()=>request(path+'/proposals/'+encodeURIComponent(proposal.id),'POST',{expected_revision:data.revision,approve:false})));
       card.append(actions);scripts.box.append(card);
     }
   }
@@ -41,7 +41,7 @@ export async function renderArtifacts(host,request,{agentId}) {
   for(const [name,entry] of saved){
     const card=scriptCard(entry.script,entry.saved_at?'Saved '+new Date(entry.saved_at*1000).toLocaleString():'');
     const actions=node('div','','artifacts-actions');
-    actions.append(act('Delete','restrict',async()=>{if(!await confirmDialog({title:'Delete the saved script “'+name+'”?',text:'Agents can no longer run it. This cannot be undone.',approveLabel:'Delete',danger:true}))return null;return request(path+'/scripts/'+encodeURIComponent(name),'DELETE',{expected_revision:data.revision});}));
+    actions.append(act('Delete','btn-danger',async()=>{if(!await confirmDialog({title:'Delete the saved script “'+name+'”?',text:'Agents can no longer run it. This cannot be undone.',approveLabel:'Delete',danger:true}))return null;return request(path+'/scripts/'+encodeURIComponent(name),'DELETE',{expected_revision:data.revision});}));
     card.append(actions);scripts.box.append(card);
   }
 }
@@ -52,7 +52,7 @@ async function renderElements(part,request,agentId,current,rerender){
   let data;
   try{data=await request(path);}catch(error){if(current())status.textContent='UI elements unavailable: '+error.message;return;}
   if(!current())return;
-  const act=(label,tone,run)=>{const button=node('button',label,'members-btn '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';
+  const act=(label,tone,run)=>{const button=node('button',label,'btn btn-sm '+tone);button.type='button';button.style.webkitTapHighlightColor='transparent';
     button.onclick=async event=>{requestTouchVibration(event);button.disabled=true;try{if(await run()===null){button.disabled=false;return;}await rerender();}catch(error){status.textContent=error.message;button.disabled=false;}};return button;};
   const mine=data.mine||[],shared=data.shared||[];
   status.textContent=mine.length+' of '+data.max_elements+' saved'+(shared.length?' · '+shared.length+' shared':'');
@@ -64,7 +64,7 @@ async function renderElements(part,request,agentId,current,rerender){
   const list=(items,scope,note,canDelete)=>{for(const element of items){
     const box=card(element,element.saved_at?note+' '+new Date(element.saved_at*1000).toLocaleString():note);
     if(canDelete){const actions=node('div','','artifacts-actions');
-      actions.append(act('Delete','restrict',async()=>{if(!await confirmDialog({title:'Delete the UI element “'+element.name+'”?',text:'Cards that show it stop working. This cannot be undone.',approveLabel:'Delete',danger:true}))return null;return request(path+'/'+scope+'/'+encodeURIComponent(element.name),'DELETE');}));box.append(actions);}
+      actions.append(act('Delete','btn-danger',async()=>{if(!await confirmDialog({title:'Delete the UI element “'+element.name+'”?',text:'Cards that show it stop working. This cannot be undone.',approveLabel:'Delete',danger:true}))return null;return request(path+'/'+scope+'/'+encodeURIComponent(element.name),'DELETE');}));box.append(actions);}
     part.box.append(box);}};
   list(mine,'mine','Saved',true);
   list(shared,'shared','Shared with every user of this agent ·',data.can_manage===true);

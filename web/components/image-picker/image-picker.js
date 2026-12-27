@@ -6,7 +6,7 @@ import {imageData} from './image-file.js';
 
 const CSS = new URL('./image-picker.css', import.meta.url).href;
 const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), {className, textContent: text});
-const button = (label, onPress, className = 'ac-btn ac-btn-sm') => {
+const button = (label, onPress, className = 'btn btn-sm') => {
   const element = Object.assign(node('button', className, label), {type: 'button'});
   element.style.webkitTapHighlightColor = 'transparent';
   element.addEventListener('click', event => { requestTouchVibration(event); onPress(); });
@@ -90,7 +90,7 @@ export function imagePicker({library, value, name, choose = 'Choose image…', t
     const file = node('input');
     Object.assign(file, {type: 'file', hidden: true, accept: 'image/png,image/jpeg,image/webp,image/gif,image/avif,image/svg+xml'});
     file.setAttribute('aria-label', name + ': image file');
-    const upload = button('Upload…', () => file.click(), 'ac-btn ac-btn-sm cd-image-upload');
+    const upload = button('Upload…', () => file.click(), 'btn btn-sm cd-image-upload');
     file.addEventListener('change', async () => {
       const [picked] = file.files;
       if (!picked) return;
@@ -106,8 +106,8 @@ export function imagePicker({library, value, name, choose = 'Choose image…', t
     });
     const items = [upload, file];
     const makeOne = make();
-    if (makeOne) items.push(button('Make with AI', makeOne, 'ac-btn ac-btn-sm cd-image-make'));
-    if (current) items.push(button('No image', () => put(side, ''), 'ac-btn ac-btn-sm'));
+    if (makeOne) items.push(button('Make with AI', makeOne, 'btn btn-sm cd-image-make'));
+    if (current) items.push(button('No image', () => put(side, ''), 'btn btn-sm'));
     library.images.forEach((image, index) => {
       const cell = node('span', 'cd-image-cell');
       const pick = button('', () => put(side, image.src), 'cd-image-pick');

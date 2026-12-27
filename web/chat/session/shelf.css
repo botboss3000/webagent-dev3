@@ -181,13 +181,15 @@
   transition: none;
 }
 
-.chat-shelf-swipe-actions .action-button {
+.chat-shelf-swipe-actions .btn {
   flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
   transition: flex-grow 0.18s ease-out, padding 0.18s ease-out, margin 0.18s ease-out, opacity 0.18s ease-out, background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
 /* An armed Archive widens over the other buttons until its confirming tap. */
-.chat-shelf-swipe-actions:has(.is-armed) .action-button:not(.is-armed) {
+.chat-shelf-swipe-actions:has(.is-armed) .btn:not(.is-armed) {
   flex-grow: 0;
   margin-right: -6px;
   padding: 0;
@@ -219,7 +221,7 @@
 @media (prefers-reduced-motion: reduce) {
   .chat-shelf-swipe .chat-shelf-row,
   .chat-shelf-swipe-actions,
-  .chat-shelf-swipe-actions .action-button { transition: none; }
+  .chat-shelf-swipe-actions .btn { transition: none; }
 }
 
 .chat-shelf-status {

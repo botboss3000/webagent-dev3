@@ -22,7 +22,7 @@ export function renderShortName(list, request, {agentId, value, disabled = false
   status.className = 'ac-hint';
   status.setAttribute('role', 'status');
   const save = document.createElement('button');
-  save.type = 'button'; save.className = 'ac-btn'; save.textContent = 'Change short name'; save.hidden = true;
+  save.type = 'button'; save.className = 'btn'; save.textContent = 'Change short name'; save.hidden = true;
   box.append(address, status, save);
   row.row.querySelector('.cfr-error').before(box);
 

@@ -68,7 +68,7 @@ export function renderVoiceOutput(content, agent, persist) {
     label.append(radio, document.createTextNode(voice.name));
     const sample = document.createElement('button');
     sample.type = 'button';
-    sample.className = 'ac-btn ac-btn-ghost';
+    sample.className = 'btn';
     sample.style.webkitTapHighlightColor = 'transparent';
     sample.textContent = 'Play sample';
     sample.dataset.voiceSample = voice.id;

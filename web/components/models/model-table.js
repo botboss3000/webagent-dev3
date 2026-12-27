@@ -609,7 +609,7 @@ export function mountModelTable(host, opts = {}) {
   keyInput.setAttribute('aria-label', 'API key');
   // Shows or hides the typed API key; it starts hidden so the key is not on screen.
   const keyToggle = document.createElement('button');
-  keyToggle.type = 'button'; keyToggle.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  keyToggle.type = 'button'; keyToggle.className = 'btn btn-sm';
   keyToggle.textContent = 'Show'; keyToggle.setAttribute('aria-label', 'Show API key');
   keyToggle.setAttribute('aria-pressed', 'false');
   keyToggle.addEventListener('click', () => {
@@ -621,10 +621,10 @@ export function mountModelTable(host, opts = {}) {
   });
   const keyCheck = makeCheck();
   const loadCredentialBtn = document.createElement('button');
-  loadCredentialBtn.type = 'button'; loadCredentialBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  loadCredentialBtn.type = 'button'; loadCredentialBtn.className = 'btn btn-sm';
   loadCredentialBtn.textContent = 'Load'; loadCredentialBtn.title = 'Load a saved credential for this provider';
   const saveCredentialBtn = document.createElement('button');
-  saveCredentialBtn.type = 'button'; saveCredentialBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  saveCredentialBtn.type = 'button'; saveCredentialBtn.className = 'btn btn-sm';
   saveCredentialBtn.textContent = 'Save'; saveCredentialBtn.title = 'Validate a credential before saving it';
   saveCredentialBtn.disabled = true;
   let validatedCredential = '';
@@ -640,7 +640,7 @@ export function mountModelTable(host, opts = {}) {
   // Bridge providers have no provider-issued key: a link secret is generated here and stays with WebAgent;
   // clients pair with one-time codes from the saved model's details instead.
   const generateLinkBtn = document.createElement('button');
-  generateLinkBtn.type = 'button'; generateLinkBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  generateLinkBtn.type = 'button'; generateLinkBtn.className = 'btn btn-sm';
   generateLinkBtn.textContent = 'Generate link'; generateLinkBtn.title = 'Create a new link token for a bridge client';
   generateLinkBtn.hidden = true;
   generateLinkBtn.addEventListener('click', () => {
@@ -747,13 +747,13 @@ export function mountModelTable(host, opts = {}) {
   subscriptionState.style.margin = '0';
   const subscriptionConnect = document.createElement('button');
   subscriptionConnect.type = 'button';
-  subscriptionConnect.className = 'ac-btn ac-btn-primary ac-btn-sm';
+  subscriptionConnect.className = 'btn btn-primary btn-sm';
   subscriptionConnect.textContent = 'Click to Issue verification code';
   const subscriptionActions = document.createElement('span');
   subscriptionActions.style.cssText = 'display:flex;align-items:center;gap:8px;flex-wrap:wrap;';
   const subscriptionReset = document.createElement('button');
   subscriptionReset.type = 'button';
-  subscriptionReset.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  subscriptionReset.className = 'btn btn-sm';
   subscriptionReset.textContent = 'Reset connection';
   subscriptionReset.title = 'Clear this agent’s ChatGPT subscription credentials and cancel pending authorization';
   subscriptionActions.appendChild(subscriptionConnect);
@@ -923,16 +923,16 @@ export function mountModelTable(host, opts = {}) {
   const addControl = document.createElement('span');
   addControl.className = 'ac-model-cfg-control ac-model-add-control';
   const addBtn = document.createElement('button');
-  addBtn.className = 'ac-btn ac-btn-primary ac-btn-sm'; addBtn.textContent = 'Add';
+  addBtn.className = 'btn btn-primary btn-sm'; addBtn.textContent = 'Add';
   const freeBtn = document.createElement('button');
-  freeBtn.type = 'button'; freeBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+  freeBtn.type = 'button'; freeBtn.className = 'btn btn-sm';
   freeBtn.textContent = 'OpenRouter Free (Auto)';
   freeBtn.title = 'Add an F-number alias routed by OpenRouter to its current free model pool.';
   // Hide synchronously for catalog mounts; renderSubscriptionAuth keeps this
   // invariant during later provider changes.
   if (userCatalog) freeBtn.style.display = 'none';
   const clearBtn = document.createElement('button');
-  clearBtn.className = 'ac-btn ac-btn-ghost ac-btn-sm'; clearBtn.textContent = 'Clear';
+  clearBtn.className = 'btn btn-sm'; clearBtn.textContent = 'Clear';
   const modelCheck = makeCheck();
   addControl.appendChild(addBtn); addControl.appendChild(freeBtn); addControl.appendChild(clearBtn); addControl.appendChild(modelCheck);
   if (inlineCatalogAdd) addControl.hidden = true;
@@ -1204,7 +1204,7 @@ export function mountModelTable(host, opts = {}) {
       if (S.currentProvider === 'my_models' && adapter.deleteMyModel && !catalogReadOnly) {
         const remove = document.createElement('button');
         remove.type = 'button';
-        remove.className = 'ac-btn ac-btn-ghost ac-btn-sm ac-model-item-delete';
+        remove.className = 'btn btn-sm ac-model-item-delete';
         remove.textContent = 'Delete from My Models';
         remove.style.color = 'var(--danger)';
         remove.addEventListener('click', async (event) => {
@@ -1378,11 +1378,11 @@ export function mountModelTable(host, opts = {}) {
     actions.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;';
     const check = document.createElement('button');
     check.type = 'button';
-    check.className = 'ac-btn ac-btn-primary ac-btn-sm';
+    check.className = 'btn btn-primary btn-sm';
     check.textContent = 'Check Authorization';
     const reset = document.createElement('button');
     reset.type = 'button';
-    reset.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+    reset.className = 'btn btn-sm';
     reset.textContent = 'Reset';
     check.addEventListener('click', async () => {
       check.disabled = true;
@@ -1760,7 +1760,7 @@ export function mountModelTable(host, opts = {}) {
       }
       label.append(name, details); row.appendChild(label);
       if (credential.kind === 'api_key') {
-        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'ac-btn ac-btn-ghost ac-btn-sm'; remove.textContent = 'Remove';
+        const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn btn-sm'; remove.textContent = 'Remove';
         remove.addEventListener('click', async () => {
           if (!await confirmDialog({ title: `Remove the saved credential “${credential.label}”?`, approveLabel: 'Remove', danger: true })) return;
           remove.disabled = true;
@@ -2495,7 +2495,7 @@ export function mountModelTable(host, opts = {}) {
       credentialState.className = `model-credential-state ${p.credential_configured ? 'is-configured' : 'is-missing'}`;
       credentialState.textContent = p.credential_configured ? 'Provider credential configured' : 'Provider credential missing';
       const removeCredential = document.createElement('button');
-      removeCredential.type = 'button'; removeCredential.className = 'ac-btn ac-btn-ghost ac-btn-sm';
+      removeCredential.type = 'button'; removeCredential.className = 'btn btn-sm';
       removeCredential.style.color = 'var(--danger)'; removeCredential.textContent = 'Remove credential';
       removeCredential.disabled = !p.credential_configured;
       removeCredential.addEventListener('click', async event => {
@@ -2635,7 +2635,7 @@ export function mountModelTable(host, opts = {}) {
     }
     if (typeof opts.rowDetailExtra === 'function') opts.rowDetailExtra(body, p, saveRoster);
     const delWrap = document.createElement('div'); delWrap.className = 'ac-saved-del-row';
-    const delBtn = document.createElement('button'); delBtn.className = 'ac-btn ac-btn-ghost ac-saved-del-btn';
+    const delBtn = document.createElement('button'); delBtn.className = 'btn btn-danger ac-saved-del-btn';
     const removeLabel = agentLocalRoster ? 'Remove from agent' : 'Remove model';
     delBtn.textContent = removeLabel; delBtn.style.color = 'var(--danger)';
     const resetAgentRemoval = () => {
@@ -3179,7 +3179,7 @@ export function mountModelTable(host, opts = {}) {
     const aliases = (p[key] || []).filter(id => saved.has(id));
     const button = (label, html, onClick) => {
       const element = document.createElement('button');
-      element.type = 'button'; element.className = 'ac-btn ac-btn-ghost ac-btn-sm ac-model-alias-btn';
+      element.type = 'button'; element.className = 'btn btn-sm ac-model-alias-btn';
       element.setAttribute('aria-label', label); element.title = label; element.innerHTML = html;
       element.style.webkitTapHighlightColor = 'transparent';
       element.addEventListener('click', event => { requestTouchVibration(event); onClick(element); });

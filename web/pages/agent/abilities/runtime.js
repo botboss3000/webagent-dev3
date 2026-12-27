@@ -94,7 +94,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
     guards[spec.key] = () => (fixed || box.checked === own ? own : box.checked === above.on ? undefined : box.checked);
     card.append(label);
   }
-  const saveButton = el('button', 'ac-btn ac-btn-sm', 'Save runtime');
+  const saveButton = el('button', 'btn btn-sm', 'Save runtime');
   saveButton.type = 'button';
   const notice = el('div', 'v3-runtime-notice');
   notice.setAttribute('role', 'status');
@@ -128,7 +128,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
       if (!kept.length) { notice.textContent = 'Saved.'; return; }
       const names = [...new Set(kept.map(item => item.level))];
       notice.append(el('p', null, 'Saved. Lower levels kept their stricter value: ' + names.join(', ') + '.'));
-      const update = el('button', 'ac-btn ac-btn-sm', 'Update lower levels');
+      const update = el('button', 'btn btn-sm', 'Update lower levels');
       update.type = 'button';
       update.onclick = async () => {
         update.disabled = true;

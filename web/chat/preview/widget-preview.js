@@ -52,7 +52,7 @@ export async function openWidgetPreview({ agentId, meta = null, docs }) {
   });
   document.body.append(launcher.element);
   // A plain button to end the preview, since the launcher stays on the page while it is closed.
-  const bar = Object.assign(document.createElement('button'), { type: 'button', className: 'ac-btn chat-preview-widget-close', textContent: 'Close widget preview' });
+  const bar = Object.assign(document.createElement('button'), { type: 'button', className: 'btn chat-preview-widget-close', textContent: 'Close widget preview' });
   bar.style.cssText = 'position:fixed;left:16px;bottom:16px;z-index:2147483002';
   bar.addEventListener('click', closeWidgetPreview);
   document.body.append(bar);

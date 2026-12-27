@@ -4,7 +4,7 @@ import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.j
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
-const button = (text, cls = '') => { const el = node('button', ('ac-btn ac-btn-sm ' + cls).trim(), text); el.type = 'button'; return el; };
+const button = (text, cls = '') => { const el = node('button', ('btn btn-sm ' + cls).trim(), text); el.type = 'button'; return el; };
 // Every field, the menu included, is one width: the column on a phone, 28em on a desktop.
 const WIDTH = 'min(28em, 100%)';
 const input = (label, value = '', type = 'text') => {
@@ -117,7 +117,7 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
     // and stored for the other.
     kind.onchange = () => { clientId.value = ''; secret.value = ''; showSteps(); };
     showSteps();
-    const save = button('Save connection', 'ac-btn-primary');
+    const save = button('Save connection', 'btn-primary');
     save.onclick = () => {
       const payload = { expected_revision: revision, connection: {
         kind: kind.value, address: address.value.trim(), enabled: enabled.checked,

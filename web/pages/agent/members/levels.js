@@ -43,7 +43,7 @@ export function renderLevels(body,{agentId,agent,saveLevels}) {
   const add=createConfigList(body,{label:'Add a member level'}),form=node('form','','member-level-add'),name=node('input','','ac-input');
   name.placeholder='New level name';name.required=true;name.maxLength=100;name.setAttribute('aria-label','New level name');
   const above=select('Place the new level above',levels.order.filter(id=>id!=='operator').map(id=>[id,'Above '+levels.levels[id].name]),'member');
-  const submit=node('button','Add level','ac-btn ac-btn-primary'),error=node('p','','cfr-error');submit.type='submit';error.setAttribute('role','alert');
+  const submit=node('button','Add level','btn btn-primary'),error=node('p','','cfr-error');submit.type='submit';error.setAttribute('role','alert');
   form.append(name,above,submit,error);add.append(form);
   form.onsubmit=async event=>{event.preventDefault();requestTouchVibration(event);submit.disabled=true;error.textContent='';
     try{const id='level_'+crypto.randomUUID().replaceAll('-','');
@@ -55,7 +55,7 @@ export function renderLevels(body,{agentId,agent,saveLevels}) {
     row.querySelector('.member-level-delete')?.remove();
     const box=node('div','','member-level-delete'),error=node('p','','cfr-error');error.setAttribute('role','alert');
     const to=select('Level for its members',levels.order.filter(key=>key!==id&&key!=='operator').map(key=>[key,levels.levels[key].name]),'member');
-    const confirm=node('button','Delete','ac-btn ac-btn-danger'),cancel=node('button','Cancel','ac-btn');confirm.type=cancel.type='button';
+    const confirm=node('button','Delete','btn btn-danger'),cancel=node('button','Cancel','btn');confirm.type=cancel.type='button';
     cancel.onclick=event=>{requestTouchVibration(event);box.remove();};
     confirm.onclick=async event=>{requestTouchVibration(event);confirm.disabled=true;error.textContent='';
       try{await structural(next=>{delete next.levels[id];next.order=next.order.filter(key=>key!==id);},{reassignments:{[id]:to.value},confirm_expansion:true});}

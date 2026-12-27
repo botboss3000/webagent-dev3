@@ -108,10 +108,10 @@ test('the gallery lists exactly the component folders on disk', async () => {
       assert.equal(await configCard.locator('.g-config-option[data-option="showDirty"] input').isChecked(), false, 'the dirty-note switch turns off');
       await demoInput.fill('Changed again');
       assert.equal(await configCard.locator('.g-config-demo .cfr-form-state').textContent(), '', 'the dirty note can be hidden');
-      assert.equal(await configCard.locator('.g-config-demo .cfr-form-bar .ac-btn-primary').isDisabled(), false, 'Save stays ready with the dirty note hidden');
+      assert.equal(await configCard.locator('.g-config-demo .cfr-form-bar .btn-primary').isDisabled(), false, 'Save stays ready with the dirty note hidden');
       await configCard.locator('.g-config-option[data-option="showSaved"]').click();
       await demoInput.fill('Changed once more');
-      const demoSave = configCard.locator('.g-config-demo .cfr-form-bar .ac-btn-primary');
+      const demoSave = configCard.locator('.g-config-demo .cfr-form-bar .btn-primary');
       await demoSave.click();
       await page.waitForFunction((button) => button.disabled, await demoSave.elementHandle());
       assert.equal(await configCard.locator('.g-config-demo .cfr-form-state').textContent(), '', 'the saved text can be hidden');

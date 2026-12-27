@@ -7,9 +7,9 @@ const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textCo
 const day=seconds=>new Date(seconds*1000).toLocaleDateString(undefined,{year:'numeric',month:'short',day:'numeric'});
 const when=seconds=>new Date(seconds*1000).toLocaleString(undefined,{year:'numeric',month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const size=bytes=>bytes>=1048576?(bytes/1048576).toFixed(1)+' MB':(bytes>0?Math.max(1,Math.round(bytes/1024)):0)+' KB';
-const button=(label,cls='ac-btn')=>{const el=node('button',label,cls);el.type='button';el.addEventListener('pointerdown',()=>requestTouchVibration());return el;};
+const button=(label,cls='btn')=>{const el=node('button',label,cls);el.type='button';el.addEventListener('pointerdown',()=>requestTouchVibration());return el;};
 /** A delete button that asks once more: the first press arms it for four seconds. */
-function confirmButton(label,run){const el=button(label,'ac-btn ga-delete');let armed=0;
+function confirmButton(label,run){const el=button(label,'btn ga-delete');let armed=0;
   el.onclick=async()=>{if(!armed){armed=setTimeout(()=>{armed=0;el.textContent=label;},4000);el.textContent='Press again to delete';return;}
     clearTimeout(armed);armed=0;el.disabled=true;try{await run();}finally{el.disabled=false;el.textContent=label;}};return el;}
 
@@ -41,7 +41,7 @@ export async function renderGuestArchive(host,request,{agentId}) {
     for(const label of ['Chat','Messages','Size','Last message',''])head.append(node('th',label));
     table.append(node('thead'),body);table.tHead.append(head);wrap.append(table);
     for(const item of items){
-      const row=node('tr'),actions=node('td','','ga-actions'),open=button('Open'),download=node('a','Download','ac-btn');
+      const row=node('tr'),actions=node('td','','ga-actions'),open=button('Open'),download=node('a','Download','btn');
       download.href='/api/v3/guest-archives/'+encodeURIComponent(item.id)+'/download';download.setAttribute('download','');
       open.onclick=()=>openArchive(host,request,item,reload);
       actions.append(open,download,confirmButton('Delete',()=>remove([item.id])));

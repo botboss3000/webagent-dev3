@@ -43,7 +43,7 @@ try{
   assert.match(await groups.first().locator('.members-section-count').textContent(),/^2 chats · deleted for good on /);
   assert.match(await page.locator('.ga-warning').textContent(),/Archive space full: 2 expired guest chats were deleted without a copy since /);
   assert.equal(await groups.nth(1).locator('tbody td').first().textContent(),'Untitled chat');
-  const download=groups.first().locator('a.ac-btn').first();
+  const download=groups.first().locator('a.btn').first();
   assert.equal(await download.getAttribute('href'),'/api/v3/guest-archives/'+'a'.repeat(64)+'/download');
   assert.equal(await download.getAttribute('download'),'');
   // Phone: the rows stack as cards with full-width, 44 px buttons.

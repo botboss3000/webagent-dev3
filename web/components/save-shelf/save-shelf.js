@@ -75,8 +75,8 @@ export function mountSaveShelf(host, {onSave, onReset, leavePrompt = 'This page 
   const bar = document.createElement('div'); bar.className = 'save-shelf-bar';
   const count = document.createElement('button'); count.type = 'button'; count.className = 'save-shelf-count';
   count.setAttribute('aria-expanded', 'false');
-  const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'ac-btn ac-btn-ghost save-shelf-btn save-shelf-reset'; reset.textContent = 'Reset';
-  const save = document.createElement('button'); save.type = 'button'; save.className = 'ac-btn ac-btn-primary save-shelf-btn'; save.textContent = 'Save';
+  const reset = document.createElement('button'); reset.type = 'button'; reset.className = 'btn save-shelf-btn save-shelf-reset'; reset.textContent = 'Reset';
+  const save = document.createElement('button'); save.type = 'button'; save.className = 'btn btn-primary save-shelf-btn'; save.textContent = 'Save';
   const levelBox = document.createElement('label'); levelBox.className = 'save-shelf-level'; levelBox.hidden = true;
   let levels = [], refusal = null;
   const levelSelect = createSelect({label: 'Member level to edit', small: false, onChange: (id) => onLevel?.(id), onRefused(id) {

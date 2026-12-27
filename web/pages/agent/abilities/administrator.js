@@ -198,7 +198,7 @@ export function buildAdministratorControls({ ability, data, repository, request,
       'No embedded credentials, query or fragment.'), row('Username', username),
       row('New token', token, 'Use a repository-scoped token. Changing URL or username clears the saved credential unless replaced.'),
       row('Revoked', revoked));
-    const submit = node('button', 'ac-btn ac-btn-sm', connection ? 'Save connection' : 'Add connection');
+    const submit = node('button', 'btn btn-sm', connection ? 'Save connection' : 'Add connection');
     submit.type = 'button'; submit.disabled = !editable;
     submit.onclick = async () => {
       if (!editable || submit.disabled) return;
