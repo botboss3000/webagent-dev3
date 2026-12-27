@@ -146,23 +146,12 @@
     return {lines, names};
   }
 
-  // The element's box in the top window's coordinates (frames add their offset).
-  function box(el) {
-    const rect = el.getBoundingClientRect();
-    let x = rect.left, y = rect.top;
-    for (let win = el.ownerDocument.defaultView; win && win !== window; win = win.parent) {
-      const frame = win.frameElement?.getBoundingClientRect();
-      if (!frame) break;
-      x += frame.left; y += frame.top;
-    }
-    return {x, y, width: rect.width, height: rect.height};
-  }
-
+  // A point where the control itself is topmost (probe.js), or what covers it.
   function point(ref) {
     const el = element(ref);
-    el.scrollIntoView({block: 'center', inline: 'center'});
-    const rect = box(el);
-    return {x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, rect};
+    // Instant, so aim() measures where the control ends up, also on pages that scroll smoothly.
+    el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+    return window.__webagentProbe.aim(el);
   }
 
   // The address of the document the control belongs to: the click goes to the control itself,
@@ -177,8 +166,11 @@
   }
 
   function click(ref) {
-    const el = element(ref);
-    const {x, y} = point(ref);
+    const {x, y, covered, inner, hidden} = point(ref);
+    // The control itself, or the single control that fills it (probe.js aim).
+    const el = window.__webagentProbe.chosen(element(ref));
+    // core.js refuses these before clicking; the page may have moved since.
+    if (covered || inner || hidden) throw new Error('The control is covered or has moved; read the page again');
     for (const type of ['pointerover', 'mouseover', 'pointerdown', 'mousedown']) mouse(el, type, x, y);
     if (typeof el.focus === 'function') el.focus({preventScroll: true});
     for (const type of ['pointerup', 'mouseup']) mouse(el, type, x, y);
@@ -301,6 +293,8 @@
 
   window.__webagentPage = {
     readyState: () => document.readyState,
+    watch: () => window.__webagentProbe.watch(),
+    changes: () => window.__webagentProbe.changes(),
     scrollY: () => scrollY,
     overlay: (method, args) => { window.__webagentOverlay?.[method]?.(...args); },
     read, point, frameAt, click, focus, prepareType, insertText, key, scroll,

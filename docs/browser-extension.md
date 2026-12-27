@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Browser Extension builds, linking and app sites, icons, renaming in one line, and submitting to the Chrome and Firefox stores
-covers: web/browser-extension/core.js, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
+covers: web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
 ---
 
 # Browser Extension
@@ -9,6 +9,45 @@ covers: web/browser-extension/core.js, web/browser-extension/driver-*.js, web/br
 One shared core (`web/browser-extension/core.js`) with a page driver per browser: `driver-cdp.js`
 (Chrome debugger) and `driver-dom.js` + `page.js` (Firefox scripts). `builds.js` lists each
 download's files; the install page and `build.mjs` pack the same bytes.
+
+## Clicks and action results (0.8.0)
+
+- `probe.js` runs in the extension's own script world of each agent tab (Chrome: the overlay world;
+  Firefox: the content-script world), so page scripts cannot fake its answers. It runs only where the
+  overlay may (`showsOverlay`: an agent tab on http(s), off the app's and private hosts).
+- Covered controls: before a click both drivers look for a point where the control itself is topmost
+  (`elementFromPoint`, open shadow roots included). The hit counts when it is the control, inside it or
+  inside its own label, with no other control in between (a link, button, field, drop-down, summary or
+  interactive role); a hidden input is aimed at through its label. The centre is tried first, then eight
+  more points of each box (a link wrapping over two lines has several). When one single control fills
+  the target (a menu item or tab made of one link, which reads list only as the outer control), the
+  click presses that inner control: only when every point tried hit that same control through the
+  target itself, none covered or outside the window. Otherwise it is refused (as covered when something
+  covers part of it), also for a checkbox whose label is only a link. A target that is in effect one inner control (a
+  padded tab or menu item around one link: the same non-empty text, no other control, no picture
+  outside it, no different name of its own) has that control pressed at its centre; the click still
+  reaches the target's own handler.
+  The control is scrolled into view instantly first, so smooth-scrolling pages are measured where the
+  control ends up. The control is aimed at again
+  right before the click. Refused, naming only a tag or known ARIA role (no page text, since failed
+  results are not yet marked as page content): covered at every point, every point lands on another
+  control inside it, or no visible size. Typing and keys are not hit-tested, since they go to the
+  focused control.
+- Known limits (planned with A4): a control inside a child frame in Chrome is still aimed at its box
+  centre (its own world is not reached yet); in Firefox a control in a same-origin frame is hit-tested
+  inside its own document only, so something in the top page drawn over the frame is not noticed; a
+  padded tab with an icon beside its link is clicked on its padding (reported as no visible change).
+- Waiting (`settle.js`): after click, type and press, a document or tab still loading is waited for up
+  to 15 s (`still_loading` after that). Once loaded: a first DOM change is waited for up to 1.5 s, then
+  400 ms without changes, at most 3 s from the load. A navigation counts as a change; the new page is
+  watched once loaded, where `probe.js` may run.
+- The result carries `changes`: the new address and title, controls that appeared (with refs from the
+  read taken after the action, which becomes the latest read) and ones that went, at most 10 each plus
+  `more`. The read after the action counts only when the tab is still on the same allowed address
+  afterwards; a tab that left the list shows only `host`. Controls are `role "name"` only, never a
+  field's value, and without an earlier read none are listed. Nothing seen: `no_visible_change`, which
+  says it does not mean the action failed; the same action again with no change adds `repeated`.
+  Still changing at the cap: `still_changing`.
 
 ## App sites
 

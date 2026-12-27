@@ -3,12 +3,12 @@
 // script world of the agent's own tabs only. The overlay is injected beside it and comes back
 // on each new page of an agent tab, since there is no new-document hook.
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const FILES = ['page.js', 'overlay.js'];
+const FILES = ['probe.js', 'page.js', 'overlay.js'];
 
 const attached = new Set();
 
 // Methods that change nothing on the page, so a call that failed may simply run again.
-const REPEATABLE = new Set(['readyState', 'scrollY', 'overlay', 'read', 'point', 'frameAt']);
+const REPEATABLE = new Set(['readyState', 'scrollY', 'overlay', 'read', 'point', 'frameAt', 'changes']);
 
 // Run `method` of page.js in the tab's top document, injecting page.js and the overlay first
 // where the document does not have them yet (a new page). A document that is still being
@@ -59,6 +59,8 @@ export const driver = {
   async detach(tabId) { attached.delete(tabId); },
   overlay: (tabId, method, ...args) => inPage(tabId, 'overlay', method, args),
   settle,
+  watch: tabId => inPage(tabId, 'watch'),
+  changes: tabId => inPage(tabId, 'changes'),
   async navigate(tabId, url) {
     await chrome.tabs.update(tabId, {url});
     await sleep(300);

@@ -15,7 +15,7 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const failure = message => new Error(message);
 
 const attached = new Set();
-let overlaySource;
+let overlaySource, probeSource;
 
 async function cdp(tabId, method, params = {}) {
   if (!COMMANDS.has(method)) throw failure(`DevTools command ${method} is not allowed`);
@@ -36,6 +36,7 @@ async function attach(tabId) {
   }
   attached.add(tabId);
   overlaySource ??= await (await fetch(chrome.runtime.getURL('overlay.js'))).text();
+  probeSource ??= await (await fetch(chrome.runtime.getURL('probe.js'))).text();
   await cdp(tabId, 'Page.enable');
   await cdp(tabId, 'Runtime.enable');
   // Only the overlay's own world sees the take-over signal and the overlay controls, so page
@@ -70,6 +71,14 @@ async function overlay(tabId, method, ...args) {
   await inWorld(tabId, `${overlaySource}\nwindow.__webagentOverlay?.${method}(${args.map(a => JSON.stringify(a)).join(',')})`);
 }
 
+// probe.js in the overlay world (it returns at once where it already runs).
+async function probe(tabId, call) {
+  const {result} = await inWorld(tabId, `${probeSource}\nwindow.__webagentProbe.${call}`);
+  return result?.value ?? null;
+}
+const watch = tabId => probe(tabId, 'watch()');
+const changes = tabId => probe(tabId, 'changes()');
+
 async function evaluate(tabId, expression) {
   const {result} = await cdp(tabId, 'Runtime.evaluate', {expression, returnByValue: true});
   return result.value;
@@ -96,6 +105,21 @@ async function sameDocument(tabId, ref) {
 async function point(tabId, ref) {
   await sameDocument(tabId, ref);
   await cdp(tabId, 'DOM.getDocument', {depth: 0});
+  // Aimed in the overlay world: a point where the control itself is topmost, or what covers it.
+  let object;
+  try {
+    await probe(tabId, 'changes()');
+    ({object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId: ref, executionContextId: await world(tabId)}));
+  } catch { /* a control in a child frame lives in another world: aimed by its box below */ }
+  if (object) {
+    const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true,
+      // Centred (clear of fixed headers and bottom bars) and instant, so aim() measures the final
+      // position on smooth-scrolling pages too; as page.js.
+      functionDeclaration: `function(){ this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+        return window.__webagentProbe.aim(this); }`});
+    if (result.value) return result.value;
+  }
+  // DOM.scrollIntoViewIfNeeded follows the page's smooth scrolling, so it is used only here.
   await cdp(tabId, 'DOM.scrollIntoViewIfNeeded', {backendNodeId: ref}).catch(() => {});
   let model;
   try {
@@ -126,7 +150,11 @@ async function frameAt(tabId, ref, {x, y}) {
   walk(frameTree);
   const top = frameTree.frame;
   const unknown = 'The click would land in a frame whose address cannot be read; the agent does not click there';
-  const hit = await cdp(tabId, 'DOM.getNodeForLocation', {x: Math.round(x), y: Math.round(y), includeUserAgentShadowDOM: true});
+  // DOM.getNodeForLocation takes document coordinates, the click viewport ones: add the scroll
+  // offset (read in the overlay world, out of page scripts' reach).
+  const {result: scrolled} = await inWorld(tabId, '[scrollX, scrollY]');
+  const [sx, sy] = scrolled?.value || [0, 0];
+  const hit = await cdp(tabId, 'DOM.getNodeForLocation', {x: Math.round(x + sx), y: Math.round(y + sy), includeUserAgentShadowDOM: true});
   let url = top.url;
   if (hit.frameId && hit.frameId !== top.id) {
     url = urls.get(hit.frameId);
@@ -284,5 +312,5 @@ export const driver = {
     });
   },
   attached: tabId => attached.has(tabId),
-  attach, detach, overlay, settle, navigate, read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
+  attach, detach, overlay, settle, watch, changes, navigate, read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
 };

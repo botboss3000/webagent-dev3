@@ -11,6 +11,7 @@
 // private one (guard.js, checked at every action and again before each input).
 import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, pickTab, siteAllowed, tabRefusal} from './guard.js';
 import {overlayLook} from './look.js';
+import {changeSummary, settleByChange} from './settle.js';
 
 const API = '/api/v3/browser';
 const VERSION = chrome.runtime.getManifest().version;
@@ -393,11 +394,28 @@ async function page(tabId, rules) {
   return describeTab(await ownTab(tabId), await context(rules));
 }
 
-async function pointAt(tabId, ref, caption) {
+// A click that would not reach the control is refused before any input. The names come from
+// probe.js as a role or tag only, no page text.
+async function refuseUnreachable(tabId, target) {
+  const why = target.hidden ? 'The control has no visible size'
+    : target.inner ? `The click would press ${target.inner} inside the control instead`
+      : target.covered ? `The control is covered by ${target.covered} at every visible point` : null;
+  if (!why) return;
+  await sleep(400);
+  await driver.overlay(tabId, 'box', null).catch(() => {});
+  throw failure(`${why}, so the agent did not click it; `
+    + (target.inner ? 'read the page and click that control or another one' : 'close or scroll away what covers it, then read the page again'));
+}
+
+async function pointAt(tabId, ref, caption, clicking = false) {
   const target = await driver.point(tabId, ref);
   await driver.overlay(tabId, 'box', target.rect);
+  // Only a click goes where it is aimed; typing and keys go to the focused control.
+  if (clicking) await refuseUnreachable(tabId, target);
   await driver.overlay(tabId, 'caption', caption);
-  await driver.overlay(tabId, 'move', target.x, target.y);
+  // A target without a point (covered, hidden) still gets the pointer at its box's centre.
+  const r = target.rect || {x: 0, y: 0, width: 0, height: 0};
+  await driver.overlay(tabId, 'move', target.x ?? r.x + r.width / 2, target.y ?? r.y + r.height / 2);
   await sleep(400);
   return target;
 }
@@ -405,6 +423,62 @@ async function pointAt(tabId, ref, caption) {
 async function key(tabId, name) {
   await driver.overlay(tabId, 'expect', 600);
   await driver.key(tabId, name);
+}
+
+// ---- Waiting for the page after an action -----------------------------------------------
+
+// probe.js runs only where the overlay may (an agent tab on an http(s) page off the app's and
+// private hosts): a redirect to such a page is not injected into or watched.
+async function settleAfter(tabId) {
+  return settleByChange({
+    changes: async () => await showsOverlay(tabId) ? driver.changes(tabId) : null,
+    watch: () => driver.watch(tabId),
+    allowed: () => showsOverlay(tabId),
+    loaded: async () => (await chrome.tabs.get(tabId)).status === 'complete',
+  });
+}
+
+// The tab's controls as the agent last saw them, for changeSummary (null: never read).
+const seen = tabId => labels.has(tabId) ? [...labels.get(tabId)] : null;
+const lastQuiet = new Map();
+
+async function afterAction(tabId, rules, before, what, typing = false) {
+  const settled = await settleAfter(tabId);
+  let result = await page(tabId, rules);
+  let after = {controls: null, url: result.url, title: result.title};
+  // Only a tab the agent may still act on is read again, and the read counts only if the tab is
+  // still on that same allowed address afterwards (as the read action checks). Otherwise the
+  // result shows the tab as page() does, host only when it left the list.
+  if (!result.not_allowed) {
+    try {
+      const {names} = await driver.read(tabId);
+      const again = await page(tabId, rules);
+      if (!again.not_allowed && again.url === result.url) {
+        labels.set(tabId, names);
+        after = {...after, controls: [...names]};
+      } else {
+        result = again;
+        after = {controls: null, url: again.url, title: again.title};
+      }
+    } catch { /* the page is between documents: the summary keeps the address and title */ }
+  }
+  if (result.not_allowed) after = {controls: null, url: null, title: null, host: result.host};
+  const changes = changeSummary(before, after, settled);
+  // Typed text changes a value, not the DOM: typed_into already says it arrived.
+  if (typing) delete changes.no_visible_change;
+  if (changes.no_visible_change) {
+    if (lastQuiet.get(tabId) === what) changes.repeated = 'This is the same action as the last one, which also showed no visible change';
+    lastQuiet.set(tabId, what);
+  } else {
+    lastQuiet.delete(tabId);
+  }
+  return {...result, changes};
+}
+
+async function startWatch(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (await showsOverlay(tabId)) await driver.watch(tabId).catch(() => {});
+  return {controls: seen(tabId), url: tab.url, title: tab.title};
 }
 
 // ---- Reading ----------------------------------------------------------------------------
@@ -485,27 +559,30 @@ async function act(args, rules) {
   }
   const label = labels.get(tab.id)?.get(args.ref) || 'the page';
   if (action === 'click') {
-    const target = await pointAt(tab.id, args.ref, 'Clicking ' + label);
+    await pointAt(tab.id, args.ref, 'Clicking ' + label, true);
     await overlay('expect', 800);
+    // Aimed again right before the input: the page may have moved during the pointer animation.
+    const target = await driver.point(tab.id, args.ref);
+    await refuseUnreachable(tab.id, target);
     const here = await still();
     // Checked before any input reaches the page (D6).
     const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target), here.url, rules.sites);
     if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
+    const before = await startWatch(tab.id);
     try {
       await driver.click(tab.id, args.ref, target);
     } catch (error) {
       throw failure(String(error.message || error), true);
     }
     await overlay('ripple', target.x, target.y).catch(() => {});
-    await sleep(300);
-    await driver.settle(tab.id);
-    return {...await page(tab.id, rules), clicked: label};
+    return {...await afterAction(tab.id, rules, before, `click ${args.ref}`), clicked: label};
   }
   if (action === 'type') {
     await pointAt(tab.id, args.ref, 'Typing into ' + label);
     // The driver focuses the control, selects what is there to replace it, and says whether
     // it is a password field (checked out of the page scripts' reach).
     const secret = await driver.prepareType(tab.id, args.ref, args.clear !== false);
+    const before = await startWatch(tab.id);
     let typed = '';
     try {
       // A few characters at a time, so the user can follow the typing.
@@ -522,8 +599,8 @@ async function act(args, rules) {
       throw failure(String(error.message || error), true);
     }
     await overlay('box', null);
-    await driver.settle(tab.id);
-    return {...await page(tab.id, rules), typed_into: label, submitted: args.submit === true};
+    return {...await afterAction(tab.id, rules, before, `type ${args.ref} ${args.submit === true}`, true),
+      typed_into: label, submitted: args.submit === true};
   }
   if (action === 'press') {
     if (args.ref != null) {
@@ -533,9 +610,9 @@ async function act(args, rules) {
       await overlay('caption', 'Pressing ' + args.key);
     }
     await still();
+    const before = await startWatch(tab.id);
     try { await key(tab.id, args.key); } catch (error) { throw failure(String(error.message || error), true); }
-    await driver.settle(tab.id);
-    return {...await page(tab.id, rules), pressed: args.key};
+    return {...await afterAction(tab.id, rules, before, `press ${args.ref} ${args.key}`), pressed: args.key};
   }
   if (action === 'scroll') {
     await overlay('caption', 'Scrolling');
