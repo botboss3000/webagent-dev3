@@ -67,6 +67,31 @@ const PAGES = {
     <div role=listbox id=list style="position:absolute;left:30px;top:150px;width:200px;height:200px;background:#fff;z-index:10">
       <div role=option>Monday</div></div>
     <div id=page style="position:absolute;left:0;top:400px">Page behind</div>`,
+  // Fixed elements: only one over the middle of the window, without dialog markup and with page
+  // text outside it, is a cover (cover()); an app inside a fixed root, a cookie bar and a sticky
+  // header are not.
+  appRoot: `<div id=root style="position:fixed;inset:0;overflow:auto"><h1>Inbox</h1>
+    <p>Three new messages from the team about the plan and the budget for next year.</p><button>Compose</button></div>`,
+  cookieBar: `<h1>News</h1><p>Today the council agreed on the new park and the library opening hours.</p>
+    <div style="position:fixed;left:0;right:0;bottom:0;padding:8px">We use cookies. <button>Accept</button></div>`,
+  stickyHeader: `<header style="position:sticky;top:0"><a href="#h">Home</a></header>
+    <main style="height:3000px"><p>Our products are made by hand in small batches and shipped weekly.</p></main>`,
+  coverAd: `<h1>Recipes</h1><p>Slow-cooked beans with garlic and rosemary, served with fresh bread.</p>
+    <div id=wrap style="position:fixed;inset:0;background:rgba(0,0,0,.5)"><div style="position:absolute;left:30%;top:30%;width:40%;background:#fff">
+    <h3>Newsletter abonnieren</h3><p>Erhalten Sie jede Woche neue Rezepte direkt in Ihr Postfach geschickt und gratis.</p>
+    <p id=close>Schließen</p><button>Anmelden</button></div></div>`,
+  coverInApp: `<div style="position:fixed;inset:0"><h1>Dashboard</h1><p>Sales went up this month in every region except the north.</p>
+    <p style="margin-top:40vh">Orders by region, updated every hour from the shop.</p>
+    <div id=ad style="position:fixed;inset:20% 20%;background:#fff;z-index:5"><span>×</span></div></div>`,
+  coverPointerLeaf: `<h1>Recipes</h1><p>Slow-cooked beans with garlic and rosemary, served with fresh bread.</p>
+    <div id=wrap style="position:fixed;inset:0;background:rgba(0,0,0,.5)"><div style="position:absolute;left:30%;top:30%;width:40%;background:#fff">
+    <p>Erhalten Sie jede Woche neue Rezepte direkt in Ihr Postfach geschickt und gratis.</p>
+    <span id=x style="cursor:pointer">Schließen</span> <span>Später</span></div></div>`,
+  sidebarApp: `<nav style="position:fixed;left:0;top:0;bottom:0;width:200px"><a href="#i">Inbox</a> <a href="#s">Sent</a>
+    <p>Folders and labels for every account you have linked here.</p></nav>
+    <main style="position:fixed;left:200px;right:0;top:0;bottom:0;overflow:auto"><h1>Inbox</h1><p>Three new messages from the team.</p></main>`,
+  ariaCover: `<p>Long page text that sits behind the dialog and stays out of the way of the reader.</p>
+    <div role=dialog aria-modal=true style="position:fixed;inset:20%;background:#fff"><span>Close</span></div>`,
 };
 
 const browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || undefined});
@@ -193,6 +218,49 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
   await check(`${tag} clickables: named by visible text, else aria-label or title`, async () => {
     await load(PAGES.names);
     assert.deepEqual(await found(), ['a:Shown', 'b:Close', 'c:Menu']);
+  });
+  const covered = () => page.evaluate(() => {
+    const p = window.__webagentProbe; p.clickables(); const c = p.cover();
+    return c && {el: c.el.id, leaves: c.leaves.map(l => l.textContent.trim())};
+  });
+  await check(`${tag} cover: an app in a fixed root is not a cover`, async () => {
+    await load(PAGES.appRoot); assert.equal(await covered(), null);
+  });
+  await check(`${tag} cover: a cookie bar and a sticky header are not covers`, async () => {
+    await load(PAGES.cookieBar); assert.equal(await covered(), null);
+    await load(PAGES.stickyHeader); assert.equal(await covered(), null);
+  });
+  await check(`${tag} cover: an unmarked box over the page, its plain-text Close in any language`, async () => {
+    await load(PAGES.coverAd);
+    assert.deepEqual(await covered(), {el: 'wrap', leaves: ['Schließen']});
+  });
+  await check(`${tag} cover: a box inside an app's fixed root`, async () => {
+    await load(PAGES.coverInApp);
+    assert.deepEqual(await covered(), {el: 'ad', leaves: ['×']});
+  });
+  await check(`${tag} cover: a second read of the same page finds the same leaves`, async () => {
+    await load(PAGES.coverAd);
+    assert.deepEqual(await covered(), {el: 'wrap', leaves: ['Schließen']});
+    assert.deepEqual(await covered(), {el: 'wrap', leaves: ['Schließen']});
+    await load(PAGES.coverInApp);
+    assert.deepEqual(await covered(), {el: 'ad', leaves: ['×']});
+    assert.deepEqual(await covered(), {el: 'ad', leaves: ['×']});
+  });
+  await check(`${tag} cover: a leaf with a pointer cursor is listed once, by clickables, on every read`, async () => {
+    await load(PAGES.coverPointerLeaf);
+    for (let read = 0; read < 2; read++) {
+      const got = await page.evaluate(() => {
+        const p = window.__webagentProbe; const listed = p.clickables().map(e => e.textContent.trim()); const c = p.cover();
+        return {listed, leaves: c && c.leaves.map(l => l.textContent.trim())};
+      });
+      assert.deepEqual(got, {listed: ['Schließen'], leaves: ['Später']}, 'read ' + read);
+    }
+  });
+  await check(`${tag} cover: a fixed main panel beside a fixed sidebar is not a cover`, async () => {
+    await load(PAGES.sidebarApp); assert.equal(await covered(), null);
+  });
+  await check(`${tag} cover: a real dialog is a modal, not a cover`, async () => {
+    await load(PAGES.ariaCover); assert.equal(await covered(), null);
   });
   await check(`${tag} changes: the overlay host's own changes do not count, the page's do`, async () => {
     await load(PAGES.free);

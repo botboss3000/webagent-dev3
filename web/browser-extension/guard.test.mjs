@@ -8,6 +8,15 @@ const APP = ['dev.webagent.live'];
 const rules = {sites: ['example.com'], blocked: APP, group: 7};
 const tab = (url, extra = {}) => ({id: 3, groupId: 7, url, title: 'Page', ...extra});
 
+// `first` comes before `second` in `source`, and both are there (indexOf gives -1 for a missing
+// text, which would pass a bare comparison).
+function before(source, first, second) {
+  const a = source.indexOf(first), b = source.indexOf(second);
+  assert.ok(a >= 0, 'missing: ' + first);
+  assert.ok(b >= 0, 'missing: ' + second);
+  assert.ok(a < b, `${first} should come before ${second}`);
+}
+
 test('a click queued for a tab that has navigated to the app host is refused', () => {
   const refusal = tabRefusal('click', tab('https://dev.webagent.live/app?tab=admin'), rules);
   assert.match(refusal, /own address/);
@@ -126,19 +135,19 @@ test('a click into a frame from another site is refused, the page and its own fr
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   assert.match(source, /frameRefusal\(await driver\.frameAt\(tab\.id, args\.ref, target\), here\.url, rules\.sites\)/);
   // The check runs before any input reaches the page, whichever driver clicks.
-  assert.ok(source.indexOf('driver.frameAt(') < source.indexOf('driver.click('));
+  before(source, 'driver.frameAt(', 'driver.click(');
 });
 
 test('the extension names its version and asks before linking to another account', () => {
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.10.0', browser);
+    assert.equal(manifest.version, '0.11.0', browser);
   }
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);
   // Preview first; only a different account (or app) than the last asks; the same one stays silent.
-  assert.ok(source.indexOf('preview: true') < source.indexOf("api(previous, '/unlink')"));
+  before(source, 'preview: true', "api(previous, '/unlink')");
   assert.match(source, /last\.user_id !== target\.user_id \|\| last\.origin !== origin/);
   assert.match(source, /await confirmLink\(/);
   // Only the extension's own confirmation page can answer.
@@ -200,7 +209,7 @@ test('only a tab opened from the agent tab during its own action, outside a take
   assert.match(source, /if \(!acting \|\| tab\.openerTabId !== acting\.tab\) return;/);
   // Recorded before any wait, dropped when the person has taken over; a take-over drops them all,
   // adoption checks again, and every action clears `acting` however it ends.
-  assert.ok(source.indexOf('candidates.set(tab.id') < source.indexOf("session.get('paused').then"));
+  before(source, 'candidates.set(tab.id', "session.get('paused').then");
   assert.match(source, /if \(paused\) dropCandidates\(\);/);
   assert.match(source.slice(source.indexOf('async function decideNewTab')), /if \(await session\.get\('paused'\)\) return null;/);
   assert.match(source, /try \{\n    return await actIn\(args, rules\);\n  \} finally \{\n    acting = null;/);
@@ -231,7 +240,7 @@ test('Firefox collects dialogs and popups without injecting scripts', () => {
   // dialogs.js (the page's own world) only where the core allows it; injecting at all only where
   // the overlay may be.
   assert.match(source, /if \(await pageWorldAllowed\(tabId\)\) \{\n    await chrome\.scripting\.executeScript\(\{injectImmediately: true, target: \{tabId\}, files: \['dialogs\.js'\]/);
-  assert.ok(source.indexOf('if (!await mayRun(tabId))') < source.indexOf('await injectAll(tabId);\n        continue;'));
+  before(source, 'if (!await mayRun(tabId))', 'await injectAll(tabId);\n        continue;');
   assert.match(source, /takePopups: async tabId => await collect\(tabId, 'takePopups'\)/);
   assert.match(source, /await collect\(tabId, 'takeDialogs'\)/);
   const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
@@ -244,14 +253,14 @@ test('the acted-on tab is shown before aiming, in Chrome only, never inside star
   const watch = core.slice(core.indexOf('async function startWatch'), core.indexOf('async function startWatch') + 400);
   assert.doesNotMatch(watch, /tabs\.update/);
   assert.match(core, /if \(driver\.name !== 'Chrome' \|\| tab\.active\) return;/);
-  assert.ok(core.indexOf("if (['click', 'type', 'press'].includes(action)) await showTab(tab);") < core.indexOf("await pointAt(tab.id, args.ref, 'Clicking '"));
+  before(core, "if (['click', 'type', 'press', 'hover', 'wheel'].includes(action)) await showTab(tab);", "await pointAt(tab.id, args.ref, 'Clicking '");
 });
 
 test('a page loading during the take-over is marked before dialogs.js goes in', () => {
   const source = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
   const inject = source.slice(source.indexOf('const injectAll'), source.indexOf('const attached'));
-  assert.ok(inject.indexOf('await isPaused()') > -1);
-  assert.ok(inject.indexOf("overlay('user', [true])") < inject.indexOf("files: ['dialogs.js']"));
+  assert.ok(inject.includes('await isPaused()'));
+  before(inject, "overlay('user', [true])", "files: ['dialogs.js']");
   assert.match(source, /init\(\{showsOverlay, pageWorld, paused\}\)/);
 });
 
@@ -262,16 +271,37 @@ test('afterAction keeps the dialogs of both page reads', () => {
 
 test('reads and opens wait for loading and say when it did not finish', () => {
   const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
-  const read = core.slice(core.indexOf("if (action === 'read')"), core.indexOf("if (action === 'read')") + 900);
-  assert.ok(read.indexOf('await driver.settle(tab.id)') < read.indexOf('await read(tab.id'));
+  const read = core.slice(core.indexOf("if (action === 'read')"), core.indexOf("if (action === 'read')") + 1200);
+  before(read, 'await driver.settle(tab.id)', 'await read(tab.id');
   assert.match(read, /if \(loaded !== true && !text\.text\.trim\(\)\)/);
   assert.match(core, /return loading\(await page\(tab\.id, rules\), loaded\);/);
   for (const name of ['driver-cdp.js', 'driver-dom.js']) {
     const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
     assert.match(source, /return settleLoad\(\{tab: tabId,\n    status: async \(\) => \(await chrome\.tabs\.get\(tabId\)\)\.status,/, name + ' waits for the tab itself');
   }
-  // Each wait is followed by the take-over check, so nothing from a taken tab is returned.
-  assert.equal(core.split('await refuseIfTaken();').length - 1, 4);
+  // Each wait is followed by the take-over check, so nothing from a taken tab is returned (open,
+  // navigate, read, the start of every action, after the tab is brought to the front, before each
+  // input (still), and each round of wait_for).
+  assert.equal(core.split('await refuseIfTaken();').length - 1, 7);
+  // A take-over ends the wait itself at once (0.11.0), in both drivers.
+  for (const name of ['driver-cdp.js', 'driver-dom.js']) {
+    const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
+    assert.match(source, /stopped: \(\) => isPaused\(\),/, name + ' stops waiting on a take-over');
+    assert.match(source, /async function loadError\(tabId\)/, name + ' tells a failed load');
+  }
+  // Both reads end a dialog with the line wait_for looks for (settle.js MODAL_LINE).
+  for (const name of ['driver-cdp.js', 'page.js']) {
+    const source = readFileSync(new URL('./' + name, import.meta.url), 'utf8');
+    assert.match(source, /MODAL_NOTE = '\(The rest of the page is hidden behind this dialog/, name);
+  }
+  // Every input checks for a take-over first; hover and wheel bring the tab to the front.
+  assert.match(core, /const still = async \(\) => \{ await refuseIfTaken\(\); return guard\(tab\.id, action, rules\); \};/);
+  assert.match(core, /\['click', 'type', 'press', 'hover', 'wheel'\]\.includes\(action\)\) await showTab\(tab\);\n.*\n  await refuseIfTaken\(\);/);
+  // Firefox asks before every offer while a page loads.
+  const ffLoop = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
+  assert.match(ffLoop, /if \(!attached\.has\(tabId\) \|\| !await showsOverlay\(tabId\)\) break;\n          await injectAll\(tabId\)/);
+  // A page that did not load is refused before the tab is checked or read, except to leave it.
+  before(core, "if (action !== 'navigate' && action !== 'close') await refuseIfFailed(current.id, rules);", 'const tab = await guard(current.id, action, rules);');
   assert.match(core, /const from = samePage \? undefined : await driver\.documentId\(tab\.id\)/);
   const dom = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
   assert.doesNotMatch(dom, /executeScript\(\{target/, 'every Firefox script runs at once');

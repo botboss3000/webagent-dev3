@@ -24,6 +24,9 @@ const injectAll = async tabId => {
 };
 
 const attached = new Set();
+// Tabs whose loading page is being offered the overlay (onUpdated below).
+const loadingTabs = new Set();
+const LOADING_EVERY_MS = 250, LOADING_INJECT_MS = 60000;
 let mayRun = async () => false, pageWorldAllowed = async () => false, isPaused = async () => true;
 const LOADING = 'The agent tab is still loading, or its page shows a dialog the extension cannot close in Firefox; read it again in a moment, and if it still does not answer, ask the person to close any dialog in that tab';
 const STUCK = 'The agent tab is not answering, probably because the page shows a dialog the extension cannot close in Firefox; ask the person to close it in that tab, then read the page again';
@@ -93,9 +96,28 @@ async function collect(tabId, method) {
 const waited = new Map();
 // The id settle() compares (`from`): the document's time origin.
 const documentId = async tabId => (await inPage(tabId, 'loadState').catch(() => null))?.doc;
+// Why the tab's page cannot be used, or null. Firefox shows its own page under the address when
+// a load fails (about:neterror, "Blocked Page") and also for JSON and PDF (its viewers); no
+// extension may script those, although this one may script every address (<all_urls>): that
+// refusal on a web address is the sign. Which of them it is cannot be told, so both are named;
+// the title (in the browser's language) is given.
+async function loadError(tabId) {
+  const tab = await chrome.tabs.get(tabId);
+  if (!/^https?:/.test(tab.url || '')) return null;
+  try {
+    await chrome.scripting.executeScript({injectImmediately: true, target: {tabId}, func: () => true});
+    return null;
+  } catch (error) {
+    if (!/missing host permission/i.test(String(error?.message || error))) return null;
+    const title = tab.title && tab.title !== tab.url && !tab.url.includes(tab.title) ? ` ("${tab.title}")` : '';
+    return `Firefox shows its own page there${title}: an error page because it did not load, or its JSON or PDF viewer, which no extension can read`;
+  }
+}
 function settle(tabId, from) {
   return settleLoad({tab: tabId,
     status: async () => (await chrome.tabs.get(tabId)).status,
+    stopped: () => isPaused(),
+    failed: async () => !!await loadError(tabId).catch(() => null),
     state: () => inPage(tabId, 'loadState')}, waited, from);
 }
 
@@ -105,12 +127,33 @@ export const driver = {
     mayRun = showsOverlay;
     isPaused = paused;
     pageWorldAllowed = pageWorld;
-    chrome.tabs.onRemoved.addListener(tabId => { attached.delete(tabId); waited.delete(tabId); });
+    chrome.tabs.onRemoved.addListener(tabId => { attached.delete(tabId); waited.delete(tabId); loadingTabs.delete(tabId); });
     // A new page in an agent tab gets the overlay at once, so the user's take-over is seen
-    // before the agent's next action.
+    // before the agent's next action. Firefox has no new-document hook: from 'loading' on, the
+    // scripts are offered again every LOADING_EVERY_MS until the tab is complete (each document
+    // takes them once; the old document, still there at first, already has them). Whether the
+    // tab's page may have them is asked again before every offer, since a loading page may be
+    // redirected anywhere (this app, a private host); the loop then stops. One loop per tab: it
+    // ends by itself when the tab is complete, and a 'loading' during it starts none.
     chrome.tabs.onUpdated.addListener(async (tabId, change) => {
-      if (change.status !== 'complete' || !attached.has(tabId) || !await showsOverlay(tabId)) return;
-      await injectAll(tabId).catch(() => {});
+      if (!change.status || !attached.has(tabId)) return;
+      if (change.status === 'complete') {
+        if (await showsOverlay(tabId)) await injectAll(tabId).catch(() => {});
+        return;
+      }
+      if (change.status !== 'loading' || loadingTabs.has(tabId)) return;
+      loadingTabs.add(tabId);
+      try {
+        for (const start = Date.now(); Date.now() - start < LOADING_INJECT_MS;) {
+          if (!attached.has(tabId) || !await showsOverlay(tabId)) break;
+          await injectAll(tabId).catch(() => {});
+          await sleep(LOADING_EVERY_MS);
+          const tab = await chrome.tabs.get(tabId).catch(() => null);
+          if (!tab || tab.status === 'complete') break;
+        }
+      } finally {
+        loadingTabs.delete(tabId);
+      }
     });
   },
   attached: tabId => attached.has(tabId),
@@ -124,7 +167,7 @@ export const driver = {
   async attach(tabId) { attached.add(tabId); },
   async detach(tabId) { attached.delete(tabId); },
   overlay: (tabId, method, ...args) => inPage(tabId, 'overlay', method, args),
-  settle, documentId,
+  settle, loadError, documentId,
   watch: tabId => inPage(tabId, 'watch'),
   changes: tabId => inPage(tabId, 'changes'),
   async navigate(tabId, url) {
@@ -136,12 +179,22 @@ export const driver = {
     return {lines, names: new Map(names)};
   },
   point: (tabId, ref) => inPage(tabId, 'point', ref),
-  frameAt: (tabId, ref) => inPage(tabId, 'frameAt', ref),
+  // Firefox's input is page events in the top document: without a ref it never reaches a frame.
+  frameAt: (tabId, ref) => ref == null ? null : inPage(tabId, 'frameAt', ref),
   click: (tabId, ref) => inPage(tabId, 'click', ref),
+  // Page events only (page.js): said so in the result.
+  hover: async (tabId, ref) => { await inPage(tabId, 'hover', ref); return {synthetic: true}; },
+  async wheel(tabId, ref, target, dx, dy) {
+    const {cancelled} = await inPage(tabId, 'wheel', ref, dx, dy);
+    await sleep(300);
+    return {synthetic: true, cancelled};
+  },
   focus: (tabId, ref) => inPage(tabId, 'focus', ref),
   prepareType: async (tabId, ref, clear) => await inPage(tabId, 'prepareType', ref, clear) === true,
   insertText: (tabId, text) => inPage(tabId, 'insertText', text),
   key: (tabId, name) => inPage(tabId, 'key', name),
+  scrollY: tabId => inPage(tabId, 'scrollY'),
+  middle: async () => null,
   async scroll(tabId, dy) {
     await inPage(tabId, 'scroll', dy);
     await sleep(300);

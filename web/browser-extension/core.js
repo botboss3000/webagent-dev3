@@ -12,7 +12,7 @@
 import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
   tabRefusal} from './guard.js';
 import {overlayLook} from './look.js';
-import {changeSummary, settleByChange} from './settle.js';
+import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
 
 const API = '/api/v3/browser';
 const VERSION = chrome.runtime.getManifest().version;
@@ -690,6 +690,60 @@ async function read(tabId, offset = 0) {
   return {tab: tabId, url: tab.url, title: tab.title, text: part, next_offset: next};
 }
 
+// ---- wait_for -----------------------------------------------------------------------------
+
+// Waits until a text shows (or is gone) in what a read would return, or a ref of the latest read
+// does (or is gone). A read leaves out frames whose site is not allowed, so their text never
+// satisfies the wait or reaches the result. The latest read's refs are kept as they are: the
+// agent reads again to act on what appeared. A navigation, a dialog or a take-over ends the wait
+// with that fact; running out of time is a refusal that says what was waited for.
+export const WAIT_DEFAULT_MS = 5000, WAIT_MAX_MS = 15000, WAIT_EVERY_MS = 300;
+const squash = text => String(text).replace(/\s+/g, ' ').trim().toLowerCase();
+async function waitFor(tab, args, rules, overlay) {
+  const byText = typeof args.text === 'string' && args.text.trim() !== '';
+  if (byText === (args.ref != null)) throw failure('wait_for needs exactly one of text or ref');
+  const limit = Math.min(WAIT_MAX_MS, Math.max(0, Number.isFinite(args.timeout_ms) ? args.timeout_ms : WAIT_DEFAULT_MS));
+  const gone = args.gone === true;
+  const what = byText ? `the text "${args.text}"` : `ref ${args.ref} (${labels.get(tab.id)?.get(args.ref)})`;
+  await overlay('caption', `Waiting for ${what}${gone ? ' to go' : ''}`);
+  const from = await driver.documentId(tab.id).catch(() => undefined);
+  const needle = byText ? squash(args.text) : null;
+  const start = Date.now();
+  // Whether a dialog was open when the wait began: one that opens later shows only itself, so
+  // what is behind it would look gone.
+  let dialogAtStart;
+  for (;;) {
+    await refuseIfTaken();
+    const here = await guard(tab.id, 'wait_for', rules);
+    const doc = await driver.documentId(tab.id).catch(() => undefined);
+    if (from !== undefined && doc !== undefined && doc !== from) {
+      return {...await page(tab.id, rules), met: false, navigated: here.url, waited_ms: Date.now() - start,
+        note: 'The tab moved to another page while waiting; read it to see where it is'};
+    }
+    const dialogs = await answeredDialogs(tab.id, rules);
+    if (dialogs.length) {
+      return {...await page(tab.id, rules), met: false, dialogs, waited_ms: Date.now() - start,
+        note: 'The page showed a dialog while waiting'};
+    }
+    const shown = await driver.read(tab.id, {peek: true}).catch(() => null);
+    if (shown) {
+      const present = byText ? pageWords(shown.lines).includes(needle) : shown.names.has(args.ref);
+      const dialog = shown.lines.some(line => line.startsWith(MODAL_LINE));
+      dialogAtStart ??= dialog;
+      if (present && !gone) return {...await page(tab.id, rules), met: true, waited_ms: Date.now() - start};
+      if (!present && gone && dialog && !dialogAtStart) {
+        return {...await page(tab.id, rules), met: false, dialog_opened: true, waited_ms: Date.now() - start,
+          note: 'A dialog opened over the page while waiting; what was waited for may still be behind it. Read the page'};
+      }
+      if (!present && gone) return {...await page(tab.id, rules), met: true, waited_ms: Date.now() - start};
+    }
+    if (Date.now() - start >= limit) {
+      throw failure(`Waited ${Math.round(limit / 100) / 10} s; ${what} ${gone ? 'is still on the page' : 'did not appear'}. Read the page to see what it shows`);
+    }
+    await new Promise(resolve => setTimeout(resolve, WAIT_EVERY_MS));
+  }
+}
+
 // ---- Actions ----------------------------------------------------------------------------
 
 // `acting` is cleared however an action ends, a failed input or refusal included, so no later tab
@@ -700,6 +754,18 @@ async function act(args, rules) {
   } finally {
     acting = null;
   }
+}
+
+// A page that did not load (the browser shows its own error page) is said to be so, not read
+// as the site or reported as still loading. The driver gives the reason. Only for a tab whose
+// page a result may show (describeTab's own test: on the list, agreed to, not leaving for
+// another address): any other is refused by guard() as before, showing only its host (a title
+// or address there may hold a sign-in code).
+async function refuseIfFailed(tabId, rules) {
+  const tab = await ownTab(tabId).catch(() => null);
+  if (!tab || tabRefusal('read', tab, await context(rules)) !== null) return;
+  const reason = await driver.loadError(tabId).catch(() => null);
+  if (reason) throw failure(`The page in tab ${tabId} cannot be used: ${reason}. Check the address, or navigate there again in a moment`);
 }
 
 // The person may take over while an action waits for a page; nothing from it is returned then.
@@ -731,25 +797,33 @@ async function actIn(args, rules) {
     const loaded = await driver.settle(tab.id);
     await refuseIfTaken();
     if (loaded === 'old') throw failure(NOT_STARTED);
+    await refuseIfFailed(tab.id, rules);
     // A redirect to a forbidden host lets go of the tab and says so.
     await guard(tab.id, 'navigate', rules);
     return loading(await page(tab.id, rules), loaded);
   }
   // Checked at every action against where the tab is now; navigate's target was checked
   // above, so it may also lead off a page that left the list.
-  const tab = await guard((await currentTab(args.tab, rules)).id, action, rules);
+  const current = await currentTab(args.tab, rules);
+  // Every action but navigate and close needs a page that loaded (the error page answers nothing).
+  if (action !== 'navigate' && action !== 'close') await refuseIfFailed(current.id, rules);
+  const tab = await guard(current.id, action, rules);
   if (action === 'close') {
     await driver.detach(tab.id);
     await chrome.tabs.remove(tab.id);
     return {closed: tab.id};
   }
   rememberRules(tab.id, rules);
-  // Before each input: the page may have moved since the check above.
-  const still = () => guard(tab.id, action, rules);
+  // Before each input: the page may have moved since the check above, and the person may have
+  // taken over (during the pointer animation, between typed chunks): nothing more is sent then.
+  const still = async () => { await refuseIfTaken(); return guard(tab.id, action, rules); };
   const overlay = (...call) => driver.overlay(tab.id, ...call);
   await driver.attach(tab.id);
   await dress(tab.id, rules.look);
-  if (['click', 'type', 'press'].includes(action)) await showTab(tab);
+  // Real input to a tab in the background may hang or do nothing in Chrome.
+  if (['click', 'type', 'press', 'hover', 'wheel'].includes(action)) await showTab(tab);
+  // A take-over while the tab came to the front: the person's bar stays.
+  await refuseIfTaken();
   // Navigate also leads away from a page the extension's scripts do not run on (about:blank),
   // where the overlay cannot be shown.
   const shown = action === 'navigate' ? promise => promise.catch(() => {}) : promise => promise;
@@ -765,6 +839,7 @@ async function actIn(args, rules) {
     const loaded = await driver.settle(tab.id, from);
     await refuseIfTaken();
     if (loaded === 'old') throw failure(NOT_STARTED);
+    await refuseIfFailed(tab.id, rules);
     return loading(await page(tab.id, rules), loaded);
   }
   if (action === 'read') {
@@ -772,6 +847,8 @@ async function actIn(args, rules) {
     // A page still loading is waited for (settle.js settleLoad), never read as an empty page.
     const loaded = await driver.settle(tab.id);
     await refuseIfTaken();
+    // The page may have failed while it was waited for.
+    if (loaded !== 'old') await refuseIfFailed(tab.id, rules);
     const before = await still();
     // Still the page being left (a click led to a slow server): nothing of it is returned.
     const text = loaded === 'old' ? {text: ''} : await read(tab.id, args.offset || 0);
@@ -847,6 +924,48 @@ async function actIn(args, rules) {
     const before = await startWatch(tab.id, rules);
     try { await key(tab.id, args.key); } catch (error) { throw failure(String(error.message || error), true); }
     return {...await afterAction(tab.id, rules, before, `press ${args.ref} ${args.key}`), pressed: args.key};
+  }
+  if (action === 'wait_for') return waitFor(tab, args, rules, overlay);
+  if (action === 'hover' || action === 'wheel') {
+    const dx = Number(args.dx) || 0, dy = Number(args.dy) || 0;
+    if (action === 'hover' && args.ref == null) throw failure('hover needs a ref from the latest read');
+    if (action === 'wheel' && !dx && !dy) throw failure('wheel needs dx or dy (pixels)');
+    let target = null;
+    if (args.ref != null) {
+      await pointAt(tab.id, args.ref, (action === 'hover' ? 'Pointing at ' : 'Scrolling ') + label, true);
+      // Aimed again right before the input, and checked as a click is (D6).
+      target = await driver.point(tab.id, args.ref);
+      await refuseUnreachable(tab.id, target);
+      const here = await still();
+      const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target, action), here.url, rules.sites, action);
+      if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
+    } else {
+      await overlay('caption', 'Scrolling');
+      const here = await still();
+      // A real wheel at the middle of the window (Chrome) may land in another site's frame there.
+      const at = await driver.middle(tab.id);
+      const intoFrame = at && frameRefusal(await driver.frameAt(tab.id, null, at, action), here.url, rules.sites, action);
+      if (intoFrame) throw failure(intoFrame);
+    }
+    await overlay('expect', 800);
+    const before = await startWatch(tab.id, rules);
+    let done;
+    try {
+      done = action === 'hover' ? await driver.hover(tab.id, args.ref, target)
+        : await driver.wheel(tab.id, args.ref, target, dx, dy);
+    } catch (error) {
+      throw failure(String(error.message || error), true);
+    }
+    const result = {...await afterAction(tab.id, rules, before, `${action} ${args.ref}`)};
+    if (action === 'hover') {
+      result.hovered = label;
+      if (done.synthetic) result.note = 'Firefox: the pointer was moved with page events; menus that open on mouse events open, but CSS :hover styles do not show';
+    } else {
+      result.scroll_y = await driver.scrollY(tab.id).catch(() => undefined);
+      if (done.cancelled) result.note = 'The page handled the wheel itself and stopped it; nothing was scrolled by the extension';
+      else if (done.synthetic) result.note = 'Firefox: the wheel was a page event, which does not scroll by itself, so the extension scrolled the element under it';
+    }
+    return result;
   }
   if (action === 'scroll') {
     await overlay('caption', 'Scrolling');

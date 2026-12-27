@@ -89,7 +89,10 @@ download's files; the install page and `build.mjs` pack the same bytes.
   replaces alert, confirm and prompt (off the list a page keeps its own dialogs, for the person, and
   no extension script is put in it); a page can
   call the originals it kept, or send the same event itself, which only adds its own text.
-- Known limits: in Firefox a dialog the page opens while loading, before `dialogs.js` runs, stays real;
+- Known limits: in Firefox a dialog the page opens while loading, before `dialogs.js` runs, stays real
+  (since 0.11.0 `dialogs.js` is offered from the moment the tab starts loading, so only a dialog opened
+  before that first offer, about 250 ms, is missed; an alert from a script further down the page is
+  closed and reported as usual);
   the page then stops answering and the next action fails after 10 s saying so, for the person to
   close it (while the tab still loads, the message says it may be either). `navigate` still works from
   a page the extension's scripts do not run on (about:blank, a failed load), without the overlay. Dialogs and popup counts are
@@ -136,9 +139,8 @@ download's files; the install page and `build.mjs` pack the same bytes.
   nothing; of several, the one on top. For such a dialog, positioned elements outside it that lie on
   top of it (an option list or date picker added to the end of the page) are read with it. Frames
   are read whole.
-- Known limit: in Firefox the take-over overlay reaches a new page only once it has loaded, so a
-  take-over the person starts while the page is still loading is seen only after that (Chrome sees
-  it at once). Planned first for the next release (registering the overlay at document start).
+- In 0.10.0 the Firefox take-over overlay reached a new page only once it had loaded; 0.11.0 fixes
+  this (below).
 
 ## App sites
 
@@ -196,3 +198,65 @@ accept `update_url`: remove it from the manifest for that submission.
 
 `web/browser-extension/privacy.html` is a draft until the owner approves it. Update it whenever the
 extension reads, sends or keeps something new.
+
+## Take-over while loading, failed loads, wait_for, hover, wheel, covers (0.11.0)
+
+- A take-over ends any wait for a page at once (`stopped` in `settleLoad`): open, navigate and read
+  are refused within about 250 ms of the person's first click, key or wheel, also while the page
+  loads, in both browsers (0.10.0 waited until the page settled, up to 15 s). Firefox now offers the
+  overlay and page scripts to an agent tab from the moment it starts loading, again every 250 ms
+  until it is complete (each document takes them once; at most 60 s, one round per tab), with the
+  permissions it had (`tabs.onUpdated` and `scripting.executeScript` with `injectImmediately`, for
+  the agent's own tabs only). Whether the page may have them is asked before every offer, so a
+  loading page redirected to this app or a private host gets none. Only trusted events count as a
+  take-over, and the agent's own input announced itself first as before. A take-over is also
+  checked after the tab is brought to the front and right before every input (each typed chunk,
+  a key, a click after the pointer moved there, hover, wheel, scroll): nothing more is sent, and
+  the person's bar stays.
+- A page that did not load is said to be so (`loadError` in each driver): every action but navigate
+  and close is refused with "The page in tab N cannot be used: reason", and so are open and
+  navigate when they end on such a page. Only for a tab on the site list: one that left it is
+  refused as before, showing only its host, never a title or address. Chrome knows it from the frame tree (`unreachableUrl`, or a
+  `chrome-error:` address) and names the error code shown (`ERR_CONNECTION_REFUSED`). Firefox shows
+  its own page under the address, which no extension can script although this one may script every
+  address; that refusal on a web address is the sign. The same holds for Firefox's JSON and PDF
+  viewers, so the reason names both cases with the page title (in the browser's language): such a
+  page could not be read in 0.10.0 either. Before 0.11.0 Chrome read its error page as the site and
+  Firefox reported it as still loading.
+- `wait_for` waits until a text shows in the page's own text or a control's name or value as a
+  read would return them (`text`, case and spacing ignored; the extension's own words, such as
+  role names, refs and the cover and dialog notes, never count: `pageWords` in `settle.js`), or a
+  control of the latest read does (`ref`); `gone: true` waits for it to go. Exactly
+  one of `text` and `ref`; `timeout_ms` 5000 by default, 15000 at most, checked every 300 ms. Frames
+  whose site is not allowed are left out as in a read, so their text never satisfies the wait. It
+  returns `met: true` with the tab; a navigation (`navigated`) or a page dialog (`dialogs`) ends it
+  with `met: false` and that fact, and so does a modal dialog that opens over the page while waiting
+  for something to go (`dialog_opened`: what is behind it only looks gone), unless the thing is
+  still shown in the dialog; a take-over refuses it; running out of time is a refusal naming
+  what was waited for. The latest read's refs are kept as they are (Chrome's read record is left
+  alone: `peek`), so read again to act on what appeared.
+- `hover` moves the pointer onto a control of the latest read; `wheel` turns the wheel by `dx`/`dy`
+  pixels over one (or over the middle of the window without `ref`). Both bring the tab to the front
+  first and are aimed and checked as a click is (covered, moved, a frame from another site: the
+  refusal names the pointer or the wheel); in Chrome a wheel without `ref` is checked against the
+  frame at the middle of the window. They return `changes` as a click does. Chrome
+  sends real input (`Input.dispatchMouseEvent` `mouseMoved` and `mouseWheel`, already allowed).
+  Firefox gives extensions no real mouse: it sends page events, and the result's `note` says so.
+  There CSS `:hover` styles do not show (menus that open on mouse events do), and a wheel event does
+  not scroll by itself, so the extension scrolls the element under it unless the page cancelled the
+  event (then the note says nothing was scrolled).
+- A fixed element over the middle of the window without dialog markup (no role, no aria-modal),
+  such as an ad, sign-up or consent box, is reported, never taken for the whole page (`cover()` in
+  `probe.js`, shared by both reads): the read starts with a `[cover]` line, lists it, then
+  `[page] The page behind it:` and the rest of the page. It must cover at least 15% of the window,
+  leave at least 40 characters of page text outside it and lie over some of that text, so an app
+  whose content sits in a fixed root (or a fixed panel beside a fixed sidebar), a cookie bar or a
+  sticky header is not one. Inside it, short text-only elements (up to 40
+  characters, at most 12, in any language, headings left out) get refs as
+  `[ref] may be clickable "text"`, since such boxes often draw their Close as plain text with a
+  script handler the extension cannot see. Only real dialogs (as in 0.10.0) narrow a read.
+- Reaching them (In progress): the server's `browser_extension_action` admits only the 0.10.0
+  actions; `wait_for`, `hover` and `wheel` reach the extension once Browser Control maps
+  `browser_read` and `browser_input` onto the person's own browser, in a later release. The
+  take-over, failed-load and cover changes apply to the existing actions at once.
+- Planned: `screenshot` (its own release, 0.12.0), then touch and pinch.

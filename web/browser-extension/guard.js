@@ -64,14 +64,17 @@ export function consentRefusal(url, sites, consent) {
 // own would act on that site. Same site: the same host, or both under one entry of the site
 // list. A frame without a web address (about:blank, srcdoc, data:) belongs to its page; a blob:
 // address is judged by the origin inside it.
-export function frameRefusal(frameUrl, tabUrl, sites) {
+// How each aimed action names itself in these refusals.
+const VERBS = {click: ['click', 'click'], hover: ['pointer', 'point'], wheel: ['wheel', 'scroll']};
+export function frameRefusal(frameUrl, tabUrl, sites, action = 'click') {
+  const [noun, verb] = VERBS[action] || VERBS.click;
   const url = String(frameUrl || '').replace(/^blob:/i, '');
   if (!/^https?:/i.test(url)) return null;
   const frame = hostOf(url), tab = hostOf(tabUrl);
   if (frame === tab) return null;
   const entry = host => sites.find(site => related(host, site));
   if (entry(tab) && entry(frame) === entry(tab)) return null;
-  return `The click would land in a frame from ${frame}, another site than this tab's ${tab}; the agent does not click inside other sites' frames`;
+  return `The ${noun} would land in a frame from ${frame}, another site than this tab's ${tab}; the agent does not ${verb} inside other sites' frames`;
 }
 
 // The refusal for `action` on `tab` as it is now, or null. A tab on a forbidden host may only

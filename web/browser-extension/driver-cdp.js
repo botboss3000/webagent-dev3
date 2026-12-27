@@ -15,6 +15,9 @@ const INTERACTIVE = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox
 // Controls whose items are controls of their own, read as well.
 const CONTAINERS = new Set(['listbox']);
 const MODAL_NOTE = '(The rest of the page is hidden behind this dialog: it cannot be used until the dialog closes.)';
+// Same words as page.js (Firefox).
+const COVER_NOTE = '[cover] Something is drawn over the middle of the page and is not marked as a dialog (an ad, a sign-up or consent box); it is listed first and the page behind it follows. Short texts in it marked "may be clickable" may close or answer it.';
+const COVER_REST = '[page] The page behind it:';
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const failure = message => new Error(message);
 
@@ -93,6 +96,7 @@ async function evaluate(tabId, expression) {
 // Waits until the tab has loaded (settle.js settleLoad); true once it has. The tab's own status
 // counts too: a new tab's first document (about:blank) is complete before the address starts loading.
 const waited = new Map();
+let isPaused = async () => false;
 const LOAD_STATE = `({ready: document.readyState, doc: performance.timeOrigin,
   text: (document.body?.innerText || '').trim().length,
   shape: document.getElementsByTagName('*').length + ':' + (document.body?.innerText || '').length})`;
@@ -100,10 +104,20 @@ const LOAD_STATE = `({ready: document.readyState, doc: performance.timeOrigin,
 async function documentId(tabId) {
   return (await inWorld(tabId, 'performance.timeOrigin').catch(() => null))?.result?.value;
 }
+// Why the tab's page did not load, or null: Chrome shows its own error page (chrome-error://) in
+// place of the address, and the frame tree names the address it could not reach.
+async function loadError(tabId) {
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  const {unreachableUrl, url = ''} = frameTree.frame;
+  if (!unreachableUrl && !url.startsWith('chrome-error:')) return null;
+  const code = (await inWorld(tabId, String.raw`(document.body?.innerText || '').match(/\bERR_[A-Z_]+\b/)?.[0] || ''`).catch(() => null))?.result?.value;
+  return `it did not load (${code || 'the address could not be reached'})`;
+}
 function settle(tabId, from) {
   return settleLoad({tab: tabId,
     status: async () => (await chrome.tabs.get(tabId)).status,
     pending: async () => { const t = await chrome.tabs.get(tabId); return !!t.pendingUrl && t.pendingUrl !== t.url; },
+    stopped: () => isPaused(),
     state: async () => (await inWorld(tabId, LOAD_STATE)).result?.value ?? null}, waited, from);
 }
 
@@ -159,13 +173,14 @@ const attribute = (node, name) => {
   for (let i = 0; i + 1 < list.length; i += 2) if (list[i] === name) return list[i + 1];
   return null;
 };
-async function frameAt(tabId, ref, {x, y}) {
+async function frameAt(tabId, ref, {x, y}, action = 'click') {
   const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
   const urls = new Map();
   const walk = tree => { urls.set(tree.frame.id, tree.frame.url); (tree.childFrames || []).forEach(walk); };
   walk(frameTree);
   const top = frameTree.frame;
-  const unknown = 'The click would land in a frame whose address cannot be read; the agent does not click there';
+  const [noun, verb] = {hover: ['pointer', 'point'], wheel: ['wheel', 'scroll']}[action] || ['click', 'click'];
+  const unknown = `The ${noun} would land in a frame whose address cannot be read; the agent does not ${verb} there`;
   // DOM.getNodeForLocation takes document coordinates, the click viewport ones: add the scroll
   // offset (read in the overlay world, out of page scripts' reach).
   const {result: scrolled} = await inWorld(tabId, '[scrollX, scrollY]');
@@ -191,6 +206,25 @@ async function click(tabId, ref, {x, y}) {
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
+}
+
+async function hover(tabId, ref, {x, y}) {
+  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  return {synthetic: false};
+}
+
+// The middle of the window, where a wheel without ref turns.
+async function middle(tabId) {
+  const {width, height} = await evaluate(tabId, '({width: innerWidth, height: innerHeight})');
+  return {x: width / 2, y: height / 2};
+}
+
+// A wheel turn at the control's point, or the middle of the window without one.
+async function wheel(tabId, ref, target, dx, dy) {
+  const {x, y} = target || await middle(tabId);
+  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy});
+  await sleep(300);
+  return {synthetic: false};
 }
 
 async function focus(tabId, ref) {
@@ -262,10 +296,12 @@ async function marked(tabId) {
   const contextId = await world(tabId);
   const {result} = await cdp(tabId, 'Runtime.evaluate', {contextId, returnByValue: true, expression:
     `${probeSource}\n(() => { const p = window.__webagentProbe; const m = p.modal(); const c = p.clickables();
-      window.__webagentMarked = [m?.el || null, ...(m?.extras || []), ...c];
+      const o = m ? null : p.cover();
+      window.__webagentMarked = [m?.el || null, ...(m?.extras || []), ...c, o?.el || null, ...(o?.leaves || [])];
       return {extras: m?.extras.length || 0, names: c.map(p.clickableName),
-        outer: c.map(el => c.some(other => other !== el && el.contains(other)))}; })()`});
-  const {extras: count = 0, names = [], outer = []} = result?.value || {};
+        outer: c.map(el => c.some(other => other !== el && el.contains(other))),
+        leaves: (o?.leaves || []).map(p.clickableName)}; })()`});
+  const {extras: count = 0, names = [], outer = [], leaves: leafNames = []} = result?.value || {};
   const idOf = async index => {
     const {result: item} = await cdp(tabId, 'Runtime.evaluate', {contextId, expression: `window.__webagentMarked[${index}]`});
     return item?.objectId ? (await cdp(tabId, 'DOM.describeNode', {objectId: item.objectId})).node.backendNodeId : null;
@@ -281,7 +317,14 @@ async function marked(tabId) {
       clickable.set(id, names[i] || '');
       if (outer[i]) nested.add(id);
     }
-    return {clickable, nested, modal, extras: extras.filter(id => id != null)};
+    const base = 1 + count + names.length;
+    const cover = await idOf(base);
+    const maybe = new Map();
+    for (let i = 0; i < leafNames.length; i += 1) {
+      const id = await idOf(base + 1 + i);
+      if (id != null) maybe.set(id, leafNames[i] || '');
+    }
+    return {clickable, nested, modal, extras: extras.filter(id => id != null), cover, maybe};
   } finally {
     await cdp(tabId, 'Runtime.evaluate', {contextId, expression: 'delete window.__webagentMarked'}).catch(() => {});
   }
@@ -289,8 +332,9 @@ async function marked(tabId) {
 
 // The page's accessibility tree as text lines; each control is `[ref] role "name"`, where ref
 // is its backend node id. A frame's own tree is read where the frame sits; a frame in another
-// process (a cross-site frame) shows only its host.
-async function read(tabId) {
+// process (a cross-site frame) shows only its host. `peek` (wait_for) leaves the record of which
+// document the latest read's refs came from as it is.
+async function read(tabId, {peek = false} = {}) {
   await cdp(tabId, 'Accessibility.enable');
   const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
   const lines = [];
@@ -302,13 +346,21 @@ async function read(tabId) {
     const {result} = await cdp(tabId, 'Runtime.evaluate', {expression: 'window.__webagentOverlay?.host', contextId: await world(tabId)});
     if (result.objectId) overlayNode = (await cdp(tabId, 'DOM.describeNode', {objectId: result.objectId})).node.backendNodeId;
   } catch { /* no overlay in this document yet */ }
-  const {clickable, nested, modal, extras} = await marked(tabId)
-    .catch(() => ({clickable: new Map(), nested: new Set(), modal: null, extras: []}));
+  const {clickable, nested, modal, extras, cover, maybe} = await marked(tabId)
+    .catch(() => ({clickable: new Map(), nested: new Set(), modal: null, extras: [], cover: null, maybe: new Map()}));
+  let skip = null;
   const walkFrame = async (frameId, depth) => {
     const {nodes} = await cdp(tabId, 'Accessibility.getFullAXTree', frameId ? {frameId} : {});
     const byId = new Map(nodes.map(node => [node.nodeId, node]));
     const walk = async (node, depth) => {
       if (!node || depth > 200 || (overlayNode != null && node.backendDOMNodeId === overlayNode)) return;
+      if (skip != null && node.backendDOMNodeId === skip) return;
+      if (maybe.has(node.backendDOMNodeId)) {
+        const label = maybe.get(node.backendDOMNodeId);
+        names.set(node.backendDOMNodeId, `may be clickable "${label}"`);
+        lines.push(`[${node.backendDOMNodeId}] may be clickable "${label}"`);
+        return;
+      }
       if (clickable.has(node.backendDOMNodeId)) {
         const label = clickable.get(node.backendDOMNodeId);
         names.set(node.backendDOMNodeId, `clickable "${label}"`);
@@ -345,6 +397,14 @@ async function read(tabId) {
     };
     // With a modal open only it is read (the top document's own modal; frames read whole).
     const shut = !frameId && modal != null ? nodes.find(node => node.backendDOMNodeId === modal) : null;
+    // Something drawn over the page without dialog markup: listed first, the page follows.
+    const over = !frameId && !shut && cover != null ? nodes.find(node => node.backendDOMNodeId === cover) : null;
+    if (over) {
+      lines.push(COVER_NOTE);
+      await walk(over, depth);
+      lines.push(COVER_REST);
+      skip = cover;
+    }
     await walk(shut || nodes[0], depth);
     if (shut) {
       // What a dialog opened outside itself (an option list at the end of the page) is read too.
@@ -365,13 +425,14 @@ async function read(tabId) {
     }
   };
   await walkFrame(null, 0);
-  readFrom.set(tabId, frameTree.frame.loaderId);
+  if (!peek) readFrom.set(tabId, frameTree.frame.loaderId);
   return {lines, names};
 }
 
 export const driver = {
   name: 'Chrome',
   init({userSignal, paused}) {
+    isPaused = paused;
     chrome.debugger.onDetach.addListener(source => attached.delete(source.tabId));
     chrome.tabs.onRemoved.addListener(tabId => {
       attached.delete(tabId); readFrom.delete(tabId); waited.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);
@@ -398,5 +459,6 @@ export const driver = {
     return taken;
   },
   attached: tabId => attached.has(tabId),
-  attach, detach, overlay, settle, documentId, watch, changes, navigate, read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
+  attach, detach, overlay, settle, loadError, documentId, watch, changes, navigate, read, point, frameAt, click, hover, wheel, focus,
+  scrollY: tabId => evaluate(tabId, 'scrollY'), middle, prepareType, insertText, key, scroll,
 };

@@ -236,3 +236,35 @@ test('settleLoad: a navigation called off (stayed on the page) returns the page 
   assert.equal(await settleLoad(f.page, new Map(), 1, f.now, f.wait), true);
   assert.ok(f.elapsed() >= 1000 && f.elapsed() < 1500, String(f.elapsed()));
 });
+
+test('settleLoad: a take-over during loading ends the wait at once', async () => {
+  const f = fakeLoad({text: 0});
+  f.page.stopped = async () => f.elapsed() >= 2500;
+  assert.equal(await settleLoad(f.page, new Map(), undefined, f.now, f.wait), true);
+  assert.ok(f.elapsed() >= 2500 && f.elapsed() <= 2750, String(f.elapsed()));
+});
+
+test('settleLoad: a complete tab showing the browser error page is not waited for', async () => {
+  const f = fakeLoad({loadsAt: 500});
+  f.page.state = async () => null;
+  f.page.failed = async () => true;
+  assert.equal(await settleLoad(f.page, new Map(), undefined, f.now, f.wait), true);
+  assert.ok(f.elapsed() <= 750, String(f.elapsed()));
+});
+
+test('settleLoad: an unreadable page that has not failed is still waited for', async () => {
+  const f = fakeLoad({loadsAt: 500});
+  f.page.state = async () => null;
+  f.page.failed = async () => false;
+  assert.equal(await settleLoad(f.page, new Map(), undefined, f.now, f.wait), false);
+  assert.ok(f.elapsed() >= 15000, String(f.elapsed()));
+});
+
+test('pageWords: only the page text and control names, never the extension words', async () => {
+  const {pageWords} = await import('./settle.js');
+  const words = pageWords(['[cover] Something is drawn over the page; close or answer it', '[page] The page behind it:',
+    '[12] button "Send" value="draft" (focused)', '# Title', '(The rest of the page is hidden behind this dialog: it cannot be used)',
+    '[frame] other.test', '[3] may be clickable "Schließen"', 'Plain text']);
+  assert.equal(words, 'send draft title schließen plain text');
+  for (const own of ['close', 'button', 'clickable', 'dialog', 'other.test', 'page']) assert.ok(!words.includes(own), own);
+});

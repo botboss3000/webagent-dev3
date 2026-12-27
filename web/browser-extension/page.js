@@ -11,6 +11,8 @@
     'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'switch', 'slider', 'spinbutton',
     'listbox', 'treeitem']);
   const MODAL_NOTE = '(The rest of the page is hidden behind this dialog: it cannot be used until the dialog closes.)';
+  const COVER_NOTE = '[cover] Something is drawn over the middle of the page and is not marked as a dialog (an ad, a sign-up or consent box); it is listed first and the page behind it follows. Short texts in it marked "may be clickable" may close or answer it.';
+  const COVER_REST = '[page] The page behind it:';
   const SKIP = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'HEAD', 'META', 'LINK', 'WEBAGENT-OVERLAY']);
   const INPUT_ROLES = {button: 'button', submit: 'button', reset: 'button', image: 'button', checkbox: 'checkbox',
     radio: 'radio', range: 'slider', number: 'spinbutton', search: 'searchbox'};
@@ -108,6 +110,9 @@
     // Shared with Chrome's read (probe.js): unmarked clickable elements, and the open modal.
     const clickable = new Set(window.__webagentProbe.clickables());
     const shut = window.__webagentProbe.modal();
+    const over = shut ? null : window.__webagentProbe.cover();
+    const leaves = new Set(over?.leaves || []);
+    let skip = null;
     const walk = (node, depth) => {
       if (depth > 200) return;
       if (node.nodeType === Node.TEXT_NODE) {
@@ -115,7 +120,13 @@
         if (text) lines.push(text);
         return;
       }
-      if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || hidden(node)) return;
+      if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || hidden(node) || node === skip) return;
+      if (leaves.has(node)) {
+        const ref = refOf(node), label = window.__webagentProbe.clickableName(node);
+        names.push([ref, `may be clickable "${label}"`]);
+        lines.push(`[${ref}] may be clickable "${label}"`);
+        return;
+      }
       if (clickable.has(node)) {
         const ref = refOf(node), label = window.__webagentProbe.clickableName(node);
         names.push([ref, `clickable "${label}"`]);
@@ -162,6 +173,12 @@
       walk(shut.el, 0);
       for (const extra of shut.extras) walk(extra, 0);
       lines.push(MODAL_NOTE);
+    } else if (over) {
+      lines.push(COVER_NOTE);
+      walk(over.el, 0);
+      lines.push(COVER_REST);
+      skip = over.el;
+      walk(document.body, 0);
     } else if (document.body) {
       walk(document.body, 0);
     }
@@ -198,6 +215,47 @@
     for (const type of ['pointerup', 'mouseup']) mouse(el, type, x, y);
     // click() keeps the browser's own activation: links follow, checkboxes toggle, forms submit.
     el.click();
+  }
+
+  // The pointer moved onto the control, as page events: Firefox gives extensions no real mouse,
+  // so CSS :hover does not apply, while menus that open on mouse events do.
+  function hover(ref) {
+    const {x, y, covered, inner, hidden} = point(ref);
+    const el = window.__webagentProbe.chosen(element(ref));
+    if (covered || inner || hidden) throw new Error('The control is covered or has moved; read the page again');
+    for (const type of ['pointerover', 'pointerenter', 'mouseover', 'mouseenter', 'pointermove', 'mousemove']) {
+      const Kind = type.startsWith('pointer') ? PointerEvent : MouseEvent;
+      el.dispatchEvent(new Kind(type, {bubbles: !type.endsWith('enter'), cancelable: !type.endsWith('enter'), composed: true,
+        clientX: x, clientY: y, view: el.ownerDocument.defaultView,
+        ...(Kind === PointerEvent ? {pointerId: 1, pointerType: 'mouse', isPrimary: true} : {})}));
+    }
+  }
+
+  // A wheel turn at the control (or the middle of the window) as a page event, which never
+  // scrolls by itself: unless the page cancels it, the element a wheel there would move is
+  // scrolled too. Says which happened.
+  function wheel(ref, dx, dy) {
+    let x = innerWidth / 2, y = innerHeight / 2, el;
+    if (ref != null) {
+      const at = point(ref);
+      if (at.covered || at.inner || at.hidden) throw new Error('The control is covered or has moved; read the page again');
+      ({x, y} = at); el = window.__webagentProbe.chosen(element(ref));
+    } else el = document.elementFromPoint(x, y) || document.documentElement;
+    const passed = el.dispatchEvent(new WheelEvent('wheel', {bubbles: true, cancelable: true, composed: true,
+      clientX: x, clientY: y, deltaX: dx, deltaY: dy, deltaMode: 0, view: el.ownerDocument.defaultView}));
+    if (!passed) return {cancelled: true};
+    let target = el;
+    const moves = node => {
+      const style = getComputedStyle(node);
+      return (dy && /(auto|scroll)/.test(style.overflowY) && node.scrollHeight > node.clientHeight)
+        || (dx && /(auto|scroll)/.test(style.overflowX) && node.scrollWidth > node.clientWidth);
+    };
+    // The control's own document: inside a same-origin frame that is the frame, not the tab.
+    const doc = el.ownerDocument, own = doc.defaultView;
+    while (target && target !== doc.documentElement && target !== doc.body && !moves(target)) target = target.parentElement;
+    if (target && target !== doc.documentElement && target !== doc.body) target.scrollBy(dx, dy);
+    else own.scrollBy(dx, dy);
+    return {cancelled: false};
   }
 
   // The focused control, inside same-origin frames too.
@@ -357,6 +415,6 @@
     },
     takeDialogs: () => { const taken = dialogs; dialogs = []; return taken; },
     takePopups: () => { const taken = popups; popups = 0; return taken; },
-    read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
+    read, point, frameAt, click, hover, wheel, focus, prepareType, insertText, key, scroll,
   };
 })();

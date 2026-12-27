@@ -83,13 +83,18 @@ export function changeSummary(before, after, settled) {
 // pending navigation, Chrome only) neither shortcut applies; if the wait runs out then, 'old'
 // (the new page has not started to show). `page.status()` is the tab's own status, `page.state()`
 // page.js / probe loadState(); `waited` remembers per tab the document that had its full wait.
+// `page.stopped()` (optional) is true once the person has taken over: the wait ends at once
+// (true), and the caller refuses.
 export const LOAD_FULL_MS = 15000, LOAD_AGAIN_MS = 2000, STABLE_MS = 2000, CANCELLED_MS = 1000;
 export async function settleLoad(page, waited, from = undefined, now = () => Date.now(), wait = sleep) {
   const start = now();
   let doc, shape, since = start, leaving = false, completeSince;
   for (;;) {
+    if (await Promise.resolve(page.stopped?.()).catch(() => false) === true) return true;
     const status = await page.status().catch(() => null);
     const state = await page.state().catch(() => null);
+    // A complete tab showing the browser's error page (page.failed, Firefox: it cannot be read).
+    if (!state && status === 'complete' && await Promise.resolve(page.failed?.()).catch(() => false) === true) return true;
     const old = state && from !== undefined && state.doc === from;
     if (status === 'complete' && state?.ready === 'complete' && !old) return true;
     // The old document, loaded, in a tab that stays complete for CANCELLED_MS: the navigation was
@@ -116,4 +121,25 @@ export async function settleLoad(page, waited, from = undefined, now = () => Dat
     }
     await wait(250);
   }
+}
+
+// The start of the line both reads end a dialog with (MODAL_NOTE in driver-cdp.js and page.js).
+export const MODAL_LINE = '(The rest of the page is hidden behind this dialog';
+// What a read shows of the page itself: its text, and the names and values of its controls,
+// without the extension's own words (role words, refs, the cover and dialog notes, frame hosts),
+// so a wait for "close" or "button" is about the page.
+export function pageWords(lines) {
+  const words = [];
+  for (const line of lines) {
+    if (line.startsWith(MODAL_LINE) || /^\[(cover|page|frame)\] /.test(line)) continue;
+    const control = line.match(/^\[\d+\] [^"]*"(.*?)"(?=$| value="| \()/);
+    if (control) {
+      words.push(control[1]);
+      const value = line.match(/ value="(.*?)"(?=$| \()/);
+      if (value) words.push(value[1]);
+      continue;
+    }
+    words.push(line.replace(/^# /, '').replace(/^\[image\] /, ''));
+  }
+  return words.join('\n').replace(/\s+/g, ' ').trim().toLowerCase();
 }

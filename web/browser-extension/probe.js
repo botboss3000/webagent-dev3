@@ -187,6 +187,10 @@
   const control = el => (interactive(el) && !marked.has(el)) || el.tagName === 'LABEL' || el.isContentEditable;
   const clickableName = el => clean(el.innerText).slice(0, CLICKABLE_TEXT)
     || clean(el.getAttribute('aria-label') || el.getAttribute('title')).slice(0, CLICKABLE_TEXT);
+  // What the latest clickables() call listed: a cover leaf is one only when that read did not
+  // list it already. Not `marked`, which keeps every element ever listed, so a second read of the
+  // same page would lose the cover's leaves.
+  let listed = new Set();
   function clickables(root = document) {
     const found = [];
     for (const el of root.querySelectorAll('body *')) {
@@ -206,6 +210,7 @@
       found.push(el);
       marked.add(el);
     }
+    listed = new Set(found);
     return found;
   }
 
@@ -238,5 +243,63 @@
     return {el, extras: extras.filter(node => !extras.some(other => other !== node && other.contains(node)))};
   }
 
-  window.__webagentProbe = {aim, watch, changes, clickables, clickableName, modal, chosen: el => chosen.get(el) || el};
+  // A fixed element drawn over the middle of the window without dialog markup (no role, no
+  // aria-modal): an ad, a sign-up or consent box. It is only reported, never taken for the whole
+  // page: the read lists it first and keeps the rest. It must cover at least COVER_AREA of the
+  // window, leave real text outside it and lie over some of that text, so a page whose content
+  // sits in a fixed wrapper (an app's root, or a fixed panel beside a fixed sidebar) is not one,
+  // nor is a small floating button. Of the fixed elements around that
+  // point, the outermost that passes is taken. `leaves` are short text-only
+  // elements inside it in any language (a "Close" drawn as plain text), capped; each may be
+  // clickable. Call after clickables(), whose elements are left to it.
+  const COVER_OUTSIDE_TEXT = 40, COVER_AREA = 0.15, COVER_LEAF_TEXT = 40, COVER_LEAF_LIMIT = 12;
+  // Whether page text outside `el` lies under its box (`box`): an element with text of its own,
+  // neither inside `el` nor around it. At most COVER_SCAN elements are looked at.
+  const COVER_SCAN = 3000;
+  function hides(el, box) {
+    let seen = 0;
+    for (const other of document.body.querySelectorAll('*')) {
+      if (++seen > COVER_SCAN) return false;
+      if (el.contains(other) || other.contains(el) || other.closest(OVERLAY)) continue;
+      if (![...other.childNodes].some(n => n.nodeType === 3 && n.data.trim())) continue;
+      const r = other.getBoundingClientRect();
+      if (r.width && r.height && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) return true;
+    }
+    return false;
+  }
+  function cover() {
+    if (modal() || !document.body) return null;
+    const x = innerWidth / 2, y = innerHeight / 2;
+    const hit = topmost(document, x, y);
+    if (!hit || hit.closest(OVERLAY)) return null;
+    const all = clean(document.body.innerText).length;
+    let el = null;
+    for (let node = hit; node && node !== document.body && node !== document.documentElement; node = node.parentElement) {
+      if (getComputedStyle(node).position !== 'fixed') continue;
+      const inside = clean(node.innerText).length;
+      const box = node.getBoundingClientRect();
+      const area = Math.max(0, Math.min(box.right, innerWidth) - Math.max(box.left, 0))
+        * Math.max(0, Math.min(box.bottom, innerHeight) - Math.max(box.top, 0));
+      if (inside && all - inside >= COVER_OUTSIDE_TEXT && area >= COVER_AREA * innerWidth * innerHeight && hides(node, box)) el = node;
+    }
+    if (!el) return null;
+    const leaves = [];
+    for (const node of el.querySelectorAll('*')) {
+      if (leaves.length >= COVER_LEAF_LIMIT) break;
+      if (node.children.length || /^H[1-6]$/.test(node.tagName) || control(node) || listed.has(node) || node.closest(OVERLAY)) continue;
+      let around = false;
+      for (let up = node.parentElement; up && up !== el && !around; up = up.parentElement) around = control(up) || listed.has(up);
+      if (around) continue;
+      const text = clean(node.innerText);
+      if (!text || text.length > COVER_LEAF_TEXT) continue;
+      if (typeof node.checkVisibility === 'function' && !node.checkVisibility({visibilityProperty: true, opacityProperty: true})) continue;
+      const box = node.getBoundingClientRect();
+      if (box.width < 1 || box.height < 1) continue;
+      leaves.push(node);
+      marked.add(node);
+    }
+    return {el, leaves};
+  }
+
+  window.__webagentProbe = {aim, watch, changes, clickables, clickableName, modal, cover, chosen: el => chosen.get(el) || el};
 })();
