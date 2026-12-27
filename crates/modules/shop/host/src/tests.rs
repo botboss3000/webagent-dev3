@@ -213,3 +213,89 @@ async fn order_look_ups_made_together_cannot_pass_the_limit() {
     }
     assert_eq!(passed, PERSON_TRIES);
 }
+
+#[tokio::test]
+async fn try_records_older_than_the_window_are_removed_once_an_hour() {
+    use webagent_shop::orders::{tries, WINDOW};
+    let fixture = Fixture::new().await;
+    let store: &webagent_host_core::StoreCore = &fixture.store;
+    let now = 1_000_000;
+    let old = tries::keys(AGENT, "old", Some("old@example.com"));
+    assert!(tries::take(store, &old, now).await.unwrap());
+    assert_eq!(store.count(tries::PREFIX).await.unwrap(), 3);
+    // Inside the window nothing is removed, and the next sweep waits an hour.
+    let fresh = tries::keys(AGENT, "fresh", None);
+    assert!(tries::take(store, &fresh, now + WINDOW - 1).await.unwrap());
+    assert_eq!(store.count(tries::PREFIX).await.unwrap(), 4);
+    // An hour after the first sweep, the records whose hour ended are gone; the newer one stays.
+    tries::sweep(store, now + WINDOW + 1).await.unwrap();
+    assert_eq!(store.count(tries::PREFIX).await.unwrap(), 1);
+    assert!(store
+        .get("shop_order_tries:person:fresh")
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn a_change_to_woocommerce_without_a_key_drops_the_old_secret_but_shopify_needs_one() {
+    use webagent_shop::connection::{credential_key, Secret};
+    use webagent_shop::storage::{change, Change};
+    let fixture = Fixture::new().await;
+    let app_store: &webagent_host_core::StoreCore = &fixture.store;
+    let agent_store = fixture.store.for_agent(AGENT).await.unwrap();
+    let secret = Secret {
+        agent_id: AGENT.into(),
+        kind: Kind::Shopify,
+        host: "a.myshopify.com".into(),
+        client_id: "id".into(),
+        client_secret: "made-up".into(),
+    };
+    let saved = |connection, new_secret, expected_revision| Change {
+        actor: "u".into(),
+        expected_revision,
+        connection: Some(connection),
+        new_secret,
+        now: 2,
+    };
+    let shopify = connection("a.myshopify.com", "", true, &[]);
+    change(
+        &agent_store,
+        app_store,
+        AGENT,
+        saved(shopify, Some(("k1".into(), secret)), 0),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert!(app_store
+        .get(&credential_key("k1"))
+        .await
+        .unwrap()
+        .is_some());
+    // Another Shopify address without a new secret is refused.
+    let moved = connection("b.myshopify.com", "", true, &[]);
+    let refused = change(&agent_store, app_store, AGENT, saved(moved, None, 1))
+        .await
+        .unwrap();
+    assert_eq!(
+        refused.err(),
+        Some("A new shop address needs the secret again.")
+    );
+    // WooCommerce without a key is saved; the Shopify secret is no longer used.
+    let mut woo = connection("mugs.example.com", "", true, &[]);
+    woo.kind = Kind::Woocommerce;
+    let (catalog, unused) = change(&agent_store, app_store, AGENT, saved(woo, None, 1))
+        .await
+        .unwrap()
+        .unwrap();
+    let stored = catalog.connection.unwrap();
+    assert_eq!(stored.kind, Kind::Woocommerce);
+    assert!(stored.credential_ref.is_empty());
+    assert_eq!(unused, Some(credential_key("k1")));
+    assert!(app_store
+        .get(&credential_key("k1"))
+        .await
+        .unwrap()
+        .is_none());
+}

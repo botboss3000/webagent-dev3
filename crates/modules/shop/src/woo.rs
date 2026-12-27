@@ -247,9 +247,11 @@ pub(crate) async fn checkout(
 const NO_REST: &str = "The shop's WooCommerce REST API did not answer at /wp-json/wc/v3: the owner checks that WordPress uses pretty permalinks (Settings, Permalinks: not \"Plain\") and that the REST API is on.";
 
 /// The order fields read (WordPress REST `_fields`): the address's email only, never the
-/// postal address or phone. If a shop ignores nested fields, the rest is still never read.
-const ORDER_FIELDS: &str =
-    "id,number,status,billing.email,line_items.name,line_items.quantity,refunds";
+/// postal address or phone. Line items are asked for whole: WordPress filters nested fields only
+/// inside keyed objects, so `line_items.name` would leave the list empty. Only each item's name
+/// and quantity are read; WooCommerce itself puts no address or phone in a line item (a plugin's
+/// meta_data may hold customer text, which is never read).
+const ORDER_FIELDS: &str = "id,number,status,billing.email,line_items,refunds";
 
 /// Order `number` (digits) through the REST API with the owner's read-only key, or `None`.
 pub(crate) async fn order(

@@ -69,9 +69,10 @@ pub struct Change {
     pub now: u64,
 }
 
-/// Apply `change` as one step: the revision must still be `expected_revision`, and a new
-/// address or shop software without a new secret is refused (the old secret belongs to the old
-/// address). Returns the new catalog and the secret reference that is no longer used.
+/// Apply `change` as one step: the revision must still be `expected_revision`. The old secret
+/// belongs to the old address and software: a new Shopify address without a new secret is
+/// refused, and a change to WooCommerce without a key drops the old one. Returns the new catalog
+/// and the secret reference that is no longer used.
 pub async fn change(
     agent_store: &StoreCore,
     app_store: &StoreCore,
@@ -103,7 +104,11 @@ pub async fn change(
                     (None, Some(old)) if old.host == next.host && old.kind == next.kind => {
                         old.credential_ref.clone()
                     }
-                    (None, Some(old)) if !old.credential_ref.is_empty() => {
+                    // Shopify cannot work without its app's secret; WooCommerce's read key is
+                    // optional, so there the old one is dropped (it belongs to the old address).
+                    (None, Some(old))
+                        if !old.credential_ref.is_empty() && next.kind == Kind::Shopify =>
+                    {
                         return (stored, Err("A new shop address needs the secret again."))
                     }
                     _ => String::new(),

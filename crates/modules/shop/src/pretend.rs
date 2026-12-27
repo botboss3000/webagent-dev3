@@ -310,16 +310,19 @@ impl Pretend {
             .iter()
             .find(|order| !order.1.is_empty() && order.1 == number)
         {
-            // A shop that ignores `_fields` sends the whole billing block; it must stay unread.
+            // The record holds the postal address and phone too; `_fields` must leave them out.
             Some((_, number, email, refund)) => Self::answer(
                 200,
-                &json!({
-                    "id": number.parse::<u64>().unwrap(), "number": number,
-                    "status": if *refund == "PARTIALLY_REFUNDED" { "completed" } else { "processing" },
-                    "billing": {"email": email, "address_1": "1 Secret Street", "phone": "+15550100"},
-                    "line_items": [{"name": "Blue mug", "quantity": 2}],
-                    "refunds": if *refund == "PARTIALLY_REFUNDED" { json!([{"total": "-5.00"}]) } else { json!([]) },
-                }),
+                &wp_fields(
+                    request,
+                    json!({
+                        "id": number.parse::<u64>().unwrap(), "number": number,
+                        "status": if *refund == "PARTIALLY_REFUNDED" { "completed" } else { "processing" },
+                        "billing": {"email": email, "address_1": "1 Secret Street", "phone": "+15550100"},
+                        "line_items": [{"name": "Blue mug", "quantity": 2}],
+                        "refunds": if *refund == "PARTIALLY_REFUNDED" { json!([{"total": "-5.00"}]) } else { json!([]) },
+                    }),
+                ),
             ),
             None => Self::answer(
                 404,
@@ -450,4 +453,57 @@ impl Transport for Pretend {
         };
         Box::pin(async move { answer })
     }
+}
+
+/// WordPress's `_fields` as `rest_filter_response_fields` applies it to one object: each listed
+/// path keeps that key, and a nested path (`billing.email`) keeps only the named keys of a keyed
+/// object. Inside a list the item keys are 0, 1, …, so `line_items.name` leaves the list empty:
+/// a nested field of a list must not be asked for.
+fn wp_fields(request: &Request, value: Value) -> Value {
+    fn keep(value: Value, tree: &serde_json::Map<String, Value>) -> Value {
+        if tree.is_empty() {
+            return value;
+        }
+        match value {
+            Value::Object(object) => Value::Object(
+                object
+                    .into_iter()
+                    .filter_map(|(key, inner)| {
+                        let below = tree.get(&key)?.as_object()?;
+                        Some((key, keep(inner, below)))
+                    })
+                    .collect(),
+            ),
+            Value::Array(items) => Value::Array(
+                items
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(index, inner)| {
+                        let below = tree.get(&index.to_string())?.as_object()?;
+                        Some(keep(inner, below))
+                    })
+                    .collect(),
+            ),
+            other => other,
+        }
+    }
+    let Some((_, fields)) = request
+        .url
+        .query_pairs()
+        .find(|(name, _)| name == "_fields")
+    else {
+        return value;
+    };
+    let mut tree = serde_json::Map::new();
+    for path in fields.split(',').filter(|path| !path.is_empty()) {
+        let mut node = &mut tree;
+        for part in path.split('.') {
+            node = node
+                .entry(part)
+                .or_insert_with(|| Value::Object(serde_json::Map::new()))
+                .as_object_mut()
+                .expect("an object");
+        }
+    }
+    keep(value, &tree)
 }

@@ -35,7 +35,7 @@ and WooCommerce placeholder abilities (8 tools with no code). Its rules:
 | --- | --- | --- | --- |
 | `shop_products` | `query` or `product_id`, `limit` (1–20, 10 by default) | products: id, title, currency, page link, variants (id, title, price text, in stock); the codes the owner allows offering | read |
 | `shop_checkout` | `lines` (1–20 of `variant_id`, `quantity` 1–99, each variant once), `code` | payment link, goods subtotal before any discount, the discount when the shop worked it out (WooCommerce), currency, whether the code is in the link, text to say | read: builds a link, moves no money; not critical |
-| `shop_order` | `order_number` (`#` and 1–20 digits), `email` | one order: number, state, payment, refund (none, partly refunded, refunded), delivery; items and tracking only for its verified owner (below) | read |
+| `shop_order` | `order_number` (letters, digits, `#` and `-`, at most 30 characters), `email` (optional when signed in with it verified) | one order: number, state, payment, refund (none, partly refunded, refunded), delivery; items and tracking only for its verified owner (below) | read |
 
 All three are allowed at every level by default. The ability itself starts off, like every other
 entry outside Core, and needs the agent's owner on Plus (or an administrator): `owner_tier`
@@ -62,7 +62,8 @@ WebAgent exchanges them for an access token (client credentials grant,
 reference and renewed 10 minutes early; a refused token is forgotten. Products, variant prices
 and the code's status (`codeDiscountNodeByCode`, ACTIVE only, asked separately) are read with
 the Admin GraphQL API (version `2026-10`). A missing permission (Shopify answers ACCESS_DENIED)
-gets its own message naming "read products" or "read discounts"; without the discounts
+gets its own message naming "read products", "read discounts" or "read orders" (and, for an
+order's email, the protected customer data access below); without the discounts
 permission a sale still works, with the code left out. The payment link is the cart link
 `https://<shop>/cart/<variant>:<quantity>,…?discount=<code>`.
 
@@ -83,7 +84,10 @@ model:
   counts as shared. In a shared chat there are never items or tracking, and the short status
   needs a typed email.
 - **No address or phone ever.** The shop is asked only for the fields used (Shopify's query
-  names no address, phone or customer; WooCommerce's `_fields` asks for `billing.email` only),
+  names no address, phone or customer; WooCommerce's `_fields` asks for `billing.email` of the
+  billing block, and for the line items whole, because WordPress filters nested fields only
+  inside keyed objects and `line_items.name` would return an empty list; WooCommerce itself puts
+  no address or phone in a line item, and only its name and quantity are read),
   and nothing else in an answer is read.
 - **Order numbers.** Letters, digits, `#` and `-`, at most 30 characters (so the Shopify search
   text holds no operator of the customer's). They are compared without case, `#` and `-`; plain
@@ -99,7 +103,9 @@ model:
   person; with a typed email also 5 per order email at this agent (stored only as a SHA-256
   digest that includes the agent) and 30 per agent. A look-up by the person's own verified
   address alone counts only against that person, because it can only show their own orders. At a
-  limit, look-ups stop with "Too many order look-ups…" until the hour ends.
+  limit, look-ups stop with "Too many order look-ups…" until the hour ends. Each record carries
+  its own key, and at most once an hour a look-up first removes the records whose hour ended
+  (`tries::sweep`), so records left by mismatches do not pile up.
 
 Shopify reads orders with the Admin GraphQL API (`orders(query: "name:…")`), so the owner's app
 needs the "read orders" permission too; without it the tool says so. An order's email is
@@ -164,8 +170,10 @@ not active.
   holding the agent, the software, the host and the client ID and secret. No route, log or
   tool result returns it.
 - **Tied to its address.** A secret is used only while its agent, software and host match the
-  connection. Changing the address or the software without a new secret is refused; a new
-  secret replaces the old record, which is deleted.
+  connection. A change to Shopify, or to another Shopify address, without a new secret is
+  refused; a change to WooCommerce, or to another WooCommerce address, without a key saves and
+  deletes the old record (its read key is optional). A new secret replaces the old record, which
+  is deleted.
 - **Recorded.** Every save and removal is checked against `expected_revision` in one write and
   recorded as `agent:<id>:shop_audit:<revision>` with who made it. Running chats of the agent
   stop when the shop software, address or secret changes, or the connection is switched off or
@@ -177,6 +185,8 @@ not active.
   Shopify only `<name>.myshopify.com`.
 - **WooCommerce keys** are optional: a read-only REST API key (consumer key and secret, both or
   neither), stored like the Shopify secret and tied to its address, used only for order look-ups.
+  A new Shopify address needs the secret again; a change to WooCommerce, or to another
+  WooCommerce address, without a key drops the old one (its stored record is deleted).
 
 ## Not in this release
 

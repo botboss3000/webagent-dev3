@@ -106,7 +106,7 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
       keyHint.textContent = shopify
         ? (stored ? 'A secret is stored and is never shown again. Leave both fields empty to keep it; a new address needs it again.'
           : 'Both are needed. Stored privately; the secret is never shown again.')
-        : (stored ? 'A key is stored and is never shown again. Leave both fields empty to keep it; a new address needs it again.'
+        : (stored ? 'A key is stored and is never shown again. Leave both fields empty to keep it; with a new address the stored key is removed, and order status questions stop working until a new one is typed.'
           : 'Both or neither. Only order status questions use them; selling needs no key. Stored privately and never shown again.');
       address.placeholder = shopify ? 'https://your-shop.myshopify.com' : 'https://your-shop.example.com';
       addressHint.textContent = shopify

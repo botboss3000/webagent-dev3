@@ -208,6 +208,10 @@ pub mod tries {
     use super::{AGENT_TRIES, EMAIL_TRIES, PERSON_TRIES, WINDOW};
     use anyhow::Result;
 
+    /// Every try record's key starts so; the sweep's own record does not.
+    pub const PREFIX: &str = "shop_order_tries:";
+    const SWEEP: &str = "shop_order_tries_sweep";
+
     /// The records a look-up counts against. A typed address counts per person, per address at
     /// this agent (only as a digest) and per agent. A look-up by the person's own verified
     /// address alone counts only per person: it can only ever show that person's own orders, so
@@ -239,6 +243,7 @@ pub mod tries {
     /// # Errors
     /// Storage errors.
     pub async fn take(store: &StoreCore, keys: &[(String, u64)], now: u64) -> Result<bool> {
+        sweep(store, now).await?;
         for (i, (key, limit)) in keys.iter().enumerate() {
             let taken = store
                 .update(key, |stored| {
@@ -246,7 +251,8 @@ pub mod tries {
                     if count >= *limit {
                         return (stored, false);
                     }
-                    (Some(json!({"since": since, "count": count + 1})), true)
+                    let value = json!({"key": key, "since": since, "count": count + 1});
+                    (Some(value), true)
                 })
                 .await?;
             if !taken {
@@ -255,6 +261,48 @@ pub mod tries {
             }
         }
         Ok(true)
+    }
+
+    /// Remove records whose hour has ended, at most once an hour (docs/shop.md "Few tries"): a
+    /// record left by a mismatch is otherwise kept until the same key is used again, and every
+    /// new guest or mistyped address would leave one more. Each record carries its own key.
+    ///
+    /// # Errors
+    /// Storage errors.
+    pub async fn sweep(store: &StoreCore, now: u64) -> Result<()> {
+        let due = |stored: Option<&Value>| {
+            stored
+                .and_then(|value| value["at"].as_u64())
+                .is_none_or(|at| now >= at + WINDOW)
+        };
+        if !due(store.get(SWEEP).await?.as_ref()) {
+            return Ok(());
+        }
+        let claimed = store
+            .update(SWEEP, |stored| {
+                if due(stored.as_ref()) {
+                    (Some(json!({"at": now})), true)
+                } else {
+                    (stored, false)
+                }
+            })
+            .await?;
+        if !claimed {
+            return Ok(());
+        }
+        for record in store.list(PREFIX).await? {
+            let Some(key) = record["key"].as_str() else {
+                continue;
+            };
+            // Checked again in the write, so a try taken meanwhile is kept.
+            store
+                .update(key, |stored| match count(stored.as_ref(), now) {
+                    (_, 0) => (None, ()),
+                    _ => (stored, ()),
+                })
+                .await?;
+        }
+        Ok(())
     }
 
     /// Give back a try taken by [`take`]: the order matched, or the shop could not answer.
@@ -268,7 +316,10 @@ pub mod tries {
                     let (since, count) = count(stored.as_ref(), now);
                     match count {
                         0 | 1 => (None, ()),
-                        _ => (Some(json!({"since": since, "count": count - 1})), ()),
+                        _ => (
+                            Some(json!({"key": key, "since": since, "count": count - 1})),
+                            (),
+                        ),
                     }
                 })
                 .await?;
