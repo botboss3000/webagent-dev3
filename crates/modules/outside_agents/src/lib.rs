@@ -8,7 +8,7 @@ mod proof;
 mod request;
 mod work;
 
-pub use address::{resource_address, resource_of_path};
+pub use address::Address;
 pub use client::{client_of_document, document_address, Client, Registration, RegistrationFault};
 pub use connection::{
     raised, Approved, Basis, ClientFacts, Connection, EndReason, Pause, Standing, Way,

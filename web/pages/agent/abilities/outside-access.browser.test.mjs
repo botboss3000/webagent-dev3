@@ -1,6 +1,6 @@
 // The Outside agents card on the real Abilities page: the switches join the page's draft, the
-// texts follow the Tool guard, and an address shows for each way that is on. Also the same
-// addresses on a person's own Permissions & Actions page. Only the server's answers are fixtures.
+// texts follow the Tool guard, and How people connect shows the links and the search switch. Also this
+// agent's addresses on a person's own Permissions & Actions page. Only the server's answers are fixtures.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -18,26 +18,27 @@ import {renderAbilities} from '/web/pages/agent/abilities/page.js';
 import {renderPermissionsActions} from '/web/pages/agent/permissions-actions/page.js';
 const params = new URLSearchParams(location.search);
 const clone = value => structuredClone(value);
-const address = path => 'https://dev.webagent.example/a/agent-0a1b2c3d4e5f60718293a4b5c6d7e8f9/' + path;
-const addresses = {a2a: address('a2a'), mcp_agent: address('mcp'), mcp_tools: address('mcp-tools')};
+const address = path => 'https://dev.webagent.example/a/basil-ember/' + path;
+const addresses = {common: 'https://dev.webagent.example/mcp', a2a: address('a2a'), mcp: address('mcp')};
 const levels = {operator: {id: 'operator', name: 'Operator', revision: 1, runtime: {}}, member: {id: 'member', name: 'Member', revision: 1, runtime: {}},
   visitor: {id: 'visitor', name: 'Visitor', revision: 1, runtime: {}}};
 if (params.has('operator_guard_off')) levels.operator.runtime.critical_guard = false;
 const puts = [];
 let revision = 1;
 const ladder = () => ({revision, order: ['operator', 'member', 'visitor'], levels: clone(levels)});
-const outside = {enabled: !params.has('app_off'), addresses, visitors: params.has('visitors'), can_switch: params.has('admin'), administrator_tools: params.has('admin')};
+const outside = {enabled: !params.has('app_off'), addresses, short_name: 'basil-ember', findable: false, visitors: params.has('visitors'), can_switch: params.has('admin'), administrator_tools: params.has('admin')};
 const page = () => ({authority: {can_manage: true}, agent_id: 'a', revision: 1, settings: {}, permissions: {revision: 1, ability_permissions: {}, tool_permissions: {}},
   capability_levels: ladder(), abilities: [], ...(params.has('designer') ? {} : {outside_agents: outside})});
 const request = async (url, method = 'GET', body) => {
   const path = url.split('?')[0];
   if (method === 'PUT') {
+    if (path.endsWith('/findable')) { puts.push({url, body: clone(body)}); outside.findable = body.findable; return {short_name: 'basil-ember', findable: body.findable}; }
     puts.push({url, level: clone(body.level)});
     levels[path.split('/').pop()] = clone(body.level);
     revision += 1;
     return {capability_levels: ladder()};
   }
-  if (path.endsWith('/access-summary')) return params.has('open') ? {outside_access: {addresses: {mcp_agent: addresses.mcp_agent}}} : {};
+  if (path.endsWith('/access-summary')) return params.has('open') ? {outside_access: {addresses: {mcp: addresses.mcp}}} : {};
   if (path.endsWith('/saved-approvals')) return {enabled: true, revision: 1, entries: []};
   if (path.endsWith('/actions')) return {actions: []};
   if (path.endsWith('/context-composition')) return {tokens: 0, revision: 'x', groups: []};
@@ -88,14 +89,13 @@ const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile:
 const puts = page => page.evaluate(() => window.fixture.puts);
 
 for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
-  test('every way starts off, a switch waits for Save and shows its address: ' + label, () => withPage(options, '', async page => {
+  test('every way starts off and a switch waits for Save: ' + label, () => withPage(options, '', async page => {
     for (const name of ['Ask this agent (MCP)', 'Ask this agent (A2A)', 'Use this agent’s tools directly (MCP)']) assert.equal(await toggle(page, name).isChecked(), false, name);
-    assert.equal(await card(page).locator('.oa-address').count(), 0);
+    await card(page).getByText('No way is switched on for this level yet').waitFor();
     // Keyboard first, then a press.
     await toggle(page, 'Ask this agent (MCP)').focus();
     await page.keyboard.press('Space');
-    await card(page).locator('.oa-address').waitFor();
-    assert.match(await card(page).locator('.oa-address-text').innerText(), /\/mcp$/);
+    await card(page).getByText('No way is switched on for this level yet').waitFor({ state: 'detached' });
     assert.deepEqual(await puts(page), [], 'nothing is sent before Save');
     await page.getByText('Member: outside agents ask this agent over MCP → on').first().waitFor({ state: 'attached' });
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no sideways scroll');
@@ -107,9 +107,9 @@ for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
 
 test('a level that never had a way open is saved without the field', () => withPage({}, '', async page => {
   await toggle(page, 'Ask this agent (A2A)').press('Space');
-  await card(page).locator('.oa-address').waitFor();
+  await card(page).getByText(/\/a2a$/).waitFor();
   await toggle(page, 'Ask this agent (A2A)').press('Space');
-  await card(page).locator('.oa-address').waitFor({ state: 'detached' });
+  await card(page).getByText(/\/a2a$/).waitFor({ state: 'detached' });
   await page.fill('input[name=max_steps]', '5');
   await page.locator('input[name=max_steps]').blur();
   await page.getByRole('button', { name: 'Save', exact: true }).click();
@@ -118,6 +118,33 @@ test('a level that never had a way open is saved without the field', () => withP
   assert.equal(level.runtime.max_steps, 5);
   assert.equal('outside_access' in level, false);
 }));
+
+for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
+  test('How people connect: the common link with its search switch, and the agent’s own link: ' + label, () => withPage(options, '', async page => {
+    const shown = () => card(page).locator('.oa-address-text').allInnerTexts();
+    assert.deepEqual(await shown(), ['https://dev.webagent.example/mcp', 'https://dev.webagent.example/a/basil-ember/mcp']);
+    await toggle(page, 'Ask this agent (A2A)').press('Space');
+    assert.equal((await shown()).at(-1), 'https://dev.webagent.example/a/basil-ember/a2a');
+    await toggle(page, 'Ask this agent (A2A)').press('Space');
+    // Both MCP ways use one address; the person chooses on the page.
+    await toggle(page, 'Ask this agent (MCP)').press('Space');
+    await toggle(page, 'Use this agent’s tools directly (MCP)').press('Space');
+    await card(page).getByText('the person chooses on that page').waitFor();
+    assert.equal((await shown()).length, 2);
+    assert.match(await card(page).getByRole('link', { name: 'Identity, Profile' }).getAttribute('href'), /agent=a&agentView=identity&identitySection=profile/);
+    if (process.env.SHOTS) { await card(page).locator('.oa-connect').scrollIntoViewIfNeeded(); await card(page).screenshot({ path: process.env.SHOTS + '/connect-' + label + '.png' }); }
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no sideways scroll');
+    // The search switch waits for Save as well.
+    assert.equal(await toggle(page, 'Can be found by name').isChecked(), false);
+    await toggle(page, 'Can be found by name').press('Space');
+    await page.getByText('Can be found by name → on').first().waitFor({ state: 'attached' });
+    assert.deepEqual(await puts(page), [], 'nothing is sent before Save');
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await page.waitForFunction(() => window.fixture.puts.length === 2);
+    assert.deepEqual((await puts(page))[1], { url: '/models/agents/a/findable', body: { findable: true } });
+    await page.waitForFunction(() => document.querySelector('input[aria-label="Can be found by name"]')?.checked);
+  }));
+}
 
 test('the text follows the Tool guard of the level as it is chosen above', () => withPage({}, '', async page => {
   await card(page).getByText('The Tool guard is on for this level').waitFor();
@@ -146,7 +173,7 @@ test('while the app-wide switch is off the card says who can change it and opens
     await card(page).getByText('Only an administrator of this app can switch them on').waitFor();
     assert.equal(await card(page).getByRole('link').count(), 0);
     assert.equal(await toggle(page, 'Ask this agent (MCP)').isDisabled(), true);
-    assert.equal(await card(page).getByText('Connect your assistant').count(), 0);
+    assert.equal(await card(page).getByText('How people connect').count(), 0);
   });
   await withPage({}, 'app_off&admin', async page => {
     assert.match(await card(page).getByRole('link', { name: 'App → All Settings' }).getAttribute('href'), /appView=all-settings/);
@@ -165,7 +192,7 @@ test('the Designer agent has no card', () => withPage({}, 'designer', async page
   assert.equal(await card(page).count(), 0);
 }));
 
-test('a person sees the addresses open to them, and nothing otherwise', async () => {
+test('a person sees this agent’s address while a way is open to them, and nothing otherwise', async () => {
   await withPage(phone, 'person&open', async page => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
     const block = page.locator('.oa-connect');

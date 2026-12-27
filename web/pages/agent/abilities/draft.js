@@ -8,6 +8,8 @@ import {diffPaths, getAt, setAt} from '../../../components/appearance-rows/appea
 const LEVEL = /\/capability-levels\/([^/?]+)$/;
 const SETTING = /\/abilities\/([^/]+)(?:\/(visibility|skill-visibility)|\/tools\/([^/]+)\/(mode|execution|result-deduplication)|\/skills\/([^/]+)\/(visibility))$/;
 const PERMISSIONS = /\/ability-permissions$/;
+// Whether outside agents' people find this agent by name (outside-access.js).
+const FINDABLE = /\/findable$/;
 // An ability's own settings save at once, on the revision the drafted settings are sent with too.
 const OWN_SETTINGS = /\/abilities\/[^/]+\/settings$/;
 const MAPS = ['ability_exposure', 'tool_exposure', 'skill_exposure', 'tool_permissions', 'ability_permissions', 'runtime'];
@@ -32,6 +34,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   let levels = {}; // level id -> its whole drafted record
   let settings = new Map(); // path -> {body, parts}
   let permissions = null;
+  let findable = null; // {path, value}
   let held = new Map(); // changes to a value someone else changed meanwhile: shown, never sent
   let scope = '';
   let sending = false;
@@ -79,6 +82,8 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     }
     saved = {ladder: takeLadder(clone(data.capability_levels || {levels: {}, order: []})), revision: data.revision, permissions: clone(data.permissions || {}), own: clone(own)};
     read = {ladder: saved.ladder.revision, settings: saved.revision};
+    saved.findable = data.outside_agents?.findable === true;
+    if (findable?.value === saved.findable) findable = null;
   }
   const refuseOld = (revision, last) => { if (revision < last) throw Object.assign(Error('These settings changed since the page was drawn. Reload abilities.'), {status: 409}); };
 
@@ -86,6 +91,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
   function overlay(data, levelId) {
     if (data.capability_levels) data.capability_levels = {...data.capability_levels, levels: {...data.capability_levels.levels, ...clone(levels)}};
     if (permissions && data.permissions) data.permissions = {...data.permissions, ...clone(permissions)};
+    if (findable && data.outside_agents) data.outside_agents = {...data.outside_agents, findable: findable.value};
     const order = data.capability_levels?.order || saved?.ladder?.order || [];
     const at = Math.max(0, order.indexOf(levelId));
     for (const ability of data.abilities || []) {
@@ -142,7 +148,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       return overlay(clone(data), reads[2] ? new URLSearchParams(reads[2]).get('level_id') : '');
     }
     if (method !== 'PUT' || !saved) return request(path, method, body);
-    if (sending && [LEVEL, PERMISSIONS, SETTING].some(kind => kind.test(path))) throw Error('Save is still running. Make this change again when it has finished.');
+    if (sending && [LEVEL, PERMISSIONS, SETTING, FINDABLE].some(kind => kind.test(path))) throw Error('Save is still running. Make this change again when it has finished.');
     const level = path.match(LEVEL);
     if (level) {
       refuseOld(body.expected_revision, read.ladder);
@@ -160,6 +166,11 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       permissions = {ability_permissions: clone(body.ability_permissions), tool_permissions: clone(body.tool_permissions)};
       changed();
       return clone(permissions);
+    }
+    if (FINDABLE.test(path)) {
+      findable = body.findable === saved.findable ? null : {path, value: body.findable};
+      changed();
+      return {findable: body.findable};
     }
     const setting = path.match(SETTING);
     if (setting) {
@@ -199,6 +210,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
     }
     for (const [path, one] of settings) found.push({label: settingLabel(one), undo: () => { settings.delete(path); }});
     if (permissions) found.push({label: 'Agent permissions changed', undo: () => { permissions = null; }});
+    if (findable) found.push({label: 'Can be found by name → ' + valueWord(findable.value), undo: () => { findable = null; }});
     for (const [key, one] of held) {
       const now = one.id ? getAt(saved.ladder.levels[one.id], one.path) : getAt(saved.own, place(one.parts));
       found.push({held: true, label: (one.id ? levelLabel(one.id, one.path, one.value) : settingLabel(one)) + ' (changed by someone else meanwhile'
@@ -244,7 +256,12 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
       setAt(saved.own, place(sent.parts), wanted(sent.body));
       settings.delete(path);
     }
+    if (findable) {
+      await request(findable.path, 'PUT', {findable: findable.value});
+      saved.findable = findable.value;
+      findable = null;
+    }
   }
-  const reset = () => { levels = {}; settings = new Map(); permissions = null; held.clear(); };
+  const reset = () => { levels = {}; settings = new Map(); permissions = null; findable = null; held.clear(); };
   return {request: drafted, changes, save, reset, onChange(fn) { changed = fn; }};
 }

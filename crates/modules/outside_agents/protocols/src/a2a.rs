@@ -20,7 +20,7 @@ use axum::{Json, Router};
 use serde_json::{json, Value};
 use webagent_app_state::{App, State};
 use webagent_host_core::ApiError;
-use webagent_outside_agents::Way;
+use webagent_outside_agents::Address;
 
 /// The app's own limit for a request body.
 const MAX_BODY: usize = 2 * 1024 * 1024;
@@ -54,11 +54,12 @@ async fn serve<P: ChatPort + 'static, N: Post>(
     chats: &'static P,
     net: &N,
     origin: Option<&str>,
-    agent: &str,
+    name: &str,
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let caller = match caller(app, origin, &parts, agent, Way::A2a).await {
+    let address = Address::of_path(&format!("a/{name}/a2a"));
+    let caller = match caller(app, origin, &parts, address.as_ref()).await {
         Ok(caller) => caller,
         Err(refusal) => return Fault::from(refusal).answer(&Value::Null),
     };
@@ -183,7 +184,9 @@ impl Call {
                 task(&caller, &ask, WHOLE, &mut room()).await?
             }
             "ListTasks" => tasks(&caller, chats, &self.params).await?,
-            "GetExtendedAgentCard" => a2a_card::full(app, &caller.origin, &from.agent_id).await?,
+            "GetExtendedAgentCard" => {
+                a2a_card::full(app, &caller.origin, &from.resource, &from.agent_id).await?
+            }
             "CreateTaskPushNotificationConfig" => {
                 let ask = self.named(&caller, chats, "taskId").await?;
                 if ask.state.ended() {

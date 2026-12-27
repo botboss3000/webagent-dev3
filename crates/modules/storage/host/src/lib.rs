@@ -10,7 +10,7 @@ use serde_json::Value;
 use std::ops::{Deref, DerefMut};
 use webagent_host_core::StoreCore;
 pub use webagent_storage::codec::NoAgentKeyYet;
-pub use webagent_storage::{agent_start, agent_stop};
+pub use webagent_storage::{agent_short_names, agent_start, agent_stop};
 
 pub mod account_levels;
 pub mod activity;

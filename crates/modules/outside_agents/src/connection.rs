@@ -60,10 +60,12 @@ pub enum EndReason {
     Expired,
     /// The visitor it belonged to was removed.
     GuestRemoved,
+    /// The agent has another short name now, so the address it was made at leads nowhere.
+    AddressChanged,
 }
 
 impl EndReason {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Person,
         Self::Client,
         Self::AccountChanged,
@@ -71,6 +73,7 @@ impl EndReason {
         Self::TokenReuse,
         Self::Expired,
         Self::GuestRemoved,
+        Self::AddressChanged,
     ];
 
     #[must_use]
@@ -83,6 +86,7 @@ impl EndReason {
             Self::TokenReuse => "token_reuse",
             Self::Expired => "expired",
             Self::GuestRemoved => "guest_removed",
+            Self::AddressChanged => "address_changed",
         }
     }
 

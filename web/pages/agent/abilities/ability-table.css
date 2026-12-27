@@ -387,6 +387,9 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 .oa-card .cfr-row { align-items: center; padding: 10px 14px; }
 .oa-card .ac-list .cfr-row.ac-ability-row::before { display: none; }
 .oa-card .cfr-row .ac-ability-desc { margin: 0; font-size: 12px; display: block; overflow: visible; -webkit-line-clamp: unset; white-space: normal; }
+.oa-link-title { margin: 18px 0 0; font-size: 13px; font-weight: 600; color: var(--fg-1); }
+.oa-link-title + .oa-note { margin-top: 4px; }
+.oa-connect .ac-list { margin-top: 12px; }
 .oa-connect-title { margin: 18px 0 0; font-size: 14px; font-weight: 600; color: var(--fg-1); }
 .oa-addresses { display: flex; flex-direction: column; gap: 14px; margin: 12px 0 0; padding: 0; list-style: none; }
 .oa-address { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 10px; align-items: center; }

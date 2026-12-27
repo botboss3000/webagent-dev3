@@ -123,7 +123,8 @@ test('the gallery lists exactly the component folders on disk', async () => {
 
       // Every chat action, presented and activity panel variant draws below the chat controls with the chat's own code.
       await page.waitForSelector('.gallery-panel[data-panel="mini-transcript"]');
-      const panels = await page.$$eval('.gallery-panel', (nodes) => nodes.map((node) => ({
+      await page.waitForSelector('.gallery-panel[data-panel="connect"] .connect h1');
+      const panels = await page.$$eval('.gallery-panel:not([data-panel="connect"])', (nodes) => nodes.map((node) => ({
         id: node.dataset.panel,
         drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body, .composer-suggestion'),
         text: node.textContent,

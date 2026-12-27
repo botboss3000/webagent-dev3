@@ -1,17 +1,12 @@
-/* The page where a person allows an outside agent: one column, the same at every width. */
+/* The page where a person allows an outside agent: one column, the same at every
+   width. The Components page draws it in a card (admin/gallery/connect-demo.js). */
 
-body {
+body:has(> .connect) {
   min-height: 100dvh;
   margin: 0;
   background: var(--bg-0);
   color: var(--fg-1);
   font: 400 15px/1.5 var(--font-sans);
-}
-
-/* The sign-in screen covers the page. */
-body.app-restricted #app-restricted-overlay {
-  position: fixed;
-  display: flex;
 }
 
 .connect {
@@ -29,6 +24,63 @@ body.app-restricted #app-restricted-overlay {
   font-size: 22px;
   font-weight: 600;
   line-height: 1.3;
+  text-align: center;
+  outline: none;
+}
+
+.connect h2 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+}
+
+/* The app that asks, an arrow, and the agent it asks for. */
+.connect-icons {
+  display: flex;
+  justify-content: center;
+  gap: var(--space-4);
+  padding: var(--space-2) 0 var(--space-1);
+  color: var(--fg-3);
+}
+
+.connect-icon {
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  width: 64px;
+  height: 64px;
+  border: var(--border-width) solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-tint);
+  font-size: 26px;
+  font-weight: 600;
+  overflow: hidden;
+}
+
+.connect-icon img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.connect-arrow {
+  display: grid;
+  place-items: center;
+  height: 64px;
+}
+
+.connect-target {
+  display: grid;
+  justify-items: center;
+  gap: var(--space-1);
+  /* The words below are wider than the picture and must not push it off centre. */
+  width: 64px;
+  white-space: nowrap;
+}
+
+.connect-target small {
+  font-size: 12px;
 }
 
 .connect p {
@@ -65,23 +117,128 @@ body.app-restricted #app-restricted-overlay {
   gap: var(--space-3);
 }
 
-.connect-confirm label {
-  display: grid;
-  gap: var(--space-1);
+.connect-middle {
+  text-align: center;
 }
 
-.connect-confirm input {
+.connect-field {
+  display: grid;
+  gap: var(--space-1);
+  font-weight: 600;
+}
+
+.connect-field input {
   box-sizing: border-box;
   width: 100%;
   min-height: 44px;
   padding: 0 var(--space-3);
-  border: var(--border-width) solid var(--border);
+  border: var(--border-width) solid var(--border-strong);
   border-radius: var(--r-md);
   background: var(--bg-1);
   color: var(--fg-1);
   /* 16px keeps a phone from zooming in on the field. */
+  font: 400 16px var(--font-sans);
+}
+
+.connect-field input:focus-visible,
+button.connect-agent:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.connect-results {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.connect-results:empty {
+  display: none;
+}
+
+/* An agent: a found one is a button, the chosen one stands above Change. */
+.connect-agent {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  min-height: 56px;
+  padding: var(--space-2) var(--space-3);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-md);
+  background: none;
+  color: var(--fg-1);
   font: inherit;
+  text-align: left;
+}
+
+button.connect-agent {
+  background: var(--bg-elev);
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button.connect-agent:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-tint);
+}
+
+.connect-agent-text {
+  display: grid;
+  flex: 1;
+  gap: 2px;
+  min-width: 0;
+}
+
+.connect-agent-text b {
+  font-weight: 600;
+}
+
+.connect-agent-text span {
+  color: var(--fg-3);
+  font-size: 13px;
+}
+
+.connect-part {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-lg);
+}
+
+/* The shared form is built for a mouse; here it is the page's main thing, also on a phone. */
+.connect-part .ac-input {
+  height: 44px;
   font-size: 16px;
+}
+
+.connect-or {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  color: var(--fg-3);
+  font-size: 13px;
+}
+
+.connect-or::before,
+.connect-or::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
+
+.connect-link {
+  min-height: 44px;
+  border: 0;
+  background: none;
+  color: var(--fg-1);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .connect-actions {
@@ -108,7 +265,9 @@ body.app-restricted #app-restricted-overlay {
   grid-template-columns: 1fr;
 }
 
-.connect .btn {
+.connect .btn,
+.connect .ac-btn,
+.connect-ways .ctl-choice {
   min-height: 44px;
   font-size: 15px;
 }

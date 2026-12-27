@@ -98,7 +98,7 @@ impl Desk {
                 &base64::engine::general_purpose::URL_SAFE_NO_PAD,
                 sha2::Sha256::digest(VERIFIER.as_bytes()),
             ),
-            resource: text("https://app.example/a/shared_default/mcp"),
+            resource: text("https://app.example/mcp"),
             visitor_proof: None,
         };
         let at = i64::try_from(now()).unwrap();
@@ -109,7 +109,7 @@ impl Desk {
             client_id: "client",
             redirect_uri: "https://client.example/back",
             verifier: VERIFIER,
-            resource: "https://app.example/a/shared_default/mcp",
+            resource: "https://app.example/mcp",
         };
         assert!(exchange(store, &sent, at).await.unwrap().is_ok());
         let connection: String = sqlx::query_scalar("SELECT id FROM outside_connections")

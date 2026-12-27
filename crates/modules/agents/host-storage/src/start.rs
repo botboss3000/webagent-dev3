@@ -663,10 +663,11 @@ mod tests {
             Some("New name")
         );
         store.unregister_agent("agent_a").await.unwrap();
-        let left: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_names")
-            .fetch_one(app)
-            .await
-            .unwrap();
+        let left: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM agent_names WHERE agent_id='agent_a'")
+                .fetch_one(app)
+                .await
+                .unwrap();
         assert_eq!(left, 0);
     }
 

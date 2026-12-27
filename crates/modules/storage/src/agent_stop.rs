@@ -122,7 +122,8 @@ pub async fn install(app: &SqlitePool) -> Result<()> {
     )
     .execute(app)
     .await?;
-    crate::agent_start::install(app).await
+    crate::agent_start::install(app).await?;
+    crate::agent_short_names::install(app).await
 }
 
 async fn row(connection: &mut sqlx::SqliteConnection, agent: &str) -> Result<Option<Stop>> {

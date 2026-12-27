@@ -791,6 +791,14 @@ export function mountChatPanelCards(host) {
   return mountActionPanels(host);
 }
 
+/* Draws the page where a person connects an outside agent, with sample agents. Its form's own
+   styles come with the component cards above. */
+export async function mountConnectCard(host) {
+  linkCss(new URL('../../connect/connect.css', import.meta.url).href);
+  const { connectDemo } = await import(stampedModule(new URL('./connect-demo.js', import.meta.url).href));
+  host.append(panelCard('connect', 'Connect page', connectDemo()));
+}
+
 /* Draws the whole inventory with section headings for the standalone gallery page; the
    Components page draws one category per subpage with the mount functions above. */
 export function mountGallery(host) {
@@ -805,6 +813,12 @@ export function mountGallery(host) {
   panels.textContent = 'Chat action panels';
   host.append(panels);
   void mountChatPanelCards(host);
+  const outside = document.createElement('h2');
+  outside.className = 'gallery-section';
+  outside.textContent = 'Connecting outside agents';
+  const demo = document.createElement('div');
+  host.append(outside, demo);
+  void mountConnectCard(demo);
 }
 
 function boot() {

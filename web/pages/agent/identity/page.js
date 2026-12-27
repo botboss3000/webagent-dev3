@@ -1,6 +1,7 @@
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage, createSubpageList} from '../../../components/subpage-list/subpage-list.js';
 import {renderMemberAccess} from './member-access.js';
+import {renderShortName} from './short-name.js';
 import { renderSharedChat } from './shared-chat.js';
 import { renderEmbedSettings } from './embed.js';
 import { renderClosing } from './closing.js';
@@ -125,6 +126,10 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
       paintIdentity();
     }});
   nameRow.control.dataset.field = 'name';
+  // The agent's own addresses are made from it; it saves by itself, not with the other fields.
+  let memberAccess = null;
+  if(agent.short_name) renderShortName(profileList, request, {agentId, value:agent.short_name, disabled:!agent.can_manage,
+    onSaved: name => { agent.short_name = name; memberAccess?.rename(name); }});
   if(agent.can_manage){
     const library = imageLibrary(request, agentId);
     const pictureRow = createActionRow(profileList, {title:'Avatar picture',
@@ -186,7 +191,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     styleRow.control.dataset.field = 'chat_template';
     loadTemplates().then(list => { for(const [value,label] of list) styleRow.control.add(new Option(label,value)); }).catch(()=>{});
   }
-  renderMemberAccess(stage,agent,persist,request,{agentId,reload:()=>renderIdentity(host,request,{agentId,onSaved})});
+  memberAccess = renderMemberAccess(stage,agent,persist,request,{agentId,reload:()=>renderIdentity(host,request,{agentId,onSaved})});
   let widget = null; // the website widget's saved config, once read
   if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId,onConfig:config=>{widget=config;}});
   renderSharedChat(stage, agent, persist, request, agentId);

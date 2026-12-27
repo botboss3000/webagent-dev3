@@ -56,7 +56,6 @@ pub(crate) struct Caller<'a> {
 
 /// An agent that takes visitors through the asked way now.
 pub(crate) struct Place {
-    pub agent_name: String,
     pub guard_on: bool,
     target: GuestTarget,
 }
@@ -122,12 +121,8 @@ impl Door<'_> {
         if !way.open_in(&level.outside_access) {
             return Ok(None);
         }
-        let (agent_name, guard_on) = self.agent_facts(agent, &level).await?;
-        Ok(Some(Place {
-            agent_name,
-            guard_on,
-            target,
-        }))
+        let guard_on = self.guard_on(agent, &level).await?;
+        Ok(Some(Place { guard_on, target }))
     }
 
     /// The visits the holder of the cookie `secret` made with the same agent, way and app, and

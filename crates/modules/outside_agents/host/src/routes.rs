@@ -19,9 +19,7 @@ use webagent_access::outside_access::Settings;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts::LoginAttempts;
 use webagent_app_state::{App, State};
-use webagent_outside_agents::{
-    resource_address, resource_of_path, Registration, RegistrationFault,
-};
+use webagent_outside_agents::{Address, Registration, RegistrationFault};
 use webagent_store_host::Store;
 
 const MAX_BODY: usize = 16 * 1024;
@@ -61,14 +59,14 @@ impl<'a> Door<'a> {
         i64::try_from(self.now).unwrap_or(i64::MAX)
     }
 
-    /// What an app reads first: which sign-in the address of an agent uses. The same for every
-    /// well-formed agent id, so it does not tell which agents exist.
+    /// What an app reads first: which sign-in an address uses. The same for every well-formed
+    /// agent name, so it does not tell which agents exist.
     pub fn resource_document(&self, path: &str) -> Result<Response> {
-        let (Some((_, origin)), Some((agent, way))) = (self.open()?, resource_of_path(path)) else {
+        let (Some((_, origin)), Some(address)) = (self.open()?, Address::of_path(path)) else {
             return Ok(not_found());
         };
         Ok(Json(json!({
-            "resource": resource_address(origin, agent, way),
+            "resource": address.url(origin),
             "authorization_servers": [origin],
             "scopes_supported": ["agent"],
             "bearer_methods_supported": ["header"],
@@ -311,6 +309,12 @@ pub fn public_router() -> Router<App> {
         .route("/oauth/revoke", post(revoke_token))
         .route("/oauth/authorize", get(consent::page))
         .route("/api/v3/oauth/consent/preview", post(consent::preview))
+        .route("/api/v3/oauth/consent/agents", post(crate::find::agents))
+        .route("/api/v3/oauth/consent/icon", post(crate::icon::icon))
+        .route(
+            "/api/v3/agent-names/{name}",
+            get(crate::find::agent_of_link),
+        )
         .route(
             "/api/v3/oauth/consent/visitor",
             post(crate::visitor::visitor),

@@ -1659,6 +1659,8 @@ async fn native_authentication_controllers_keep_setup_policy_password_and_sessio
         .await
         .unwrap()
         .unwrap();
+    // A password sign-in is a fresh proof for connecting an outside agent.
+    assert_eq!(second_session.document["authenticated_at"], 101);
     let second_id = second_session.document["id"].as_str().unwrap();
     let listing = crate::self_service::list_auth_sessions(&repo, &doc, 101)
         .await
@@ -5538,6 +5540,33 @@ fn hmac_sha256_matches_rfc_4231_test_case_one() {
         actual,
         "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7"
     );
+}
+/// Signing in is a proof for ten minutes, for that person and that sign-in only; a sign-in the
+/// app made by itself is none.
+#[tokio::test]
+async fn a_sign_in_shows_who_it_is_for_ten_minutes() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let id = f.active("fresh").await;
+    let other = f.active("someone").await;
+    let session = r.fixture_session(&id, 100, "browser").await.unwrap();
+    let key = session_key(&session.token).unwrap();
+    assert!(!r.confirmed_recently(&id, &key, 101).await.unwrap());
+
+    let mut record = r.sign_in_record(&key).await.unwrap().unwrap();
+    record["authenticated_at"] = json!(100);
+    store_document(&f, &key, &record).await;
+    for (user, now, expected) in [
+        (&id, 100, true),
+        (&id, 699, true),
+        (&id, 700, false),
+        (&id, 99, false),
+        (&other, 101, false),
+    ] {
+        let found = r.confirmed_recently(user, &key, now).await.unwrap();
+        assert_eq!(found, expected, "at {now}");
+    }
+    assert!(!r.confirmed_recently(&id, "auth:other", 101).await.unwrap());
 }
 /// A sign-in record's sealed bytes and its document.
 async fn sign_in_record(repo: &Repository<'_, &Codec>, key: &str) -> (Vec<u8>, Value) {

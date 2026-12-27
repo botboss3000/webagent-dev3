@@ -1,9 +1,9 @@
 // Outside agents (docs/outside-agents/access.md, 8.2): the switches that let assistants such as
-// Claude or ChatGPT use this agent for the people of one capability level, and the block with the
-// addresses to give them. The switches join the page's draft; the server sends the addresses.
+// Claude or ChatGPT use this agent for the people of one capability level, and how those people
+// connect, which is the same at every level. The switches join the page's draft; the server sends the addresses.
 import { createConfigList, createToggleRow } from '../../../components/config-rows/config-rows.js';
 import { lookCard } from '../settings-look/settings-look.js';
-import { WAYS, addressList } from './connect-assistant.js';
+import { WAYS, addressList, ownAddresses } from './connect-assistant.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
@@ -71,7 +71,7 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
   guard.setAttribute('role', 'status');
   card.body.append(guard);
   if (levelId === 'visitor') card.body.append(node('p', 'oa-note', facts.visitors
-    ? 'Anyone who has an address can use this agent without an account, within the guest limits.'
+    ? 'Anyone who has a link can use this agent without an account, within the guest limits.'
     : 'Visitors cannot use this yet. On Identity, Member access, allow visitors and switch on the shared WebAgent link; this also needs open sign-up in the app and visitors in the owner’s plan. A website widget alone is not enough.'));
   card.body.append(node('p', 'oa-note', 'Every plan includes this. What an assistant does here counts toward this level’s limits and the agent owner’s plan, like chats in the app.'));
 
@@ -83,13 +83,30 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
     guard.classList.toggle('is-warning', state !== 'on');
     connect.replaceChildren();
     if (!facts.enabled || !facts.addresses) return;
-    connect.append(node('h3', 'oa-connect-title', 'Connect your assistant'));
-    const open = WAYS.filter(way => isOn(way.id));
-    if (!open.length) { connect.append(node('p', 'oa-note', 'Switch on a way above to get its address.')); return; }
-    connect.append(node('p', 'oa-note', 'Give people at this level an address. They add it in their assistant (in Claude and ChatGPT, as a custom connector); '
-      + (levelId === 'visitor' ? 'it opens a page of this app where they press Continue as visitor. ' : 'it opens a page of this app where they sign in and press Allow. ')
-      + 'After 30 days they do that again. A way you just switched on works once you press Save.'),
-    addressList(Object.fromEntries(open.map(way => [way.id, facts.addresses[way.id]]))));
+    const { common, mcp, a2a } = facts.addresses;
+    connect.append(node('h3', 'oa-connect-title', 'How people connect'),
+      node('p', 'oa-note', 'Give people one of these links. They add it in their assistant (in Claude and ChatGPT, as a custom connector); it opens a page of this app where they sign in and press Allow, '
+        + 'or continue as a visitor where that is allowed. After 30 days they do that again. The links are the same for every level.'));
+    if (!WAYS.some(way => isOn(way.id))) connect.append(node('p', 'oa-note is-warning', 'No way is switched on for this level yet, so its people cannot connect.'));
+    else if (isOn('mcp_agent') && isOn('mcp_tools')) connect.append(node('p', 'oa-note', 'Both MCP ways are on for this level: the person chooses on that page whether the assistant asks this agent or uses its tools.'));
+
+    connect.append(node('h4', 'oa-link-title', 'Common WebAgent link'),
+      node('p', 'oa-note', 'One link for every agent in this app. The person finds this agent by its name on the page.'),
+      addressList([{ use: 'For Claude, ChatGPT and other MCP assistants', address: common }]));
+    const found = createConfigList(connect, { label: 'Common WebAgent link setting' });
+    createToggleRow(found, { title: 'Can be found by name', value: facts.findable === true, draft: true,
+      hint: 'Anyone who opens the common link can find this agent by its name. People who are not signed in find it only while it allows visitors. Switched off, only people who can already use this agent find it, after they sign in.',
+      onSave: async on => {
+        await request('/models' + scope + '/findable', 'PUT', { findable: on });
+        facts.findable = on;
+      } });
+
+    connect.append(node('h4', 'oa-link-title', 'This agent’s own link'));
+    const named = node('p', 'oa-note', 'Leads straight to this agent. It is made from the short name ');
+    const profile = node('a', '', 'Identity, Profile');
+    profile.href = '/app?tab=agents&agent=' + encodeURIComponent(data.agent_id) + '&agentView=identity&identitySection=profile';
+    named.append(node('strong', '', facts.short_name || ''), ', which you can change under ', profile, '.');
+    connect.append(named, ownAddresses({ mcp, a2a: isOn('a2a') ? a2a : '' }));
   }
   refresh();
   return { element: card.element, refresh };

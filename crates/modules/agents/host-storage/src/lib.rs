@@ -18,7 +18,7 @@ use webagent_access_host_storage::AccountsInit;
 #[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
-use webagent_storage_host::{agent_start, agent_stop};
+use webagent_storage_host::{agent_short_names, agent_start, agent_stop};
 use webagent_store_host::store::StoreExt;
 use webagent_store_host::Store;
 
@@ -629,12 +629,17 @@ impl AgentStorageStoreExt for Store {
             bail!("Agent directory is incomplete");
         }
         for id in actual {
-            if id == "shared_default"
-                || self
-                    .agent_stop(&id)
-                    .await
-                    .with_context(|| refused(&id))?
-                    .is_some()
+            if id == "shared_default" {
+                // The search for an agent by name needs it. The next start writes a name that
+                // could not be kept.
+                let _ = keep_name(self, &self.agent_pool, &id).await;
+                continue;
+            }
+            if self
+                .agent_stop(&id)
+                .await
+                .with_context(|| refused(&id))?
+                .is_some()
             {
                 continue;
             }
@@ -816,6 +821,8 @@ async fn register_checked_impl(store: &Store, id: &str, owner: &str) -> Result<(
         .await?;
     // The agent is registered; the next start writes a name that could not be kept.
     let _ = agent_start::remember_name(&store.app_pool, id, &name).await;
+    // Without one now, it gets its short name when somebody first asks for it.
+    let _ = agent_short_names::ensure(&store.app_pool, id, &name).await;
     Ok(())
 }
 
@@ -924,6 +931,25 @@ mod tests {
                 .unwrap()
                 .is_some()
         );
+    }
+    /// Its owner finds the default agent by name although nobody ever renamed it.
+    #[tokio::test]
+    async fn a_start_keeps_the_name_of_the_default_agent() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        let name: String = sqlx::query_scalar("SELECT name FROM agents WHERE id='shared_default'")
+            .fetch_one(&store.agent_pool)
+            .await
+            .unwrap();
+        for text in ["", name.as_str()] {
+            let found = agent_short_names::search(&store.app_pool, text, Some("admin"), 9)
+                .await
+                .unwrap();
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].agent_id, "shared_default");
+            assert!(found[0].owned);
+        }
     }
     #[tokio::test]
     async fn agent_views_isolate_config_and_preserve_legacy_source() {

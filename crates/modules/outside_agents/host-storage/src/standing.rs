@@ -4,8 +4,10 @@ use anyhow::Result;
 use webagent_access::{outside_access::Settings, Principal};
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
 use webagent_accounts_host::AccountsStore;
-use webagent_outside_agents::{raised, Basis, Connection, EndReason, Pause, Standing, Way};
-use webagent_storage_host::StorageStore;
+use webagent_outside_agents::{
+    raised, same_resource, Address, Basis, Connection, EndReason, Pause, Standing, Way,
+};
+use webagent_storage_host::{agent_short_names, StorageStore};
 
 /// `last_used_at` is written at most this often.
 const USED_EVERY: i64 = 5 * 60;
@@ -18,30 +20,31 @@ pub enum Rights {
     Lost(EndReason),
 }
 
-/// The connection of an access token presented at the address of `agent` and `way`. `None` for
-/// a token that is unknown, over its time or made for another agent or way: the three look the
-/// same from outside.
+/// The connection of an access token presented at the address `resource`. `None` for a token
+/// that is unknown, over its time or made at another address: the three look the same from
+/// outside.
 pub async fn check(
     store: &StorageStore,
     token: &str,
-    agent: &str,
-    way: Way,
+    resource: &str,
     now: i64,
 ) -> Result<Option<Standing>> {
     let row = sqlx::query(
         "SELECT c.* FROM outside_tokens t JOIN outside_connections c ON c.id=t.connection_id \
-         WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>? AND c.agent_id=? AND c.way=?",
+         WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>?",
     )
     .bind(digest(token))
     .bind(now)
-    .bind(agent)
-    .bind(way.as_str())
     .fetch_optional(&store.app_pool)
     .await?;
     let Some(row) = row else {
         return Ok(None);
     };
-    let standing = standing(store, connection_of(store, &row)?, now).await?;
+    let connection = connection_of(store, &row)?;
+    if !same_resource(&connection.resource, resource) {
+        return Ok(None);
+    }
+    let standing = standing(store, connection, now).await?;
     if let Standing::Open(connection) = &standing {
         note_use(store, connection, now).await;
     }
@@ -111,6 +114,11 @@ pub async fn standing(store: &StorageStore, connection: Connection, now: i64) ->
     if let Some(reason) = connection.over(now) {
         return Ok(Standing::Ended(reason));
     }
+    if !address_leads(store, &connection.resource, &connection.agent_id).await? {
+        let reason = EndReason::AddressChanged;
+        end(store, &connection.id, reason, now).await?;
+        return Ok(Standing::Ended(reason));
+    }
     let rights = rights(
         store,
         &connection.user_id,
@@ -126,6 +134,19 @@ pub async fn standing(store: &StorageStore, connection: Connection, now: i64) ->
             end(store, &connection.id, reason, now).await?;
             Standing::Ended(reason)
         }
+    })
+}
+
+/// Whether the address `resource` still leads to `agent`: the common one always does, one with a
+/// name while the agent has that name.
+pub async fn address_leads(store: &StorageStore, resource: &str, agent: &str) -> Result<bool> {
+    Ok(match Address::of_resource(resource) {
+        Some(Address::Common) => true,
+        Some(Address::Mcp(name) | Address::A2a(name)) => {
+            let now = agent_short_names::agent_of(&store.app_pool, &name).await?;
+            now.as_deref() == Some(agent)
+        }
+        None => false,
     })
 }
 

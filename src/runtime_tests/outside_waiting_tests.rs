@@ -37,7 +37,6 @@ struct Case {
     _root: TempDir,
     app: App,
     token: String,
-    path: &'static str,
     /// The tool and the arguments that made the request.
     call: Value,
     id: String,
@@ -54,7 +53,6 @@ impl Case {
             _root: desk._root,
             app: desk.app,
             token: desk.token,
-            path: "mcp-tools",
             call: json!({"name":"get_time","arguments":{}}),
             run: id.clone(),
             id,
@@ -75,7 +73,6 @@ impl Case {
             _root: root,
             app,
             token,
-            path: "mcp",
             call: json!({"name":"ask_agent","arguments":{"message":"Hello"}}),
             id: String::new(),
             run: String::new(),
@@ -150,7 +147,7 @@ impl Case {
         let name = params["name"].as_str().or(params["taskId"].as_str());
         let request = Request::builder()
             .method("POST")
-            .uri(format!("/a/shared_default/{}", self.path))
+            .uri("/a/helper/mcp")
             .header("authorization", format!("Bearer {}", self.token))
             .header("content-type", "application/json")
             .header("mcp-protocol-version", CURRENT)
@@ -294,7 +291,7 @@ async fn the_older_form_always_gets_text() {
     params["requestState"] = json!("ignored");
     let request = Request::builder()
         .method("POST")
-        .uri("/a/shared_default/mcp-tools")
+        .uri("/a/helper/mcp")
         .header("authorization", format!("Bearer {}", case.token))
         .header("content-type", "application/json");
     let (_, body) = case.respond(request, "tools/call", &params).await;
@@ -465,7 +462,6 @@ async fn a_call_the_person_allows_ends_its_task_with_the_result() {
         _root: tempfile::tempdir().unwrap(),
         app: desk.app.clone(),
         token: desk.token.clone(),
-        path: "mcp-tools",
         call: json!({"name":"get_time","arguments":{}}),
         run: id.clone(),
         id: id.clone(),

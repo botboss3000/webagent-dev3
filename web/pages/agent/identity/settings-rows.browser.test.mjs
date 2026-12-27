@@ -30,11 +30,13 @@ try{
    const {consumeBack}=await import('/web/shell/history-back.js');
    window.__unclaimed=0;window.__alive=true;
    window.addEventListener('popstate',()=>{if(!consumeBack())window.__unclaimed+=1;});
-   const agent={name:'Fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,app_login_members:true,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
+   const agent={name:'Fixture',short_name:'fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,app_login_members:true,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
    const widget={revision:5,config:{enabled:false,guest_access:false,allowed_origins:['https://example.com']}};
    window.fixture={agent,widget,writes:[],fail:false};
    const request=async(url,method='GET',body)=>{
     if(url==='/models/agents/one/main-chat')throw Error('Main Chat outside fixture');
+    if(url==='/models/agents/one/short-name/check'){fixture.checks=(fixture.checks||0)+1;return body.short_name==='taken'?{free:false,reason:'This name is taken.'}:{free:true};}
+    if(url==='/models/agents/one/short-name'&&method==='PUT'){fixture.renamed=body;agent.short_name=body.short_name;return {short_name:body.short_name,findable:false};}
     if(url==='/agents/one/capability-ladder'&&method==='PUT'){fixture.ladder=body;return {capability_levels:body.ladder};}
     if(url==='/agents/one/chat-images'&&method==='GET')return {images:[{id:'1'.repeat(32),src:'/chat-images/one/'+'1'.repeat(32)+'.svg',in_use:false}]};
     if(url==='/models/agents/one/review-test'&&method==='POST'){fixture.trial=body;if(body.message==='down')throw Error('Too many test messages today');return {verdict:body.message==='light blue'?'acceptable':body.message==='broken'?null:'unacceptable',failure:'No model gave a verdict',decision:body.message==='broken'?undefined:body.message==='light blue'?{model:'jev',choice:'acceptable',confidence:0.97}:{model:'jev',choice:'unacceptable',confidence:0.61,left_open:'the decision model was not sure'}};}
@@ -80,6 +82,22 @@ try{
   await page.waitForFunction(()=>fixture.agent.avatar_color==='#1D4ED8');
   assert.equal(await page.evaluate(()=>fixture.writes.at(-1).body.avatar_color),'#1D4ED8');
   assert.equal(await page.locator('.identity-avatar').evaluate(node=>node.style.backgroundColor),'rgb(29, 78, 216)');
+  // The short name: a taken one cannot be saved, a free one asks first, and the links follow it.
+  const shortName=page.locator('[data-field="short_name"]'),shortBox=page.locator('.identity-short-name'),rename=page.getByRole('button',{name:'Change short name',exact:true});
+  assert.match(await shortBox.locator('code').textContent(),/\/a\/fixture\/mcp$/);assert.equal(await rename.isVisible(),false);
+  await shortName.fill('taken');await shortBox.getByText('This name is taken.').waitFor();assert.equal(await rename.isDisabled(),true);
+  await shortName.fill('Basil-Ember');await shortBox.getByText('“basil-ember” is free.').waitFor();
+  assert.match(await shortBox.locator('code').textContent(),/\/a\/basil-ember\/mcp$/);
+  if(process.env.SHOT){await shortName.scrollIntoViewIfNeeded();await page.screenshot({path:process.env.SHOT+'name'+page.viewportSize().width+'.png'});}
+  await rename.click();const renaming=page.getByRole('dialog',{name:/Change the short name/});
+  assert.match(await renaming.innerText(),/stop working at once[\s\S]*has to connect again/);
+  await renaming.getByRole('button',{name:'Cancel'}).click();assert.equal(await page.evaluate(()=>fixture.renamed),undefined);
+  await rename.click();await renaming.getByRole('button',{name:'Change name',exact:true}).click();
+  await shortBox.getByText('Saved. Give people the new link.').waitFor();
+  assert.deepEqual(await page.evaluate(()=>fixture.renamed),{short_name:'basil-ember'});assert.equal(await shortName.inputValue(),'basil-ember');
+  await toList();await openRow('Member access');
+  assert.match(await page.locator('.spl-detail-body').innerText(),/\/app#\/chat\/basil-ember when the policy/);
+  await toList();await openRow('Profile');
   // An avatar picture takes the initial's place, keeps the colour under it, and can be taken off again.
   const picture=page.locator('[data-field="avatar_image"]'),avatar=page.locator('.identity-avatar');
   assert.equal(await avatar.textContent(),'F');

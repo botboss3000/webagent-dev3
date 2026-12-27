@@ -442,6 +442,9 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{id}/credentials/load"),
     none("/api/v3/models/agents/{id}"),
     read("/api/v3/models/agents/{id}/identity"),
+    none("/api/v3/models/agents/{id}/short-name"),
+    none("/api/v3/models/agents/{id}/short-name/check"),
+    none("/api/v3/models/agents/{id}/findable"),
     read("/api/v3/models/agents/{id}/main-chat"),
     read("/api/v3/models/agents/{id}/members"),
     none("/api/v3/models/agents/{id}/model-draft"),
@@ -571,7 +574,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/health/ready"),
     // Outside agents: each request brings the token of its connection, checked in the handler.
     public("/a/{agent}/mcp"),
-    public("/a/{agent}/mcp-tools"),
+    public("/mcp"),
     // Outside agents' apps introduce themselves and prove a code or token they hold.
     public("/.well-known/oauth-protected-resource/{*path}"),
     public("/.well-known/oauth-authorization-server"),
@@ -589,6 +592,11 @@ pub(crate) const ROUTES: &[Route] = &[
     // The page where a person allows an outside agent, and what it shows.
     public("/oauth/authorize"),
     public("/api/v3/oauth/consent/preview"),
+    // The agents a person may choose there, and the picture of the app that asks.
+    public("/api/v3/oauth/consent/agents"),
+    public("/api/v3/oauth/consent/icon"),
+    // The short name in a shared chat link: only for visitors' agents without a sign-in.
+    public("/api/v3/agent-names/{name}"),
     // Continue without an account; the handler asks for the page's own origin.
     public("/api/v3/oauth/consent/visitor"),
     // Allow: a person's own sign-in only (guests and other credentials refused in the handler).

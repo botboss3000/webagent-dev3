@@ -347,7 +347,7 @@ async fn summary(
     let mut summary = json!({"conversation_privacy":store.access_repository().member_access(&id).await?.conversation_privacy});
     // Where the caller's own assistant can connect, when their level lets it.
     let level = &access.capability_level.outside_access;
-    if let Some(addresses) = webagent_outside_agents_host::open_addresses(&app, &id, level)? {
+    if let Some(addresses) = webagent_outside_agents_host::open_addresses(&app, &id, level).await? {
         summary["outside_access"] = json!({"addresses":addresses});
     }
     Ok(Json(summary))

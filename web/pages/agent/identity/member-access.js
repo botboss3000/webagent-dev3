@@ -25,9 +25,12 @@ export function renderMemberAccess(host,agent,persist,request,{agentId,reload}) 
     onSave:value=>{const [,,,visitor,members]=modes.find(mode=>mode[0]===value);return save1({visitor_access:visitor,app_login_members:members});}});
   // Share a WebAgent link: off by default, so visitors reach this agent only through its widget's site.
   const shareList=createConfigList(body,{label:'Share a WebAgent link setting'});
-  const link=window.location.origin+'/app#/chat/'+encodeURIComponent(agentId);
-  createToggleRow(shareList,{title:'Share a WebAgent link',value:Boolean(settings.share_link),disabled:!agent.can_manage,
-    hint:'Lets signed-out visitors chat through '+link+' when the policy allows visitors. Members and Operators can always use the link.',
+  let link='';
+  const linkHint=()=>'Lets signed-out visitors chat through '+link+' when the policy allows visitors. Members and Operators can always use the link.';
+  const setLink=name=>{link=window.location.origin+'/app#/chat/'+encodeURIComponent(name||agentId);};
+  setLink(agent.short_name);
+  const share=createToggleRow(shareList,{title:'Share a WebAgent link',value:Boolean(settings.share_link),disabled:!agent.can_manage,
+    hint:linkHint(),
     onSave:value=>save1({share_link:value})});
   body.append(button('Copy link',()=>{void navigator.clipboard?.writeText(link).then(()=>{status.textContent='Link copied.';},()=>{status.textContent=link;});}));
   body.append(node('p','Operators can always appoint or block individual users on the Members page. Removing an assignment restores the policy\'s automatic access.','ac-hint'));
@@ -111,4 +114,6 @@ export function renderMemberAccess(host,agent,persist,request,{agentId,reload}) 
     const link=node('a','Manage members');link.href='/app?tab=agents&agent='+encodeURIComponent(agentId)+'&agentView=members';body.append(link);
   }
   body.append(status);
+  /** The shared link follows a new short name (Profile). */
+  return {rename(name){setLink(name);share.row.querySelector('.ac-ability-desc').textContent=linkHint();}};
 }

@@ -193,7 +193,7 @@ fn message(token: &str, method: &str, params: Value) -> Request<Body> {
         "io.modelcontextprotocol/clientCapabilities":{}});
     let mut request = Request::builder()
         .method("POST")
-        .uri("/a/shared_default/mcp-tools")
+        .uri("/a/helper/mcp")
         .header("authorization", format!("Bearer {token}"))
         .header("content-type", "application/json")
         .header("mcp-protocol-version", CURRENT)
@@ -303,14 +303,17 @@ async fn the_address_describes_itself_and_is_closed_like_the_other_one() {
 
     let list = |token: &str| message(token, "tools/list", json!({}));
     let (_, asks) = connected_with_token(&desk.app, Way::McpAgent).await;
-    for wrong in ["", "made-up", asks.as_str()] {
+    // The same address serves both ways; the connection says which one the person allowed.
+    let (_, asking) = respond(&desk.app, list(&asks)).await;
+    assert!(asking.to_string().contains("ask_agent"));
+    for wrong in ["", "made-up"] {
         assert_eq!(
             respond(&desk.app, list(wrong)).await.0,
             StatusCode::UNAUTHORIZED
         );
     }
     let mut other = list(&desk.token);
-    *other.uri_mut() = "/a/shared_default/mcp".parse().unwrap();
+    *other.uri_mut() = "/mcp".parse().unwrap();
     assert_eq!(respond(&desk.app, other).await.0, StatusCode::UNAUTHORIZED);
 
     let call = json!({"name":"get_time","arguments":{}});

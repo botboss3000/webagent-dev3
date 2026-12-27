@@ -1,4 +1,5 @@
 //! Visitors: one guest for one connection, found again only by the same browser, app and agent.
+use crate::consent::Query;
 use crate::consent_tests::{read, Desk, BACK};
 use crate::tests::{AGENT, RESOURCE, T0, VERIFIER};
 use crate::visitor::{cookie, Caller};
@@ -69,8 +70,12 @@ async fn visitor_switch(desk: &Desk, on: bool) {
 
 /// What a signed-out browser is shown.
 async fn look(desk: &Desk, secret: Option<&str>, change: &[(&str, &str)], now: i64) -> Value {
-    let query = desk.query(change);
-    let answer = desk.at(now).preview(&query, None, secret).await.unwrap();
+    let sent = Query {
+        query: desk.query(change),
+        agent: None,
+        way: None,
+    };
+    let answer = desk.at(now).preview(&sent, None, secret).await.unwrap();
     read(answer).await.1
 }
 
@@ -117,7 +122,7 @@ async fn collect(desk: &Desk, body: &Value, now: i64) -> Connection {
     let (status, tokens) = read(desk.at(now).token(form.as_bytes()).await.unwrap()).await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
     let token = tokens["access_token"].as_str().unwrap();
-    let standing = crate::check(&desk.fixture.store, token, AGENT, Way::McpAgent, now)
+    let standing = crate::check(&desk.fixture.store, token, RESOURCE, now)
         .await
         .unwrap();
     match standing {
@@ -149,7 +154,7 @@ async fn a_visitor_connects_as_a_guest_of_its_own() {
     let shown = look(&desk, None, &[], T0).await;
     assert_eq!(shown["state"], "sign_in");
     assert_eq!(shown["visitor"], true);
-    assert_eq!(shown["agent"]["id"], AGENT);
+    assert_eq!(shown["agent"]["short_name"], "helper");
     assert!(shown["agent"]["name"].is_string());
     assert!(shown["earlier_visitors"].is_null() && shown["account"].is_null());
     let request = shown["request"].as_str().unwrap();

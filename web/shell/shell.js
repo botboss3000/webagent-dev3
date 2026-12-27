@@ -758,6 +758,16 @@ function drawLucideIcons() {
   draw();
 }
 
+// A shared link names the agent by its short name (basil-ember) or by its id. Only a short name is
+// looked up; when the server does not know it, or does not answer in time, it is used as it is.
+async function linkedAgent(name) {
+  if (!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(name) || /^agent-[0-9a-f]{32}$/.test(name)) return name;
+  try {
+    const response = await fetch('/api/v3/agent-names/' + name, { credentials: 'same-origin', cache: 'no-store', signal: AbortSignal.timeout(4000) });
+    return (response.ok && (await response.json()).id) || name;
+  } catch { return name; }
+}
+
 async function boot() {
   // Signed out, a mailed link or the widget's sign-in popup: that screen instead of the shell.
   const { gate } = await import('./sign-in/sign-in.js');
@@ -778,7 +788,7 @@ async function boot() {
   const signedOut = window.__webagentSignedOut || null;
   // A shared WebAgent link (/app#/chat/<agent>) opens that agent's chat; the server decides who may use it.
   const linked = window.location.hash.match(/^#\/chat\/([^/?#]+)/);
-  if (linked) window.__webagentChatAgent = decodeURIComponent(linked[1]);
+  if (linked) window.__webagentChatAgent = await linkedAgent(decodeURIComponent(linked[1]));
   const hash = startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;

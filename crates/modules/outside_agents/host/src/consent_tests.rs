@@ -1,4 +1,5 @@
 //! The consent page: what it shows to whom, and what Allow gives.
+use crate::consent::Query;
 use crate::routes::Door;
 use crate::store::digest;
 use crate::tests::{Fixture, AGENT, RESOURCE, T0, VERIFIER};
@@ -6,10 +7,11 @@ use axum::http::StatusCode;
 use axum::response::Response;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
 use serde_json::{json, Value};
-use webagent_access_host_storage::{AccessPolicyStore, CapabilityStore};
+use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
 use webagent_accounts::LoginAttempts;
 use webagent_notifications_host_storage::UserNotices as _;
 use webagent_outside_agents::{Standing, Way};
+use webagent_storage_host::agent_short_names;
 
 const ORIGIN: &str = "https://app.example";
 pub(crate) const BACK: &str = "http://127.0.0.1:5000/back";
@@ -74,7 +76,12 @@ impl Desk {
 
     async fn preview(&self, person: Option<&str>, change: &[(&str, &str)]) -> (StatusCode, Value) {
         let query = self.query(change);
-        read(self.at(T0).preview(&query, person, None).await.unwrap()).await
+        let sent = Query {
+            query,
+            agent: None,
+            way: None,
+        };
+        read(self.at(T0).preview(&sent, person, None).await.unwrap()).await
     }
 
     /// The sealed request a signed-in `person` is shown.
@@ -100,7 +107,7 @@ async fn a_signed_in_person_connects_an_app() {
     let (_, shown) = desk.preview(Some(desk.user()), &[]).await;
     assert_eq!(shown["state"], "ready");
     assert_eq!(shown["account"]["username"], "person");
-    assert_eq!(shown["agent"]["id"], AGENT);
+    assert_eq!(shown["agent"]["short_name"], "helper");
     assert_eq!(shown["administrator"], false);
     assert_eq!(shown["ends_at"], T0 + 30 * 24 * 60 * 60);
     assert_eq!(
@@ -140,7 +147,7 @@ async fn a_signed_in_person_connects_an_app() {
     let (status, tokens) = read(answer).await;
     assert_eq!(status, StatusCode::OK, "{tokens}");
     let token = tokens["access_token"].as_str().unwrap();
-    let standing = crate::check(&desk.fixture.store, token, AGENT, Way::McpAgent, T0 + 7)
+    let standing = crate::check(&desk.fixture.store, token, RESOURCE, T0 + 7)
         .await
         .unwrap();
     let Some(Standing::Open(connection)) = standing else {
@@ -169,7 +176,7 @@ async fn a_signed_out_browser_learns_nothing_about_the_agent() {
 
     // Signed in: an unknown agent and one whose level has this way off read the same.
     let unknown = desk.preview(Some(desk.user()), &other).await;
-    let closed = [("resource", "https://app.example/a/shared_default/a2a")];
+    let closed = [("resource", "https://app.example/a/helper/a2a")];
     assert_eq!(unknown.0, StatusCode::FORBIDDEN);
     assert_eq!(desk.preview(Some(desk.user()), &closed).await, unknown);
 
@@ -185,7 +192,7 @@ async fn an_unchecked_address_is_never_offered_as_a_way_back() {
         ("client_id", ""),
         ("redirect_uri", "https://evil.example/back"),
         ("redirect_uri", ""),
-        ("resource", "https://evil.example/a/shared_default/mcp"),
+        ("resource", "https://evil.example/a/helper/mcp"),
     ] {
         let (status, body) = desk.preview(Some(desk.user()), &[change]).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{change:?}");
@@ -225,8 +232,8 @@ async fn allow_counts_only_for_what_this_person_was_just_shown() {
     assert_eq!(codes, 0);
 }
 
-#[tokio::test]
-async fn an_administrator_confirms_it_is_them_first() {
+/// A desk whose agent an administrator may connect to.
+async fn administrators_desk() -> Desk {
     let desk = Desk::new().await;
     let store = &desk.fixture.store;
     let live = store.live_access("admin", AGENT).await.unwrap();
@@ -237,6 +244,37 @@ async fn an_administrator_confirms_it_is_them_first() {
         .save_capability_level(AGENT, level, levels.revision)
         .await
         .unwrap();
+    desk
+}
+
+/// Somebody who just signed in is not asked for the password again; an older sign-in is.
+#[tokio::test]
+async fn an_administrator_who_just_signed_in_only_presses_allow() {
+    let desk = administrators_desk().await;
+    let store = &desk.fixture.store;
+    let signed_in = |at: i64| async move {
+        let record = json!({"user_id": "admin", "authenticated_at": at});
+        sqlx::query("INSERT OR REPLACE INTO docs(key,value) VALUES(?,?)")
+            .bind(SIGN_IN)
+            .bind(store.codec.seal(&record).unwrap())
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+    };
+    let request = desk.shown("admin").await;
+    signed_in(T0 - 600).await;
+    let (status, body) = desk.allow(&request, "admin", T0).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(body["reauth"], true);
+    signed_in(T0 - 30).await;
+    let (status, body) = desk.allow(&request, "admin", T0).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn an_administrator_confirms_it_is_them_first() {
+    let desk = administrators_desk().await;
+    let store = &desk.fixture.store;
     let (_, shown) = desk.preview(Some("admin"), &[]).await;
     assert_eq!(shown["administrator"], true, "{shown}");
     let request = shown["request"].as_str().unwrap();
@@ -264,4 +302,110 @@ async fn an_administrator_confirms_it_is_them_first() {
     confirm(SIGN_IN).await;
     let (status, body) = desk.allow(request, "admin", T0).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+const COMMON: (&str, &str) = ("resource", "https://app.example/mcp");
+
+impl Desk {
+    async fn choose(
+        &self,
+        person: Option<&str>,
+        agent: Option<&str>,
+        way: Option<Way>,
+    ) -> (StatusCode, Value) {
+        let sent = Query {
+            query: self.query(&[COMMON]),
+            agent: agent.map(str::to_owned),
+            way,
+        };
+        read(self.at(T0).preview(&sent, person, None).await.unwrap()).await
+    }
+
+    async fn found(&self, text: &str, person: Option<&str>) -> Vec<String> {
+        let agents = self.at(T0).find(text, person).await.unwrap();
+        let name = |agent: &Value| agent["short_name"].as_str().unwrap().to_owned();
+        agents.iter().map(name).collect()
+    }
+}
+
+#[tokio::test]
+async fn the_common_address_lets_the_person_choose_the_agent_and_the_way() {
+    let desk = Desk::new().await;
+    let (_, shown) = desk.choose(None, None, None).await;
+    assert_eq!(shown["state"], "choose");
+    assert!(shown["request"].is_null() && shown["account"].is_null());
+    let (_, shown) = desk.choose(Some(desk.user()), None, None).await;
+    assert_eq!(shown["account"]["username"], "person");
+    assert_eq!(
+        desk.choose(Some(desk.user()), Some("nobody"), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    // An agent's own address takes no other choice.
+    let own = Query {
+        query: desk.query(&[]),
+        agent: Some("nobody".into()),
+        way: None,
+    };
+    let answer = desk.at(T0).preview(&own, Some(desk.user()), None).await;
+    assert_eq!(
+        read(answer.unwrap()).await.1["agent"]["short_name"],
+        "helper"
+    );
+
+    let (_, shown) = desk.choose(Some(desk.user()), Some("helper"), None).await;
+    assert_eq!(shown["ways"], json!(["mcp_agent"]));
+    let tools = Some(Way::McpTools);
+    let (_, closed) = desk.choose(Some(desk.user()), Some("helper"), tools).await;
+    assert_eq!(closed["way"], "mcp_agent", "a closed way is not given");
+    let store = &desk.fixture.store;
+    let levels = store.capability_levels(AGENT).await.unwrap();
+    let mut level = levels.levels["member"].clone();
+    level.outside_access.mcp_tools = true;
+    let saved = store.save_capability_level(AGENT, level, levels.revision);
+    saved.await.unwrap();
+    let (_, shown) = desk.choose(Some(desk.user()), Some("helper"), None).await;
+    assert_eq!(shown["way"], "mcp_agent");
+    assert_eq!(shown["ways"], json!(["mcp_agent", "mcp_tools"]));
+    let (_, shown) = desk.choose(Some(desk.user()), Some("helper"), tools).await;
+    assert_eq!(shown["way"], "mcp_tools");
+    let request = shown["request"].as_str().unwrap();
+    let (status, body) = desk.allow(request, desk.user(), T0 + 1).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+#[tokio::test]
+async fn a_search_finds_only_what_the_seeker_may_connect_to() {
+    let desk = Desk::new().await;
+    let store = &desk.fixture.store;
+    let called: String = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
+        .bind(AGENT)
+        .fetch_one(&store.agent_pool)
+        .await
+        .unwrap();
+    webagent_storage_host::agent_start::remember_name(&store.app_pool, AGENT, &called)
+        .await
+        .unwrap();
+    // A member finds their own agent without the owner's switch; a stranger does not.
+    assert_eq!(desk.found("", Some(desk.user())).await, ["helper"]);
+    assert_eq!(desk.found("HELP", Some(desk.user())).await, ["helper"]);
+    assert!(desk.found("helper", None).await.is_empty());
+    agent_short_names::set_findable(&store.app_pool, AGENT, true)
+        .await
+        .unwrap();
+    // Found by name only while visitors may use it this way.
+    assert!(desk.found("helper", None).await.is_empty());
+    let mut policy = store.read_access_policy().unwrap();
+    policy["registration"] = json!("open");
+    store.write_access_policy(&policy).unwrap();
+    let levels = store.capability_levels(AGENT).await.unwrap();
+    let mut level = levels.levels["visitor"].clone();
+    level.outside_access.mcp_agent = true;
+    let saved = store.save_capability_level(AGENT, level, levels.revision);
+    saved.await.unwrap();
+    assert_eq!(desk.found("help", None).await, ["helper"]);
+    for short in ["", "h", " "] {
+        assert!(desk.found(short, None).await.is_empty(), "{short:?}");
+    }
+    desk.fixture.member_switch(false).await;
+    assert!(desk.found("helper", Some(desk.user())).await.is_empty());
 }

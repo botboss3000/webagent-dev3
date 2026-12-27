@@ -9,7 +9,7 @@ use webagent_outside_agents::{Connection, EndReason, Way};
 use webagent_outside_agents_host::{Answer, Failure};
 use webagent_outside_protocols::{a2a_router, schema, Post};
 
-const ADDRESS: &str = "/a/shared_default/a2a";
+const ADDRESS: &str = "/a/helper/a2a";
 
 /// The app as an outside agent that signed in sees it.
 pub(super) struct Outside {
@@ -258,7 +258,7 @@ pub(super) async fn finish(app: &App, run: &str) {
 async fn the_public_card_never_tells_which_agents_exist() {
     let outside = Outside::new().await;
     let app = &outside.app;
-    let (status, known) = card(app, "shared_default").await;
+    let (status, known) = card(app, "helper").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(known["name"], "WebAgent agent");
     assert_eq!(known["capabilities"]["pushNotifications"], true);
@@ -268,14 +268,14 @@ async fn the_public_card_never_tells_which_agents_exist() {
     );
     let (status, unknown) = card(app, "never-made").await;
     assert_eq!(status, StatusCode::OK);
-    let same = known.to_string().replace("shared_default", "never-made");
+    let same = known.to_string().replace("helper", "never-made");
     assert_eq!(unknown.to_string(), same);
     assert_eq!(card(app, "Not%20an%20id").await.0, StatusCode::NOT_FOUND);
 
     let full = outside.done("GetExtendedAgentCard", json!({})).await;
     assert_ne!(full["name"], known["name"]);
     switches(app, Way::A2a, false, true).await;
-    assert_eq!(card(app, "shared_default").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(card(app, "helper").await.0, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

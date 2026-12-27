@@ -25,7 +25,7 @@ pub(super) async fn connection(app: &App, id: &str, client: &str, way: &str) {
         level: "operator".into(),
         administrator: true,
     };
-    let value = json!({"resource":"https://app.example/","client":facts,"basis":basis});
+    let value = json!({"resource":"https://app.example/mcp","client":facts,"basis":basis});
     sqlx::query(
         "INSERT INTO outside_connections(id,line_id,user_id,agent_id,way,created_at,expires_at,\
          client_key,value) VALUES(?,?,'admin',?,?,1,4000000000,?,?)",

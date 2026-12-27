@@ -2,31 +2,40 @@
 //! facts beside the switches of its levels, and the addresses a person gives to an assistant.
 use crate::routes::Door;
 use anyhow::Result;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 use webagent_access::outside_access::{OutsideAccess, Settings};
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_app_state::App;
 use webagent_configuration::designer::is_designer;
-use webagent_outside_agents::{resource_address, Way};
+use webagent_outside_agents::{Address, Way};
+use webagent_storage_host::agent_short_names;
 
-/// For the people who manage `agent`: whether the app-wide switch is on, the address of each
-/// way, and whether visitors are let in. None for the Designer agent, which no outside agent
+/// For the people who manage `agent`: whether the app-wide switch is on, its addresses and short
+/// name, whether it can be found by name, and whether visitors are let in. None for the Designer agent, which no outside agent
 /// reaches.
 pub async fn card(app: &App, agent: &str) -> Result<Option<Value>> {
     Door::live(app).card(agent).await
 }
 
-/// The address of each way that `level` has open now; none while nothing is open.
-pub fn open_addresses(app: &App, agent: &str, level: &OutsideAccess) -> Result<Option<Value>> {
-    Door::live(app).open_addresses(agent, level)
+/// The addresses that let in somebody at `level` now; none while nothing is open.
+pub async fn open_addresses(
+    app: &App,
+    agent: &str,
+    level: &OutsideAccess,
+) -> Result<Option<Value>> {
+    Door::live(app).open_addresses(agent, level).await
 }
 
-fn addresses(origin: &str, agent: &str, ways: impl Iterator<Item = Way>) -> Map<String, Value> {
-    ways.map(|way| {
-        let address = resource_address(origin, agent, way);
-        (way.as_str().to_owned(), address.into())
-    })
-    .collect()
+fn addresses(origin: &str, name: &str, open: impl Fn(Way) -> bool) -> Value {
+    let mut addresses = json!({});
+    if open(Way::McpAgent) || open(Way::McpTools) {
+        addresses["common"] = Address::Common.url(origin).into();
+        addresses["mcp"] = Address::Mcp(name.to_owned()).url(origin).into();
+    }
+    if open(Way::A2a) {
+        addresses["a2a"] = Address::A2a(name.to_owned()).url(origin).into();
+    }
+    addresses
 }
 
 impl Door<'_> {
@@ -34,19 +43,36 @@ impl Door<'_> {
         if is_designer(agent) {
             return Ok(None);
         }
+        let name = self.short_name(agent).await?;
         // Without a public address of its own the app cannot be reached at all.
         let addresses = self
             .origin
             .as_deref()
-            .map(|origin| addresses(origin, agent, Way::ALL.into_iter()));
+            .map(|origin| addresses(origin, &name, |_| true));
         Ok(Some(json!({
             "enabled": Settings::live(&self.store.read_access_policy()?).enabled,
             "addresses": addresses,
+            "short_name": name,
+            "findable": agent_short_names::findable(&self.store.app_pool, agent).await?,
             "visitors": self.guests(agent).await?.is_some(),
         })))
     }
 
-    pub(crate) fn open_addresses(
+    /// The short name of `agent`, made now when it has none yet.
+    pub(crate) async fn short_name(&self, agent: &str) -> Result<String> {
+        let pool = &self.store.app_pool;
+        if let Some(name) = agent_short_names::of_agent(pool, agent).await? {
+            return Ok(name);
+        }
+        let view = self.store.for_agent(agent).await?;
+        let called: String = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_one(&view.agent_pool)
+            .await?;
+        agent_short_names::ensure(pool, agent, &called).await
+    }
+
+    pub(crate) async fn open_addresses(
         &self,
         agent: &str,
         level: &OutsideAccess,
@@ -57,7 +83,7 @@ impl Door<'_> {
         let Some((_, origin)) = self.open()? else {
             return Ok(None);
         };
-        let ways = Way::ALL.into_iter().filter(|way| way.open_in(level));
-        Ok(Some(addresses(origin, agent, ways).into()))
+        let name = self.short_name(agent).await?;
+        Ok(Some(addresses(origin, &name, |way| way.open_in(level))))
     }
 }

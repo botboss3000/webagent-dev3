@@ -1,14 +1,14 @@
 // Components: the component gallery inside the app's main panel, so the sidebar opens it like
 // every other section instead of leaving the app. The cards themselves come from
 // gallery/gallery.js, which the standalone gallery page draws too. A subpage list keeps the
-// inventory short: web components, chat controls and elements, and chat action panels.
+// inventory short: web components, chat controls and elements, chat action panels, and connecting an outside agent.
 // Gated by web/admin/.
 
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { createSubpage, createSubpageList } from '../../../components/subpage-list/subpage-list.js';
 import { createPageSearch } from '../../../components/page-search/page-search.js';
 import { components, chatComponents } from '../../../components/components.js';
-import { mountComponentCards, mountChatControlCards, mountChatPanelCards } from '../../gallery/gallery.js';
+import { mountComponentCards, mountChatControlCards, mountChatPanelCards, mountConnectCard } from '../../gallery/gallery.js';
 import { surfaceStylesCard } from '../../gallery/surface-styles.js';
 
 export const meta = { title: 'Components', note: 'Live specimens of every component in the inventory' };
@@ -32,6 +32,12 @@ const CATEGORIES = [
     title: 'Chat action panels',
     hint: 'Approval, credential, presented and activity panels',
     icon: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/>',
+  },
+  {
+    id: 'outside-agents',
+    title: 'Connecting outside agents',
+    hint: 'The page where a person lets an assistant such as Claude use an agent',
+    icon: '<rect x="2" y="8" width="7" height="8" rx="2"/><rect x="15" y="8" width="7" height="8" rx="2"/><path d="M9 12h6"/>',
   },
 ];
 
@@ -65,6 +71,7 @@ export async function start(mount) {
   // The surface styles card comes first: it explains the styles every chat part below can name.
   pageFor(CATEGORIES[1], mountChatControlCards).prepend(surfaceStylesCard());
   await mountChatPanelCards(pageFor(CATEGORIES[2], () => {}));
+  await mountConnectCard(pageFor(CATEGORIES[3], () => {}));
   register.present();
   // A category row is the group; the cards inside it are what a search shows as results.
   for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {

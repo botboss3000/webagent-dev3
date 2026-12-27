@@ -104,6 +104,9 @@ Corrections by the user (they win over everything else):
 - Every plan may use the feature. A lower level may have a way that a higher one lacks. App-specific return addresses (`something://`) are refused in the first version.
 - **A2A is served in version 1.0 only, and the app gives out no client ID and secret.** Gemini Enterprise speaks 0.3 and asks for a client ID and secret; Copilot Studio asks for both and documents the 0.3 method name. Neither can connect (question 9).
 - **Visitors can connect only to an agent that its shared app link opens to them** (Identity page, Member access: visitors allowed and the shared link on; the app's own agent needs no link). An agent that takes visitors only through its website widget does not qualify. The Abilities card names the setting.
+- **Short names (user, 2026-12-26).** Every agent has a unique short name in its links, made from its name when it is created and changeable under Identity, Profile. The addresses with the agent's id and the separate address for tools are gone. After a change the links with the old name lead nowhere at once and their connections end; a name an agent once had is never given to another agent.
+- **One common address (user, 2026-12-26).** `/mcp` names no agent: the person looks for it on the connect page. An agent is found there by strangers only when its owner switched on **Can be found by name** (Abilities page, off at first), and by people who are not signed in only while it also takes visitors. Whoever already belongs to an agent finds it after signing in.
+- **Ask or tools is chosen on the page (user, 2026-12-26)**, not by the address, and only when both MCP ways are open to that person; **Ask this agent** is preselected. The choice is part of the connection. A2A has its own address and no common one.
 - **Only the person sees and cancels their connections** (Account page). An agent's owner uses the level switch, or removes the member; an administrator uses the app-wide switch. The lists for owners and administrators in the first draft were not agreed, so they are left out.
 
 ## 3. Shared data model and interfaces
@@ -160,15 +163,18 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. One existin
 
 | Address | For | Release |
 | --- | --- | --- |
-| `/a/{agent}/mcp`, `/a/{agent}/mcp-tools`, `/a/{agent}/a2a` | a connection of that agent and way | P2, P3, P5 |
-| `/a/{agent}/a2a/.well-known/agent-card.json` | public; the agent's name and description are in it only when visitors may use A2A there, otherwise after sign-in | P5 |
+| `/mcp`, `/a/{short name}/mcp`, `/a/{short name}/a2a` | a connection made at that address; for MCP it says whether it asks the agent or uses its tools | P2, P3, P5; short names and `/mcp` 2026-12-26 |
+| `/a/{short name}/a2a/.well-known/agent-card.json` | public; the agent's name and description are in it only when visitors may use A2A there, otherwise after sign-in | P5 |
 | `/.well-known/oauth-protected-resource/{path}`, `/.well-known/oauth-authorization-server`, `/oauth/{token,revoke,register}` | anyone | A4 |
-| `/oauth/authorize`, `/api/v3/oauth/consent/{preview,approve,visitor}` | the person's browser | A5, A6 |
+| `/oauth/authorize`, `/api/v3/oauth/consent/{preview,agents,icon,approve,visitor}` | the person's browser | A5, A6 |
+| `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/app#/chat/{short name}`): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
+| `PUT /api/v3/models/agents/{id}/short-name`, `POST …/short-name/check`, `PUT …/findable` | whoever manages the agent | 2026-12-26 |
 | `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
 | `/handover`, `/api/v3/handover/{inspect,visit,open,waiting}` | holder of a link | H3, H4 |
 | `/api/v3/outside-agents/chats/{sid}/continue` | the person | H5b |
 
-Every address gets its row in `src/api/credential_routes.rs`. An outside connection is accepted on `/a/...` only.
+Every address gets its row in `src/api/credential_routes.rs`. An outside connection is accepted on `/mcp` and `/a/...` only.
+Short names live in `agent_short_names` and the search switch in `agent_findable`, both in `app.db` (`crates/modules/storage/src/agent_short_names.rs`): 3 to 40 characters, lowercase letters, digits and single hyphens, at least one letter; some names are reserved; 20 names in all per agent. Deleting an agent frees none of its names.
 
 ### 3.5 Completion of a request to the person (F1, all chats)
 
@@ -237,7 +243,7 @@ Each is a test in the build unless stated. Full lists: `access.md` 12.1, `direct
 
 | Rule | Proof |
 | --- | --- |
-| The connection opens nothing else in the app | its credential kind against every route row: refused everywhere but its own agent and way |
+| The connection opens nothing else in the app | its credential kind against every route row: refused everywhere but at the address it was made at |
 | It can never approve, enter a credential or answer a form | five handlers refuse the kind; after `check_request`, elicitation "accept", a task update and a chat message saying "approved", the row still waits and the tool did not run |
 | Critical tools follow the one rule | every tool with `critical: true`: guard enforcing gives a card in Ask, Auto and custom modes, single and parallel; guard off or record follows the mode, is recorded, 0 model calls. The same for a watch made with `watch_sessions` from an ask chat and from a chat the ask opened |
 | A direct call never uses the app's model | the test provider counts 0 calls over success, refusal, card, restart and cancel; reading a model key for such a run is an error |
@@ -290,13 +296,13 @@ No release waits for a live test, and none needs an idle app or a place ahead of
 | **R5** ✅ done | Direct calls: start, repeat, bursts, limits, waiting, parts, tool list; full text from `load_skill`; a direct call counts as use of a guest's chat | new `/run` crate; `skills_adapter.rs`; `src/api/accounts/guest_retention.rs` | rest of `direct-tools.md` 13; cancel during a write, and just after the result was saved; a guest with daily direct calls for 31 days keeps chat and guest; time per call recorded | tests pass; no route calls it | R1, R3, R4 | `direct-tools.md` 12: nothing runs, a call shows as "not run" |
 | **P1** ✅ done | Asks: crate, `outside_ask`, `ChatPort` | new `/protocols` crate, `CHAT/api/outside_port.rs`, `send_message` | "stop" is asked, busy refused, repeat gives one run; an agent with only one way on still answers asks of that way; connection ended in the middle of an ask stops it | a test ask runs and is read back | R3 | plain; running asks finish as ordinary runs |
 | **P2** ✅ done | `/a/{agent}/mcp`, text form | `/protocols` | `protocols.md` 2-4, 9, 11 | Inspector and Claude Code get an answer on dev | A5, P1, H5b | plain |
-| **P3** ✅ done | `/a/{agent}/mcp-tools`, text form | `/protocols` | `protocols.md` 5, per level | Claude Code loads a guide and runs a reading tool | A5, R5, H5b | plain |
+| **P3** ✅ done | `/a/{agent}/mcp-tools`, text form (the address of its own went on 2026-12-26: 3.4) | `/protocols` | `protocols.md` 5, per level | Claude Code loads a guide and runs a reading tool | A5, R5, H5b | plain |
 | **P4** ✅ done | Waiting for the person over MCP: text, URL elicitation, tasks | `/protocols`, `outside_task`; tools refuse `/handover` | all capability combinations, visitor and account; a `decline` leaves the request open | an approval and a credential request finished by the person, as visitor and as account, at phone and desktop width; the caller gets the result | A6, H4, P2, P3 | plain; ids stay readable later |
 | **P5** ✅ done | A2A: card, tasks, streaming, files | `/protocols` | `protocols.md` 7 | `a2a-sdk` script and required compatibility rows pass | A6, P1, H5b | plain |
 | **P6** ✅ done | A2A waiting for the person | `/protocols` | 7.4 there; renewed links; a link opened and its page lost: a new one after 5 minutes | the same approval through `a2a-sdk` | H4, P5 | plain |
 | **P7** ✅ done | A2A call-backs | `/protocols` | sections 8 and 12 there | the test receiver gets the final answer; without the code, nothing | P5 | plain; waiting deliveries go out later |
 | **A7** ✅ done | The person's list and cancel on the Account page; the work of every ended connection is stopped; restore step | `/host` (`connections.rs`, `service.rs`), `person_requests/src/requests.rs`, `web/pages/account/connected-agents.js`, `docs/restore-development.md` | cancel stops that connection's run and not the person's own | done at both widths | H3, H5b (R5's calls stop as runs) | plain |
-| **A8** ✅ done | Card on the Abilities page; "Connect your assistant" address block; the app-wide switch in All Settings | `web/pages/agent/abilities/{outside-access,connect-assistant}.js`, `/host` `card.rs`, `config/access/` | save, draft, both widths; guard text follows the setting | a level without the way gets 403 | A1, P2, P3, P5 | plain |
+| **A8** ✅ done | Card on the Abilities page; address block ("How people connect" since 2026-12-26); the app-wide switch in All Settings | `web/pages/agent/abilities/{outside-access,connect-assistant}.js`, `/host` `card.rs`, `config/access/` | save, draft, both widths; guard text follows the setting | a level without the way gets 403 | A1, P2, P3, P5 | plain |
 | **P8** | Real-client acceptance (section 7), docs current, list of clients that work | `docs/outside-agents.md`, recorded requests in tests | section 7 | the user has the list and decides on the switch | all | - |
 
 **In parallel:**
@@ -371,7 +377,7 @@ Answered by the user on 2026-12-24, or decided by the planning session and shown
 1. **Tool guard on for operators of the default agent?** User: **leave it off**. The owner's outside agent in Auto mode is then asked nothing; the consent page says so ([security.md](outside-agents/security.md), S1).
 2. **More `critical` marks?** Planning: **none for now** (S1). A window that allows all host requests should be opened for one chat, not for everyone, while an outside agent of the owner is connected (S5).
 3. **What a visitor connection is for:** planning: **one person's assistant**, with today's visitor limits.
-4. **Administrator confirms "it is you" when connecting:** planning: **yes**, password or passkey, once per connection, all three ways.
+4. **Administrator confirms "it is you" when connecting:** planning: **yes**, password or passkey, once per connection, all three ways. User, 2026-12-26: a sign-in from the last 10 minutes counts, so nobody types the password twice.
 5. **A visitor presses a button in a browser every 30 days:** planning: enough for the first version.
 6. **Counting direct calls:** planning: calls less than 10 minutes apart are one message, for at most an hour and at most as many calls as one message may take steps (100 on Free, 500 on Plus).
 7. **An outside agent that controls the person's own signed-in browser can press Approve:** planning: accepted for the first version (S2).

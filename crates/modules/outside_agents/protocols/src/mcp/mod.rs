@@ -1,5 +1,6 @@
-//! The two MCP addresses (docs/outside-agents/protocols.md, sections 1 to 6): "ask the agent",
-//! `POST /a/{agent}/mcp`, and "act as the agent", `POST /a/{agent}/mcp-tools`. Every request
+//! The MCP addresses (docs/outside-agents/protocols.md, sections 1 to 6): an agent's own,
+//! `POST /a/{name}/mcp`, and the common one, `POST /mcp`. Whether a caller asks the agent or acts
+//! as it, the person chose when they connected it. Every request
 //! stands alone: it is checked anew, and nothing is remembered between two of them but the asks
 //! and the calls.
 mod ask;
@@ -21,7 +22,7 @@ use common::Reply;
 pub(crate) use links::schema;
 use serde_json::{json, Value};
 use webagent_app_state::{App, State};
-use webagent_outside_agents::Way;
+use webagent_outside_agents::{Address, Way};
 use webagent_outside_run::ToolPort;
 use wire::{Call, Fault, Form};
 
@@ -49,14 +50,16 @@ pub(crate) fn router<P: ChatPort + 'static, T: ToolPort + 'static>(
     tools: &'static T,
     origin: fn() -> Option<String>,
 ) -> Router<App> {
-    let serve = move |way: Way| {
-        move |State(app): State<App>, Path(agent): Path<String>, request: Request| async move {
-            answer(&app, chats, tools, origin(), &agent, way, request).await
-        }
+    let common = move |State(app): State<App>, request: Request| async move {
+        answer(&app, chats, tools, origin(), "mcp", request).await
+    };
+    let own = move |State(app): State<App>, Path(name): Path<String>, request: Request| async move {
+        let path = format!("a/{name}/mcp");
+        answer(&app, chats, tools, origin(), &path, request).await
     };
     Router::new()
-        .route("/a/{agent}/mcp", post(serve(Way::McpAgent)))
-        .route("/a/{agent}/mcp-tools", post(serve(Way::McpTools)))
+        .route("/mcp", post(common))
+        .route("/a/{agent}/mcp", post(own))
 }
 
 async fn answer<P: ChatPort + 'static, T: ToolPort + 'static>(
@@ -64,12 +67,12 @@ async fn answer<P: ChatPort + 'static, T: ToolPort + 'static>(
     chats: &'static P,
     tools: &'static T,
     origin: Option<String>,
-    agent: &str,
-    way: Way,
+    path: &str,
     request: Request,
 ) -> Response {
     let (parts, body) = request.into_parts();
-    let from = match caller(app, origin.as_deref(), &parts, agent, way).await {
+    let address = Address::of_path(path);
+    let from = match caller(app, origin.as_deref(), &parts, address.as_ref()).await {
         Ok(from) => from,
         Err(refusal) => return refused(&refusal, None),
     };
@@ -101,7 +104,6 @@ async fn serve<P: ChatPort + 'static, T: ToolPort + 'static>(
     tools: &'static T,
     call: &Call,
 ) -> Result<Response, Refusal> {
-    // The token was made for one way, and the address was checked against it.
     let acts = from.connection.way == Way::McpTools;
     let instructions = if acts { ACT } else { ASK };
     Ok(match (call.form, call.method.as_str()) {

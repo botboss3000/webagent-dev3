@@ -20,7 +20,8 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::{person_only, App, State};
 use webagent_host_core::ApiError;
-use webagent_outside_agents::{answer_address, Approved, Asked, Basis, Unreadable, Way};
+use webagent_outside_agents::{answer_address, Address, Approved, Asked, Basis, Unreadable, Way};
+use webagent_storage_host::agent_short_names;
 use webagent_store_host::store::StoreExt;
 
 const SEAL: &[u8] = b"outside-consent:v1";
@@ -35,7 +36,14 @@ pub(crate) const TOO_OLD: &str = "This request is too old. Reload this page.";
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Query {
-    query: String,
+    /// The raw query of the page's own address.
+    pub query: String,
+    /// The short name of the agent the person chose; for the common address only.
+    #[serde(default)]
+    pub agent: Option<String>,
+    /// How the app uses the agent, where both ways over MCP are open to the person.
+    #[serde(default)]
+    pub way: Option<Way>,
 }
 
 #[derive(Deserialize)]
@@ -88,18 +96,18 @@ pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> Result<Option<S
 }
 
 impl Door<'_> {
-    /// What the page shows for the raw `query` of its own address to `person`, the signed-in
+    /// What the page shows for what it `sent` to `person`, the signed-in
     /// account if there is one. `earlier` is the cookie of a browser that was a visitor before.
     pub async fn preview(
         &self,
-        query: &str,
+        sent: &Query,
         person: Option<&str>,
         earlier: Option<&str>,
     ) -> Result<Response> {
         let Some((settings, origin)) = self.open()? else {
             return Ok(not_found());
         };
-        let asked = match Asked::read(query, origin) {
+        let asked = match Asked::read(&sent.query, origin) {
             Ok(asked) => asked,
             Err(what) => return Ok(unreadable(what)),
         };
@@ -153,29 +161,58 @@ impl Door<'_> {
                 "loopback": asked.redirect_uri.starts_with("http://"),
                 "checked": facts.checked,
             },
-            "way": asked.way,
+            "common": asked.address == Address::Common,
             "deny_url": back("access_denied"),
         });
-        let (agent, way) = (&asked.agent_id, asked.way);
-        let (user, basis) = if let Some(user) = person {
-            let Some(standing) = self.stands(user, agent, way).await? else {
+        let Some(name) = asked.address.name().or(sent.agent.as_deref()) else {
+            shown["state"] = json!("choose");
+            if let Some(user) = person {
+                let account = self.store.account_by_id(user).await?.unwrap_or_default();
+                shown["account"] = json!({"username": account["username"]});
+            }
+            return Ok(uncached(Json(shown).into_response()));
+        };
+        let agent = agent_short_names::agent_of(&self.store.app_pool, name).await?;
+        let mut ways = asked.address.ways().to_vec();
+        // The one asked for, while it is open; otherwise the first that is.
+        ways.sort_by_key(|way| Some(*way) != sent.way);
+        let (agent, way, user, basis) = if let Some(user) = person {
+            let mut open = Vec::new();
+            for way in ways {
+                if let Some(agent) = &agent {
+                    if let Some(standing) = self.stands(user, agent, way).await? {
+                        open.push((way, standing));
+                    }
+                }
+            }
+            shown["ways"] = open.iter().map(|(way, _)| json!(way)).collect();
+            let (Some(agent), Some((way, standing))) = (agent, open.into_iter().next()) else {
                 return Ok(refused(StatusCode::FORBIDDEN, NO_WAY_IN));
             };
             shown["state"] = json!("ready");
-            shown["agent"] = json!({"id": agent, "name": standing.agent_name});
+            shown["agent"] = self.face(&agent).await?;
             shown["account"] = json!({"username": standing.username});
             shown["level"] = json!(standing.level);
             shown["administrator"] = json!(standing.administrator);
             shown["guard_on"] = json!(standing.guard_on);
-            (user, standing.basis)
+            (agent, way, user, standing.basis)
         } else {
             shown["state"] = json!("sign_in");
             // Nothing says that this agent exists unless anybody may reach it.
-            let Some(place) = self.place(agent, way).await? else {
+            let mut open = Vec::new();
+            for way in ways {
+                if let Some(agent) = &agent {
+                    if let Some(place) = self.place(agent, way).await? {
+                        open.push((way, place));
+                    }
+                }
+            }
+            shown["ways"] = open.iter().map(|(way, _)| json!(way)).collect();
+            let (Some(agent), Some((way, place))) = (agent, open.into_iter().next()) else {
                 return Ok(uncached(Json(shown).into_response()));
             };
             shown["visitor"] = json!(true);
-            shown["agent"] = json!({"id": agent, "name": place.agent_name});
+            shown["agent"] = self.face(&agent).await?;
             shown["guard_on"] = json!(place.guard_on);
             // The guest and its standing come with the press.
             let basis = Basis {
@@ -183,14 +220,15 @@ impl Door<'_> {
                 level: String::new(),
                 administrator: false,
             };
-            ("", basis)
+            (agent, way, "", basis)
         };
+        shown["way"] = json!(way);
         let time = self.time();
         let sealed = Shown {
             approved: Approved {
                 user_id: user.to_owned(),
-                agent_id: asked.agent_id,
-                way: asked.way,
+                agent_id: agent,
+                way,
                 client: facts,
                 basis,
                 redirect_uri: asked.redirect_uri,
@@ -294,9 +332,8 @@ impl Door<'_> {
             Rights::Open => {}
             Rights::Paused(_) | Rights::Lost(_) => return Ok(None),
         }
-        let (agent_name, guard_on) = self.agent_facts(agent, &live.capability_level).await?;
+        let guard_on = self.guard_on(agent, &live.capability_level).await?;
         Ok(Some(Stands {
-            agent_name,
             username: account["username"].as_str().unwrap_or_default().into(),
             level: live.capability_level.name,
             administrator,
@@ -305,29 +342,34 @@ impl Door<'_> {
         }))
     }
 
-    /// The agent's name, and whether its Tool guard holds critical tools at `level`.
-    pub(crate) async fn agent_facts(
-        &self,
-        agent: &str,
-        level: &CapabilityLevel,
-    ) -> Result<(String, bool)> {
+    /// What the page shows of `agent` to somebody who may use it.
+    pub(crate) async fn face(&self, agent: &str) -> Result<Value> {
         let view = self.store.for_agent(agent).await?;
-        let agent_name = sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
-            .bind(agent)
-            .fetch_one(&view.agent_pool)
-            .await?;
+        let (name, description, color, image): (String, String, String, String) = sqlx::query_as(
+            "SELECT name,description,avatar_color,avatar_image FROM agents WHERE id=?",
+        )
+        .bind(agent)
+        .fetch_one(&view.agent_pool)
+        .await?;
+        let short_name = self.short_name(agent).await?;
+        Ok(
+            json!({"name":name,"short_name":short_name,"description":description,
+            "avatar_color":color,"avatar_image":image}),
+        )
+    }
+
+    /// Whether the Tool guard of `agent` holds critical tools at `level`.
+    pub(crate) async fn guard_on(&self, agent: &str, level: &CapabilityLevel) -> Result<bool> {
+        let view = self.store.for_agent(agent).await?;
         let abilities = view.agent_abilities_for(agent).await?;
         // The two places that turn the Tool guard off or make it only record (Engine
         // `guard_mode`): the agent's own setting and the level's.
         let setting = abilities["settings"]["task_progress"]["critical_guard"].as_str();
-        let guard_on =
-            level.runtime.critical_guard_on() && !matches!(setting, Some("off" | "record"));
-        Ok((agent_name, guard_on))
+        Ok(level.runtime.critical_guard_on() && !matches!(setting, Some("off" | "record")))
     }
 }
 
 pub(crate) struct Stands {
-    agent_name: String,
     username: String,
     level: String,
     administrator: bool,
@@ -363,7 +405,7 @@ pub(crate) async fn preview(
         Err(error) => return failed(&error),
     };
     let door = Door::live(&app);
-    let shown = door.preview(&sent.query, person.as_deref(), cookie(&headers));
+    let shown = door.preview(&sent, person.as_deref(), cookie(&headers));
     shown.await.unwrap_or_else(|error| failed(&error))
 }
 

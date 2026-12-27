@@ -33,6 +33,7 @@ const TYPES = {
   '.js': 'text/javascript; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
 };
 
 // The shell's primitive stylesheets, exactly as the standalone gallery page links them.
@@ -107,8 +108,8 @@ test('the Components page opens each category as its own subpage', async () => {
         title: node.querySelector('.spl-title')?.textContent,
         hint: node.querySelector('.spl-hint')?.textContent,
       })));
-      assert.deepEqual(rows.map((row) => row.id), ['web-components', 'chat-controls', 'chat-panels'], `three categories at ${width}px`);
-      assert.deepEqual(rows.map((row) => row.title), ['Web components', 'Chat controls and elements', 'Chat action panels'], 'the rows name the three kinds of feature');
+      assert.deepEqual(rows.map((row) => row.id), ['web-components', 'chat-controls', 'chat-panels', 'outside-agents'], `four categories at ${width}px`);
+      assert.deepEqual(rows.map((row) => row.title), ['Web components', 'Chat controls and elements', 'Chat action panels', 'Connecting outside agents'], 'the rows name the kinds of feature');
       assert.match(rows[0].hint, /^\d+ frame primitives/, 'the web components row counts its cards');
       assert.match(rows[1].hint, /^\d+ composer, header and message parts/, 'the chat controls row counts its cards');
 
@@ -251,6 +252,29 @@ test('the Components page opens each category as its own subpage', async () => {
         'activity', 'run-activity', 'activity-group', 'activity-group-open', 'mini-transcript',
       ], `every panel variant is in the third subpage at ${width}px`);
       for (const panel of panels) assert.ok(panel.drawn && !/needs the running chat/.test(panel.text), `${panel.id} draws`);
+      await back();
+
+      // The page where a person connects an outside agent: the whole way, asked of the samples only.
+      const asked = [];
+      page.on('request', (request) => { if (request.url().includes('/api/')) asked.push(request.url()); });
+      await open('outside-agents', '.connect h1');
+      const demo = page.locator('.gallery-panel[data-panel="connect"]');
+      assert.equal(await demo.locator('.connect h1').innerText(), 'Connect claude.ai to WebAgent');
+      if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/components-${width}-${light ? 'light' : 'dark'}.png` }); }
+      await demo.getByLabel('Agent', { exact: true }).fill('basil');
+      await demo.getByRole('button', { name: /Basil & Ember/ }).click();
+      await demo.getByRole('button', { name: 'Continue as visitor' }).click();
+      await demo.getByText('You are connected as a visitor').waitFor();
+      await demo.getByRole('button', { name: 'One agent’s link' }).click();
+      await demo.getByLabel('Username').fill('admin');
+      await demo.getByLabel('Password', { exact: true }).fill('sample');
+      await demo.getByRole('button', { name: 'Sign in', exact: true }).click();
+      await demo.getByText('Signed in as admin').waitFor();
+      await demo.getByRole('button', { name: 'Allow' }).click();
+      await demo.getByText('You are connected as admin').waitFor();
+      await demo.getByRole('button', { name: 'Unverified app' }).click();
+      await demo.getByText('We could not verify this app.').waitFor();
+      assert.deepEqual(asked, [], 'the demonstration asks the server nothing');
       await back();
 
       // The list is back, and the panel specimens did not leak into it.

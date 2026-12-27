@@ -80,7 +80,7 @@ Until one of these exists, **give the Visitor level no tool whose approval matte
 **Issue.** With direct tool use, the holder of an administrator's connection has source edits, commands, builds and host requests. With a shell, "the outside agent can never approve" is a rule of the app's interface, not a guarantee.
 While a window that allows all host requests is open for everyone, `host_admin` changes from an outside agent run at once.
 
-**Plan.** The administrator confirms "it is you" when connecting. Rights are read again at every step. A raised level or new administrator rights end the connection.
+**Plan.** The administrator confirms "it is you" when connecting, or has signed in within the last 10 minutes. Rights are read again at every step. A raised level or new administrator rights end the connection.
 
 **Stronger.**
 1. Administrator connections last **hours, not 30 days**, or need a fresh confirmation each day.
@@ -113,7 +113,7 @@ Left over: a thief who refreshes within a minute of the real client is noticed o
 
 **Issue.** Any program can call itself "Claude". Dynamic registration has no proof of identity at all, and any local program can use a localhost return address.
 
-**Plan.** The page leads with the proven address, marks unproven ones, never skips consent, warns about localhost, and says "Continue only if you just started this yourself."
+**Plan.** The page leads with the proven address and shows a picture only for a proven one (read by the server from that address, never by the browser), marks unproven ones with a question mark and a warning, never skips consent, warns about localhost, and says "Continue only if you just started this yourself."
 
 **Stronger.** A short list of known clients (exact document addresses) shown with a "known" mark, and everything else shown as unknown. An agent's owner may limit connections to known clients. Turn off dynamic registration when the clients in use no longer need it.
 
@@ -152,7 +152,7 @@ Each of these is safe only with the named detail. A reviewer checks each one by 
 | S14 | Automations and watched chats outlive the connection and look like the person's wish | they carry `run.outside`, wait for the person on critical calls, and stop with the connection; so do their reports into the person's own chat | R3, R4 |
 | S15 | Rights change between approval and execution | the live check runs again right before the tool, not only at admission | R2, R3 |
 | S16 | A retried call runs twice (payment, message) | one stored call per identical request; "outcome unknown" is never retried by itself | R5 |
-| S17 | The app visits addresses chosen by strangers (client documents, call-backs) and could reach private networks | one shared request function: https, public addresses only, address pinned, no redirect, size and time limits, answers never repeated to the caller. As a second barrier, block private networks for the API process at the host, as TOOL-15 does for workspaces | A4, P7 |
+| S17 | The app visits addresses chosen by strangers (client documents, their icons, call-backs) and could reach private networks | one shared request function: https, public addresses only, address pinned, no redirect, size and time limits, answers never repeated to the caller. As a second barrier, block private networks for the API process at the host, as TOOL-15 does for workspaces | A4, P7 |
 | S18 | Call-backs carry the final answer to an outside address | no delivery before the code came back; rights checked again when sending; signing key never sent. **Repeat the code check at least daily**, because a domain can change hands | P7 |
 | S19 | A credential leaks through a notice, result, log or call-back | the marker test over every output; the value is never in an outcome text | F1, H2, P4 |
 | S20 | The link's token leaks through logs, previews or the address bar | token only after `#`, sent in a request body, removed at once, spent by a button press and not by opening | H3, H4 |

@@ -31,11 +31,11 @@ Words used here:
 
 | Way (`access.md` `Way`) | Address, also the token's audience | Methods |
 | --- | --- | --- |
-| `mcp_agent`: ask the agent | `{origin}/a/{agent}/mcp` | POST; GET and DELETE answer 405 |
-| `mcp_tools`: act as the agent | `{origin}/a/{agent}/mcp-tools` | POST; GET and DELETE answer 405 |
-| `a2a` | `{origin}/a/{agent}/a2a` | POST |
-| A2A card, public | `{origin}/a/{agent}/a2a/.well-known/agent-card.json` | GET |
+| `mcp_agent` (ask the agent) and `mcp_tools` (act as the agent) | `{origin}/a/{short name}/mcp`, or `{origin}/mcp` for every agent | POST; GET and DELETE answer 405 |
+| `a2a` | `{origin}/a/{short name}/a2a` | POST |
+| A2A card, public | `{origin}/a/{short name}/a2a/.well-known/agent-card.json` | GET |
 
+- Both MCP ways share an address: the connection holds the agent and the way the person chose on the connect page, and the endpoint serves the tools of that way. `Address` (`crates/modules/outside_agents/src/address.rs`) reads and writes all of them; the owner changes the short name ([overview](../outside-agents.md) 2.3).
 - `{origin}` = `webagent_push::public_origin()` (`crates/modules/notifications/push/src/lib.rs:22`): only `V3_PUBLIC_ORIGIN`, never a built-in default.
 - The three POST routes call `access.md`'s check (`caller.rs`, called `outside::bearer` below) before anything else. Every address has a `public(...)` row in the route table, because the app's own sign-in does not run there; the card needs no token at all.
 - `/.well-known/agent-card.json` at the host root stays the app's 404: there are many agents and one host.
@@ -283,7 +283,7 @@ The public card answers without a token. Visitors allowed for A2A (`access.md` s
 The sign-in card is the same for every well-formed agent id except for the address itself, also for an id that does not exist, so it tells nothing about any agent. App-wide switch off or a malformed id: 404.
 ```json
 {"name":"<agent name>","description":"<agent description>","version":"<release version>",
- "supportedInterfaces":[{"url":"{origin}/a/{agent}/a2a","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],
+ "supportedInterfaces":[{"url":"{origin}/a/{short name}/a2a","protocolBinding":"JSONRPC","protocolVersion":"1.0"}],
  "capabilities":{"streaming":true,"pushNotifications":true,"extendedAgentCard":true,
   "extensions":[{"uri":"{origin}/a/extensions/checked-callback/v1","required":false,"description":"Call-back addresses must return a code; see section 8"}]},
  "securitySchemes":{"webagent":{"oauth2SecurityScheme":{"flows":{"authorizationCode":{"authorizationUrl":"...","tokenUrl":"...","refreshUrl":"...","scopes":{"agent":"Use this agent"},"pkceRequired":true}},"oauth2MetadataUrl":"..."}}},
@@ -614,8 +614,8 @@ Each is safe to roll back and leaves the app-wide switch off (`access.md` `outsi
 | # | Content | Needs | Tests | Finished when |
 | --- | --- | --- | --- | --- |
 | P1 | crate, `outside_ask`, `ChatPort` and its root implementation, `Origin` in `send_message`; no route | A3 (with `line_id`), R2 (`run.outside`), H5 label | state table; admission with outside origin: "stop" is asked, busy refused, a repeat with a chat id gives one run, two first messages give two chats; every existing chat test unchanged | an ask made by a test runs and its answer is read back; the app behaves as before |
-| P2 | `/a/{agent}/mcp`: both generations, three tools, text form | A5, H2 (`task_view`) | sections 2, 3, 4, 9, 11 | Inspector and Claude Code get an answer on the dev app; the expected conformance rows pass |
-| P3 | `/a/{agent}/mcp-tools`: list, call, check, cancel, `_conversation` | R5 | section 5; every listed tool is accepted by `start_call` and no other, per level | Claude Code loads a tool's guide and runs a reading tool as visitor, member and administrator |
+| P2 | the MCP address: both generations, three tools, text form | A5, H2 (`task_view`) | sections 2, 3, 4, 9, 11 | Inspector and Claude Code get an answer on the dev app; the expected conformance rows pass |
+| P3 | the same address for `mcp_tools`: list, call, check, cancel, `_conversation` | R5 | section 5; every listed tool is accepted by `start_call` and no other, per level | Claude Code loads a tool's guide and runs a reading tool as visitor, member and administrator |
 | P4 | waiting for the person: text with link, URL elicitation, tasks, `outside_task`. This is `handover.md`'s H6, built once, here | F, H3, H4 | section 6: every capability combination, visitor and account, every answer | an approval from Claude Code and one from claude.ai, and one credential request, are finished by the person, and the caller gets the result without repeating the action |
 | P5 | A2A: cards, send, get, list, cancel, stream, files | P1, A5 | section 7 | `a2a-sdk` script and the tck MUST rows pass |
 | P6 | A2A `AUTH_REQUIRED` | P4, P5 | 7.4, link renewal; opened and lost: a new link after 5 minutes, none before | the same approval through `a2a-sdk` |

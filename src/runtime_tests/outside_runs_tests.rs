@@ -45,6 +45,10 @@ pub(crate) async fn connected_with_token(app: &App, way: Way) -> (Connection, St
     let (store, user) = (&app.store, app.store.current_user_id().to_owned());
     outside_agents::schema(&store.app_pool).await.unwrap();
     switches(app, way, true, true).await;
+    webagent_storage::agent_short_names::rename(&store.app_pool, AGENT, "helper")
+        .await
+        .unwrap()
+        .unwrap();
     let access = store.live_access(&user, AGENT).await.unwrap();
     let account = store.account_by_id(&user).await.unwrap().unwrap();
     let approved = Approved {
@@ -66,7 +70,10 @@ pub(crate) async fn connected_with_token(app: &App, way: Way) -> (Connection, St
         redirect_uri: BACK.into(),
         code_challenge: base64::engine::general_purpose::URL_SAFE_NO_PAD
             .encode(sha2::Sha256::digest(VERIFIER)),
-        resource: webagent_outside_agents::resource_address("https://app.example", AGENT, way),
+        resource: match way {
+            Way::A2a => "https://app.example/a/helper/a2a".into(),
+            Way::McpAgent | Way::McpTools => "https://app.example/a/helper/mcp".into(),
+        },
         visitor_proof: None,
     };
     let code = outside_agents::issue_code(store, &approved, seconds())
@@ -85,7 +92,8 @@ pub(crate) async fn connected_with_token(app: &App, way: Way) -> (Connection, St
     else {
         panic!("the fixture's connection was refused");
     };
-    let standing = outside_agents::check(store, &tokens.access, AGENT, way, seconds()).await;
+    let standing =
+        outside_agents::check(store, &tokens.access, &approved.resource, seconds()).await;
     match standing.unwrap() {
         Some(Standing::Open(connection)) => (*connection, tokens.access),
         other => panic!("not open: {other:?}"),

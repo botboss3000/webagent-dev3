@@ -7,7 +7,7 @@ use crate::{Api, ApiError, App, State};
 use axum::{
     extract::{Path, Query},
     http::StatusCode,
-    routing::{get, post},
+    routing::{get, post, put},
     Extension, Json, Router,
 };
 use serde_json::{json, Value};
@@ -18,6 +18,7 @@ use webagent_accounts_host::AccountsStore;
 use webagent_agents_host_storage::{AgentStorageStoreExt, Recheck};
 use webagent_app_models::ModelsAppExt;
 use webagent_models::catalog_switch::CatalogBlocked;
+use webagent_storage::agent_short_names;
 #[path = "bridge.rs"]
 mod super_bridge;
 async fn principal(app: &App, identity: &Value) -> Result<Principal, ApiError> {
@@ -297,9 +298,11 @@ async fn identity_get(
     } else {
         Value::Null
     };
+    let called = owned["name"].as_str().unwrap_or_default();
+    let short_name = agent_short_names::ensure(&app.store.app_pool, &id, called).await?;
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
-        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
+        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"short_name":short_name,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
         "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"agent_ceiling_tokens":effective.ceiling_tokens,"agent_output_tokens":effective.output_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_percent":effective.merge_percent,"merge_floor_tokens":effective.merge_floor_tokens,"min_fold_tokens":effective.min_fold_tokens,"keep_alive":effective.keep_alive},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_percent":defaults.merge_percent,"merge_floor_tokens":defaults.merge_floor_tokens,"min_fold_tokens":defaults.min_fold_tokens,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy((&store),&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
@@ -766,6 +769,61 @@ async fn identity_put(
     identity_get(State(app.clone()), Extension(identity), Path(id)).await
 }
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShortName {
+    short_name: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Findable {
+    findable: bool,
+}
+
+/// Whether a name typed on the Profile page could be this agent's; nothing is kept.
+async fn check_short_name(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+    Json(body): Json<ShortName>,
+) -> Api {
+    authority(&app, &identity, &id, true).await?;
+    let free = agent_short_names::free(&app.store.app_pool, &id, &body.short_name).await?;
+    Ok(Json(match free {
+        Ok(()) => json!({"free":true}),
+        Err(refused) => json!({"free":false,"reason":refused.text()}),
+    }))
+}
+
+/// A new short name. The links with the old one lead nowhere from now on, and the outside agents
+/// connected through them end at their next request.
+async fn set_short_name(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+    Json(body): Json<ShortName>,
+) -> Api {
+    authority(&app, &identity, &id, true).await?;
+    match agent_short_names::rename(&app.store.app_pool, &id, &body.short_name).await? {
+        Ok(()) => Ok(Json(json!({"short_name":body.short_name}))),
+        Err(refused @ agent_short_names::Refused::Form) => Err(crate::bad(refused.text())),
+        Err(refused) => Err(crate::conflict(refused.text())),
+    }
+}
+
+/// Whether people find the agent by its name when they connect an outside agent.
+async fn set_findable(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+    Json(body): Json<Findable>,
+) -> Api {
+    authority(&app, &identity, &id, true).await?;
+    agent_short_names::set_findable(&app.store.app_pool, &id, body.findable).await?;
+    Ok(Json(json!({"findable":body.findable})))
+}
+
 /// The agent's agent-wide compaction settings as stored (blank values are the app file's),
 /// which each model's row must fit.
 pub(crate) async fn agent_compaction(
@@ -1120,6 +1178,9 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/unarchive", post(unarchive_agent))
         .route("/agents/{id}/identity", get(identity_get).put(identity_put))
         .route("/agents/{id}/review-test", post(try_review))
+        .route("/agents/{id}/short-name", put(set_short_name))
+        .route("/agents/{id}/short-name/check", post(check_short_name))
+        .route("/agents/{id}/findable", put(set_findable))
 }
 
 /// Nested under the authenticated administrator router at its existing URL.

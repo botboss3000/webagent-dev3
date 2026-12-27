@@ -259,14 +259,24 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(Change::OutsideAgentConnected.notice())
     }
 
-    /// Whether the sign-in `auth_key` of `user` confirmed it is them (`POST /auth/reauth`)
-    /// within the last 10 minutes.
+    /// Whether the person behind sign-in `auth_key` of `user` showed it is them within the last
+    /// 10 minutes: by signing in, or by confirming it (`POST /auth/reauth`). Only for connecting
+    /// an outside agent; changes to the account itself always need the confirmation.
     pub async fn confirmed_recently(
         &self,
         user: &str,
         auth_key: &str,
         now: u64,
     ) -> anyhow::Result<bool> {
+        // `authenticated_at` is written only when somebody signs in, never when a sign-in is
+        // issued again (a changed factor) or made by the app (a test or an agent's browser).
+        let record = self.sign_in_record(auth_key).await?.unwrap_or_default();
+        let signed_in = record["authenticated_at"]
+            .as_u64()
+            .is_some_and(|at| record["user_id"] == user && at <= now && now - at < 600);
+        if signed_in {
+            return Ok(true);
+        }
         let now = i64::try_from(now)?;
         crate::account_tokens::reauth_fresh(self.app_pool, user, auth_key, now).await
     }

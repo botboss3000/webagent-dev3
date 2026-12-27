@@ -1,5 +1,5 @@
 //! Codes and tokens: 32 random bytes as hex behind a prefix, stored only as digests.
-use crate::standing::{rights, standing, Rights};
+use crate::standing::{address_leads, rights, standing, Rights};
 use crate::store::{audit, connection_of, digest, end_in, Sealed};
 use anyhow::Result;
 use rand::RngCore;
@@ -132,6 +132,9 @@ pub async fn exchange(
         return Ok(Err(Refusal::InvalidTarget));
     }
     let (user, agent, way) = (&approved.user_id, &approved.agent_id, approved.way);
+    if !address_leads(store, &approved.resource, agent).await? {
+        return Ok(Err(Refusal::InvalidGrant));
+    }
     match rights(store, user, agent, way, &approved.basis).await? {
         Rights::Open => {}
         Rights::Paused(Pause::AppOff) => return Ok(Err(Refusal::Unavailable)),

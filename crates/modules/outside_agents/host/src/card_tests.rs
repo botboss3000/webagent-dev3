@@ -19,10 +19,10 @@ async fn the_card_tells_the_app_switch_the_addresses_and_whether_visitors_come_i
     let card = desk.at(T0).card(AGENT).await.unwrap().unwrap();
     assert_eq!(
         card,
-        json!({"enabled":true,"visitors":true,"addresses":{
-            "a2a":"https://app.example/a/shared_default/a2a",
-            "mcp_agent":"https://app.example/a/shared_default/mcp",
-            "mcp_tools":"https://app.example/a/shared_default/mcp-tools"}})
+        json!({"enabled":true,"visitors":true,"short_name":"helper","findable":false,
+            "addresses":{"common":"https://app.example/mcp",
+                "mcp":"https://app.example/a/helper/mcp",
+                "a2a":"https://app.example/a/helper/a2a"}})
     );
     registration(&desk, "restricted");
     desk.fixture.app_switch(false, 20);
@@ -31,25 +31,26 @@ async fn the_card_tells_the_app_switch_the_addresses_and_whether_visitors_come_i
     let card = door.card(AGENT).await.unwrap().unwrap();
     assert_eq!(
         card,
-        json!({"enabled":false,"visitors":false,"addresses":null})
+        json!({"enabled":false,"visitors":false,"short_name":"helper","findable":false,
+            "addresses":null})
     );
 }
 
 #[tokio::test]
 async fn a_person_is_given_the_addresses_of_the_open_ways_only() {
     let desk = Desk::new().await;
-    let given = |level: &OutsideAccess| -> Option<Value> {
-        desk.at(T0).open_addresses(AGENT, level).unwrap()
+    let given = async |level: &OutsideAccess| -> Option<Value> {
+        desk.at(T0).open_addresses(AGENT, level).await.unwrap()
     };
-    assert_eq!(given(&OutsideAccess::default()), None);
+    assert_eq!(given(&OutsideAccess::default()).await, None);
     let level = OutsideAccess {
         mcp_agent: true,
         ..OutsideAccess::default()
     };
     assert_eq!(
-        given(&level),
-        Some(json!({"mcp_agent":"https://app.example/a/shared_default/mcp"}))
+        given(&level).await,
+        Some(json!({"common":"https://app.example/mcp","mcp":"https://app.example/a/helper/mcp"}))
     );
     desk.fixture.app_switch(false, 20);
-    assert_eq!(given(&level), None);
+    assert_eq!(given(&level).await, None);
 }

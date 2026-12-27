@@ -10,10 +10,11 @@ use webagent_accounts_host::AccountsStore;
 use webagent_outside_agents::{
     Approved, Basis, ClientFacts, Connection, EndReason, Pause, Standing, Way,
 };
+use webagent_storage_host::agent_short_names;
 use webagent_store_host::{store::StoreExt, Store};
 
 pub(crate) const AGENT: &str = "shared_default";
-pub(crate) const RESOURCE: &str = "https://app.example/a/shared_default/mcp";
+pub(crate) const RESOURCE: &str = "https://app.example/a/helper/mcp";
 pub(crate) const VERIFIER: &str = "a-secret-only-the-outside-app-knows-0123456789";
 const BACK: &str = "https://client.example/back";
 const CLIENT: &str = "https://client.example/client.json";
@@ -39,6 +40,8 @@ impl Fixture {
         schema(&store.app_pool).await.unwrap();
         // A second start finds the tables there.
         schema(&store.app_pool).await.unwrap();
+        let named = agent_short_names::rename(&store.app_pool, AGENT, "helper").await;
+        assert_eq!(named.unwrap(), Ok(()));
         let user = store
             .create_user_account("person", "a-fixture-hash-of-enough-length")
             .await
@@ -163,9 +166,7 @@ impl Fixture {
     }
 
     async fn check(&self, token: &str, now: i64) -> Option<Standing> {
-        check(&self.store, token, AGENT, Way::McpAgent, now)
-            .await
-            .unwrap()
+        check(&self.store, token, RESOURCE, now).await.unwrap()
     }
 
     async fn open(&self, token: &str, now: i64) -> Connection {
@@ -247,7 +248,7 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
         ),
         (
             Exchange {
-                resource: "https://app.example/a/shared_default/mcp-tools",
+                resource: "https://app.example/a/other/mcp",
                 ..sent(&code)
             },
             Refusal::InvalidTarget,
@@ -265,17 +266,18 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
     assert_eq!(connection.expires_at, T0 + 1 + 30 * DAY);
     assert_eq!(connection.client, approved.client);
 
-    // Another agent, another way, the wrong kind of token and an old one all look unknown.
-    for (token, agent, way, now) in [
-        (tokens.access.as_str(), "other", Way::McpAgent, T0 + 2),
-        (tokens.access.as_str(), AGENT, Way::McpTools, T0 + 2),
-        (tokens.access.as_str(), AGENT, Way::A2a, T0 + 2),
-        (tokens.refresh.as_str(), AGENT, Way::McpAgent, T0 + 2),
-        (code.as_str(), AGENT, Way::McpAgent, T0 + 2),
-        ("waa_unknown", AGENT, Way::McpAgent, T0 + 2),
-        (tokens.access.as_str(), AGENT, Way::McpAgent, T0 + 3601),
+    // Another address, the wrong kind of token and an old one all look unknown.
+    let access = tokens.access.as_str();
+    for (token, resource, now) in [
+        (access, "https://app.example/a/other/mcp", T0 + 2),
+        (access, "https://app.example/a/helper/a2a", T0 + 2),
+        (access, "https://app.example/mcp", T0 + 2),
+        (tokens.refresh.as_str(), RESOURCE, T0 + 2),
+        (code.as_str(), RESOURCE, T0 + 2),
+        ("waa_unknown", RESOURCE, T0 + 2),
+        (access, RESOURCE, T0 + 3601),
     ] {
-        assert_eq!(check(&f.store, token, agent, way, now).await.unwrap(), None);
+        assert_eq!(check(&f.store, token, resource, now).await.unwrap(), None);
     }
     // An access token renews nothing, and neither does another app or address.
     assert_eq!(
@@ -294,7 +296,7 @@ async fn a_code_gives_one_connection_for_one_agent_and_way() {
     let other_way = Refresh {
         token: &tokens.refresh,
         client_id: CLIENT,
-        resource: Some("https://app.example/a/shared_default/a2a"),
+        resource: Some("https://app.example/a/helper/a2a"),
     };
     assert_eq!(
         refused(refresh(&f.store, &other_way, T0 + 3).await.unwrap()),
@@ -667,7 +669,7 @@ async fn connections_survive_a_restart_and_old_rows_go() {
 
     let again = Store::open(f.root.path()).await.unwrap();
     schema(&again.app_pool).await.unwrap();
-    let standing = check(&again, &tokens.access, AGENT, Way::McpAgent, T0 + 1)
+    let standing = check(&again, &tokens.access, RESOURCE, T0 + 1)
         .await
         .unwrap();
     assert!(matches!(standing, Some(Standing::Open(_))));
@@ -705,4 +707,37 @@ async fn connections_survive_a_restart_and_old_rows_go() {
         .await
         .unwrap()
         .is_some());
+}
+
+#[tokio::test]
+async fn a_new_short_name_ends_what_was_connected_at_the_old_address() {
+    let f = Fixture::new().await;
+    let common = Approved {
+        resource: "https://app.example/mcp".into(),
+        ..f.approved().await
+    };
+    let late = issue_code(&f.store, &f.approved().await, T0).await.unwrap();
+    let (tokens, connection) = f.connect(T0).await;
+    let code = issue_code(&f.store, &common, T0).await.unwrap();
+    let sent = Exchange {
+        resource: &common.resource,
+        ..sent(&code)
+    };
+    let kept = given(exchange(&f.store, &sent, T0).await.unwrap());
+
+    let renamed = agent_short_names::rename(&f.store.app_pool, AGENT, "other-name").await;
+    assert_eq!(renamed.unwrap(), Ok(()));
+    let ended = Some(Standing::Ended(EndReason::AddressChanged));
+    assert_eq!(f.check(&tokens.access, T0 + 1).await, ended);
+    assert_eq!(
+        f.ended(&connection.id).await,
+        Some(EndReason::AddressChanged)
+    );
+    assert_eq!(
+        refused(f.collect(&late, T0 + 1).await),
+        Refusal::InvalidGrant
+    );
+    // The common address names no agent, so its connections go on.
+    let standing = check(&f.store, &kept.access, &common.resource, T0 + 1).await;
+    assert!(matches!(standing.unwrap(), Some(Standing::Open(_))));
 }

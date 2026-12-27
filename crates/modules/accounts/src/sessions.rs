@@ -91,13 +91,13 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await?
             .checked_mul(86400)
             .ok_or_else(|| anyhow::anyhow!("Session duration overflow"))?;
-        self.issue_versioned_session(
+        self.issue_record(
             proof.identity(),
             proof.generation(),
             now,
             user_agent,
             duration,
-            None,
+            json!({"methods": ["password"], "authenticated_at": now}),
         )
         .await
     }

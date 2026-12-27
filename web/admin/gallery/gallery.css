@@ -130,6 +130,15 @@
   }
 }
 
+.g-connect-starts {
+  margin: 12px 0;
+}
+
+.g-connect-starts [aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
 /* Inside the app's panel the shell already pads the page, so the gallery adds none of its own. */
 .gallery-page.gallery-page-panel {
   padding: 0;

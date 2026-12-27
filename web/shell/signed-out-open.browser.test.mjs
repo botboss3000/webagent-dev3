@@ -30,6 +30,7 @@ const server = createServer(async (request, response) => {
   const json = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
   if (url.pathname.startsWith('/api/')) {
     apiCalls.push(`${request.method} ${url.pathname}`);
+    if (url.pathname === '/api/v3/agent-names/basil-ember') return json(200, { id: 'agent-' + '0a1b2c3d'.repeat(4) });
     if (url.pathname === '/api/v3/auth/setup-status') return json(200, { initialized: true });
     if (url.pathname === '/api/v3/auth/access-mode') return json(200, { access_mode: 'public_registered', guest_access: true, onboarding_agent: 'shared_default' });
     if (url.pathname === '/api/v3/auth/guest-login') {
@@ -122,6 +123,22 @@ test('a shared /app#/chat/<agent> link opens that agent\'s chat', LIMIT, async (
   assert.equal(await drawerOpen(), true, 'the reason for a sign-out opens the drawer');
   await page.getByText('Signed out after too many wrong tries').waitFor();
   await closePage(page);
+});
+
+// A link with a short name is looked up once; an id is used as it is, and an unknown name too.
+test('a shared link with a short name opens the agent it names', LIMIT, async () => {
+  guest = false;
+  const id = 'agent-' + '0a1b2c3d'.repeat(4);
+  for (const [name, expected, lookups] of [['basil-ember', id, 1], [id, id, 0], ['shared_default', 'shared_default', 0], ['nobody-here', 'nobody-here', 1]]) {
+    apiCalls.length = 0;
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    page.setDefaultTimeout(8000);
+    await page.goto(`http://127.0.0.1:${server.address().port}/app#/chat/${name}`);
+    await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+    assert.equal(await page.evaluate(() => window.__webagentChatAgent), expected);
+    assert.equal(apiCalls.filter((call) => call.includes('/agent-names/')).length, lookups, name);
+    await closePage(page);
+  }
 });
 
 for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {

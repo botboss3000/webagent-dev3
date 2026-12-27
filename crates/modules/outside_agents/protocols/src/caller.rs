@@ -12,13 +12,13 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 use webagent_access::identity::{CredentialKind, Identity};
 use webagent_access::outside_access::Settings;
-use webagent_access::{valid_agent_id, Principal};
+use webagent_access::Principal;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_access::request_limits::{client_from, outside_refused, stream_slot, StreamSlot};
 use webagent_app_state::App;
 use webagent_host_core::{now, ApiError};
-use webagent_outside_agents::{Connection, Pause, Standing, Way};
+use webagent_outside_agents::{Address, Connection, Pause, Standing};
 use webagent_outside_agents_host_storage::{standing::check, still_open, store::connection};
 
 /// An outside agent whose request was let in.
@@ -126,13 +126,10 @@ fn origin_allowed(headers: &HeaderMap) -> bool {
         .is_none_or(|origin| origin.as_bytes().starts_with(b"https://"))
 }
 
-/// Where an app without a valid token signs in for `agent` and `way` (RFC 9728). The agent need
-/// not exist: the answer does not tell.
-fn challenge(origin: &str, agent: &str, way: Way, sent: bool) -> String {
-    let document = format!(
-        "{origin}/.well-known/oauth-protected-resource/a/{agent}/{}",
-        way.path()
-    );
+/// Where an app without a valid token signs in for the path of an address (RFC 9728). Its agent
+/// need not exist: the answer does not tell.
+fn challenge(origin: &str, path: &str, sent: bool) -> String {
+    let document = format!("{origin}/.well-known/oauth-protected-resource/{path}");
     let error = if sent {
         ", error=\"invalid_token\""
     } else {
@@ -141,17 +138,16 @@ fn challenge(origin: &str, agent: &str, way: Way, sent: bool) -> String {
     format!("Bearer resource_metadata=\"{document}\", scope=\"agent\"{error}")
 }
 
-/// Let in the request `parts` to the address of `agent` and `way`. `origin` is this
+/// Let in the request `parts` to `address`; none is a path that names no possible agent. `origin` is this
 /// installation's public address (`webagent_push::public_origin`).
 pub(crate) async fn caller(
     app: &App,
     origin: Option<&str>,
     parts: &Parts,
-    agent: &str,
-    way: Way,
+    address: Option<&Address>,
 ) -> Result<Caller, Refusal> {
     let settings = Settings::live(&app.store.read_access_policy()?);
-    let Some(origin) = origin.filter(|_| settings.enabled && valid_agent_id(agent)) else {
+    let (Some(origin), Some(address)) = (origin.filter(|_| settings.enabled), address) else {
         return Err(Refusal::Off);
     };
     if !origin_allowed(&parts.headers) {
@@ -159,10 +155,12 @@ pub(crate) async fn caller(
     }
     let sent = bearer(&parts.headers);
     let standing = match sent {
-        Some(token) => check(&app.store, token, agent, way, time()).await?,
+        Some(token) => check(&app.store, token, &address.url(origin), time()).await?,
         None => None,
     };
-    let connection = match closed(standing, || challenge(origin, agent, way, sent.is_some())) {
+    let connection = match closed(standing, || {
+        challenge(origin, &address.path(), sent.is_some())
+    }) {
         Ok(connection) => connection,
         Err(refusal) => {
             // Only failures count against the address: hosted assistants share theirs.
@@ -180,7 +178,7 @@ pub(crate) async fn caller(
 
     let own = as_person(app, &connection)
         .await?
-        .ok_or_else(|| Refusal::SignIn(challenge(origin, agent, way, true)))?;
+        .ok_or_else(|| Refusal::SignIn(challenge(origin, &address.path(), true)))?;
     Ok(Caller {
         app: own,
         connection,
@@ -278,7 +276,9 @@ impl Caller {
         let connection = &self.connection;
         let standing = still_open(&self.app.store, &connection.id, time()).await?;
         closed(Some(standing), || {
-            challenge(&self.origin, &connection.agent_id, connection.way, true)
+            let address = Address::of_resource(&connection.resource);
+            let path = address.map(|address| address.path()).unwrap_or_default();
+            challenge(&self.origin, &path, true)
         })
         .map(|_| ())
     }

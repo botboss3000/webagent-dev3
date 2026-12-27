@@ -1,8 +1,7 @@
 //! The sign-in request an outside agent's app puts into the person's browser (RFC 6749, 7636,
 //! 8707, 9207). What names the app, the way back or the agent is never answered by a redirect:
 //! until all three are checked, the address to return to is only a claim.
-use crate::address::{resource_address, resource_of_address};
-use crate::Way;
+use crate::address::Address;
 use url::Url;
 
 /// Longest query read, in bytes.
@@ -17,9 +16,8 @@ const CHALLENGE: usize = 43;
 pub struct Asked {
     pub client_id: String,
     pub redirect_uri: String,
-    pub agent_id: String,
-    pub way: Way,
-    /// The address of that agent and way, in its one form.
+    pub address: Address,
+    /// That address in its one form.
     pub resource: String,
     pub state: Option<String>,
     /// What the app sent wrong, answered at its own address once that is checked.
@@ -73,7 +71,7 @@ impl Asked {
         let client_id = take("client_id").ok_or(Unreadable::Client)?;
         let redirect_uri = take("redirect_uri").ok_or(Unreadable::ReturnAddress)?;
         let resource = take("resource").ok_or(Unreadable::Resource)?;
-        let (agent_id, way) = resource_of_address(origin, &resource).ok_or(Unreadable::Resource)?;
+        let address = Address::of_url(origin, &resource).ok_or(Unreadable::Resource)?;
         let state = take("state");
         if state.as_ref().is_some_and(|state| state.len() > MAX_STATE) {
             return Err(Unreadable::Query);
@@ -94,9 +92,8 @@ impl Asked {
         Ok(Self {
             client_id,
             redirect_uri,
-            way,
-            resource: resource_address(origin, &agent_id, way),
-            agent_id,
+            resource: address.url(origin),
+            address,
             state,
             code_challenge,
         })
@@ -151,15 +148,12 @@ mod tests {
     }
 
     #[test]
-    fn a_request_names_one_agent_and_one_way() {
+    fn a_request_names_one_address() {
         let loud = [("resource", "HTTPS://APP.example/a/helper/mcp")];
         let asked = Asked::read(&query(&loud), ORIGIN).unwrap();
         assert_eq!(asked.resource, "https://app.example/a/helper/mcp");
         let asked = Asked::read(&format!("?{}", query(&[])), ORIGIN).unwrap();
-        assert_eq!(
-            (asked.agent_id.as_str(), asked.way),
-            ("helper", Way::McpAgent)
-        );
+        assert_eq!(asked.address, Address::Mcp("helper".into()));
         assert_eq!(asked.state.as_deref(), Some("a b&c"));
         assert!(asked.code_challenge.is_ok());
         // Unknown fields are left alone.

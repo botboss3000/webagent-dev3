@@ -100,7 +100,7 @@ The two settings `ask_for_administrator_writes` and `ask_for_tools` are dropped 
 
 ## 5. Starting a call: `start_call`
 
-**Built (R5)** in `crates/modules/outside_agents/run` (`webagent-outside-run`); called by the address `/a/{agent}/mcp-tools` (P3, `protocols.md` 5). Where it differs from the text of sections 5, 7 and 8:
+**Built (R5)** in `crates/modules/outside_agents/run` (`webagent-outside-run`); called by the MCP address for a connection of the way `mcp_tools` (P3, `protocols.md` 5). Where it differs from the text of sections 5, 7 and 8:
 
 - `start_call(app, tools, from, chat, tool, args)` takes the live `Connection` instead of a `Caller`. `tools` is a `ToolPort`: the list of tools and the stop of one run come from the app
   (`crates/modules/chat/host/api/outside_calls_port.rs`), because neither the engine's host side nor the run commands are a crate this one may depend on.

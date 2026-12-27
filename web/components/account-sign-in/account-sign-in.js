@@ -55,9 +55,10 @@ function forgotPassword() {
  * The sign-in and create-account form in one: `register` opens it on Create account. A finished
  * sign-in reloads the page (or calls `onSignedIn(register)`), and one that would leave guest chats
  * behind asks first. `forgot` adds "Forgot password?"; `onMode(register)` hears a switch. Returns
- * {element, setRegister(on), say(text)}; `say` shows a line under the form.
+ * {element, setRegister(on), say(text)}; `say` shows a line under the form. `sample(username)` stands in
+ * for the server in a demonstration: nothing is asked or sent.
  */
-export function createAccountSignIn({ register: startRegister = false, forgot = false, onMode = null, onSignedIn = () => window.location.reload() } = {}) {
+export function createAccountSignIn({ register: startRegister = false, forgot = false, onMode = null, sample = null, onSignedIn = () => window.location.reload() } = {}) {
   const box = element('div', 'account-sign-in');
   const list = createConfigList(box, { label: 'Sign in', plain: true });
   let register = false;
@@ -108,7 +109,7 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
   // No username field: the sidebar field is not marked for passkey autofill, so a background
   // request would bring nothing, use the passkey allowance all visitors share on every page view,
   // and block the passkey second step in Chrome and Edge. A challenge is asked only on a press.
-  mountPasskeyLogin(passkey, said, null, () => onSignedIn(false));
+  if (!sample) mountPasskeyLogin(passkey, said, null, () => onSignedIn(false));
   function setRegister(on) {
     if (register === on) return;
     register = on;
@@ -131,7 +132,7 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
     // The passkey button signs in also while the form shows Create account, so it asks there too.
     const button = event.target.closest('.account-sign-in-passkey')
       || (!register && event.target.closest('.cfr-form-bar .ac-btn-primary'));
-    if (approved || !button) return;
+    if (approved || sample || !button) return;
     event.preventDefault();
     event.stopPropagation();
     if (asking) return;
@@ -149,6 +150,7 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
   async function submit(values) {
     {
       if (register && values.password !== values.repeat_password) throw Error(MISMATCH);
+      if (sample) return void sample(String(values.username || '').trim());
       const body = { username: String(values.username || '').trim(), password: values.password || '' };
       const response = await fetch(`/api/v3/auth/${register ? 'register' : 'login'}`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
