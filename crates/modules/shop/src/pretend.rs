@@ -51,8 +51,24 @@ pub(crate) struct Pretend {
     pub busy: Option<&'static str>,
     /// Cart calls answer with this status instead (401, 403, 404, 409 ...).
     pub cart_status: Option<u16>,
+    /// The Shopify app lacks the read orders permission.
+    pub deny_orders: bool,
+    /// The Shopify app may not read customers' email (protected customer data).
+    pub unapproved_email: bool,
+    /// The WooCommerce REST API route is missing (plain permalinks).
+    pub no_rest: bool,
     carts: Mutex<HashMap<String, Vec<(u64, u32, Option<u64>)>>>,
 }
+
+/// The pretend shop's orders: number, email and Shopify financial status.
+pub const ORDERS: &[(&str, &str, &str, &str)] = &[
+    // Shopify name, WooCommerce id, email, Shopify financial status.
+    ("#1001", "1001", "ann@example.com", "PAID"),
+    ("#10011", "10011", "bob@example.com", "PARTIALLY_REFUNDED"),
+    ("ACME2002-EU", "", "cat@example.com", "PAID"),
+    // The shop gave no email for this order.
+    ("#3003", "3003", "", "PAID"),
+];
 
 impl Pretend {
     pub(crate) fn new(kind: Kind) -> Self {
@@ -78,6 +94,9 @@ impl Pretend {
             deny_discounts: false,
             busy: None,
             cart_status: None,
+            deny_orders: false,
+            unapproved_email: false,
+            no_rest: false,
             codes: vec![("SAVE5".into(), 500)],
             secret: "right".into(),
             seen: Mutex::new(Vec::new()),
@@ -140,7 +159,40 @@ impl Pretend {
             })
         };
         let mut data = json!({"shop": {"currencyCode": "EUR"}});
-        if query.contains("codeDiscountNodeByCode") {
+        if query.contains("orders(") {
+            if self.deny_orders {
+                return Self::answer(
+                    200,
+                    &json!({"errors": [{"message": "Access denied",
+                    "extensions": {"code": "ACCESS_DENIED"}}]}),
+                );
+            }
+            // Shopify's search finds by name, also near misses; our code picks the exact one.
+            let q = vars["q"].as_str().unwrap();
+            let term = crate::orders::plain_number(q.trim_start_matches("name:"));
+            let nodes: Vec<Value> = ORDERS
+                .iter()
+                .filter(|order| crate::orders::plain_number(order.0).contains(&term))
+                .map(|(name, _, email, refund)| json!({
+                    "name": name,
+                    "email": if self.unapproved_email || email.is_empty() { Value::Null } else { json!(email) },
+                    "cancelledAt": null, "closed": false,
+                    "displayFinancialStatus": refund, "displayFulfillmentStatus": "FULFILLED",
+                    "shippingAddress": {"address1": "1 Secret Street"}, "phone": "+15550100",
+                    "lineItems": {"nodes": [{"name": "Blue mug", "quantity": 2}]},
+                    "fulfillments": [{"trackingInfo": [{"company": "Post", "number": "TRACK1",
+                        "url": "https://track.example.com/TRACK1"}]}],
+                }))
+                .collect();
+            if self.unapproved_email {
+                return Self::answer(
+                    200,
+                    &json!({"data": {"orders": {"nodes": nodes}},
+                    "errors": [{"message": "This app is not approved to use the email field."}]}),
+                );
+            }
+            data["orders"] = json!({"nodes": nodes});
+        } else if query.contains("codeDiscountNodeByCode") {
             if self.deny_discounts {
                 return Self::answer(
                     200,
@@ -241,7 +293,45 @@ impl Pretend {
                "currency_code": "EUR", "currency_minor_unit": 2}})
     }
 
+    fn woo_order(&self, request: &Request, number: &str) -> Answer {
+        use base64::Engine as _;
+        let key = base64::engine::general_purpose::STANDARD.encode(format!("id:{}", self.secret));
+        let sent = request
+            .headers
+            .get("authorization")
+            .and_then(|v| v.to_str().ok());
+        if sent != Some(format!("Basic {key}").as_str()) {
+            return Self::answer(401, &json!({"code": "woocommerce_rest_cannot_view"}));
+        }
+        if self.no_rest {
+            return Self::answer(404, &json!({"code": "rest_no_route"}));
+        }
+        match ORDERS
+            .iter()
+            .find(|order| !order.1.is_empty() && order.1 == number)
+        {
+            // A shop that ignores `_fields` sends the whole billing block; it must stay unread.
+            Some((_, number, email, refund)) => Self::answer(
+                200,
+                &json!({
+                    "id": number.parse::<u64>().unwrap(), "number": number,
+                    "status": if *refund == "PARTIALLY_REFUNDED" { "completed" } else { "processing" },
+                    "billing": {"email": email, "address_1": "1 Secret Street", "phone": "+15550100"},
+                    "line_items": [{"name": "Blue mug", "quantity": 2}],
+                    "refunds": if *refund == "PARTIALLY_REFUNDED" { json!([{"total": "-5.00"}]) } else { json!([]) },
+                }),
+            ),
+            None => Self::answer(
+                404,
+                &json!({"code": "woocommerce_rest_shop_order_invalid_id"}),
+            ),
+        }
+    }
+
     fn woo(&self, request: &Request) -> Answer {
+        if let Some(number) = request.url.path().strip_prefix("/wp-json/wc/v3/orders/") {
+            return self.woo_order(request, number);
+        }
         let path = request
             .url
             .path()

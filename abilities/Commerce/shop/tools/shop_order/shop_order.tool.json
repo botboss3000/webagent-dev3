@@ -1,0 +1,30 @@
+{
+  "name": "shop_order",
+  "description": "Tell a customer the status of their own order in the agent's shop: state, payment, refund and delivery. Needs the exact order number and the order's email address, unless the person is signed in with that address verified, who also sees items and tracking. Read only.",
+  "effect": "read",
+  "task": "exempt",
+  "owner_tier": ["plus", "administrator"],
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "order_number": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9#-]{1,30}$",
+        "description": "The order number exactly as the customer gave it, such as 1001, #1001 or ACME1001-EU: letters, digits, # and -, at most 30 characters."
+      },
+      "email": {
+        "type": "string",
+        "minLength": 3,
+        "maxLength": 254,
+        "description": "The email address the customer used for the order. Leave out when they are signed in with it verified."
+      }
+    },
+    "required": ["order_number"],
+    "additionalProperties": false
+  }
+}

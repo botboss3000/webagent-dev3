@@ -3937,8 +3937,11 @@ name = "webagent-shop"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "base64 0.22.1",
+ "hex",
  "serde",
  "serde_json",
+ "sha2",
  "tokio",
  "url",
  "webagent-host-core",

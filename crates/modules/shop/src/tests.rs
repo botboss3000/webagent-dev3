@@ -354,3 +354,198 @@ async fn woocommerce_cart_refusals_are_told_apart() {
         .unwrap();
     assert!(!quote.code_in_link && quote.code_unchecked && !quote.payment_link.contains("SAVE5"));
 }
+
+fn shown(found: crate::orders::Found) -> crate::orders::Order {
+    match found {
+        crate::orders::Found::Shown(order) => order,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn both_shops_show_an_order_only_to_its_own_address() {
+    use crate::orders::{order, Found};
+    for kind in KINDS {
+        let pretend = Pretend::new(kind);
+        let shop = shop(kind, "right");
+        let short = shown(
+            order(&pretend, &shop, "1001", Some("ann@example.com"), None)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(short.refund, "none", "{kind:?}");
+        assert!(
+            short.items.is_none() && short.tracking.is_none(),
+            "{kind:?}"
+        );
+        let full = shown(
+            order(&pretend, &shop, "#1001", None, Some("ann@example.com"))
+                .await
+                .unwrap(),
+        );
+        assert_eq!(full.items.as_ref().unwrap()[0].name, "Blue mug", "{kind:?}");
+        // The same nothing for an unknown number, a wrong address and a near-miss number.
+        for (number, asked) in [
+            ("999", "ann@example.com"),
+            ("1001", "bob@example.com"),
+            ("100", "ann@example.com"),
+        ] {
+            let none = order(&pretend, &shop, number, Some(asked), None)
+                .await
+                .unwrap();
+            assert_eq!(none, Found::NoMatch, "{kind:?} {number} {asked}");
+        }
+        let partly = shown(
+            order(&pretend, &shop, "10011", Some("bob@example.com"), None)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(partly.refund, "partly refunded", "{kind:?}");
+        // An order the shop gave no email for: not the customer's mistake.
+        let no_email = order(&pretend, &shop, "3003", Some("ann@example.com"), None)
+            .await
+            .unwrap();
+        assert_eq!(no_email, Found::NoEmail, "{kind:?}");
+        // Never an address or phone, even when the shop sends them.
+        let text = serde_json::to_string(&full).unwrap();
+        assert!(
+            !text.contains("Secret Street") && !text.contains("5550100"),
+            "{kind:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_shopify_number_with_a_prefix_or_suffix_is_found_as_the_customer_types_it() {
+    use crate::orders::order;
+    let pretend = Pretend::new(Kind::Shopify);
+    let shopify = shop(Kind::Shopify, "right");
+    for typed in ["ACME2002-EU", "acme2002eu", "#ACME2002-EU"] {
+        let found = shown(
+            order(&pretend, &shopify, typed, Some("cat@example.com"), None)
+                .await
+                .unwrap(),
+        );
+        assert_eq!(found.number, "ACME2002-EU", "{typed}");
+    }
+    let sent =
+        String::from_utf8(pretend.seen.lock().unwrap().last().unwrap().body.clone()).unwrap();
+    assert!(sent.contains("name:#ACME2002-EU"));
+    // WooCommerce finds orders by id only: a lettered number is no match.
+    let woo = Pretend::new(Kind::Woocommerce);
+    let none = order(
+        &woo,
+        &shop(Kind::Woocommerce, "right"),
+        "ACME2002-EU",
+        Some("cat@example.com"),
+        None,
+    )
+    .await;
+    assert_eq!(none.unwrap(), crate::orders::Found::NoMatch);
+}
+
+#[tokio::test]
+async fn order_requests_ask_for_no_address_and_woocommerce_needs_its_read_key() {
+    use crate::orders::order;
+    let pretend = Pretend::new(Kind::Shopify);
+    order(
+        &pretend,
+        &shop(Kind::Shopify, "right"),
+        "1001",
+        Some("ann@example.com"),
+        None,
+    )
+    .await
+    .unwrap();
+    let sent =
+        String::from_utf8(pretend.seen.lock().unwrap().last().unwrap().body.clone()).unwrap();
+    assert!(sent.contains("name:#1001"));
+    for field in ["shippingAddress", "billingAddress", "phone", "customer"] {
+        assert!(!sent.contains(field), "{field}");
+    }
+    let pretend = Pretend::new(Kind::Woocommerce);
+    order(
+        &pretend,
+        &shop(Kind::Woocommerce, "right"),
+        "1001",
+        Some("ann@example.com"),
+        None,
+    )
+    .await
+    .unwrap();
+    let request = pretend.seen.lock().unwrap().last().unwrap().clone();
+    let fields = request
+        .url
+        .query_pairs()
+        .find(|(k, _)| k == "_fields")
+        .unwrap()
+        .1
+        .into_owned();
+    assert!(
+        !fields.contains("address")
+            && !fields.contains("phone")
+            && fields.contains("billing.email")
+    );
+    let wrong = order(
+        &pretend,
+        &shop(Kind::Woocommerce, "wrong"),
+        "1001",
+        Some("ann@example.com"),
+        None,
+    )
+    .await;
+    assert_eq!(wrong.unwrap_err(), Problem::Refused);
+    let no_key = Shop {
+        client_id: String::new(),
+        client_secret: String::new(),
+        ..shop(Kind::Woocommerce, "")
+    };
+    assert!(matches!(
+        order(&pretend, &no_key, "1001", None, Some("ann@example.com")).await,
+        Err(Problem::Permission(_))
+    ));
+}
+
+#[tokio::test]
+async fn shop_side_order_problems_are_the_owners_not_a_failed_try() {
+    use crate::orders::order;
+    let mut pretend = Pretend::new(Kind::Shopify);
+    pretend.deny_orders = true;
+    let problem = order(
+        &pretend,
+        &shop(Kind::Shopify, "right"),
+        "1001",
+        Some("ann@example.com"),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(problem.to_string().contains("read orders"));
+    let mut pretend = Pretend::new(Kind::Shopify);
+    pretend.unapproved_email = true;
+    let problem = order(
+        &pretend,
+        &shop(Kind::Shopify, "right"),
+        "1001",
+        Some("ann@example.com"),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(
+        problem.to_string().contains("Protected customer data"),
+        "{problem}"
+    );
+    let mut pretend = Pretend::new(Kind::Woocommerce);
+    pretend.no_rest = true;
+    let problem = order(
+        &pretend,
+        &shop(Kind::Woocommerce, "right"),
+        "1001",
+        Some("ann@example.com"),
+        None,
+    )
+    .await
+    .unwrap_err();
+    assert!(problem.to_string().contains("permalinks"), "{problem}");
+}

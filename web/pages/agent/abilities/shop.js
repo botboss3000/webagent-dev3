@@ -22,12 +22,14 @@ const field = (name, control, ...hints) => {
 const steps = {
   shopify: [
     'In Shopify, open the Dev Dashboard and create an app in your own organization.',
-    'Give it access to read products and read discounts, then install it on your shop.',
+    'Give it access to read products, read discounts and read orders, then install it on your shop.',
+    'For order status questions: in the app\'s Settings, Access requests, "Protected customer data access", request the email field (custom apps get it at once).',
     'Type your shop\'s .myshopify.com address and copy the app\'s client ID and secret into the fields below, then save and test.',
   ],
   woocommerce: [
     'Your shop needs WooCommerce 10.0 or later (it makes the payment links).',
     'Selling needs no key: type the shop\'s address below and save.',
+    'For order status questions, add a read-only REST API key: WooCommerce > Settings > Advanced > REST API > Add key, permission Read. Copy its consumer key and secret below.',
   ],
 };
 
@@ -39,7 +41,9 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
   const loading = node('p', 'ac-hint', 'Loading the shop connection…');
   const body = node('div');
   panel.append(node('h4', '', 'Shop connection'), intro, loading, body);
-  const editable = canManage === true && !levelId;
+  // The connection is the agent's own, the same at every capability level: the page always has a
+  // level picked (Operator by default), so the level never locks it. The server checks who may edit.
+  const editable = canManage === true;
   const base = scope + '/shop';
   let revision = null, busy = false;
   // The one place the result of Save, Test and Remove is shown and announced, beside them.
@@ -80,10 +84,10 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
     const clientId = input('Shopify client ID', '');
     const secret = input('Shopify client secret', '', 'password'); secret.autocomplete = 'new-password';
     const keys = node('div');
-    keys.append(field('Client ID', clientId),
-      field('Client secret', secret, node('p', 'ac-hint', (current?.has_secret
-        ? 'A secret is stored and is never shown again. Leave both fields empty to keep it; a new address needs it again.'
-        : 'Stored privately and never shown again.'))));
+    const idField = field('Client ID', clientId);
+    const keyHint = node('p', 'ac-hint');
+    const secretField = field('Client secret', secret, keyHint);
+    keys.append(idField, secretField);
     const codes = input('Codes the agent may offer', (current?.offered_codes || []).join(', '));
     const enabled = node('input'); enabled.type = 'checkbox'; enabled.checked = current ? current.enabled : true;
     const on = node('label', 'v3-shop-on');
@@ -92,19 +96,33 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
     const showSteps = () => {
       const shopify = kind.value === 'shopify';
       how.replaceChildren(...steps[kind.value].map(text => node('li', '', text)));
-      keys.hidden = !shopify; keys.style.display = shopify ? '' : 'none';
+      // Shopify needs its app's keys; WooCommerce takes an optional read-only key for orders.
+      idField.querySelector('label').textContent = shopify ? 'Client ID' : 'REST API consumer key (optional, read only)';
+      secretField.querySelector('label').textContent = shopify ? 'Client secret' : 'REST API consumer secret (optional)';
+      clientId.setAttribute('aria-label', shopify ? 'Shopify client ID' : 'WooCommerce consumer key');
+      secret.setAttribute('aria-label', shopify ? 'Shopify client secret' : 'WooCommerce consumer secret');
+      // A key belongs to the software and address it was made for.
+      const stored = current?.has_secret && current.kind === kind.value;
+      keyHint.textContent = shopify
+        ? (stored ? 'A secret is stored and is never shown again. Leave both fields empty to keep it; a new address needs it again.'
+          : 'Both are needed. Stored privately; the secret is never shown again.')
+        : (stored ? 'A key is stored and is never shown again. Leave both fields empty to keep it; a new address needs it again.'
+          : 'Both or neither. Only order status questions use them; selling needs no key. Stored privately and never shown again.');
       address.placeholder = shopify ? 'https://your-shop.myshopify.com' : 'https://your-shop.example.com';
       addressHint.textContent = shopify
         ? 'Your shop\'s own Shopify address, ending in .myshopify.com (not your own domain), so the secret only goes to Shopify.'
         : 'The address of your WordPress site with WooCommerce.';
     };
-    kind.onchange = showSteps; showSteps();
+    // Switching the software empties both key fields, so a key typed for one is never sent
+    // and stored for the other.
+    kind.onchange = () => { clientId.value = ''; secret.value = ''; showSteps(); };
+    showSteps();
     const save = button('Save connection', 'ac-btn-primary');
     save.onclick = () => {
       const payload = { expected_revision: revision, connection: {
         kind: kind.value, address: address.value.trim(), enabled: enabled.checked,
         offered_codes: codes.value.split(',').map(code => code.trim()).filter(Boolean) } };
-      if (kind.value === 'shopify' && (clientId.value || secret.value)) {
+      if (clientId.value || secret.value) {
         payload.client_id = clientId.value.trim(); payload.client_secret = secret.value.trim();
       }
       secret.value = '';
@@ -133,7 +151,9 @@ export function buildShopControls({ ability, request, scope, canManage, levelId 
     try {
       const data = await request(base);
       loading.remove(); render(data);
-      if (!editable) intro.after(node('p', 'ac-hint', 'Only the agent\'s owner or an operator can change the shop connection.'));
+      intro.after(node('p', 'ac-hint', editable
+        ? 'One connection for the whole agent: it is the same at every level.'
+        : 'Only the agent\'s owner or an operator can change the shop connection.'));
     } catch { loading.textContent = 'Only the agent\'s owner or an operator can see the shop connection.'; }
   };
   queueMicrotask(load);

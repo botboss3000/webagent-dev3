@@ -134,26 +134,24 @@ async fn save(
     let offered_codes = connection::codes(&body.connection.offered_codes).map_err(bad)?;
     let new_secret = match (kind, body.client_id, body.client_secret) {
         (_, None, None) => None,
-        (Kind::Shopify, Some(id), Some(secret)) if plain(&id, 200) && plain(&secret, 500) => {
-            Some((
-                webagent_host_core::uuid(),
-                Secret {
-                    agent_id: agent.clone(),
-                    kind,
-                    host: host.clone(),
-                    client_id: id,
-                    client_secret: secret,
-                },
-            ))
-        }
+        // Shopify: the app's client id and secret. WooCommerce: an optional read-only REST
+        // API key (consumer key and secret), used only for order look-ups.
+        (_, Some(id), Some(secret)) if plain(&id, 200) && plain(&secret, 500) => Some((
+            webagent_host_core::uuid(),
+            Secret {
+                agent_id: agent.clone(),
+                kind,
+                host: host.clone(),
+                client_id: id,
+                client_secret: secret,
+            },
+        )),
         (Kind::Shopify, _, _) => {
             return Err(bad("Give the Shopify app's client ID and secret together."))
         }
-        (Kind::Woocommerce, _, _) => {
-            return Err(bad(
-                "Selling from WooCommerce needs no key; leave the key fields empty.",
-            ))
-        }
+        (Kind::Woocommerce, _, _) => return Err(bad(
+            "Give the WooCommerce REST API consumer key and secret together, or leave both empty.",
+        )),
     };
     let agent_store = app.store.for_agent(&agent).await?;
     let before = storage::catalog(&agent_store, &agent).await?;

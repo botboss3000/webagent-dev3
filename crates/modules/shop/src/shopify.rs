@@ -19,6 +19,8 @@ pub const API_VERSION: &str = "2026-10";
 /// A token is renewed this long before Shopify says it ends.
 const EARLY: Duration = Duration::from_secs(600);
 const PRODUCTS_DENIED: &str = "The shop's app lacks the \"read products\" permission; the owner adds it in Shopify's Dev Dashboard and installs the app again.";
+const ORDERS_DENIED: &str = "The shop's app lacks the \"read orders\" permission; the owner adds it in Shopify's Dev Dashboard and installs the app again.";
+const EMAIL_DENIED: &str = "The shop's app may not read customers' email addresses, which order look-ups compare: the owner requests \"Protected customer data access\" with the email field in Shopify's Dev Dashboard (the app's Settings, Access requests).";
 const DISCOUNTS_DENIED: &str = "The shop's app lacks the \"read discounts\" permission; the owner adds it in Shopify's Dev Dashboard and installs the app again.";
 
 /// Tokens by secret reference, each with when it must be renewed. Only this process sees them.
@@ -121,8 +123,19 @@ async fn graphql(
                 .iter()
                 .any(|e| e["extensions"]["code"] == "ACCESS_DENIED")
         });
+        // Protected customer data the app was not approved for: HTTP 200, an error such as
+        // "This app is not approved to use the email field", and the field null.
+        let unapproved = errors.as_array().is_some_and(|errors| {
+            errors.iter().any(|e| {
+                e["message"]
+                    .as_str()
+                    .is_some_and(|m| m.contains("not approved"))
+            })
+        });
         return Err(if denied_here {
             Problem::Permission(denied)
+        } else if unapproved && denied == ORDERS_DENIED {
+            Problem::Permission(EMAIL_DENIED)
         } else {
             Problem::Unexpected
         });
@@ -332,4 +345,88 @@ pub(crate) async fn checkout(
         code_unchecked,
         discount: None,
     })
+}
+
+/// The order fields read: never an address or phone number.
+const ORDER_FIELDS: &str = "name email cancelledAt closed displayFinancialStatus \
+    displayFulfillmentStatus lineItems(first: 20) { nodes { name quantity } } \
+    fulfillments(first: 5) { trackingInfo(first: 3) { company number url } }";
+
+/// Order `number` (digits) as the shop has it, or `None`.
+pub(crate) async fn order(
+    transport: &dyn Transport,
+    shop: &Shop,
+    number: &str,
+) -> Result<Option<crate::orders::Raw>, Problem> {
+    use crate::orders::{word, Item, Raw, Tracking};
+    let query = format!(
+        "query($q: String!) {{ orders(first: 5, query: $q) {{ nodes {{ {ORDER_FIELDS} }} }} }}"
+    );
+    // `number` holds only letters, digits, `#` and `-` (orders::number), so the search text has
+    // no operator of the customer's. Plain digits are searched as Shopify's default `#<digits>`
+    // name; a number with letters is searched as typed.
+    let search = if number.bytes().all(|b| b.is_ascii_digit()) {
+        format!("name:#{number}")
+    } else {
+        format!("name:{number}")
+    };
+    let variables = json!({"q": search});
+    let data = graphql(transport, shop, &query, variables, ORDERS_DENIED).await?;
+    let Some(nodes) = data["orders"]["nodes"].as_array() else {
+        return Err(Problem::Unexpected);
+    };
+    let Some(node) = nodes
+        .iter()
+        .find(|node| crate::orders::same_number(node["name"].as_str().unwrap_or(""), number))
+    else {
+        return Ok(None);
+    };
+    let financial = node["displayFinancialStatus"].as_str().unwrap_or("");
+    let refund = match financial {
+        "REFUNDED" => "refunded",
+        "PARTIALLY_REFUNDED" => "partly refunded",
+        _ => "none",
+    };
+    let state = if node["cancelledAt"].is_string() {
+        "cancelled"
+    } else if node["closed"] == true {
+        "completed"
+    } else {
+        "open"
+    };
+    let items = node["lineItems"]["nodes"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(Item {
+                name: bounded(item["name"].as_str()?),
+                quantity: item["quantity"].as_u64()?,
+            })
+        })
+        .collect();
+    let tracking = node["fulfillments"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|f| f["trackingInfo"].as_array().cloned().unwrap_or_default())
+        .map(|t| Tracking {
+            company: bounded(t["company"].as_str().unwrap_or("")),
+            number: bounded(t["number"].as_str().unwrap_or("")),
+            link: t["url"].as_str().and_then(crate::page_link),
+        })
+        .collect();
+    Ok(Some(Raw {
+        number: bounded(node["name"].as_str().unwrap_or("")),
+        email: node["email"].as_str().unwrap_or("").trim().to_lowercase(),
+        state: state.into(),
+        paid: word(financial),
+        refund: refund.into(),
+        delivery: match node["displayFulfillmentStatus"].as_str() {
+            Some(status) => word(status),
+            None => "unknown".into(),
+        },
+        items,
+        tracking,
+    }))
 }

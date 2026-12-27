@@ -242,3 +242,109 @@ pub(crate) async fn checkout(
         discount: code_in_link.then(|| money::format(discount, places)),
     })
 }
+
+/// A WooCommerce shop whose REST API cannot be reached at its usual address.
+const NO_REST: &str = "The shop's WooCommerce REST API did not answer at /wp-json/wc/v3: the owner checks that WordPress uses pretty permalinks (Settings, Permalinks: not \"Plain\") and that the REST API is on.";
+
+/// The order fields read (WordPress REST `_fields`): the address's email only, never the
+/// postal address or phone. If a shop ignores nested fields, the rest is still never read.
+const ORDER_FIELDS: &str =
+    "id,number,status,billing.email,line_items.name,line_items.quantity,refunds";
+
+/// Order `number` (digits) through the REST API with the owner's read-only key, or `None`.
+pub(crate) async fn order(
+    transport: &dyn Transport,
+    shop: &Shop,
+    number: &str,
+) -> Result<Option<crate::orders::Raw>, Problem> {
+    use crate::orders::{word, Item, Raw};
+    use base64::Engine as _;
+    if shop.client_id.is_empty() || shop.client_secret.is_empty() {
+        return Err(Problem::Permission(
+            "Order look-ups need a read-only WooCommerce REST API key; the owner adds one on the Shop settings.",
+        ));
+    }
+    // WooCommerce finds an order by its id; a number with letters is no WooCommerce id.
+    let number = number.trim_start_matches('#');
+    if !crate::valid_id(number) {
+        return Ok(None);
+    }
+    let mut request = get(shop, &format!("/wp-json/wc/v3/orders/{number}"))?;
+    request
+        .url
+        .query_pairs_mut()
+        .append_pair("_fields", ORDER_FIELDS);
+    let key = base64::engine::general_purpose::STANDARD
+        .encode(format!("{}:{}", shop.client_id, shop.client_secret));
+    request.headers.insert(
+        "authorization",
+        format!("Basic {key}")
+            .parse()
+            .map_err(|_| Problem::Unexpected)?,
+    );
+    let answer = transport
+        .send(request)
+        .await
+        .map_err(Problem::Unreachable)?;
+    if matches!(answer.status, 400 | 404) {
+        // Only WooCommerce's own "no such order" means no order; a missing route (plain
+        // permalinks, REST API off) is the shop's problem, not the customer's.
+        let code = serde_json::from_slice::<Value>(&answer.body)
+            .ok()
+            .and_then(|body| body["code"].as_str().map(str::to_owned));
+        return match code.as_deref() {
+            Some("woocommerce_rest_shop_order_invalid_id") => Ok(None),
+            _ => Err(Problem::Permission(NO_REST)),
+        };
+    }
+    let node = json_of(&answer)?;
+    let status = node["status"].as_str().unwrap_or("");
+    let refunded = node["refunds"].as_array().is_some_and(|r| !r.is_empty());
+    let refund = match (status, refunded) {
+        ("refunded", _) => "refunded",
+        (_, true) => "partly refunded",
+        _ => "none",
+    };
+    let paid = match status {
+        "processing" | "completed" | "refunded" => "paid",
+        "pending" | "failed" => "not paid",
+        "on-hold" => "waiting for payment",
+        _ => "unknown",
+    };
+    let delivery = match status {
+        "completed" => "completed",
+        "processing" => "being prepared",
+        _ => "unknown",
+    };
+    let number_shown = node["number"]
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| node["id"].as_u64().map(|id| id.to_string()))
+        .unwrap_or_default();
+    let items = node["line_items"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|item| {
+            Some(Item {
+                name: bounded(item["name"].as_str()?),
+                quantity: item["quantity"].as_u64()?,
+            })
+        })
+        .collect();
+    Ok(Some(Raw {
+        number: bounded(&number_shown),
+        email: node["billing"]["email"]
+            .as_str()
+            .unwrap_or("")
+            .trim()
+            .to_lowercase(),
+        state: word(status),
+        paid: paid.into(),
+        refund: refund.into(),
+        delivery: delivery.into(),
+        items,
+        // WooCommerce itself keeps no tracking numbers.
+        tracking: Vec::new(),
+    }))
+}

@@ -5,11 +5,14 @@ edition = "2021"
 publish = false
 
 # The Shop ability's rules: an agent's one Shopify or WooCommerce shop, its stored connection,
-# product search and the shop's own payment link (docs/shop.md). Moves no money.
+# product search, the shop's own payment link and order status (docs/shop.md). Moves no money.
 [dependencies]
 anyhow = "1"
+base64 = "=0.22.1"
+hex = "0.4"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 url = "2"
 webagent-host-core = { path = "../../host-core" }
 webagent-web-egress = { path = "../../web-egress" }

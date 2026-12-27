@@ -8,6 +8,7 @@
 pub mod args;
 pub mod connection;
 pub mod money;
+pub mod orders;
 pub mod shopify;
 pub mod storage;
 pub mod woo;

@@ -49,6 +49,11 @@ pub trait AccountsStore {
         &'a self,
         name: &'a str,
     ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
+    /// The account's verified email address, only when verified and the account is active.
+    fn verified_email<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Future<Output = Result<Option<String>>> + Send + 'a;
     /// The profile record (display name, default agent, last sign-in) for an account id.
     fn user_profile<'a>(
         &'a self,
@@ -91,6 +96,9 @@ impl AccountsStore for StoreCore {
         self.accounts_repository()
             .account_state_by_username(name)
             .await
+    }
+    async fn verified_email<'a>(&'a self, id: &'a str) -> Result<Option<String>> {
+        self.accounts_repository().verified_email(id).await
     }
     async fn user_profile<'a>(&'a self, id: &'a str) -> Result<Option<Value>> {
         self.accounts_repository().user_profile(id).await

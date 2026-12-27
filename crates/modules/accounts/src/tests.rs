@@ -3086,6 +3086,25 @@ mod email_verification {
     }
 
     #[tokio::test]
+    async fn only_a_verified_address_of_an_active_account_is_handed_out() {
+        let f = Fixture::new().await;
+        let id = f.active("shopper").await;
+        let r = f.repo();
+        assert_eq!(r.verified_email(&id).await.unwrap(), None);
+        let token = link(&f, &id, "Shopper@Example.com", 10).await;
+        // Asked for but not yet verified: nothing.
+        assert_eq!(r.verified_email(&id).await.unwrap(), None);
+        assert!(r.verify_email(&settings(), &token, 11).await.unwrap());
+        assert_eq!(
+            r.verified_email(&id).await.unwrap().as_deref(),
+            Some("shopper@example.com")
+        );
+        assert_eq!(r.verified_email("nobody").await.unwrap(), None);
+        r.remove_email(&id, 12).await.unwrap();
+        assert_eq!(r.verified_email(&id).await.unwrap(), None);
+    }
+
+    #[tokio::test]
     async fn a_new_username_needs_a_proof_and_taken_names_are_limited() {
         let f = Fixture::new().await;
         f.active("nameowner").await;

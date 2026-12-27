@@ -4,7 +4,8 @@ use serde::Deserialize;
 
 pub const TOOL_PRODUCTS: &str = "shop_products";
 pub const TOOL_CHECKOUT: &str = "shop_checkout";
-pub const TOOLS: &[&str] = &[TOOL_PRODUCTS, TOOL_CHECKOUT];
+pub const TOOL_ORDER: &str = "shop_order";
+pub const TOOLS: &[&str] = &[TOOL_PRODUCTS, TOOL_CHECKOUT, TOOL_ORDER];
 
 /// `shop_products`: words to search for, or one product's id.
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -25,4 +26,14 @@ pub struct CheckoutArgs {
     pub lines: Vec<Line>,
     #[serde(default)]
     pub code: Option<String>,
+}
+
+/// `shop_order`: an exact order number and, unless the person is signed in with the order's
+/// verified address, the order's email address.
+#[derive(Clone, Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OrderArgs {
+    pub order_number: String,
+    #[serde(default)]
+    pub email: Option<String>,
 }

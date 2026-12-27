@@ -299,6 +299,21 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(Some((user_id, change)))
     }
 
+    /// The account's verified address, lower case, when it has one and is active; `None` for
+    /// guests, unverified and inactive accounts. Read by the Shop's order look-up, which compares
+    /// it with an order's address on the server and never shows it (docs/shop.md).
+    pub async fn verified_email(&self, user_id: &str) -> anyhow::Result<Option<String>> {
+        let Some(account) = self.account_by_id(user_id).await? else {
+            return Ok(None);
+        };
+        let usable = account["email_verified_at"].is_i64()
+            && account["status"].as_str().unwrap_or("active") == "active";
+        Ok(account["email"]
+            .as_str()
+            .filter(|_| usable)
+            .map(|email| email.trim().to_lowercase()))
+    }
+
     /// Remove the verified address and any waiting link (`auth_epoch` +1). The removed
     /// address is warned first, in the same transaction. True when there was one.
     pub async fn remove_email(&self, user_id: &str, now: i64) -> anyhow::Result<bool> {

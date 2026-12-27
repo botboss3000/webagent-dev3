@@ -108,3 +108,108 @@ fn only_a_change_of_shop_address_secret_or_switching_off_stops_running_chats() {
     assert!(stops_runs(Some(&old), Some(&off)));
     assert!(stops_runs(Some(&old), None));
 }
+
+#[tokio::test]
+async fn failed_order_look_ups_stop_per_person_per_address_and_per_agent_for_an_hour() {
+    use webagent_shop::orders::{tries, AGENT_TRIES, EMAIL_TRIES, PERSON_TRIES, WINDOW};
+    let fixture = Fixture::new().await;
+    let store: &webagent_host_core::StoreCore = &fixture.store;
+    let now = 1_000_000;
+    let keys = |agent: &str, person: &str, email: Option<&str>| tries::keys(agent, person, email);
+    // One person: stopped after their own limit, whatever address they try.
+    for i in 0..PERSON_TRIES {
+        assert!(tries::take(
+            store,
+            &keys(AGENT, "p1", Some(&format!("a{i}@example.com"))),
+            now
+        )
+        .await
+        .unwrap());
+    }
+    assert!(
+        !tries::take(store, &keys(AGENT, "p1", Some("new@example.com")), now)
+            .await
+            .unwrap()
+    );
+    // A refusal takes nothing from the other records.
+    assert!(
+        tries::take(store, &keys(AGENT, "p2", Some("new@example.com")), now)
+            .await
+            .unwrap()
+    );
+    // One address at one agent: stopped for every person there, not at another agent.
+    for i in 0..EMAIL_TRIES {
+        tries::take(
+            store,
+            &keys(AGENT, &format!("q{i}"), Some("ann@example.com")),
+            now,
+        )
+        .await
+        .unwrap();
+    }
+    assert!(
+        !tries::take(store, &keys(AGENT, "fresh", Some("ann@example.com")), now)
+            .await
+            .unwrap()
+    );
+    assert!(tries::take(
+        store,
+        &keys("other_agent", "fresh", Some("ann@example.com")),
+        now
+    )
+    .await
+    .unwrap());
+    // A given-back try (the order matched, or the shop failed) is not counted.
+    let ok = keys(AGENT, "p3", Some("cat@example.com"));
+    for _ in 0..PERSON_TRIES + 2 {
+        assert!(tries::take(store, &ok, now).await.unwrap());
+        tries::give_back(store, &ok, now).await.unwrap();
+    }
+    // One agent: typed addresses stop for everyone once its limit is reached...
+    for i in 0..AGENT_TRIES {
+        tries::take(
+            store,
+            &keys(AGENT, &format!("r{i}"), Some(&format!("r{i}@example.com"))),
+            now,
+        )
+        .await
+        .unwrap();
+    }
+    assert!(
+        !tries::take(store, &keys(AGENT, "fresh2", Some("bob@example.com")), now)
+            .await
+            .unwrap()
+    );
+    // ...but a person's own verified address counts only against that person.
+    assert!(tries::take(store, &keys(AGENT, "fresh2", None), now)
+        .await
+        .unwrap());
+    // An hour later every count starts again.
+    assert!(tries::take(
+        store,
+        &keys(AGENT, "p1", Some("ann@example.com")),
+        now + WINDOW
+    )
+    .await
+    .unwrap());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn order_look_ups_made_together_cannot_pass_the_limit() {
+    use webagent_shop::orders::{tries, PERSON_TRIES};
+    let fixture = Fixture::new().await;
+    let store: webagent_host_core::StoreCore = fixture.store.core.clone();
+    let mut calls = tokio::task::JoinSet::new();
+    for i in 0..20 {
+        let store = store.clone();
+        calls.spawn(async move {
+            let keys = tries::keys(AGENT, "racer", Some(&format!("x{i}@example.com")));
+            tries::take(&store, &keys, 1_000_000).await.unwrap()
+        });
+    }
+    let mut passed = 0;
+    while let Some(result) = calls.join_next().await {
+        passed += u64::from(result.unwrap());
+    }
+    assert_eq!(passed, PERSON_TRIES);
+}
