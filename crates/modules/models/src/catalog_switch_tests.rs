@@ -652,3 +652,163 @@ async fn a_saved_roster_takes_no_new_catalog_model_while_the_switch_is_off() {
     assert_eq!(roles[&ModelRole::Standard].entry_id, CLOUD);
     assert_eq!(roles[&ModelRole::Helper].entry_id, OWN);
 }
+
+/// On the built-in Designer the person it works for pays. While billing charges nobody nothing
+/// changes there; once it does, a member's call never reaches a model its owner connected, neither
+/// as the first choice, nor as a backup, nor from a plan pinned before. Administrators keep it.
+#[tokio::test]
+async fn a_member_never_reaches_the_designer_owners_own_model_once_billing_charges() {
+    const DESIGNER: &str = webagent_configuration::designer::AGENT;
+    let f = fixture().await;
+    f.add_agent(DESIGNER, "admin").await;
+    for (user, relationship) in [("admin", "owner"), ("alice", "member")] {
+        let member = json!({"user_id":user,"agent_id":DESIGNER,"relationship":relationship,
+            "agent_administrator":false,"revision":1});
+        sqlx::query("INSERT OR REPLACE INTO agent_memberships VALUES(?,?,?)")
+            .bind(user)
+            .bind(DESIGNER)
+            .bind(webagent_access::storage::RecordCodec::seal(&f.storage, &member).unwrap())
+            .execute(&f.storage.agent)
+            .await
+            .unwrap();
+    }
+    let admin = f.repo_as("admin");
+    let mut catalog = byo_catalog();
+    catalog.owner_id = "admin".into();
+    for connection in catalog.connections.values_mut() {
+        connection.owner_id = "admin".into();
+        connection.allowed_agents.insert(DESIGNER.into());
+    }
+    for entry in catalog.entries.values_mut() {
+        entry.owner_id = "admin".into();
+        entry.allowed_agents.insert(DESIGNER.into());
+    }
+    admin.save_model_catalog(&catalog, 0).await.unwrap();
+    f.storage
+        .user_models("admin")
+        .await
+        .unwrap()
+        .put(
+            "provider_credential:synthetic",
+            &json!({"api_key":concat!("synthetic-","own-key")}),
+        )
+        .await
+        .unwrap();
+    adopt(&f, "admin", DESIGNER, CLOUD).await.unwrap();
+    let mut catalog = admin.agent_model_catalog(DESIGNER).await.unwrap();
+    let models = catalog.agent_models.get_mut(DESIGNER).unwrap();
+    models.entry_ids.push(OWN.into());
+    models.aliases.insert(CLOUD.into(), vec![OWN.into()]);
+    models
+        .roles
+        .insert(ModelRole::Standard, RoleAssignment::new(CLOUD));
+    admin
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    let catalog = admin.agent_model_catalog(DESIGNER).await.unwrap();
+
+    let access = Access(&f);
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let pinned = |entry: &'static str, user: &'static str| {
+        let mut plan = catalog.resolve_custom(DESIGNER, entry).unwrap();
+        let (runtime, access) = (&runtime, &access);
+        async move {
+            let pinned = runtime
+                .pin_model_plan(&mut plan, user, Some("chat"), access)
+                .await;
+            pinned.map(|()| plan)
+        }
+    };
+    let call = |plan: &SelectionPlan, index: usize, user: &str| {
+        let candidate = &plan.candidates[index];
+        let selection = ProviderSelection {
+            provider: candidate.transport.provider_id(),
+            model: candidate.upstream_model.clone(),
+        };
+        let state = FailoverState {
+            candidate_index: index,
+            ..FailoverState::default()
+        };
+        let run = json!({"agent_id":DESIGNER,"session_id":"chat","requester_user_id":user,
+            "selection_plan":plan,"failover_state":state});
+        let (runtime, access) = (&runtime, &access);
+        async move { runtime.tokens_for(&selection, &run, access).await }
+    };
+
+    // Billing charges nobody: the owner's own model answers a member, first or as the backup.
+    let before = pinned(CLOUD, "alice").await.unwrap();
+    assert_eq!(entries(&before), [CLOUD, OWN]);
+    for index in [0, 1] {
+        assert!(call(&before, index, "alice").await.is_ok(), "{index}");
+    }
+    let own_before = pinned(OWN, "alice").await.unwrap();
+
+    sqlx::raw_sql(
+        "UPDATE billing_link SET switched_on=1,first_connected_at=1,state='charging';
+        INSERT INTO billing_catalog_access VALUES('alice',1,'none',1);",
+    )
+    .execute(&f.storage.app)
+    .await
+    .unwrap();
+    // Her balance pays the catalog model. The backup is refused, also in the plan pinned before.
+    assert_eq!(entries(&pinned(CLOUD, "alice").await.unwrap()), [CLOUD]);
+    assert!(call(&before, 0, "alice").await.is_ok());
+    let error = call(&before, 1, "alice").await.unwrap_err();
+    assert_eq!(
+        CatalogBlocked::in_error(&error),
+        Some(CatalogBlocked { owner: false })
+    );
+    assert!(call(&own_before, 0, "alice").await.is_err());
+    // An administrator keeps both.
+    assert_eq!(
+        entries(&pinned(CLOUD, "admin").await.unwrap()),
+        [CLOUD, OWN]
+    );
+    assert!(call(&before, 1, "admin").await.is_ok());
+
+    // Used up: her own switch refuses the catalog model, and nothing stands in for it.
+    sqlx::query("UPDATE billing_catalog_access SET allowed=0,reason='used_up'")
+        .execute(&f.storage.app)
+        .await
+        .unwrap();
+    assert!(call(&before, 0, "alice").await.is_err());
+    let error = pinned(CLOUD, "alice").await.unwrap_err();
+    assert_eq!(error.to_string(), READER_TEXT);
+    assert!(call(&before, 0, "admin").await.is_ok());
+}
+
+/// While billing makes no progress new calls wait, but nobody loses a model over it: a choice and
+/// a new agent's model still go by the plan.
+#[tokio::test]
+async fn a_pause_refuses_calls_and_keeps_choices() {
+    let f = fixture().await;
+    let access = Access(&f);
+    let catalog = f.repo().agent_model_catalog(AGENT).await.unwrap();
+    let (cloud, owners) = run(&catalog, CLOUD, ModelRole::Standard, "alice");
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    sqlx::raw_sql(
+        "UPDATE billing_link SET switched_on=1,first_connected_at=1,state='charging',lost_at=1;
+        INSERT INTO billing_catalog_access VALUES('alice',1,'none',1);",
+    )
+    .execute(&f.storage.app)
+    .await
+    .unwrap();
+    let error = runtime
+        .tokens_for(&cloud, &owners, &access)
+        .await
+        .unwrap_err();
+    assert!(CatalogBlocked::in_error(&error).is_some());
+    let live = access.live_access("alice", "chat", AGENT).await.unwrap();
+    assert!(live.owner_tier_allows_model("cloud-model", ""));
+    f.add_agent("alice-second", "alice").await;
+    adopt(&f, "alice", "alice-second", CLOUD).await.unwrap();
+    // Reached again.
+    sqlx::query("UPDATE billing_link SET lost_at=NULL")
+        .execute(&f.storage.app)
+        .await
+        .unwrap();
+    assert!(runtime.tokens_for(&cloud, &owners, &access).await.is_ok());
+}

@@ -3,7 +3,7 @@
 //! management, registration and the request limits. Routers are built here and merged by the root.
 pub mod account_authentication;
 pub mod account_management;
-// The outgoing billing connection: Unix server builds only (absent from Core, Windows, Android).
+// The Plan panel's billing routes: Unix server builds only (absent from Core, Windows, Android).
 #[cfg(all(unix, feature = "server-bins"))]
 pub mod billing;
 pub mod guest_archive;

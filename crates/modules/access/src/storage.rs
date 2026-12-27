@@ -134,7 +134,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
 }
 
 #[cfg(test)]
-mod integration_tests {
+pub(crate) mod integration_tests {
     use super::*;
     use crate::{AccountStatus, Permission, Relationship};
     use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
@@ -142,7 +142,7 @@ mod integration_tests {
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
     use std::sync::atomic::{AtomicU64, Ordering};
 
-    struct Codec {
+    pub(crate) struct Codec {
         cipher: Aes256Gcm,
         nonce: AtomicU64,
     }
@@ -180,11 +180,11 @@ mod integration_tests {
             self.seal(v)
         }
     }
-    struct Fixture {
-        root: tempfile::TempDir,
-        app: SqlitePool,
-        agent: SqlitePool,
-        codec: Codec,
+    pub(crate) struct Fixture {
+        pub(crate) root: tempfile::TempDir,
+        pub(crate) app: SqlitePool,
+        pub(crate) agent: SqlitePool,
+        pub(crate) codec: Codec,
     }
     impl Fixture {
         /// Adds the signed-out visitors' tier; an account on it is a guest.
@@ -196,7 +196,7 @@ mod integration_tests {
             policy["tiers"][crate::ANONYMOUS_TIER] = guest;
             repo.write_access_policy(&policy).unwrap();
         }
-        fn repo(&self) -> Repository<'_, Codec> {
+        pub(crate) fn repo(&self) -> Repository<'_, Codec> {
             Repository::new(
                 self.root.path(),
                 &self.app,
@@ -206,7 +206,7 @@ mod integration_tests {
                 &self.codec,
             )
         }
-        async fn new() -> Self {
+        pub(crate) async fn new() -> Self {
             let root = tempfile::tempdir().unwrap();
             async fn pool(path: std::path::PathBuf) -> SqlitePool {
                 SqlitePoolOptions::new()
@@ -227,6 +227,7 @@ mod integration_tests {
                 CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&app).await.unwrap();
+            crate::billing_link::schema(&app).await.unwrap();
             sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER);
                 CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB);").execute(&agent).await.unwrap();

@@ -867,6 +867,7 @@ mod independent_runtime_io {
                 CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY,username TEXT,value BLOB,auth_epoch INTEGER NOT NULL DEFAULT 0); CREATE TABLE user_profiles(user_id TEXT PRIMARY KEY,value BLOB);
                 CREATE TABLE agent_directory(id TEXT PRIMARY KEY,owner_id TEXT); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));
                 CREATE TABLE entitlement_tiers(tier_id TEXT PRIMARY KEY,revision INTEGER,value BLOB);").execute(&app).await.unwrap();
+            webagent_access::billing_link::schema(&app).await.unwrap();
             sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE events(seq INTEGER PRIMARY KEY AUTOINCREMENT,session_id TEXT,kind TEXT,payload BLOB);
                 CREATE TABLE owner_admissions(id TEXT PRIMARY KEY); CREATE TABLE loop_commands(command_id TEXT PRIMARY KEY);").execute(&user).await.unwrap();
             sqlx::raw_sql("CREATE TABLE docs(key TEXT PRIMARY KEY,value BLOB); CREATE TABLE agents(id TEXT PRIMARY KEY,status TEXT,metadata BLOB,revision INTEGER,updated_at INTEGER); CREATE TABLE agent_memberships(user_id TEXT,agent_id TEXT,value BLOB,PRIMARY KEY(user_id,agent_id));").execute(&agent).await.unwrap();
@@ -1250,6 +1251,32 @@ mod independent_runtime_io {
                 .map(|r| r["model"].as_str().unwrap().to_owned());
             (self.record().await, models.collect())
         }
+    }
+    /// On the built-in Designer the person it works for pays, so a review that names nobody is
+    /// refused there before any access is read, instead of running as the account that keeps the
+    /// chat. Other agents' owners pay whoever asked.
+    #[tokio::test]
+    async fn a_designer_review_without_a_requester_is_refused() {
+        let server = mock_models("denied", r#"{"verdict":"acceptable"}"#, false).await;
+        let fixture = Fixture::new(server.endpoint.clone()).await;
+        fixture.submit().await;
+        let refusal = |agent: &'static str, requester: Value| {
+            let record = json!({"session_id":SESSION,"agent_id":agent,
+                "run":{"session_id":SESSION,"agent_id":agent,"requester_user_id":requester}});
+            let runtime = &fixture.initial_runtime;
+            async move {
+                let scope = runtime.review_scope(&record).await;
+                scope.err().map(|error| error.to_string())
+            }
+        };
+        let missing = Some("Review requester missing".to_owned());
+        let designer = webagent_configuration::designer::AGENT;
+        for nobody in [Value::Null, json!("")] {
+            assert_eq!(refusal(designer, nobody.clone()).await, missing);
+            assert_ne!(refusal(AGENT, nobody).await, missing);
+        }
+        assert_ne!(refusal(designer, json!(REQUESTER)).await, missing);
+        assert_eq!(refusal(AGENT, json!(REQUESTER)).await, None);
     }
     /// The decision model decides when sure; otherwise the text model does, which here says the
     /// opposite of a sure decision.

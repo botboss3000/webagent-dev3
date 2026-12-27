@@ -112,8 +112,6 @@ pub async fn change_account(
         )
         .await?;
     }
-    #[cfg(all(unix, feature = "server-bins"))]
-    crate::billing::tier_changed(&app, &id);
     Ok(Json(json!({"account":account})))
 }
 /// The `account_due` kind whose time is when an account's tier ends (its `tier_until`).
@@ -165,8 +163,6 @@ pub async fn end_due_tiers(app: &App, now: u64) -> anyhow::Result<usize> {
             Ok(changed) => {
                 if changed.is_some() {
                     ended += 1;
-                    #[cfg(all(unix, feature = "server-bins"))]
-                    crate::billing::tier_changed(app, &id);
                 }
                 match app.store.account_by_id(&id).await? {
                     Some(account) => {
@@ -239,8 +235,8 @@ struct CatalogChange {
     /// On, off, or null for the tier's default.
     allowed: Option<bool>,
 }
-/// An administrator sets an owner's "catalog models allowed" value (the billing service sets
-/// it the same way, through the account writer).
+/// An administrator sets an owner's "catalog models allowed" value, which wins over billing's own
+/// switch for that owner (`billing_link::owner_catalog`).
 async fn change_catalog_models(
     State(app): State<App>,
     Extension(identity): Extension<Value>,
@@ -255,8 +251,6 @@ async fn change_catalog_models(
             .await
             .map_err(|error| invalid(&error.to_string()))?
     };
-    #[cfg(all(unix, feature = "server-bins"))]
-    crate::billing::tier_changed(&app, &id);
     Ok(Json(json!({"account":account})))
 }
 async fn tiers(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {

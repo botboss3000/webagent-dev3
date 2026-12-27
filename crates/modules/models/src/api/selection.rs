@@ -66,7 +66,7 @@ pub async fn response<C: RuntimeStorage>(
             continue;
         }
         let allowed = if let Some(pin) = catalog.platform_sources.get(&entry.id) {
-            let switched_off = access.as_ref().is_some_and(|a| !a.owner_catalog_models);
+            let switched_off = access.as_ref().is_some_and(|a| !a.owner_catalog.included);
             !(switched_off && covers(&pin.entry.transport))
                 && app
                     .store
@@ -373,7 +373,7 @@ pub async fn save_catalog<C: RuntimeStorage>(
                 .iter()
                 .filter(move |id| known.is_none_or(|known| !known.contains(id)))
         });
-        if !access.owner_catalog_models
+        if !access.owner_catalog.included
             && new_uses
                 .iter()
                 .copied()

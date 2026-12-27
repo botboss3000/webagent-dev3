@@ -45,7 +45,7 @@ context, capability and assets services in the loop container) do not use `traci
 | `webagent_engine::runtime::keep_alive` | info | One line per experimental cache keep-alive ping | development: set to `warn` |
 | `webagent_engine::runtime::dispatch_timing` | info | One line per account per scheduler pass with each dispatch step's duration (below) | development: set to `warn` |
 | `webagent_chat` | warn | Session storage, message admission, follow-up queue, main chat, session naming and messaging | keep |
-| `webagent_access` | warn | Access API and billing problems | keep |
+| `webagent_access` | warn | Access API problems | keep |
 | `webagent_administration`, `webagent_administration_host` | warn | Host approval and production-release notices, administrator watch, dependency and test checks (debug) | keep |
 | `webagent_notifications` | warn | Mail outbox, notification relay and retention problems | keep |
 | `webagent_push` | warn | Push notifications: every push service answer outside 200-299 and unreachable push services (device id, service and status only, never an address), unsupported push services (host name once), a new-device mail held back by a sending cap, and a new notification key | keep |

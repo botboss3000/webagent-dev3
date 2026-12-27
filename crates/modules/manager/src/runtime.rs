@@ -207,6 +207,15 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         {
             return Err(anyhow!("Review identity mismatch"));
         }
+        // On the built-in Designer the person it works for pays (`billing_link::payer`). Without
+        // a recorded one the review would run as the account that keeps the chat.
+        if record["agent_id"] == webagent_configuration::designer::AGENT
+            && record["run"]["requester_user_id"]
+                .as_str()
+                .is_none_or(str::is_empty)
+        {
+            return Err(anyhow!("Review requester missing"));
+        }
         let access = self
             .authority
             .session_scope(sid, self.requester(record))

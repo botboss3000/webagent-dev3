@@ -5824,7 +5824,9 @@ fn fixture_tier_row(user_id: &str) -> TierRow {
         tier_id: "pro".to_owned(),
         admin_tier: "free".to_owned(),
         grant_until: Some(200),
+        paid_tier: Some("pro".to_owned()),
         paid_until: Some(300),
+        since: Some(100),
     }
 }
 
@@ -5860,13 +5862,17 @@ async fn the_tier_index_writes_reads_and_removes_in_the_callers_transaction() {
     tx.commit().await.unwrap();
     assert_eq!(r.tier_row("member").await.unwrap(), Some(row.clone()));
     assert_eq!(r.accounts_above_free().await.unwrap(), [row.clone()]);
-    // A second write replaces the row.
+    // A second write replaces the row; without a time of change it keeps the stored one.
     let changed = TierRow {
         grant_until: None,
         ..row
     };
     let mut tx = r.begin().await.unwrap();
-    r.index_tier_in(&mut tx, "member", Some(&changed))
+    let timeless = TierRow {
+        since: None,
+        ..changed.clone()
+    };
+    r.index_tier_in(&mut tx, "member", Some(&timeless))
         .await
         .unwrap();
     tx.commit().await.unwrap();
@@ -5884,6 +5890,40 @@ async fn the_tier_index_writes_reads_and_removes_in_the_callers_transaction() {
     tx.commit().await.unwrap();
     assert_eq!(r.tier_row("member").await.unwrap(), None);
     assert!(r.accounts_above_free().await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_older_tier_index_gets_its_new_columns_and_keeps_its_rows() {
+    let f = Fixture::new().await;
+    sqlx::raw_sql("DROP TABLE IF EXISTS account_tiers;
+        CREATE TABLE account_tiers(user_id TEXT PRIMARY KEY,tier_id TEXT NOT NULL,admin_tier TEXT NOT NULL,grant_until INTEGER,paid_until INTEGER) WITHOUT ROWID;
+        INSERT INTO account_tiers VALUES('member','pro','free',200,300);")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    // The second run finds nothing left to add.
+    for _ in 0..2 {
+        crate::ensure_tier_index(&f.pool).await.unwrap();
+    }
+    let expected = TierRow {
+        paid_tier: None,
+        since: None,
+        ..fixture_tier_row("member")
+    };
+    assert_eq!(
+        f.repo().tier_row("member").await.unwrap(),
+        Some(expected.clone())
+    );
+    // The previous release names its columns, so it can still write after a return to it.
+    sqlx::query("INSERT INTO account_tiers(user_id,tier_id,admin_tier,grant_until,paid_until) VALUES('member','max','free',NULL,300) ON CONFLICT(user_id) DO UPDATE SET tier_id=excluded.tier_id,admin_tier=excluded.admin_tier,grant_until=excluded.grant_until,paid_until=excluded.paid_until")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let written = f.repo().tier_row("member").await.unwrap().unwrap();
+    assert_eq!(
+        (written.tier_id.as_str(), written.grant_until),
+        ("max", None)
+    );
 }
 
 #[tokio::test]

@@ -11,10 +11,6 @@ const ALLOWED: &[(&str, &str)] = &[
         "separate MCP service binary, not an App handler",
     ),
     (
-        "crates/modules/access/app/src/billing.rs",
-        "link_for never reads the app (State(_app))",
-    ),
-    (
         "crates/modules/models/src/transport/anthropic.rs",
         "test provider server, not an App handler",
     ),

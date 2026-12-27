@@ -213,8 +213,8 @@ pub struct OwnerLimits {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automations: Option<u32>,
     /// Whether owners at this level may run catalog models (any model they did not connect
-    /// themselves) by default; each owner's own value (set by the billing service or an
-    /// administrator) wins. Absent means allowed. Own models are never affected.
+    /// themselves) by default: the last of the rules in `billing_link::owner_catalog`. Absent
+    /// means allowed. Own models are never affected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub catalog_models: Option<bool>,
     /// Whether the owner's agents may move a chat up to Auto-plus (docs/auto-plus.md). Absent
@@ -1023,6 +1023,7 @@ mod tests {
 
 pub mod authority;
 pub mod billing;
+pub mod billing_link;
 pub mod capabilities;
 pub mod chat_people;
 pub mod credential_authorization;

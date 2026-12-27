@@ -2,6 +2,7 @@
 //! tier, agent relationship, and permission all matter. Visibility only decides
 //! what the model sees; it never grants execution. A fresh access snapshot is
 //! required at each checkpoint because an earlier approval can become stale.
+use crate::billing_link::{self, OwnerCatalog};
 use crate::storage::{RecordCodec, Repository};
 use crate::{
     self as access, AccountStatus, Permission, Principal, Relationship, Role, Tier, ToolDecision,
@@ -120,17 +121,6 @@ pub enum AccessBlock {
     OwnerNotActive,
 }
 
-/// Whether agents owned by an account on tier `tier_id` may run catalog models: always for an
-/// administrator, else the account's own `value` (billing service or administrator), else what
-/// its tier says. No tier allows none.
-#[must_use]
-pub fn catalog_models_allowed(tier_id: &str, value: Option<bool>, tier: Option<&Tier>) -> bool {
-    tier_id == crate::ADMINISTRATOR_TIER
-        || value.unwrap_or_else(|| {
-            tier.is_some_and(|tier| tier.owner_limits.catalog_models != Some(false))
-        })
-}
-
 /// Every tool a hidden Chat designer session may have: the Designer's own, the skill readers and
 /// picture making (docs/designer-agent.md). Its access decides no other tool, and the run loop
 /// refuses any other call as well; the agent's and level's settings still apply to these.
@@ -161,10 +151,13 @@ pub struct LiveAccess {
     /// The owner's tier and every tier ranked below it, from the same policy read: a tier
     /// gets each ability and tool any tier below it gets (`account_ladder::inherited`).
     pub owner_tiers: Vec<String>,
-    /// Whether the owner's agents may run catalog models now: the owner account's own value
-    /// (billing service or administrator), else its tier's default; always for an
-    /// administrator owner. From the owner account `live_access` already reads.
-    pub owner_catalog_models: bool,
+    /// Who pays for this access's catalog calls ([`billing_link::payer`]): the agent's owner,
+    /// or on the built-in Designer the person it works for. Empty when nobody can. It decides
+    /// no right; `agent_owner_id` does.
+    pub payer_id: String,
+    /// Whether the payer's agents may use catalog models now, and whether calls are charged
+    /// (`billing_link`). Shapes no context, so it is not in [`Self::context_fingerprint`].
+    pub owner_catalog: OwnerCatalog,
     /// Where the caller's membership came from (`membership::membership_from`): `owner`,
     /// `explicit` (an assignment, and a stored membership without an origin), `app_login`
     /// or `visitor` (from the agent's joining settings). `None` without a membership.
@@ -219,7 +212,6 @@ impl LiveAccess {
             self.owner_tier_id,
             self.owner_tier,
             self.owner_tiers,
-            self.owner_catalog_models,
             self.capability_level,
             self.agent_limits,
             self.tool_permissions,
@@ -254,7 +246,7 @@ impl LiveAccess {
         self.agent_administrator = false;
         self.owner_tier = None;
         self.owner_tiers = Vec::new();
-        self.owner_catalog_models = false;
+        self.owner_catalog = OwnerCatalog::default();
         self.agent_limits = AgentLimits {
             users: Some(0),
             users_at_once: Some(0),
@@ -272,7 +264,8 @@ impl LiveAccess {
     /// Whether a run on this agent may use `model` through a connection `model_owner` owns.
     /// The agent's owner pays, so the owner's tier decides for every caller: the owner's own
     /// connected models need only the tier's own-model permission, any other (catalog) model
-    /// only the owner's "catalog models allowed" switch: tiers do not limit catalog models.
+    /// only that the payer has catalog models ([`OwnerCatalog::included`]): tiers do not limit
+    /// catalog models. A choice, so it does not ask whether billing is away right now.
     pub fn model_allowed(&self, model: &str, model_owner: &str) -> bool {
         self.admitted() && self.owner_tier_allows_model(model, model_owner)
     }
@@ -343,11 +336,18 @@ impl LiveAccess {
             if !self.agent_owner_id.is_empty() && model_owner == self.agent_owner_id {
                 tier.allows_own_models()
             } else {
-                // A catalog model also needs the owner's "catalog models allowed" switch.
                 let _ = model;
-                self.owner_catalog_models
+                self.owner_catalog.included
             }
         })
+    }
+    /// Whether models the agent's owner connected are closed to this access: on the built-in
+    /// Designer, once billing is charging, to everyone who is not an administrator. The person
+    /// pays there, and a call on such a model would run at the owner's cost instead.
+    pub fn own_models_closed(&self) -> bool {
+        self.agent_id == webagent_configuration::designer::AGENT
+            && self.owner_catalog.billable
+            && (self.owner_catalog.charged || self.payer_id.is_empty())
     }
 
     pub fn max_sessions(&self) -> u32 {
@@ -718,16 +718,24 @@ impl<C: RecordCodec> Repository<'_, C> {
         // Statement reduction S2 item 2: one statement per database (one committed snapshot
         // each) instead of two. Both are primary-key lookups in scalar subqueries, so a missing
         // row is NULL, never a different row, and each is checked exactly where its separate
-        // read was: the account first, the owner, agent row and membership below.
-        let (account, owner): (Option<Vec<u8>>, Option<String>) = sqlx::query_as(
-            "SELECT (SELECT value FROM user_accounts WHERE user_id=?1),
-                (SELECT owner_id FROM agent_directory WHERE id=?2)",
-        )
+        // read was: the account first, the owner, agent row and membership below. The billing
+        // row and the payer's switch come with them; `payer` below names the same payer.
+        let first = sqlx::query(&format!(
+            "SELECT (SELECT value FROM user_accounts WHERE user_id=?1) AS account,
+                (SELECT owner_id FROM agent_directory WHERE id=?2) AS owner,{}
+            FROM billing_link l LEFT JOIN billing_catalog_access b ON b.user_id=
+                CASE WHEN ?2=?3 THEN ?1 ELSE (SELECT owner_id FROM agent_directory WHERE id=?2) END
+            WHERE l.id=1",
+            billing_link::COLUMNS
+        ))
         .bind(user_id)
         .bind(agent_id)
+        .bind(webagent_configuration::designer::AGENT)
         .fetch_one(self.app_pool)
         .await?;
-        let account = account
+        let owner: Option<String> = first.try_get("owner")?;
+        let account = first
+            .try_get::<Option<Vec<u8>>, _>("account")?
             .map(|blob| self.account_state_of(&blob))
             .transpose()?
             .ok_or_else(|| anyhow!("Account not found"))?;
@@ -777,21 +785,22 @@ impl<C: RecordCodec> Repository<'_, C> {
         // a suspended, disabled or missing owner blocks every other caller. A read error stays
         // an error (the request fails; it is not a refusal), and a pending owner does not block.
         let mut owner_block = None;
-        let (owner_tier_id, owner_catalog_value) = if owner == principal.user_id {
-            (
-                principal.tier_id.clone(),
-                account["catalog_models"].as_bool(),
-            )
+        let own_values = billing_link::account_values(&account);
+        let (owner_tier_id, owner_values) = if owner == principal.user_id {
+            (principal.tier_id.clone(), own_values)
         } else {
             match self.account_by_id(&owner).await? {
                 Some(account) => {
                     let owner_principal = Principal::from_account(&account)?;
                     owner_block = self::owner_block(Some(&owner_principal));
-                    (owner_principal.tier_id, account["catalog_models"].as_bool())
+                    (
+                        owner_principal.tier_id,
+                        billing_link::account_values(&account),
+                    )
                 }
                 None => {
                     owner_block = self::owner_block(None);
-                    (String::new(), None)
+                    (String::new(), (None, None))
                 }
             }
         };
@@ -810,8 +819,42 @@ impl<C: RecordCodec> Repository<'_, C> {
                     .filter(|owner| owner.validate().is_ok()),
             )
         };
-        let owner_catalog_models =
-            catalog_models_allowed(&owner_tier_id, owner_catalog_value, owner_tier.as_ref());
+        let link = billing_link::Link::of(&first)?;
+        let requester = (principal.role != Role::Guest).then_some(user_id);
+        let payer_id = billing_link::payer(agent_id, &owner, requester)
+            .unwrap_or_default()
+            .to_owned();
+        let own_tiers;
+        let payer = if payer_id.is_empty() {
+            None
+        } else if payer_id == owner {
+            Some((
+                &owner_tier_id,
+                &owner_tiers,
+                owner_tier.as_ref(),
+                owner_values,
+            ))
+        } else {
+            // The person themselves: `payer` names nobody else.
+            own_tiers = crate::account_ladder::inherited(&policy, &principal.tier_id);
+            Some((&principal.tier_id, &own_tiers, Some(&tier), own_values))
+        };
+        let owner_catalog = match payer {
+            None => OwnerCatalog::nobody(&link),
+            Some((tier_id, tiers, tier, (own, paid_until))) => billing_link::owner_catalog(
+                billing_link::PayerAccount {
+                    tier_id,
+                    tiers,
+                    tier,
+                    own,
+                    paid_until,
+                },
+                &link,
+                billing_link::Switch::of(&first)?,
+                crate::repository::unix_now(),
+                None,
+            ),
+        };
         let member_access = crate::membership::MemberAccess::from_metadata(agent_id, &metadata)?;
         // `agent_membership`'s checks: the identity (valid at the top) and the agent scope
         // (`agent_view`); the record is decrypted with the agent key as it was.
@@ -979,7 +1022,8 @@ impl<C: RecordCodec> Repository<'_, C> {
             owner_tier_id,
             owner_tier,
             owner_tiers,
-            owner_catalog_models,
+            payer_id,
+            owner_catalog,
             membership_origin,
             membership_gone,
             revision,

@@ -1047,8 +1047,6 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
         );
     }));
     tokio::spawn(api::embed::widget_trial_service(app.clone()));
-    #[cfg(all(unix, feature = "server-bins"))]
-    tokio::spawn(crate::billing::service(app.clone()));
     #[cfg(unix)]
     tokio::spawn(webagent_issue_reporting::system::system_task(
         api::host_admin::watch(app.clone()),

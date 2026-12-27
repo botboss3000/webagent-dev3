@@ -107,12 +107,6 @@ async fn schema_body(pool: &SqlitePool) -> Result<()> {
     sqlx::query("CREATE TABLE IF NOT EXISTS usage_agent(agent_id TEXT NOT NULL,period TEXT NOT NULL,number INTEGER NOT NULL,model TEXT NOT NULL,calls INTEGER NOT NULL DEFAULT 0,input_tokens INTEGER NOT NULL DEFAULT 0,cached_input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,compute_ms INTEGER NOT NULL DEFAULT 0,cost_micros INTEGER,PRIMARY KEY(agent_id,period,number,model)) WITHOUT ROWID")
         .execute(pool)
         .await?;
-    // `usage_cursor`: the highest `usage_turns.seq` the billing service has acknowledged.
-    sqlx::query(
-        "CREATE TABLE IF NOT EXISTS billing_state(key TEXT PRIMARY KEY,value INTEGER NOT NULL)",
-    )
-    .execute(pool)
-    .await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS usage_daily(scope TEXT NOT NULL,id TEXT NOT NULL,day INTEGER NOT NULL,turns INTEGER NOT NULL DEFAULT 0,input_tokens INTEGER NOT NULL DEFAULT 0,output_tokens INTEGER NOT NULL DEFAULT 0,cost_micros INTEGER NOT NULL DEFAULT 0,cpu_ms INTEGER NOT NULL DEFAULT 0,PRIMARY KEY(scope,id,day))")
         .execute(pool)
         .await?;
@@ -727,10 +721,10 @@ pub async fn refusal(pool: &SqlitePool, access: &LiveAccess) -> Result<Option<St
 
 /// Seconds between a running run's usage flushes.
 pub const FLUSH_SECONDS: i64 = 60;
-/// Usage rows the billing service has acknowledged are kept this long (seconds).
-const ACKNOWLEDGED_ROWS_KEPT: i64 = 7 * 86_400;
-/// Usage rows are kept at most this long, acknowledged or not (seconds).
+/// Usage rows are kept this long (seconds).
 const ROWS_KEPT: i64 = 35 * 86_400;
+/// Tier changes billing never confirmed are kept this long (seconds; docs/billing.md).
+const TIER_CHANGES_KEPT: i64 = 400 * 86_400;
 /// Days of owner day and month totals kept.
 const OWNER_TOTAL_DAYS: i64 = 400;
 
@@ -1342,14 +1336,12 @@ pub(crate) async fn flush_in(
     Ok(wrote)
 }
 
-/// Retention (spec 8.6): a feed row goes once the billing cursor has passed it and it is older
-/// than 7 days, and after 35 days in any case (also with no billing service); owner totals
+/// Retention (spec 8.6): a feed row goes after 35 days (only the dashboards read it); owner totals
 /// and agents' month totals after 400 days, agents' day totals after 35 days; a run's flush
-/// mark 35 days after its last flush.
+/// mark 35 days after its last flush; a tier change waiting for billing after 400 days.
 async fn prune_feed(tx: &mut Transaction<'_, Sqlite>, now: i64) -> Result<()> {
-    sqlx::query("DELETE FROM usage_turns WHERE finished_at<? OR (finished_at<? AND seq<=COALESCE((SELECT value FROM billing_state WHERE key='usage_cursor'),0))")
+    sqlx::query("DELETE FROM usage_turns WHERE finished_at<?")
         .bind(now - ROWS_KEPT)
-        .bind(now - ACKNOWLEDGED_ROWS_KEPT)
         .execute(&mut **tx)
         .await?;
     let oldest_day = day(u64::try_from(now).unwrap_or(0)) - OWNER_TOTAL_DAYS;
@@ -1367,6 +1359,10 @@ async fn prune_feed(tx: &mut Transaction<'_, Sqlite>, now: i64) -> Result<()> {
         .bind(now - ROWS_KEPT)
         .execute(&mut **tx)
         .await?;
+    sqlx::query("DELETE FROM tier_changes WHERE since<?")
+        .bind(now - TIER_CHANGES_KEPT)
+        .execute(&mut **tx)
+        .await?;
     Ok(())
 }
 
@@ -1382,6 +1378,7 @@ mod tests {
             .unwrap();
         schema(&pool).await.unwrap();
         schema(&pool).await.unwrap();
+        webagent_access::billing_link::schema(&pool).await.unwrap();
         pool
     }
 
@@ -1856,14 +1853,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_feed_keeps_rows_until_billing_has_them_and_a_week_or_35_days_have_passed() {
+    async fn the_feed_keeps_rows_for_35_days() {
         let pool = pool().await;
         let now = 20_000 * 86_400;
         let day = 86_400;
         for (run, at) in [
             ("old", now - 36 * day),
-            ("acked", now - 8 * day),
-            ("unacked", now - 8 * day),
+            ("last_week", now - 8 * day),
+            ("last_month", now - 34 * day),
             ("recent", now - day),
         ] {
             flush(&pool, run, Some(&party("m", true)), totals(1, 1, 1), at).await;
@@ -1874,8 +1871,9 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        // Billing has acknowledged the first two rows (old, acked).
-        sqlx::query("INSERT INTO billing_state(key,value) VALUES('usage_cursor',2)")
+        sqlx::query("INSERT INTO tier_changes(change,user_id,tier,source,since) VALUES(1,'o','plus','grant',?),(2,'o','free','none',?)")
+            .bind(now - 401 * day)
+            .bind(now - 399 * day)
             .execute(&pool)
             .await
             .unwrap();
@@ -1886,7 +1884,12 @@ mod tests {
             .fetch_all(&pool)
             .await
             .unwrap();
-        assert_eq!(left, vec![3, 4]);
+        assert_eq!(left, vec![2, 3, 4]);
+        let waiting: Vec<i64> = sqlx::query_scalar("SELECT change FROM tier_changes")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(waiting, vec![2]);
         let days: Vec<i64> =
             sqlx::query_scalar("SELECT number FROM usage_owner WHERE period='day' ORDER BY number")
                 .fetch_all(&pool)
@@ -1899,7 +1902,7 @@ mod tests {
                 .fetch_all(&pool)
                 .await
                 .unwrap();
-        assert_eq!(marks, vec!["acked", "recent", "unacked"]);
+        assert_eq!(marks, vec!["last_month", "last_week", "recent"]);
     }
 
     #[test]

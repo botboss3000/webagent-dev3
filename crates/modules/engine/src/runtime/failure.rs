@@ -123,10 +123,22 @@ fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
     give_back_attempt(run);
     run["provider_retry_at"] = Value::Null;
     run["provider_recovery"] = Value::Null;
-    if let Some((plan, next)) = plan_of(run).and_then(|plan| {
+    let plan = plan_of(run);
+    let own_refused = plan.as_ref().and_then(|plan| own_refused(run, plan));
+    if let Some((plan, next)) = plan.and_then(|plan| {
         let next = next_allowed(run, &plan)?;
         Some((plan, next))
     }) {
+        // Noted, or a refused catalog model would hand the run back to it without end.
+        if let (Some(refused), Some(history)) =
+            (own_refused, run["failover_state"]["history"].as_array_mut())
+        {
+            history.push(json!(model_selection::FailoverEvent {
+                from_entry_id: refused,
+                to_entry_id: plan.candidates[next].entry_id.clone(),
+                reason: model_selection::FailureKind::ModelUnavailable,
+            }));
+        }
         move_to(run, &plan, next, "model_unavailable");
         run["provider_retry_at"] = json!(now());
         run["status"] = json!("queued");
@@ -142,27 +154,49 @@ fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
     let model = run["provider_selection"]["model"]
         .as_str()
         .unwrap_or("unknown");
-    let detail = format!(
-        "The agent owner's plan does not include catalog models, so {model} was not asked, and \
-         the agent has no own model to use instead."
-    );
+    let detail = if own_refused.is_some() {
+        format!(
+            "{model} is connected by the agent's owner and would run at the owner's cost, so it \
+             was not asked, and the run has no catalog model to use instead."
+        )
+    } else {
+        format!(
+            "The agent owner's plan does not include catalog models, so {model} was not asked, and \
+             the agent has no own model to use instead."
+        )
+    };
     set_operator_detail(run, Some(detail));
     true
 }
 
-/// The candidate a run on a refused catalog model moves to: the next one in the plan's order
-/// that is not a catalog model, else an earlier one the run left without a failure (a chat
-/// kept on its backup).
+/// The entry id of the refused model when the agent's owner connected it, which only the built-in
+/// Designer refuses (`LiveAccess::own_models_closed`).
+fn own_refused(run: &Value, plan: &SelectionPlan) -> Option<String> {
+    let index = run["failover_state"]["candidate_index"].as_u64()?;
+    let current = plan.candidates.get(usize::try_from(index).ok()?)?;
+    current.platform.is_none().then(|| current.entry_id.clone())
+}
+
+/// The candidate a run on a refused model moves to: the next one in the plan's order, else an
+/// earlier one the run left without a failure (a chat kept on its backup). A refused catalog
+/// model gives way to one that is not; a refused own model to a Model Catalog entry, whose own
+/// check comes with its call.
 fn next_allowed(run: &Value, plan: &SelectionPlan) -> Option<usize> {
     let state: model_selection::FailoverState =
         serde_json::from_value(run["failover_state"].clone()).unwrap_or_default();
+    let own_refused = own_refused(run, plan).is_some();
     let count = plan.candidates.len();
     let after = state.candidate_index.saturating_add(1).min(count)..count;
     after
         .chain(0..state.candidate_index.min(count))
         .find(|index| {
             let candidate = &plan.candidates[*index];
-            !candidate.catalog_model()
+            let other_kind = if own_refused {
+                candidate.platform.is_some()
+            } else {
+                !candidate.catalog_model()
+            };
+            other_kind
                 && !state
                     .history
                     .iter()
@@ -1424,6 +1458,38 @@ mod tests {
             assert_eq!(run["attempt"], 0, "no retry is used up");
             assert!(run["error"].is_null());
         }
+    }
+
+    /// On the built-in Designer an own model can be refused instead, while the person's plan pays
+    /// catalog models: the run moves to one, passing over other own models.
+    #[test]
+    fn a_refused_own_model_gives_way_to_a_catalog_one() {
+        let blocked = CatalogBlocked { owner: false }.error();
+        for (entries, index, next) in [
+            (vec!["mine", "other", "cloud"], 0, 2),
+            (vec!["cloud", "mine"], 1, 0),
+        ] {
+            let mut run = answering_run(&entries, index);
+            model_failure(&mut run, &blocked).unwrap();
+            assert_eq!(run["status"], "queued", "{entries:?}");
+            assert_eq!(run["failover_state"]["candidate_index"], next);
+            assert_eq!(run["attempt"], 0, "no retry is used up");
+            // That one refused as well: the run ends and does not swing between the two.
+            let mut calls = 1;
+            while run["status"] == "queued" {
+                calls += 1;
+                assert!(calls <= 5, "{entries:?} never ends");
+                model_failure(&mut run, &blocked).unwrap();
+            }
+            assert_eq!(run["status"], "stopped");
+            assert_eq!(run["error"], READER_TEXT);
+            assert_eq!(run["provider_recovery"]["safe_to_resume"], true);
+        }
+        let mut alone = answering_run(&["mine", "other"], 0);
+        model_failure(&mut alone, &blocked).unwrap();
+        assert_eq!(alone["status"], "stopped");
+        let detail = operator_detail(&alone, READER_TEXT).unwrap();
+        assert!(detail.contains("mine is connected by the agent's owner"));
     }
 
     /// With no own model left the run stops with the reader's text and can be resumed, unless a

@@ -18,7 +18,7 @@ fn account_view(value: &Value) -> Result<Value> {
         "access_revision":principal.access_revision}),
     )
 }
-fn unix_now() -> u64 {
+pub(crate) fn unix_now() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
@@ -71,14 +71,49 @@ impl TierSources {
             catalog_models: account["catalog_models"].as_bool(),
         })
     }
-    /// Which sources hold the account above Free: `grant`, `paid`, `both` or `none` (for the
-    /// billing service).
-    pub fn source(&self, now: u64) -> &'static str {
-        source_of(
-            &self.admin_tier,
-            self.paid.as_ref().is_some_and(|paid| paid.until > now),
-        )
+    /// Removes the grants that have ended by `now`: the administrator's (back to Free) and the
+    /// paid one.
+    fn end_by(&mut self, now: u64) {
+        if self.admin_until.is_some_and(|until| until <= now) {
+            self.admin_tier = access::FREE_TIER.to_owned();
+            self.admin_until = None;
+        }
+        if self.paid.as_ref().is_some_and(|paid| paid.until <= now) {
+            self.paid = None;
+        }
     }
+    /// The ends that have passed by `now`, oldest first, each once.
+    fn passed_ends(&self, now: u64) -> Vec<u64> {
+        let mut ends: Vec<u64> = [self.admin_until, self.paid.as_ref().map(|paid| paid.until)]
+            .into_iter()
+            .flatten()
+            .filter(|end| *end <= now)
+            .collect();
+        ends.sort_unstable();
+        ends.dedup();
+        ends
+    }
+}
+
+/// The plain index row of an account on `tier_id` with `sources` (`None`: Free or lower, which is
+/// not indexed), without a time of change.
+fn tier_row(
+    policy: &Value,
+    id: &str,
+    tier_id: &str,
+    sources: &TierSources,
+) -> Result<Option<TierRow>> {
+    Ok(
+        crate::account_ladder::above_free(policy, tier_id)?.then(|| TierRow {
+            user_id: id.to_owned(),
+            tier_id: tier_id.to_owned(),
+            admin_tier: sources.admin_tier.clone(),
+            grant_until: sources.admin_until,
+            paid_tier: sources.paid.as_ref().map(|paid| paid.tier.clone()),
+            paid_until: sources.paid.as_ref().map(|paid| paid.until),
+            since: None,
+        }),
+    )
 }
 
 /// `grant` when the administrator's choice is above Free, `paid` when a paid grant is active,
@@ -165,7 +200,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             bail!("Entitlement tier not found");
         }
         let (account, _) = self
-            .write_tier_sources(id, Some(expected_revision), |sources| {
+            .write_tier_sources(id, Some(expected_revision), unix_now(), |sources| {
                 sources.status = status;
                 sources.admin_tier = tier_id.to_owned();
                 sources.admin_until = tier_until;
@@ -185,10 +220,11 @@ impl<C: RecordCodec> Repository<'_, C> {
         reference: &str,
     ) -> Result<(Value, TierSources)> {
         crate::account_ladder::grantable(&self.read_access_policy()?, tier)?;
-        if until <= unix_now() || until > crate::account_ladder::LATEST_TIER_END {
+        let now = unix_now();
+        if until <= now || until > crate::account_ladder::LATEST_TIER_END {
             bail!("A grant's end must be in the future");
         }
-        self.write_tier_sources(id, None, |sources| {
+        self.write_tier_sources(id, None, now, |sources| {
             sources.paid = Some(PaidSource {
                 tier: tier.to_owned(),
                 until,
@@ -213,15 +249,20 @@ impl<C: RecordCodec> Repository<'_, C> {
         if state["paid"]["reference"].as_str() != Some(grant_reference) {
             return Ok(None);
         }
-        self.write_tier_sources(id, None, |sources| {
-            if sources.paid.as_ref().map(|paid| paid.reference.as_str()) != Some(grant_reference) {
-                bail!("Paid grant changed");
-            }
-            sources.paid = None;
-            Ok(())
-        })
-        .await
-        .map(Some)
+        // A grant whose end has passed is already gone here, and another one stays.
+        let ended = self
+            .write_tier_sources(id, None, unix_now(), |sources| {
+                if sources
+                    .paid
+                    .as_ref()
+                    .is_some_and(|paid| paid.reference == grant_reference)
+                {
+                    sources.paid = None;
+                }
+                Ok(())
+            })
+            .await?;
+        Ok(ended.1.paid.is_none().then_some(ended))
     }
     /// End what has ended by `now`: the administrator's grant (back to Free) and the paid
     /// grant. Returns the new state, or `None` when nothing had ended.
@@ -233,24 +274,12 @@ impl<C: RecordCodec> Repository<'_, C> {
         let Some(state) = self.accounts().account_state(id).await? else {
             return Ok(None);
         };
-        let sources = TierSources::of(&state)?;
-        let admin_ended = sources.admin_until.is_some_and(|until| until <= now);
-        let paid_ended = sources.paid.as_ref().is_some_and(|paid| paid.until <= now);
-        if !admin_ended && !paid_ended {
+        if TierSources::of(&state)?.passed_ends(now).is_empty() {
             return Ok(None);
         }
-        self.write_tier_sources(id, None, |sources| {
-            if sources.admin_until.is_some_and(|until| until <= now) {
-                sources.admin_tier = access::FREE_TIER.to_owned();
-                sources.admin_until = None;
-            }
-            if sources.paid.as_ref().is_some_and(|paid| paid.until <= now) {
-                sources.paid = None;
-            }
-            Ok(())
-        })
-        .await
-        .map(Some)
+        self.write_tier_sources(id, None, now, |_| Ok(()))
+            .await
+            .map(Some)
     }
     /// Set the owner's "catalog models allowed" value (`None`: the tier's default). Never on
     /// an administrator, who is not limited. The access revision stays: only new model calls
@@ -260,7 +289,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         id: &str,
         allowed: Option<bool>,
     ) -> Result<(Value, TierSources)> {
-        self.write_tier_sources(id, None, |sources| {
+        self.write_tier_sources(id, None, unix_now(), |sources| {
             if sources.admin_tier == access::ADMINISTRATOR_TIER {
                 bail!("Administrators are not limited");
             }
@@ -270,21 +299,23 @@ impl<C: RecordCodec> Repository<'_, C> {
         .await
     }
     /// The one path that changes an account's tier sources: read them in the writer
-    /// transaction, apply `change`, derive the tier (the higher of the administrator's choice
+    /// transaction, end what has ended by `now`, apply `change`, derive the tier (the higher of the administrator's choice
     /// and an active paid grant) and its role, and write through the account writer (its
     /// `auth_epoch` and access revision rise). Keeps the plain `account_tiers` index (ids,
-    /// tier ids and times only) of accounts above Free in the same transaction.
+    /// tier ids and times only) of accounts above Free and the numbered changes for billing in the
+    /// same transaction. Each grant that ended is a change of its own with its own end as `since`.
+    /// Without an ended grant, an expected revision or a different source nothing is written.
     async fn write_tier_sources(
         &self,
         id: &str,
         expected_revision: Option<u64>,
+        now: u64,
         change: impl FnOnce(&mut TierSources) -> Result<()>,
     ) -> Result<(Value, TierSources)> {
         if !access::valid_id(id) {
             bail!("Invalid account update");
         }
         let policy = self.read_access_policy()?;
-        let now = unix_now();
         let mut tx = self.accounts().begin().await?;
         let account = self
             .accounts()
@@ -295,8 +326,22 @@ impl<C: RecordCodec> Repository<'_, C> {
         if expected_revision.is_some_and(|expected| expected != revision) {
             bail!("Account revision changed");
         }
-        let mut sources = TierSources::of(&account)?;
+        let stored = TierSources::of(&account)?;
+        let mut sources = stored.clone();
+        let mut changes = Vec::new();
+        for end in stored.passed_ends(now) {
+            sources.end_by(end);
+            changes.push(crate::billing_link::reported(&sources, &policy, end)?.since(end));
+        }
+        let before = crate::billing_link::reported(&sources, &policy, now)?;
         change(&mut sources)?;
+        if expected_revision.is_none() && sources == stored {
+            return Ok((account_view(&account)?, stored));
+        }
+        let after = crate::billing_link::reported(&sources, &policy, now)?;
+        if after != before {
+            changes.push(after.since(now));
+        }
         let tier_id = match &sources.paid {
             Some(paid) if paid.until > now => {
                 crate::account_ladder::higher(&policy, &sources.admin_tier, &paid.tier)?
@@ -343,15 +388,15 @@ impl<C: RecordCodec> Repository<'_, C> {
                 },
             )
             .await?;
-        let row = (tier_id != access::FREE_TIER && role != Role::Guest).then(|| TierRow {
-            user_id: id.to_owned(),
-            tier_id: tier_id.clone(),
-            admin_tier: sources.admin_tier.clone(),
-            grant_until: sources.admin_until,
-            paid_until: sources.paid.as_ref().map(|paid| paid.until),
+        let row = tier_row(&policy, id, &tier_id, &sources)?.map(|row| TierRow {
+            since: changes.last().map(|change| change.since),
+            ..row
         });
         self.accounts()
             .index_tier_in(&mut tx, id, row.as_ref())
+            .await?;
+        self.accounts()
+            .note_tier_changes_in(&mut tx, id, &changes)
             .await?;
         self.accounts()
             .audit_in(
@@ -367,10 +412,54 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok((account_view(&written)?, TierSources::of(&written)?))
     }
     /// Accounts above Free from the plain `account_tiers` index (no account record is
-    /// decrypted), for the billing service. An account changed before this index existed
-    /// appears at its next tier change.
+    /// decrypted). An account changed before this index existed appears at its next tier change
+    /// or [`Self::reconcile_account_tiers`].
     pub async fn accounts_above_free(&self) -> Result<Vec<TierRow>> {
         self.accounts().accounts_above_free().await
+    }
+    /// Brings the plain `account_tiers` index in line with the account records, which it can
+    /// differ from: records written before it existed, administrators made at installation and
+    /// test accounts are not in it. Must have succeeded before billing is sent the list of
+    /// accounts, because an account missing there counts as Free: one record that cannot be read
+    /// is therefore an error and changes nothing. A corrected row's time of change is unknown.
+    /// Notes no change, since the whole list follows.
+    pub async fn reconcile_account_tiers(&self) -> Result<()> {
+        let policy = self.read_access_policy()?;
+        let mut tx = self.accounts().begin_immediate().await?;
+        let mut stored: std::collections::BTreeMap<String, TierRow> = self
+            .accounts()
+            .tier_rows_in(&mut tx)
+            .await?
+            .into_iter()
+            .map(|row| (row.user_id.clone(), row))
+            .collect();
+        for (id, account) in self.accounts().all_account_states_in(&mut tx).await? {
+            let principal = Principal::from_account(&account)?;
+            if principal.user_id != id {
+                bail!("Account identity conflict");
+            }
+            let row = tier_row(
+                &policy,
+                &id,
+                &principal.tier_id,
+                &TierSources::of(&account)?,
+            )?;
+            let known = stored.remove(&id).map(|row| TierRow { since: None, ..row });
+            if row == known {
+                continue;
+            }
+            // Removed first, so that the wrong row's time of change does not stay.
+            self.accounts().index_tier_in(&mut tx, &id, None).await?;
+            if row.is_some() {
+                self.accounts()
+                    .index_tier_in(&mut tx, &id, row.as_ref())
+                    .await?;
+            }
+        }
+        for id in stored.into_keys() {
+            self.accounts().index_tier_in(&mut tx, &id, None).await?;
+        }
+        tx.commit().await
     }
     pub async fn entitlement_tier(&self, id: &str) -> Result<Option<Tier>> {
         if !access::valid_id(id) {
@@ -941,7 +1030,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         sqlx::raw_sql("DROP TABLE IF EXISTS entitlement_tiers;
    CREATE TABLE IF NOT EXISTS agent_memberships(user_id TEXT NOT NULL REFERENCES user_accounts(user_id),agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));")
    .execute(self.app_pool).await?;
-        Ok(())
+        crate::billing_link::schema(self.app_pool).await
     }
     /// The host commits only after Accounts has inserted the original administrator.
     pub async fn bootstrap_admin_membership_in(

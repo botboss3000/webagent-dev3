@@ -202,7 +202,7 @@ the administrator included, cannot read the session.
   message back (`review_outcome::uncount`, docs/manager.md), unless a model did answer and that answer was refused,
   unreadable, broken off or not sure: the message itself can cause that, so it stays counted.
   The review's record (`manager_review:<id>`, `manager_pending:<session>`) belongs to the hidden session and is erased
-  with it after 24 hours. The judge uses the Message review job of the agent owner's models (its decision model, then its text model). `review_staff` false spares the
+  with it after 24 hours. The judge uses the Message review job of the agent owner's models (its decision model, then its text model); a review that does not name the person is refused (`review_scope`). `review_staff` false spares the
   owner and members added by hand; everyone else is reviewed. The Ask tab waits on a held message (`review_id`), then
   watches the accepted run, or shows a plain line when it is rejected and keeps the typed text when the review fails.
   Cancel and leaving the page send the cancel of the id the run would take (`POST /runs/{review_id}/cancel`): while
@@ -255,9 +255,9 @@ the administrator included, cannot read the session.
 
     There are no other places: a save replaces the record and keeps no earlier version, templates name only the app's
     own files, and settings per member level or per chat hold no pictures.
-- **`generate_image`** is allowed besides the Designer's own tools, but the Designer's owner pays for it and a hidden
+- **`generate_image`** is allowed besides the Designer's own tools, but a hidden
   session runs it without asking, also when it is set to Require approval. There a person who does not manage the Designer has a limited number of requests
-  (`may_generate`, "Message and picture limits" below). Hidden sessions ask for WebP where the model makes it (OpenAI's GPT image models), so a
+  (`may_generate`, "Message and picture limits" below). Who pays for a hidden chat's model calls: `docs/billing.md`. Hidden sessions ask for WebP where the model makes it (OpenAI's GPT image models), so a
   picture stays under `max_image_kb`; other models send their usual format, and a larger file is refused when added.
 - **`designer_read_element {element}`**: another element's base settings and the agent's saved values, under the
   same checks.

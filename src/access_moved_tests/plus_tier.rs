@@ -17,6 +17,7 @@ use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
 #[allow(unused_imports)]
 use webagent_app_access::phase3_api::*;
+use webagent_notifications_host_storage::UserNotices;
 
 /// A tier above Free (inserted just above it, as the Tiers page does), with every catalog
 /// model and the Plus run limit.
@@ -694,4 +695,240 @@ async fn auto_plus_follows_the_owners_plan_for_owners_and_added_members_only() {
         .await
         .unwrap();
     assert!(!live.owner_auto_plus() && !live.auto_plus_eligible());
+}
+
+/// A paid grant and the administrator's own choice hold an account together: the higher one in
+/// force counts, each ends on its own, and only the grant that is named can be ended.
+#[tokio::test]
+async fn a_paid_grant_and_the_administrators_choice_hold_an_account_together() {
+    let (_root, app) = fixture().await;
+    add_tier(&app, "plus").await;
+    let payer = member(&app, "payer", "free").await;
+    let until = crate::now() + 30 * 86_400;
+    let before = epoch(&app, &payer).await;
+    for (tier, end, user) in [
+        ("administrator", until, payer.as_str()),
+        ("free", until, payer.as_str()),
+        ("gold", until, payer.as_str()),
+        ("plus", 1, payer.as_str()),
+        ("plus", until, "nobody"),
+    ] {
+        assert!(app
+            .store
+            .apply_paid_grant(user, tier, end, "grant:refused")
+            .await
+            .is_err());
+    }
+    assert_eq!(epoch(&app, &payer).await, before);
+
+    app.store
+        .apply_paid_grant(&payer, "plus", until, "grant:1")
+        .await
+        .unwrap();
+    assert_eq!(account(&app, &payer).await["tier_id"], "plus");
+    let granted = epoch(&app, &payer).await;
+    assert!(granted > before);
+    // The same grant again changes nothing, not even the account's version.
+    app.store
+        .apply_paid_grant(&payer, "plus", until, "grant:1")
+        .await
+        .unwrap();
+    assert_eq!(epoch(&app, &payer).await, granted);
+
+    // The administrator chooses Free: the paid grant still holds Plus. Then he grants Plus with
+    // an end, and the end of the paid grant leaves that.
+    let known = revision(&account(&app, &payer).await);
+    app.store
+        .update_account_tier(&payer, known, AccountStatus::Active, "free", None)
+        .await
+        .unwrap();
+    assert_eq!(account(&app, &payer).await["tier_id"], "plus");
+    let admin_end = crate::now() + 86_400;
+    let known = revision(&account(&app, &payer).await);
+    app.store
+        .update_account_tier(
+            &payer,
+            known,
+            AccountStatus::Active,
+            "plus",
+            Some(admin_end),
+        )
+        .await
+        .unwrap();
+    assert!(app
+        .store
+        .end_paid_grant(&payer, "grant:other")
+        .await
+        .unwrap()
+        .is_none());
+    let (ended, sources) = app
+        .store
+        .end_paid_grant(&payer, "grant:1")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ended["tier_id"], "plus");
+    assert!(sources.paid.is_none());
+    assert!(app
+        .store
+        .end_passed_grants(&payer, admin_end + 1)
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(account(&app, &payer).await["tier_id"], "free");
+}
+
+/// The administrator's switch for an owner's catalog models, read from the access a run already
+/// builds: it stops new catalog calls on the owner's agents and takes no right away.
+#[tokio::test]
+async fn the_administrators_catalog_switch_stops_only_new_catalog_calls() {
+    let (_root, app) = fixture().await;
+    add_tier(&app, "plus").await;
+    let owner = member(&app, "switched", "plus").await;
+    let agent = owned_agent(&app, &owner).await;
+    let live = app.store.live_access(&owner, &agent).await.unwrap();
+    assert!(live.owner_catalog.allowed && live.owner_tier_allows_model("deepseek-flash", "admin"));
+    let rights = live.revision.clone();
+    let context = live.context_fingerprint();
+    app.store
+        .set_catalog_models(&owner, Some(false))
+        .await
+        .unwrap();
+    let live = app.store.live_access(&owner, &agent).await.unwrap();
+    assert_eq!(live.revision, rights);
+    // The switch shapes no context, so skill results on their way are kept.
+    assert_eq!(live.context_fingerprint(), context);
+    assert!(!live.owner_catalog.allowed && !live.owner_catalog.included);
+    assert!(!live.owner_tier_allows_model("deepseek-flash", "admin"));
+    assert!(live.owner_tier_allows_model("my-own-model", &owner));
+    app.store
+        .set_catalog_models(&owner, Some(true))
+        .await
+        .unwrap();
+    let live = app.store.live_access(&owner, &agent).await.unwrap();
+    assert!(live.owner_tier_allows_model("deepseek-flash", "admin"));
+    // Never on an administrator.
+    assert!(app
+        .store
+        .set_catalog_models("admin", Some(false))
+        .await
+        .is_err());
+}
+
+/// Without a connection the Plan panel's routes say so, whatever the settings file holds, and
+/// answer only people.
+#[cfg(all(unix, feature = "server-bins"))]
+#[tokio::test]
+async fn the_billing_routes_say_that_billing_is_not_set_up() {
+    let (_root, app) = fixture().await;
+    let person = member(&app, "reader", "free").await;
+    let token = sign_in_as(&app, &person).await;
+    let (status, body) = call(&app, "GET", "/api/v3/billing", &token, Value::Null).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({"configured":false,"connected":false,"offers":[],"summary":null})
+    );
+    let buy = json!({"what":"plus_subscription"});
+    let (status, body) = call(&app, "POST", "/api/v3/billing/link", &token, buy).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(body.to_string().contains("Billing unavailable"), "{body}");
+}
+
+#[tokio::test]
+async fn a_run_paused_at_a_daily_limit_resumes_through_its_due_row_and_alerts_become_notices() {
+    let (_root, app) = fixture().await;
+    let first = crate::runtime_tests::conversation(&app).await;
+    let second = crate::runtime_tests::conversation(&app).await;
+    let limited = crate::runtime_tests::queued(&app, &first).await;
+    let other = crate::runtime_tests::queued(&app, &second).await;
+    for (id, error) in [
+        (&limited, "Daily usage limit reached: your account level allows 2 model turns a day. It resets at 00:00 UTC."),
+        (&other, "This run reached its limit of 50 steps"),
+    ] {
+        let mut run = app.run(id).await.unwrap();
+        run["status"] = json!("paused");
+        run["error"] = json!(error);
+        app.save_override(&mut run).await.unwrap();
+    }
+    let pool = &app.store.app_pool;
+    let user = app.store.current_user_id().to_owned();
+    let midnight = webagent_engine::usage_ledger::next_reset(crate::now());
+    webagent_engine::due::set(
+        pool,
+        &user,
+        webagent_engine::due::LIMIT_RESUME,
+        Some(midnight),
+    )
+    .await
+    .unwrap();
+    // Before the day turns nothing is visited.
+    assert_eq!(
+        crate::access_jobs::resume_limited_runs(&app, midnight - 1)
+            .await
+            .unwrap(),
+        0
+    );
+    assert_eq!(app.run(&limited).await.unwrap()["status"], "paused");
+    // At the next day: only the run paused by the daily limit resumes; the row is gone.
+    assert_eq!(
+        crate::access_jobs::resume_limited_runs(&app, midnight)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_ne!(app.run(&limited).await.unwrap()["status"], "paused");
+    assert_eq!(app.run(&other).await.unwrap()["status"], "paused");
+    assert!(
+        webagent_engine::due::passed(pool, webagent_engine::due::LIMIT_RESUME, u64::MAX / 2)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    // Owner alerts become one notice each for the owner, then nothing more.
+    let owner = member(&app, "alerted-owner", "free").await;
+    let day = webagent_engine::usage_ledger::day(crate::now());
+    for level in [80, 100] {
+        webagent_engine::usage_ledger::raise_owner_alert(
+            pool,
+            &owner,
+            webagent_engine::usage_ledger::ALERT_COMPUTE,
+            day,
+            level,
+            900,
+        )
+        .await
+        .unwrap();
+    }
+    assert_eq!(
+        crate::phase3_api::deliver_owner_alerts(&app, crate::now())
+            .await
+            .unwrap(),
+        2
+    );
+    assert_eq!(
+        crate::phase3_api::deliver_owner_alerts(&app, crate::now())
+            .await
+            .unwrap(),
+        0
+    );
+    let notices = app
+        .store
+        .for_user(&owner)
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    let texts: Vec<&str> = notices["notices"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|notice| notice["message"].as_str().unwrap())
+        .collect();
+    assert_eq!(texts.len(), 2);
+    assert!(texts
+        .iter()
+        .any(|text| text.contains("all of your plan's 15 minutes")));
 }

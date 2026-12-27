@@ -68,11 +68,6 @@ pub enum ResolvedSource {
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// The live tier of an active account.
     async fn catalog_tier(&self, user: &str) -> Result<Tier> {
-        Ok(self.catalog_account(user).await?.0)
-    }
-    /// The live tier of an active account and whether its agents may use catalog models: the
-    /// same rule as `LiveAccess::owner_catalog_models`, for choices made before an agent is named.
-    async fn catalog_account(&self, user: &str) -> Result<(Tier, bool)> {
         let account = self
             .access()
             .account_by_id(user)
@@ -82,17 +77,18 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !principal.active() {
             bail!("Account inactive");
         }
-        let tier = self
-            .access()
+        self.access()
             .entitlement_tier(&principal.tier_id)
             .await?
-            .ok_or_else(|| anyhow::anyhow!("Tier unavailable"))?;
-        let catalog_models = webagent_access::authority::catalog_models_allowed(
-            &principal.tier_id,
-            account["catalog_models"].as_bool(),
-            Some(&tier),
-        );
-        Ok((tier, catalog_models))
+            .ok_or_else(|| anyhow::anyhow!("Tier unavailable"))
+    }
+    /// The live tier of an active account and whether its agents may have catalog models: the
+    /// same rule as `LiveAccess::owner_catalog`, for choices made before an agent is named. A
+    /// choice, so it does not ask whether billing is away right now.
+    async fn catalog_account(&self, user: &str) -> Result<(Tier, bool)> {
+        let tier = self.catalog_tier(user).await?;
+        let catalog = self.access().owner_catalog(user).await?;
+        Ok((tier, catalog.included))
     }
     /// Rehydrate an account choice from live authority. This is not an adoption
     /// grant: the caller must additionally check management authority and persist

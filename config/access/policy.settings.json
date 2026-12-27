@@ -302,7 +302,7 @@
     },
     {
       "id": "access.tier.owner_limits.catalog_models",
-      "description": "Whether owners at this level may run catalog models (any model they did not connect themselves) by default. Each owner's own value, set by the billing service or an administrator, wins. Absent means allowed; an owner's own models are never affected.",
+      "description": "Whether owners at this level may run catalog models (any model they did not connect themselves) by default. Each owner's own value, set by an administrator, wins. Absent means allowed; an owner's own models are never affected.",
       "type": "boolean",
       "pointer": "/tiers/{tier}/owner_limits/catalog_models",
       "optional": true,

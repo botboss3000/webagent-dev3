@@ -444,7 +444,7 @@ loop scheduler, named again at each step) or a system service (`system::system_t
 system services: the loop heartbeat, slot counters and memory release; the API's storage
 cleanup, tool-use totals, loop stall watch, host and production watches, build audit watch, supply-chain watch,
 memory watch and release, browser folder sweep and the administrator watch. Unmarked, so their
-lines are not counted: the API's notification relay, mail, tier-end, widget-trial and billing
+lines are not counted: the API's notification relay, mail, tier-end and widget-trial
 services; the loop's naming, reasoning cleanup, manager, modules, background and keep-alive services, and tasks a
 run spawns for itself (its lease watcher included).
 

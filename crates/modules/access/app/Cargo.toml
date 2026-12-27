@@ -32,7 +32,7 @@ webagent-storage-host = { path = "../../storage/host" }
 webagent-store-host = { path = "../../../store-host" }
 
 [features]
-# The root's `server-bins` (Linux server builds): billing tier-change notices.
+# The root's `server-bins` (Linux server builds): the billing routes.
 server-bins = []
 # Test-only helpers the root's moved tests call (enabled by the root's dev-dependency).
 test-support = []

@@ -1,7 +1,7 @@
-//! The agent owner's "catalog models allowed" switch (`LiveAccess::owner_catalog_models`), asked
-//! at every new call to a catalog model. The agent owner's plan pays, so the owner's switch
-//! decides for every caller; the caller's own account never does. It refuses new model calls
-//! only: nothing that runs tools, answers approval cards or recovers runs may ask it
+//! Whether a new model call may start as far as its payer goes (`LiveAccess::owner_catalog`),
+//! asked at every new call to a catalog model. The agent owner's plan pays, so the owner's plan
+//! and balance decide for every caller; only on the built-in Designer the person it works for
+//! pays (`webagent_access::billing_link::payer`). It refuses new model calls only: nothing that runs tools, answers approval cards or recovers runs may ask it
 //! (`Runtime::run_candidate` does not).
 use crate::model_selection::{Candidate, FailureKind, Transport};
 use webagent_access::authority::LiveAccess;
@@ -20,13 +20,29 @@ pub struct CatalogBlocked {
 }
 
 impl CatalogBlocked {
-    /// The refusal for calls under `access`, or `None` while its owner may use catalog models.
+    /// The refusal for calls under `access`, or `None` while its payer's catalog models may run.
     /// An access that is not admitted is refused elsewhere, with its own text.
     #[must_use]
     pub fn of(access: &LiveAccess) -> Option<Self> {
-        (access.admitted() && !access.owner_catalog_models).then(|| Self {
+        (access.admitted() && !access.owner_catalog.allowed).then(|| Self::under(access))
+    }
+
+    /// The refusal for a call to `candidate` under `access`: [`Self::of`] for a catalog model,
+    /// and for a model the agent's owner connected where those are closed
+    /// (`LiveAccess::own_models_closed`). A local catalog entry is never refused here.
+    #[must_use]
+    pub fn of_candidate(access: &LiveAccess, candidate: &Candidate) -> Option<Self> {
+        if candidate.catalog_model() {
+            return Self::of(access);
+        }
+        (candidate.platform.is_none() && access.admitted() && access.own_models_closed())
+            .then(|| Self::under(access))
+    }
+
+    fn under(access: &LiveAccess) -> Self {
+        Self {
             owner: access.principal.user_id == access.agent_owner_id,
-        })
+        }
     }
 
     /// The refusal inside `error`, if that is why the call failed.

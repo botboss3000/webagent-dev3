@@ -317,7 +317,7 @@ async fn an_approved_tool_runs_and_only_the_next_model_call_is_refused() {
     // generation) runs the tool, then sends nothing more.
     w.switch(false).await;
     let live = app.store.live_access(owner, agent).await.unwrap();
-    assert!(!live.owner_catalog_models);
+    assert!(!live.owner_catalog.allowed);
     assert_eq!(
         w.run["pending"]["access_revision"],
         json!(live.revision),

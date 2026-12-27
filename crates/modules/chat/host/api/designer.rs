@@ -473,12 +473,14 @@ pub(crate) fn listed(assigned: Option<&str>, agent: &str, can_manage: bool) -> b
     can_manage || (assigned != Some(agent) && agent != webagent_configuration::designer::AGENT)
 }
 
+/// As [`refuses_session`]: a message to the built-in Designer outside its hidden chats is refused on
+/// or off, because there the person who writes pays for its calls, never its owner.
 fn admit_with(
     designer: Option<&str>,
     agent: &str,
     session: &Value,
 ) -> std::result::Result<(), ApiError> {
-    if session["designer_hidden"] != true && designer == Some(agent) {
+    if refuses_session(designer, agent, session["designer_hidden"] == true) {
         return Err(ApiError(StatusCode::FORBIDDEN, NOT_HERE.into()));
     }
     Ok(())
@@ -947,6 +949,22 @@ pub(crate) mod tests {
         // Cleared or moved setting: the former Designer is ordinary again.
         admit_with(None, "designer", &ordinary).unwrap();
         admit_with(Some("other"), "designer", &ordinary).unwrap();
+    }
+
+    /// The built-in Designer is never talked to outside its hidden chats, also while switched off.
+    #[test]
+    fn the_built_in_designer_is_refused_outside_hidden_chats_even_when_off() {
+        use webagent_configuration::designer::AGENT;
+        let ordinary = json!({"agent_id": AGENT});
+        let hidden = json!({"agent_id": AGENT, "designer_hidden": true});
+        for assigned in [None, Some("other"), Some(AGENT)] {
+            let refused = admit_with(assigned, AGENT, &ordinary).unwrap_err();
+            assert_eq!(
+                (refused.0, refused.1.as_str()),
+                (StatusCode::FORBIDDEN, NOT_HERE)
+            );
+            admit_with(assigned, AGENT, &hidden).unwrap();
+        }
     }
 
     #[test]
@@ -1972,6 +1990,26 @@ pub(crate) mod tests {
         (scoped, identity, created["id"].as_str().unwrap().to_owned())
     }
 
+    /// Offers the default agent's test model to the built-in Designer as well (none ships in code).
+    async fn offer_test_model(app: &App) {
+        use crate::model_selection::ModelSelectionStoreExt;
+        use webagent_configuration::designer::AGENT;
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        let mut roster = catalog.agent_models["shared_default"].clone();
+        roster.agent_id = AGENT.into();
+        catalog.agent_models.insert(AGENT.into(), roster);
+        for entry in catalog.entries.values_mut() {
+            entry.allowed_agents.insert(AGENT.into());
+        }
+        for connection in catalog.connections.values_mut() {
+            connection.allowed_agents.insert(AGENT.into());
+        }
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+    }
+
     /// A member's real hidden session with the Designer (`shared_default`) for an agent of their own, which they manage.
     pub(crate) async fn member_session(app: &App, name: &str) -> (App, String, String) {
         let (scoped, identity, mine) = member_with_agent(app, name).await;
@@ -2285,6 +2323,84 @@ pub(crate) mod tests {
         assert!(hidden_ids(&other).await.is_empty(), "erased while off");
     }
 
+    /// Every hidden Designer chat's run and message review name the person who writes, for a member
+    /// and for an administrator: that person pays, and a review without one is refused.
+    #[tokio::test]
+    async fn a_designer_run_and_its_review_name_the_person() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_configuration::designer::{
+            audience_for_test, switched_for_test, Audience, AGENT,
+        };
+        let _everyone = audience_for_test(Audience::Everyone);
+        let _on = switched_for_test(true);
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        offer_test_model(&app).await;
+        let (member, identity, mine) = member_with_agent(&app, "payingdesigner").await;
+        let admin = json!({"_user_id": app.store.current_user_id()});
+        for reviewed in [false, true] {
+            let store = app.store.for_agent(AGENT).await.unwrap();
+            let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+                .bind(AGENT)
+                .fetch_one(&store.agent_pool)
+                .await
+                .unwrap();
+            let mut metadata = store.unseal(&raw).unwrap();
+            metadata["manager_incoming_message_revision"] = json!(1 + u64::from(reviewed));
+            metadata["manager_incoming_message"] =
+                json!({"enabled": reviewed, "criteria": "Only looks.", "review_staff": true});
+            sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
+                .bind(store.seal_agent(&metadata).unwrap())
+                .bind(AGENT)
+                .execute(&store.agent_pool)
+                .await
+                .unwrap();
+            for (caller, identity, target) in [
+                (&member, &identity, mine.as_str()),
+                (&app, &admin, "shared_default"),
+            ] {
+                let made = create_for(caller, identity, Some(AGENT.into()), &body(target))
+                    .await
+                    .unwrap()
+                    .0;
+                let sid = made["id"].as_str().unwrap().to_owned();
+                let scoped = crate::shared_chat::scope(caller.clone(), &sid)
+                    .await
+                    .unwrap();
+                let sent = crate::api::chat::send_message(
+                    scoped.clone(),
+                    sid.clone(),
+                    json!({"text": "darker", "client_message_id": crate::uuid()}),
+                )
+                .await
+                .unwrap_or_else(|error| panic!("{identity} {reviewed}: {}", error.1))
+                .1
+                 .0;
+                let run = if reviewed {
+                    let id = sent["review_id"].as_str().unwrap();
+                    let key = format!("manager_review:{id}");
+                    scoped.store.get(&key).await.unwrap().unwrap()["run"].clone()
+                } else {
+                    scoped.run(sent["run_id"].as_str().unwrap()).await.unwrap()
+                };
+                assert_eq!(run["agent_id"], AGENT);
+                assert_eq!(
+                    run["requester_user_id"], identity["_user_id"],
+                    "reviewed: {reviewed}"
+                );
+                if !reviewed {
+                    crate::api::session_stop::stop(
+                        State(scoped.clone()),
+                        Path(sid.clone()),
+                        Json(json!({"client_request_id": crate::uuid()})),
+                    )
+                    .await
+                    .unwrap();
+                }
+            }
+        }
+    }
+
     /// Switched on, a person with no membership of the Designer goes through every gate of their
     /// own hidden chat: it is made and scoped to them, a first message makes a run at its Member
     /// level, a second waits and the queue's own access lets it through, and the chat can be read
@@ -2296,7 +2412,6 @@ pub(crate) mod tests {
             webagent_configuration::designer::Audience::Everyone,
         );
         use crate::agent_storage::AgentStorageStoreExt;
-        use crate::model_selection::ModelSelectionStoreExt;
         use webagent_configuration::designer::{switched_for_test, AGENT};
         let _on = switched_for_test(true);
         assert!(webagent_configuration::designer::enabled());
@@ -2324,21 +2439,7 @@ pub(crate) mod tests {
             .unwrap();
         assert!(access.admitted());
         assert_eq!(access.capability_level.id, "member");
-        // A test model: the default agent's, also offered to the Designer (none ships in code).
-        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
-        let mut roster = catalog.agent_models["shared_default"].clone();
-        roster.agent_id = AGENT.into();
-        catalog.agent_models.insert(AGENT.into(), roster);
-        for entry in catalog.entries.values_mut() {
-            entry.allowed_agents.insert(AGENT.into());
-        }
-        for connection in catalog.connections.values_mut() {
-            connection.allowed_agents.insert(AGENT.into());
-        }
-        app.store
-            .save_model_catalog(&catalog, catalog.revision)
-            .await
-            .unwrap();
+        offer_test_model(&app).await;
         let send = |text: &'static str| {
             let (scoped, sid) = (scoped.clone(), sid.clone());
             async move {

@@ -218,13 +218,16 @@ retried. Session naming does the same on its own pinned plan; only blank titles 
 
 ## The owner's catalog switch
 
-Whether an agent may use catalog models is its **owner's** property, whoever chats:
-`LiveAccess::owner_catalog_models` is always true for an administrator's agents, else the
-account's own `catalog_models` value, else the tier's `owner_limits.catalog_models`
-(`config/access/policy.json`; Free: false). `catalog_switch.rs` holds the rule and its texts.
+Whether an agent may use catalog models is its **owner's** property, whoever chats (on the built-in
+Designer, that of the person it works for): `LiveAccess::owner_catalog`, always allowed for an
+administrator, else the administrator's own setting for the account (`catalog_models`), else, once
+billing is connected, billing's switch, else the tier's `owner_limits.catalog_models`
+(`config/access/policy.json`; Free: false). The full order, the pause while billing makes no progress
+and who pays are in [billing.md](billing.md). `catalog_switch.rs` asks it and holds the texts.
 
 - **Covered:** every platform entry except the self-hosted ones (`Transport::Local`). The owner's
-  own connected models are never covered.
+  own connected models are never covered, except on the built-in Designer once billing charges:
+  there they are refused to everyone who is not an administrator, wherever a plan holds them.
 - **Asked at every new model call,** where its credential is read: `Runtime::tokens_for` (replies,
   summaries, run status, naming, guards, Scout, Helper, Manager, images, voice) and
   `platform_dispatch_tokens` (`decide_with_jev`). Never where a run's right to go on is checked
@@ -257,6 +260,7 @@ account's own `catalog_models` value, else the tier's `owner_limits.catalog_mode
 - **Runs paused at a daily limit** are not tried again every hour: the first refused automatic
   Resume stops them with this reason.
 - **During a run** (`catalog_stop` in `failure.rs`): the run moves to the next own model of its plan.
+  An own model refused on the built-in Designer gives way to the next catalog entry instead.
   With none it stops, ready to resume; a compaction pauses. No retry is used up and no provider
   fault is reported. Resume picks the models again. A run stopped while tools of a received answer
   are left resumes on the plan it had, runs them, and is refused only at its next model call.
@@ -264,7 +268,9 @@ account's own `catalog_models` value, else the tier's `owner_limits.catalog_mode
   model), then to the models the run answers with. With none, the call waits for the person's
   approval, and its card says no model is available for the safety check.
 - **Offering and saving:** the composer's model list, a new agent's first model and adoption leave
-  out or refuse catalog models. A saved roster keeps the ones it has but takes no new ones.
+  out or refuse catalog models. A saved roster keeps the ones it has but takes no new ones. These
+  choices ask only whether the plan and balance include catalog models, not whether billing is away
+  right now, so a pause takes no model from an agent.
 - **Texts:** the owner reads "Catalog models aren't included in your plan. Connect your own model
   on the agent's Model page."; everybody else "This agent can't reply right now. Please try again
   later." A stopped run is stored and announced (chat list, notifications) with the second text,

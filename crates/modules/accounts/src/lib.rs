@@ -200,7 +200,7 @@ mod access_records;
 pub use access_records::{
     AccessMutation, AccountTransaction, InitialAccess, PaidGrant, TierSources,
 };
-pub use account_tiers::TierRow;
+pub use account_tiers::{ensure_tier_index, TierChange, TierRow};
 
 pub mod api;
 pub mod email;

@@ -59,6 +59,15 @@ pub fn inherited(policy: &Value, tier: &str) -> Vec<String> {
         None => ids.pop().into_iter().collect(),
     }
 }
+/// Whether `tier` is ranked above Free (an administrator is). An unknown tier is not.
+pub fn above_free(policy: &Value, tier: &str) -> Result<bool> {
+    let ids = order(policy)?;
+    let rank = |id: &str| ids.iter().position(|v| v == id);
+    Ok(matches!(
+        (rank(tier), rank(crate::FREE_TIER)),
+        (Some(tier), Some(free)) if tier < free
+    ))
+}
 /// The latest end date a tier may be given (the last second of the year 9999, Unix seconds).
 pub const LATEST_TIER_END: u64 = 253_402_300_799;
 /// Whether `tier` may be given the end date `until` (Unix seconds) at `now`: only a tier ranked

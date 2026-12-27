@@ -183,8 +183,8 @@ A provider that denies the account access to the model (HTTP 403) counts as such
 refusal by the provider ends the review.
 
 The usage of every text model answer is kept in the message's own review record and sent with its status to the
-chat. It is counted nowhere else: not in the Models page totals and chart, the usage feed that billing and the
-agent Dashboard read, or the daily usage limits, which all count runs, and a review is not a run
+chat. It is counted nowhere else: not in the Models page totals and chart, the usage feed that the
+Dashboards read, or the daily usage limits, which all count runs, and a review is not a run
 (docs/model-usage.md).
 
 When no model of the job answered (an outage, a limit, a time-out, no access), the owner's choice

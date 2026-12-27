@@ -37,7 +37,7 @@ usage feed count that share under the serving model:
 - **Run status calls** (the flag and note of a finished reply): `status_usage`
   (`record_status_calls` in `crates/modules/engine/src/runtime/run.rs`).
 
-The feed (`usage_turns`, `usage_agent`, read by billing and the agent Dashboard) gets separate
+The feed (`usage_turns`, kept 35 days, and `usage_agent`, read by the Dashboards) gets separate
 rows for these shares when the run is saved finished, stopped, paused or parked, under their own
 marks `<run>:compaction:<entry>` and `<run>:status:<entry>` in `usage_marks`; whether they are
 catalog usage follows the serving model's connection, not the run's. Each call carries who added

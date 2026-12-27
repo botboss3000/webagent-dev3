@@ -116,10 +116,11 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 .await?;
             // CATALOG-SWITCH: asked here, right before a new call's credential, and not in
             // `run_candidate`, which also authorizes the tools of an answer already received.
-            if candidate.as_ref().is_some_and(|c| c.catalog_model()) {
-                if let Some(blocked) = CatalogBlocked::of(&access) {
-                    return Err(blocked.error());
-                }
+            if let Some(blocked) = candidate
+                .as_ref()
+                .and_then(|c| CatalogBlocked::of_candidate(&access, c))
+            {
+                return Err(blocked.error());
             }
             let mut tokens = self
                 .store
@@ -129,6 +130,25 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                 tokens["bridge_agent"] = run["agent_id"].clone();
             }
             return Ok(tokens);
+        }
+        // Models the owner connected are asked about only on the built-in Designer, where the
+        // person pays and such a call would run at the owner's cost.
+        if run["agent_id"] == webagent_configuration::designer::AGENT {
+            let access = authority
+                .live_access(
+                    run["requester_user_id"]
+                        .as_str()
+                        .unwrap_or(self.store.current_user_id()),
+                    run["session_id"].as_str().unwrap_or(""),
+                    webagent_configuration::designer::AGENT,
+                )
+                .await?;
+            if let Some(blocked) = candidate
+                .as_ref()
+                .and_then(|c| CatalogBlocked::of_candidate(&access, c))
+            {
+                return Err(blocked.error());
+            }
         }
         let reference = candidate
             .as_ref()
@@ -297,12 +317,15 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             Some(session) => authority.live_access(actor, session, &plan.agent_id).await,
             None => self.store.live_access(actor, &plan.agent_id).await,
         }?;
-        let blocked = CatalogBlocked::of(&access);
+        let refusal = |candidate: &model_selection::Candidate| {
+            CatalogBlocked::of_candidate(&access, candidate)
+        };
         let candidates = std::mem::take(&mut plan.candidates);
-        let refused = blocked.is_some() && candidates.first().is_some_and(|c| c.catalog_model());
+        let blocked = CatalogBlocked::of(&access).or_else(|| candidates.iter().find_map(refusal));
+        let refused = candidates.first().and_then(refusal).is_some();
         let mut kept = Vec::with_capacity(candidates.len());
         for (index, candidate) in candidates.into_iter().enumerate() {
-            if blocked.is_some() && candidate.catalog_model() {
+            if refusal(&candidate).is_some() {
                 continue;
             }
             // Whoever answers for the refused model has to be able to.
@@ -320,7 +343,7 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         }
         let stand_ins = std::mem::take(&mut plan.stand_ins);
         if let Some(blocked) = blocked.filter(|_| kept.is_empty()) {
-            for candidate in stand_ins.into_iter().filter(|c| !c.catalog_model()) {
+            for candidate in stand_ins.into_iter().filter(|c| refusal(c).is_none()) {
                 if !self.credential_saved(&candidate).await? {
                     continue;
                 }
