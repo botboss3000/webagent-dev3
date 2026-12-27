@@ -5,8 +5,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 async function adapter(request) {
-  const source = fs.readFileSync(path.join(__dirname, 'v3-adapter.js'), 'utf8');
-  const module = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'));
+  // A data: module cannot import by relative path, so the generated brand file goes in as one too.
+  const dataUrl = source => 'data:text/javascript;base64,' + Buffer.from(source).toString('base64');
+  const brand = dataUrl(fs.readFileSync(path.join(__dirname, '../../shared-assets/brand/brand.js')));
+  const source = fs.readFileSync(path.join(__dirname, 'v3-adapter.js'), 'utf8')
+    .replace("'../../shared-assets/brand/brand.js'", `'${brand}'`);
+  const module = await import(dataUrl(source));
   return module.createModelAdapter(request, 'shared_default').adapter;
 }
 

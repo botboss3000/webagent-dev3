@@ -1,0 +1,50 @@
+---
+status: living
+summary: Where the product name, tagline, colours and logos live (brand/), how to change them, which places still hold their own copy, and what a rename needs outside the source
+covers: brand/**, web/shared-assets/brand/**
+---
+
+# Branding
+
+The top-level folder `brand/` is the one place for the product's name, tagline, app colours and logos. The files are
+named by their job, never by the brand. Its contents
+end up on public pages: no secrets.
+
+| File | What it is |
+| --- | --- |
+| `brand.json` | Name, short name (under a phone's Home Screen icon), tagline, app colours |
+| `logo.svg` | The browser-tab icon |
+| `mark.svg` | The small mark beside the name in the sidebar; only its shape counts, it takes the text colour |
+| `icon.svg`, `icon-192.png` | The installed app's icon, also on notifications and the connect page |
+| `social-card.png` | The 1200 × 630 picture shown when someone shares a link |
+| `apply.mjs`, `render.mjs` | The step that refreshes the copies under `web/` |
+
+## Changing it
+
+1. Edit `brand.json`, or replace a logo file under the same name and size.
+2. Run `node brand/apply.mjs`. Browsers load files from `web/`, so it writes there what they need:
+   `web/shared-assets/brand/` (`brand.js` and the logos; never edit these), the web app manifest, the
+   pages and classic scripts listed in `render.mjs` (`TEXT_FILES`), and the logo copies in `COPIES`.
+3. Release. A change to `brand/` and `web/` needs no compile.
+
+`web/shared-assets/brand/brand.test.mjs` fails when a copy is out of date and when a script under `web/` types the name.
+Scripts import `brand` from `web/shared-assets/brand/brand.js`; a new page that must hold the name as plain text
+joins `TEXT_FILES`.
+
+## Not connected yet
+
+These still hold their own copy of the name or web address:
+
+- Server text: emails, notifications, sign-in and authenticator labels, search and link-preview tags,
+  the wiki pages, and what agents are told the app is called.
+- The browser extension: its icons, name, and install and privacy pages.
+- The desktop and Android app, and the bridge program.
+- Web addresses.
+
+## Names that stay in a rename
+
+- `WebAgentWidget`, `data-wa-*`: customers' websites use them.
+- The Firefox extension ID (`docs/browser-extension.md`, Renaming) and the internal `webagent` names of
+  packages, containers and settings. They are not shown to people.
+
+A customer's own agent name, look and widget stay in that agent's settings and are not part of this folder.

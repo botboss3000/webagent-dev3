@@ -5,6 +5,7 @@
 // The chat column is gone: this release is the frame only. Components are
 // ported back one at a time, so nothing mounts into #page-body by itself.
 
+import { brand } from '../shared-assets/brand/brand.js';
 import { icon } from '../components/icon/icon.js';
 import { reportScriptErrors } from './script-errors.js';
 import { loadAgentSidebar, syncAgentSidebar, agentRows, filterButton, wireAgentSidebar } from './agent-sidebar.js';
@@ -1084,7 +1085,7 @@ async function boot() {
     }).catch(() => {});
   if (signedOut) {
     // A signed-out visitor has only the onboarding agent until the first send creates the guest account.
-    state.agents = [{ id: signedOut.agent, name: 'WebAgent', owned: false, canManage: false }];
+    state.agents = [{ id: signedOut.agent, name: brand.name, owned: false, canManage: false }];
   } else {
     state.agents = await agentsLoad;
     await loadAgentSidebar(state.agents, agentColor);

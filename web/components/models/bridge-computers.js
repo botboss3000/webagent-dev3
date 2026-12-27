@@ -3,6 +3,7 @@
 // one harness set-up the client declares in its own routes file; model rows name client + route.
 // Pairing and the clients list live on the Model Catalog page (scope=catalog) and Account >
 // My models; agent Model pages only pick a client and route.
+import { brand } from '../../shared-assets/brand/brand.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { copyText } from './clipboard.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
@@ -44,25 +45,25 @@ export function routeLabel(route, presets = {}) {
 export function bridgeSetupPrompt(origin, code, minutes) {
   const url = new URL(BRIDGE_CLIENT_PATH, origin).href;
   return [
-    `Set up the WebAgent bridge client on this computer, so WebAgent at ${origin} can use this computer's harness CLIs as models.`,
+    `Set up the ${brand.name} bridge client on this computer, so ${brand.name} at ${origin} can use this computer's harness CLIs as models.`,
     '',
     `1. Download the client script (Python 3, standard library only) from ${url} to a temporary file.`,
     '2. Before running anything, read the whole script and review its security. Report to me in plain words:',
-    '   - what it sends to WebAgent and what it receives;',
+    `   - what it sends to ${brand.name} and what it receives;`,
     '   - what it runs here, and how its sandbox limits that (folders, network, other processes);',
     "   - how the harness's own tools (shell, file access, web) are switched off;",
     '   - what it stores on disk, where, and for how long;',
     '   - anything that looks unsafe or different from its setup guide at the top of the file.',
     '   Do not continue past a concern until I agree.',
-    '3. Tell me what this bridge means for my data: every chat on any WebAgent agent that uses these models is answered here, including other people\'s; the WebAgent server\'s administrator controls which calls reach this computer and can read those conversations; the harness provider receives every prompt under my account and its terms; keeping this computer, the harness accounts and the client secret safe is my responsibility and yours while you set it up.',
-    '4. Run "python3 harness-bridge.py status". If it is not installed, run "python3 harness-bridge.py install": it copies itself to its fixed folder (Linux ~/.local/share/webagent-bridge, macOS ~/Library/Application Support/WebAgent Bridge, Windows %LOCALAPPDATA%\\WebAgent\\Bridge). From then on use only that installed copy; never make another copy or another install folder.',
+    `3. Tell me what this bridge means for my data: every chat on any ${brand.name} agent that uses these models is answered here, including other people's; the ${brand.name} server's administrator controls which calls reach this computer and can read those conversations; the harness provider receives every prompt under my account and its terms; keeping this computer, the harness accounts and the client secret safe is my responsibility and yours while you set it up.`,
+    `4. Run "python3 harness-bridge.py status". If it is not installed, run "python3 harness-bridge.py install": it copies itself to its fixed folder (Linux ~/.local/share/webagent-bridge, macOS ~/Library/Application Support/WebAgent Bridge, Windows %LOCALAPPDATA%\\WebAgent\\Bridge). From then on use only that installed copy; never make another copy or another install folder.`,
     `5. If status shows no pairing with ${origin} for me yet, pair with this one-time code, valid for ${minutes} minutes (if it expired, ask me for a new one). Suggest a name for this computer from its hostname (for example "alexs-t480" from "alexs-t480.local"), then ask me whether to keep it or use a name I choose:`,
     `   python3 <installed script> pair ${origin} ${code} --name "<the name I agree to>"`,
     '6. For each harness I want to use, check its CLI is installed, then add a route. Sign in only where that harness needs an account for the models I pick: OpenCode\'s free models need none; Claude, Codex, Grok and Copilot do. I sign in myself; never ask for, type or copy my passwords or keys:',
     '   python3 <installed script> add-route <id> --provider <provider>_bridge   (id e.g. the harness name; add --agent <agent id> only if I ask to lock it to agents)',
     '   On macOS, Windows, or Linux without bubblewrap (bwrap) there is no sandbox. BEFORE adding the route, explain that: the harness tools stay off, but it can read everything this OS user can, and other people\'s chats pass through this computer. Add --no-sandbox-acknowledged only after I agree.',
     '7. Run the selftest, then keep the client running as a user service (the setup guide has the example for this OS). Never use --personal-own-tools unless I ask.',
-    '8. Verify: the log shows the sandbox state for each route; I send one message in WebAgent with a model on that route and it gets a reply; with a sandbox, the harness cannot list a folder outside its own.',
+    `8. Verify: the log shows the sandbox state for each route; I send one message in ${brand.name} with a model on that route and it gets a reply; with a sandbox, the harness cannot list a folder outside its own.`,
     '9. Finish with a short report: what you installed and where, each route and its sandbox state, each check\'s result, the security points above, and anything I should watch or decide.',
   ].join('\n');
 }

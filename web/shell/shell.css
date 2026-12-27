@@ -75,7 +75,15 @@ body.sidebar-collapsed #sidebar {
   flex: 0 0 28px;
   border-radius: var(--r-md);
   background: var(--bg-tint);
-  color: var(--fg-1);
+}
+
+/* The sidebar mark is a brand file, painted in the text colour. */
+.brand-mark::before {
+  content: '';
+  width: 16px;
+  height: 16px;
+  background: var(--fg-1);
+  mask: url('/web/shared-assets/brand/mark.svg') center / contain no-repeat;
 }
 
 .brand-name {

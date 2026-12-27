@@ -3,6 +3,7 @@
 // it: requests carry a short-lived bearer credential (a guest's, or one a sign-in popup
 // granted), and the parent website drives the chat through versioned postMessage commands.
 
+import { brand } from '../shared-assets/brand/brand.js';
 import { mountChat } from '../chat/chat.js';
 import { mountWelcome, sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
@@ -237,9 +238,9 @@ const guestNotice = guestNoticeText(descriptor.guest_notice, descriptor.agent.na
 if (guestNotice && widgetShowsGuestNotice({ credential, expires, identity, now: Date.now() / 1000 })) {
   root.querySelector('#chat-messages')?.showNotice?.(guestNotice);
 }
-document.title = descriptor.agent.name || 'WebAgent';
+document.title = descriptor.agent.name || brand.name;
 const label = root.querySelector('.chat-session-title-label');
-if (label) label.textContent = descriptor.agent.name || 'WebAgent';
+if (label) label.textContent = descriptor.agent.name || brand.name;
 
 window.lucide?.createIcons();
 
@@ -502,7 +503,7 @@ function login(command = 'login') {
   const live = credential && Date.now() / 1000 < expires;
   openWidgetSignIn(root, {
     register,
-    agent: descriptor.agent.name || 'WebAgent',
+    agent: descriptor.agent.name || brand.name,
     message: `${register ? 'Create your account' : 'Sign in'} on ${location.host} in a secure popup to use your account access on ${hostOrigin}. Your password is never entered on this website.`,
     identity: live ? (identity.is_guest ? 'Guest' : identity.user) : '',
     signIn: () => signIn(register),

@@ -4,6 +4,8 @@ The WebAgent UI. It stands alone: nothing in `web/` loads files from the retired
 
 - Served at `/web/...`: a change to `web/` alone publishes without a compile, and its
   `*.test.mjs`/`*.test.cjs` fixtures run in the UI test container.
+- The product name, tagline and logos live in the top-level `brand/` (`docs/branding.md`): scripts
+  import `brand` from `shared-assets/brand/brand.js` and never type the name.
 - `web/admin/` is served only to a signed-in administrator.
 - Third-party libraries (Markdown, sanitizer, Lucide, fonts, Highlight, KaTeX) live in
   `web/vendor/`; `web/vendor/package-lock.json` pins them. The shared stylesheets the pages

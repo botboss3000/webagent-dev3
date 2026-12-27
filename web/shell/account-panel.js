@@ -2,6 +2,7 @@
 // what the old header's account menu held: Manage account, the theme choice, Send feedback
 // (when the app config turns it on), Shut off execution (administrators) and Sign out.
 
+import { brand } from '../shared-assets/brand/brand.js';
 import { icon } from '../components/icon/icon.js';
 import { api } from './api.js';
 import { createAccountSignIn } from '../components/account-sign-in/account-sign-in.js';
@@ -41,7 +42,7 @@ function feedbackForm(onDone) {
     </fieldset>
     <textarea name="body" maxlength="8000" placeholder="What happened, or what would you like?" aria-label="Feedback"></textarea>
     <input name="email" type="email" maxlength="254" autocomplete="email" placeholder="Email for a reply (optional)" aria-label="Email for a reply (optional)">
-    <p class="account-feedback-hint">Sent to the WebAgent developers as an issue. Your account name is not included. <span class="account-feedback-count">0</span>/8000</p>
+    <p class="account-feedback-hint">Sent to the ${brand.name} developers as an issue. Your account name is not included. <span class="account-feedback-count">0</span>/8000</p>
     <p class="account-feedback-status" role="status" aria-live="polite"></p>
     <div class="account-feedback-buttons">
       <button type="button" class="btn" data-cancel>Cancel</button>

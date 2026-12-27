@@ -6,6 +6,7 @@
 // "Make a new notification key" button. An entry this browser caused (web/push/caused.js)
 // shows as read here only. News from chats is not kept here: it goes to people's devices
 // (docs/push-notifications.md).
+import { brand } from '../../shared-assets/brand/brand.js';
 import { causedHere } from '../../push/caused.js';
 
 const NOTICE_LABELS = {
@@ -112,14 +113,14 @@ export function start(mount) {
     const section = el('section', 'alerts-push-key');
     section.append(el('h2', '', 'Notification key'));
     section.append(el('p', 'alerts-empty', 'Make a new key if the server\u2019s notification key may have been stolen. '
-      + 'Devices get nothing until WebAgent is opened on them again, which switches them to the new key. '
+      + `Devices get nothing until ${brand.name} is opened on them again, which switches them to the new key. `
       + 'Until then, a stolen key stays usable against a device.'));
     const button = el('button', '', 'Make a new notification key');
     button.type = 'button';
     const status = el('p', 'alerts-empty');
     status.setAttribute('role', 'status');
     button.onclick = async () => {
-      if (!window.confirm('Make a new notification key? Every device needs WebAgent opened on it again.')) return;
+      if (!window.confirm(`Make a new notification key? Every device needs ${brand.name} opened on it again.`)) return;
       button.disabled = true;
       try {
         const response = await fetch('/api/v3/admin/push/new-key', {

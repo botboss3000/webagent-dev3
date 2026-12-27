@@ -1,5 +1,6 @@
  'use strict';
 // V3 boundary for the actual reference renderer. No v2 network fallback is allowed.
+import { brand } from '../../shared-assets/brand/brand.js';
 export const MISSING = 'Unavailable in v3';
 const reject = detail => { throw Error(MISSING + ': ' + detail); };
 const response = (data,status=200) => new Response(JSON.stringify(data),{status,headers:{'Content-Type':'application/json'}});
@@ -235,7 +236,7 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     // Owner-only: removes a saved model from My Models and every agent using it.
     deleteMyModel:id=>request('/models/me/catalog/entries/'+encodeURIComponent(id),'DELETE'),
     saveRoster:payload=>queued(()=>save(payload)),
-    loadPresets:async()=>({webagent_catalog:{name:'WebAgent Catalog',base_url:''},my_models:{name:'My Models',base_url:''},...await presets()}),
+    loadPresets:async()=>({webagent_catalog:{name:`${brand.name} Catalog`,base_url:''},my_models:{name:'My Models',base_url:''},...await presets()}),
     fetchModels:async({provider,api_key,entry_id})=>{
       if(provider==='openai_subscription'){
         const connectionId=catalog.entries[entry_id]?.connection_id||drafts.get(entry_id);

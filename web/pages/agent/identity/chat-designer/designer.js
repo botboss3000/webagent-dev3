@@ -17,6 +17,7 @@
 // shelf sends the draft as one merge patch to the agent's `web` overlay (PATCH /agents/{id}/
 // chat-config/web) with the revision the page loaded, and a 409 keeps the draft and offers Reload.
 
+import { brand } from '../../../../shared-assets/brand/brand.js';
 import {confirmDialog} from '../../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
 import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, redraft, setAt} from '../../../../components/appearance-rows/appearance-model.js';
@@ -1500,7 +1501,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     const list = node('div', 'cd-chat-template-list');
     list.setAttribute('role', 'radiogroup');
     list.setAttribute('aria-label', 'Chat style template');
-    const choices = [{id: 'default', name: 'WebAgent default', description: 'No template: the app’s own look, with nothing of this agent’s.'},
+    const choices = [{id: 'default', name: `${brand.name} default`, description: 'No template: the app’s own look, with nothing of this agent’s.'},
       ...chatTemplates];
     for (const template of choices) {
       const tile = button('', () => {

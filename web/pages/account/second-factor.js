@@ -2,6 +2,7 @@
 // Authenticator app, in Password and Authentication (Manage account): the switch for the second sign-in
 // step, and new recovery codes. Every change first asks the person to confirm it is them. A change ends
 // the account's other sign-ins; this one is re-issued by the server (`turn.adopt`).
+import { brand } from '../../shared-assets/brand/brand.js';
 import { createToggleRow } from '../../components/config-rows/config-rows.js';
 import { actions, button, confirmStep, form, help, item, node, rows, say, status } from './parts.js';
 
@@ -21,7 +22,7 @@ export function mountSecondFactor(host, { request }, turn) {
     const data = await request('/auth/totp/setup', 'POST', {});
     const open = node('a', 'Open in the app', 'btn'); open.href = data.link;
     const box = node('div', '', 'account-section');
-    box.append(help('1. Add WebAgent to your authenticator app, with the button on this phone or by typing the key.'), node('code', data.key, 'account-codes'),
+    box.append(help(`1. Add ${brand.name} to your authenticator app, with the button on this phone or by typing the key.`), node('code', data.key, 'account-codes'),
       actions(open, button('Copy key', '', () => copy(data.key.replace(/ /g, '')))));
     form(box, { label: 'Turn on', saved: false, extra: [button('Cancel', '', () => turn.reload())], fields: [{ key: 'totp-code', title: '2. Type the 6-digit code it shows', autocomplete: 'one-time-code', inputMode: 'numeric', maxLength: 6 }],
       save: async (values) => showCodes(adopt(await request('/auth/totp/enable', 'POST', { code: values['totp-code'].trim() })).recovery_codes) });

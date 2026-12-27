@@ -1,3 +1,4 @@
+import { brand } from '../../../shared-assets/brand/brand.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage, createSubpageList} from '../../../components/subpage-list/subpage-list.js';
 import {renderShortName} from './short-name.js';
@@ -176,7 +177,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   if(agent.can_manage){
     // Chat style: replaces this agent's whole chat look with a template (docs/agent-chat-templates.md).
     const styleRow = createSelectRow(profileList, {title:'Chat style template', options:[['','Choose a template…'],...builtInTemplates], value:'',
-      hint:'Replaces this agent\'s chat look. No template and WebAgent default reset it to the app\'s chat configuration; fine-tune afterwards in Chat configurator.',
+      hint:`Replaces this agent's chat look. No template and ${brand.name} default reset it to the app's chat configuration; fine-tune afterwards in Chat configurator.`,
       onSave: async value => {
         if(!value) return;
         const label = styleRow.control.selectedOptions[0]?.textContent || value;

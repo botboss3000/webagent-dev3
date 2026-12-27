@@ -23,6 +23,7 @@
 
 import { copyText, _refreshLucideIcons, openFloatingMenu, closeFloatingMenu,
   makeCarousel, authHeaders, isAdmin, kvRead, kvWrite, kvDelete } from './files-shims.js';
+import { brand } from '../../../shared-assets/brand/brand.js';
 import { confirmDialog, promptDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { mountTerminal, showTerminal, disposeTerminal } from './files-terminal.js';
 import {
@@ -3041,7 +3042,7 @@ async function openCommitTab(info) {
   const tab = {
     key,
     repoId: info.repoId || 'webagent',
-    repoLabel: info.repoLabel || 'WebAgent (this app)',
+    repoLabel: info.repoLabel || `${brand.name} (this app)`,
     hash: info.hash,
     shortHash: info.shortHash || info.hash.slice(0, 7),
     subject: info.subject || '',

@@ -14,7 +14,7 @@
 //   without waiting for an answer (a tab in the background is often frozen); only when there is
 //   no window, or it refuses focus, open a new one at that chat.
 
-const ICON = '/web/app-icon-192.png';
+const ICON = '/web/shared-assets/brand/icon-192.png';
 const BADGE = '/web/push/badge-96.png';
 // Shown when a message cannot be read: never nothing.
 const FALLBACK = 'A chat has news for you';

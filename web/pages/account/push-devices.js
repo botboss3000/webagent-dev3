@@ -5,6 +5,7 @@
 // guest sees only that an account gets notifications, while every member does. The browser part (permission, service worker,
 // subscription, what this browser remembers) is web/push/device.js. The five switches belong to
 // the device: what it is told about.
+import { brand } from '../../shared-assets/brand/brand.js';
 import { createConfigList, createToggleRow } from '../../components/config-rows/config-rows.js';
 import * as push from '../../push/device.js';
 import { newestEntry, noteCaused } from '../../push/caused.js';
@@ -12,20 +13,20 @@ import { actions, button as plainButton, heading, help, item, node, rows, status
 
 const INTRO = 'Get a notification when a chat needs you or a long run ends. It shows the chat title and the first line, '
   + 'also on a locked screen, so turn it on only on a device of your own.';
-const KEEPS = 'It keeps working after your sign-in runs out, until someone opens WebAgent here without signing in as you.';
+const KEEPS = `It keeps working after your sign-in runs out, until someone opens ${brand.name} here without signing in as you.`;
 const SENT = 'You should have just received a notification. If not, allow notifications for this browser in your '
   + 'phone\u2019s or computer\u2019s settings.';
 const AGAIN = 'Notifications are on again for this device.';
 const TESTED = 'Test notification sent.';
 const STOPPED = 'Notifications stopped on this device.';
 const FAILED = 'The last notification could not be delivered.';
-const ELSEWHERE = 'Stopped. Open WebAgent there to start again.';
-const HOME_SCREEN = 'On iPhone and iPad, first add WebAgent to the Home Screen: tap Share, then Add to Home Screen. '
+const ELSEWHERE = `Stopped. Open ${brand.name} there to start again.`;
+const HOME_SCREEN = `On iPhone and iPad, first add ${brand.name} to the Home Screen: tap Share, then Add to Home Screen. `
   + 'Open it from there and turn notifications on.';
 const UNSUPPORTED = 'This browser cannot show notifications.';
 const DENIED = 'Your browser blocks notifications from this site. Allow them in the browser\u2019s site settings, then '
   + 'reload this page.';
-const DENIED_APP = 'Open the iPhone\u2019s Settings, then Notifications, then WebAgent, and allow notifications.';
+const DENIED_APP = `Open the iPhone\u2019s Settings, then Notifications, then ${brand.name}, and allow notifications.`;
 // What this browser's refusals mean, by the code web/push/device.js gives them.
 const BROWSER = {
   unanswered: 'Look for a bell in the address bar and choose Allow, then tap Turn on again.',

@@ -3,6 +3,7 @@
 //
 // A new component adds its specimen here when it lands.
 
+import { brand } from '../../shared-assets/brand/brand.js';
 import { makeCarousel } from '../../components/carousel/carousel.js';
 import { stretchable } from '../../components/rubber-band/rubber-band.js';
 import { components, chatComponents } from '../../components/components.js';
@@ -66,7 +67,7 @@ const SPECIMENS = {
   },
   'agent-avatar': `
     <div class="g-row">
-      ${agentAvatarHtml({ name: 'WebAgent', avatar_color: '#1D4ED8' }, 24)}
+      ${agentAvatarHtml({ name: brand.name, avatar_color: '#1D4ED8' }, 24)}
       ${agentAvatarHtml({ name: 'Builds', avatar_color: '#15803D' }, 24)}
       ${agentAvatarHtml({ name: 'Notes', avatar_color: '#B91C1C' }, 24)}
     </div>`,
@@ -322,7 +323,7 @@ const SPECIMENS = {
     const list = rows.createConfigList(body, { label: 'Rows that save as you go' });
     rows.createToggleRow(list, { title: 'Toggle row', hint: 'createToggleRow: a switch', value: true, onSave: saved });
     rows.createSelectRow(list, { title: 'Select row', hint: 'createSelectRow: a dropdown', options: [['dark', 'Dark'], ['light', 'Light']], value: 'dark', onSave: saved });
-    rows.createTextRow(list, { title: 'Text row', hint: 'createTextRow: one line of text', value: 'WebAgent', maxLength: 40, onSave: saved });
+    rows.createTextRow(list, { title: 'Text row', hint: 'createTextRow: one line of text', value: brand.name, maxLength: 40, onSave: saved });
     rows.createNumberRow(list, { title: 'Number row', hint: 'createNumberRow: a stepper with a unit', value: 30, min: 1, max: 365, unit: 'days', onSave: saved });
     rows.createSelectRow(list, { title: 'Colour row', hint: 'createSelectRow with colourPair: a theme tone, none, or a light and dark pair', options: [['accent', 'accent'], ['tint', 'tint'], ['none', 'No fill'], ['custom', 'Light and dark colours']], value: 'accent', colourPair: true, onSave: saved });
     rows.createNumberRow(list, { title: 'Length row', hint: 'createNumberRow with units: a size in px or %', value: { width: 640, unit: 'px' }, min: 0, max: 2000, units: ['px', '%'], onSave: saved });
@@ -343,7 +344,7 @@ const SPECIMENS = {
       demo.replaceChildren();
       const form = rows.createConfigForm(demo, { onSave: saved, onReset: saved, resetLabel: 'Reset', showDirty: options.showDirty, showSaved: options.showSaved });
       const formList = rows.createConfigList(demo, { label: 'Rows in a form', plain: options.plain });
-      rows.createTextRow(formList, { title: 'Display name', value: 'WebAgent', key: 'name', form, hover: options.hover });
+      rows.createTextRow(formList, { title: 'Display name', value: brand.name, key: 'name', form, hover: options.hover });
       rows.createToggleRow(formList, { title: 'Show tool calls', value: false, key: 'tools', form, hover: options.hover });
       form.attach();
     };

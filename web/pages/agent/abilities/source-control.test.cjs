@@ -35,7 +35,8 @@ async function load() {
   const context = vm.createContext({ document: { createElement: tag => new Element(tag) }, Object });
   const source = new vm.SourceTextModule(fs.readFileSync(__dirname + '/source-control.js', 'utf8'), { context });
   await source.link(async specifier => {
-    const exports = specifier.endsWith('config-rows.js') ? rowsModule(forms) : { buildConfigRow: ({ name, control }) => {
+    const exports = specifier.endsWith('config-rows.js') ? rowsModule(forms)
+      : specifier.endsWith('brand/brand.js') ? { brand: { name: 'WebAgent' } } : { buildConfigRow: ({ name, control }) => {
       const row = new Element('row'); row.textContent = name; row.append(control); return row;
     } };
     return new vm.SyntheticModule(Object.keys(exports), function () {

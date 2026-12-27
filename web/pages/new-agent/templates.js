@@ -1,9 +1,10 @@
 // Chat style templates (templates/index.json): each holds a saved agent's `web` chat overlay
 // (docs/agent-chat-templates.md). Used by the Create agent page and Identity → Profile.
 // "none" and "default" both mean an empty overlay: the agent follows the app's JSON configuration.
+import { brand } from '../../shared-assets/brand/brand.js';
 import {pickStyle} from '../agent/identity/chat-designer/arrangement.js';
 const templatesUrl = new URL('./templates/', import.meta.url);
-export const builtInTemplates = [['none', 'No template'], ['default', 'WebAgent default']];
+export const builtInTemplates = [['none', 'No template'], ['default', `${brand.name} default`]];
 
 /** [id, label] pairs of the saved templates, in index order. */
 export async function loadTemplates() {

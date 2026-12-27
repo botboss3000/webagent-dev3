@@ -72,7 +72,7 @@ test('a push shows its title, text, tag, icons and the chat to open', async () =
   assert.equal(shown.title, 'Trip');
   assert.equal(shown.body, 'Needs your approval: Send email.');
   assert.equal(shown.tag, 'chat-1');
-  assert.equal(shown.icon, '/web/app-icon-192.png');
+  assert.equal(shown.icon, '/web/shared-assets/brand/icon-192.png');
   assert.equal(shown.badge, '/web/push/badge-96.png');
   assert.equal(shown.silent, false);
   assert.deepEqual({ ...shown.data }, { event: 'e1', chat: 'abc-123' });
@@ -112,7 +112,7 @@ test('only the title and text come from the message, cut to the server limits', 
   const [shown] = w.shown;
   assert.equal(shown.title, '\u00e9'.repeat(79) + '\u{1F600}');
   assert.equal(shown.body, 'b'.repeat(159) + '\u{1F600}');
-  assert.equal(shown.icon, '/web/app-icon-192.png');
+  assert.equal(shown.icon, '/web/shared-assets/brand/icon-192.png');
   assert.equal(shown.badge, '/web/push/badge-96.png');
   assert.deepEqual(Object.keys(shown).sort(), ['badge', 'body', 'data', 'icon', 'renotify', 'silent', 'tag', 'title']);
 });

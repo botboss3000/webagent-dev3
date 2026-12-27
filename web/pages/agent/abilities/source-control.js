@@ -1,4 +1,5 @@
 // Remote sites belong to the signed-in user; credentials never come back from the API.
+import { brand } from '../../../shared-assets/brand/brand.js';
 import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
 import { createConfigList, createTextRow, createToggleRow, createConfigForm } from '../../../components/config-rows/config-rows.js';
 const node = (tag, text = '') => { const el = document.createElement(tag); el.textContent = text; return el; };
@@ -11,7 +12,7 @@ const fields = [
 ];
 export function buildSourceControlControls({ data, request, scope, enabled, status, rerender }) {
   const content = node('div'); content.className = 'ac-list';
-  content.append(node('p', 'Remote sites use GitHub for source and Cloudflare for builds and previews. Nothing is cloned or built on WebAgent. Connections belong to your user; credentials use the private vault panel. Live provider testing remains pending until configured.'));
+  content.append(node('p', `Remote sites use GitHub for source and Cloudflare for builds and previews. Nothing is cloned or built on ${brand.name}. Connections belong to your user; credentials use the private vault panel. Live provider testing remains pending until configured.`));
   if (!data || data.load_failed) { content.append(node('p', 'Remote site connections are unavailable. Reload to retry.')); return buildConfigRow({ name: 'Remote sites', control: content }); }
   const sites = data.sites || [];
   const add = site => {
@@ -55,6 +56,6 @@ export function buildSourceControlControls({ data, request, scope, enabled, stat
   };
   for (const site of sites) add(site);
   if (sites.length < 32) add(null);
-  content.append(node('p', 'One-time setup: authorize the Cloudflare GitHub App for the repository and configure a Cloudflare build token. GitHub tokens need repository Contents access; creating repositories needs additional account permission. Cloudflare tokens need the selected account’s Workers and Workers CI permissions. Public previews may remain reachable until Cloudflare deletion propagates; WebAgent verifies cleanup.'));
+  content.append(node('p', `One-time setup: authorize the Cloudflare GitHub App for the repository and configure a Cloudflare build token. GitHub tokens need repository Contents access; creating repositories needs additional account permission. Cloudflare tokens need the selected account’s Workers and Workers CI permissions. Public previews may remain reachable until Cloudflare deletion propagates; ${brand.name} verifies cleanup.`));
   return buildConfigRow({ name: 'Remote sites', control: content });
 }

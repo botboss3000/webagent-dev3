@@ -1,4 +1,5 @@
 // "Who can use this agent": the two choices, and the open link of the app.
+import { brand } from '../../../shared-assets/brand/brand.js';
 import {createActionRow,createChoiceRow,createConfigList,createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {node} from './parts.js';
 
@@ -28,8 +29,8 @@ export function renderAccess(body,{agentId,agent,saveAccess}) {
   const link=location.origin+'/app#/chat/'+encodeURIComponent(agent().short_name||agentId);
   function drawLink() {
     const {member_access:access,owner_limits:plan}=agent(),excluded=plan?.public_visitors===false;
-    const list=createConfigList(node('div'),{label:'Share a WebAgent link'});
-    createToggleRow(list,{title:'Share a WebAgent link',value:Boolean(access.share_link),disabled:!manage||(excluded&&!access.share_link),
+    const list=createConfigList(node('div'),{label:`Share a ${brand.name} link`});
+    createToggleRow(list,{title:`Share a ${brand.name} link`,value:Boolean(access.share_link),disabled:!manage||(excluded&&!access.share_link),
       hint:excluded?'The owner\'s plan does not include visitors through a link. Visitors can still use your website widget.'
         :access.visitor_access?'Visitors can chat through the link below. While this is off they can only use your website widget. People with an account can always use the link.'
         :'Matters only when visitors can use this agent. Now only people with an account can use the link.',

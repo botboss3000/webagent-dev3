@@ -1,5 +1,6 @@
 'use strict';
 
+import { brand } from '../../shared-assets/brand/brand.js';
 import { makeRowsReorderable } from './ordering.js';
 import { tipBadge, tipAnchor } from '../tooltip/tooltip.js';
 import { modelAccounts, overLimit, providerTipHtml } from './provider-details.js';
@@ -398,7 +399,7 @@ export function mountModelTable(host, opts = {}) {
   // model id otherwise stay internal (they key the Usage column and per-model meta
   // lookups). This is the ONE place a row resolves its identity.
   const isCatalogRow = (p) => p?.catalog_origin === 'platform';
-  const catalogProviderName = () => S.presets?.webagent_catalog?.name || 'WebAgent Catalog';
+  const catalogProviderName = () => S.presets?.webagent_catalog?.name || `${brand.name} Catalog`;
   // PROVIDER-DETAILS: a catalog model's provider accounts and usage belong to the app administrator,
   // so only the Model Catalog page itself shows them (tooltip and Over limit flag).
   const showsProviderDetails = (p) => catalogOnly || !isCatalogRow(p);
@@ -409,7 +410,7 @@ export function mountModelTable(host, opts = {}) {
   // Level 1 — the model name. A catalog row shows the catalog's alias; a BYO row
   // shows its real model id. A blank catalog alias shows the neutral label below
   // rather than ever revealing the real upstream model.
-  const catalogModelName = (p) => String(p?.catalog_name ?? p?.display_name ?? '').trim() || 'WebAgent Catalog model';
+  const catalogModelName = (p) => String(p?.catalog_name ?? p?.display_name ?? '').trim() || `${brand.name} Catalog model`;
   // The Model Catalog page itself shows its own rows' real model ids.
   const modelNameOf = (p) => (isCatalogRow(p) && !catalogOnly ? catalogModelName(p) : (String(p?.model || '').trim() || '—'));
   // Level 2 — the user's own display name, blank when they have set none. A
@@ -1180,7 +1181,7 @@ export function mountModelTable(host, opts = {}) {
       // never the real "provider / model" string.
       const visibleModelName = m.manual && !m.id ? 'Manual model ID'
         : isPlatformCatalogModel
-        ? (m.display_name || 'WebAgent Catalog model')
+        ? (m.display_name || `${brand.name} Catalog model`)
         : (listProvider() ? (m.name || m.id) : m.id);
       // List-provider ids are opaque (platform:/byo:), so their rows show the saved name only.
       const secondaryModelName = m.manual

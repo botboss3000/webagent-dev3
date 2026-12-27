@@ -4,11 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, interactive-widget=resizes-content">
 <title>WebAgent</title>
-<link rel="icon" type="image/svg+xml" href="/web/favicon.svg?v=dev">
+<link rel="icon" type="image/svg+xml" href="/web/shared-assets/brand/logo.svg?v=dev">
 <link rel="manifest" href="/web/manifest.webmanifest?v=dev">
 <!-- The iPhone and iPad Home Screen icon (they do not use the manifest's icons); notifications
      there need WebAgent opened from the Home Screen (web/push/device.js). -->
-<link rel="apple-touch-icon" href="/web/app-icon-192.png?v=dev">
+<link rel="apple-touch-icon" href="/web/shared-assets/brand/icon-192.png?v=dev">
 <!-- The installed app's system-bar colour; the shell re-reads the manifest's theme_color at
      boot and keeps this meta and --system-bar in step (shell/shell.js). -->
 <meta name="theme-color" content="#000000">
@@ -71,11 +71,7 @@
   <aside id="sidebar" aria-label="Navigation">
     <div class="sidebar-top">
       <span class="brand">
-        <span class="brand-mark" aria-hidden="true">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
-            <path d="M4 12a8 8 0 0 1 16 0M4 12a8 8 0 0 0 16 0M8 12h8"/>
-          </svg>
-        </span>
+        <span class="brand-mark" aria-hidden="true"></span>
         <span class="brand-name">WebAgent</span>
       </span>
       <button type="button" id="sidebar-toggle" class="icon-button" aria-label="Collapse sidebar" aria-expanded="true">

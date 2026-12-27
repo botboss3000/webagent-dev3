@@ -17,6 +17,7 @@
 //   startGitAutoRefresh(rootEl)— begin live polling while the view is visible
 //   stopGitAutoRefresh()       — stop the poll when leaving the view
 
+import { brand } from '../../../shared-assets/brand/brand.js';
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { apiPath, authHeaders, _esc, copyText } from './files-shims.js';
 
@@ -76,7 +77,7 @@ function laneColor(i) {
 }
 
 const REPO_KEY = 'v3:file-manager:repositories';
-const ROOT_REPO = {id:'webagent', label:'WebAgent development', folder:'/live-checkout', builtin:true, active:true};
+const ROOT_REPO = {id:'webagent', label:`${brand.name} development`, folder:'/live-checkout', builtin:true, active:true};
 let lastGitStatus = null;
 function repoState() {
   let entries;
@@ -483,7 +484,7 @@ function renderGitPanel(rootEl) {
 // repository…" action, and (for non-default repos) per-row Edit / Remove.
 function renderRepoSelector() {
   const active = _activeRepo();
-  const label = _esc(active ? active.label : 'WebAgent (this app)');
+  const label = _esc(active ? active.label : `${brand.name} (this app)`);
   const folder = _esc(active ? active.folder : '');
   const rows = _repos.map((r) => {
     const isActive = !!r.active;
@@ -544,7 +545,7 @@ function renderRepoForm() {
   const editing = _repoFormMode !== 'add';
   const r = editing ? _repos.find((x) => x.id === _repoFormMode) : null;
   const builtin = !!(r && r.builtin);
-  const title = editing ? (builtin ? 'Edit WebAgent repository' : 'Edit repository') : 'Add repository';
+  const title = editing ? (builtin ? `Edit ${brand.name} repository` : 'Edit repository') : 'Add repository';
   const saveLbl = editing ? 'Save' : 'Add';
   const label = _esc(r ? r.label : '');
   const folder = _esc(r ? r.folder : '');
@@ -691,9 +692,9 @@ async function selectRepo(rootEl, id) {
     renderGitPanel(rootEl);
     return;
   }
-  _prodState = null;                       // production status is WebAgent-only
+  _prodState = null;                       // production status is for the app's own repository only
   await refreshGit(rootEl, { remote: false });
-  loadProdState(rootEl);                    // refills the card if we switched back to WebAgent
+  loadProdState(rootEl);                    // refills the card if we switched back to the app's own
 }
 
 function openRepoForm(rootEl, mode) {
@@ -1282,7 +1283,7 @@ function wireEvents(rootEl, s, g) {
       if (typeof _commitSelectionHandler === 'function') {
         _commitSelectionHandler({
           repoId: repo?.id || 'webagent',
-          repoLabel: repo?.label || 'WebAgent (this app)',
+          repoLabel: repo?.label || `${brand.name} (this app)`,
           hash,
           shortHash: row.dataset.short || hash.slice(0, 7),
           subject: commit.message || '',

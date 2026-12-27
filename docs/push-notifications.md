@@ -439,7 +439,7 @@ notifications on shows as read, and does not count, in the browser that did it
 (`web/push/caused.js` keeps those ids per person, the newest 20); other devices count it as
 unread.
 
-**Icons**: `web/app-icon-192.png` (the notification icon, a manifest icon, and the iPhone and
+**Icons**: `web/shared-assets/brand/icon-192.png` (the notification icon, a manifest icon, and the iPhone and
 iPad Home Screen icon through `apple-touch-icon`) and `web/push/badge-96.png` (the one-colour
 badge Android shows in the status bar).
 

@@ -1,3 +1,4 @@
+import { brand } from '../../shared-assets/brand/brand.js';
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createConfigList,createTextRow,createLongTextRow,createSelectRow} from '../../components/config-rows/config-rows.js';
 const node=(tag,text='',cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el;};
@@ -12,7 +13,7 @@ export function renderCreateAgent(host,request,{onCreated,templates=loadTemplate
   const name=createTextRow(list,{title:'Name',hint:'Shown on the agent card and in chat.',placeholder:'Research assistant',maxLength:200}).control;
   const description=createLongTextRow(list,{title:'Description',hint:'Helps members pick the right agent.',placeholder:'What this agent is for (optional)',maxLength:2000,minHeight:72});
   const instructions=createLongTextRow(list,{title:'What should this agent do?',hint:'Its main instructions; change them later under Identity → Instructions, where every save is kept.',placeholder:'Answer questions about our products politely and briefly. (optional)',maxLength:16384,minHeight:96});
-  const style=createSelectRow(list,{title:'Chat style',hint:'Starting look for the agent\'s chat. No template and WebAgent default both follow the app\'s chat configuration; a template copies a saved agent\'s look, which you can change later under Identity → Chat configurator.',options:templateOptions,value:'none'});
+  const style=createSelectRow(list,{title:'Chat style',hint:`Starting look for the agent's chat. No template and ${brand.name} default both follow the app's chat configuration; a template copies a saved agent's look, which you can change later under Identity → Chat configurator.`,options:templateOptions,value:'none'});
   templates().then(list=>{const select=style.control;for(const [value,label] of list)select.add(new Option(label,value));}).catch(()=>{});
   const status=node('p','','ac-hint');status.setAttribute('role','status');
   name.id='create-agent-name';name.required=true;name.autocomplete='off';

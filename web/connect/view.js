@@ -3,6 +3,7 @@
 // the app that asks or from an agent's owner, so it is only ever set as text. On the common link the
 // person first finds the agent by name. Allow sends back what was shown, sealed by the server.
 // The Components page draws the same view with sample answers (admin/gallery/connect-demo.js).
+import { brand } from '../shared-assets/brand/brand.js';
 import { agentAvatarElement, agentBackground, agentLetter } from '../components/agent-avatar/agent-avatar.js';
 import { createChoiceCards } from '../components/config-controls/config-controls.js';
 import { passkeyReauth, passkeysSupported } from '../components/passkey/passkey.js';
@@ -117,9 +118,9 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
       tile.style.background = agentBackground(agent);
       tile.style.color = '#fff';
       tile.textContent = agentLetter(agent);
-      target.append(tile, node('small', 'by WebAgent'));
+      target.append(tile, node('small', `by ${brand.name}`));
     } else {
-      tile.append(Object.assign(node('img'), { alt: 'WebAgent', src: new URL('../app-icon.svg', import.meta.url).href }));
+      tile.append(Object.assign(node('img'), { alt: brand.name, src: new URL('../shared-assets/brand/icon.svg', import.meta.url).href }));
       target.append(tile);
     }
     row.append(source(client), arrow, target);
@@ -128,7 +129,7 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
 
   function head(shown) {
     const { client, agent } = shown;
-    const parts = [icons(shown), node('h1', `Connect ${client.checked ? client.host : 'an app'} to ${agent ? agent.name : 'WebAgent'}`)];
+    const parts = [icons(shown), node('h1', `Connect ${client.checked ? client.host : 'an app'} to ${agent ? agent.name : brand.name}`)];
     if (!client.checked) parts.push(warning(`We could not verify this app. It says its name is “${client.name}”. Continue only if you started this yourself.`));
     if (shown.account) parts.push(middle(`Signed in as ${shown.account.username}`));
     return parts;

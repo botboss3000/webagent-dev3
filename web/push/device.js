@@ -12,11 +12,12 @@
 // push address) and whether the server said the device stopped (localStorage). The push
 // subscription itself belongs to the service worker registration at /web/push/.
 
+import { brand } from '../shared-assets/brand/brand.js';
 import { openInChat } from '../shell/open-chat.js';
 
 export const SCOPE = '/web/push/';
 const WORKER = '/web/push/worker.js';
-const ICON = '/web/app-icon-192.png';
+const ICON = '/web/shared-assets/brand/icon-192.png';
 const BADGE = '/web/push/badge-96.png';
 // Written by web/push/worker.js when a notification is tapped.
 const OPENED_CACHE = 'webagent-push';
@@ -291,7 +292,7 @@ async function pauseHere() {
   const answer = await stop(subscription.endpoint, 'left');
   if (!answer.on) return;
   await closeAll(found);
-  await found.showNotification('WebAgent', { body: PAUSED, tag: PAUSED_TAG, icon: ICON, badge: BADGE });
+  await found.showNotification(brand.name, { body: PAUSED, tag: PAUSED_TAG, icon: ICON, badge: BADGE });
 }
 
 /** The app started signed out or as a guest: the device here stops until its person signs in.

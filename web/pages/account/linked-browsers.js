@@ -3,6 +3,7 @@
 // revocable, and the sites shared agents asked to use in this person's browser. A member of someone
 // else's agent agrees to each site once; the server and the extension both refuse a site without that
 // agreement. Sites that wait for an answer come first.
+import { brand } from '../../shared-assets/brand/brand.js';
 import { day, heading, help, item, lately, rows, say, status } from './parts.js';
 
 export async function mountLinkedBrowsers(host, request) {
@@ -24,7 +25,7 @@ export async function mountLinkedBrowsers(host, request) {
       act('Allow', 'primary', site(c), 'POST', c.host + ' is allowed.'), act('Decline', '', site(c), 'DELETE', c.host + ' is declined.')])));
     parts.push(heading('Browsers'), devices.length ? list(devices, (l, d) => item(l, d.name || 'Browser', `Linked ${day(d.created)} · ${d.online ? 'online now' : 'last used ' + lately(d.last_seen)}`, [
       act('Unlink', '', '/browser/devices/' + encodeURIComponent(d.id), 'DELETE', (d.name || 'The browser') + ' is unlinked.')], d.outdated ? { warning: 'Out of date: update the extension there.' } : {}))
-      : help('None yet. The WebAgent browser extension links itself while you are signed in here, and lets your agents work in that browser.'));
+      : help(`None yet. The ${brand.name} browser extension links itself while you are signed in here, and lets your agents work in that browser.`));
     if (allowed.length) parts.push(heading('Sites shared agents may use'), list(allowed, (l, c) => item(l, c.host, agent(c.agent_id) + ' · since ' + day(c.at), [
       act('Remove', '', site(c), 'DELETE', c.host + ' is removed.')])));
     if (!consents.length) parts.push(help('An agent someone else runs may use a site in your browser only after you allow it here.'));

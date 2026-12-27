@@ -3,6 +3,7 @@
 // or makes them a guest, and joins. Everything from people is set as text. The shell draws it before
 // it starts (shell.js boot), so nothing of the app loads for somebody who only looks at a link.
 
+import { brand } from '../../shared-assets/brand/brand.js';
 import { api } from '../../shell/api.js';
 import { forgetInvitation } from '../../shell/join-link.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
@@ -66,7 +67,7 @@ export async function showJoin(token, { onDrawn = () => {} } = {}) {
       forgetInvitation();
       card.replaceChildren(node('h1', 'join-title', 'This link doesn\'t work any more'),
         node('p', 'join-text', 'Ask the person who sent it for a new one.'),
-        press('Go to WebAgent', leave, 'btn btn-primary'));
+        press(`Go to ${brand.name}`, leave, 'btn btn-primary'));
     };
     const signIn = (note) => { void import('../../shell/sign-in/sign-in.js').then(({ showSignIn }) => showSignIn({ guest: false })).catch(() => { note.textContent = 'Couldn\'t join. Try again.'; }); };
     async function redeem() {
