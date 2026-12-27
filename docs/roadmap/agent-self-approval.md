@@ -28,19 +28,39 @@ The extension never acts on WebAgent's own addresses, even when a site list name
 `web/browser-extension/core.js`, `blocked_hosts` in `crates/modules/browser/host/browser.rs`). The development
 exception does not exist yet. When built, it must be limited to the development site and be off everywhere else.
 
-## Options to work out
+## Decision for the user, after the first version
 
-1. **Fixed block.** WebAgent's addresses cannot be added to a site list by anyone. Simple, but does not cover the
-   chat on clients' websites.
-2. **Approvals the agent's tabs cannot answer.** The server knows which tabs an agent controls and refuses an
-   approval or a permission change from them. It must hold for every WebAgent chat, wherever it is embedded, and must
-   not depend only on a check in the page or on the agent's instructions.
-3. **Proof of the person.** Important approvals need something an agent in the browser cannot do, for example a
-   confirmation on another device or a passkey ([passkey-sign-in.md](passkey-sign-in.md)).
-4. **Risky clicks elsewhere.** Before a click that pays, sends, deletes or grants access, the agent asks in the chat.
+The first version has no protection against self-approval (user, 2026-12-27): on the development site an agent will be
+able to click approval buttons with the rights of the person whose browser it uses. Test with a test account.
 
-Suggested: 2 as the hard limit everywhere, 3 for critical approvals, 4 for other websites, and 1 as the default
-outside development.
+| | A. Block WebAgent altogether | B. Allow it with restrictions |
+| --- | --- | --- |
+| What agents can do | Nothing on WebAgent's own addresses; nobody can add them to a site list | Open and use the app, but not approve or raise access |
+| Work | Small: today's block, kept outside development | Larger: marking, a server rule and tests |
+| Chats on clients' websites | **Not covered** | Covered, if the marking also works in embedded chats |
+| Agents helping with the app itself | Not possible in the person's browser | Possible |
+
+A alone leaves the clients' websites open, so A also needs B's rule for embedded chats, or no agent control there.
+
+### How B would work
+
+1. The extension marks every request sent from the agent's own tabs, embedded chats included.
+2. The server refuses approvals and permission changes that carry the mark. The list of addresses and who may use each
+   (`src/api/credential_routes.rs`) is a natural place; a new address would have to state whether an agent's tab may use it.
+3. The person approves in a tab of their own, the extension's side chat or on their phone.
+
+Blocking only the chat's approval panel is not enough. Access can also be raised on Permissions & Actions
+(remembered approvals), an agent's abilities and permissions, Manage account (site consent, connected agents), and
+Builds and Host Admin (server requests, production releases).
+
+Not tested yet: whether the marking is reliable in Chrome, in Firefox, and in a chat embedded on another site.
+
+### Additions to either choice
+
+- **Proof of the person** for critical approvals: a confirmation on another device or a passkey
+  ([passkey-sign-in.md](passkey-sign-in.md)).
+- **Risky clicks on other websites:** before a click that pays, sends, deletes or grants access, the agent asks in the
+  chat. Neither A nor B covers these.
 
 ## Done when
 
