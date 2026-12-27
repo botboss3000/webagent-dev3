@@ -1,17 +1,38 @@
-/* Grid: a wrapping column layout for cards and tiles. Columns fit to the space they are
-   given and the gap comes from the spacing scale, so no page sets its own widths. */
+/* Grid: lines cards and blocks up, across and down. Every column is equally wide and every card in a
+   row equally tall. It measures the space it is given, not the window, so it drops to fewer columns,
+   down to one, beside an open chat as on a phone.
+
+   How many columns:
+     .grid            as many as fit; a column is never narrower than --grid-min
+     --grid-columns   never more than this many (set it on the grid)
+     .grid-narrow, .grid-wide   smaller or larger --grid-min
+     .grid-one        always one column: the blocks of a page under each other
+     .grid-twelfths   twelve shares of the row; a card takes --span of them (3 is a quarter), more in
+                      a narrower space, and the whole row in the narrowest
+   Also: --grid-gap for the space between, .grid-top for blocks that open and close and so must not
+   stretch to their neighbour's height. */
 
 .grid {
+  --gap: var(--grid-gap, var(--space-3));
+  --most: var(--grid-columns, 12);
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(var(--grid-min, 220px), 1fr));
-  gap: var(--grid-gap, var(--space-4));
-  align-items: start;
+  grid-template-columns: repeat(auto-fill,
+    minmax(min(100%, max(var(--grid-min, 220px), (100% - (var(--most) - 1) * var(--gap)) / var(--most))), 1fr));
+  gap: var(--gap);
+  align-items: stretch;
 }
 
-.grid-wide {
-  --grid-min: 320px;
-}
+.grid > * { min-width: 0; }
 
-.grid-narrow {
-  --grid-min: 160px;
+.grid-narrow { --grid-min: 130px; }
+.grid-wide { --grid-min: 320px; }
+.grid-one { grid-template-columns: minmax(0, 1fr); }
+.grid-top { align-items: start; }
+
+.grid-twelfths {
+  container: grid / inline-size;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
 }
+.grid-twelfths > * { grid-column: span var(--span, 4); }
+@container grid (max-width: 860px) { .grid-twelfths > * { grid-column: span max(6, var(--span, 4)); } }
+@container grid (max-width: 520px) { .grid-twelfths > * { grid-column: 1 / -1; } }

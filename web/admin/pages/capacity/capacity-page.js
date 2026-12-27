@@ -36,8 +36,8 @@ export async function mountCapacity(host){
   const verdict=node('p','cap-verdict');verdict.setAttribute('role','status');
   const mark=node('span','cap-mark'),verdictText=node('span');verdict.append(mark,verdictText);
   const detail=node('p','cap-detail');
-  const tileGrid=node('div','cap-tiles');
-  const sectionList=node('div','cap-sections');
+  const tileGrid=node('div','cap-tiles grid grid-narrow');
+  const sectionList=node('div','cap-sections grid grid-wide grid-top');
   const links=node('p','cap-links');
   links.append('Change limits: ');
   for(const [index,[label,href]] of [['Functions','/app?tab=app&appView=functions'],['All Settings','/app?tab=app&appView=all-settings']].entries()){
@@ -55,8 +55,8 @@ export async function mountCapacity(host){
   function paintTile(tile){
     let entry=tiles.get(tile.key);
     if(!entry){
-      const button=node('button','cap-tile');button.type='button';
-      const label=node('span','cap-tile-label',tile.label),value=node('span','cap-tile-value'),state=node('span','cap-tile-state');
+      const button=node('button','cap-tile card card-action card-number');button.type='button';
+      const label=node('span','card-label',tile.label),value=node('span','card-value'),state=node('span','cap-tile-state');
       button.append(label,value,state);button.onclick=()=>openSection(tile.section,true);
       tileGrid.append(button);entry={button,value,state};tiles.set(tile.key,entry);
     }

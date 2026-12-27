@@ -133,27 +133,30 @@ const SPECIMENS = {
       <button type="button" class="btn" disabled>Disabled</button>
     </div>`,
   card: `
-    <div class="card">
-      <div class="card-head"><h3 class="card-title">Card title</h3></div>
-      <p class="card-hint">One idea, one bordered surface.</p>
-    </div>`,
-  elevation: `
-    <div class="g-row">
-      <div class="card elevation-1">1</div>
-      <div class="card elevation-2">2</div>
-      <div class="card elevation-3">3</div>
-      <div class="card elevation-4">4</div>
+    <div class="grid" style="--grid-min: 180px">
+      <article class="card">
+        <div class="card-head"><h3 class="card-title">Plain card</h3></div>
+        <p class="card-hint">One idea, with a foot that lines up with its neighbours.</p>
+        <div class="card-foot"><button type="button" class="btn btn-sm">Open</button></div>
+      </article>
+      <button type="button" class="card card-action"><b class="card-title">Card to press</b><p class="card-hint">The whole card is one button.</p></button>
+      <div class="card card-number"><span class="card-value">128</span><span class="card-label">One number</span></div>
+      <div class="card card-number" style="--card-tone: var(--warning)"><span class="card-value">91%</span><span class="card-label">A number to watch</span></div>
+      <div class="card card-flat"><p class="card-hint">Flat: no shadow</p></div>
+      <div class="card card-raised"><p class="card-hint">Raised: a stronger shadow</p></div>
     </div>`,
   grid: `
+    <p class="card-note">As many as fit</p>
     <div class="grid grid-narrow">
-      <div class="card">One</div>
-      <div class="card">Two</div>
-      <div class="card">Three</div>
-    </div>`,
-  stack: `
-    <div class="stack stack-tight">
-      <div class="card">First block</div>
-      <div class="card">Second block</div>
+      ${['One', 'Two, with more words than the others, so the row shows equal heights', 'Three', 'Four', 'Five'].map((text) => `<div class="card">${text}</div>`).join('')}
+    </div>
+    <p class="card-note">At most two columns</p>
+    <div class="grid grid-narrow" style="--grid-columns: 2">
+      ${['One', 'Two', 'Three'].map((text) => `<div class="card">${text}</div>`).join('')}
+    </div>
+    <p class="card-note">Shares of twelve: a half and two quarters, then a whole row</p>
+    <div class="grid grid-twelfths">
+      ${[['Half', 6], ['Quarter', 3], ['Quarter', 3], ['Whole row', 12]].map(([text, span]) => `<div class="card" style="--span: ${span}">${text}</div>`).join('')}
     </div>`,
   'control-box': `
     <div class="g-row" style="background: var(--bg-tint); border-radius: var(--r-pill); --control-space: 4px; gap: 0; width: max-content">
@@ -180,16 +183,6 @@ const SPECIMENS = {
         <span class="list-text"><span class="list-title">Second row</span></span>
         <span class="list-trailing">1h</span>
       </button>
-    </div>`,
-  stat: `
-    <div class="stat-row">
-      <div class="stat"><span class="stat-label">Sessions</span><span class="stat-value">128</span><span class="stat-note">last 7 days</span></div>
-      <div class="stat"><span class="stat-label">Tokens</span><span class="stat-value">1.2M</span><span class="stat-note">in and out</span></div>
-    </div>`,
-  tile: `
-    <div class="tiles">
-      <button type="button" class="tile"><span class="tile-head"><span class="tile-title">Identity</span></span><span class="tile-hint">Name, avatar and chat modes</span></button>
-      <button type="button" class="tile"><span class="tile-head"><span class="tile-title">Models</span></span><span class="tile-hint">Assignments and connections</span></button>
     </div>`,
   // Every icon in the set, named, so a new icon appears here by itself.
   icon: () => `
@@ -508,7 +501,7 @@ const SPECIMENS = {
   'search-field': `
     <div class="session-manage-search"><input type="search" placeholder="Search sessions" aria-label="Search sessions"></div>`,
   skeleton: `
-    <div class="stack stack-tight" style="width: 240px">
+    <div class="grid grid-one" style="--grid-gap: var(--space-2); width: 240px">
       <div class="sk-shimmer sk-line" style="width: 80%"></div>
       <div class="sk-shimmer sk-line" style="width: 60%"></div>
     </div>`,

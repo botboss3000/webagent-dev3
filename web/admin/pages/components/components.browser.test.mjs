@@ -38,8 +38,8 @@ const TYPES = {
 
 // The shell's primitive stylesheets, exactly as the standalone gallery page links them.
 const PRIMITIVES = [
-  'badge/badge.css', 'button/button.css', 'card/card.css', 'elevation/elevation.css', 'grid/grid.css',
-  'stack/stack.css', 'list/list.css', 'stat/stat.css', 'tile/tile.css', 'scrollbars/scrollbars.css',
+  'badge/badge.css', 'button/button.css', 'card/card.css', 'grid/grid.css',
+  'list/list.css', 'scrollbars/scrollbars.css',
   'refresh/refresh.css', 'sidebar-button/sidebar-button.css', 'control-box/control-box.css', 'press/press.css',
 ];
 
@@ -178,9 +178,9 @@ test('the Components page opens each category as its own subpage', async () => {
       const blocks = await page.$$eval('.spl-detail-body .gallery-grid > *', (nodes) => nodes.map((node) => node.dataset.component || 'heading'));
       const heading = blocks.indexOf('heading');
       assert.ok(blocks.indexOf('card') < heading && blocks.indexOf('popover') < heading, 'standard blocks come first');
-      assert.ok(blocks.indexOf('stack') > heading && blocks.indexOf('subpage-list') > heading, 'merging blocks come last');
+      assert.ok(blocks.indexOf('option-list') > heading && blocks.indexOf('subpage-list') > heading, 'merging blocks come last');
       const block = (id) => page.locator(`.spl-detail-body .gallery-card[data-component="${id}"]`);
-      assert.match(await block('stack').innerText(), /Will become part of Grid\./);
+      assert.match(await block('subpage-list').innerText(), /Will become part of List\./);
       assert.match(await block('button').innerText(), /Options: Default, primary/);
       // Where each is used comes from the app's own files once the cards are in view.
       await block('popover').locator('.gallery-places').waitFor();

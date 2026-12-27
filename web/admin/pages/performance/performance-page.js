@@ -41,10 +41,10 @@ function table(columns, rows, empty) {
 
 /** A row of number tiles. */
 function tiles(items) {
-  const row = el('div', 'pt-tiles');
+  const row = el('div', 'pt-tiles grid grid-narrow');
   for (const [label, value, hint] of items) {
-    const tile = el('div', 'pt-tile');
-    tile.append(el('span', 'pt-tile-value', String(value ?? 0)), el('span', 'pt-tile-label', label));
+    const tile = el('div', 'pt-tile card card-number');
+    tile.append(el('span', 'pt-tile-value card-value', String(value ?? 0)), el('span', 'pt-tile-label card-label', label));
     if (hint) tile.title = hint;
     row.append(tile);
   }

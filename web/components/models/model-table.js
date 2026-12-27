@@ -511,7 +511,7 @@ export function mountModelTable(host, opts = {}) {
   // ─────────────────────────────────────────────────────────────────────────
   host.innerHTML = '';
   const root = document.createElement('div');
-  root.className = 'mt-root stack';
+  root.className = 'mt-root grid grid-one';
 
   // The models already chosen sit in a shared card (`saved`); the table for adding a
   // new one (`table`, the configurator rows) follows it as its own bordered list, so

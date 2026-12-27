@@ -31,8 +31,8 @@ where it fits, and a page-made one is a follow-up, not a hold.
 | An icon | `icon` | Standard |
 | An agent's picture or letter | `agent-avatar` | Standard |
 | A switch, menu, text or number input, and the setting row around it | `config-controls`, `config-rows` | Standard |
-| Cards or blocks lined up across and down | `grid`; `stack` for one column | Being built: one Grid |
-| A box around one idea, a clickable box, a number with its label | `card`, `tile`, `stat` | Being built: one Card |
+| Cards or blocks lined up across and down, or under each other | `grid` | Standard |
+| A box around one idea, a box to press, a number with its label | `card` | Standard |
 | A button | `button`; `.ac-btn` inside setting rows; `action-button` in chat panels | Being built: one Button |
 | Rows of one thing each, rows that open | `option-list`, `expand-list`, `subpage-list` | Being built: one List |
 | A floating panel or menu | `popover` | Being built: one Popover with an app and a chat look |
@@ -40,6 +40,19 @@ where it fits, and a page-made one is a follow-up, not a hold.
 
 An entry with `mergesInto` in the inventory will become part of the block it names. Use that block for
 something new when it already covers the need.
+
+## Grid and card
+
+A `grid` keeps its columns equally wide and the cards of a row equally tall, and measures the space it is
+given, so a page needs no width rules of its own for it. Choose how many columns with one option: as many
+as fit, at most a number (`--grid-columns`), one (`grid-one`), or shares of twelve (`grid-twelfths`, each
+card setting `--span`). Blocks that open and close use `grid-top`.
+
+A `card` holds one idea and never another card; divide its inside with lines. The page chooses its kind
+(plain, `card-action`, `card-number`), its height off the page (`card-flat`, normal, `card-raised`) and,
+for a state, its colour (`--card-tone`). The options and markup are listed at the top of
+`web/components/grid/grid.css` and `web/components/card/card.css`. Boxes made by hand before this are
+moved over page by page. Test: `web/components/grid/grid.browser.test.mjs`.
 
 ## Whose look a floating panel takes
 

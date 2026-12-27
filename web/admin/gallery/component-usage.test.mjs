@@ -44,8 +44,8 @@ test('every component has its group, and every one that stays is used', async ()
   const { users, files } = await readComponentUsage(components, read);
   assert.ok(files.length > 300, `the app's files are reached (${files.length})`);
   assert.ok(users.get('popover').includes('/web/chat/controls/mode/mode.js'), 'a known user is found');
-  // Grid and List wait for their standard version (docs/ui-components.md); then they leave this list.
-  const waiting = ['grid', 'list'];
+  // List waits for its standard version (docs/ui-components.md); then it leaves this list.
+  const waiting = ['list'];
   const unused = components.filter(({ id, mergesInto }) => !mergesInto && !waiting.includes(id) && !users.get(id).length).map(({ id }) => id);
   assert.deepEqual(unused, [], 'delete a component nothing uses, with its entry in components.js and its specimen in gallery.js');
 });

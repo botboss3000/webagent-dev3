@@ -1,11 +1,40 @@
-/* Card: a raised surface holding one idea. Everything else composes it. */
+/* Card: a raised surface holding one idea. Never put a card inside a card; divide one with a line.
+
+     .card                         the surface
+       .card-head > .card-title    its name, with room for a badge or button beside it
+       .card-hint                  one line saying what it is
+       .card-body                  the content
+       .card-foot                  buttons or small print, at the bottom of every card in a row
+       .card-note                  small print under the content
+     .card.card-action             the whole card is one <button> or <a>
+     .card.card-number             one number: .card-value, then .card-label
+     .card-flat, .card-raised      no shadow, or a stronger one
+     --card-tone                   a colour that marks a state (var(--danger), var(--warning)) */
 
 .card {
-  background: var(--bg-elev);
+  --card-edge: 0 0 0 0 transparent;
+  box-sizing: border-box;
+  min-width: 0;
+  padding: var(--space-4);
   border: none;
   border-radius: var(--r-lg);
-  padding: var(--space-4);
-  box-shadow: var(--elevation-1-ambient), var(--elevation-1-drop), var(--elevation-1-contact);
+  background: color-mix(in srgb, var(--card-tone, var(--bg-elev)) 8%, var(--bg-elev));
+  box-shadow: var(--card-edge), inset 0 0 0 1px color-mix(in srgb, var(--card-tone, transparent) 45%, transparent),
+    var(--elevation-1-ambient), var(--elevation-1-drop), var(--elevation-1-contact);
+}
+
+.card-flat {
+  box-shadow: inset 0 0 0 1px var(--card-tone, var(--border));
+}
+
+.card-raised {
+  box-shadow: var(--card-edge), var(--elevation-3-ambient), var(--elevation-3-drop), var(--elevation-3-contact);
+}
+
+/* Side by side, a card's foot sits at the bottom whatever its neighbours hold. */
+.grid > .card {
+  display: flex;
+  flex-direction: column;
 }
 
 .card-head {
@@ -33,9 +62,61 @@
   color: var(--fg-2);
 }
 
+.card-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 12px;
+}
+
 .card-note {
   margin: 8px 0 0;
   font-size: 12px;
   color: var(--fg-3);
 }
 
+.card-action {
+  display: block;
+  width: 100%;
+  font: inherit;
+  color: var(--fg-1);
+  text-align: start;
+  text-decoration: none;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: hover) {
+  .card-action:hover { --card-edge: inset 0 0 0 1px var(--border-strong); }
+}
+
+.card-action:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.card-number {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 10px 12px;
+}
+
+.card-value {
+  max-width: 100%;
+  font-size: 20px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+  color: var(--fg-1);
+}
+
+.card-label {
+  max-width: 100%;
+  font-size: 12px;
+  overflow-wrap: anywhere;
+  color: var(--fg-3);
+}

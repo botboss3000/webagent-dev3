@@ -121,6 +121,7 @@
 
 /* The chosen models sit in a shared card (web/components/card); the add-a-model
    table follows it as its own bordered list, always shown. */
+.mt-root { --grid-gap: var(--space-4); }
 .mt-card { min-width: 0; }
 .mt-card .card-head { align-items: flex-start; }
 .mt-card-text { display: grid; gap: 2px; flex: 1; min-width: 0; }

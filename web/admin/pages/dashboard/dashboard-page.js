@@ -55,7 +55,7 @@ export async function mountDashboard(host) {
   const refreshNow=node('button','Refresh now');refreshNow.type='button';
   toolbar.append(count,windowSelect,metricSelect,refreshNow,edit,add,reset);
   const picker=node('div',undefined,'dashboard-picker');picker.hidden=true;picker.setAttribute('aria-label','Add dashboard card');
-  const grid=node('div',undefined,'dashboard-grid');
+  const grid=node('div',undefined,'dashboard-grid grid grid-twelfths');
   host.append(heading,notice,toolbar,picker,grid);
   let selected=catalog.cards.map(card=>card.id),editing=false;
   let activity=new Map(),nextActivityAt=0,dashboardData=null,supplyView=null,supplyTile=null,optInView=null,optInTile=null,loopsView=null,loopsTile=null;
@@ -184,7 +184,7 @@ export async function mountDashboard(host) {
     views.clear();activityViews.clear();supplyTile=null;optInTile=null;loopsTile=null;grid.replaceChildren();picker.replaceChildren();count.textContent=selected.length+' tiles · layout changes last until reload';
     for(const [index,id] of selected.entries()){
       const card=catalog.cards.find(item=>item.id===id);
-      const tile=node('article',undefined,'dashboard-tile');tile.dataset.card=id;tile.style.setProperty('--tile-span',card.w);
+      const tile=node('article',undefined,'dashboard-tile card');tile.dataset.card=id;tile.style.setProperty('--span',card.w);
       // Only tiles without a wired backend stay red before data arrives.
       const wired=card.backend==='connected';tile.dataset.state=wired?'loading':'pending';
       const title=node('h3',card.label),badge=node('p',wired?'Loading…':'Not connected yet','dashboard-pending');
@@ -211,7 +211,7 @@ export async function mountDashboard(host) {
       else if(id==='agent_loops')loopsTile={tile,badge,body,needs};
       else if(wired&&!resources.has(id))activityViews.set(id,{tile,badge,body,needs});
       if(editing){
-        const actions=node('div',undefined,'dashboard-tile-actions');
+        const actions=node('div',undefined,'dashboard-tile-actions card-foot');
         for(const [label,delta] of [['Move earlier',-1],['Move later',1],['Remove tile',0]]){
           const button=node('button',label);button.type='button';button.setAttribute('aria-label',label+': '+card.label);
           button.disabled=delta<0?index===0:delta>0?index===selected.length-1:false;
