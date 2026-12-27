@@ -444,7 +444,8 @@ asked for this action and which of their messages did
   all); the log line records how long it took. **Planned (not in force):** routing by this answer (customer pays:
   the person chatting approves; business pays or unsure: the agent's owner or an operator) waits
   for the benchmark and the user's yes. An administrator's `POST /admin/guard/probe` with
-  `question: "money"` asks it of one model, for the benchmark. Calls an automation's own approval
+  `question: "money"` asks it of one model, for the benchmark (`messages` is still required and may
+  be an empty list). Calls an automation's own approval
   covers, and outside agents' calls, are not asked yet.
 - **Training examples:** an approval card for a call a model judged has a checkbox "Save this
   check for training", ticked by default. Approve or Deny then sends `save_example`, and

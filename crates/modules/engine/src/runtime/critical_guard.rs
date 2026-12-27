@@ -33,17 +33,14 @@ const MONEY_INSTRUCTIONS: &str =
 /// What the money question shows a model for call `name(args)`: the action only, never the
 /// chat, and whether an argument was too long to show (then no answer counts).
 fn money_input(
-    definition: &webagent_abilities::tool_definitions::ToolDefinition,
+    description: &str,
+    guard: Option<&webagent_abilities::tool_definitions::Guard>,
     name: &str,
     args: &Value,
     policy: &Policy,
 ) -> (Value, bool) {
-    let (shown, too_long) =
-        rules::shown_arguments(args, definition.guard.as_ref(), policy.argument_max_chars);
-    (
-        money::state(name, &definition.description, shown),
-        !too_long.is_empty(),
-    )
+    let (shown, too_long) = rules::shown_arguments(args, guard, policy.argument_max_chars);
+    (money::state(name, description, shown), !too_long.is_empty())
 }
 
 fn lane_error(error: LaneError) -> anyhow::Error {
@@ -256,7 +253,13 @@ impl<
             .collect();
         let (state, messages, too_long) = guard_input(&definition, name, args, &messages, &policy);
         // The money question is a separate request, asked at the same time; recorded only.
-        let (money_state, money_too_long) = money_input(&definition, name, args, &policy);
+        let (money_state, money_too_long) = money_input(
+            &definition.description,
+            definition.guard.as_ref(),
+            name,
+            args,
+            &policy,
+        );
         // Nothing depends on it yet, but the call waits for both answers: its time is recorded.
         let timed_money = async {
             let started = Instant::now();
@@ -314,7 +317,13 @@ impl<
             .ok_or_else(|| anyhow!("Unknown tool"))?;
         let agent = self.chat.agent_id(self.store.records(), sid).await?;
         let policy = Policy::live();
-        let (state, too_long) = money_input(&definition, name, args, &policy);
+        let (state, too_long) = money_input(
+            &definition.description,
+            definition.guard.as_ref(),
+            name,
+            args,
+            &policy,
+        );
         let mut plan = self
             .models()
             .agent_model_catalog(&agent)
@@ -590,6 +599,37 @@ mod tests {
             assert_eq!(pending["guard_hold"], hold);
             assert_eq!(pending["guard"]["mode"], mode.as_str());
         }
+    }
+
+    #[test]
+    fn the_money_question_is_shown_only_the_action() {
+        let policy = Policy {
+            argument_max_chars: 20,
+            ..Policy::default()
+        };
+        let (state, too_long) = money_input(
+            "Refund an order",
+            None,
+            "refund",
+            &json!({"order":"1042","amount":5}),
+            &policy,
+        );
+        assert!(!too_long);
+        assert_eq!(state["action"]["tool"], "refund");
+        assert_eq!(state["action"]["description"], "Refund an order");
+        assert_eq!(state["action"]["arguments"]["order"], "1042");
+        assert!(state["rule"].is_string());
+        // Only the rule and the action: no chat messages.
+        assert_eq!(state.as_object().unwrap().len(), 2);
+        // An argument too long to show is flagged, so no answer counts.
+        let (_, long) = money_input(
+            "d",
+            None,
+            "refund",
+            &json!({"note":"x".repeat(50)}),
+            &policy,
+        );
+        assert!(long);
     }
 
     #[test]

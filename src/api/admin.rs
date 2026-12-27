@@ -670,7 +670,9 @@ mod composition_revision_tests {
 /// Critical tool guard probe: ask one of a session's agent's models whether `messages` ask for
 /// call `tool(arguments)`, exactly as the guard would, and how long it took. Used to compare
 /// decision models; nothing is recorded or run. Body: `{"session_id","entry_id","tool",
-/// "arguments","messages":[{"label","text"}]}` (at most 32 messages).
+/// "arguments","messages":[{"label","text"}]}` (at most 32 messages). With `"question":"money"`
+/// it asks the whose-money question instead (`tools::money_guard`), which sees no messages:
+/// `messages` is still required and may be an empty list.
 pub(crate) async fn guard_probe(State(app): State<App>, Json(body): Json<Value>) -> Api {
     let text = |key: &str| {
         body[key]

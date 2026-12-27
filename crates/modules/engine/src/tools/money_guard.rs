@@ -1,8 +1,9 @@
 //! The "whose money" question (docs/tool-policy.md, section 8): beside the critical tool
 //! guard's own check, a second, separate model request asks whose money or value a critical
 //! call moves. It sees only the action (tool, its description, its arguments), never the
-//! chat, so nothing a person types can argue the answer. For now the answer is only recorded
-//! on the guard record; nothing is held or routed by it. These are the pure rules.
+//! chat, so nothing a person types can argue the answer. For now the answer is only written to
+//! the server log; nothing is held or routed by it, and it is kept off the pending call, which
+//! reaches the person chatting. These are the pure rules.
 use anyhow::{bail, Result};
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -230,7 +231,8 @@ pub struct Names {
 /// Reads the names of call `tool(args)`; argument values are never read, so a note that
 /// mentions a refund is not one. A customer's own voucher or gift card, named by an argument
 /// ending in code or number (`voucher_code`, `gift_card_number`), is not the business paying:
-/// those two words count only in tool names.
+/// in such an argument name those two words do not count; in tool names and every other
+/// argument name they do.
 #[must_use]
 pub fn names(tool: &str, args: &Value) -> Names {
     let remote = (tool == "mcp_call_tool")
@@ -294,8 +296,8 @@ pub fn settle(answer: Option<&Answer>, names: Names, confidence: f64) -> Payer {
     }
 }
 
-/// The record kept on the guard record (`guard.money`): the answer that counts, the model's
-/// own answer, its confidence and model, what the names said, the milliseconds the question
+/// The record written to the server log (never stored or sent to a page): the answer that
+/// counts, the model's own answer, its confidence and model, what the names said, the milliseconds the question
 /// took, and why no model answered, if none did.
 #[must_use]
 pub fn record(

@@ -587,11 +587,17 @@ mod tests {
         let set =
             Policy::from_policy(&json!({"guard":{"pass_confidence":0.95,"messages":5}})).unwrap();
         assert_eq!((set.pass_confidence, set.messages), (0.95, 5));
+        assert_eq!(Policy::default().money_confidence, 0.85);
+        let money = Policy::from_policy(&json!({"guard":{"money_confidence":0.6}})).unwrap();
+        assert_eq!(money.money_confidence, 0.6);
         for bad in [
             json!({"guard":{"pass_confidence":0.2}}),
             json!({"guard":{"messages":0}}),
             json!({"guard":{"model_seconds":30,"total_seconds":10}}),
             json!({"guard":{"other":1}}),
+            json!({"guard":{"money_confidence":0.4}}),
+            json!({"guard":{"money_confidence":1.5}}),
+            json!({"guard":{"money_confidence":"high"}}),
             json!({"guard":[]}),
         ] {
             assert!(Policy::from_policy(&bad).is_err(), "{bad}");
