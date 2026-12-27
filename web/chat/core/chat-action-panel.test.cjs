@@ -154,4 +154,10 @@ test('an MCP call card names the remote tool and the connection by name, and kee
  assert.equal(asked.filter(p=>p==='/agents/flaky/mcp').length,2);
  show('a7','locked');await tick();
  assert.equal(asked.filter(p=>p==='/agents/locked/mcp').length,1);
+ // A reader the call's input is private from gets no remote line, only the tool's name.
+ ui.showTool({approval:{id:'a8',name:'mcp_call_tool'},run:{id:'r8'},active:null,agentId:'agent',expanded:new Set(),decide:async()=>{},cancel:async()=>{}});
+ await tick();
+ const hidden=tools.children[tools.children.length-1];
+ assert.equal(hidden.querySelector('.chat-action-remote'),null);
+ assert.match(flat(hidden),/mcp_call_tool/);assert.doesNotMatch(flat(hidden),/unknown/);
 });

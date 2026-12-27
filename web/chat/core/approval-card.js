@@ -124,7 +124,8 @@ export function buildApprovalCard({approval,run,active,agentId,expanded=new Set(
   // The critical tool guard's verdict: which message it matched, or why it held the call.
   if(typeof approval.guard?.line==='string'){const text=document.createElement('p');text.textContent=approval.guard.line;node.insertBefore(text,node.lastChild);}
   if(approval.messaging_binding){const text=document.createElement('p');const b=approval.messaging_binding;text.textContent='From '+(b.source_title||b.source_session_id)+' to '+(b.target_title||b.target_session_id)+' · '+b.target_agent_id+' · '+b.delivery;node.insertBefore(text,node.lastChild);}
-  if(approval.name==='mcp_call_tool')node.insertBefore(remoteCall(approval.arguments,agentId,connectionNames,document),node.lastChild);
+  // Only when the call's input was sent: a person it is private from sees just the tool's name.
+  if(approval.name==='mcp_call_tool'&&input!=null)node.insertBefore(remoteCall(approval.arguments,agentId,connectionNames,document),node.lastChild);
   if(Array.isArray(approval.automation_tools))node.insertBefore(automationTools(approval.automation_tools,document),node.lastChild);
   if(saved)node.insertBefore(saved.node,node.lastChild);
   if(example)node.insertBefore(example.node,node.lastChild);

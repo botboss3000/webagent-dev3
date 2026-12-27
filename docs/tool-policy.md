@@ -362,7 +362,8 @@ asked for this action and which of their messages did
   in `only` (`MUST_FIX`); an entry without them is refused with what to add.
 - **MCP call card:** a pending `mcp_call_tool` card names the remote tool and the connection in
   plain view ("Remote tool X on connection Name (id)", `web/chat/core/approval-card.js`); the name is
-  read from the agent's MCP settings, and a person who may not read them sees the id.
+  read from the agent's MCP settings, and a person who may not read them sees the id. A person the
+  call's input is private from (`waiting_call`) sees only the tool name `mcp_call_tool`, as on any card.
 - **Rule:** one universal rule. A tool's `tool.json` may add a `guard` object: `check`
   (details that must match, at most 300 characters), `show` (parameters shown up to 20,000
   characters) and `hide` (never shown). Only a critical tool may have one, and it cannot loosen
