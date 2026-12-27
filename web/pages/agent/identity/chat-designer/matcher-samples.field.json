@@ -1,0 +1,389 @@
+{
+ "element": "field",
+ "samples": [
+  {
+   "request": "placeholder 'Ask me anything'",
+   "expect": {
+    "apply": [
+     {
+      "option": "o33",
+      "value": "Ask me anything"
+     }
+    ]
+   }
+  },
+  {
+   "request": "change the placeholder to Type here",
+   "expect": {
+    "apply": [
+     {
+      "option": "o33",
+      "value": "Type here"
+     }
+    ]
+   }
+  },
+  {
+   "request": "enter sends the message",
+   "expect": {
+    "apply": [
+     {
+      "option": "o34",
+      "value": "send"
+     }
+    ]
+   }
+  },
+  {
+   "request": "enter makes a new line",
+   "expect": {
+    "apply": [
+     {
+      "option": "o34",
+      "value": "newline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "underline field",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "underline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "filled field style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "filled"
+     }
+    ]
+   }
+  },
+  {
+   "request": "plain field",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "plain"
+     }
+    ]
+   }
+  },
+  {
+   "request": "font size 16px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o36",
+      "value": 16
+     }
+    ]
+   }
+  },
+  {
+   "request": "bigger text",
+   "expect": {
+    "apply": [
+     {
+      "option": "o36",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "line height 22px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o37",
+      "value": 22
+     }
+    ]
+   }
+  },
+  {
+   "request": "padding left 12",
+   "expect": {
+    "apply": [
+     {
+      "option": "o41",
+      "value": 12
+     }
+    ]
+   }
+  },
+  {
+   "request": "padding top 8px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o38",
+      "value": 8
+     }
+    ]
+   }
+  },
+  {
+   "request": "3 rows",
+   "expect": {
+    "apply": [
+     {
+      "option": "o32",
+      "value": 3
+     }
+    ]
+   }
+  },
+  {
+   "request": "serif font",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "serif"
+     }
+    ]
+   }
+  },
+  {
+   "request": "mono font",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "mono"
+     }
+    ]
+   }
+  },
+  {
+   "request": "label 'Message'",
+   "expect": {
+    "apply": [
+     {
+      "option": "o29",
+      "value": "Message"
+     }
+    ]
+   }
+  },
+  {
+   "request": "space 8px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o35",
+      "value": 8
+     }
+    ]
+   }
+  },
+  {
+   "request": "scroll bottom fade 12px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o43",
+      "value": 12
+     }
+    ]
+   }
+  },
+  {
+   "request": "glass style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "fill colour light yellow",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#ffffe0"
+     }
+    ]
+   }
+  },
+  {
+   "request": "text colour black",
+   "expect": {
+    "apply": [
+     {
+      "option": "o18",
+      "value": "#000000"
+     }
+    ]
+   }
+  },
+  {
+   "request": "no border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o9",
+      "value": "None"
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounder",
+   "expect": {
+    "chips_include": [
+     "o19"
+    ]
+   }
+  },
+  {
+   "request": "more padding",
+   "expect": {
+    "chips_include": [
+     "o20",
+     "o38",
+     "o39",
+     "o40",
+     "o41"
+    ]
+   }
+  },
+  {
+   "request": "taller",
+   "expect": {
+    "chips_include": [
+     "o21",
+     "o32",
+     "o44",
+     "o48"
+    ]
+   }
+  },
+  {
+   "request": "max lines 6",
+   "expect": {
+    "chips_include": [
+     "o45",
+     "o47",
+     "o49"
+    ]
+   }
+  },
+  {
+   "request": "min lines 2",
+   "expect": {
+    "chips_include": [
+     "o44",
+     "o46",
+     "o48"
+    ]
+   }
+  },
+  {
+   "request": "change colour",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o18"
+    ]
+   }
+  },
+  {
+   "request": "change the style",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o30",
+     "o26"
+    ]
+   }
+  },
+  {
+   "request": "make it lighter",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o3",
+     "o31"
+    ]
+   }
+  },
+  {
+   "request": "fainter placeholder",
+   "expect": {
+    "chips_include": [
+     "o31"
+    ]
+   }
+  },
+  {
+   "request": "make the field like Google's search box",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add an emoji picker",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "bigger text and no border",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "friendlier placeholder and a softer look",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "spell check in red",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the cursor pink",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a picture of a pencil",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it feel more elegant",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "auto-complete suggestions as I type",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

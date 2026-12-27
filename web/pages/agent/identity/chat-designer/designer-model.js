@@ -116,7 +116,7 @@ const ALWAYS_SURFACE = {chips: [['chips']], controls: [['controls', '*']], heade
   composer: [[]], frame: [[]], 'bubble.user': [['user']], 'bubble.agent': [['agent']]};
 
 // Words the app's files name for a key (chat-header.json and chat-footer.json instructions).
-function wordsFor(component, path) {
+export function wordsFor(component, path) {
   const key = path.at(-1);
   const parent = path.at(-2);
   if (key === 'align') {

@@ -2,6 +2,7 @@
  "_about": "Example answers of the Designer routes, shared by the server (designer.rs test the_examples_are_what_the_routes_answer) and the page (designer-ask.browser.test.mjs fixture), so the page is tested against what the server really says.",
  "status": {
   "available": true,
+  "matcher": true,
   "unlock_seconds": 15
  },
  "session_made": {

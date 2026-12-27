@@ -1,0 +1,370 @@
+{
+ "element": "window",
+ "samples": [
+  {
+   "request": "dark theme",
+   "expect": {
+    "apply": [
+     {
+      "option": "o6",
+      "value": "dark"
+     }
+    ]
+   }
+  },
+  {
+   "request": "light theme",
+   "expect": {
+    "apply": [
+     {
+      "option": "o6",
+      "value": "light"
+     }
+    ]
+   }
+  },
+  {
+   "request": "make the window dark",
+   "expect": {
+    "apply": [
+     {
+      "option": "o6",
+      "value": "dark"
+     }
+    ]
+   }
+  },
+  {
+   "request": "bounce when it opens",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": "bounce"
+     }
+    ]
+   }
+  },
+  {
+   "request": "open with a pop",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": "pop"
+     }
+    ]
+   }
+  },
+  {
+   "request": "no opening animation",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": "none"
+     }
+    ]
+   }
+  },
+  {
+   "request": "unfold animation",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": "unfold"
+     }
+    ]
+   }
+  },
+  {
+   "request": "slide up as it opens",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": "rise"
+     }
+    ]
+   }
+  },
+  {
+   "request": "radius 16px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "value": 16
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounder corners",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "square corners",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "value": 0
+     }
+    ]
+   }
+  },
+  {
+   "request": "less rounded",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "let people move the window",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "don't allow dragging the window",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "value": "off"
+     }
+    ]
+   }
+  },
+  {
+   "request": "min width 360",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": 360
+     }
+    ]
+   }
+  },
+  {
+   "request": "min height 500",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": 500
+     }
+    ]
+   }
+  },
+  {
+   "request": "make it at least wider",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "background white",
+   "expect": {
+    "apply": [
+     {
+      "option": "o5",
+      "value": "#ffffff"
+     }
+    ]
+   }
+  },
+  {
+   "request": "dark grey background",
+   "expect": {
+    "apply": [
+     {
+      "option": "o5",
+      "value": "#444444"
+     }
+    ]
+   }
+  },
+  {
+   "request": "background colour navy",
+   "expect": {
+    "apply": [
+     {
+      "option": "o5",
+      "value": "#000080"
+     }
+    ]
+   }
+  },
+  {
+   "request": "bigger",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o2"
+    ]
+   }
+  },
+  {
+   "request": "change the look of opening",
+   "expect": {
+    "chips_include": [
+     "o7"
+    ]
+   }
+  },
+  {
+   "request": "make it fancier",
+   "expect": {
+    "chips_include": [
+     "o7",
+     "o4"
+    ]
+   }
+  },
+  {
+   "request": "darker",
+   "expect": {
+    "chips_include": [
+     "o6",
+     "o5"
+    ]
+   }
+  },
+  {
+   "request": "change the colour",
+   "expect": {
+    "chips_include": [
+     "o5",
+     "o6"
+    ]
+   }
+  },
+  {
+   "request": "rounder",
+   "expect": {
+    "chips_include": [
+     "o4"
+    ]
+   }
+  },
+  {
+   "request": "make it smaller",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o2"
+    ]
+   }
+  },
+  {
+   "request": "more fun when it opens",
+   "expect": {
+    "chips_include": [
+     "o7"
+    ]
+   }
+  },
+  {
+   "request": "blur",
+   "expect": {
+    "chips_include": [
+     "o7"
+    ]
+   }
+  },
+  {
+   "request": "movable?",
+   "expect": {
+    "chips_include": [
+     "o3"
+    ]
+   }
+  },
+  {
+   "request": "make it look like the Zendesk widget",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "full screen on phones",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add our logo at the top",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "dark theme with rounded corners",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more elegant",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "a beach picture as the background",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put the window in the middle of the page",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a close button with an X",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it remember its size",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "shadow under the window",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

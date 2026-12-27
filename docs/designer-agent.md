@@ -1,7 +1,7 @@
 ---
 status: wip
-summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch and audience (administrators by default, or everyone); the Ask tab (GET /designer, the lock, result line, Undo, chips), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
-covers: config/system/designer.json, abilities/Core/designer/*, crates/modules/chat/host/api/designer.rs, crates/modules/agents/src/designer.rs, crates/modules/agents/src/designer_setup.md, crates/modules/configuration/src/designer.rs, web/pages/agent/identity/chat-designer/designer-ask.js, web/pages/agent/identity/chat-designer/merge-patch.cases.json, crates/modules/chat/src/merge-patch.cases.json
+summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch and audience (administrators by default, or everyone); the Ask tab (GET /designer with available and matcher, the lock, result line, Undo, chips), the page's settings matcher (sure, unsure, hand over; per-element list; scoring test), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
+covers: config/system/designer.json, abilities/Core/designer/*, crates/modules/chat/host/api/designer.rs, crates/modules/agents/src/designer.rs, crates/modules/agents/src/designer_setup.md, crates/modules/configuration/src/designer.rs, web/pages/agent/identity/chat-designer/designer-ask.js, web/pages/agent/identity/chat-designer/designer-matcher.js, web/pages/agent/identity/chat-designer/matcher-*.json, web/pages/agent/identity/chat-designer/merge-patch.cases.json, crates/modules/chat/src/merge-patch.cases.json
 ---
 
 # Designer agent
@@ -15,9 +15,52 @@ Status: the server (broker task `designer-server`), the page (broker task `desig
 
 ## The Ask tab (`designer-ask.js`)
 
-`GET /designer` tells the page `{available, unlock_seconds}`: whether the Designer is on and the caller is in its
-`audience` (App setting below; never a guest) and how long an element stays locked while it works (15 s). It names nothing about the agent. With `available` false
-or no answer, the page has no Ask tab and looks exactly as before.
+`GET /designer` tells the page `{available, matcher, unlock_seconds}`: whether the Designer is on and the caller is in its
+`audience` (App setting below; never a guest), whether the page's settings matcher may run (`matcher`: true for every
+signed-in caller who is not a guest, whatever the switch), and how long an element stays locked while it works (15 s).
+It names nothing about the agent. The Ask tab shows when either is true; with both false (a guest) or no answer, the
+page has no Ask tab and looks exactly as before.
+
+## The settings matcher (`designer-matcher.js`)
+
+Every typed request goes to the settings matcher first, in the page: no session, no message review, no model call,
+nothing counted. It reads the clicked element's own option list (`designer-model.js` `partOptions`, the list
+Options shows) and each option's value now (the draft over the inherited values, Common layer), and answers with
+plain rules: colour names and typed hex (kept exactly as typed; named colours are one hex each, `COLOUR_NAMES`, every
+"dark X" darker and every "light X" lighter than "X", "dark grey" #444444), numbers with px, %, rem/em, ms or s,
+more and less (one step from the value now; no value now, no step), on and off, alignment, named fonts, and choice
+values by their names. Each candidate setting gets a score from the words that name it (its label, its
+sub-heading and its section). It answers whole requests only:
+- **Sure** (one candidate clearly ahead): the change enters the draft exactly like a Designer proposal (same merge,
+  result line, Undo), with a "Not what I meant" chip, which undoes it and hands the request over.
+- **Unsure**: its best two or three settings as chips (a chip applies that setting) and "Ask the AI designer",
+  which hands the request over. A label two sections share (Corner radius under the bubble and under Appearance)
+  is sure only when the request names the section; the element's own name names none.
+  A request that holds a tone word (accent, muted and the like), or a colour for an option whose own name holds a tone
+  ("Accent colour", "Accent line"), is never sure: a chip carries the colour named, never the label's word. A choice
+  named only by a word that is also an option's title or sub-heading word ("line", "outline", "box"), or in a request
+  with a placement or motion verb, is not sure either.
+  A request that names a colour never applies a setting that is not a colour alone, and an option's own value words
+  (inherit, auto, theme, muted and the like) beside a colour are never sure.
+- **Hand over**: no candidate, or a request that is two changes in one sentence, a comparison, a mood, a picture, a
+  question, a reset, a layout (mobile, phone, desktop, tablet, laptop, small, wide, big or narrow screen: the matcher
+  writes only the Common layer) or transparency (the opposite of the fill-opacity setting). Make with AI is always a
+  hand-over.
+
+A hand-over is the Designer path below while `available` is true. Otherwise the page shows "This change needs the AI
+designer, which is not available yet. You can still change it in Options." and keeps the typed text.
+
+The matcher answers alone only for the elements in `MATCHER_ELEMENTS` (designer-matcher.js); every other element
+hands every request over. The widget window and the Send button are off the list: their first fresh sets had 2 and 3
+wrong applied changes, so they hand over until a new fresh set passes. An element stays on the list only while its fresh sample set passes:
+`designer-matcher.test.mjs` runs every `matcher-samples.<element>.json` beside it (requests written apart from the
+matcher's rules, each with its expected change, chips or hand-over, option ids mapped to real keys by
+`matcher-sample-keys.json`) against that element's real option list built from the shipped config. A wrong applied
+change is an applied change other than the expected one (another option, another value, the wrong direction), or any
+applied change where chips or a hand-over were expected. Pass: at most one in 40 (floor(n/40)) per listed element;
+chips and hand-overs are counted, never wrong. It prints a table per element (n, applied alone, wrong, chips,
+hand-over) and also reports the tuning set `matcher-tuning.json` (no pass mark), plus fixed cases for whole-request
+refusal, units, inherited values and the colour-name order. It runs in the server's page check.
 
 The person's words come first; the page's description of the element (its options with what each allows and the
 draft's current value, the theme it inherits, its container, the other elements and the last three changes) follows
@@ -55,8 +98,8 @@ light/dark pair. Mixing both is a value Save refuses; changing one colour of a p
 look, the page lays it over the draft; Save validates the whole draft again, and a refusal names the setting and
 keeps the draft. Save's own merge is unchanged.
 
-Planned: opening the Designer to agent owners who are not administrators, with a free settings matcher first and
-the person using it paying, is described in `docs/roadmap/designer-for-members.md`.
+Planned: opening the AI designer to agent owners who are not administrators, with the person using it paying, is
+described in `docs/roadmap/designer-for-members.md`; its first part, the settings matcher, is built (above).
 
 ## App setting
 

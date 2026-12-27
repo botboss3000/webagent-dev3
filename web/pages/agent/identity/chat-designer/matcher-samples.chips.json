@@ -1,0 +1,393 @@
+{
+ "element": "chips",
+ "samples": [
+  {
+   "request": "chips style flat",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Flat"
+     }
+    ]
+   }
+  },
+  {
+   "request": "glass chips",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "raised chips",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Raised"
+     }
+    ]
+   }
+  },
+  {
+   "request": "chip fill colour light blue",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#add8e6"
+     }
+    ]
+   }
+  },
+  {
+   "request": "chips background purple",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#800080"
+     }
+    ]
+   }
+  },
+  {
+   "request": "fill opacity 0.6",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "value": 0.6
+     }
+    ]
+   }
+  },
+  {
+   "request": "dotted border style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "dotted"
+     }
+    ]
+   }
+  },
+  {
+   "request": "hairline border on the chips",
+   "expect": {
+    "apply": [
+     {
+      "option": "o9",
+      "value": "hairline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "no border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o9",
+      "value": "None"
+     }
+    ]
+   }
+  },
+  {
+   "request": "border colour grey",
+   "expect": {
+    "apply": [
+     {
+      "option": "o10",
+      "value": "#808080"
+     }
+    ]
+   }
+  },
+  {
+   "request": "border width 1px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o11",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "request": "text colour dark grey",
+   "expect": {
+    "apply": [
+     {
+      "option": "o18",
+      "value": "#444444"
+     }
+    ]
+   }
+  },
+  {
+   "request": "padding 6px 10px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "value": "6 10"
+     }
+    ]
+   }
+  },
+  {
+   "request": "more padding in the chips",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "chips height 28px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "value": 28
+     }
+    ]
+   }
+  },
+  {
+   "request": "shorter chips",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "margin 4",
+   "expect": {
+    "apply": [
+     {
+      "option": "o22",
+      "value": 4
+     }
+    ]
+   }
+  },
+  {
+   "request": "corner radius pill",
+   "expect": {
+    "apply": [
+     {
+      "option": "o19",
+      "value": "pill"
+     }
+    ]
+   }
+  },
+  {
+   "request": "font dm-sans",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "dm-sans"
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounded font",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "rounded"
+     }
+    ]
+   }
+  },
+  {
+   "request": "weight 600",
+   "expect": {
+    "apply": [
+     {
+      "option": "o29",
+      "value": 600
+     }
+    ]
+   }
+  },
+  {
+   "request": "bolder chip text",
+   "expect": {
+    "apply": [
+     {
+      "option": "o29",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "lighter text weight",
+   "expect": {
+    "apply": [
+     {
+      "option": "o29",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "shadow depth 1",
+   "expect": {
+    "apply": [
+     {
+      "option": "o13",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "request": "change the style",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o26"
+    ]
+   }
+  },
+  {
+   "request": "rounder",
+   "expect": {
+    "chips_include": [
+     "o19"
+    ]
+   }
+  },
+  {
+   "request": "make them stand out",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o13",
+     "o1"
+    ]
+   }
+  },
+  {
+   "request": "lighter",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o3",
+     "o29"
+    ]
+   }
+  },
+  {
+   "request": "change colour",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o18",
+     "o10"
+    ]
+   }
+  },
+  {
+   "request": "bigger",
+   "expect": {
+    "chips_include": [
+     "o21",
+     "o20"
+    ]
+   }
+  },
+  {
+   "request": "outline",
+   "expect": {
+    "chips_include": [
+     "o24",
+     "o26",
+     "o9"
+    ]
+   }
+  },
+  {
+   "request": "less heavy",
+   "expect": {
+    "chips_include": [
+     "o29",
+     "o13",
+     "o9"
+    ]
+   }
+  },
+  {
+   "request": "chips like Google suggestion pills",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the progress note animated",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add emojis to the chips",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "blue chips with white text",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "hide the progress note",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more cheerful",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the chips scroll sideways",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put icons in front of each chip",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

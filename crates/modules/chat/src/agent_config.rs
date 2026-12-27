@@ -470,7 +470,7 @@ mod design_patch_tests {
         (
             "designer-answers.json",
             include_str!("designer-answers.json"),
-            "735442a5136f992af65ff0400e49b5a969050a8e5ee589dfd48fbc391b28a580",
+            "e54e9f83a763cf71130d44cf2acdf4986580331c39b636b9e28f49364b0c9976",
         ),
     ];
 

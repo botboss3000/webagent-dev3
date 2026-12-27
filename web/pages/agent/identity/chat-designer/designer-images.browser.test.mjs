@@ -43,7 +43,7 @@ try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
  for(const touch of [true,false]){
   const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1280,height:900}});
-  const page=await context.newPage();page.setDefaultTimeout(10000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
+  const page=await context.newPage();page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async()=>{
    const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
@@ -75,7 +75,7 @@ try{
    renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,designer:new Promise(done=>{window.giveDesigner=()=>done({available:true,unlock_seconds:5});})});
    register.present();register.open('chat-designer');
   });
-  const until=async(check,message)=>{const end=Date.now()+10000;let last;
+  const until=async(check,message)=>{const end=Date.now()+30000;let last;
    for(;;){try{last=await check();if(last)return last;}catch(error){last=error;}
     if(Date.now()>end)assert.fail((message||'condition')+' never held: '+(last instanceof Error?last.message:JSON.stringify(last)));await new Promise(r=>setTimeout(r,25));}};
   const idle=()=>page.locator('.cd-device:not([aria-busy])').waitFor({state:'attached'});

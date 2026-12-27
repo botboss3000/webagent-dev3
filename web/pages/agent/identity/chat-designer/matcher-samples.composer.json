@@ -1,0 +1,393 @@
+{
+ "element": "composer",
+ "samples": [
+  {
+   "request": "bar shape pill",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "pill"
+     }
+    ]
+   }
+  },
+  {
+   "request": "docked message box",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "docked"
+     }
+    ]
+   }
+  },
+  {
+   "request": "make it a box",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "box"
+     }
+    ]
+   }
+  },
+  {
+   "request": "just a line",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "line"
+     }
+    ]
+   }
+  },
+  {
+   "request": "glass style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "floating message box",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Floating"
+     }
+    ]
+   }
+  },
+  {
+   "request": "animation duration 300ms",
+   "expect": {
+    "apply": [
+     {
+      "option": "o57",
+      "value": 300
+     }
+    ]
+   }
+  },
+  {
+   "request": "slower opening animation",
+   "expect": {
+    "apply": [
+     {
+      "option": "o57",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "reveal blur 6px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o59",
+      "value": 6
+     }
+    ]
+   }
+  },
+  {
+   "request": "divider inset 12",
+   "expect": {
+    "apply": [
+     {
+      "option": "o56",
+      "value": 12
+     }
+    ]
+   }
+  },
+  {
+   "request": "buttons style solid",
+   "expect": {
+    "apply": [
+     {
+      "option": "o82",
+      "value": "solid"
+     }
+    ]
+   }
+  },
+  {
+   "request": "outline buttons",
+   "expect": {
+    "apply": [
+     {
+      "option": "o82",
+      "value": "outline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "buttons corner radius 10",
+   "expect": {
+    "apply": [
+     {
+      "option": "o83",
+      "value": 10
+     }
+    ]
+   }
+  },
+  {
+   "request": "font family lexend",
+   "expect": {
+    "apply": [
+     {
+      "option": "o60",
+      "value": "lexend"
+     }
+    ]
+   }
+  },
+  {
+   "request": "Appearance font size 16",
+   "expect": {
+    "apply": [
+     {
+      "option": "o61",
+      "value": 16
+     }
+    ]
+   }
+  },
+  {
+   "request": "controls centred when idle",
+   "expect": {
+    "apply": [
+     {
+      "option": "o75",
+      "value": "center"
+     }
+    ]
+   }
+  },
+  {
+   "request": "rows may drop when typing",
+   "expect": {
+    "apply": [
+     {
+      "option": "o76",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "highlight top",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "top"
+     }
+    ]
+   }
+  },
+  {
+   "request": "height 60px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "value": 60
+     }
+    ]
+   }
+  },
+  {
+   "request": "Surface fill colour white",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#ffffff"
+     }
+    ]
+   }
+  },
+  {
+   "request": "Surface border style dashed",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "dashed"
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounder corners",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o47",
+     "o65",
+     "o83"
+    ]
+   }
+  },
+  {
+   "request": "bigger",
+   "expect": {
+    "chips_include": [
+     "o21",
+     "o61",
+     "o20"
+    ]
+   }
+  },
+  {
+   "request": "change the colour",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o30",
+     "o63"
+    ]
+   }
+  },
+  {
+   "request": "more shadow",
+   "expect": {
+    "chips_include": [
+     "o13",
+     "o41",
+     "o66"
+    ]
+   }
+  },
+  {
+   "request": "no border",
+   "expect": {
+    "chips_include": [
+     "o9",
+     "o37",
+     "o71"
+    ]
+   }
+  },
+  {
+   "request": "align right",
+   "expect": {
+    "chips_include": [
+     "o75",
+     "o78",
+     "o81"
+    ]
+   }
+  },
+  {
+   "request": "padding 12",
+   "expect": {
+    "chips_include": [
+     "o20",
+     "o48"
+    ]
+   }
+  },
+  {
+   "request": "change the style",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o29",
+     "o82"
+    ]
+   }
+  },
+  {
+   "request": "blur",
+   "expect": {
+    "chips_include": [
+     "o16",
+     "o44",
+     "o67",
+     "o59"
+    ]
+   }
+  },
+  {
+   "request": "make it like ChatGPT's input",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "calmer",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a microphone button",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "pill shaped and dark",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put a paper plane picture in the background",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it bounce when it opens",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "move it to the top of the chat",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "cosier",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the send button bigger and blue",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "show a character count",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more like Telegram",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

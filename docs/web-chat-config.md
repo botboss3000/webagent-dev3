@@ -735,9 +735,11 @@ size the window takes `chat-widget.json`'s radius and the launcher sits under it
 options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 
-When the app has a Designer agent the caller may use (`GET /designer`; administrators only unless its `audience` is everyone, docs/designer-agent.md), the part's pop-up has an Ask tab beside Options
-(docs/designer-agent.md "The Ask tab"). It sends a request about the pressed part to the Designer; its answer arrives
-as a proposal, which enters this same unsaved draft as one Undo step. Without one the page is unchanged.
+For every signed-in caller who is not a guest (`GET /designer` `matcher`), the part's pop-up has an Ask tab beside Options
+(docs/designer-agent.md "The Ask tab"). A request about the pressed part goes first to the page's settings matcher,
+whose sure change enters this same unsaved draft as one Undo step; what it hands over goes to the Designer agent when
+the caller may use it (`available`; administrators only unless its `audience` is everyone), as a proposal entering the
+draft the same way, and otherwise shows that the AI designer is not available yet. A guest's page is unchanged.
 
 - **Chat style template** (above the sample): WebAgent default (no template: an empty overlay)
   and every template in `web/pages/new-agent/templates/` (the same list as Identity → Profile,

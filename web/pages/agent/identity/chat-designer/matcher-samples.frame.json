@@ -1,0 +1,406 @@
+{
+ "element": "frame",
+ "samples": [
+  {
+   "request": "make the card glass",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "floating card please",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Floating"
+     }
+    ]
+   }
+  },
+  {
+   "request": "dashed border style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "dashed"
+     }
+    ]
+   }
+  },
+  {
+   "request": "dotted edge line",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "dotted"
+     }
+    ]
+   }
+  },
+  {
+   "request": "add 16px padding inside",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "value": 16
+     }
+    ]
+   }
+  },
+  {
+   "request": "more space inside the card",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "less padding",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "margin 8",
+   "expect": {
+    "apply": [
+     {
+      "option": "o22",
+      "value": 8
+     }
+    ]
+   }
+  },
+  {
+   "request": "give it a bit more margin around it",
+   "expect": {
+    "apply": [
+     {
+      "option": "o22",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "highlight on the top edge",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "top"
+     }
+    ]
+   }
+  },
+  {
+   "request": "inner highlight",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "inner"
+     }
+    ]
+   }
+  },
+  {
+   "request": "bevel 4px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o15",
+      "value": 4
+     }
+    ]
+   }
+  },
+  {
+   "request": "height 120px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "value": 120
+     }
+    ]
+   }
+  },
+  {
+   "request": "clip the surround",
+   "expect": {
+    "apply": [
+     {
+      "option": "o29",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "don't clip anything",
+   "expect": {
+    "apply": [
+     {
+      "option": "o29",
+      "value": "off"
+     }
+    ]
+   }
+  },
+  {
+   "request": "fill colour dark blue",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#00008b"
+     }
+    ]
+   }
+  },
+  {
+   "request": "make the card fill white",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#ffffff"
+     }
+    ]
+   }
+  },
+  {
+   "request": "image fit cover",
+   "expect": {
+    "apply": [
+     {
+      "option": "o5",
+      "value": "cover"
+     }
+    ]
+   }
+  },
+  {
+   "request": "tile the background picture",
+   "expect": {
+    "apply": [
+     {
+      "option": "o5",
+      "value": "tile"
+     }
+    ]
+   }
+  },
+  {
+   "request": "put the background image at the top",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": "top"
+     }
+    ]
+   }
+  },
+  {
+   "request": "surround background light grey",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "#d3d3d3"
+     }
+    ]
+   }
+  },
+  {
+   "request": "outline offset 4px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o25",
+      "value": 4
+     }
+    ]
+   }
+  },
+  {
+   "request": "in Misc shape set corner radius to 20",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": 20
+     }
+    ]
+   }
+  },
+  {
+   "request": "raised card style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Raised"
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounder corners",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o30"
+    ]
+   }
+  },
+  {
+   "request": "make it look softer",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o30",
+     "o13",
+     "o31"
+    ]
+   }
+  },
+  {
+   "request": "bigger shadow",
+   "expect": {
+    "chips_include": [
+     "o13",
+     "o31",
+     "o23"
+    ]
+   }
+  },
+  {
+   "request": "change the border",
+   "expect": {
+    "chips_include": [
+     "o9",
+     "o36",
+     "o10",
+     "o37",
+     "o12"
+    ]
+   }
+  },
+  {
+   "request": "blur it more",
+   "expect": {
+    "chips_include": [
+     "o16",
+     "o32"
+    ]
+   }
+  },
+  {
+   "request": "more see-through",
+   "expect": {
+    "chips_include": [
+     "o3",
+     "o35"
+    ]
+   }
+  },
+  {
+   "request": "thicker border",
+   "expect": {
+    "chips_include": [
+     "o11",
+     "o33"
+    ]
+   }
+  },
+  {
+   "request": "change the colour",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o28",
+     "o18"
+    ]
+   }
+  },
+  {
+   "request": "background",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o28",
+     "o4"
+    ]
+   }
+  },
+  {
+   "request": "make it like WhatsApp",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more friendly and warm",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a cat picture behind the chat",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "rounder corners and a red border",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it look premium, like Apple",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put a snowfall animation on the card",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "change the font to comic sans and make the title bold",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it pop",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

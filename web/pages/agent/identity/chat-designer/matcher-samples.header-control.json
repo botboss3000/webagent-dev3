@@ -1,0 +1,385 @@
+{
+ "element": "header-control",
+ "samples": [
+  {
+   "request": "button style chip",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "chip"
+     }
+    ]
+   }
+  },
+  {
+   "request": "make the header buttons outlined",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "outline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "plain buttons",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "plain"
+     }
+    ]
+   }
+  },
+  {
+   "request": "glass button",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "flat style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Flat"
+     }
+    ]
+   }
+  },
+  {
+   "request": "fill colour red",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#ff0000"
+     }
+    ]
+   }
+  },
+  {
+   "request": "text colour white",
+   "expect": {
+    "apply": [
+     {
+      "option": "o18",
+      "value": "#ffffff"
+     }
+    ]
+   }
+  },
+  {
+   "request": "dashed border style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "dashed"
+     }
+    ]
+   }
+  },
+  {
+   "request": "border width 2px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o11",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "hairline border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o9",
+      "value": "hairline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "no border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o9",
+      "value": "None"
+     }
+    ]
+   }
+  },
+  {
+   "request": "border colour grey",
+   "expect": {
+    "apply": [
+     {
+      "option": "o10",
+      "value": "#808080"
+     }
+    ]
+   }
+  },
+  {
+   "request": "padding 6",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "value": 6
+     }
+    ]
+   }
+  },
+  {
+   "request": "more padding",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "height 32px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "value": 32
+     }
+    ]
+   }
+  },
+  {
+   "request": "taller",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "shadow depth 2",
+   "expect": {
+    "apply": [
+     {
+      "option": "o13",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "bevel 2px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o15",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "margin 4",
+   "expect": {
+    "apply": [
+     {
+      "option": "o22",
+      "value": 4
+     }
+    ]
+   }
+  },
+  {
+   "request": "highlight top",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "top"
+     }
+    ]
+   }
+  },
+  {
+   "request": "outline width 2px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o24",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "outline offset 3",
+   "expect": {
+    "apply": [
+     {
+      "option": "o25",
+      "value": 3
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounder",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o29"
+    ]
+   }
+  },
+  {
+   "request": "corner radius 8",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o29"
+    ]
+   }
+  },
+  {
+   "request": "change the style",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o26",
+     "o28"
+    ]
+   }
+  },
+  {
+   "request": "make it stand out",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o13",
+     "o1",
+     "o28"
+    ]
+   }
+  },
+  {
+   "request": "softer",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o29",
+     "o13"
+    ]
+   }
+  },
+  {
+   "request": "change colour",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o18",
+     "o10"
+    ]
+   }
+  },
+  {
+   "request": "smaller",
+   "expect": {
+    "chips_include": [
+     "o21",
+     "o20"
+    ]
+   }
+  },
+  {
+   "request": "more subtle",
+   "expect": {
+    "chips_include": [
+     "o3",
+     "o28",
+     "o9"
+    ]
+   }
+  },
+  {
+   "request": "make it like the iOS buttons",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "rename the button to Chats",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "use a different icon",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more playful",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "blue fill and rounded corners",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a tooltip that says rename",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the button glow when clicked",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "move the button to the left side",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "hide this button",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "look more like Material design",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

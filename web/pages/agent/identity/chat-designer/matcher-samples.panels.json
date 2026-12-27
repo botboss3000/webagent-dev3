@@ -1,0 +1,407 @@
+{
+ "element": "panels",
+ "samples": [
+  {
+   "request": "font family serif",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "serif"
+     }
+    ]
+   }
+  },
+  {
+   "request": "use inter",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "inter"
+     }
+    ]
+   }
+  },
+  {
+   "request": "mono font for the cards",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "mono"
+     }
+    ]
+   }
+  },
+  {
+   "request": "font size 14",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": 14
+     }
+    ]
+   }
+  },
+  {
+   "request": "bigger text",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "smaller writing",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "shade 0.2",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "value": 0.2
+     }
+    ]
+   }
+  },
+  {
+   "request": "darker tone",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "corner radius 12",
+   "expect": {
+    "apply": [
+     {
+      "option": "o6",
+      "value": 12
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounder corners",
+   "expect": {
+    "apply": [
+     {
+      "option": "o6",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "square corners",
+   "expect": {
+    "apply": [
+     {
+      "option": "o6",
+      "value": 0
+     }
+    ]
+   }
+  },
+  {
+   "request": "shadow depth 2",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "more shadow",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "no shadow",
+   "expect": {
+    "apply": [
+     {
+      "option": "o7",
+      "value": 0
+     }
+    ]
+   }
+  },
+  {
+   "request": "blur 8px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o8",
+      "value": 8
+     }
+    ]
+   }
+  },
+  {
+   "request": "border width 1px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o9",
+      "value": 1
+     }
+    ]
+   }
+  },
+  {
+   "request": "thicker border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o9",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "saturation 1.5",
+   "expect": {
+    "apply": [
+     {
+      "option": "o10",
+      "value": 1.5
+     }
+    ]
+   }
+  },
+  {
+   "request": "fill opacity 0.9",
+   "expect": {
+    "apply": [
+     {
+      "option": "o11",
+      "value": 0.9
+     }
+    ]
+   }
+  },
+  {
+   "request": "hairline border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "hairline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "no border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "none"
+     }
+    ]
+   }
+  },
+  {
+   "request": "strong border",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "strong"
+     }
+    ]
+   }
+  },
+  {
+   "request": "image fit contain",
+   "expect": {
+    "apply": [
+     {
+      "option": "o15",
+      "value": "contain"
+     }
+    ]
+   }
+  },
+  {
+   "request": "background image position bottom right",
+   "expect": {
+    "apply": [
+     {
+      "option": "o17",
+      "value": "bottom-right"
+     }
+    ]
+   }
+  },
+  {
+   "request": "image strength 0.3",
+   "expect": {
+    "apply": [
+     {
+      "option": "o18",
+      "value": 0.3
+     }
+    ]
+   }
+  },
+  {
+   "request": "text colour black",
+   "expect": {
+    "apply": [
+     {
+      "option": "o5",
+      "value": "#000000"
+     }
+    ]
+   }
+  },
+  {
+   "request": "change colour",
+   "expect": {
+    "chips_include": [
+     "o4",
+     "o5",
+     "o13"
+    ]
+   }
+  },
+  {
+   "request": "make them pop",
+   "expect": {
+    "chips_include": [
+     "o7",
+     "o4",
+     "o12"
+    ]
+   }
+  },
+  {
+   "request": "softer look",
+   "expect": {
+    "chips_include": [
+     "o6",
+     "o7",
+     "o8"
+    ]
+   }
+  },
+  {
+   "request": "change the background",
+   "expect": {
+    "chips_include": [
+     "o4",
+     "o14"
+    ]
+   }
+  },
+  {
+   "request": "lighter",
+   "expect": {
+    "chips_include": [
+     "o3",
+     "o11",
+     "o4"
+    ]
+   }
+  },
+  {
+   "request": "make the border red",
+   "expect": {
+    "chips_include": [
+     "o13",
+     "o12"
+    ]
+   }
+  },
+  {
+   "request": "more subtle border",
+   "expect": {
+    "chips_include": [
+     "o12",
+     "o9",
+     "o13"
+    ]
+   }
+  },
+  {
+   "request": "pop-ups like macOS dialogs",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the question cards friendlier",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a lightbulb icon to cards",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "rounder and with a blue border",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make pop-ups slide up from the bottom",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more corporate feel",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put a confetti picture in the background",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "buttons in the cards should be green",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

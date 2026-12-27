@@ -104,7 +104,9 @@ const SPARE_SECONDS: i64 = 120;
 const UNLOCK_SECONDS: u64 = 15;
 
 /// `GET /designer`: whether the Chat designer's Ask tab is offered to this caller, and for how long it locks an
-/// element. Nothing about the Designer agent itself (which one, its tools) is shown. Offered only to the Designer's
+/// element. `available` says the Designer agent takes requests; `matcher` says the page's own settings matcher
+/// (`designer-matcher.js`, no model, no session) may run, which is every signed-in non-guest, so the Ask tab shows
+/// also while the Designer is off for them (docs/designer-agent.md "The settings matcher"). Nothing about the Designer agent itself (which one, its tools) is shown. Offered only to the Designer's
 /// `audience` (administrators unless set to everyone), read from the caller's own account as the request's `App`
 /// gives it.
 pub(crate) async fn status(
@@ -132,7 +134,8 @@ async fn in_audience(app: &App) -> bool {
 }
 
 fn status_for(identity: &Value, assigned: bool) -> Value {
-    json!({"available": assigned && identity["_role"] != "guest", "unlock_seconds": UNLOCK_SECONDS})
+    let member = identity["_role"] != "guest";
+    json!({"available": assigned && member, "matcher": member, "unlock_seconds": UNLOCK_SECONDS})
 }
 
 fn absent() -> ApiError {
@@ -891,7 +894,7 @@ pub(crate) mod tests {
         let guest = json!({"_role": "guest"});
         assert_eq!(
             status_for(&member, true),
-            json!({"available": true, "unlock_seconds": 15})
+            json!({"available": true, "matcher": true, "unlock_seconds": 15})
         );
         assert_eq!(
             status_for(&member, false)["available"],
@@ -903,6 +906,26 @@ pub(crate) mod tests {
             false,
             "guests never get it"
         );
+    }
+
+    #[test]
+    fn the_matcher_is_offered_to_managers_and_members_but_never_guests() {
+        for role in ["user", "member"] {
+            let person = json!({"_role": role});
+            assert_eq!(
+                status_for(&person, false)["matcher"],
+                true,
+                "{role}, Designer off"
+            );
+            assert_eq!(
+                status_for(&person, true)["matcher"],
+                true,
+                "{role}, Designer on"
+            );
+        }
+        let guest = json!({"_role": "guest"});
+        assert_eq!(status_for(&guest, true)["matcher"], false);
+        assert_eq!(status_for(&guest, false)["matcher"], false);
     }
 
     fn propose(patch: Value) -> ProposeArgs {

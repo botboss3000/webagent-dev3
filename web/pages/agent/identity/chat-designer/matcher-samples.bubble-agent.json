@@ -1,0 +1,428 @@
+{
+ "element": "bubble-agent",
+ "samples": [
+  {
+   "request": "font size 15px",
+   "expect": {
+    "chips_include": [
+     "o29",
+     "o41"
+    ]
+   }
+  },
+  {
+   "request": "text a bit bigger",
+   "expect": {
+    "chips_include": [
+     "o29",
+     "o41"
+    ]
+   }
+  },
+  {
+   "request": "line height 1.6",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": 1.6
+     }
+    ]
+   }
+  },
+  {
+   "request": "more space between lines",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "dashed border style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "dashed"
+     }
+    ]
+   }
+  },
+  {
+   "request": "padding 12px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "value": 12
+     }
+    ]
+   }
+  },
+  {
+   "request": "tighter padding",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "tail on",
+   "expect": {
+    "apply": [
+     {
+      "option": "o34",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "remove the tail",
+   "expect": {
+    "apply": [
+     {
+      "option": "o34",
+      "value": "off"
+     }
+    ]
+   }
+  },
+  {
+   "request": "tail corner 4px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o32",
+      "value": 4
+     }
+    ]
+   }
+  },
+  {
+   "request": "glass style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "floating bubble",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Floating"
+     }
+    ]
+   }
+  },
+  {
+   "request": "inner highlight",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "inner"
+     }
+    ]
+   }
+  },
+  {
+   "request": "bevel 3px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o15",
+      "value": 3
+     }
+    ]
+   }
+  },
+  {
+   "request": "accent line width 3px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o35",
+      "value": 3
+     }
+    ]
+   }
+  },
+  {
+   "request": "accent line colour orange",
+   "expect": {
+    "apply": [
+     {
+      "option": "o36",
+      "value": "#ffa500"
+     }
+    ]
+   }
+  },
+  {
+   "request": "in Shape, corner radius 18",
+   "expect": {
+    "apply": [
+     {
+      "option": "o45",
+      "value": 18
+     }
+    ]
+   }
+  },
+  {
+   "request": "Font family nunito",
+   "expect": {
+    "apply": [
+     {
+      "option": "o40",
+      "value": "nunito"
+     }
+    ]
+   }
+  },
+  {
+   "request": "space grotesk",
+   "expect": {
+    "apply": [
+     {
+      "option": "o40",
+      "value": "space-grotesk"
+     }
+    ]
+   }
+  },
+  {
+   "request": "in Shape set shadow depth to 3",
+   "expect": {
+    "apply": [
+     {
+      "option": "o46",
+      "value": 3
+     }
+    ]
+   }
+  },
+  {
+   "request": "Tone shade 0.1",
+   "expect": {
+    "apply": [
+     {
+      "option": "o42",
+      "value": 0.1
+     }
+    ]
+   }
+  },
+  {
+   "request": "margin 6",
+   "expect": {
+    "apply": [
+     {
+      "option": "o22",
+      "value": 6
+     }
+    ]
+   }
+  },
+  {
+   "request": "maximum width 80%",
+   "expect": {
+    "apply": [
+     {
+      "option": "o31",
+      "value": 80
+     }
+    ]
+   }
+  },
+  {
+   "request": "narrower messages",
+   "expect": {
+    "apply": [
+     {
+      "option": "o31",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "edge gap 12px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o38",
+      "value": 12
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounder corners",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o45"
+    ]
+   }
+  },
+  {
+   "request": "change the background",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o43",
+     "o4"
+    ]
+   }
+  },
+  {
+   "request": "bigger shadow",
+   "expect": {
+    "chips_include": [
+     "o13",
+     "o46",
+     "o23"
+    ]
+   }
+  },
+  {
+   "request": "text colour white",
+   "expect": {
+    "chips_include": [
+     "o18",
+     "o44"
+    ]
+   }
+  },
+  {
+   "request": "thicker border",
+   "expect": {
+    "chips_include": [
+     "o11",
+     "o48"
+    ]
+   }
+  },
+  {
+   "request": "make the bubble dark green",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o43"
+    ]
+   }
+  },
+  {
+   "request": "less see-through",
+   "expect": {
+    "chips_include": [
+     "o3",
+     "o50"
+    ]
+   }
+  },
+  {
+   "request": "serif font",
+   "expect": {
+    "chips_include": [
+     "o28",
+     "o40"
+    ]
+   }
+  },
+  {
+   "request": "no border",
+   "expect": {
+    "chips_include": [
+     "o9",
+     "o51"
+    ]
+   }
+  },
+  {
+   "request": "blurrier",
+   "expect": {
+    "chips_include": [
+     "o16",
+     "o47"
+    ]
+   }
+  },
+  {
+   "request": "make them look like iMessage",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "friendlier",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a little avatar picture next to each message",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "blue bubble with white text",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it feel like a letter on paper",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "animate messages sliding in",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "show the time under each message",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it more modern and minimal",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "bigger text and rounder corners",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put a heart emoji on every message",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

@@ -38,6 +38,9 @@ try{
    window.ANSWERS=ANSWERS;
    const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
    const {renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
+   // The cases up to the matcher's own test the Designer path: the settings matcher answers for no element there.
+   window.matcher=await import('/web/pages/agent/identity/chat-designer/designer-matcher.js');
+   window.matcherElements=[...matcher.MATCHER_ELEMENTS];matcher.MATCHER_ELEMENTS.clear();
    const layers=v=>Object.fromEntries(['common','desktop','mobile','widget'].map(l=>[l,structuredClone(v)]));
    const base={'bubble.user':{user:{surface:{fill:'tint_strong',radius_px:18}}},composer:{surface:{style:'flat'},idle:{rows:{'2':{left:['chat-options'],center:['input'],right:['attach','send']}}}},
     header:{rows:[{left:[],center:[],right:['session-title']},{left:[],center:[],right:[]},{left:[],center:[],right:[]}]}};
@@ -816,6 +819,67 @@ try{
   await page.locator('.cd-pop:not([hidden])').last().waitFor();
   await wait(300);
   assert.equal(await page.locator('.cd-pop:not([hidden]) .cd-ask-tabs').count(),0,'no Ask tab without a Designer');
+
+  // The settings matcher (designer-matcher.js), for a member while the Designer is off: GET /designer says matcher
+  // but not available, so the Ask tab shows, and nothing reaches the server.
+  await page.evaluate(()=>{leavePage();for(const id of matcherElements)matcher.MATCHER_ELEMENTS.add(id);
+   renderAgain(Promise.resolve({available:false,matcher:true,unlock_seconds:1}));});
+  await page.locator('#again .cd-host .bubble-user').last().waitFor({timeout:15000});
+  await openPart('Your messages');await askTab().click();await field().waitFor();
+  const sent={sessions:await calls('^/designer/sessions$'),messages:await calls('/messages$')};
+  const bubbleRadius=()=>page.evaluate(()=>[...document.querySelectorAll('#again .cd-host .bubble-user')].map(n=>getComputedStyle(n).borderTopLeftRadius).join());
+  const radiusBefore=await bubbleRadius();
+  // Sure: applied to the draft at once, with the result line, Undo and "Not what I meant".
+  await field().fill('bubble corner radius 4px');await pop.locator('.cd-ask-send').click();
+  await pop.locator('.cd-ask-result').getByText(/^Corner radius.*: 4\.$/).waitFor();
+  await until(async()=>(await bubbleRadius())!==radiusBefore,'the sample took the matched change');
+  await pop.locator('.cd-ask-not-meant').waitFor();
+  assert.equal(await field().inputValue(),'','a sure match clears the box');
+  // On a phone the last suggestion chip sits fully above the Save bar (the sheet's scroll padding keeps room for it).
+  const chipClear=async what=>{if(!touch)return;
+   const gap=await page.evaluate(()=>{const chips=[...document.querySelectorAll('.cd-pop:not([hidden]) .cd-ask-actions button')];
+    const bar=[...document.querySelectorAll('[data-chat-designer] .save-shelf')].filter(n=>n.offsetParent&&n.getBoundingClientRect().height).at(-1);
+    if(!chips.length||!bar)return null;return {chip:chips.at(-1).getBoundingClientRect().bottom,bar:bar.getBoundingClientRect().top};});
+   assert.ok(gap,'a chip and the Save bar are on screen: '+what);
+   assert.ok(gap.chip<=gap.bar+0.5,'the last chip ('+what+') ends at '+gap.chip+', below the Save bar\'s top at '+gap.bar);};
+  await chipClear('Not what I meant');
+  await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'matcher-sure-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
+  await pop.locator('.cd-ask-undo').click();
+  await until(async()=>(await bubbleRadius())===radiusBefore,'Undo put the radius back');
+  // Unsure: the best settings as chips, plus the AI designer chip; a chip applies its setting.
+  await field().fill('make it blue');await pop.locator('.cd-ask-send').click();
+  await pop.locator('.cd-ask-ai').waitFor();
+  const choices=await pop.locator('.cd-ask-choice').allTextContents();
+  assert.ok(choices.length>=2&&choices.length<=3,'two or three setting chips: '+choices);
+  assert.ok(choices.some(c=>c.startsWith('Fill colour')),'Fill colour is offered: '+choices);
+  await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'matcher-unsure-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
+  // The AI chip is a hand-over: with the Designer off it says so and keeps the text.
+  await pop.locator('.cd-ask-ai').click();
+  await pop.locator('.cd-ask-handover').getByText('This change needs the AI designer, which is not available yet. You can still change it in Options.').waitFor();
+  assert.equal(await field().inputValue(),'make it blue','the typed text is kept on a hand-over');
+  // A mood is handed over at once: the same line, the text kept, and the tab still usable.
+  await field().fill('make it feel cozy');await pop.locator('.cd-ask-send').click();
+  await pop.locator('.cd-ask-handover').waitFor();
+  assert.equal(await field().inputValue(),'make it feel cozy','the typed text is kept on a hand-over');
+  assert.equal(await pop.locator('.cd-ask-send').isEnabled(),true,'Send stays usable');
+  await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'matcher-handover-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
+  assert.deepEqual({sessions:await calls('^/designer/sessions$'),messages:await calls('/messages$')},sent,'the matcher starts no session and sends no message');
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
+
+  // With the Designer on: a request handed over on one part is still working when "Not what I meant" is pressed on
+  // another part. That hand-over waits, and the second part keeps its text.
+  await page.evaluate(()=>{leavePage();renderAgain(Promise.resolve({...stub.designer,unlock_seconds:30}));});
+  await page.locator('#again .cd-host .bubble-user').last().waitFor({timeout:15000});
+  await openPart('Your messages');await askTab().click();
+  await field().fill('bubble corner radius 4px');await pop.locator('.cd-ask-send').click();
+  await pop.locator('.cd-ask-not-meant').waitFor();
+  await openPart('Message box');await askTab().click();
+  await sendText('make the message box feel cozy');
+  await openPart('Your messages');await askTab().click();
+  await pop.locator('.cd-ask-not-meant').click();
+  await pop.getByText('The Designer is still working on another request. Wait for it, or cancel it.').waitFor();
+  assert.equal(await field().inputValue(),'bubble corner radius 4px','"Not what I meant" keeps the text while another request works');
+  await page.evaluate(()=>leavePage());
   await page.screenshot({path:process.env.SHOT_DIR?path.join(process.env.SHOT_DIR,'ask-'+(touch?'phone':'desktop')+'.png'):'/dev/null'}).catch(()=>{});
   assert.deepEqual(errors,[]);
   await context.close();

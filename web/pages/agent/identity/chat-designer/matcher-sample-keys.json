@@ -1,0 +1,7583 @@
+{
+ "layers": "setting path = component.<common|desktop|mobile|widget>.path in the agent web overlay",
+ "elements": [
+  {
+   "id": "frame",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "frame",
+     "path": "surface.style",
+     "setting": "frame.<layer>.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "frame",
+     "path": "surface.fill",
+     "setting": "frame.<layer>.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "frame",
+     "path": "surface.fill_alpha",
+     "setting": "frame.<layer>.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "frame",
+     "path": "surface.image.src",
+     "setting": "frame.<layer>.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "frame",
+     "path": "surface.image.fit",
+     "setting": "frame.<layer>.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "frame",
+     "path": "surface.image.tile_px",
+     "setting": "frame.<layer>.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "frame",
+     "path": "surface.image.position",
+     "setting": "frame.<layer>.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "frame",
+     "path": "surface.image.opacity",
+     "setting": "frame.<layer>.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "frame",
+     "path": "surface.border",
+     "setting": "frame.<layer>.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "frame",
+     "path": "surface.border_tone",
+     "setting": "frame.<layer>.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "frame",
+     "path": "surface.border_width_px",
+     "setting": "frame.<layer>.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "frame",
+     "path": "surface.border_style",
+     "setting": "frame.<layer>.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "frame",
+     "path": "surface.elevation",
+     "setting": "frame.<layer>.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "frame",
+     "path": "surface.highlight",
+     "setting": "frame.<layer>.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "frame",
+     "path": "surface.bevel_px",
+     "setting": "frame.<layer>.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "frame",
+     "path": "surface.backdrop.blur_px",
+     "setting": "frame.<layer>.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "frame",
+     "path": "surface.backdrop.saturate",
+     "setting": "frame.<layer>.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "frame",
+     "path": "surface.ink",
+     "setting": "frame.<layer>.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "frame",
+     "path": "surface.radius_px",
+     "setting": "frame.<layer>.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "frame",
+     "path": "surface.padding_px",
+     "setting": "frame.<layer>.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "frame",
+     "path": "surface.height_px",
+     "setting": "frame.<layer>.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "frame",
+     "path": "surface.margin_px",
+     "setting": "frame.<layer>.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "frame",
+     "path": "surface.shadows",
+     "setting": "frame.<layer>.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "frame",
+     "path": "surface.outline.width_px",
+     "setting": "frame.<layer>.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "frame",
+     "path": "surface.outline.offset_px",
+     "setting": "frame.<layer>.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "frame",
+     "path": "surface.outline.style",
+     "setting": "frame.<layer>.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "frame",
+     "path": "surface.outline.colour",
+     "setting": "frame.<layer>.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "frame",
+     "path": "surround.background",
+     "setting": "frame.<layer>.surround.background",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "frame",
+     "path": "surround.clip",
+     "setting": "frame.<layer>.surround.clip",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o30": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.radius_px",
+     "setting": "appearance.<layer>.appearance.misc.shape.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o31": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.elevation",
+     "setting": "appearance.<layer>.appearance.misc.shape.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o32": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.blur_px",
+     "setting": "appearance.<layer>.appearance.misc.shape.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o33": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.border_width_px",
+     "setting": "appearance.<layer>.appearance.misc.shape.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": false
+    },
+    "o34": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.saturate",
+     "setting": "appearance.<layer>.appearance.misc.shape.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": false
+    },
+    "o35": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.fill_alpha",
+     "setting": "appearance.<layer>.appearance.misc.shape.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o36": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.border",
+     "setting": "appearance.<layer>.appearance.misc.shape.border",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": false
+    },
+    "o37": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.border_tone",
+     "setting": "appearance.<layer>.appearance.misc.shape.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "derived",
+      "ink",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    }
+   }
+  },
+  {
+   "id": "header",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "header",
+     "path": "band.surface.style",
+     "setting": "header.<layer>.band.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "header",
+     "path": "band.surface.fill",
+     "setting": "header.<layer>.band.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "header",
+     "path": "band.surface.fill_alpha",
+     "setting": "header.<layer>.band.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "header",
+     "path": "band.surface.image.src",
+     "setting": "header.<layer>.band.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "header",
+     "path": "band.surface.image.fit",
+     "setting": "header.<layer>.band.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "header",
+     "path": "band.surface.image.tile_px",
+     "setting": "header.<layer>.band.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "header",
+     "path": "band.surface.image.position",
+     "setting": "header.<layer>.band.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "header",
+     "path": "band.surface.image.opacity",
+     "setting": "header.<layer>.band.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "header",
+     "path": "band.surface.border",
+     "setting": "header.<layer>.band.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "header",
+     "path": "band.surface.border_tone",
+     "setting": "header.<layer>.band.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "header",
+     "path": "band.surface.border_width_px",
+     "setting": "header.<layer>.band.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "header",
+     "path": "band.surface.border_style",
+     "setting": "header.<layer>.band.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "header",
+     "path": "band.surface.elevation",
+     "setting": "header.<layer>.band.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "header",
+     "path": "band.surface.highlight",
+     "setting": "header.<layer>.band.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "header",
+     "path": "band.surface.bevel_px",
+     "setting": "header.<layer>.band.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "header",
+     "path": "band.surface.backdrop.blur_px",
+     "setting": "header.<layer>.band.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "header",
+     "path": "band.surface.backdrop.saturate",
+     "setting": "header.<layer>.band.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "header",
+     "path": "band.surface.ink",
+     "setting": "header.<layer>.band.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "header",
+     "path": "band.surface.radius_px",
+     "setting": "header.<layer>.band.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "header",
+     "path": "band.surface.padding_px",
+     "setting": "header.<layer>.band.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "header",
+     "path": "band.surface.height_px",
+     "setting": "header.<layer>.band.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "header",
+     "path": "band.surface.margin_px",
+     "setting": "header.<layer>.band.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "header",
+     "path": "band.surface.shadows",
+     "setting": "header.<layer>.band.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "header",
+     "path": "band.surface.outline.width_px",
+     "setting": "header.<layer>.band.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "header",
+     "path": "band.surface.outline.offset_px",
+     "setting": "header.<layer>.band.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "header",
+     "path": "band.surface.outline.style",
+     "setting": "header.<layer>.band.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "header",
+     "path": "band.surface.outline.colour",
+     "setting": "header.<layer>.band.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "header",
+     "path": "band.gap_px",
+     "setting": "header.<layer>.band.gap_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "header",
+     "path": "divider.surface.style",
+     "setting": "header.<layer>.divider.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o30": {
+     "component": "header",
+     "path": "divider.surface.fill",
+     "setting": "header.<layer>.divider.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o31": {
+     "component": "header",
+     "path": "divider.surface.fill_alpha",
+     "setting": "header.<layer>.divider.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o32": {
+     "component": "header",
+     "path": "divider.surface.image.src",
+     "setting": "header.<layer>.divider.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o33": {
+     "component": "header",
+     "path": "divider.surface.image.fit",
+     "setting": "header.<layer>.divider.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o34": {
+     "component": "header",
+     "path": "divider.surface.image.tile_px",
+     "setting": "header.<layer>.divider.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o35": {
+     "component": "header",
+     "path": "divider.surface.image.position",
+     "setting": "header.<layer>.divider.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o36": {
+     "component": "header",
+     "path": "divider.surface.image.opacity",
+     "setting": "header.<layer>.divider.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o37": {
+     "component": "header",
+     "path": "divider.surface.border",
+     "setting": "header.<layer>.divider.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o38": {
+     "component": "header",
+     "path": "divider.surface.border_tone",
+     "setting": "header.<layer>.divider.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o39": {
+     "component": "header",
+     "path": "divider.surface.border_width_px",
+     "setting": "header.<layer>.divider.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o40": {
+     "component": "header",
+     "path": "divider.surface.border_style",
+     "setting": "header.<layer>.divider.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o41": {
+     "component": "header",
+     "path": "divider.surface.elevation",
+     "setting": "header.<layer>.divider.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o42": {
+     "component": "header",
+     "path": "divider.surface.highlight",
+     "setting": "header.<layer>.divider.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o43": {
+     "component": "header",
+     "path": "divider.surface.bevel_px",
+     "setting": "header.<layer>.divider.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o44": {
+     "component": "header",
+     "path": "divider.surface.backdrop.blur_px",
+     "setting": "header.<layer>.divider.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o45": {
+     "component": "header",
+     "path": "divider.surface.backdrop.saturate",
+     "setting": "header.<layer>.divider.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o46": {
+     "component": "header",
+     "path": "divider.surface.ink",
+     "setting": "header.<layer>.divider.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o47": {
+     "component": "header",
+     "path": "divider.surface.radius_px",
+     "setting": "header.<layer>.divider.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o48": {
+     "component": "header",
+     "path": "divider.surface.padding_px",
+     "setting": "header.<layer>.divider.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o49": {
+     "component": "header",
+     "path": "divider.surface.height_px",
+     "setting": "header.<layer>.divider.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o50": {
+     "component": "header",
+     "path": "divider.surface.margin_px",
+     "setting": "header.<layer>.divider.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o51": {
+     "component": "header",
+     "path": "divider.surface.shadows",
+     "setting": "header.<layer>.divider.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o52": {
+     "component": "header",
+     "path": "divider.surface.outline.width_px",
+     "setting": "header.<layer>.divider.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o53": {
+     "component": "header",
+     "path": "divider.surface.outline.offset_px",
+     "setting": "header.<layer>.divider.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o54": {
+     "component": "header",
+     "path": "divider.surface.outline.style",
+     "setting": "header.<layer>.divider.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o55": {
+     "component": "header",
+     "path": "divider.surface.outline.colour",
+     "setting": "header.<layer>.divider.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o56": {
+     "component": "header",
+     "path": "divider.inset_px",
+     "setting": "header.<layer>.divider.inset_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o57": {
+     "component": "header",
+     "path": "title.font",
+     "setting": "header.<layer>.title.font",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": true
+    },
+    "o58": {
+     "component": "header",
+     "path": "title.weight",
+     "setting": "header.<layer>.title.weight",
+     "kind": "number",
+     "allowed": {
+      "min": 100,
+      "max": 900,
+      "step": 100
+     },
+     "noneAllowed": true
+    },
+    "o59": {
+     "component": "header",
+     "path": "title.size_px",
+     "setting": "header.<layer>.title.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o60": {
+     "component": "header",
+     "path": "title.letter_spacing_em",
+     "setting": "header.<layer>.title.letter_spacing_em",
+     "kind": "number",
+     "allowed": {
+      "min": -0.2,
+      "max": 0.5,
+      "step": 0.01
+     },
+     "noneAllowed": true
+    },
+    "o61": {
+     "component": "header",
+     "path": "title.uppercase",
+     "setting": "header.<layer>.title.uppercase",
+     "kind": "toggle",
+     "noneAllowed": true
+    },
+    "o62": {
+     "component": "header",
+     "path": "title.align",
+     "setting": "header.<layer>.title.align",
+     "kind": "select",
+     "allowed": [
+      "start",
+      "center"
+     ],
+     "noneAllowed": true
+    },
+    "o63": {
+     "component": "header",
+     "path": "buttons.style",
+     "setting": "header.<layer>.buttons.style",
+     "kind": "select",
+     "allowed": [
+      "plain",
+      "chip",
+      "outline"
+     ],
+     "noneAllowed": true
+    },
+    "o64": {
+     "component": "header",
+     "path": "buttons.radius_px",
+     "setting": "header.<layer>.buttons.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    }
+   }
+  },
+  {
+   "id": "header-control",
+   "sub": "session-title",
+   "options": {
+    "o1": {
+     "component": "header",
+     "path": "controls.session-title.surface.style",
+     "setting": "header.<layer>.controls.session-title.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "header",
+     "path": "controls.session-title.surface.fill",
+     "setting": "header.<layer>.controls.session-title.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "header",
+     "path": "controls.session-title.surface.fill_alpha",
+     "setting": "header.<layer>.controls.session-title.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "header",
+     "path": "controls.session-title.surface.image.src",
+     "setting": "header.<layer>.controls.session-title.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "header",
+     "path": "controls.session-title.surface.image.fit",
+     "setting": "header.<layer>.controls.session-title.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "header",
+     "path": "controls.session-title.surface.image.tile_px",
+     "setting": "header.<layer>.controls.session-title.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "header",
+     "path": "controls.session-title.surface.image.position",
+     "setting": "header.<layer>.controls.session-title.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "header",
+     "path": "controls.session-title.surface.image.opacity",
+     "setting": "header.<layer>.controls.session-title.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "header",
+     "path": "controls.session-title.surface.border",
+     "setting": "header.<layer>.controls.session-title.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "header",
+     "path": "controls.session-title.surface.border_tone",
+     "setting": "header.<layer>.controls.session-title.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "header",
+     "path": "controls.session-title.surface.border_width_px",
+     "setting": "header.<layer>.controls.session-title.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "header",
+     "path": "controls.session-title.surface.border_style",
+     "setting": "header.<layer>.controls.session-title.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "header",
+     "path": "controls.session-title.surface.elevation",
+     "setting": "header.<layer>.controls.session-title.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "header",
+     "path": "controls.session-title.surface.highlight",
+     "setting": "header.<layer>.controls.session-title.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "header",
+     "path": "controls.session-title.surface.bevel_px",
+     "setting": "header.<layer>.controls.session-title.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "header",
+     "path": "controls.session-title.surface.backdrop.blur_px",
+     "setting": "header.<layer>.controls.session-title.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "header",
+     "path": "controls.session-title.surface.backdrop.saturate",
+     "setting": "header.<layer>.controls.session-title.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "header",
+     "path": "controls.session-title.surface.ink",
+     "setting": "header.<layer>.controls.session-title.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "header",
+     "path": "controls.session-title.surface.radius_px",
+     "setting": "header.<layer>.controls.session-title.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "header",
+     "path": "controls.session-title.surface.padding_px",
+     "setting": "header.<layer>.controls.session-title.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "header",
+     "path": "controls.session-title.surface.height_px",
+     "setting": "header.<layer>.controls.session-title.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "header",
+     "path": "controls.session-title.surface.margin_px",
+     "setting": "header.<layer>.controls.session-title.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "header",
+     "path": "controls.session-title.surface.shadows",
+     "setting": "header.<layer>.controls.session-title.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "header",
+     "path": "controls.session-title.surface.outline.width_px",
+     "setting": "header.<layer>.controls.session-title.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "header",
+     "path": "controls.session-title.surface.outline.offset_px",
+     "setting": "header.<layer>.controls.session-title.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "header",
+     "path": "controls.session-title.surface.outline.style",
+     "setting": "header.<layer>.controls.session-title.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "header",
+     "path": "controls.session-title.surface.outline.colour",
+     "setting": "header.<layer>.controls.session-title.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "header",
+     "path": "buttons.style",
+     "setting": "header.<layer>.buttons.style",
+     "kind": "select",
+     "allowed": [
+      "plain",
+      "chip",
+      "outline"
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "header",
+     "path": "buttons.radius_px",
+     "setting": "header.<layer>.buttons.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    }
+   }
+  },
+  {
+   "id": "bubble-agent",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "bubble.agent",
+     "path": "agent.surface.style",
+     "setting": "bubble.agent.<layer>.agent.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "bubble.agent",
+     "path": "agent.surface.fill",
+     "setting": "bubble.agent.<layer>.agent.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "bubble.agent",
+     "path": "agent.surface.fill_alpha",
+     "setting": "bubble.agent.<layer>.agent.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "bubble.agent",
+     "path": "agent.surface.image.src",
+     "setting": "bubble.agent.<layer>.agent.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "bubble.agent",
+     "path": "agent.surface.image.fit",
+     "setting": "bubble.agent.<layer>.agent.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "bubble.agent",
+     "path": "agent.surface.image.tile_px",
+     "setting": "bubble.agent.<layer>.agent.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "bubble.agent",
+     "path": "agent.surface.image.position",
+     "setting": "bubble.agent.<layer>.agent.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "bubble.agent",
+     "path": "agent.surface.image.opacity",
+     "setting": "bubble.agent.<layer>.agent.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "bubble.agent",
+     "path": "agent.surface.border",
+     "setting": "bubble.agent.<layer>.agent.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "bubble.agent",
+     "path": "agent.surface.border_tone",
+     "setting": "bubble.agent.<layer>.agent.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "bubble.agent",
+     "path": "agent.surface.border_width_px",
+     "setting": "bubble.agent.<layer>.agent.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "bubble.agent",
+     "path": "agent.surface.border_style",
+     "setting": "bubble.agent.<layer>.agent.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "bubble.agent",
+     "path": "agent.surface.elevation",
+     "setting": "bubble.agent.<layer>.agent.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "bubble.agent",
+     "path": "agent.surface.highlight",
+     "setting": "bubble.agent.<layer>.agent.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "bubble.agent",
+     "path": "agent.surface.bevel_px",
+     "setting": "bubble.agent.<layer>.agent.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "bubble.agent",
+     "path": "agent.surface.backdrop.blur_px",
+     "setting": "bubble.agent.<layer>.agent.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "bubble.agent",
+     "path": "agent.surface.backdrop.saturate",
+     "setting": "bubble.agent.<layer>.agent.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "bubble.agent",
+     "path": "agent.surface.ink",
+     "setting": "bubble.agent.<layer>.agent.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "bubble.agent",
+     "path": "agent.surface.radius_px",
+     "setting": "bubble.agent.<layer>.agent.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "bubble.agent",
+     "path": "agent.surface.padding_px",
+     "setting": "bubble.agent.<layer>.agent.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "bubble.agent",
+     "path": "agent.surface.height_px",
+     "setting": "bubble.agent.<layer>.agent.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "bubble.agent",
+     "path": "agent.surface.margin_px",
+     "setting": "bubble.agent.<layer>.agent.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "bubble.agent",
+     "path": "agent.surface.shadows",
+     "setting": "bubble.agent.<layer>.agent.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "bubble.agent",
+     "path": "agent.surface.outline.width_px",
+     "setting": "bubble.agent.<layer>.agent.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "bubble.agent",
+     "path": "agent.surface.outline.offset_px",
+     "setting": "bubble.agent.<layer>.agent.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "bubble.agent",
+     "path": "agent.surface.outline.style",
+     "setting": "bubble.agent.<layer>.agent.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "bubble.agent",
+     "path": "agent.surface.outline.colour",
+     "setting": "bubble.agent.<layer>.agent.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "bubble.agent",
+     "path": "agent.text.font",
+     "setting": "bubble.agent.<layer>.agent.text.font",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "bubble.agent",
+     "path": "agent.text.size_px",
+     "setting": "bubble.agent.<layer>.agent.text.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o30": {
+     "component": "bubble.agent",
+     "path": "agent.text.line_height",
+     "setting": "bubble.agent.<layer>.agent.text.line_height",
+     "kind": "number",
+     "allowed": {
+      "min": 0.8,
+      "max": 3,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o31": {
+     "component": "bubble.agent",
+     "path": "agent.max_width_pct",
+     "setting": "bubble.agent.<layer>.agent.max_width_pct",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o32": {
+     "component": "bubble.agent",
+     "path": "agent.tail_corner_px",
+     "setting": "bubble.agent.<layer>.agent.tail_corner_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o33": {
+     "component": "bubble.agent",
+     "path": "agent.tail_at",
+     "setting": "bubble.agent.<layer>.agent.tail_at",
+     "kind": "text",
+     "noneAllowed": true
+    },
+    "o34": {
+     "component": "bubble.agent",
+     "path": "agent.tail",
+     "setting": "bubble.agent.<layer>.agent.tail",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o35": {
+     "component": "bubble.agent",
+     "path": "agent.accent_line.width_px",
+     "setting": "bubble.agent.<layer>.agent.accent_line.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o36": {
+     "component": "bubble.agent",
+     "path": "agent.accent_line.colour",
+     "setting": "bubble.agent.<layer>.agent.accent_line.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o37": {
+     "component": "bubble.agent",
+     "path": "agent.accent_line.gap_px",
+     "setting": "bubble.agent.<layer>.agent.accent_line.gap_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o38": {
+     "component": "bubble.agent",
+     "path": "agent.edge_px",
+     "setting": "bubble.agent.<layer>.agent.edge_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o39": {
+     "component": "bubble.agent",
+     "path": "gap_px",
+     "setting": "bubble.agent.<layer>.gap_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o40": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.font.family",
+     "setting": "appearance.<layer>.appearance.messages.agent.font.family",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": false
+    },
+    "o41": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.font.size_px",
+     "setting": "appearance.<layer>.appearance.messages.agent.font.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 40,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o42": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.tone.shift",
+     "setting": "appearance.<layer>.appearance.messages.agent.tone.shift",
+     "kind": "number",
+     "allowed": {
+      "min": -0.3,
+      "max": 0.3,
+      "step": 0.01
+     },
+     "noneAllowed": false
+    },
+    "o43": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.color",
+     "setting": "appearance.<layer>.appearance.messages.agent.color",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o44": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.ink",
+     "setting": "appearance.<layer>.appearance.messages.agent.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o45": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.radius_px",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o46": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.elevation",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o47": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.blur_px",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o48": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.border_width_px",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": false
+    },
+    "o49": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.saturate",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": false
+    },
+    "o50": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.fill_alpha",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o51": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.border",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.border",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": false
+    },
+    "o52": {
+     "component": "appearance",
+     "path": "appearance.messages.agent.shape.border_tone",
+     "setting": "appearance.<layer>.appearance.messages.agent.shape.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "derived",
+      "ink",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    }
+   }
+  },
+  {
+   "id": "bubble-user",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "bubble.user",
+     "path": "user.surface.style",
+     "setting": "bubble.user.<layer>.user.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "bubble.user",
+     "path": "user.surface.fill",
+     "setting": "bubble.user.<layer>.user.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "bubble.user",
+     "path": "user.surface.fill_alpha",
+     "setting": "bubble.user.<layer>.user.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "bubble.user",
+     "path": "user.surface.image.src",
+     "setting": "bubble.user.<layer>.user.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "bubble.user",
+     "path": "user.surface.image.fit",
+     "setting": "bubble.user.<layer>.user.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "bubble.user",
+     "path": "user.surface.image.tile_px",
+     "setting": "bubble.user.<layer>.user.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "bubble.user",
+     "path": "user.surface.image.position",
+     "setting": "bubble.user.<layer>.user.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "bubble.user",
+     "path": "user.surface.image.opacity",
+     "setting": "bubble.user.<layer>.user.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "bubble.user",
+     "path": "user.surface.border",
+     "setting": "bubble.user.<layer>.user.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "bubble.user",
+     "path": "user.surface.border_tone",
+     "setting": "bubble.user.<layer>.user.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "bubble.user",
+     "path": "user.surface.border_width_px",
+     "setting": "bubble.user.<layer>.user.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "bubble.user",
+     "path": "user.surface.border_style",
+     "setting": "bubble.user.<layer>.user.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "bubble.user",
+     "path": "user.surface.elevation",
+     "setting": "bubble.user.<layer>.user.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "bubble.user",
+     "path": "user.surface.highlight",
+     "setting": "bubble.user.<layer>.user.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "bubble.user",
+     "path": "user.surface.bevel_px",
+     "setting": "bubble.user.<layer>.user.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "bubble.user",
+     "path": "user.surface.backdrop.blur_px",
+     "setting": "bubble.user.<layer>.user.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "bubble.user",
+     "path": "user.surface.backdrop.saturate",
+     "setting": "bubble.user.<layer>.user.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "bubble.user",
+     "path": "user.surface.ink",
+     "setting": "bubble.user.<layer>.user.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "bubble.user",
+     "path": "user.surface.radius_px",
+     "setting": "bubble.user.<layer>.user.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "bubble.user",
+     "path": "user.surface.padding_px",
+     "setting": "bubble.user.<layer>.user.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "bubble.user",
+     "path": "user.surface.height_px",
+     "setting": "bubble.user.<layer>.user.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "bubble.user",
+     "path": "user.surface.margin_px",
+     "setting": "bubble.user.<layer>.user.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "bubble.user",
+     "path": "user.surface.shadows",
+     "setting": "bubble.user.<layer>.user.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "bubble.user",
+     "path": "user.surface.outline.width_px",
+     "setting": "bubble.user.<layer>.user.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "bubble.user",
+     "path": "user.surface.outline.offset_px",
+     "setting": "bubble.user.<layer>.user.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "bubble.user",
+     "path": "user.surface.outline.style",
+     "setting": "bubble.user.<layer>.user.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "bubble.user",
+     "path": "user.surface.outline.colour",
+     "setting": "bubble.user.<layer>.user.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "bubble.user",
+     "path": "user.text.font",
+     "setting": "bubble.user.<layer>.user.text.font",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "bubble.user",
+     "path": "user.text.size_px",
+     "setting": "bubble.user.<layer>.user.text.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o30": {
+     "component": "bubble.user",
+     "path": "user.text.line_height",
+     "setting": "bubble.user.<layer>.user.text.line_height",
+     "kind": "number",
+     "allowed": {
+      "min": 0.8,
+      "max": 3,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o31": {
+     "component": "bubble.user",
+     "path": "user.edge_px",
+     "setting": "bubble.user.<layer>.user.edge_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o32": {
+     "component": "bubble.user",
+     "path": "user.tail_corner_px",
+     "setting": "bubble.user.<layer>.user.tail_corner_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o33": {
+     "component": "bubble.user",
+     "path": "user.tail_at",
+     "setting": "bubble.user.<layer>.user.tail_at",
+     "kind": "text",
+     "noneAllowed": true
+    },
+    "o34": {
+     "component": "bubble.user",
+     "path": "user.tail",
+     "setting": "bubble.user.<layer>.user.tail",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o35": {
+     "component": "bubble.user",
+     "path": "user.accent_line.width_px",
+     "setting": "bubble.user.<layer>.user.accent_line.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o36": {
+     "component": "bubble.user",
+     "path": "user.accent_line.colour",
+     "setting": "bubble.user.<layer>.user.accent_line.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o37": {
+     "component": "bubble.user",
+     "path": "user.accent_line.gap_px",
+     "setting": "bubble.user.<layer>.user.accent_line.gap_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o38": {
+     "component": "bubble.user",
+     "path": "user.max_width_pct",
+     "setting": "bubble.user.<layer>.user.max_width_pct",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o39": {
+     "component": "appearance",
+     "path": "appearance.messages.user.font.family",
+     "setting": "appearance.<layer>.appearance.messages.user.font.family",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": false
+    },
+    "o40": {
+     "component": "appearance",
+     "path": "appearance.messages.user.font.size_px",
+     "setting": "appearance.<layer>.appearance.messages.user.font.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 40,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o41": {
+     "component": "appearance",
+     "path": "appearance.messages.user.tone.shift",
+     "setting": "appearance.<layer>.appearance.messages.user.tone.shift",
+     "kind": "number",
+     "allowed": {
+      "min": -0.3,
+      "max": 0.3,
+      "step": 0.01
+     },
+     "noneAllowed": false
+    },
+    "o42": {
+     "component": "appearance",
+     "path": "appearance.messages.user.color",
+     "setting": "appearance.<layer>.appearance.messages.user.color",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o43": {
+     "component": "appearance",
+     "path": "appearance.messages.user.ink",
+     "setting": "appearance.<layer>.appearance.messages.user.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o44": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.radius_px",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o45": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.elevation",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o46": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.blur_px",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o47": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.border_width_px",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": false
+    },
+    "o48": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.saturate",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": false
+    },
+    "o49": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.fill_alpha",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o50": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.border",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.border",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": false
+    },
+    "o51": {
+     "component": "appearance",
+     "path": "appearance.messages.user.shape.border_tone",
+     "setting": "appearance.<layer>.appearance.messages.user.shape.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "derived",
+      "ink",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    }
+   }
+  },
+  {
+   "id": "panels",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "appearance",
+     "path": "appearance.misc.font.family",
+     "setting": "appearance.<layer>.appearance.misc.font.family",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": false
+    },
+    "o2": {
+     "component": "appearance",
+     "path": "appearance.misc.font.size_px",
+     "setting": "appearance.<layer>.appearance.misc.font.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 40,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o3": {
+     "component": "appearance",
+     "path": "appearance.misc.tone.shift",
+     "setting": "appearance.<layer>.appearance.misc.tone.shift",
+     "kind": "number",
+     "allowed": {
+      "min": -0.3,
+      "max": 0.3,
+      "step": 0.01
+     },
+     "noneAllowed": false
+    },
+    "o4": {
+     "component": "appearance",
+     "path": "appearance.misc.color",
+     "setting": "appearance.<layer>.appearance.misc.color",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o5": {
+     "component": "appearance",
+     "path": "appearance.misc.ink",
+     "setting": "appearance.<layer>.appearance.misc.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o6": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.radius_px",
+     "setting": "appearance.<layer>.appearance.misc.shape.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o7": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.elevation",
+     "setting": "appearance.<layer>.appearance.misc.shape.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o8": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.blur_px",
+     "setting": "appearance.<layer>.appearance.misc.shape.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o9": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.border_width_px",
+     "setting": "appearance.<layer>.appearance.misc.shape.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": false
+    },
+    "o10": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.saturate",
+     "setting": "appearance.<layer>.appearance.misc.shape.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": false
+    },
+    "o11": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.fill_alpha",
+     "setting": "appearance.<layer>.appearance.misc.shape.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o12": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.border",
+     "setting": "appearance.<layer>.appearance.misc.shape.border",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": false
+    },
+    "o13": {
+     "component": "appearance",
+     "path": "appearance.misc.shape.border_tone",
+     "setting": "appearance.<layer>.appearance.misc.shape.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "derived",
+      "ink",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o14": {
+     "component": "appearance",
+     "path": "appearance.misc.image.src",
+     "setting": "appearance.<layer>.appearance.misc.image.src",
+     "kind": "image",
+     "noneAllowed": false
+    },
+    "o15": {
+     "component": "appearance",
+     "path": "appearance.misc.image.fit",
+     "setting": "appearance.<layer>.appearance.misc.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": false
+    },
+    "o16": {
+     "component": "appearance",
+     "path": "appearance.misc.image.tile_px",
+     "setting": "appearance.<layer>.appearance.misc.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o17": {
+     "component": "appearance",
+     "path": "appearance.misc.image.position",
+     "setting": "appearance.<layer>.appearance.misc.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": false
+    },
+    "o18": {
+     "component": "appearance",
+     "path": "appearance.misc.image.opacity",
+     "setting": "appearance.<layer>.appearance.misc.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o19": {
+     "component": "appearance",
+     "path": "appearance.misc.shadows",
+     "setting": "appearance.<layer>.appearance.misc.shadows",
+     "kind": "json",
+     "noneAllowed": false
+    }
+   }
+  },
+  {
+   "id": "chips",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "chips",
+     "path": "chips.surface.style",
+     "setting": "chips.<layer>.chips.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "chips",
+     "path": "chips.surface.fill",
+     "setting": "chips.<layer>.chips.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "chips",
+     "path": "chips.surface.fill_alpha",
+     "setting": "chips.<layer>.chips.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "chips",
+     "path": "chips.surface.image.src",
+     "setting": "chips.<layer>.chips.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "chips",
+     "path": "chips.surface.image.fit",
+     "setting": "chips.<layer>.chips.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "chips",
+     "path": "chips.surface.image.tile_px",
+     "setting": "chips.<layer>.chips.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "chips",
+     "path": "chips.surface.image.position",
+     "setting": "chips.<layer>.chips.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "chips",
+     "path": "chips.surface.image.opacity",
+     "setting": "chips.<layer>.chips.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "chips",
+     "path": "chips.surface.border",
+     "setting": "chips.<layer>.chips.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "chips",
+     "path": "chips.surface.border_tone",
+     "setting": "chips.<layer>.chips.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "chips",
+     "path": "chips.surface.border_width_px",
+     "setting": "chips.<layer>.chips.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "chips",
+     "path": "chips.surface.border_style",
+     "setting": "chips.<layer>.chips.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "chips",
+     "path": "chips.surface.elevation",
+     "setting": "chips.<layer>.chips.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "chips",
+     "path": "chips.surface.highlight",
+     "setting": "chips.<layer>.chips.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "chips",
+     "path": "chips.surface.bevel_px",
+     "setting": "chips.<layer>.chips.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "chips",
+     "path": "chips.surface.backdrop.blur_px",
+     "setting": "chips.<layer>.chips.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "chips",
+     "path": "chips.surface.backdrop.saturate",
+     "setting": "chips.<layer>.chips.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "chips",
+     "path": "chips.surface.ink",
+     "setting": "chips.<layer>.chips.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "chips",
+     "path": "chips.surface.radius_px",
+     "setting": "chips.<layer>.chips.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "chips",
+     "path": "chips.surface.padding_px",
+     "setting": "chips.<layer>.chips.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "chips",
+     "path": "chips.surface.height_px",
+     "setting": "chips.<layer>.chips.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "chips",
+     "path": "chips.surface.margin_px",
+     "setting": "chips.<layer>.chips.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "chips",
+     "path": "chips.surface.shadows",
+     "setting": "chips.<layer>.chips.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "chips",
+     "path": "chips.surface.outline.width_px",
+     "setting": "chips.<layer>.chips.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "chips",
+     "path": "chips.surface.outline.offset_px",
+     "setting": "chips.<layer>.chips.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "chips",
+     "path": "chips.surface.outline.style",
+     "setting": "chips.<layer>.chips.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "chips",
+     "path": "chips.surface.outline.colour",
+     "setting": "chips.<layer>.chips.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "chips",
+     "path": "chips.font",
+     "setting": "chips.<layer>.chips.font",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "chips",
+     "path": "chips.weight",
+     "setting": "chips.<layer>.chips.weight",
+     "kind": "number",
+     "allowed": {
+      "min": 100,
+      "max": 900,
+      "step": 100
+     },
+     "noneAllowed": true
+    }
+   }
+  },
+  {
+   "id": "composer",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "composer",
+     "path": "surface.style",
+     "setting": "composer.<layer>.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "composer",
+     "path": "surface.fill",
+     "setting": "composer.<layer>.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "composer",
+     "path": "surface.fill_alpha",
+     "setting": "composer.<layer>.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "composer",
+     "path": "surface.image.src",
+     "setting": "composer.<layer>.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "composer",
+     "path": "surface.image.fit",
+     "setting": "composer.<layer>.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "composer",
+     "path": "surface.image.tile_px",
+     "setting": "composer.<layer>.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "composer",
+     "path": "surface.image.position",
+     "setting": "composer.<layer>.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "composer",
+     "path": "surface.image.opacity",
+     "setting": "composer.<layer>.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "composer",
+     "path": "surface.border",
+     "setting": "composer.<layer>.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "composer",
+     "path": "surface.border_tone",
+     "setting": "composer.<layer>.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "composer",
+     "path": "surface.border_width_px",
+     "setting": "composer.<layer>.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "composer",
+     "path": "surface.border_style",
+     "setting": "composer.<layer>.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "composer",
+     "path": "surface.elevation",
+     "setting": "composer.<layer>.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "composer",
+     "path": "surface.highlight",
+     "setting": "composer.<layer>.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "composer",
+     "path": "surface.bevel_px",
+     "setting": "composer.<layer>.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "composer",
+     "path": "surface.backdrop.blur_px",
+     "setting": "composer.<layer>.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "composer",
+     "path": "surface.backdrop.saturate",
+     "setting": "composer.<layer>.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "composer",
+     "path": "surface.ink",
+     "setting": "composer.<layer>.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "composer",
+     "path": "surface.radius_px",
+     "setting": "composer.<layer>.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "composer",
+     "path": "surface.padding_px",
+     "setting": "composer.<layer>.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "composer",
+     "path": "surface.height_px",
+     "setting": "composer.<layer>.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "composer",
+     "path": "surface.margin_px",
+     "setting": "composer.<layer>.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "composer",
+     "path": "surface.shadows",
+     "setting": "composer.<layer>.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "composer",
+     "path": "surface.outline.width_px",
+     "setting": "composer.<layer>.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "composer",
+     "path": "surface.outline.offset_px",
+     "setting": "composer.<layer>.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "composer",
+     "path": "surface.outline.style",
+     "setting": "composer.<layer>.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "composer",
+     "path": "surface.outline.colour",
+     "setting": "composer.<layer>.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "composer",
+     "path": "bar_shape",
+     "setting": "composer.<layer>.bar_shape",
+     "kind": "select",
+     "allowed": [
+      "pill",
+      "box",
+      "docked",
+      "line"
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "composer",
+     "path": "divider.surface.style",
+     "setting": "composer.<layer>.divider.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o30": {
+     "component": "composer",
+     "path": "divider.surface.fill",
+     "setting": "composer.<layer>.divider.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o31": {
+     "component": "composer",
+     "path": "divider.surface.fill_alpha",
+     "setting": "composer.<layer>.divider.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o32": {
+     "component": "composer",
+     "path": "divider.surface.image.src",
+     "setting": "composer.<layer>.divider.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o33": {
+     "component": "composer",
+     "path": "divider.surface.image.fit",
+     "setting": "composer.<layer>.divider.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o34": {
+     "component": "composer",
+     "path": "divider.surface.image.tile_px",
+     "setting": "composer.<layer>.divider.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o35": {
+     "component": "composer",
+     "path": "divider.surface.image.position",
+     "setting": "composer.<layer>.divider.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o36": {
+     "component": "composer",
+     "path": "divider.surface.image.opacity",
+     "setting": "composer.<layer>.divider.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o37": {
+     "component": "composer",
+     "path": "divider.surface.border",
+     "setting": "composer.<layer>.divider.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o38": {
+     "component": "composer",
+     "path": "divider.surface.border_tone",
+     "setting": "composer.<layer>.divider.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o39": {
+     "component": "composer",
+     "path": "divider.surface.border_width_px",
+     "setting": "composer.<layer>.divider.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o40": {
+     "component": "composer",
+     "path": "divider.surface.border_style",
+     "setting": "composer.<layer>.divider.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o41": {
+     "component": "composer",
+     "path": "divider.surface.elevation",
+     "setting": "composer.<layer>.divider.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o42": {
+     "component": "composer",
+     "path": "divider.surface.highlight",
+     "setting": "composer.<layer>.divider.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o43": {
+     "component": "composer",
+     "path": "divider.surface.bevel_px",
+     "setting": "composer.<layer>.divider.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o44": {
+     "component": "composer",
+     "path": "divider.surface.backdrop.blur_px",
+     "setting": "composer.<layer>.divider.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o45": {
+     "component": "composer",
+     "path": "divider.surface.backdrop.saturate",
+     "setting": "composer.<layer>.divider.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o46": {
+     "component": "composer",
+     "path": "divider.surface.ink",
+     "setting": "composer.<layer>.divider.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o47": {
+     "component": "composer",
+     "path": "divider.surface.radius_px",
+     "setting": "composer.<layer>.divider.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o48": {
+     "component": "composer",
+     "path": "divider.surface.padding_px",
+     "setting": "composer.<layer>.divider.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o49": {
+     "component": "composer",
+     "path": "divider.surface.height_px",
+     "setting": "composer.<layer>.divider.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o50": {
+     "component": "composer",
+     "path": "divider.surface.margin_px",
+     "setting": "composer.<layer>.divider.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o51": {
+     "component": "composer",
+     "path": "divider.surface.shadows",
+     "setting": "composer.<layer>.divider.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o52": {
+     "component": "composer",
+     "path": "divider.surface.outline.width_px",
+     "setting": "composer.<layer>.divider.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o53": {
+     "component": "composer",
+     "path": "divider.surface.outline.offset_px",
+     "setting": "composer.<layer>.divider.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o54": {
+     "component": "composer",
+     "path": "divider.surface.outline.style",
+     "setting": "composer.<layer>.divider.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o55": {
+     "component": "composer",
+     "path": "divider.surface.outline.colour",
+     "setting": "composer.<layer>.divider.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o56": {
+     "component": "composer",
+     "path": "divider.inset_px",
+     "setting": "composer.<layer>.divider.inset_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o57": {
+     "component": "composer",
+     "path": "motion.duration_ms",
+     "setting": "composer.<layer>.motion.duration_ms",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 10000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o58": {
+     "component": "composer",
+     "path": "motion.easing",
+     "setting": "composer.<layer>.motion.easing",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o59": {
+     "component": "composer",
+     "path": "motion.reveal_blur_px",
+     "setting": "composer.<layer>.motion.reveal_blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o60": {
+     "component": "appearance",
+     "path": "appearance.composer.font.family",
+     "setting": "appearance.<layer>.appearance.composer.font.family",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": false
+    },
+    "o61": {
+     "component": "appearance",
+     "path": "appearance.composer.font.size_px",
+     "setting": "appearance.<layer>.appearance.composer.font.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 40,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o62": {
+     "component": "appearance",
+     "path": "appearance.composer.tone.shift",
+     "setting": "appearance.<layer>.appearance.composer.tone.shift",
+     "kind": "number",
+     "allowed": {
+      "min": -0.3,
+      "max": 0.3,
+      "step": 0.01
+     },
+     "noneAllowed": false
+    },
+    "o63": {
+     "component": "appearance",
+     "path": "appearance.composer.color",
+     "setting": "appearance.<layer>.appearance.composer.color",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o64": {
+     "component": "appearance",
+     "path": "appearance.composer.ink",
+     "setting": "appearance.<layer>.appearance.composer.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o65": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.radius_px",
+     "setting": "appearance.<layer>.appearance.composer.shape.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o66": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.elevation",
+     "setting": "appearance.<layer>.appearance.composer.shape.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o67": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.blur_px",
+     "setting": "appearance.<layer>.appearance.composer.shape.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o68": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.border_width_px",
+     "setting": "appearance.<layer>.appearance.composer.shape.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": false
+    },
+    "o69": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.saturate",
+     "setting": "appearance.<layer>.appearance.composer.shape.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": false
+    },
+    "o70": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.fill_alpha",
+     "setting": "appearance.<layer>.appearance.composer.shape.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o71": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.border",
+     "setting": "appearance.<layer>.appearance.composer.shape.border",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": false
+    },
+    "o72": {
+     "component": "appearance",
+     "path": "appearance.composer.shape.border_tone",
+     "setting": "appearance.<layer>.appearance.composer.shape.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "derived",
+      "ink",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o73": {
+     "component": "composer",
+     "path": "idle.rows_may_drop",
+     "setting": "composer.<layer>.idle.rows_may_drop",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o74": {
+     "component": "composer",
+     "path": "idle.above.rows.1.controls",
+     "setting": "composer.<layer>.idle.above.rows.1.controls",
+     "kind": "readonly",
+     "noneAllowed": false
+    },
+    "o75": {
+     "component": "composer",
+     "path": "idle.above.rows.1.align",
+     "setting": "composer.<layer>.idle.above.rows.1.align",
+     "kind": "select",
+     "allowed": [
+      "start",
+      "center",
+      "end"
+     ],
+     "noneAllowed": false
+    },
+    "o76": {
+     "component": "composer",
+     "path": "compact.rows_may_drop",
+     "setting": "composer.<layer>.compact.rows_may_drop",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o77": {
+     "component": "composer",
+     "path": "compact.above.rows.1.controls",
+     "setting": "composer.<layer>.compact.above.rows.1.controls",
+     "kind": "readonly",
+     "noneAllowed": false
+    },
+    "o78": {
+     "component": "composer",
+     "path": "compact.above.rows.1.align",
+     "setting": "composer.<layer>.compact.above.rows.1.align",
+     "kind": "select",
+     "allowed": [
+      "start",
+      "center",
+      "end"
+     ],
+     "noneAllowed": false
+    },
+    "o79": {
+     "component": "composer",
+     "path": "primary.rows_may_drop",
+     "setting": "composer.<layer>.primary.rows_may_drop",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o80": {
+     "component": "composer",
+     "path": "primary.above.rows.1.controls",
+     "setting": "composer.<layer>.primary.above.rows.1.controls",
+     "kind": "readonly",
+     "noneAllowed": false
+    },
+    "o81": {
+     "component": "composer",
+     "path": "primary.above.rows.1.align",
+     "setting": "composer.<layer>.primary.above.rows.1.align",
+     "kind": "select",
+     "allowed": [
+      "start",
+      "center",
+      "end"
+     ],
+     "noneAllowed": false
+    },
+    "o82": {
+     "component": "composer",
+     "path": "buttons.style",
+     "setting": "composer.<layer>.buttons.style",
+     "kind": "select",
+     "allowed": [
+      "plain",
+      "chip",
+      "outline",
+      "solid"
+     ],
+     "noneAllowed": true
+    },
+    "o83": {
+     "component": "composer",
+     "path": "buttons.radius_px",
+     "setting": "composer.<layer>.buttons.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    }
+   }
+  },
+  {
+   "id": "field",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "controls",
+     "path": "controls.input.surface.style",
+     "setting": "controls.<layer>.controls.input.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "controls",
+     "path": "controls.input.surface.fill",
+     "setting": "controls.<layer>.controls.input.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "controls",
+     "path": "controls.input.surface.fill_alpha",
+     "setting": "controls.<layer>.controls.input.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "controls",
+     "path": "controls.input.surface.image.src",
+     "setting": "controls.<layer>.controls.input.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "controls",
+     "path": "controls.input.surface.image.fit",
+     "setting": "controls.<layer>.controls.input.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "controls",
+     "path": "controls.input.surface.image.tile_px",
+     "setting": "controls.<layer>.controls.input.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "controls",
+     "path": "controls.input.surface.image.position",
+     "setting": "controls.<layer>.controls.input.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "controls",
+     "path": "controls.input.surface.image.opacity",
+     "setting": "controls.<layer>.controls.input.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "controls",
+     "path": "controls.input.surface.border",
+     "setting": "controls.<layer>.controls.input.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "controls",
+     "path": "controls.input.surface.border_tone",
+     "setting": "controls.<layer>.controls.input.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "controls",
+     "path": "controls.input.surface.border_width_px",
+     "setting": "controls.<layer>.controls.input.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "controls",
+     "path": "controls.input.surface.border_style",
+     "setting": "controls.<layer>.controls.input.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "controls",
+     "path": "controls.input.surface.elevation",
+     "setting": "controls.<layer>.controls.input.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "controls",
+     "path": "controls.input.surface.highlight",
+     "setting": "controls.<layer>.controls.input.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "controls",
+     "path": "controls.input.surface.bevel_px",
+     "setting": "controls.<layer>.controls.input.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "controls",
+     "path": "controls.input.surface.backdrop.blur_px",
+     "setting": "controls.<layer>.controls.input.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "controls",
+     "path": "controls.input.surface.backdrop.saturate",
+     "setting": "controls.<layer>.controls.input.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "controls",
+     "path": "controls.input.surface.ink",
+     "setting": "controls.<layer>.controls.input.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "controls",
+     "path": "controls.input.surface.radius_px",
+     "setting": "controls.<layer>.controls.input.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "controls",
+     "path": "controls.input.surface.padding_px",
+     "setting": "controls.<layer>.controls.input.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "controls",
+     "path": "controls.input.surface.height_px",
+     "setting": "controls.<layer>.controls.input.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "controls",
+     "path": "controls.input.surface.margin_px",
+     "setting": "controls.<layer>.controls.input.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "controls",
+     "path": "controls.input.surface.shadows",
+     "setting": "controls.<layer>.controls.input.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "controls",
+     "path": "controls.input.surface.outline.width_px",
+     "setting": "controls.<layer>.controls.input.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "controls",
+     "path": "controls.input.surface.outline.offset_px",
+     "setting": "controls.<layer>.controls.input.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "controls",
+     "path": "controls.input.surface.outline.style",
+     "setting": "controls.<layer>.controls.input.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "controls",
+     "path": "controls.input.surface.outline.colour",
+     "setting": "controls.<layer>.controls.input.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "controls",
+     "path": "controls.input.font",
+     "setting": "controls.<layer>.controls.input.font",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "controls",
+     "path": "controls.input.label",
+     "setting": "controls.<layer>.controls.input.label",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o30": {
+     "component": "controls",
+     "path": "controls.input.field_style",
+     "setting": "controls.<layer>.controls.input.field_style",
+     "kind": "select",
+     "allowed": [
+      "plain",
+      "filled",
+      "underline"
+     ],
+     "noneAllowed": true
+    },
+    "o31": {
+     "component": "controls",
+     "path": "controls.input.placeholder_tone",
+     "setting": "controls.<layer>.controls.input.placeholder_tone",
+     "kind": "text",
+     "noneAllowed": true
+    },
+    "o32": {
+     "component": "controls",
+     "path": "controls.input.rows",
+     "setting": "controls.<layer>.controls.input.rows",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o33": {
+     "component": "controls",
+     "path": "controls.input.placeholder",
+     "setting": "controls.<layer>.controls.input.placeholder",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o34": {
+     "component": "controls",
+     "path": "controls.input.enter_behavior",
+     "setting": "controls.<layer>.controls.input.enter_behavior",
+     "kind": "select",
+     "allowed": [
+      "newline",
+      "send",
+      "auto"
+     ],
+     "noneAllowed": false
+    },
+    "o35": {
+     "component": "controls",
+     "path": "controls.input.space_px",
+     "setting": "controls.<layer>.controls.input.space_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o36": {
+     "component": "controls",
+     "path": "controls.input.font_size_px",
+     "setting": "controls.<layer>.controls.input.font_size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o37": {
+     "component": "controls",
+     "path": "controls.input.line_height_px",
+     "setting": "controls.<layer>.controls.input.line_height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o38": {
+     "component": "controls",
+     "path": "controls.input.padding_top_px",
+     "setting": "controls.<layer>.controls.input.padding_top_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o39": {
+     "component": "controls",
+     "path": "controls.input.padding_right_px",
+     "setting": "controls.<layer>.controls.input.padding_right_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o40": {
+     "component": "controls",
+     "path": "controls.input.padding_bottom_px",
+     "setting": "controls.<layer>.controls.input.padding_bottom_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o41": {
+     "component": "controls",
+     "path": "controls.input.padding_left_px",
+     "setting": "controls.<layer>.controls.input.padding_left_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o42": {
+     "component": "controls",
+     "path": "controls.input.scroll_top_fade_px",
+     "setting": "controls.<layer>.controls.input.scroll_top_fade_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o43": {
+     "component": "controls",
+     "path": "controls.input.scroll_bottom_fade_px",
+     "setting": "controls.<layer>.controls.input.scroll_bottom_fade_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o44": {
+     "component": "controls",
+     "path": "controls.input.idle.min_lines",
+     "setting": "controls.<layer>.controls.input.idle.min_lines",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o45": {
+     "component": "controls",
+     "path": "controls.input.idle.max_lines",
+     "setting": "controls.<layer>.controls.input.idle.max_lines",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o46": {
+     "component": "controls",
+     "path": "controls.input.compact.min_lines",
+     "setting": "controls.<layer>.controls.input.compact.min_lines",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o47": {
+     "component": "controls",
+     "path": "controls.input.compact.max_lines",
+     "setting": "controls.<layer>.controls.input.compact.max_lines",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o48": {
+     "component": "controls",
+     "path": "controls.input.primary.min_lines",
+     "setting": "controls.<layer>.controls.input.primary.min_lines",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o49": {
+     "component": "controls",
+     "path": "controls.input.primary.max_lines",
+     "setting": "controls.<layer>.controls.input.primary.max_lines",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    }
+   }
+  },
+  {
+   "id": "composer-control",
+   "sub": "send",
+   "options": {
+    "o1": {
+     "component": "controls",
+     "path": "controls.send.surface.style",
+     "setting": "controls.<layer>.controls.send.surface.style",
+     "kind": "style",
+     "allowed": [
+      "flat",
+      "floating",
+      "glass",
+      "glass_strong",
+      "raised"
+     ],
+     "noneAllowed": true
+    },
+    "o2": {
+     "component": "controls",
+     "path": "controls.send.surface.fill",
+     "setting": "controls.<layer>.controls.send.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o3": {
+     "component": "controls",
+     "path": "controls.send.surface.fill_alpha",
+     "setting": "controls.<layer>.controls.send.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o4": {
+     "component": "controls",
+     "path": "controls.send.surface.image.src",
+     "setting": "controls.<layer>.controls.send.surface.image.src",
+     "kind": "image",
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "controls",
+     "path": "controls.send.surface.image.fit",
+     "setting": "controls.<layer>.controls.send.surface.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "controls",
+     "path": "controls.send.surface.image.tile_px",
+     "setting": "controls.<layer>.controls.send.surface.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "controls",
+     "path": "controls.send.surface.image.position",
+     "setting": "controls.<layer>.controls.send.surface.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": true
+    },
+    "o8": {
+     "component": "controls",
+     "path": "controls.send.surface.image.opacity",
+     "setting": "controls.<layer>.controls.send.surface.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o9": {
+     "component": "controls",
+     "path": "controls.send.surface.border",
+     "setting": "controls.<layer>.controls.send.surface.border",
+     "kind": "select",
+     "allowed": [
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": true
+    },
+    "o10": {
+     "component": "controls",
+     "path": "controls.send.surface.border_tone",
+     "setting": "controls.<layer>.controls.send.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o11": {
+     "component": "controls",
+     "path": "controls.send.surface.border_width_px",
+     "setting": "controls.<layer>.controls.send.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o12": {
+     "component": "controls",
+     "path": "controls.send.surface.border_style",
+     "setting": "controls.<layer>.controls.send.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "controls",
+     "path": "controls.send.surface.elevation",
+     "setting": "controls.<layer>.controls.send.surface.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o14": {
+     "component": "controls",
+     "path": "controls.send.surface.highlight",
+     "setting": "controls.<layer>.controls.send.surface.highlight",
+     "kind": "select",
+     "allowed": [
+      "top",
+      "inner"
+     ],
+     "noneAllowed": true
+    },
+    "o15": {
+     "component": "controls",
+     "path": "controls.send.surface.bevel_px",
+     "setting": "controls.<layer>.controls.send.surface.bevel_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o16": {
+     "component": "controls",
+     "path": "controls.send.surface.backdrop.blur_px",
+     "setting": "controls.<layer>.controls.send.surface.backdrop.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "controls",
+     "path": "controls.send.surface.backdrop.saturate",
+     "setting": "controls.<layer>.controls.send.surface.backdrop.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "controls",
+     "path": "controls.send.surface.ink",
+     "setting": "controls.<layer>.controls.send.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "controls",
+     "path": "controls.send.surface.radius_px",
+     "setting": "controls.<layer>.controls.send.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "controls",
+     "path": "controls.send.surface.padding_px",
+     "setting": "controls.<layer>.controls.send.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "controls",
+     "path": "controls.send.surface.height_px",
+     "setting": "controls.<layer>.controls.send.surface.height_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "controls",
+     "path": "controls.send.surface.margin_px",
+     "setting": "controls.<layer>.controls.send.surface.margin_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "controls",
+     "path": "controls.send.surface.shadows",
+     "setting": "controls.<layer>.controls.send.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "controls",
+     "path": "controls.send.surface.outline.width_px",
+     "setting": "controls.<layer>.controls.send.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "controls",
+     "path": "controls.send.surface.outline.offset_px",
+     "setting": "controls.<layer>.controls.send.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "controls",
+     "path": "controls.send.surface.outline.style",
+     "setting": "controls.<layer>.controls.send.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "controls",
+     "path": "controls.send.surface.outline.colour",
+     "setting": "controls.<layer>.controls.send.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "controls",
+     "path": "controls.send.text",
+     "setting": "controls.<layer>.controls.send.text",
+     "kind": "text",
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "controls",
+     "path": "controls.send.content",
+     "setting": "controls.<layer>.controls.send.content",
+     "kind": "select",
+     "allowed": [
+      "text"
+     ],
+     "noneAllowed": true
+    },
+    "o30": {
+     "component": "controls",
+     "path": "controls.send.icon",
+     "setting": "controls.<layer>.controls.send.icon",
+     "kind": "select",
+     "allowed": [
+      "triangle",
+      "plane"
+     ],
+     "noneAllowed": true
+    },
+    "o31": {
+     "component": "composer",
+     "path": "buttons.style",
+     "setting": "composer.<layer>.buttons.style",
+     "kind": "select",
+     "allowed": [
+      "plain",
+      "chip",
+      "outline",
+      "solid"
+     ],
+     "noneAllowed": true
+    },
+    "o32": {
+     "component": "composer",
+     "path": "buttons.radius_px",
+     "setting": "composer.<layer>.buttons.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 400,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o33": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.font.family",
+     "setting": "appearance.<layer>.appearance.composer_controls.font.family",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": false
+    },
+    "o34": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.font.size_px",
+     "setting": "appearance.<layer>.appearance.composer_controls.font.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 40,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o35": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.tone.shift",
+     "setting": "appearance.<layer>.appearance.composer_controls.tone.shift",
+     "kind": "number",
+     "allowed": {
+      "min": -0.3,
+      "max": 0.3,
+      "step": 0.01
+     },
+     "noneAllowed": false
+    },
+    "o36": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.color",
+     "setting": "appearance.<layer>.appearance.composer_controls.color",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o37": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.ink",
+     "setting": "appearance.<layer>.appearance.composer_controls.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o38": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.radius_px",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.radius_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o39": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.elevation",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.elevation",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o40": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.blur_px",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.blur_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o41": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.border_width_px",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": false
+    },
+    "o42": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.saturate",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.saturate",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 4,
+      "step": 0.1
+     },
+     "noneAllowed": false
+    },
+    "o43": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.fill_alpha",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o44": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.border",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.border",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "hairline",
+      "line",
+      "strong"
+     ],
+     "noneAllowed": false
+    },
+    "o45": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.shape.border_tone",
+     "setting": "appearance.<layer>.appearance.composer_controls.shape.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "derived",
+      "ink",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o46": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.send.color",
+     "setting": "appearance.<layer>.appearance.composer_controls.send.color",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o47": {
+     "component": "appearance",
+     "path": "appearance.composer_controls.send.ink",
+     "setting": "appearance.<layer>.appearance.composer_controls.send.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    }
+   }
+  },
+  {
+   "id": "launcher",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "widget.launcher",
+     "path": "launcher.mode",
+     "setting": "widget.launcher.<layer>.launcher.mode",
+     "kind": "select",
+     "allowed": [
+      "button",
+      "pill"
+     ],
+     "noneAllowed": false
+    },
+    "o2": {
+     "component": "widget.launcher",
+     "path": "launcher.shape",
+     "setting": "widget.launcher.<layer>.launcher.shape",
+     "kind": "select",
+     "allowed": [
+      "circle",
+      "rounded-square",
+      "pill"
+     ],
+     "noneAllowed": false
+    },
+    "o3": {
+     "component": "widget.launcher",
+     "path": "launcher.position",
+     "setting": "widget.launcher.<layer>.launcher.position",
+     "kind": "select",
+     "allowed": [
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": false
+    },
+    "o4": {
+     "component": "widget.launcher",
+     "path": "launcher.icon",
+     "setting": "widget.launcher.<layer>.launcher.icon",
+     "kind": "select",
+     "allowed": [
+      "bot",
+      "avatar",
+      "message-circle",
+      "message-square",
+      "messages-square",
+      "message-circle-question",
+      "circle-help",
+      "headphones",
+      "phone",
+      "mail",
+      "sparkles",
+      "wand-sparkles",
+      "star",
+      "heart",
+      "smile",
+      "user",
+      "users",
+      "shopping-bag",
+      "shopping-cart",
+      "tag",
+      "gift",
+      "truck",
+      "package",
+      "calendar",
+      "clock",
+      "map-pin",
+      "compass",
+      "house",
+      "building-2",
+      "store",
+      "utensils",
+      "coffee",
+      "cake",
+      "wine",
+      "paw-print",
+      "stethoscope",
+      "heart-pulse",
+      "scissors",
+      "shirt",
+      "dumbbell",
+      "music",
+      "camera",
+      "palette",
+      "printer",
+      "book-open",
+      "library",
+      "graduation-cap",
+      "pencil",
+      "calculator",
+      "receipt",
+      "landmark",
+      "shield-check",
+      "key",
+      "wrench",
+      "hammer",
+      "car",
+      "plane",
+      "bed",
+      "tree-pine",
+      "leaf",
+      "flower-2",
+      "sun",
+      "terminal",
+      "code",
+      "rocket",
+      "zap",
+      "globe",
+      "search",
+      "newspaper",
+      "none"
+     ],
+     "noneAllowed": false
+    },
+    "o5": {
+     "component": "widget.launcher",
+     "path": "launcher.art",
+     "setting": "widget.launcher.<layer>.launcher.art",
+     "kind": "art",
+     "noneAllowed": false
+    },
+    "o6": {
+     "component": "widget.launcher",
+     "path": "launcher.image.src",
+     "setting": "widget.launcher.<layer>.launcher.image.src",
+     "kind": "image",
+     "noneAllowed": false
+    },
+    "o7": {
+     "component": "widget.launcher",
+     "path": "launcher.image.fit",
+     "setting": "widget.launcher.<layer>.launcher.image.fit",
+     "kind": "select",
+     "allowed": [
+      "cover",
+      "contain",
+      "stretch",
+      "tile"
+     ],
+     "noneAllowed": false
+    },
+    "o8": {
+     "component": "widget.launcher",
+     "path": "launcher.image.tile_px",
+     "setting": "widget.launcher.<layer>.launcher.image.tile_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 2000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o9": {
+     "component": "widget.launcher",
+     "path": "launcher.image.position",
+     "setting": "widget.launcher.<layer>.launcher.image.position",
+     "kind": "select",
+     "allowed": [
+      "center",
+      "top",
+      "bottom",
+      "left",
+      "right",
+      "top-left",
+      "top-right",
+      "bottom-left",
+      "bottom-right"
+     ],
+     "noneAllowed": false
+    },
+    "o10": {
+     "component": "widget.launcher",
+     "path": "launcher.image.opacity",
+     "setting": "widget.launcher.<layer>.launcher.image.opacity",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": false
+    },
+    "o11": {
+     "component": "widget.launcher",
+     "path": "launcher.size_px",
+     "setting": "widget.launcher.<layer>.launcher.size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 36,
+      "max": 120,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o12": {
+     "component": "widget.launcher",
+     "path": "launcher.icon_size_px",
+     "setting": "widget.launcher.<layer>.launcher.icon_size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 10,
+      "max": 96,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o13": {
+     "component": "widget.launcher",
+     "path": "launcher.label",
+     "setting": "widget.launcher.<layer>.launcher.label",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o14": {
+     "component": "widget.launcher",
+     "path": "launcher.hover",
+     "setting": "widget.launcher.<layer>.launcher.hover",
+     "kind": "select",
+     "allowed": [
+      "grow",
+      "lift",
+      "tilt",
+      "none"
+     ],
+     "noneAllowed": false
+    },
+    "o15": {
+     "component": "widget.launcher",
+     "path": "launcher.entrance",
+     "setting": "widget.launcher.<layer>.launcher.entrance",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "pop",
+      "slide",
+      "fade"
+     ],
+     "noneAllowed": false
+    },
+    "o16": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.fill",
+     "setting": "widget.launcher.<layer>.launcher.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o17": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.fill_alpha",
+     "setting": "widget.launcher.<layer>.launcher.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o18": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.ink",
+     "setting": "widget.launcher.<layer>.launcher.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o19": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.border_width_px",
+     "setting": "widget.launcher.<layer>.launcher.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o20": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.border_style",
+     "setting": "widget.launcher.<layer>.launcher.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o21": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.border_tone",
+     "setting": "widget.launcher.<layer>.launcher.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o22": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.radius_px",
+     "setting": "widget.launcher.<layer>.launcher.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o23": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.padding_px",
+     "setting": "widget.launcher.<layer>.launcher.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o24": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.shadows",
+     "setting": "widget.launcher.<layer>.launcher.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o25": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.outline.width_px",
+     "setting": "widget.launcher.<layer>.launcher.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o26": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.outline.offset_px",
+     "setting": "widget.launcher.<layer>.launcher.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o27": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.outline.style",
+     "setting": "widget.launcher.<layer>.launcher.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o28": {
+     "component": "widget.launcher",
+     "path": "launcher.surface.outline.colour",
+     "setting": "widget.launcher.<layer>.launcher.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o29": {
+     "component": "widget.launcher",
+     "path": "launcher.accent",
+     "setting": "widget.launcher.<layer>.launcher.accent",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": false
+    },
+    "o30": {
+     "component": "widget.launcher",
+     "path": "launcher.glow",
+     "setting": "widget.launcher.<layer>.launcher.glow",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o31": {
+     "component": "widget.launcher",
+     "path": "launcher.font",
+     "setting": "widget.launcher.<layer>.launcher.font",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": true
+    },
+    "o32": {
+     "component": "widget.launcher",
+     "path": "launcher.label_size_px",
+     "setting": "widget.launcher.<layer>.launcher.label_size_px",
+     "kind": "number",
+     "allowed": {
+      "min": 8,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o33": {
+     "component": "widget.launcher",
+     "path": "launcher.label_weight",
+     "setting": "widget.launcher.<layer>.launcher.label_weight",
+     "kind": "number",
+     "allowed": {
+      "min": 100,
+      "max": 900,
+      "step": 100
+     },
+     "noneAllowed": true
+    },
+    "o34": {
+     "component": "widget.launcher",
+     "path": "launcher.label_gap_px",
+     "setting": "widget.launcher.<layer>.launcher.label_gap_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 40,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o35": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.place",
+     "setting": "widget.launcher.<layer>.launcher.bubble.place",
+     "kind": "select",
+     "allowed": [
+      "above",
+      "beside"
+     ],
+     "noneAllowed": false
+    },
+    "o36": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.font",
+     "setting": "widget.launcher.<layer>.launcher.bubble.font",
+     "kind": "select",
+     "allowed": [
+      "system",
+      "inter",
+      "serif",
+      "rounded",
+      "mono",
+      "fraunces",
+      "dm-serif-display",
+      "instrument-serif",
+      "dm-sans",
+      "lexend",
+      "nunito",
+      "space-grotesk",
+      "archivo",
+      "bricolage-grotesque",
+      "ibm-plex-sans",
+      "ibm-plex-mono",
+      "libre-baskerville",
+      "courier-prime"
+     ],
+     "noneAllowed": true
+    },
+    "o37": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.fill",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o38": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.fill_alpha",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o39": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.ink",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o40": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.border_width_px",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o41": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.border_style",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o42": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.border_tone",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o43": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.radius_px",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o44": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.padding_px",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o45": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.shadows",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o46": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.outline.width_px",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o47": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.outline.offset_px",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o48": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.outline.style",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o49": {
+     "component": "widget.launcher",
+     "path": "launcher.bubble.surface.outline.colour",
+     "setting": "widget.launcher.<layer>.launcher.bubble.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o50": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.enabled",
+     "setting": "widget.launcher.<layer>.launcher.badge.enabled",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o51": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.fill",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o52": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.fill_alpha",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o53": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.ink",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o54": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.border_width_px",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o55": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.border_style",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o56": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.border_tone",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o57": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.radius_px",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o58": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.padding_px",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o59": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.shadows",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o60": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.outline.width_px",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o61": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.outline.offset_px",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o62": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.outline.style",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o63": {
+     "component": "widget.launcher",
+     "path": "launcher.badge.surface.outline.colour",
+     "setting": "widget.launcher.<layer>.launcher.badge.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o64": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.fill",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.fill",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o65": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.fill_alpha",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.fill_alpha",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 1,
+      "step": 0.05
+     },
+     "noneAllowed": true
+    },
+    "o66": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.ink",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.ink",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "inherit",
+      "auto",
+      "theme",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o67": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.border_width_px",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.border_width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 0.5
+     },
+     "noneAllowed": true
+    },
+    "o68": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.border_style",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.border_style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o69": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.border_tone",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.border_tone",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      "muted",
+      "accent",
+      "danger",
+      "success",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o70": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.radius_px",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.radius_px",
+     "kind": "radius",
+     "noneAllowed": true
+    },
+    "o71": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.padding_px",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.padding_px",
+     "kind": "box",
+     "noneAllowed": true
+    },
+    "o72": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.shadows",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.shadows",
+     "kind": "json",
+     "noneAllowed": true
+    },
+    "o73": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.outline.width_px",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.outline.width_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 16,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o74": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.outline.offset_px",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.outline.offset_px",
+     "kind": "number",
+     "allowed": {
+      "min": -32,
+      "max": 32,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o75": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.outline.style",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.outline.style",
+     "kind": "select",
+     "allowed": [
+      "solid",
+      "dashed",
+      "dotted",
+      "double"
+     ],
+     "noneAllowed": true
+    },
+    "o76": {
+     "component": "widget.launcher",
+     "path": "launcher.corners.surface.outline.colour",
+     "setting": "widget.launcher.<layer>.launcher.corners.surface.outline.colour",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o77": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.enabled",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.enabled",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o78": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.hover_delay_ms",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.hover_delay_ms",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 10000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o79": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_left.enabled",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_left.enabled",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o80": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_left.type",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_left.type",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o81": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_left.icon",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_left.icon",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o82": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_left.tooltip",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_left.tooltip",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o83": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_right.enabled",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_right.enabled",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o84": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_right.type",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_right.type",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o85": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_right.icon",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_right.icon",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o86": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.top_right.tooltip",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.top_right.tooltip",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o87": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_left.enabled",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_left.enabled",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o88": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_left.type",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_left.type",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o89": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_left.icon",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_left.icon",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o90": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_left.tooltip",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_left.tooltip",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o91": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_right.enabled",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_right.enabled",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o92": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_right.type",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_right.type",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o93": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_right.icon",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_right.icon",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o94": {
+     "component": "widget.launcher",
+     "path": "launcher.corner_buttons.bottom_right.tooltip",
+     "setting": "widget.launcher.<layer>.launcher.corner_buttons.bottom_right.tooltip",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o95": {
+     "component": "widget.launcher",
+     "path": "launcher.offset_x_px",
+     "setting": "widget.launcher.<layer>.launcher.offset_x_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o96": {
+     "component": "widget.launcher",
+     "path": "launcher.offset_y_px",
+     "setting": "widget.launcher.<layer>.launcher.offset_y_px",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 200,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o97": {
+     "component": "widget.launcher",
+     "path": "launcher.aria_label",
+     "setting": "widget.launcher.<layer>.launcher.aria_label",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o98": {
+     "component": "widget.launcher",
+     "path": "launcher.placeholder",
+     "setting": "widget.launcher.<layer>.launcher.placeholder",
+     "kind": "text",
+     "noneAllowed": false
+    },
+    "o99": {
+     "component": "widget.launcher",
+     "path": "launcher.draggable",
+     "setting": "widget.launcher.<layer>.launcher.draggable",
+     "kind": "toggle",
+     "noneAllowed": false
+    }
+   }
+  },
+  {
+   "id": "window",
+   "sub": "",
+   "options": {
+    "o1": {
+     "component": "widget.window",
+     "path": "window.min_width",
+     "setting": "widget.window.<layer>.window.min_width",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o2": {
+     "component": "widget.window",
+     "path": "window.min_height",
+     "setting": "widget.window.<layer>.window.min_height",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 100000,
+      "step": 1
+     },
+     "noneAllowed": false
+    },
+    "o3": {
+     "component": "widget.window",
+     "path": "window.movable",
+     "setting": "widget.window.<layer>.window.movable",
+     "kind": "toggle",
+     "noneAllowed": false
+    },
+    "o4": {
+     "component": "widget.window",
+     "path": "window.radius",
+     "setting": "widget.window.<layer>.window.radius",
+     "kind": "number",
+     "allowed": {
+      "min": 0,
+      "max": 64,
+      "step": 1
+     },
+     "noneAllowed": true
+    },
+    "o5": {
+     "component": "widget.window",
+     "path": "window.background",
+     "setting": "widget.window.<layer>.window.background",
+     "kind": "colour",
+     "allowed": [
+      "page",
+      "elev",
+      "tint",
+      "tint_2",
+      "tint_strong",
+      "accent",
+      "accent_soft",
+      "danger",
+      {
+       "light": "#hex",
+       "dark": "#hex"
+      }
+     ],
+     "noneAllowed": true
+    },
+    "o6": {
+     "component": "widget.window",
+     "path": "window.theme",
+     "setting": "widget.window.<layer>.window.theme",
+     "kind": "select",
+     "allowed": [
+      "light",
+      "dark"
+     ],
+     "noneAllowed": true
+    },
+    "o7": {
+     "component": "widget.window",
+     "path": "window.open_motion",
+     "setting": "widget.window.<layer>.window.open_motion",
+     "kind": "select",
+     "allowed": [
+      "none",
+      "pop",
+      "rise",
+      "bounce",
+      "spin",
+      "unfold",
+      "stamp",
+      "blur",
+      "wipe"
+     ],
+     "noneAllowed": false
+    }
+   }
+  }
+ ]
+}

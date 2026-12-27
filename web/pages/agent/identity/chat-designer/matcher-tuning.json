@@ -1,0 +1,1215 @@
+{
+ "_about": "The settings matcher's tuning set, written from the visible option lists (labels.json), never from the fresh sample sets. Same shape as matcher-samples.<element>.json; designer-matcher.test.mjs reports it without a pass mark.",
+ "elements": {
+  "frame": [
+   {
+    "request": "Make the card glass",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": "glass"
+     }
+    }
+   },
+   {
+    "request": "card style raised",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": "raised"
+     }
+    }
+   },
+   {
+    "request": "dashed border",
+    "expect": {
+     "apply": {
+      "option": "o12",
+      "value": "dashed"
+     }
+    }
+   },
+   {
+    "request": "card corner radius 20px",
+    "expect": {
+     "chips": [
+      "o19",
+      "o30"
+     ]
+    }
+   },
+   {
+    "request": "card padding 12",
+    "expect": {
+     "apply": {
+      "option": "o20",
+      "value": 12
+     }
+    }
+   },
+   {
+    "request": "turn clip off",
+    "expect": {
+     "apply": {
+      "option": "o29",
+      "value": false
+     }
+    }
+   },
+   {
+    "request": "card fill #112233",
+    "expect": {
+     "apply": {
+      "option": "o2",
+      "value": {
+       "light": "#112233",
+       "dark": "#112233"
+      }
+     }
+    }
+   },
+   {
+    "request": "make it blue",
+    "expect": {
+     "chips": [
+      "o2"
+     ]
+    }
+   },
+   {
+    "request": "background image fit cover",
+    "expect": {
+     "apply": {
+      "option": "o5",
+      "value": "cover"
+     }
+    }
+   },
+   {
+    "request": "make it feel cozy",
+    "expect": "hand over"
+   },
+   {
+    "request": "rounder corners and a softer colour",
+    "expect": "hand over"
+   },
+   {
+    "request": "put a photo of the beach behind the chat",
+    "expect": "hand over"
+   }
+  ],
+  "header": [
+   {
+    "request": "center the title",
+    "expect": {
+     "apply": {
+      "option": "o62",
+      "value": "center"
+     }
+    }
+   },
+   {
+    "request": "title in uppercase",
+    "expect": {
+     "apply": {
+      "option": "o61",
+      "value": true
+     }
+    }
+   },
+   {
+    "request": "title font serif",
+    "expect": {
+     "apply": {
+      "option": "o57",
+      "value": "serif"
+     }
+    }
+   },
+   {
+    "request": "title size 18px",
+    "expect": {
+     "apply": {
+      "option": "o59",
+      "value": 18
+     }
+    }
+   },
+   {
+    "request": "band style glass",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": "glass"
+     }
+    }
+   },
+   {
+    "request": "make the header red",
+    "expect": {
+     "chips": [
+      "o2",
+      "o30"
+     ]
+    }
+   },
+   {
+    "request": "divider inset 8px",
+    "expect": {
+     "apply": {
+      "option": "o56",
+      "value": 8
+     }
+    }
+   },
+   {
+    "request": "header buttons outline style",
+    "expect": {
+     "apply": {
+      "option": "o63",
+      "value": "outline"
+     }
+    }
+   },
+   {
+    "request": "make the header look like the footer",
+    "expect": "hand over"
+   },
+   {
+    "request": "bigger title",
+    "expect": {
+     "apply": {
+      "option": "o59",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "bold title",
+    "expect": {
+     "apply": {
+      "option": "o58",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "title letter spacing 0.05",
+    "expect": {
+     "apply": {
+      "option": "o60",
+      "value": 0.05
+     }
+    }
+   },
+   {
+    "request": "hide the divider",
+    "expect": "hand over"
+   },
+   {
+    "request": "divider colour grey",
+    "expect": {
+     "chips": [
+      "o30",
+      "o38"
+     ]
+    }
+   },
+   {
+    "request": "title align left",
+    "expect": {
+     "apply": {
+      "option": "o62",
+      "value": "start"
+     }
+    }
+   },
+   {
+    "request": "header height 56px",
+    "expect": {
+     "apply": {
+      "option": "o21",
+      "value": 56
+     }
+    }
+   }
+  ],
+  "header-control": [
+   {
+    "request": "make the button chip style",
+    "expect": {
+     "apply": {
+      "option": "o28",
+      "value": "chip"
+     }
+    }
+   },
+   {
+    "request": "padding 6px",
+    "expect": {
+     "apply": {
+      "option": "o20",
+      "value": 6
+     }
+    }
+   },
+   {
+    "request": "corner radius 8",
+    "expect": {
+     "chips": [
+      "o19",
+      "o29"
+     ]
+    }
+   },
+   {
+    "request": "dotted border",
+    "expect": {
+     "apply": {
+      "option": "o12",
+      "value": "dotted"
+     }
+    }
+   },
+   {
+    "request": "text colour white",
+    "expect": {
+     "apply": {
+      "option": "o18",
+      "value": "white"
+     }
+    }
+   }
+  ],
+  "bubble-agent": [
+   {
+    "request": "hide the tail",
+    "expect": {
+     "apply": {
+      "option": "o34",
+      "value": false
+     }
+    }
+   },
+   {
+    "request": "show the tail",
+    "expect": {
+     "apply": {
+      "option": "o34",
+      "value": true
+     }
+    }
+   },
+   {
+    "request": "rounder corners",
+    "expect": {
+     "chips": [
+      "o19",
+      "o45"
+     ]
+    }
+   },
+   {
+    "request": "bubble corner radius 16px",
+    "expect": {
+     "apply": {
+      "option": "o19",
+      "value": 16
+     }
+    }
+   },
+   {
+    "request": "line height 1.5",
+    "expect": {
+     "apply": {
+      "option": "o30",
+      "value": 1.5
+     }
+    }
+   },
+   {
+    "request": "bubble style floating",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": "floating"
+     }
+    }
+   },
+   {
+    "request": "accent line width 3px",
+    "expect": {
+     "apply": {
+      "option": "o35",
+      "value": 3
+     }
+    }
+   },
+   {
+    "request": "make the replies friendlier",
+    "expect": "hand over"
+   },
+   {
+    "request": "make it green",
+    "expect": {
+     "chips": [
+      "o2",
+      "o43"
+     ]
+    }
+   }
+  ],
+  "bubble-user": [
+   {
+    "request": "bubble border solid",
+    "expect": {
+     "apply": {
+      "option": "o12",
+      "value": "solid"
+     }
+    }
+   },
+   {
+    "request": "bubble padding 14px",
+    "expect": {
+     "apply": {
+      "option": "o20",
+      "value": 14
+     }
+    }
+   },
+   {
+    "request": "turn the tail off",
+    "expect": {
+     "apply": {
+      "option": "o34",
+      "value": false
+     }
+    }
+   },
+   {
+    "request": "bubble fill opacity 80%",
+    "expect": {
+     "apply": {
+      "option": "o3",
+      "value": 0.8
+     }
+    }
+   },
+   {
+    "request": "same colour as the agent bubble",
+    "expect": "hand over"
+   },
+   {
+    "request": "make the text white",
+    "expect": {
+     "chips": [
+      "o18",
+      "o43"
+     ]
+    }
+   },
+   {
+    "request": "bigger text",
+    "expect": {
+     "chips": [
+      "o29",
+      "o40"
+     ]
+    }
+   },
+   {
+    "request": "use Lexend",
+    "expect": {
+     "chips": [
+      "o28",
+      "o39"
+     ]
+    }
+   },
+   {
+    "request": "increase the padding",
+    "expect": {
+     "apply": {
+      "option": "o20",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "thicker border",
+    "expect": {
+     "apply": {
+      "option": "o11",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "remove the shadow",
+    "expect": {
+     "chips": [
+      "o13",
+      "o45"
+     ]
+    }
+   },
+   {
+    "request": "set the background to dark grey",
+    "expect": {
+     "chips": [
+      "o2",
+      "o42"
+     ]
+    }
+   },
+   {
+    "request": "max width 70",
+    "expect": {
+     "apply": {
+      "option": "o38",
+      "value": 70
+     }
+    }
+   },
+   {
+    "request": "make the bubbles wider",
+    "expect": {
+     "chips": [
+      "o38"
+     ]
+    }
+   },
+   {
+    "request": "2px border",
+    "expect": {
+     "apply": {
+      "option": "o11",
+      "value": 2
+     }
+    }
+   },
+   {
+    "request": "border width 2px",
+    "expect": {
+     "apply": {
+      "option": "o11",
+      "value": 2
+     }
+    }
+   },
+   {
+    "request": "make the bubble transparent",
+    "expect": {
+     "chips": [
+      "o3"
+     ]
+    }
+   },
+   {
+    "request": "opacity 0.9",
+    "expect": {
+     "chips": [
+      "o3",
+      "o49"
+     ]
+    }
+   },
+   {
+    "request": "tail at the bottom",
+    "expect": "hand over"
+   },
+   {
+    "request": "make it pop more",
+    "expect": "hand over"
+   },
+   {
+    "request": "a little rounder",
+    "expect": {
+     "chips": [
+      "o19",
+      "o44"
+     ]
+    }
+   },
+   {
+    "request": "square corners",
+    "expect": {
+     "chips": [
+      "o19",
+      "o44"
+     ]
+    }
+   },
+   {
+    "request": "glass",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": "glass"
+     }
+    }
+   },
+   {
+    "request": "outline dashed",
+    "expect": {
+     "apply": {
+      "option": "o26",
+      "value": "dashed"
+     }
+    }
+   },
+   {
+    "request": "outline colour red",
+    "expect": {
+     "apply": {
+      "option": "o27",
+      "value": "red"
+     }
+    }
+   },
+   {
+    "request": "accent line colour blue",
+    "expect": {
+     "apply": {
+      "option": "o36",
+      "value": "blue"
+     }
+    }
+   },
+   {
+    "request": "text size 15",
+    "expect": {
+     "chips": [
+      "o29",
+      "o40"
+     ]
+    }
+   },
+   {
+    "request": "blur 10px",
+    "expect": {
+     "chips": [
+      "o16",
+      "o46"
+     ]
+    }
+   },
+   {
+    "request": "edge gap 12px",
+    "expect": {
+     "apply": {
+      "option": "o31",
+      "value": 12
+     }
+    }
+   },
+   {
+    "request": "shadow depth 3",
+    "expect": {
+     "chips": [
+      "o13",
+      "o45"
+     ]
+    }
+   },
+   {
+    "request": "make the corners 999px",
+    "expect": "hand over"
+   },
+   {
+    "request": "change everything to blue",
+    "expect": "hand over"
+   },
+   {
+    "request": "change it",
+    "expect": "hand over"
+   }
+  ],
+  "panels": [
+   {
+    "request": "font nunito",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": "nunito"
+     }
+    }
+   },
+   {
+    "request": "corner radius 12px",
+    "expect": {
+     "apply": {
+      "option": "o6",
+      "value": 12
+     }
+    }
+   },
+   {
+    "request": "shadow depth 2",
+    "expect": {
+     "apply": {
+      "option": "o7",
+      "value": 2
+     }
+    }
+   },
+   {
+    "request": "border strong",
+    "expect": {
+     "apply": {
+      "option": "o12",
+      "value": "strong"
+     }
+    }
+   },
+   {
+    "request": "font size 15px",
+    "expect": {
+     "apply": {
+      "option": "o2",
+      "value": 15
+     }
+    }
+   },
+   {
+    "request": "rounder panels",
+    "expect": {
+     "apply": {
+      "option": "o6",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "panel colour tint",
+    "expect": {
+     "apply": {
+      "option": "o4",
+      "value": "tint"
+     }
+    }
+   },
+   {
+    "request": "panels text dark grey",
+    "expect": {
+     "apply": {
+      "option": "o5",
+      "value": "dark grey"
+     }
+    }
+   },
+   {
+    "request": "image fit contain",
+    "expect": {
+     "apply": {
+      "option": "o15",
+      "value": "contain"
+     }
+    }
+   }
+  ],
+  "chips": [
+   {
+    "request": "chips glass style",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": "glass"
+     }
+    }
+   },
+   {
+    "request": "pill shaped chips",
+    "expect": {
+     "apply": {
+      "option": "o19",
+      "value": "pill"
+     }
+    }
+   },
+   {
+    "request": "chip weight 600",
+    "expect": {
+     "apply": {
+      "option": "o29",
+      "value": 600
+     }
+    }
+   },
+   {
+    "request": "chips font mono",
+    "expect": {
+     "apply": {
+      "option": "o28",
+      "value": "mono"
+     }
+    }
+   },
+   {
+    "request": "make the chips pop",
+    "expect": "hand over"
+   },
+   {
+    "request": "rounder chips",
+    "expect": {
+     "apply": {
+      "option": "o19",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "chips text colour white",
+    "expect": {
+     "apply": {
+      "option": "o18",
+      "value": "white"
+     }
+    }
+   },
+   {
+    "request": "chip border dashed",
+    "expect": {
+     "apply": {
+      "option": "o12",
+      "value": "dashed"
+     }
+    }
+   },
+   {
+    "request": "chips padding 6 10",
+    "expect": {
+     "apply": {
+      "option": "o20",
+      "value": [
+       6,
+       10
+      ]
+     }
+    }
+   }
+  ],
+  "composer": [
+   {
+    "request": "bar shape pill",
+    "expect": {
+     "apply": {
+      "option": "o28",
+      "value": "pill"
+     }
+    }
+   },
+   {
+    "request": "docked bar",
+    "expect": {
+     "apply": {
+      "option": "o28",
+      "value": "docked"
+     }
+    }
+   },
+   {
+    "request": "motion duration 200ms",
+    "expect": {
+     "apply": {
+      "option": "o57",
+      "value": 200
+     }
+    }
+   },
+   {
+    "request": "reveal blur 4px",
+    "expect": {
+     "apply": {
+      "option": "o59",
+      "value": 4
+     }
+    }
+   },
+   {
+    "request": "make the message box blue",
+    "expect": {
+     "chips": [
+      "o2"
+     ]
+    }
+   },
+   {
+    "request": "divider inset 12px",
+    "expect": {
+     "apply": {
+      "option": "o56",
+      "value": 12
+     }
+    }
+   }
+  ],
+  "field": [
+   {
+    "request": "underline field style",
+    "expect": {
+     "apply": {
+      "option": "o30",
+      "value": "underline"
+     }
+    }
+   },
+   {
+    "request": "font size 16px",
+    "expect": {
+     "apply": {
+      "option": "o36",
+      "value": 16
+     }
+    }
+   },
+   {
+    "request": "rows 3",
+    "expect": {
+     "apply": {
+      "option": "o32",
+      "value": 3
+     }
+    }
+   },
+   {
+    "request": "padding left 10px",
+    "expect": {
+     "apply": {
+      "option": "o41",
+      "value": 10
+     }
+    }
+   },
+   {
+    "request": "font inter",
+    "expect": {
+     "apply": {
+      "option": "o28",
+      "value": "inter"
+     }
+    }
+   },
+   {
+    "request": "placeholder text 'Ask me anything'",
+    "expect": "hand over"
+   },
+   {
+    "request": "make the text bigger",
+    "expect": {
+     "chips": [
+      "o36"
+     ]
+    }
+   },
+   {
+    "request": "rounded field",
+    "expect": {
+     "chips": [
+      "o19"
+     ]
+    }
+   },
+   {
+    "request": "max lines 6",
+    "expect": {
+     "chips": [
+      "o45",
+      "o47",
+      "o49"
+     ]
+    }
+   },
+   {
+    "request": "line height 22px",
+    "expect": {
+     "apply": {
+      "option": "o37",
+      "value": 22
+     }
+    }
+   },
+   {
+    "request": "filled style",
+    "expect": {
+     "apply": {
+      "option": "o30",
+      "value": "filled"
+     }
+    }
+   },
+   {
+    "request": "no border",
+    "expect": "hand over"
+   }
+  ],
+  "composer-control": [
+   {
+    "request": "plane icon",
+    "expect": {
+     "apply": {
+      "option": "o30",
+      "value": "plane"
+     }
+    }
+   },
+   {
+    "request": "solid buttons",
+    "expect": {
+     "apply": {
+      "option": "o31",
+      "value": "solid"
+     }
+    }
+   },
+   {
+    "request": "make the send button blue",
+    "expect": {
+     "chips": [
+      "o2",
+      "o46"
+     ]
+    }
+   },
+   {
+    "request": "send colour accent",
+    "expect": {
+     "apply": {
+      "option": "o46",
+      "value": "accent"
+     }
+    }
+   }
+  ],
+  "launcher": [
+   {
+    "request": "button size 64px",
+    "expect": {
+     "apply": {
+      "option": "o11",
+      "value": 64
+     }
+    }
+   },
+   {
+    "request": "icon size 28px",
+    "expect": {
+     "apply": {
+      "option": "o12",
+      "value": 28
+     }
+    }
+   },
+   {
+    "request": "hover lift",
+    "expect": {
+     "apply": {
+      "option": "o14",
+      "value": "lift"
+     }
+    }
+   },
+   {
+    "request": "turn on soft glow",
+    "expect": {
+     "apply": {
+      "option": "o30",
+      "value": true
+     }
+    }
+   },
+   {
+    "request": "label weight 700",
+    "expect": {
+     "apply": {
+      "option": "o33",
+      "value": 700
+     }
+    }
+   },
+   {
+    "request": "draw a robot for the button",
+    "expect": "hand over"
+   },
+   {
+    "request": "make the launcher round",
+    "expect": {
+     "chips": [
+      "o2"
+     ]
+    }
+   },
+   {
+    "request": "move the button to the left",
+    "expect": {
+     "chips": [
+      "o3"
+     ]
+    }
+   },
+   {
+    "request": "bigger button",
+    "expect": {
+     "apply": {
+      "option": "o11",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "hide the badge",
+    "expect": {
+     "apply": {
+      "option": "o50",
+      "value": false
+     }
+    }
+   },
+   {
+    "request": "no corner buttons",
+    "expect": {
+     "apply": {
+      "option": "o77",
+      "value": false
+     }
+    }
+   },
+   {
+    "request": "make it draggable",
+    "expect": {
+     "apply": {
+      "option": "o99",
+      "value": true
+     }
+    }
+   },
+   {
+    "request": "pop entrance",
+    "expect": {
+     "apply": {
+      "option": "o15",
+      "value": "pop"
+     }
+    }
+   },
+   {
+    "request": "distance from the side 24px",
+    "expect": {
+     "apply": {
+      "option": "o95",
+      "value": 24
+     }
+    }
+   },
+   {
+    "request": "label size 14px",
+    "expect": {
+     "apply": {
+      "option": "o32",
+      "value": 14
+     }
+    }
+   },
+   {
+    "request": "badge colour red",
+    "expect": {
+     "apply": {
+      "option": "o51",
+      "value": "red"
+     }
+    }
+   },
+   {
+    "request": "button colour red",
+    "expect": {
+     "chips": [
+      "o16"
+     ]
+    }
+   }
+  ],
+  "window": [
+   {
+    "request": "window radius 16px",
+    "expect": {
+     "apply": {
+      "option": "o4",
+      "value": 16
+     }
+    }
+   },
+   {
+    "request": "min width 320",
+    "expect": {
+     "apply": {
+      "option": "o1",
+      "value": 320
+     }
+    }
+   },
+   {
+    "request": "open motion bounce",
+    "expect": {
+     "apply": {
+      "option": "o7",
+      "value": "bounce"
+     }
+    }
+   },
+   {
+    "request": "make the window movable",
+    "expect": {
+     "apply": {
+      "option": "o3",
+      "value": true
+     }
+    }
+   },
+   {
+    "request": "min height 400px",
+    "expect": {
+     "apply": {
+      "option": "o2",
+      "value": 400
+     }
+    }
+   },
+   {
+    "request": "make the window bigger",
+    "expect": "hand over"
+   },
+   {
+    "request": "dark theme",
+    "expect": {
+     "apply": {
+      "option": "o6",
+      "value": "dark"
+     }
+    }
+   },
+   {
+    "request": "rounder window",
+    "expect": {
+     "apply": {
+      "option": "o4",
+      "direction": "up"
+     }
+    }
+   },
+   {
+    "request": "window background white",
+    "expect": {
+     "apply": {
+      "option": "o5",
+      "value": "white"
+     }
+    }
+   },
+   {
+    "request": "not movable",
+    "expect": "hand over"
+   }
+  ]
+ }
+}

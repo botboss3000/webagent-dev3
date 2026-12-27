@@ -1,0 +1,425 @@
+{
+ "element": "launcher",
+ "samples": [
+  {
+   "request": "pill mode",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "pill"
+     }
+    ]
+   }
+  },
+  {
+   "request": "just a button",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "button"
+     }
+    ]
+   }
+  },
+  {
+   "request": "circle shape",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "circle"
+     }
+    ]
+   }
+  },
+  {
+   "request": "rounded square",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "rounded-square"
+     }
+    ]
+   }
+  },
+  {
+   "request": "move it to the bottom left",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "value": "bottom-left"
+     }
+    ]
+   }
+  },
+  {
+   "request": "put it on the left",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "value": "left"
+     }
+    ]
+   }
+  },
+  {
+   "request": "top right corner",
+   "expect": {
+    "apply": [
+     {
+      "option": "o3",
+      "value": "top-right"
+     }
+    ]
+   }
+  },
+  {
+   "request": "headphones icon",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "value": "headphones"
+     }
+    ]
+   }
+  },
+  {
+   "request": "use a heart icon",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "value": "heart"
+     }
+    ]
+   }
+  },
+  {
+   "request": "shopping cart icon",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "value": "shopping-cart"
+     }
+    ]
+   }
+  },
+  {
+   "request": "coffee icon",
+   "expect": {
+    "apply": [
+     {
+      "option": "o4",
+      "value": "coffee"
+     }
+    ]
+   }
+  },
+  {
+   "request": "size 64px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o11",
+      "value": 64
+     }
+    ]
+   }
+  },
+  {
+   "request": "make the button bigger",
+   "expect": {
+    "apply": [
+     {
+      "option": "o11",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "smaller button",
+   "expect": {
+    "apply": [
+     {
+      "option": "o11",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "icon size 28",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": 28
+     }
+    ]
+   }
+  },
+  {
+   "request": "bigger icon",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "label 'Chat with us'",
+   "expect": {
+    "apply": [
+     {
+      "option": "o13",
+      "value": "Chat with us"
+     }
+    ]
+   }
+  },
+  {
+   "request": "lift on hover",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "lift"
+     }
+    ]
+   }
+  },
+  {
+   "request": "tilt when I hover",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "tilt"
+     }
+    ]
+   }
+  },
+  {
+   "request": "pop in when it first appears",
+   "expect": {
+    "apply": [
+     {
+      "option": "o15",
+      "value": "pop"
+     }
+    ]
+   }
+  },
+  {
+   "request": "fade in",
+   "expect": {
+    "apply": [
+     {
+      "option": "o15",
+      "value": "fade"
+     }
+    ]
+   }
+  },
+  {
+   "request": "soft glow on",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "turn off the glow",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "off"
+     }
+    ]
+   }
+  },
+  {
+   "request": "label weight 700",
+   "expect": {
+    "apply": [
+     {
+      "option": "o33",
+      "value": 700
+     }
+    ]
+   }
+  },
+  {
+   "request": "label size 14px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o32",
+      "value": 14
+     }
+    ]
+   }
+  },
+  {
+   "request": "messages show beside the button",
+   "expect": {
+    "apply": [
+     {
+      "option": "o35",
+      "value": "beside"
+     }
+    ]
+   }
+  },
+  {
+   "request": "show the count badge",
+   "expect": {
+    "apply": [
+     {
+      "option": "o50",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "make it draggable",
+   "expect": {
+    "apply": [
+     {
+      "option": "o99",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "distance from the side 24px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o95",
+      "value": 24
+     }
+    ]
+   }
+  },
+  {
+   "request": "change the colour",
+   "expect": {
+    "chips_include": [
+     "o16",
+     "o29",
+     "o37",
+     "o51"
+    ]
+   }
+  },
+  {
+   "request": "rounder",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o22"
+    ]
+   }
+  },
+  {
+   "request": "border",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o20",
+     "o21"
+    ]
+   }
+  },
+  {
+   "request": "a nicer icon",
+   "expect": {
+    "chips_include": [
+     "o4",
+     "o5"
+    ]
+   }
+  },
+  {
+   "request": "move it",
+   "expect": {
+    "chips_include": [
+     "o3",
+     "o95",
+     "o96"
+    ]
+   }
+  },
+  {
+   "request": "make it stand out",
+   "expect": {
+    "chips_include": [
+     "o30",
+     "o16",
+     "o11"
+    ]
+   }
+  },
+  {
+   "request": "make it look like Intercom's launcher",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "upload our logo as the icon and make it blue",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "a cute dog picture on the button",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "bigger and on the left",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it wiggle every 10 seconds",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more welcoming",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "show a speech bubble saying hi after 5 seconds",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

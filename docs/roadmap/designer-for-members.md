@@ -6,9 +6,9 @@ summary: The Designer for agent owners who are not administrators - a free setti
 # The Designer for members
 
 Decided with the user on 2026-12-26. Today the Designer (`docs/designer-agent.md`) answers administrators only (its audience setting).
-Everything below is planned; nothing here is live yet.
+Section 1, the settings matcher, is built (release M1, docs/designer-agent.md "The settings matcher"); everything else below is planned.
 
-## 1. The settings matcher (first, independent of billing)
+## 1. The settings matcher (first, independent of billing; built)
 
 - On the Chat designer's Ask tab, a typed request (or a chip) is matched to setting changes on the clicked part,
   in the page itself: no model call, no hidden chat, no review, no charge.

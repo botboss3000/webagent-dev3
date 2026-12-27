@@ -7,6 +7,9 @@
 // - A result applies by itself unless a value it changes was edited since sending; then it waits behind Apply.
 // - The changed parts come from the patch, never from the model's summary, and a removed button is named.
 // - One request at a time per person; a pending one keeps its element when another is clicked.
+// - Typed requests go to the page's settings matcher first (designer-matcher.js): a sure match is applied here like a
+//   proposal, an unsure one offers its best settings as chips; only a hand-over reaches the Designer, and while the
+//   Designer is not available for the person the hand-over line says so and the typed text stays.
 
 /** Seconds before a request's element unlocks by itself while the Designer works. */
 export const UNLOCK_SECONDS = 15;
@@ -21,6 +24,8 @@ const TERMINAL = ['completed', 'failed', 'cancelled', 'interrupted', 'paused', '
 const resumes = run => run.status === 'paused' && run.resumes === true;
 const over = run => TERMINAL.includes(run.status) && !resumes(run);
 const RECENT = 3;
+/** What a hand-over says while the Designer is not available for this person (docs/designer-agent.md). */
+export const NEEDS_DESIGNER = 'This change needs the AI designer, which is not available yet. You can still change it in Options.';
 const GROUP_NAMES = {mine: 'under your messages', replies: 'under replies', menu: 'sessions menu', swipe: 'session swipe', launcher: 'widget launcher'}; // results passed on to a new element's session
 
 const isPlain = value => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -201,6 +206,8 @@ const button = (label, onClick, className = 'ac-btn ac-btn-sm') => {
  * @param {(id: string) => string} host.controlName the plain name of a button
  * @param {(key: string|null) => void} host.onLock   the locked element changed (null: none)
  * @param {() => void} host.onChange  the Ask state changed: redraw the tab
+ * @param {(part: string, sub: string, text: string) => object} [host.match] the settings matcher's answer for a request
+ * @param {() => boolean} [host.designer] whether a hand-over may go to the Designer (GET /designer `available`)
  */
 export function createAsk(host) {
   const sessions = new Map(); // element key → hidden session id
@@ -256,11 +263,43 @@ export function createAsk(host) {
     return {sid: made.id, fresh: true};
   }
 
-  async function send(part, sub, text, {fromChip = false} = {}) {
+  /** Applies one matcher change to the draft like a Designer proposal: same merge, result line and Undo. */
+  function applyMatch(key, change, text) {
+    const result = {summary: change.summary, proposal: {patch: change.patch}, matched: text};
+    apply(result);
+    typed.set(key, '');
+    results.set(key, result);
+    host.onChange();
+  }
+
+  async function send(part, sub, text, {fromChip = false, handOver = false} = {}) {
     const key = keyOf(part, sub);
     text = String(text || '').trim();
     if (!text) return;
-    if (pending) { results.set(key, {error: 'The Designer is still working on another request. Wait for it, or cancel it.'}); host.onChange(); return; }
+    // The matcher first (no session, no review, no model): pictures and explicit hand-overs skip it.
+    if (!handOver && !fromChip && !pictures.has(key) && host.match) {
+      const found = host.match(part, sub, text);
+      if (found?.kind === 'sure') { applyMatch(key, found.change, text); return; }
+      if (found?.kind === 'unsure') {
+        typed.set(key, text);
+        results.set(key, {summary: 'Which setting did you mean?', choices: found.changes.slice(0, 3), matched: text});
+        host.onChange();
+        return;
+      }
+    }
+    if (host.designer && !host.designer()) {
+      typed.set(key, text);
+      results.set(key, {handover: NEEDS_DESIGNER});
+      host.onChange();
+      return;
+    }
+    if (pending) {
+      // A hand-over ("Not what I meant", the AI chip) while another request works keeps its text for later.
+      if (!fromChip) typed.set(key, text);
+      results.set(key, {error: 'The Designer is still working on another request. Wait for it, or cancel it.'});
+      host.onChange();
+      return;
+    }
     pending = {key, part, sub, text, fromChip, before: structuredClone(host.draft()), locked: true, cancelled: false, sid: '', rid: ''};
     const mine = pending;
     if (!fromChip) typed.set(key, '');
@@ -596,6 +635,7 @@ export function createAsk(host) {
     }
     const result = results.get(key);
     if (result?.error) box.append(Object.assign(node('p', 'cd-ask-error', result.error), {role: 'alert'}));
+    else if (result?.handover) box.append(Object.assign(node('p', 'ac-hint cd-ask-handover', result.handover), {role: 'status'}));
     else if (result?.ready) {
       const ready = node('div', 'cd-ask-ready');
       ready.append(node('p', '', 'Designer’s change is ready: ' + result.summary + ' You edited this part meanwhile, so nothing was overwritten.'),
@@ -619,6 +659,16 @@ export function createAsk(host) {
         host.onChange();
       }, 'ac-btn ac-btn-sm cd-ask-undo'));
       for (const chip of result.chips || []) actions.append(button(chip, () => send(part, sub, chip, {fromChip: true}), 'ac-btn ac-btn-sm cd-ask-chip'));
+      // The matcher's own chips: its best settings, then the request as typed to the Designer.
+      for (const change of result.choices || []) actions.append(button(change.name, () => applyMatch(key, change, result.matched), 'ac-btn ac-btn-sm cd-ask-chip cd-ask-choice'));
+      if (result.choices) actions.append(button('Ask the AI designer', () => send(part, sub, result.matched, {handOver: true}), 'ac-btn ac-btn-sm cd-ask-chip cd-ask-ai'));
+      if (result.matched && result.undo) actions.append(button('Not what I meant', () => {
+        // The matcher's change goes back first, then the request goes on as a hand-over.
+        const now = host.draft();
+        host.setDraft(restore(now, result.undo.filter((_, index) => same(at(now, result.set[index][0]), result.set[index][1]))));
+        results.delete(key);
+        send(part, sub, result.matched, {handOver: true});
+      }, 'ac-btn ac-btn-sm cd-ask-chip cd-ask-not-meant'));
       line.append(actions);
       box.append(line);
       // A new answer is brought into view once, above a phone's Save bar (the sheet's scroll-padding).

@@ -1,0 +1,402 @@
+{
+ "element": "header",
+ "samples": [
+  {
+   "request": "title font serif",
+   "expect": {
+    "apply": [
+     {
+      "option": "o57",
+      "value": "serif"
+     }
+    ]
+   }
+  },
+  {
+   "request": "use lexend for the title",
+   "expect": {
+    "apply": [
+     {
+      "option": "o57",
+      "value": "lexend"
+     }
+    ]
+   }
+  },
+  {
+   "request": "title weight 700",
+   "expect": {
+    "apply": [
+     {
+      "option": "o58",
+      "value": 700
+     }
+    ]
+   }
+  },
+  {
+   "request": "bolder title",
+   "expect": {
+    "apply": [
+     {
+      "option": "o58",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "title size 20px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o59",
+      "value": 20
+     }
+    ]
+   }
+  },
+  {
+   "request": "make the title smaller",
+   "expect": {
+    "apply": [
+     {
+      "option": "o59",
+      "direction": "down"
+     }
+    ]
+   }
+  },
+  {
+   "request": "uppercase title",
+   "expect": {
+    "apply": [
+     {
+      "option": "o61",
+      "value": "on"
+     }
+    ]
+   }
+  },
+  {
+   "request": "no capitals in the title",
+   "expect": {
+    "apply": [
+     {
+      "option": "o61",
+      "value": "off"
+     }
+    ]
+   }
+  },
+  {
+   "request": "center the title",
+   "expect": {
+    "apply": [
+     {
+      "option": "o62",
+      "value": "center"
+     }
+    ]
+   }
+  },
+  {
+   "request": "title aligned to the start",
+   "expect": {
+    "apply": [
+     {
+      "option": "o62",
+      "value": "start"
+     }
+    ]
+   }
+  },
+  {
+   "request": "wider letter spacing on the title",
+   "expect": {
+    "apply": [
+     {
+      "option": "o60",
+      "direction": "up"
+     }
+    ]
+   }
+  },
+  {
+   "request": "buttons as chips",
+   "expect": {
+    "apply": [
+     {
+      "option": "o63",
+      "value": "chip"
+     }
+    ]
+   }
+  },
+  {
+   "request": "outline buttons",
+   "expect": {
+    "apply": [
+     {
+      "option": "o63",
+      "value": "outline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "plain header buttons",
+   "expect": {
+    "apply": [
+     {
+      "option": "o63",
+      "value": "plain"
+     }
+    ]
+   }
+  },
+  {
+   "request": "gap 12px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": 12
+     }
+    ]
+   }
+  },
+  {
+   "request": "divider inset 16px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o56",
+      "value": 16
+     }
+    ]
+   }
+  },
+  {
+   "request": "band style glass",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "band fill colour black",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#000000"
+     }
+    ]
+   }
+  },
+  {
+   "request": "make the band background navy",
+   "expect": {
+    "apply": [
+     {
+      "option": "o2",
+      "value": "#000080"
+     }
+    ]
+   }
+  },
+  {
+   "request": "band padding 10",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "value": 10
+     }
+    ]
+   }
+  },
+  {
+   "request": "divider border style dashed",
+   "expect": {
+    "apply": [
+     {
+      "option": "o40",
+      "value": "dashed"
+     }
+    ]
+   }
+  },
+  {
+   "request": "band height 56px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "value": 56
+     }
+    ]
+   }
+  },
+  {
+   "request": "divider fill colour light grey",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "#d3d3d3"
+     }
+    ]
+   }
+  },
+  {
+   "request": "bigger header",
+   "expect": {
+    "chips_include": [
+     "o21",
+     "o59",
+     "o20"
+    ]
+   }
+  },
+  {
+   "request": "change the colour",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o30",
+     "o18",
+     "o46"
+    ]
+   }
+  },
+  {
+   "request": "rounder corners",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o47",
+     "o64"
+    ]
+   }
+  },
+  {
+   "request": "remove the line",
+   "expect": {
+    "chips_include": [
+     "o37",
+     "o29",
+     "o9"
+    ]
+   }
+  },
+  {
+   "request": "more shadow",
+   "expect": {
+    "chips_include": [
+     "o13",
+     "o41"
+    ]
+   }
+  },
+  {
+   "request": "change the style",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o29",
+     "o63"
+    ]
+   }
+  },
+  {
+   "request": "make it lighter",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o3",
+     "o30",
+     "o31",
+     "o58"
+    ]
+   }
+  },
+  {
+   "request": "padding 12",
+   "expect": {
+    "chips_include": [
+     "o20",
+     "o48"
+    ]
+   }
+  },
+  {
+   "request": "glassy",
+   "expect": {
+    "chips_include": [
+     "o1",
+     "o29"
+    ]
+   }
+  },
+  {
+   "request": "header like Slack",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the header feel more professional",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add our logo to the header",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "bigger title and blue background",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put a search box in the header",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it look like a newspaper masthead",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "animate the title",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the header disappear when scrolling",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "calmer vibe",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

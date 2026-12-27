@@ -1,0 +1,383 @@
+{
+ "element": "composer-control",
+ "samples": [
+  {
+   "request": "paper plane icon",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "plane"
+     }
+    ]
+   }
+  },
+  {
+   "request": "triangle icon",
+   "expect": {
+    "apply": [
+     {
+      "option": "o30",
+      "value": "triangle"
+     }
+    ]
+   }
+  },
+  {
+   "request": "show text instead",
+   "expect": {
+    "apply": [
+     {
+      "option": "o29",
+      "value": "text"
+     }
+    ]
+   }
+  },
+  {
+   "request": "button text 'Send'",
+   "expect": {
+    "apply": [
+     {
+      "option": "o28",
+      "value": "Send"
+     }
+    ]
+   }
+  },
+  {
+   "request": "style solid",
+   "expect": {
+    "apply": [
+     {
+      "option": "o31",
+      "value": "solid"
+     }
+    ]
+   }
+  },
+  {
+   "request": "chip buttons",
+   "expect": {
+    "apply": [
+     {
+      "option": "o31",
+      "value": "chip"
+     }
+    ]
+   }
+  },
+  {
+   "request": "outline style for the buttons",
+   "expect": {
+    "apply": [
+     {
+      "option": "o31",
+      "value": "outline"
+     }
+    ]
+   }
+  },
+  {
+   "request": "glass send button",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Glass"
+     }
+    ]
+   }
+  },
+  {
+   "request": "raised button",
+   "expect": {
+    "apply": [
+     {
+      "option": "o1",
+      "value": "Raised"
+     }
+    ]
+   }
+  },
+  {
+   "request": "dotted border style",
+   "expect": {
+    "apply": [
+     {
+      "option": "o12",
+      "value": "dotted"
+     }
+    ]
+   }
+  },
+  {
+   "request": "padding 8",
+   "expect": {
+    "apply": [
+     {
+      "option": "o20",
+      "value": 8
+     }
+    ]
+   }
+  },
+  {
+   "request": "height 40px",
+   "expect": {
+    "apply": [
+     {
+      "option": "o21",
+      "value": 40
+     }
+    ]
+   }
+  },
+  {
+   "request": "margin 2",
+   "expect": {
+    "apply": [
+     {
+      "option": "o22",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "highlight inner",
+   "expect": {
+    "apply": [
+     {
+      "option": "o14",
+      "value": "inner"
+     }
+    ]
+   }
+  },
+  {
+   "request": "bevel 2",
+   "expect": {
+    "apply": [
+     {
+      "option": "o15",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "Appearance font family rounded",
+   "expect": {
+    "apply": [
+     {
+      "option": "o33",
+      "value": "rounded"
+     }
+    ]
+   }
+  },
+  {
+   "request": "Tone shade -0.1",
+   "expect": {
+    "apply": [
+     {
+      "option": "o35",
+      "value": -0.1
+     }
+    ]
+   }
+  },
+  {
+   "request": "Send colour green",
+   "expect": {
+    "apply": [
+     {
+      "option": "o46",
+      "value": "#008000"
+     }
+    ]
+   }
+  },
+  {
+   "request": "Send text colour white",
+   "expect": {
+    "apply": [
+     {
+      "option": "o47",
+      "value": "#ffffff"
+     }
+    ]
+   }
+  },
+  {
+   "request": "outline offset 2",
+   "expect": {
+    "apply": [
+     {
+      "option": "o25",
+      "value": 2
+     }
+    ]
+   }
+  },
+  {
+   "request": "make the send button blue",
+   "expect": {
+    "chips_include": [
+     "o2",
+     "o36",
+     "o46"
+    ]
+   }
+  },
+  {
+   "request": "rounder",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o32",
+     "o38"
+    ]
+   }
+  },
+  {
+   "request": "bigger",
+   "expect": {
+    "chips_include": [
+     "o21",
+     "o20",
+     "o34"
+    ]
+   }
+  },
+  {
+   "request": "change the icon",
+   "expect": {
+    "chips_include": [
+     "o30",
+     "o29"
+    ]
+   }
+  },
+  {
+   "request": "more shadow",
+   "expect": {
+    "chips_include": [
+     "o13",
+     "o39"
+    ]
+   }
+  },
+  {
+   "request": "no border",
+   "expect": {
+    "chips_include": [
+     "o9",
+     "o44"
+    ]
+   }
+  },
+  {
+   "request": "text white",
+   "expect": {
+    "chips_include": [
+     "o18",
+     "o37",
+     "o47"
+    ]
+   }
+  },
+  {
+   "request": "make it stand out",
+   "expect": {
+    "chips_include": [
+     "o46",
+     "o2",
+     "o13",
+     "o1"
+    ]
+   }
+  },
+  {
+   "request": "less heavy",
+   "expect": {
+    "chips_include": [
+     "o3",
+     "o43",
+     "o31"
+    ]
+   }
+  },
+  {
+   "request": "circle",
+   "expect": {
+    "chips_include": [
+     "o19",
+     "o32",
+     "o38"
+    ]
+   }
+  },
+  {
+   "request": "make it look like the Messenger send button",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "bouncy when pressed",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a rocket picture",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "green and round",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make the send button sparkle",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "put the send button on the left",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "more fun",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "add a mic button next to it",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "make it pulse while the agent is typing",
+   "expect": {
+    "hand_over": true
+   }
+  },
+  {
+   "request": "rocket emoji instead of the arrow",
+   "expect": {
+    "hand_over": true
+   }
+  }
+ ]
+}

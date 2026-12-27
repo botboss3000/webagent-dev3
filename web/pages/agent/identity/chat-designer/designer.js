@@ -34,6 +34,7 @@ import {ART_FIELDS, COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
 import {createContentBoard} from './content-board.js';
 import {createAsk} from './designer-ask.js';
+import {matchRequest} from './designer-matcher.js';
 import {csrf} from '../../../../shell/api.js';
 import {dropArrangement, lookOnly, pickStyle, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
 import {LAYOUT_SAVED} from '../widget-layout.js';
@@ -204,10 +205,15 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     csrf,
     unlockSeconds: () => askInfo?.unlock_seconds,
     about: (part, sub) => askAbout(part, sub),
+    // The settings matcher reads the same options Options shows, valued as the sample shows them (Common layer).
+    match: (part, sub, text) => matchRequest(text, {part, sub, groups: partOptions(part, web.inherited, sub, extras()),
+      now: option => getAt(effective?.components?.[option.component]?.common || {}, option.path)}),
+    designer: () => askInfo?.available === true,
   });
-  // The app's Designer (GET /designer): {available, unlock_seconds}. Without one there is no Ask tab.
+  // GET /designer: {available, matcher, unlock_seconds}. The Ask tab shows when either the Designer takes requests or
+  // the page's matcher may run (every signed-in non-guest); without both there is no Ask tab.
   let askInfo = null;
-  Promise.resolve(designer).then(info => { askInfo = info?.available ? info : null; if (askInfo) popover.refresh(); }, () => {});
+  Promise.resolve(designer).then(info => { askInfo = info?.available || info?.matcher ? info : null; if (askInfo) popover.refresh(); }, () => {});
   // What the Designer is told about the clicked element, from the draft on screen (design decision 13).
   const leaves = (tree, keep, path = [], out = {}) => {
     for (const [key, value] of Object.entries(tree && typeof tree === 'object' && !Array.isArray(tree) ? tree : {})) {
