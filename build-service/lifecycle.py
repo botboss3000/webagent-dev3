@@ -436,20 +436,19 @@ def install_nightly_tests(value,service_dir,owner,unit_root="/etc/systemd/system
         "ExecStart=/usr/bin/python3 -I "+str(Path(service_dir)/"buildctl.py")+" nightly-tests\nNice=19\nIOSchedulingClass=idle\nTimeoutStartSec=9h\n"),
         base+".timer":("[Unit]\nDescription=Run the listed opt-in test groups nightly\n\n[Timer]\nOnCalendar=*-*-* 02:40:00\nRandomizedDelaySec=15min\nPersistent=true\n\n"
         "[Install]\nWantedBy=timers.target\n")}
- # The daily docs reviewer run asks the broker to queue one launch; the app starts the chat.
- docs=base.replace("opt-in-tests","docs-review")
- texts[docs+".service"]=("[Unit]\nDescription=Ask the broker to queue the daily docs reviewer run\nAfter=docker.service\n\n"
-  "[Service]\nType=oneshot\nUser="+owner+"\nEnvironment=WEBAGENT_BUILD_CONFIG="+config+"\n"
-  "ExecStart=/usr/bin/python3 -I "+str(Path(service_dir)/"buildctl.py")+" docs-daily\nNice=19\nTimeoutStartSec=10min\n")
- texts[docs+".timer"]=("[Unit]\nDescription=Queue the daily docs reviewer run\n\n[Timer]\nOnCalendar=*-*-* 05:20:00\nRandomizedDelaySec=15min\nPersistent=true\n\n"
-  "[Install]\nWantedBy=timers.target\n")
  changed=False
  for name,text in texts.items():
   unit=Path(unit_root)/name
   if unit.is_symlink():raise PermissionError("Opt-in test unit symlink")
   if not unit.exists() or unit.read_text()!=text:unit.write_text(text);unit.chmod(0o644);changed=True
  if changed:run(["systemctl","daemon-reload"],check=True)
- for timer in (base,docs):run(["systemctl","enable","--now",timer+".timer"],check=False)
+ run(["systemctl","enable","--now",base+".timer"],check=False)
+ # The daily docs reviewer run is retired: take away the timer an earlier install wrote.
+ old=[Path(unit_root)/(base.replace("opt-in-tests","docs-review")+kind)for kind in (".timer",".service")]
+ if any(unit.exists()for unit in old):
+  run(["systemctl","disable","--now",old[0].name],check=False)
+  for unit in old:unit.unlink(missing_ok=True)
+  run(["systemctl","daemon-reload"],check=True);changed=True
  return {"timer":base+".timer","changed":changed}
 # Broker install safety (build-service/README.md "Install trial, stacking and automatic rollback"): a trial run of the
 # new broker before the swap, stacking over another open task's uncommitted install, and the automatic revert rules.
@@ -1544,7 +1543,7 @@ def install_effects(value,config_path):
  that this lists every path it writes."""
  instance=value["instance"];config=Path(config_path);units=Path(UNIT_ROOT);install_root=Path(value["install_root"])
  state=Path(value["state_root"]);board="webagent-board-"+instance+".service"
- nightly="webagent-"+("dev"if instance=="development"else instance);timers=(nightly+"-opt-in-tests.timer",nightly+"-docs-review.timer")
+ nightly="webagent-"+("dev"if instance=="development"else instance);timers=(nightly+"-opt-in-tests.timer",)
  restored=[(config,"broker config"),(config.with_name("build-service.previous.json"),"the config before this install"),
   (units/("webagent-build-"+instance+".service"),"broker unit"),
   (units/("webagent-boot-"+instance+".service.d")/BOOT_PIN,"boot host release pin, when present"),
@@ -1560,6 +1559,7 @@ def install_effects(value,config_path):
  kept=[(config.parent/"history/*.json","each config this install replaced, named by its sha256"),
   (config.with_name(config.name+".before-drop-*"),"dated copy when the install drops retired keys"),
   (state/INSTALL_QUEUE,"install queue"),(state/"coordination/events-spool/*.json","steward events"),
+  (units/(nightly+"-docs-review.*"),"retired nightly unit, removed when an earlier install left one"),
   (install_root/"merged","stacked copies folder (0755)"),(install_root/"merged/*","a tree's stacked copy"),
   (install_root/"trials/*.json","trial receipt"),(state/"coordination/install-trials/*","trial scratch, made and removed by the service account"),
   (state,"state folder: owner the service account, 0700"),(Path(value["workspace_root"]),"workspace folder, made when missing"),

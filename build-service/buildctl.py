@@ -116,19 +116,6 @@ def nightly_tests(request=None,now=time.time,sleep=time.sleep,root=None,groups=N
     return summary
 
 
-def docs_daily():
-    """Ask the broker for today's docs reviewer run, retrying for 5 minutes while it is unreachable (an install
-    restarts it). The one request ID a day makes asking again return the day's launch instead of queueing a second."""
-    arguments={"action":"docs_daily","request_id":"docs-daily-"+time.strftime("%Y%m%d")}
-    deadline=time.monotonic()+300
-    while True:
-        try:return call("build_work",arguments)
-        except OSError as error:
-            if time.monotonic()>=deadline:raise
-            print("broker unreachable ("+str(error)[:120]+"); retrying in 10 s",file=sys.stderr)
-            time.sleep(10)
-
-
 class BrokerRestarting(ConnectionResetError, RuntimeError):
     """The broker closed the connection without a reply. Also a RuntimeError, which this was before, so older
     handlers around call() still catch it."""
@@ -1205,7 +1192,6 @@ def main():
     shadow.add_argument("task",nargs="?");shadow.add_argument("--reason",default="")
     shadow.add_argument("--last",type=int,help="summary: only the most recent N releases")
     commands.add_parser("nightly-tests",help="run every listed opt-in group once on the published source and write the summary (the timer runs this)")
-    commands.add_parser("docs-daily",help="ask the broker to queue today's docs reviewer run on open docs follow-up issues (the timer runs this)")
     check=commands.add_parser("check",help="Run a durable task-scoped compile check without deployment")
     check.add_argument("task_id");check.add_argument("--expected",required=True)
     check.add_argument("--request-id",required=True)
@@ -1250,8 +1236,6 @@ def main():
         print(json.dumps(module.shadow_switch(CONFIG["state_root"],args.action,args.task,args.reason),sort_keys=True));return 0
     if args.command=="nightly-tests":
         summary=nightly_tests();print(json.dumps(summary,sort_keys=True));return 0 if summary["status"]!="failed"else 1
-    if args.command=="docs-daily":
-        print(json.dumps(docs_daily(),sort_keys=True));return 0
     if args.command=="check":
         if not 1<=args.timeout<=600:parser.error("--timeout must be between 1 and 600 seconds")
         if args.part and args.check not in("check","combined"):parser.error("--part goes with --check combined (or no --check)")

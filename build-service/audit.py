@@ -128,6 +128,8 @@ DISPUTE_RESULTS = ("stands", "withdrawn", "unproven", "user decides")
 # Statuses of a numbered finding that no longer hold its release.
 SETTLED_FINDINGS = ("withdrawn", "unproven", "allowed")
 GRAVE_HARMS = ("security", "data loss")
+# The status of a passed audit's small remark on a docs page; it holds nothing, the app files it as an issue.
+DOCS_REMARK = "docs remark"
 DISPUTE_HOLD = "the build auditor is checking a disputed finding; deployment held"
 SENT_BACK = "pre-build audit asked for changes. "
 FOLLOW_UPS = "pre-build audit passed with follow-ups that do not hold the release:"
@@ -997,6 +999,7 @@ class AuditStore:
             raise AuditError("only a passed pre-build audit may enter deployment")
         now = _now()
         with self.db:
+            self._keep_docs_remarks(audit_id)
             if late is None:  # no post-build stage any more: the audit is complete
                 self.db.execute("UPDATE audits SET state='complete',postbuild_verdict='skipped',job_id=COALESCE(?,job_id),"
                                 "updated_at=? WHERE id=?", (job_id, now, audit_id))
@@ -1009,6 +1012,21 @@ class AuditStore:
                 self._insert_launch(row, "postbuild", "post", late["agent_id"], late["message"], "launch", None, now,
                                     now + LATE_AUDIT_SECONDS, now + LATE_TRY_SECONDS)
         return self.snapshot(audit_id)
+
+    def _keep_docs_remarks(self, audit_id):
+        """Number the live release's small remarks on docs pages, so pending_feedback files each as an issue: the
+        builder may leave a remark that held nothing, and the page would stay wrong unnoticed."""
+        last = self.db.execute("SELECT id,findings FROM verdicts WHERE audit_id=? AND stage='pre' "
+                               "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
+        if last is None:
+            return
+        number = self.db.execute("SELECT COALESCE(MAX(number),0) FROM audit_findings WHERE audit_id=?",
+                                 (audit_id,)).fetchone()[0]
+        for position, item in enumerate(json.loads(last["findings"])):
+            if _unmet(item) and _harmless(item) and _docs_page(item["required_change"]):
+                number += 1
+                self.db.execute("INSERT INTO audit_findings(audit_id,number,verdict_id,position,status) "
+                                "VALUES(?,?,?,?,?)", (audit_id, number, last["id"], position, DOCS_REMARK))
 
     def late_brief(self, audit_id, message):
         """Store the brief of a waiting late audit; an empty one (unreadable draft) means it is never audited."""
@@ -1231,8 +1249,9 @@ class AuditStore:
             return None
         items = json.loads(last["findings"])
         findings, numbered = [], set()
-        for row in self.db.execute("SELECT * FROM audit_findings WHERE audit_id=? AND verdict_id=? ORDER BY number",
-                                   (audit_id, last["id"])):
+        for row in self.db.execute("SELECT * FROM audit_findings WHERE audit_id=? AND verdict_id=? AND status<>? "
+                                   "ORDER BY number",
+                                   (audit_id, last["id"], DOCS_REMARK)):
             item = items[row["position"]]
             numbered.add(row["position"])
             findings.append({
@@ -2831,6 +2850,12 @@ class AuditStore:
                 "f.issue_entry IS NULL ORDER BY v.created_at,f.number").fetchall():
             pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + str(row["number"]),
                             "labels": [FEEDBACK_LABEL], "issue_request": _late_issue(row)})
+        for row in self.db.execute(
+                "SELECT f.audit_id,f.number,f.position,v.findings,a.task_id,a.job_id FROM audit_findings f JOIN verdicts v "
+                "ON v.id=f.verdict_id JOIN audits a ON a.id=f.audit_id WHERE f.status=? AND f.issue_entry IS NULL "
+                "ORDER BY v.created_at,f.number", (DOCS_REMARK,)).fetchall():
+            pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + str(row["number"]),
+                            "labels": [FEEDBACK_LABEL], "issue_request": _docs_issue(row)})
         return pending
 
     def _feedback_text(self, feedback_id, cause, area):
@@ -2850,7 +2875,7 @@ class AuditStore:
 
     def feedback_filed(self, occurrence_id, issue_entry):
         """The app filed one pending occurrence as Issue entry `issue_entry`: link the record
-        on its first filing and mark the occurrence delivered. A late audit's fault (AUDIT#NUMBER) keeps its entry."""
+        on its first filing and mark the occurrence delivered. A numbered finding (AUDIT#NUMBER) keeps its entry."""
         if not isinstance(issue_entry, int) or isinstance(issue_entry, bool) or issue_entry < 1:
             raise AuditError("issue_entry must be a positive tracker entry number")
         late = re.match(r"^(aud-[0-9a-f]+)#([1-9][0-9]*)$", occurrence_id) if isinstance(occurrence_id, str) else None
@@ -3237,7 +3262,8 @@ class AuditStore:
         ids = [row["id"] for row in audits]
         marks = ",".join("?" * len(ids)) or "''"
         found = self.db.execute("SELECT f.verdict_id,f.contested_at,v.stage FROM audit_findings f JOIN verdicts v ON "
-                                "v.id=f.verdict_id WHERE f.audit_id IN (" + marks + ")", ids).fetchall() if ids else []
+                                "v.id=f.verdict_id WHERE f.status<>? AND f.audit_id IN (" + marks + ")",
+                                [DOCS_REMARK, *ids]).fetchall() if ids else []
         disputes = {"opened": len({row["verdict_id"] for row in found if row["contested_at"] is not None}),
                     **{result: 0 for result in DISPUTE_RESULTS}, "no answer": 0}
         for verdict in verdicts:
@@ -3473,7 +3499,7 @@ def auditor_spec(role, model=None, family=None):
 
 
 # The audit stages, in pipeline order; each has one auditor role in the live setting.
-AUDIT_STAGES = ("prebuild", "docs")  # postbuild and second are retired: ignored in the settings file
+AUDIT_STAGES = ("prebuild",)  # postbuild, second and docs are retired: ignored in the settings file
 
 
 def assignments(path):
@@ -3854,6 +3880,29 @@ def _late_issue(row):
     return request
 
 
+def _docs_page(change):
+    """The docs page a wanted change is about: the first file it names, when that is a page under docs/; else None."""
+    first = re.search(r"(?<![\w./-])(?:[\w.*-]+/)+[\w*-][\w.*-]*", change)
+    name = first.group(0).removeprefix("v3/").rstrip(".") if first else ""
+    return name if name.startswith("docs/") and name.endswith(".md") else None
+
+
+def _docs_issue(row):
+    """The tracker request for one small docs remark of a passed audit, each field inside the tracker's byte limits."""
+    item = json.loads(row["findings"])[row["position"]]
+    key, change = row["audit_id"] + "#" + str(row["number"]), item["required_change"]
+    job, page = str(row["job_id"] or ""), _docs_page(change)
+    tail = "\nAudit " + key + ", release job " + job + ". If the page is right by now, close the entry and say so."
+    return {
+        "action": "submit", "kind": "bug", "feature": "docs", "priority": "low",
+        "title": _cut_bytes(page + ": " + " ".join(change.split()), 200),
+        "symptom": _cut_bytes("The pre-build audit passed task " + str(row["task_id"]) + " with a remark on this page, and "
+                              "the release went live with it.\nWhat must change: " + change, 8000),
+        "evidence": _cut_bytes(item.get("evidence") or "", 8000 - len(tail.encode())) + tail,
+        "error_signature": "docs-remark:" + key,
+    }
+
+
 def _cut_bytes(text, limit):
     """Text cut to at most limit UTF-8 bytes, never inside a character."""
     return text if len(text.encode()) <= limit else text.encode()[:max(0, limit)].decode("utf-8", "ignore")
@@ -4114,13 +4163,9 @@ CREATE INDEX IF NOT EXISTS auditor_launches_status ON auditor_launches(status);
 """
 
 
-# Docs reviewer launches: a queue beside the audit tables that is tied to no audit and never holds a build.
+# The docs pages that describe a change, for the auditor's brief.
 import fnmatch as _fnmatch
-import json as _json
 import pathlib as _pathlib
-import sqlite3 as _sqlite3
-
-DOCS_LAUNCH_KINDS = ("release", "daily")
 
 
 def _docs_covers(page):
@@ -4149,113 +4194,3 @@ def docs_covering(changed_paths, docs_root):
         if any(_fnmatch.fnmatchcase(path, pattern) for path in paths for pattern in patterns):
             found.append("docs/" + page.relative_to(root).as_posix())
     return found
-
-
-def docs_review_message(kind, docs, paths, key):
-    """The first message for a docs reviewer chat: after a release, or the daily follow-up run."""
-    if kind == "daily":
-        return (
-            "You are the docs reviewer for WebAgent v3, on its daily run (" + key + "). Search the issue "
-            "tracker for open follow-up issues in the docs feature. Fix each in one docs-only broker task "
-            "(Markdown under docs/ only, never source, tests or prompts) and release it, then resolve the "
-            "issues it fixed. Follow the docs_audit skill: say what the feature does, why, its limits and "
-            "where the code is; no line numbers, pasted code or history. Do nothing when none are open."
-        )
-    # Repository-relative paths: the v3/ archive prefix names no real folder, and a harness model
-    # resolved it against its own chat folder instead of the published checkout.
-    paths = [p[3:] if p.startswith("v3/") else p for p in paths if isinstance(p, str)]
-    return (
-        "You are the docs reviewer for WebAgent v3. Release " + key + " has completed and changed: "
-        + ", ".join(paths[:40]) + ". These docs cover those paths: " + ", ".join(docs) + ". All paths "
-        "are relative to the published source; read them with the Codebase Admin file_read tool, never "
-        "a file reader of your own (it cannot see the repository). You never "
-        "hold or block a build and you edit nothing in this chat. For each doc, read it and the changed "
-        "code, then call docs_audit_verdict. Report only faults you confirmed in the code: text the code "
-        "contradicts, a file or symbol pointer in 'Where the code is' that no longer exists, or behaviour this "
-        "release changed that the doc describes and now leaves out. Search the open issues of the docs feature "
-        "first, then file one follow-up issue (feature docs) listing the faults not reported there. With none, "
-        "file nothing; name what you could not check in the verdict's reason."
-    )
-
-
-class DocsLaunchStore:
-    """Queue of docs reviewer launches the app delivers; one row per release job or day."""
-
-    def __init__(self, path):
-        self.db = _sqlite3.connect(str(path), check_same_thread=False)
-        self.db.row_factory = _sqlite3.Row
-        with self.db:
-            self.db.execute(
-                "CREATE TABLE IF NOT EXISTS docs_launches ("
-                "id TEXT PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, agent_id TEXT NOT NULL, "
-                "docs TEXT NOT NULL, paths TEXT NOT NULL, message TEXT NOT NULL, status TEXT NOT NULL, "
-                "session_id TEXT, model TEXT, created_at REAL NOT NULL, acknowledged_at REAL, "
-                "UNIQUE(kind, key))"
-            )
-            if "reason" not in {row[1] for row in self.db.execute("PRAGMA table_info(docs_launches)")}:
-                self.db.execute("ALTER TABLE docs_launches ADD COLUMN reason TEXT")
-
-    @staticmethod
-    def _view(row):
-        return {
-            "id": row["id"], "kind": row["kind"], "key": row["key"], "agent_id": row["agent_id"],
-            "docs": _json.loads(row["docs"]), "paths": _json.loads(row["paths"]),
-            "message": row["message"], "status": row["status"], "session_id": row["session_id"],
-            "model": row["model"], "created_at": row["created_at"], "reason": row["reason"],
-        }
-
-    def enqueue(self, kind, key, agent_id, docs, paths, message):
-        """Queue one launch; the same kind and key returns the existing row."""
-        if kind not in DOCS_LAUNCH_KINDS:
-            raise AuditError("docs launch kind must be release or daily")
-        if not isinstance(key, str) or not key or not isinstance(agent_id, str) or not agent_id.strip():
-            raise AuditError("a docs launch needs a key and the assigned docs agent id")
-        if not isinstance(message, str) or not message.strip():
-            raise AuditError("a docs launch needs the reviewer message")
-        row = self.db.execute("SELECT * FROM docs_launches WHERE kind=? AND key=?", (kind, key)).fetchone()
-        if row is None:
-            with self.db:
-                self.db.execute(
-                    "INSERT INTO docs_launches(id,kind,key,agent_id,docs,paths,message,status,created_at) "
-                    "VALUES(?,?,?,?,?,?,?,?,?)",
-                    ("docs-" + uuid.uuid4().hex[:12], kind, key, agent_id.strip(),
-                     _json.dumps(list(docs)), _json.dumps(list(paths)), message.strip(), "pending", _now()),
-                )
-            row = self.db.execute("SELECT * FROM docs_launches WHERE kind=? AND key=?", (kind, key)).fetchone()
-        return self._view(row)
-
-    def pending(self):
-        """Docs launches the app has not delivered yet, oldest first."""
-        rows = self.db.execute("SELECT * FROM docs_launches WHERE status='pending' ORDER BY created_at,id")
-        return [self._view(row) for row in rows]
-
-    def running(self):
-        """Started docs reviewer chats whose run has not been reported as ended."""
-        rows = self.db.execute("SELECT id,session_id FROM docs_launches WHERE status='launched' ORDER BY created_at,id")
-        return [{"id": row["id"], "session_id": row["session_id"]} for row in rows]
-
-    def end(self, launch_id, status, reason=""):
-        """Record how a started docs reviewer run ended: finished, or failed with its reason."""
-        if status not in ("finished", "failed") or not isinstance(reason, str):
-            raise AuditError("a docs launch ends finished or failed, with a text reason")
-        with self.db:
-            self.db.execute("UPDATE docs_launches SET status=?,reason=? WHERE id=? AND status='launched'",
-                            (status, reason[:500], launch_id))
-        row = self.db.execute("SELECT * FROM docs_launches WHERE id=?", (launch_id,)).fetchone()
-        if row is None:
-            raise AuditError("unknown docs launch")
-        return self._view(row)
-
-    def acknowledge(self, launch_id, session_id, model):
-        """Record the chat the app started for a pending launch."""
-        if not isinstance(session_id, str) or not session_id or not isinstance(model, str) or not model:
-            raise AuditError("a docs launch acknowledgement needs session_id and model")
-        with self.db:
-            changed = self.db.execute(
-                "UPDATE docs_launches SET status='launched',session_id=?,model=?,acknowledged_at=? "
-                "WHERE id=? AND status='pending'", (session_id, model, _now(), launch_id),
-            ).rowcount
-        row = self.db.execute("SELECT * FROM docs_launches WHERE id=?", (launch_id,)).fetchone()
-        if row is None or (not changed and row["status"] != "launched"):
-            raise AuditError("unknown or unacknowledgeable docs launch")
-        return self._view(row)

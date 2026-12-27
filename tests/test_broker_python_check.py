@@ -188,7 +188,7 @@ class ReleaseGateTests(unittest.TestCase):
         for name, tests in (("lifecycle.py", ["test_boot_supervisor"]),
                             ("artifact_prune.py", ["test_broker_events"]), ("docker_retention.py", ["test_broker_events"]),
                             ("buildctl.py", ["test_operator_identities"]),
-                            ("scheduler-defaults.json", ["test_docs_launches", "test_scheduler_memory_limits"]),
+                            ("scheduler-defaults.json", ["test_scheduler_memory_limits"]),
                             ("README.md", ["test_broker_python_check"]),
                             ("compiler.Dockerfile", ["test_compiler_mold", "test_scheduler_image_reuse"]),
                             ("ui-test.Dockerfile", ["test_begin_staging"])):

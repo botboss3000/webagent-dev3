@@ -654,7 +654,7 @@ check or a parallel UI release), `_note_slot_freed` notes the time and its close
 start pass adds its housekeeping, watcher, lock-wait and merge/precheck seconds; the next admitted
 release or merged group gets `start_gap` on its receipt (`after_job`, `seconds`, `steps` with
 `idle_before_queued` when it was queued after the slot freed and the rest as `other`,
-`closeout_seconds`, and `finish_steps`: the parts of `finish_to_free` — `docs_launch`, `audit`, `join_early`,
+`closeout_seconds`, and `finish_steps`: the parts of `finish_to_free` — `audit`, `join_early`,
 `publication_release`, `reconcile`, `lock_wait`, with the closeout in between), so a gap between releases
 explains itself. A release admitted once the previous one's status is final but before its runner thread
 freed the slot (12-21: 893778b6 after broker release 3b7a11e2) takes its gap from that job's `finished_at`
@@ -761,30 +761,6 @@ buildctl job JOB_ID     # test_group_result: each repetition, each test, failure
   `v3_opt_in_tests` (bounded, strict, no links), which feeds the Dashboard card and the
   administrator alert. The timer is written by the installer, which is the previous release's
   code, so it appears from the second install after this change.
-
-### Docs reviewer launches
-
-The docs reviewer (the agent in `config/system/build-audit.json` key `docs`) runs outside the
-audit state machine and never holds or blocks a build. Launches sit in their own queue,
-`docs-launches.sqlite` beside `audit.sqlite`, one row per release job or day.
-
-- **After a release:** when a release of any kind completes (full build, UI, ability or broker; audited or not), the broker lists the
-  docs pages whose `covers` front matter matches the release's changed code paths. Docs paths
-  never match. With matches it queues one `release` launch whose message asks the reviewer to
-  file one follow-up issue with the faults it confirmed in the code (stale or missing text, broken file and symbol
-  pointers) that no open issue reports yet, and nothing when there are none.
-- **Daily, off by default:** with `scheduler.docs_daily` false (default) the request below answers `skipped` with the
-  reason and queues nothing; the look after each release does not depend on it (#625: the reviewer has no tools to
-  edit or release docs). When true, `webagent-<instance>-docs-review.timer` (about 05:20, written by the installer
-  beside the opt-in test timer, so it appears from the second install) runs `buildctl docs-daily`.
-  That asks the broker (`build_work` `docs_daily`, local operator only) for one `daily` launch per
-  day. A broker that cannot be reached (an install restarts it) is asked again every 10 seconds for
-  up to 5 minutes; only then does the unit fail. Its message asks the reviewer to fix open docs follow-up issues in a docs-only release.
-- **Delivery:** the app's audit watcher polls `docs_pending`, starts the agent's chat and
-  acknowledges it with `docs_ack`. A launch that fails to start stays pending and is retried.
-  The page also lists started chats (`running`); the app reports how each run ended with
-  `docs_ended` (`finished`, or `failed` with its reason).
-  No docs agent assigned means nothing is queued.
 
 ### Worker container (stream D4, off by default)
 

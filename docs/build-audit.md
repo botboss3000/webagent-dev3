@@ -1,6 +1,6 @@
 ---
 status: living
-covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, abilities/Administrator/docs_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
+covers: build-service/audit.py, abilities/Administrator/prebuild_audit/**, crates/modules/configuration/src/build_audit.rs, config/system/build-audit.json, config/system/build-audit.settings.json
 summary: Broker-owned build audit pipeline — one Build Auditor (modes prebuild, dispute, postbuild) on a frontier model, versioned intent, test reviews, audit cards, tier rules, parked releases and the one park_after_minutes limit, feedback, shadow controls, send-backs and dispute results delivered to the builder chat, the late audit of a release no pre-build verdict judged, the report-only auditor and the performance tracker; the audit judges the requests the task list cites, later chat messages re-judge ask cards, the audit judges a fingerprint of the task's own change, the third send-back asks the user, and a builder may dispute numbered findings of a send-back
 ---
 
@@ -93,9 +93,9 @@ Tests: `tests/test_build_audit_wiring.py` `DeployHoldTests` (parking, resume, re
 
 Which stages are off today and what was measured: `docs/switched-off-build-features.md`, "Build auditors".
 
-Two stages are read from the live config `config/system/build-audit.json`: `prebuild` and `docs` (`AUDIT_STAGES` in `build-service/audit.py`). Each runs only while an agent is assigned to it; choosing **Off** under Auditors on the Builds page turns the build audit off. There is no separate on/off switch (the validator in `crates/modules/configuration/src/build_audit.rs` rejects the removed `enabled` key). The broker derives the stages with `stage_switches` from `assignments` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart. `_audit_applies` audits a build only while a pre-build auditor is assigned, so a docs-only setting keeps docs reviews but audits no build.
+One stage is read from the live config `config/system/build-audit.json`: `prebuild` (`AUDIT_STAGES` in `build-service/audit.py`). It runs only while an agent is assigned to it; choosing **Off** under Auditors on the Builds page turns the build audit off. There is no separate on/off switch (the validator in `crates/modules/configuration/src/build_audit.rs` rejects the removed `enabled` key). The broker derives the stages with `stage_switches` from `assignments` (`Broker._audit_stages` in `build-service/host.py`) at each audit step, so a change applies to the next release without a broker restart. `_audit_applies` audits a build only while a pre-build auditor is assigned.
 
-An unassigned pre-build stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict` to `skipped`, and `_audit_deploy_allowed` lets the release deploy without waiting; an unassigned docs stage is passed over in `_docs_release_launch`. The builder chat hears from the audit only when it must act: a send-back, a dispute result or the answer to a question about a finding (`builder_notes`, section 8.4b), and audit cards. A pass sends nothing. Older chats still draw a passed audit's notice as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
+An unassigned pre-build stage launches no auditor and leaves no verdict row, job mark or worker message: `AuditStore.skip_stage` only sets `prebuild_verdict` to `skipped`, and `_audit_deploy_allowed` lets the release deploy without waiting. The builder chat hears from the audit only when it must act: a send-back, a dispute result or the answer to a question about a finding (`builder_notes`, section 8.4b), and audit cards. A pass sends nothing. Older chats still draw a passed audit's notice as a "From the build auditor" card (`audit_notice` in `web/chat/messages/row-kinds.js`, `notice-rows.js`). Tests: `tests/test_build_audit_switches.py`, `tests/test_build_audit_wiring.py`, `web/chat/messages/row-kinds.test.mjs`, `web/admin/pages/builds/builds.browser.test.mjs`.
 
 ## Late audit
 
@@ -420,22 +420,20 @@ Tests: `tests/test_build_audit.py` (`ShadowControlTests`).
 ### 8.1 Auditor assignments — Current
 
 The live setting `config/system/build-audit.json` holds agent ids. The broker reads only
-`prebuild`, `report`, `docs`, `steward` and `auditor`. An empty string means that role is
+`prebuild`, `report`, `steward` and `auditor`. An empty string means that role is
 unassigned ("Unassigned stages"); with no pre-build auditor assigned no release is held and
-builds run unaudited. Old `postbuild` and `second` keys are still accepted by the validator
-and ignored. The docs role only drives docs reviewer launches (see
-"Docs reviewer launches"). Two optional keys hold no release: `report` (the report-only
+builds run unaudited. Old `postbuild`, `second` and `docs` keys are still accepted by the validator
+and ignored. Two optional keys hold no release: `report` (the report-only
 auditor) and `steward` (Broker Steward); a third, `auditor`, is the agent the Builds page
 remembers for the Build Auditor, and nothing runs from it. `config/system/build-audit.settings.json`
-has a descriptor for `docs` only (`build_audit.docs`, type `agent_id`); the other keys are
-excluded with a reason, so All Settings and the configuration composer cannot turn Blocking on. The file saves through the admin configuration API
+has no descriptors; every key is excluded with a reason, so All Settings and the configuration composer cannot turn Blocking on. The file saves through the admin configuration API
 (`GET/PUT /api/v3/admin/configuration/build_audit`) with a digest fence; its validator
 is `crates/modules/configuration/src/build_audit.rs`.
 
 Administrator → Builds has a collapsed **Auditors** section. Its heading shows how many of its
-three entries are on and the saved choice for build audits, and "Unsaved changes" until Save.
-It holds the **Build Auditor** (one agent) with **Off**, **Report only** and **Blocking**, the
-Docs auditor and the Broker Steward. Off empties `prebuild` and `report`; Report only sets
+two entries are on and the saved choice for build audits, and "Unsaved changes" until Save.
+It holds the **Build Auditor** (one agent) with **Off**, **Report only** and **Blocking**, and
+the Broker Steward. Off empties `prebuild` and `report`; Report only sets
 `report`; Blocking sets `prebuild`. Each keeps the agent in `auditor`, which nothing runs from. A file with both `prebuild` and `report`
 shows as Blocking. The agent shown is the active key's; `auditor` is shown only while Off. An
 agent without the ability its entry needs gets a warning that does not block saving. All entries
@@ -454,7 +452,7 @@ until the intent is frozen. `build_work finish` snapshots the raw user messages 
 task list supplied by the server (never model-typed text) and freezes intent version 1
 before build admission; the audit database lives in the broker work directory.
 
-Auditor launches go through a launch queue in that database. Each launch names its `mode` (`LAUNCH_MODES`: `prebuild`, `dispute` or `postbuild` for the late audit; a docs launch has none), which the app switches the auditor chat to. A small app watcher
+Auditor launches go through a launch queue in that database. Each launch names its `mode` (`LAUNCH_MODES`: `prebuild`, `dispute` or `postbuild` for the late audit), which the app switches the auditor chat to. A small app watcher
 (`crates/modules/administration/host/api/audit_watch.rs`) polls the broker every five
 seconds through `v3_build_audit`, opens a session with the assigned agent, sends the
 auditor message built by `audit.auditor_message` (role, raw request, frozen criteria,
@@ -552,8 +550,14 @@ entry with `feedback_filed`, which links the record (`link_feedback`) on its fir
 filing and marks the occurrence delivered (table `feedback_deliveries`). A filing that
 fails stays pending and is retried on the next poll.
 
+**Small docs remarks.** A passed audit may leave a remark that a docs page needs a correction. It holds nothing, so when
+the release goes live the broker numbers each such remark of the audit's last pre-build verdict (`_keep_docs_remarks`,
+status `docs remark`) and `pending_feedback` returns it as one low-priority issue of the feature `docs` (signature
+`docs-remark:AUDIT#N`), filed once like a late audit's fault. A remark counts when the first file its required change
+names is a page under `docs/` (`_docs_page`); a change that starts with code stays with the builder only.
+
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
-(`pending` feedback and `feedback_filed`).
+(`pending` feedback and `feedback_filed`), `tests/test_docs_remarks.py`.
 
 ### 8.4b Send-backs and dispute results in the builder chat — Current
 
@@ -676,39 +680,6 @@ Tests: `tests/test_build_audit.py` (`TrackerTests`, `DisputeTests`), `performanc
 - Shadow deterministic controls are then recorded for the change: all four controls
   stay untriggered and agree with the `pass` verdict.
 
-## Docs reviewer launches
-
-The docs reviewer is a separate agent (the `docs` role) that runs outside the audit state
-machine and never holds or blocks a build. After a release of any kind completes, the broker finds
-the docs pages whose `covers` front matter matches the release's changed code paths and queues
-one launch asking the reviewer to file one follow-up issue with the faults it confirmed in the code
-(stale or missing text, broken file and symbol pointers) that no open issue reports yet, and nothing
-when there are none. The daily run is switched off (`scheduler.docs_daily`, default false; the timer's request then
-answers `skipped`). When it is on, a daily timer queues one more launch that asks the reviewer to
-fix open docs follow-up issues in a docs-only release; its request is retried for up to 5 minutes
-while the broker is restarting. Launches use their own queue, not the
-audit tables, so an audit never waits on them; with no docs agent assigned nothing is queued.
-The app starts the reviewer's chat from that queue and reports how its run ended (`docs_ended`,
-`report_ended_docs_review`): `finished`, or `failed` with the reason. A failed run, such as an
-expired model login, is also filed as an issue, because no release waits for it.
-
-Tests: `tests/test_docs_launches.py` (covering-doc matching, the launch queue, the release
-and daily messages, the daily timer and its retry).
-
-Limits:
-
-- Only pages with `covers` front matter trigger a launch.
-- It repeats, after the release, what the pre-build auditor now checks before it ("Docs check before a release").
-- `docs_audit_verdict` checks the decision's shape and returns it. Nothing stores or
-  forwards it, so the verdict lives only in the reviewer's chat, and its `follow_ups` are
-  not filed by themselves: the reviewer files the follow-up issue with `issue_write`, which
-  needs the Issue Reporting ability.
-- The `docs_audit` ability itself is read-only. The daily run asks the reviewer to edit docs,
-  release them and resolve issues, which also needs the Codebase Admin file tools, the Host
-  Admin `build_work` tool and Issue Reporting on the docs agent. Nothing checks for them.
-- The reviewer runs on whatever model its agent's roster gives it. `DOCS_AUDITOR_MODEL`
-  (Haiku 5.5 at low effort) is the recommended model; nothing applies it.
-
 ## How critical the pre-build audit is
 
 The `prebuild` mode and the `prebuild_audit` skill ask the auditor to judge the requests and then to try to break the change: read every diff, follow what uses the changed code, and walk failures, concurrency, access, data loss and cost. The brief's "Guides for this change" (`review_guides`, `REVIEW_GUIDES`) lists the project guides that fit the changed paths. With `file` (and `from_line`) the task view returns any finished source file of the unreleased draft (`Broker._audit_draft_file`), because the checkout still holds the released version; paths outside the task's tree and inspection data are refused, and no link is ever followed (`_audit_read_inside` opens each folder from the one before it, because the broker reads as root and a builder can change its draft meanwhile).
@@ -719,7 +690,7 @@ The brief's "Docs that describe the changed code" (`docs_section`) names up to 1
 
 ## Docs check before a release
 
-The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up. The rules are in the `prebuild_audit` skill, "Checking the docs".
+The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up, filed as an issue once the release is live (8.4 "Small docs remarks"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs".
 
 Limits: a page without `covers` is not named, so the auditor only finds it by searching. A builder who releases a doc separately, or leaves a page alone that seems to need an edit, says so in a recorded decision or the evidence. A late audit gets the same list but reports only proven harm.
 
@@ -738,16 +709,14 @@ Tests: `tests/test_build_audit_wiring.py` (`ReportOnlyTests`).
 
 ## Where the code is
 
-- `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls; `DocsLaunchStore`, `docs_covering`, `docs_review_message`; disputes: `dispute_claims`, `check_dispute`, `open_dispute`, `ask_about_findings`, `check_results`, `record_dispute`, `settle_dispute`, `end_dispute`, `builder_text`, `undelivered_notes`, `dispute_message`
-- `build-service/host.py`: `_audit_begin`, `_audit_queue_wait`, `_audit_operator_view`, `_docs_release_launch`, `docs_daily_request`; disputes: `_audit_dispute_request`, `_audit_dispute`, `_audit_dispute_result`, `_audit_quote_found`, `_audit_builder_notes`, `_audit_hold_clock`, `_audit_gate`
-- `build-service/lifecycle.py`: `install_nightly_tests` (the daily docs timer)
-- `build-service/buildctl.py`: the `docs-daily` command; `audit_command`, `audit_exit`
-- `crates/modules/administration/host/api/audit_watch.rs`: `start_docs_launch`, `open_auditor_chat`, `enter_mode`, `settle_closed_card`, `deliver_builder_note`
+- `build-service/audit.py`: the audit store, verdict recording, deploy gate and shadow controls; `docs_covering`, `_keep_docs_remarks`, `_docs_page`, `_docs_issue`; disputes: `dispute_claims`, `check_dispute`, `open_dispute`, `ask_about_findings`, `check_results`, `record_dispute`, `settle_dispute`, `end_dispute`, `builder_text`, `undelivered_notes`, `dispute_message`
+- `build-service/host.py`: `_audit_begin`, `_audit_queue_wait`, `_audit_operator_view`; disputes: `_audit_dispute_request`, `_audit_dispute`, `_audit_dispute_result`, `_audit_quote_found`, `_audit_builder_notes`, `_audit_hold_clock`, `_audit_gate`
+- `build-service/buildctl.py`: `audit_command`, `audit_exit`
+- `crates/modules/administration/host/api/audit_watch.rs`: `file_feedback`, `open_auditor_chat`, `enter_mode`, `settle_closed_card`, `deliver_builder_note`
 - `abilities/Administrator/prebuild_audit/runner.py`: `respond`, `dispute_results`
 - `src/ability_plugins.rs`: `forward_verdict`, `dispute_request`
-- `abilities/Administrator/docs_audit/runner.py`: `respond`, `check`
-- `crates/modules/configuration/src/build_audit.rs`: `ROLES`, `DOCS_AUDITOR_MODEL`, `validate`
-- `config/system/build-audit.json`: the auditor assignments, including the `docs` role
-- `config/system/build-audit.settings.json`: the setting descriptor of the `docs` role (section 8.1)
+- `crates/modules/configuration/src/build_audit.rs`: `OPTIONAL_ROLES`, `validate`
+- `config/system/build-audit.json`: the auditor assignments
+- `config/system/build-audit.settings.json`: why no key is offered in All Settings (section 8.1)
 - `web/admin/pages/builds/builds.js`: the Auditors section of the Builds page
 - `web/admin/pages/builds/auditor-setting.js`: `readAuditor`, `writeAuditor`, the Build Auditor's choices

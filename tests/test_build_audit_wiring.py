@@ -62,7 +62,7 @@ class AssignmentTests(unittest.TestCase):
         self.path.write_text(json.dumps({"prebuild": " agent-pre ", "postbuild": "", "second": "agent-2"}))
         self.assertEqual(
             audit.assignments(self.path),
-            {"prebuild": "agent-pre", "docs": None},  # postbuild and second are retired and ignored
+            {"prebuild": "agent-pre"},  # postbuild, second and docs are retired and ignored
         )
 
 

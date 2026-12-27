@@ -18621,48 +18621,6 @@ class Broker:
                           current.get(name, (0, b""))[1].decode("utf-8", "replace")))
         return files
 
-    def _docs_store(self):
-        """The queue of docs reviewer launches, opened on first use beside the audit database."""
-        if getattr(self, "_docs", None) is None:
-            self._docs = audit_sibling().DocsLaunchStore(self.work_dir / "docs-launches.sqlite")
-        return self._docs
-
-    def _docs_release_launch(self, job):
-        """Queue a docs review for the docs covering a completed release's code paths; it never holds the build."""
-        try:
-            config = self._audit_config()
-            if not config:
-                return
-            agent = config.get("docs")
-            if not agent:
-                return
-            module = audit_sibling()
-            paths = [p for p in job.get("changed_paths") or [] if isinstance(p, str)]
-            docs = module.docs_covering(paths, SOURCE / "docs")
-            if docs:
-                message = module.docs_review_message("release", docs, paths, job["job_id"])
-                self._docs_store().enqueue("release", job["job_id"], agent, docs, paths, message)
-        except Exception as error:
-            broker_log("docs review launch failed: " + type(error).__name__)
-
-    def docs_daily_request(self, args, trusted):
-        """Queue the daily docs reviewer run once per request_id (the local operator's timer sends one a day)."""
-        if set(args) - {"action", "request_id"}:
-            raise ValueError("docs_daily takes request_id")
-        if trusted.get("local_caller") is not True:
-            raise PermissionError("The daily docs review requires the local operator")
-        key = args.get("request_id")
-        if not isinstance(key, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", key):
-            raise ValueError("Stable docs_daily request ID required")
-        if CONFIG.get("scheduler", {}).get("docs_daily", False) is not True:
-            return {"status": "skipped", "reason": "the daily docs run is switched off (scheduler.docs_daily); "
-                                                   "the look at the docs after each release stays on"}
-        agent = (self._audit_config() or {}).get("docs")
-        if not agent:
-            return {"status": "skipped", "reason": "no docs auditor is assigned"}
-        message = audit_sibling().docs_review_message("daily", [], [], key)
-        return {"status": "queued", "launch": self._docs_store().enqueue("daily", key, agent, [], [], message)}
-
     def _audit_start_job(self, job):
         """Make sure an audited job's pre-build auditor was opened (finish normally did it while queueing)."""
         audit_id = job.get("audit_id")
@@ -19211,19 +19169,6 @@ class Broker:
                 raise ValueError("Steward event log unavailable")
             self._steward_run_chat_add(args["session_id"])  # first: a run is never recorded without its limits
             return {"launch": self.events.launched_run(args["launch_id"], args["session_id"], sent)}
-        if action == "docs_pending":
-            if set(args) - {"action"}:
-                raise ValueError("docs_pending takes no arguments")
-            return {"launches": self._docs_store().pending(), "running": self._docs_store().running()}
-        if action == "docs_ended":
-            if set(args) - {"action", "launch_id", "status", "reason"}:
-                raise ValueError("docs_ended takes launch_id, status and an optional reason")
-            return {"launch": self._docs_store().end(args.get("launch_id"), args.get("status"), args.get("reason") or "")}
-        if action == "docs_ack":
-            if set(args) - {"action", "launch_id", "session_id", "model"}:
-                raise ValueError("docs_ack takes launch_id, session_id and model")
-            return {"launch": self._docs_store().acknowledge(
-                args.get("launch_id"), args.get("session_id"), args.get("model"))}
         if action == "metrics":
             if set(args) - {"action", "window_days"}:
                 raise ValueError("metrics takes window_days")
@@ -19863,7 +19808,6 @@ class Broker:
         if name=="build_service_sidekick":
             return self.sidekick_switch(trusted,args)
         if name=="build_work"and args.get("action")=="test_group":return self.test_group_request(args,trusted,workspace)
-        if name=="build_work"and args.get("action")=="docs_daily":return self.docs_daily_request(args,trusted)
         if name=="build_work"and args.get("action")=="ui_waivers":return self.set_ui_waivers(args,trusted,workspace)
         if name=="build_work"and args.get("action")=="check":
             # The operator entry (buildctl check, broker-cycle): every argument cargo_request takes, parts included
@@ -22053,10 +21997,8 @@ class Broker:
             job.setdefault("phase_history", []).append(
                 {"phase": "finished", "at": job["finished_at"]})
             self._save(job)
-        if job.get("status") == "completed":
-            self._docs_release_launch(job)
-            if job.get("audit_id"):
-                self._audit_released(job)
+        if job.get("status") == "completed" and job.get("audit_id"):
+            self._audit_released(job)
         if self._closes_itself(job):
             self._closeout_in_publication(job)
 
@@ -22445,9 +22387,6 @@ class Broker:
                 job.setdefault("phase_history", []).append({"phase": "finished", "at": job["finished_at"]})
                 self._save(job)
             mark = time.monotonic()
-            if job["status"] == "completed" and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
-                self._docs_release_launch(job)
-            mark = self._finish_step(job, "docs_launch", mark)
             if job["status"] == "completed" and job.get("audit_id") and job["operation"] in ("deploy", "build_deploy", "ui_deploy", "plugin_deploy"):
                 self._audit_released(job)
             self._finish_step(job, "audit", mark)
@@ -22771,7 +22710,6 @@ class Broker:
             if any(record.get("status") in ("approved", "running") for record in self.production.records()):
                 return "a production release"
             if (self.audit.pending_launches() or self.audit.running_launches() or any(self._report_pending())
-                    or self._docs_store().pending() or self._docs_store().running()
                     or (self.events is not None and self.events.pending_runs())):
                 return "an auditor or Steward chat"
         if not self.deploy_lock.acquire(blocking=False):  # RLock.locked() needs Python 3.14
@@ -22917,7 +22855,7 @@ SLEEP_UPKEEP_MINUTES = 3
 SLEEP_SETTLE_SECONDS = 1
 # What the app reads by itself all day (audit_watch.rs, supply_chain.rs, host_admin.rs production_watch): no sign that
 # anybody uses the broker. The Builds page shares v3_build_dashboard; its next read wakes a sleeping broker.
-PASSIVE_REQUESTS = frozenset(("v3_build_audit.pending", "v3_build_audit.docs_pending", "v3_build_audit.steward_pending",
+PASSIVE_REQUESTS = frozenset(("v3_build_audit.pending", "v3_build_audit.steward_pending",
                               "v3_build_audit.later_messages", "v3_production.list", "v3_supply_chain", "v3_opt_in_tests",
                               "v3_build_dashboard"))
 # Read-only operations an operator caller may share with an identical in-flight request.

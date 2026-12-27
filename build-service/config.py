@@ -151,7 +151,7 @@ def scheduler_defaults():
 # release login runs the checkout's buildctl): dropping it in the same release broke every operator call 12-20.
 IGNORED_KEYS=("gate_container","code_index_ledger_max_bytes")
 IGNORED_SCHEDULER_KEYS=("failure_grace_seconds","note_ttl_seconds","orphan_release_seconds","documentation_review_order",
-    "post_deployment_indexing")
+    "post_deployment_indexing","docs_daily")
 def ignored_keys(value):
  """The accepted but unread keys an installation config sets, as dotted names, for a startup warning (no removal)."""
  scheduler=value.get("scheduler")if isinstance(value,dict)and isinstance(value.get("scheduler"),dict)else{}
@@ -316,7 +316,6 @@ def validate(value,newer_keys=()):
  policy["steward"]=steward
  # Merged releases (build-service/README.md "Merged releases"): off unless exactly true; 1 member turns merging off too.
  if type(policy.get("merge_queued_releases",False))is not bool:raise ValueError("Invalid scheduler policy: merge_queued_releases")
- if type(policy.get("docs_daily",False))is not bool:raise ValueError("Invalid scheduler policy: docs_daily")
  if type(policy.get("early_confined",False))is not bool:raise ValueError("Invalid scheduler policy: early_confined")
  if type(policy.get("merge_precheck",False))is not bool:raise ValueError("Invalid scheduler policy: merge_precheck")
  if type(policy.get("merge_same_files",True))is not bool:raise ValueError("Invalid scheduler policy: merge_same_files")

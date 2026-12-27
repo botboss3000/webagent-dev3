@@ -456,9 +456,9 @@ class RetiredStageTests(unittest.TestCase):
         path = Path(self.temp.name) / "build-audit.json"
         path.write_text(json.dumps({"prebuild": "", "postbuild": "agent-post", "second": "agent-2", "docs": ""}))
         self.assertIsNone(audit.assignments(path))  # nothing that still exists is assigned
-        self.assertEqual(audit.stage_switches(path), {"prebuild": False, "docs": False})
+        self.assertEqual(audit.stage_switches(path), {"prebuild": False})
         path.write_text(json.dumps({"prebuild": "agent-pre", "postbuild": "agent-post", "second": "agent-2"}))
-        self.assertEqual(audit.assignments(path), {"prebuild": "agent-pre", "docs": None})
+        self.assertEqual(audit.assignments(path), {"prebuild": "agent-pre"})
 
     def test_a_post_or_second_verdict_outside_a_late_audit_is_refused(self):
         aid = self.store.create_audit("task-v", "s", None, ["docs/a.md"], "x")["id"]
