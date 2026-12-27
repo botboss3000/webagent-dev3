@@ -546,6 +546,15 @@ class BrokerSideTests(unittest.TestCase):
         with patch.dict(self.host.CONFIG, {"install_root": str(install_root), "service_dir": "/releases/r0"}):
             self.host.Broker._install_watch(broker)
             self.assertFalse((root / lifecycle.ROLLBACK_REQUEST).exists())
+        # #789: the same broker files installed again (same release id, later install) whose own release fails again
+        # is a new install: it is asked for again, not taken as answered by the earlier revert.
+        (install_root / "install-lineage.json").write_text(json.dumps([{"release": "r1", "tree": "tx", "at": 2000.0}]))
+        broker.jobs["j2"] = {**release_job("task-x", operation="host_service_deploy", status="failed", at=2100.0), "effects_started": True}
+        with patch.dict(self.host.CONFIG, {"install_root": str(install_root), "service_dir": "/releases/r1"}):
+            self.host.Broker._install_watch(broker)
+            request = json.loads((root / lifecycle.ROLLBACK_REQUEST).read_text())
+            self.assertEqual((request["release"], request["installed_at"]), ("r1", 2000.0))
+            self.assertEqual(len(notes), 2)
 
     def test_queued_behind_lists_only_what_starts_first(self):
         """12-20 032cee7c: a broker install's release was shown queued behind older jobs it starts before."""

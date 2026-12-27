@@ -2543,7 +2543,7 @@ install again). An install whose task committed is never reverted, and nothing b
   numbers removed), no release failed that way in the same window before the install, and the
   newest release of the same operation that ran that stage before the install passed it.
 
-The broker writes the request once per running release (`<state_root>/coordination/broker-rollback.json`,
+The broker writes the request once per install, its release and `installed_at` (`<state_root>/coordination/broker-rollback.json`,
 with per-task `advice`) and notes those tasks. The host helper looks every 30 s
 (`Helper.auto_revert`): only when the request names the running broker and a supervised
 `broker_install` installed it, and still so after it takes the install lock (an install that finished
@@ -2555,7 +2555,8 @@ left behind (a failed resume, or the helper stopped in between) is resumed on ev
 helper start. The answer goes to `broker-rollback.done.json`, owned like its folder so the broker reads it; the
 helper reaches that folder without following a link, writes the answer under a fresh name and renames it into place,
 and answers a request that is not one regular file of the folder's owner (a link or a pipe) as invalid and removes it:
-the broker never asks again for the same running release, so a revert that cannot run (for example an
+the broker never asks again for the same install (a later install of the same broker files, same release id, is a
+new install and is asked for again, #789), so a revert that cannot run (for example an
 install not made by the helper, `MANUAL_INSTALL`) is reported once and left to an operator. The helper's
 notes give the real outcome: reverted with the health test passed or failed, not reverted and why, and a
 broker still drained when the resume failed. The install it reverts is the one that brought the running

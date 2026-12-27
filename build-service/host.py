@@ -9918,8 +9918,9 @@ class Broker:
     def _install_watch(self):
         """Ask the host helper to revert the running broker install when lifecycle.rollback_due finds an install of its
         chain broken or never released (build-service/README.md "Install trial, stacking and automatic rollback"): write
-        the request once per running release and note the tasks. A request the helper already answered for this release
-        (broker-rollback.done.json, reverted or not) is never repeated; the helper's note carries that outcome."""
+        the request once per install and note the tasks. A request the helper already answered for this install
+        (broker-rollback.done.json, reverted or not) is never repeated; the helper's note carries that outcome. An install
+        is its release and its installed_at: a later install of the same broker files is a new install (#789)."""
         # README "Release when live": orders whose install went live (or ended) are acted on first, every pass.
         try:self._install_release_pass()
         except Exception as error:broker_log("release-when-live pass failed: "+type(error).__name__+": "+str(error)[:200])
@@ -9941,7 +9942,8 @@ class Broker:
             try:old=json.loads(earlier.read_text()) if earlier.is_file() else None
             except (OSError,ValueError):old=None
             request=(old or {}).get("request",old) if earlier!=path else old
-            if isinstance(request,dict) and request.get("release")==running:return
+            if (isinstance(request,dict) and request.get("release")==running
+                    and request.get("installed_at",due.get("installed_at"))==due.get("installed_at")):return
         temporary=path.with_suffix(".tmp");temporary.write_text(json.dumps({**due,"requested_at":time.time()}));os.replace(temporary,path)
         broker_log("broker install "+running[:12]+" will be reverted: "+due["why"][:300])
         for task,advice in (due.get("advice") or {}).items():
