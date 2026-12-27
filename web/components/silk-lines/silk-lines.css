@@ -1,0 +1,11 @@
+/* Silk lines (silk-lines.js): five threads that run along the foot of a heading and draw something on
+   the way. The canvas lies behind the heading and reaches --silk-bleed past it on each side. */
+.silk-lines { position: relative; isolation: isolate; }
+.silk-lines-canvas {
+  position: absolute;
+  z-index: -1;
+  inset: auto calc(-1 * var(--silk-bleed, 0px)) -36px;
+  width: calc(100% + 2 * var(--silk-bleed, 0px));
+  height: 176px;
+  pointer-events: none;
+}

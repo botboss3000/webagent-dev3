@@ -756,6 +756,8 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/auth/register",post(registration::register))
         .route("/api/v3/auth/guest-login",post(registration::guest_login))
         .route("/api/v3/auth/access-mode",get(registration::access_mode))
+        // The plans and their limits, for the landing page and the Plans page; the same for everyone.
+        .route("/api/v3/plans",get(webagent_app_access::plans::plans))
         .route("/api/v3/auth/setup-status",get(setup_status))
         .route("/api/v3/auth/setup-admin",post(setup_admin))
         .route("/api/v3/auth/email/verify",post(email_verify))

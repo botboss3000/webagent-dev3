@@ -1,5 +1,5 @@
 /* Landing page behavior: scripted demo chats, the scroll-driven wheel with its
- * "See more demos" slide, the safety walkthrough, pricing estimator and the scroll rail.
+ * "See more demos" slide, the safety walkthrough and the scroll rail.
  * Loaded as a file because the app CSP allows no inline script. */
 {
 const $=(s,r=document)=>r.querySelector(s), $$=(s,r=document)=>[...r.querySelectorAll(s)];
@@ -827,26 +827,6 @@ drawSafe(0);
 let sfSeen=false;
 new IntersectionObserver(es=>{sfSeen=es[0].isIntersecting},{threshold:.35}).observe($('#safety'));
 setInterval(()=>{if(sfSeen&&!sfUser&&!rmq.matches&&document.visibilityState==='visible')drawSafe((sfK+1)%SF.length)},6500);
-
-/* ---------- pricing ---------- */
-const CV=[[250,0],[1000,1],[3000,1],[8000,2],[15000,2]];
-let bill='m';
-function drawPrice(){
-  $$('.amt b').forEach(b=>b.textContent='$'+b.dataset[bill]);
-  $$('.amt span').forEach(p=>p.textContent=bill==='y'?'/ month, billed yearly':'/ month');
-  $$('.bill button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.b===bill));
-}
-function drawFit(){
-  const v=+$('#conv').value,[n,p]=CV[v],lab=(v===4?'15,000+':n.toLocaleString('en-US'))+' chats';
-  $('#conv-o').textContent=lab;$('#conv').setAttribute('aria-valuetext',lab+' a month');
-  $$('.plan').forEach((el,i)=>el.classList.toggle('fit',i===p));
-  $('#conv-r').textContent=v===4?'Talk to us':['Starter','Business','Team'][p]+' fits best';
-}
-/* every card has the switch, and they all turn together */
-$$('.bill').forEach(s=>s.addEventListener('click',e=>{const b=e.target.closest('button[data-b]');if(b){bill=b.dataset.b;drawPrice()}}));
-$('#conv').addEventListener('input',drawFit);
-drawPrice();drawFit();
-
 
 /* ---------- header shadow, current section, and the scroll rail ---------- */
 const navEl=$('.nav'), rail=$('#rail'), rTh=$('.th',rail), rFl=$('.fl',rail), rTp=$('.tp',rail);

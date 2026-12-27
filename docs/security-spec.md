@@ -115,7 +115,7 @@ Each requirement has an ID for reference in commits and reviews.
 
 | ID | Requirement | Status | Evidence / work item |
 | --- | --- | --- | --- |
-| ANON-1 | Routes outside `auth` are an explicit, reviewed list (`src/api/mod.rs` public router). Each either returns no user data or binds the caller with its own secret (one-time code, digest-keyed secret, sealed token, PKCE). | In force | inventory in the sec-anon operator notes (2026-11-20) |
+| ANON-1 | Routes outside `auth` are an explicit, reviewed list (`src/api/mod.rs` public router). Each either returns no user data (for example `GET /api/v3/plans`, the plans' limits) or binds the caller with its own secret (one-time code, digest-keyed secret, sealed token, PKCE). | In force | inventory in the sec-anon operator notes (2026-11-20) |
 | ANON-2 | Build and broker status (task cards, job progress) requires an administrator sign-in. No public card page. | In force | `bd30aa60`, `acc1ef0` (page removed; links open the Builds page) |
 | ANON-3 | Admin pages and APIs are enforced server-side by `admin_auth`, never only hidden in the UI. | In force | `src/api/mod.rs:281` |
 | ANON-4 | The public wiki lists only published articles. | In force | checked by sec-anon (`src/api/wiki.rs`) |

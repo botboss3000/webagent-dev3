@@ -227,3 +227,43 @@ async fn the_dashboard_is_for_the_agents_owner_and_administrators_only() {
         (json!("free"), Value::Null)
     );
 }
+
+/// `GET /plans` answers without a sign-in, the same for everyone: the levels on offer with
+/// their limits, never Administrator's or the guests', and nothing about any account.
+#[tokio::test]
+async fn the_plans_are_public_and_name_no_account() {
+    let (_root, app) = fixture().await;
+    add_tier(&app, "plus").await;
+    let owner = member(&app, "plans-owner", "plus").await;
+    let mine = sign_in_as(&app, &owner).await;
+    let (status, theirs) = call(&app, "GET", "/api/v3/plans", &mine, Value::Null).await;
+    assert_eq!(status, StatusCode::OK, "{theirs}");
+    let response = crate::router(app.clone())
+        .oneshot(
+            Request::builder()
+                .uri("/api/v3/plans")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let public: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(public, theirs, "a sign-in changes nothing");
+    let ids: Vec<&str> = public["plans"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|plan| plan["id"].as_str())
+        .collect();
+    assert_eq!(ids, ["free", "plus"]);
+    // The code hosts come from the ability files: Plus has them, Free does not.
+    assert_eq!(public["plans"][0]["limits"]["code_hosts"], false);
+    assert_eq!(public["plans"][1]["limits"]["code_hosts"], true);
+    assert_eq!(public["plans"][1]["limits"]["sessions"], 100);
+    let text = public.to_string();
+    assert!(!text.contains(&owner) && !text.contains("administrator"));
+}

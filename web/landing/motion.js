@@ -1,4 +1,4 @@
-/* Landing page motion below the hero (that is hero.js): the three setup scenes, the pricing bubbles, the FAQ question box, and text that
+/* Landing page motion below the hero (that is hero.js): the three setup scenes, the FAQ question box, and text that
  * arrives as you scroll. Everything here is decoration or a scripted preview: it calls no
  * API, pauses off screen, and holds still when the device asks for reduced motion. */
 {
@@ -126,46 +126,6 @@ if(pad){
   draw();
 }
 
-/* ---------- pricing: every chat is a bubble ---------- */
-const pool=$('#pool');
-if(pool){
-  const cv=$('canvas',pool),conv=$('#conv'),card=pool.parentElement,COUNT=[4,13,30,54,84],P=[];let px=null,py=null,dark=night.matches,want=0;
-  const o=fit(cv,()=>{if(reduced())settle()});
-  const col=()=>dark?[[30,40,78],[33,44,86],[29,48,74],[42,40,72]]:[[234,239,255],[240,243,255],[230,245,243],[255,238,243]];
-  const rnd=(i,k)=>{const v=Math.sin(i*12.9898+k*78.233)*43758.5453;return v-Math.floor(v)};
-  const add=i=>{const r=(9+((i*37)%11))*(o.w<600?.85:1);P.push({x:o.w*(.06+.88*((i*.618)%1)),y:o.h+20+Math.random()*30,hx:.01+.98*clamp((i*.618034)%1+(rnd(i,1)-.5)*.09),hy:.06+.88*clamp((i*.7548777)%1+(rnd(i,2)-.5)*.3),vx:0,vy:0,r,s:0,sv:0,c:(rnd(i,3)*4)|0,p:i*1.7,out:false})};
-  function draw(){
-    const {g,w,h}=o,C=col();g.clearRect(0,0,w,h);
-    P.forEach(b=>{const r=b.r*clamp(b.s,0,1.3);if(r<.4)return;g.save();g.translate(b.x,b.y);g.rotate(clamp(b.vx*.004,-.4,.4));g.fillStyle=css(C[b.c],1);g.beginPath();g.moveTo(-r*.55,r*.5);g.quadraticCurveTo(-r*.7,r*1.25,-r*1.15,r*1.2);g.quadraticCurveTo(-r*1.05,r*.8,-r*1.1,r*.2);g.ellipse(0,0,r*1.18,r*.92,0,Math.PI*.93,Math.PI*2.72);g.closePath();
-      /* solid and pale, with a hair of space round each, so a crowd never gets darker */
-      g.globalCompositeOperation='destination-out';g.lineWidth=2.5;g.stroke();g.globalCompositeOperation='source-over';g.fill();
-      /* the three dots are cut out, so the card shows through */
-      g.globalCompositeOperation='destination-out';g.fillStyle='#000';for(let k=-1;k<2;k++){g.beginPath();g.arc(k*r*.42,0,r*.1,0,TAU);g.fill()}g.restore()});
-  }
-  const settle=()=>{while(P.length<want)add(P.length);P.length=want;P.forEach(b=>{b.x=b.hx*o.w;b.y=b.hy*o.h;b.s=1});draw()};
-  const sync=()=>{want=Math.round(COUNT[+conv.value]*clamp(o.w*o.h/88000,.45,1));if(reduced())settle()};
-  conv.addEventListener('input',sync);addEventListener('resize',sync);
-  card.addEventListener('pointermove',e=>{const r=cv.getBoundingClientRect();px=e.clientX-r.left;py=e.clientY-r.top},{passive:true});
-  for(const n of ['pointerleave','pointercancel'])card.addEventListener(n,()=>{px=null});card.addEventListener('pointerup',e=>{if(e.pointerType!=='mouse')px=null});
-  card.addEventListener('click',e=>{const r=cv.getBoundingClientRect(),x=e.clientX-r.left,y=e.clientY-r.top;P.forEach(b=>{const dx=b.x-x,dy=b.y-y,d=Math.hypot(dx,dy)||1,f=Math.max(0,1-d/190)*620;b.vx+=dx/d*f;b.vy+=dy/d*f})});
-  night.addEventListener?.('change',()=>{dark=night.matches;draw()});
-  let due=0;
-  loop(pool,(dt,t)=>{
-    if(o.size()||!want)sync();if(reduced()){settle();return}
-    due+=dt;while(due>.022){due-=.022;const live=P.filter(b=>!b.out).length;if(live<want)add(P.length);else if(live>want){for(let i=P.length;i--;)if(!P[i].out){P[i].out=true;break}}}
-    P.forEach(b=>{const hx=b.hx*o.w+Math.sin(t*.5+b.p)*9,hy=b.hy*o.h+Math.cos(t*.62+b.p*1.3)*7;let fx=(hx-b.x)*16,fy=(hy-b.y)*16;
-      if(px!==null){const dx=b.x-px,dy=b.y-py,d=Math.hypot(dx,dy)||1;if(d<84){fx+=dx/d*(84-d)*30;fy+=dy/d*(84-d)*30}}
-      b.vx+=(fx-b.vx*4.4)*dt;b.vy+=(fy-b.vy*4.4)*dt;b.x+=b.vx*dt;b.y+=b.vy*dt;b.sv+=(((b.out?0:1)-b.s)*130-b.sv*13)*dt;b.s+=b.sv*dt});
-    for(let i=P.length;i--;)if(P[i].out&&P[i].s<.04)P.splice(i,1);
-    draw();
-  });
-  /* prices count to their new value, and a soft light follows the pointer over each plan */
-  $$('.bill').forEach(s=>s.addEventListener('click',()=>{if(reduced())return;$$('.amt b').forEach(b=>{const to=+b.textContent.replace(/\D/g,''),was=+(b.dataset.was||(to===+b.dataset.m?b.dataset.y:b.dataset.m)),t0=performance.now();if(was===to)return;b.dataset.was=to;const f=n=>{const u=clamp((n-t0)/620),e=1-(1-u)**4;b.textContent='$'+Math.round(mix(was,to,e));if(u<1)requestAnimationFrame(f)};requestAnimationFrame(f)})}));
-  $$('.amt b').forEach(b=>{b.dataset.was=b.dataset.m});
-  $$('.plan').forEach(p=>p.addEventListener('pointermove',e=>{const r=p.getBoundingClientRect(),x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;p.style.setProperty('--gx',x*100+'%');p.style.setProperty('--gy',y*100+'%');if(e.pointerType==='mouse'){p.style.setProperty('--rx',((.5-y)*5).toFixed(2)+'deg');p.style.setProperty('--ry',((x-.5)*6).toFixed(2)+'deg')}},{passive:true}));
-  $$('.plan').forEach(p=>p.addEventListener('pointerleave',()=>{p.style.setProperty('--rx','0deg');p.style.setProperty('--ry','0deg')}));
-}
-
 /* ---------- questions: ask in your own words ---------- */
 const askf=$('#fq-ask');
 if(askf){
@@ -223,7 +183,7 @@ if(!matchMedia('(prefers-reduced-motion: reduce)').matches&&'IntersectionObserve
   $$('.hero h1,.safe h2,.steps h2,.price h2,.faq h2').forEach(words);
   const io=new IntersectionObserver(es=>es.forEach(e=>{if(e.isIntersecting){e.target.classList.add('here');io.unobserve(e.target)}}),{threshold:.15,rootMargin:'0px 0px -6% 0px'});
   $$('.wds').forEach(h=>io.observe(h));
-  $$('.hdz p,.sf-q,.sf-flow,.pl li,.st,.est,.plan,.fq-ask,.qa details').forEach(el=>{const k=[...el.parentElement.children].indexOf(el);el.style.setProperty('--n',Math.min(k,6));el.classList.add('rise');io.observe(el);
+  $$('.hdz p,.sf-q,.sf-flow,.pl li,.st,#plans,.fq-ask,.qa details').forEach(el=>{const k=[...el.parentElement.children].indexOf(el);el.style.setProperty('--n',Math.min(k,6));el.classList.add('rise');io.observe(el);
     /* hand the element back to its own transitions once it has arrived */
     el.addEventListener('animationend',v=>{if(v.target===el)el.classList.remove('rise','here')})});
 }

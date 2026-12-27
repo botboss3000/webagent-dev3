@@ -1,5 +1,6 @@
 // The landing page moves one whole view for each press of Down or Up, and on a computer every
-// section below the demos fills the screen exactly, with nothing left to scroll after Pricing.
+// section below the demos fills the screen exactly, with nothing left to scroll after Pricing. Pricing shows the
+// app's own plan cards.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -9,12 +10,18 @@ import path from 'node:path';
 
 const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+// What the server answers: the shipped Free and Plus.
+const policy = JSON.parse(await readFile(path.join(WEB, '../config/access/policy.json')));
+const PLANS = JSON.stringify({ plans: ['free', 'plus'].map((id) => ({ id, name: policy.tier_names[id], limits: { ...policy.tiers[id].owner_limits,
+  daily_turns: policy.tiers[id].daily_turns ?? null, agents: policy.storage.tiers[id].max_published_agents, storage_mb: policy.storage.tiers[id].user_storage_mb } })) });
+let plansDown = false;
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://127.0.0.1');
+  if (pathname === '/api/v3/plans' && !plansDown) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(PLANS); return; }
   try {
     const file = path.resolve(WEB, '..', '.' + ({ '/': '/web/landing/landing.html', '/app': '/web/index.html' }[pathname] || pathname));
-    if (!file.startsWith(WEB + path.sep)) throw Error('outside');
+    if (!file.startsWith(WEB + path.sep) && !file.startsWith(path.resolve(WEB, '../config/web') + path.sep)) throw Error('outside');
     const body = await readFile(file);
     response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
     response.end(body);
@@ -33,6 +40,7 @@ async function open(width, height, context) {
   page.failed = [];
   page.on('pageerror', (error) => page.failed.push(String(error)));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForSelector('#plans .plan-card, #plans a');
   // Names what fills the screen; two names joined by + mean that two views show at once.
   await page.evaluate(() => {
     window.viewNow = () => {
@@ -128,7 +136,7 @@ test('The app is fetched ahead in the background, without running it', { timeout
     assert.ok(asked.includes(path), `${path} is fetched`);
   }
   assert.equal(asked.filter((path) => path === '/web/shell/shell.js').length, 1, 'each file once');
-  assert.deepEqual(asked.filter((path) => path.startsWith('/api/')), [], 'the app does not run');
+  assert.deepEqual(asked.filter((path) => path.startsWith('/api/')), ['/api/v3/plans'], 'the app does not run, and Pricing only reads the public plans');
   assert.deepEqual(failed.filter((path) => path.startsWith('/web/')), [], 'every named file exists');
   await page.close();
 });
@@ -146,11 +154,11 @@ test('A visitor who saves data is not sent the app until they ask', { timeout: 3
 test('The keys keep their own job in a text box and on a slider', { timeout: 30000 }, async () => {
   const page = await open(1440, 900);
   await page.evaluate(() => document.querySelector('#pricing').scrollIntoView({ behavior: 'instant' }));
-  const slider = page.locator('#conv');
+  const slider = page.locator('#plans input[type=range]');
   await slider.focus();
-  const before = await page.evaluate(() => [scrollY, +document.querySelector('#conv').value]);
+  const before = await page.evaluate(() => [scrollY, +document.querySelector('#plans input[type=range]').value]);
   await page.keyboard.press('ArrowUp');
-  const after = await page.evaluate(() => [scrollY, +document.querySelector('#conv').value]);
+  const after = await page.evaluate(() => [scrollY, +document.querySelector('#plans input[type=range]').value]);
   assert.deepEqual(after, [before[0], before[1] + 1]);
   await page.locator('#fq-ask input').fill('is it safe');
   const at = await page.evaluate(() => scrollY);
@@ -158,6 +166,27 @@ test('The keys keep their own job in a text box and on a slider', { timeout: 300
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => scrollY), at);
   await page.close();
+});
+
+test("Pricing shows the app's plans: real limits, the proposed Pro, and the way into the app", { timeout: 40000 }, async () => {
+  const page = await open(1440, 900);
+  await page.waitForSelector('.plan-card');
+  const cards = await page.evaluate(() => [...document.querySelectorAll('.plan-card')].map((card) => ({ name: card.querySelector('.plan-name').textContent, mark: card.querySelector('.plan-mark')?.textContent || '',
+    people: card.querySelector('.plan-lines li:nth-child(2) b').textContent, goes: card.querySelector('.plan-button').getAttribute('href') })));
+  const people = (id) => policy.tiers[id].owner_limits.agent_users + ' people';
+  assert.deepEqual(cards, [{ name: 'Free', mark: '', people: people('free'), goes: '/app' }, { name: 'Plus', mark: '', people: people('plus'), goes: '/app' }, { name: 'Pro', mark: 'Proposed', people: '5,000 people', goes: '/app' }]);
+  assert.equal(await page.locator('.price h2').textContent(), JSON.parse(await readFile(path.join(WEB, '../config/web/plans.json'))).title, 'one title for both pages');
+  assert.equal(await page.locator('.silk-lines-canvas').count(), 4, 'each lower section has its silk lines');
+  assert.deepEqual(page.failed, []);
+  await page.close();
+  // Without the plans the page still works and says where they are.
+  plansDown = true;
+  try {
+    const without = await open(1440, 900);
+    await without.waitForSelector('#plans a[href="/app"]');
+    assert.deepEqual(without.failed, []);
+    await without.close();
+  } finally { plansDown = false; }
 });
 
 for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {

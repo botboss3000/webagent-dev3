@@ -383,7 +383,10 @@ function renderNav() {
 
   host.append(navGroup('Wiki', [{ iconName: 'book', label: 'Wiki', href: '#/wiki' }]));
 
-  host.append(navGroup('Account', [{ iconName: 'bell', label: 'Notifications', href: '#/notifications' }]));
+  host.append(navGroup('Account', [
+    { iconName: 'tag', label: 'Plans', href: '#/plans' },
+    { iconName: 'bell', label: 'Notifications', href: '#/notifications' },
+  ]));
 
   markActive();
 }
@@ -426,6 +429,7 @@ async function resolvePage(route) {
   if (route.startsWith('/chat')) return loadPage('../pages/chat/page.js', 'chat');
   if (route.startsWith('/wiki')) return loadPage('../pages/wiki/page.js', 'wiki');
   if (route.startsWith('/account')) return loadPage('../pages/account/page.js', 'account');
+  if (route.startsWith('/plans')) return loadPage('../pages/plans/page.js', 'plans');
   if (route.startsWith('/notifications')) return loadPage('../pages/notifications/page.js', 'notifications');
   if (route.startsWith('/session-metrics')) return loadPage('../pages/session-metrics/page.js', 'session-metrics');
   // #433: Automations is a module page (abilities/Core/automation/service/page.json), served by the module asset

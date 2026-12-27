@@ -1,0 +1,44 @@
+{
+  "_instructions": "MOCK DATA, not a feature. The Pro plan and the top-up credit as proposed in the design: nothing here is enforced, sold or read by the server, and the pages' buttons for them only say so. Whoever builds them replaces each part with real data and deletes it here; docs/plans-page.md says what each needs. plan is a level as GET /api/v3/plans would answer it (limits) with its words as in plans.json; it steps aside once the server answers a level with its id. credit holds the top-ups: amounts in dollars, start is the one picked first, refill the rule for topping up by itself, and rates each plan's price for one extra person (person_cents, for 30 days) and model use included a month (models_cents). Without this file the pages show only what the server has.",
+  "plan": {
+    "id": "pro",
+    "name": "Pro",
+    "mark": "Proposed",
+    "for": "Several locations or brands, with busy agents.",
+    "price": { "month": 199, "year": 166 },
+    "limits": {
+      "agents": 30,
+      "storage_mb": 102400,
+      "sessions": 1000,
+      "daily_turns": null,
+      "automations": 200,
+      "code_hosts": true,
+      "agent_users": 5000,
+      "agent_users_at_once": 20,
+      "visitor_daily_turns": 300,
+      "new_guests_per_agent_per_day": 1000,
+      "guest_retention_days": 730,
+      "widgets": "yes",
+      "widget_trial_days": null,
+      "runs_at_once": 25,
+      "run_seconds": 43200,
+      "run_steps": 2000,
+      "compute_seconds_per_day": 72000
+    }
+  },
+  "credit": {
+    "title": "Top up any plan.",
+    "mark": "Proposed",
+    "lead": "Credit takes over where your plan's own amounts end. One balance pays for extra people and extra model use, and it doesn't expire. When it runs out, your plan's limits apply again.",
+    "people": "Each person past your plan's limit, for 30 days.",
+    "models": "Messages past your daily limit and model use past the amount included each month, at each model's own price.",
+    "amounts": [10, 25, 50, 100],
+    "start": 1,
+    "refill": { "below": 5, "times": 4 },
+    "rates": {
+      "free": { "person_cents": 50, "models_cents": 200 },
+      "plus": { "person_cents": 10, "models_cents": 2000 },
+      "pro": { "person_cents": 5, "models_cents": 6000 }
+    }
+  }
+}

@@ -28,6 +28,16 @@ async function live(body, path, draw) {
 
 // One specimen per component id. A component without a specimen is still listed,
 // with a note saying so, so the gallery can never quietly skip a component.
+// Three invented plans in the shape loadPlans() gives (components/plan-cards/plan-data.js).
+const SPECIMEN_PLANS = {
+  content: { yearly: '2 months free', people: { question: 'How many people?', stops: [10, 100, 1000], start: 1, beyond: 'Talk to us' } },
+  plans: [['small', 'Small', 0, 10, 50], ['medium', 'Medium', 20, 100, 20], ['large', 'Large', 60, 1000, 5]].map(([id, name, month, people, cents]) => ({
+    id, name, for: 'What it is good for.', price: { month, year: month * 10 / 12 }, credit: { person_cents: cents, models_cents: 500 },
+    limits: { agents: people / 5, agent_users: people, automations: people, storage_mb: people * 100, daily_turns: null, widgets: 'yes', agent_users_at_once: 5 },
+  })),
+};
+const SPECIMEN_CREDIT = { title: 'Top up.', lead: 'What credit is for.', people: 'Each extra person.', models: 'Each extra message.', amounts: [10, 25, 50], start: 1, refill: { below: 5, times: 4 } };
+
 const SPECIMENS = {
   // The "?" badge drawn by the tooltip component itself; hover or tap it for the bubble.
   tooltip: (body) => {
@@ -440,6 +450,26 @@ const SPECIMENS = {
     const notice = newVersionNotice({ booted: 'specimen-old', read: async () => "export const WEB_ASSET_VERSION = 'specimen-new';" });
     body.append(notice.root);
     void notice.check();
+  }),
+  'canvas-stage': `
+    <p class="card-note">Draws nothing by itself: Silk lines and Chat bubbles are drawn on it.</p>`,
+  'chat-bubbles': (body) => live(body, '../../components/chat-bubbles/chat-bubbles.js', ({ mountChatBubbles }) => {
+    const card = document.createElement('div');
+    card.className = 'card'; card.style.minHeight = '96px'; card.textContent = 'Words on top of the bubbles';
+    body.append(card); mountChatBubbles(card);
+  }),
+  'plan-cards': (body) => live(body, '../../components/plan-cards/plan-cards.js', ({ mountPlanCards }) => {
+    mountPlanCards(body, { ...SPECIMEN_PLANS, action: (plan) => ({ label: 'Choose ' + plan.name }) });
+  }),
+  'plan-credit': (body) => live(body, '../../components/plan-credit/plan-credit.js', ({ mountPlanCredit }) => {
+    const width = document.createElement('div'); // the plan cards' element, whose width the top-ups follow
+    width.className = 'plan-cards'; body.append(width);
+    mountPlanCredit(width, { content: SPECIMEN_CREDIT, plans: SPECIMEN_PLANS.plans, own: 'small', action: (amount) => ({ label: `Add $${amount} credit` }) });
+  }),
+  'silk-lines': (body) => live(body, '../../components/silk-lines/silk-lines.js', ({ mountSilkLines }) => {
+    const heading = document.createElement('div'), spot = document.createElement('span');
+    heading.style.cssText = 'display:flex;justify-content:flex-end;margin-bottom:36px'; spot.style.cssText = 'width:110px;height:104px';
+    heading.append(spot); body.append(heading); mountSilkLines(heading, { drawing: 'tag', spot });
   }),
   'plan-panel': (body) => live(body, '../../components/plan-panel/plan-panel.js', ({ renderPlanPanel }) => {
     renderPlanPanel(body, { plan: { tier: 'plus', name: 'Plus', until: Date.now() / 1000 + 86400 * 30, source: 'paid' } });

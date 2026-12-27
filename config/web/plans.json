@@ -1,0 +1,22 @@
+{
+  "_instructions": "What the Plans page and the landing page's pricing say about each plan. The limits are not here: both pages read them from the account levels in config/access/policy.json (GET /api/v3/plans), so a changed limit changes both. price is dollars a month, billed monthly or yearly; these are examples, not final prices. badge sits in the card's corner. people holds the slider: its stops, where it starts, and the words shown past the largest plan. A level with no entry under plans is not shown. What is only proposed (Pro and top-ups) is in plans-mock.json.",
+  "title": "Plans that grow with you.",
+  "yearly": "2 months free",
+  "people": {
+    "question": "How many people will chat each month?",
+    "stops": [20, 100, 500, 2000, 5000],
+    "start": 1,
+    "beyond": "Talk to us"
+  },
+  "plans": {
+    "free": {
+      "for": "Build an agent and try it on your site.",
+      "price": { "month": 0, "year": 0 }
+    },
+    "plus": {
+      "for": "For a site with steady visitors and daily work.",
+      "price": { "month": 79, "year": 66 },
+      "badge": "Most popular"
+    }
+  }
+}
