@@ -182,7 +182,7 @@ reserved)" rows.
 
 `POST /sessions/{id}/compact`, or `/compact [focus]` in the chat box, folds the oldest
 history now and keeps at least the verbatim tail. A one-line `focus` (≤ 300 characters) steers the
-summary. On a running chat it is stored as a `compaction_request` and runs at the next
+summary; from a person whose messages are reviewed it is reviewed first ([manager.md](manager.md#texts-that-are-not-messages)). On a running chat it is stored as a `compaction_request` and runs at the next
 model call (`202`, `scheduled`); on an idle chat `plan_command` must find a fold first,
 then it runs as a compaction-only run. With nothing to fold it returns `nothing_to_fold`
 with a reason from `command_shortfall` (live history size, what the cut keeping the tail

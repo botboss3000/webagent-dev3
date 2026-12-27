@@ -82,6 +82,12 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
   // Files already sent cannot be sent again, so such a message must be written anew.
   const resend = role === 'user' && text && !message.attachments?.length && surface?.chatResend;
   updateAdmission(bubble, message.admission, resend ? () => resend(text) : null);
+  // Sent only to those who manage the agent; a visitor's page never gets it.
+  if (message.not_reviewed === true) {
+    bubble.append(Object.assign(document.createElement('p'), {
+      className: 'message-not-reviewed', textContent: 'Not reviewed: no review model answered',
+    }));
+  }
   row.append(bubble);
   // The gutter and its actions come from the session this transcript belongs to.
   const gutter = createGutter({

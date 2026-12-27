@@ -41,7 +41,7 @@ Roles (`ModelRole`) and the capability each needs:
 | SessionNaming ("Session naming") | text | Chat titles. |
 | RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list, and up to three next-prompt suggestions after a completed run (same call). |
 | ReviewDecision ("Message review", decision model) | decision | Asked first for the incoming-message review ([manager.md](manager.md#the-decision-model)). May be "None", saved as an empty `entry_id` (`RoleAssignment::is_none`): then only the text model reviews. No other role may be empty. |
-| Manager ("Message review", text model) | text | Decides the incoming-message review when the decision model leaves it open. |
+| Manager ("Message review", text model) | text | Decides the incoming-message review when the decision model leaves it open, and alone when the message has pictures, which only its models that see images are asked about ([manager.md](manager.md#pictures-and-long-files)). |
 | Decision ("Critical guard") | decision | Critical tool guard, `decide_with_jev`. |
 | Scout | decision | Picks the parts of a large file, search or log that match a tool call's `focus`. |
 | Helper | text | Writes the short Scout summary with line references; also answers Scout's pick for an agent with no Scout model or Decision default. |

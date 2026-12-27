@@ -18,9 +18,6 @@ pub fn public(
     if let Some(notice) = refusal(record) {
         view["notice"] = notice.into();
     }
-    if record["not_reviewed"] == true {
-        view["not_reviewed"] = true.into();
-    }
     view
 }
 /// The owner's own words for a refused message, as the sender may read them.

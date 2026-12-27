@@ -990,6 +990,10 @@ pub(crate) async fn reader_messages(
         .is_some_and(|rights| rights["installation_administrator"] == true);
     if !agent_operator && !installation_admin {
         drop_notice_details(messages);
+        // That no review model answered is for those who manage the agent, not for its visitors.
+        for item in messages.iter_mut().filter_map(Value::as_object_mut) {
+            item.remove("not_reviewed");
+        }
     }
     if rights.is_some_and(|rights| rights["owner_id"] == reader) {
         owner_refusals(messages);
@@ -2383,6 +2387,32 @@ mod notice_detail_tests {
                 rows[0]["content"]["remedy"]["state"], "approved",
                 "{reader}"
             );
+        }
+    }
+
+    // Only those who manage the agent learn that a message passed without a review, whether its
+    // review record says so or, for a message from the queue, its stored facts.
+    #[tokio::test]
+    async fn only_operators_see_that_a_message_was_not_reviewed() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let record = json!({"id":"direct","status":"acceptable","not_reviewed":true});
+        app.store
+            .put("manager_review:direct", &record)
+            .await
+            .unwrap();
+        let facts = json!({"author_id":"admin","not_reviewed":true});
+        app.store.put("message_meta:queued", &facts).await.unwrap();
+        for (reader, sees) in [("admin", true), ("visitor", false)] {
+            for run in ["direct", "queued"] {
+                let id = format!("user:{run}");
+                let mut rows = [json!({"id":id,"role":"user","run_id":run,"content":"Hi"})];
+                reader_messages(&app, reader, "shared_default", &mut rows)
+                    .await
+                    .unwrap();
+                assert_eq!(rows[0]["not_reviewed"] == true, sees, "{reader} {run}");
+                let told = rows[0].to_string().contains("not_reviewed");
+                assert_eq!(told, sees, "{reader} {run}");
+            }
         }
     }
 

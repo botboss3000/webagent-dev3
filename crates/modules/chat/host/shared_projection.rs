@@ -27,6 +27,9 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
             row["agent_message"] = webagent_chat::messaging::public_binding(&meta["agent_message"]);
             row["author_id"] = meta["author_id"].clone();
             row["author_name"] = meta["author_name"].clone();
+            if meta["not_reviewed"] == true {
+                row["not_reviewed"] = json!(true);
+            }
             if meta["platform_notice"].is_object() {
                 row["platform_notice"] = meta["platform_notice"].clone();
             }

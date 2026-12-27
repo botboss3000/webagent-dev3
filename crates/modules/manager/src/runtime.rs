@@ -135,8 +135,8 @@ pub struct Runtime<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: 
     pub login: Arc<RwLock<Option<Value>>>,
     pub stop: CancellationToken,
     pub ready: Arc<AtomicBool>,
-    /// Set only for [`Self::try_message`]: what was said before, as its caller typed it. There is
-    /// then no chat, stored review or saved setting to hold the call against.
+    /// Set only for [`Self::try_message`]: what was said before, as its caller gives it. There is
+    /// then no stored review or saved setting to hold the call against.
     pub trial: Option<Vec<incoming_message::Earlier>>,
 }
 impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtime<C, A, P> {
@@ -299,7 +299,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
     }
     /// What a review with `criteria` decides about `message` after the `trial` conversation, with
     /// the live request, models, backups and time limits, and what its decision model said (see
-    /// [`Self::decide`]). Nothing is stored and no chat is read.
+    /// [`Self::decide`]). Nothing is stored. A message no model answers never passes.
     pub async fn try_message(
         &self,
         agent: &str,
@@ -319,7 +319,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
         let plan = self
             .pinned_plan(agent, model_selection::ModelRole::Manager)
             .await?;
-        let mut record = json!({"id":id,"agent_id":agent,"session_id":"","run":{"requester_user_id":self.actor},
+        let mut record = json!({"id":id,"agent_id":agent,"session_id":self.session.as_deref().unwrap_or(""),"run":{"requester_user_id":self.actor},
             "message":{"content":message},"settings":settings,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"decision_plan":self.decision_plan(agent).await});
         let verdict = self.review(&mut record).await?;
         Ok((verdict, record["decision"].take()))
@@ -417,8 +417,13 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
                 serde_json::from_value(record["failover_state"].clone())?;
             let mut policy = plan.policy();
             policy.same_model_retries = policy.same_model_retries.min(1);
-            let instructions = incoming_message::instructions(&pinned.criteria);
-            let input = incoming_message::input(record, &earlier);
+            let instructions = incoming_message::instructions(&pinned.criteria, record);
+            let pictures = if incoming_message::has_pictures(record) {
+                send_future(self.storage.review_pictures(record)).await?
+            } else {
+                Vec::new()
+            };
+            let input = incoming_message::input(record, &earlier, &pictures);
             let mut calls = 0;
             loop {
                 record["failover_state"] = json!(state);

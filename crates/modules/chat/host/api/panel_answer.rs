@@ -291,6 +291,8 @@ pub(crate) async fn compact(app: App, sid: String, body: Value) -> Answer {
     if focus.chars().count() > MAX_FOCUS || focus.contains('\n') {
         return Err(bad("focus must be one line of 300 characters or fewer"));
     }
+    // The summary is written to these words. Before the gate, which the review takes itself.
+    crate::manager::admit_text(&app, &sid, &focus).await?;
     // Settle before taking the gate: the ending run needs it to finish.
     busy_after_settling(&app, &sid).await?;
     let _guard = app.gate.lock().await;

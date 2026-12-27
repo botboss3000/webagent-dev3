@@ -1429,7 +1429,9 @@ mod tests {
     /// app link needs the owner's plan to have visitors without a widget.
     #[tokio::test]
     async fn who_can_use_an_agent_is_two_choices_and_the_plan_limits_only_the_link() {
-        use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, AccountsInit};
+        use webagent_access_host_storage::{
+            AccessPolicyStore, AccessRepositoryStore, AccountsInit,
+        };
         use webagent_accounts_host::AccountsStore;
         let (_root, app) = fixture().await;
         app.store.set_registration_policy("open").unwrap();
@@ -3425,7 +3427,7 @@ mod manager_identity_tests {
         .0;
         assert_eq!(
             before["manager_incoming_message"],
-            json!({"enabled":false,"criteria":"","review_staff":false,"rejection":"","allow_unreviewed":false})
+            json!({"enabled":false,"criteria":"","review_staff":false,"rejection":"","allow_unreviewed":false,"attachments":"review"})
         );
         let revision = before["revision"].as_i64().unwrap();
         let body = |revision, criteria: &str| {
@@ -3533,7 +3535,7 @@ mod manager_disabled_prompt_tests {
         .unwrap()
         .0;
         let body=serde_json::from_value::<IdentityUpdate>(json!({
-            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true}})).unwrap();
+            "revision":before["revision"],"manager_incoming_message":{"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true,"attachments":"refuse"}})).unwrap();
         let saved = identity_put(
             State(app.clone()),
             Extension(identity.clone()),
@@ -3545,7 +3547,7 @@ mod manager_disabled_prompt_tests {
         .0;
         assert_eq!(
             saved["manager_incoming_message"],
-            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true})
+            json!({"enabled":false,"criteria":"Clothing store questions","review_staff":true,"rejection":"Ask about clothes.","allow_unreviewed":true,"attachments":"refuse"})
         );
         let reload = identity_get(
             State(app.clone()),

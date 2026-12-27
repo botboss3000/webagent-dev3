@@ -24,7 +24,7 @@ const surface = document.querySelector('#surface');
 const transcript = await mountMessages(surface.querySelector('#chat-messages'));
 window.sent = []; window.polls = 0; window.review = 'pending_review'; window.rows = [];
 const access = { can_send: true, can_control: true, can_manage_queue: true };
-const rows = () => window.rows.map((row, i) => ({ ...row, admission: { status: i === window.rows.length - 1 ? window.review : 'review_error', error: null, notice: i === window.rows.length - 1 ? window.notice : undefined } }));
+const rows = () => window.rows.map((row, i) => ({ ...row, admission: { status: i === window.rows.length - 1 ? window.review : 'review_error', error: null, notice: i === window.rows.length - 1 ? window.notice : undefined }, not_reviewed: i === window.rows.length - 1 && window.letThrough ? true : undefined }));
 const request = async (url, method = 'GET', body) => {
   if (url === '/auth/me') return { user_id: 'member' };
   if (method === 'POST' && url === '/sessions/s1/messages') {
@@ -117,3 +117,23 @@ test("a refused message shows the owner's words, else the standard text", async 
     }
   });
 });
+
+for (const width of [390, 1280]) {
+  test(`a message let through without a review says so, whole, under a folded text (${width}px)`, async () => {
+    await withPage(width, async (page) => {
+      await page.evaluate(() => window.open1());
+      await page.fill('.composer-input', 'a long question about shirts '.repeat(40));
+      await page.click('.composer-btn-send');
+      await page.locator('#chat-messages-inner .message-admission-status').last().waitFor();
+      assert.equal(await page.locator('.message-not-reviewed').count(), 0);
+      await page.evaluate(() => { window.letThrough = true; window.review = 'acceptable'; });
+      const mark = page.locator('#chat-messages-inner .message-not-reviewed');
+      await mark.waitFor();
+      assert.equal(await mark.innerText(), 'Not reviewed: no review model answered');
+      assert.equal(await mark.evaluate((node) => Boolean(node.closest('.bubble-clamp-text'))), false, 'outside the folded text');
+      const box = await mark.boundingBox();
+      assert.ok(box.height > 0 && box.x >= 0 && box.x + box.width <= width, JSON.stringify(box));
+      if (process.env.SHOT) await page.locator('.bubble-row-user').last().screenshot({ path: `${process.env.SHOT}mark${width}.png` });
+    });
+  });
+}

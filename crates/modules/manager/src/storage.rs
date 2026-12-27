@@ -54,6 +54,12 @@ pub trait RecordEffects: Sync {
         sid: &'a str,
         id: &'a str,
     ) -> impl Future<Output = Result<Vec<crate::incoming_message::Earlier>>> + Send + 'a;
+    /// The pictures `record["pictures"]` names, as data URLs. Fails unless every one is there and
+    /// was sent with this message.
+    fn review_pictures<'a>(
+        &'a self,
+        record: &'a Value,
+    ) -> impl Future<Output = Result<Vec<String>>> + Send + 'a;
     /// The review of `record` failed: its message does not count toward its sender's limit.
     fn review_uncounted<'a>(
         &'a self,
@@ -114,6 +120,10 @@ impl<'a, E: RecordEffects> Repository<'a, E> {
                     .await?
                 {
                     message["admission"] = self.public(&record);
+                    // Only for those who manage the agent; the caller takes it out for others.
+                    if record["not_reviewed"] == true {
+                        message["not_reviewed"] = true.into();
+                    }
                 }
             }
         }

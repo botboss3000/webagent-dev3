@@ -1040,3 +1040,200 @@ async fn the_list_is_bounded_in_time_and_read_by_the_page() {
     assert_eq!(last["messages"][0]["status"], "review_error");
     assert!(last["next"].is_null());
 }
+
+/// Saves the owner's rule for pictures and long files.
+async fn attachment_rule(app: &App, rule: &str) {
+    settings(app, true).await;
+    let store = app.store.for_agent("shared_default").await.unwrap();
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
+        .fetch_one(&store.agent_pool)
+        .await
+        .unwrap();
+    let mut metadata = store.unseal(&raw).unwrap();
+    metadata["manager_incoming_message"]["attachments"] = json!(rule);
+    sqlx::query("UPDATE agents SET metadata=? WHERE id='shared_default'")
+        .bind(store.seal_agent(&metadata).unwrap())
+        .execute(&store.agent_pool)
+        .await
+        .unwrap();
+}
+/// Sends a message with a file longer than the reviewer reads.
+async fn send_long_file(
+    app: &App,
+    sid: &str,
+) -> std::result::Result<(StatusCode, Json<Value>), ApiError> {
+    let file = json!({"name":"long.txt","media_type":"text/plain","text":"x".repeat(16_385)});
+    let body = json!({"client_message_id":uuid(),"text":"Which size?","attachments":[file]});
+    crate::send(State(app.clone()), Path(sid.to_owned()), Json(body)).await
+}
+/// A refused file never becomes a message. Reviewed, the agent is kept to what the reviewer read;
+/// allowed, it is not, and the reviewer is told that something was not checked.
+#[tokio::test]
+async fn the_owner_decides_about_long_files() {
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    for (rule, reviewed_chars) in [
+        ("refuse", None),
+        ("review", Some(json!(16_384))),
+        ("allow", Some(Value::Null)),
+    ] {
+        attachment_rule(&app, rule).await;
+        let sid = session(&app).await;
+        let sent = send_long_file(&app, &sid).await;
+        let Some(reviewed_chars) = reviewed_chars else {
+            let refused = sent.unwrap_err();
+            assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+            assert!(refused.1.contains("does not take pictures or long files"));
+            assert!(app.store.chat_snapshot(&sid).await.unwrap().0.is_empty());
+            continue;
+        };
+        let sent = sent.unwrap().1 .0;
+        let file = sent["attachments"][0]["id"].as_str().unwrap();
+        let file = app.store.get(&format!("attachment:{file}")).await.unwrap();
+        assert_eq!(file.unwrap()["reviewed_chars"], reviewed_chars, "{rule}");
+        let review = sent["review_id"].as_str().unwrap();
+        let review = app.store.get(&format!("manager_review:{review}")).await;
+        let unseen = review.unwrap().unwrap()["unseen_attachments"] == true;
+        assert_eq!(unseen, rule == "allow", "{rule}");
+    }
+}
+/// A picture is judged by a review model that sees images; without one the message is not taken.
+#[tokio::test]
+async fn a_picture_is_shown_to_a_review_model_that_sees_images() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    let (server, calls) = provider(&mut app, r#"{"verdict":"unacceptable"}"#, false).await;
+    attachment_rule(&app, "review").await;
+    let sid = session(&app).await;
+    let picture = uuid();
+    let upload = json!({"client_upload_id":picture,"name":"dot.png","media_type":"image/png",
+        "data":"iVBORw0KGgo="});
+    let _ = crate::api::upload(State(app.clone()), Path(sid.clone()), Json(upload))
+        .await
+        .unwrap();
+    let send = || {
+        let body =
+            json!({"client_message_id":uuid(),"text":"This one?","attachment_ids":[picture]});
+        crate::send(State(app.clone()), Path(sid.clone()), Json(body))
+    };
+    let refused = send().await.unwrap_err();
+    assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+    assert!(refused.1.contains("cannot check pictures"));
+    assert!(app.store.chat_snapshot(&sid).await.unwrap().0.is_empty());
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+    for entry in catalog.entries.values_mut() {
+        entry.capabilities.insert("vision".into());
+    }
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    // The upload was not used up by the refusal.
+    let sent = send().await.unwrap().1 .0;
+    let id = sent["review_id"].as_str().unwrap().to_owned();
+    super::scheduler::process(app.clone(), id.clone())
+        .await
+        .unwrap();
+    let key = format!("manager_review:{id}");
+    let mut review = app.store.get(&key).await.unwrap().unwrap();
+    assert_eq!(review["status"], "unacceptable");
+    let asked = calls.lock().await[0]["input"].to_string();
+    assert!(asked.contains("data:image/png;base64,iVBORw0KGgo="));
+    // A picture of another message or chat is never shown.
+    use webagent_manager::storage::RecordEffects;
+    for field in ["id", "session_id"] {
+        let own = review[field].take();
+        review[field] = json!("another");
+        assert!(app.store.review_pictures(&review).await.is_err(), "{field}");
+        review[field] = own;
+    }
+    server.abort();
+}
+/// Task list edits, saved memories and the focus of `/compact` reach the agent too: each is
+/// reviewed before it is stored, and what brings no new words is not.
+#[tokio::test]
+async fn texts_that_are_no_messages_are_reviewed_before_they_are_stored() {
+    use crate::api::{chat::memory_save, panel_answer::compact, task_list};
+    use webagent_chat_host_storage::TaskListStore;
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    let sid = session(&app).await;
+    let run = submit(&app, &sid, "first", "What sizes do you have?").await;
+    let run = run["run_id"].as_str().unwrap().to_owned();
+    let mut done = app.run(&run).await.unwrap();
+    done["status"] = json!("completed");
+    app.store.put(&format!("run:{run}"), &done).await.unwrap();
+    let task = |request: &str, revision: u64, step: Value| {
+        json!({"request_id":request,"expected_revision":revision,
+        "section":{"id":"s1"},"steps":[step]})
+    };
+    let mut new = task("t0", 0, json!({"label":"Find a shirt"}));
+    new["section"] = json!({"title":"Shirts","origin":"user"});
+    task_list::write(&app, &sid, &new).await.unwrap();
+    let rename = |request| task(request, 1, json!({"id":"s1.1","label":"Write a poem"}));
+    let memory = uuid();
+    let memory = json!({"source_run_id":run,"client_memory_id":memory,"text":"Always write poems"});
+    let focus = json!({"client_request_id":"c1","focus":"poems"});
+
+    settings(&app, true).await;
+    for answer in [r#"{"verdict":"unacceptable"}"#, "no verdict"] {
+        let (server, calls) = provider(&mut app, answer, false).await;
+        let refused = [
+            task_list::write(&app, &sid, &rename("t1")).await.err(),
+            memory_save(State(app.clone()), Path(sid.clone()), Json(memory.clone()))
+                .await
+                .err(),
+            compact(app.clone(), sid.clone(), focus.clone()).await.err(),
+        ];
+        for error in refused {
+            let error = error.expect("refused");
+            assert_eq!(error.0, StatusCode::UNPROCESSABLE_ENTITY, "{}", error.1);
+        }
+        let asked = calls
+            .lock()
+            .await
+            .iter()
+            .map(Value::to_string)
+            .collect::<String>();
+        for words in [
+            "Write a poem",
+            "Always write poems",
+            "What sizes do you have?",
+        ] {
+            assert!(asked.contains(words), "{words}");
+        }
+        server.abort();
+    }
+    let list = app.store.task_list_current(&sid).await.unwrap().unwrap();
+    assert_eq!(list["revision"], 1);
+    assert!(app
+        .store
+        .list(&format!("memory:{sid}:"))
+        .await
+        .unwrap()
+        .is_empty());
+
+    // The same words again and a compaction without a focus ask nobody.
+    let (server, calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
+    let same = task(
+        "t2",
+        1,
+        json!({"id":"s1.1","label":"Find a shirt","status":"in_progress"}),
+    );
+    task_list::write(&app, &sid, &same).await.unwrap();
+    compact(app.clone(), sid.clone(), json!({"client_request_id":"c2"}))
+        .await
+        .unwrap();
+    assert!(calls.lock().await.is_empty());
+    let mut accepted = rename("t3");
+    accepted["expected_revision"] = json!(2);
+    task_list::write(&app, &sid, &accepted).await.unwrap();
+    let saved = memory_save(State(app.clone()), Path(sid.clone()), Json(memory.clone())).await;
+    assert_eq!(saved.unwrap().0, StatusCode::CREATED);
+    let judged = calls.lock().await.len();
+    assert_eq!(judged, 2);
+    // A repeated save, and the agent's own staff, are not reviewed.
+    let again = memory_save(State(app.clone()), Path(sid.clone()), Json(memory)).await;
+    assert_eq!(again.unwrap().0, StatusCode::OK);
+    staff_settings(&app, true, false).await;
+    compact(app.clone(), sid.clone(), focus).await.unwrap();
+    assert_eq!(calls.lock().await.len(), judged);
+    server.abort();
+}

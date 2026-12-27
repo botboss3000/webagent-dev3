@@ -159,6 +159,14 @@ impl RecordEffects for Fixture {
             text: "Approved before".into(),
         }])
     }
+    async fn review_pictures<'a>(&'a self, record: &'a Value) -> Result<Vec<String>> {
+        let ids = record["pictures"].as_array().into_iter().flatten();
+        ids.map(|id| match id.as_str() {
+            Some("missing") | None => Err(anyhow!("Attached picture unavailable")),
+            Some(id) => Ok(format!("data:image/png;base64,{id}")),
+        })
+        .collect()
+    }
     async fn review_uncounted<'a>(&'a self, _: &'a Value) -> Result<()> {
         Ok(())
     }
@@ -551,6 +559,14 @@ mod independent_runtime_io {
                 agent: false,
                 text: "Approved before".into(),
             }])
+        }
+        async fn review_pictures<'a>(&'a self, record: &'a Value) -> Result<Vec<String>> {
+            let ids = record["pictures"].as_array().into_iter().flatten();
+            ids.map(|id| match id.as_str() {
+                Some("missing") | None => Err(anyhow!("Attached picture unavailable")),
+                Some(id) => Ok(format!("data:image/png;base64,{id}")),
+            })
+            .collect()
         }
         async fn review_uncounted<'a>(&'a self, _: &'a Value) -> Result<()> {
             Ok(())
@@ -1420,8 +1436,39 @@ mod independent_runtime_io {
             assert_eq!(record["not_reviewed"] == true, passed, "{answer}");
             assert_eq!(fixture.admissions().await, i64::from(passed), "{answer}");
             let view = fixture.runtime.repository().public(&record);
-            assert_eq!(view["not_reviewed"] == true, passed, "{answer}");
+            // Its sender is not told; `decorate` marks the row for those who manage the agent.
+            assert!(view["not_reviewed"].is_null(), "{answer}");
+            let mut rows = [json!({"role":"user","run_id":REVIEW})];
+            let decorated = fixture.runtime.repository().decorate(&mut rows).await;
+            decorated.unwrap();
+            assert_eq!(rows[0]["not_reviewed"] == true, passed, "{answer}");
             assert!(!passed || view["verdict"].is_null());
+        }
+    }
+    /// The message's pictures reach the text model as images, and a picture that cannot be read
+    /// fails the review instead of being left out.
+    #[tokio::test]
+    async fn the_text_model_sees_the_pictures_of_a_message() {
+        for (pictures, status, calls) in [
+            (json!(["AAAA", "BBBB"]), "acceptable", 1),
+            (json!(["missing"]), "review_error", 0),
+        ] {
+            let server = mock_provider(r#"{"verdict":"acceptable"}"#, false).await;
+            let fixture = Fixture::new(server.endpoint.clone()).await;
+            fixture.submit().await;
+            let mut record = fixture.record().await;
+            record["pictures"] = pictures;
+            let key = format!("manager_review:{REVIEW}");
+            fixture.storage.put_user(&key, &record).await.unwrap();
+            let (record, asked) = fixture.reviewed(&server).await;
+            assert_eq!(record["status"], status);
+            assert_eq!(asked.len(), calls);
+            if calls == 1 {
+                let input = server.requests.lock().await[0]["input"].to_string();
+                for url in ["data:image/png;base64,AAAA", "data:image/png;base64,BBBB"] {
+                    assert!(input.contains(url), "{url}");
+                }
+            }
         }
     }
     /// The settings page's test asks with the live request, and stores nothing.

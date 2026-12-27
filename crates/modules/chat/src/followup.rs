@@ -86,8 +86,7 @@ pub fn public_entry(e: &Value) -> Value {
         "consuming_run_id": e["consuming_run_id"],
         "batch_id": e["batch_id"],
         "review_status": e["review_status"],
-        "review_notice": notice,
-        "not_reviewed": review["not_reviewed"] == true
+        "review_notice": notice
     })
 }
 

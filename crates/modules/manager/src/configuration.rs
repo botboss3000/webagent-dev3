@@ -1,6 +1,19 @@
 //! Agent-owned incoming-message settings; filesystem and storage remain in the host.
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
+/// What happens to attachments the reviewer cannot read as text in full: pictures and long files.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AttachmentRule {
+    /// A review model that sees images judges the pictures; the agent reads only the reviewed
+    /// start of a long file.
+    #[default]
+    Review,
+    /// A message with one is not taken.
+    Refuse,
+    /// They reach the agent whole; only the words are reviewed.
+    Allow,
+}
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct IncomingMessage {
@@ -17,6 +30,8 @@ pub struct IncomingMessage {
     /// as not reviewed instead of holding it back.
     #[serde(default)]
     pub allow_unreviewed: bool,
+    #[serde(default)]
+    pub attachments: AttachmentRule,
 }
 /// Longest refusal text, in characters.
 const REJECTION_CHARS: usize = 500;
@@ -33,6 +48,7 @@ impl IncomingMessage {
                     "review_staff",
                     "rejection",
                     "allow_unreviewed",
+                    "attachments",
                 ]
                 .contains(&key.as_str())
             });
@@ -89,6 +105,11 @@ mod tests {
         let older = serde_json::json!({"enabled":true,"criteria":"allowed"});
         let older = IncomingMessage::stored(&older).unwrap();
         assert!(older.rejection.is_empty() && !older.allow_unreviewed);
+        assert_eq!(older.attachments, AttachmentRule::Review);
+        let refusing =
+            serde_json::json!({"enabled":true,"criteria":"allowed","attachments":"refuse"});
+        let refusing = IncomingMessage::stored(&refusing).unwrap();
+        assert_eq!(refusing.attachments, AttachmentRule::Refuse);
         let later = serde_json::json!({"enabled":true,"criteria":"allowed","review_staff":true,"other":true});
         let stored = IncomingMessage::stored(&later).unwrap();
         assert!(stored.enabled && stored.review_staff);

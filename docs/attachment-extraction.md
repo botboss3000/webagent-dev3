@@ -16,7 +16,8 @@ covers: crates/modules/extract/src/lib.rs, crates/modules/extract/src/child.rs, 
 
 The text is stored once as the attachment record's `text` (with `extracted_by: "document_reader"`), so the
 message excerpt (first 16,384 characters), `read_attachment` paging and the untrusted-material framing work
-as for text files. The original file is kept and stays downloadable. Scans need a later step (no text
+as for text files. In a chat whose incoming messages are reviewed, paging can end at the excerpt
+([manager.md](manager.md#pictures-and-long-files)). The original file is kept and stays downloadable. Scans need a later step (no text
 recognition here).
 
 When no text comes out, the record keeps `extraction`: `no_text` (a scan or only pictures), `encrypted`,

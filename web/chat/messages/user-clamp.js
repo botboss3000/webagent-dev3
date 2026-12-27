@@ -2,7 +2,7 @@
 // long paste does not push the conversation out of view. Settings: the user_clamp block of
 // chat-messages.json ({enabled, max_lines, expand_label, collapse_label}).
 
-const UNFOLDED = '.chat-attachments, .message-admission-status, .notice-label';
+const UNFOLDED = '.chat-attachments, .message-admission-status, .message-not-reviewed, .notice-label';
 
 // Bubbles waiting to be measured in the next frame.
 let waiting = [];

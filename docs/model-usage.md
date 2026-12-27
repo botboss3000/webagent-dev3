@@ -58,7 +58,8 @@ out of the daily turn counts (`usage_daily`, `docs/person-limits.md`). Runs reco
 2026-12-22 keep their Run status calls under the run's model.
 
 The model calls of an incoming-message review are in none of these totals: a review is not a run,
-and its usage stays in its own record (docs/manager.md, "When models fail").
+and its usage stays in its own record (docs/manager.md, "When models fail"). A review of a text that
+is not a message (docs/manager.md, "Texts that are not messages") keeps no usage at all.
 
 ## Cost and limits
 

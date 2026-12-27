@@ -1231,3 +1231,21 @@ async fn binary_files_commit_as_base64_blobs_and_invalid_base64_never_reaches_gi
     assert_eq!(result["status"], "failed", "{result}");
     assert!(empty.requests.lock().unwrap().is_empty());
 }
+
+/// A file whose reviewer read only its start is not handed over whole.
+#[tokio::test]
+async fn a_file_reviewed_in_part_is_not_committed_whole() {
+    let (_root, app, _) = fixture().await;
+    let id = uuid();
+    let mut file = json!({"schema_version":1,"id":id,"session_id":"s","run_id":"r","name":"n.txt",
+        "media_type":"text/plain","bytes":5,"sha256":"h","text":"hello","reviewed_chars":2});
+    let args = json!({"changes":[{"path":"n.txt","attachment_id":id}]});
+    let key = webagent_files::attachment_key(&id);
+    app.store.put(&key, &file).await.unwrap();
+    let refused = resolve_attachments(&app, "s", &args).await.unwrap_err();
+    assert!(refused.to_string().contains("was reviewed"), "{refused}");
+    file["reviewed_chars"] = Value::Null;
+    app.store.put(&key, &file).await.unwrap();
+    let whole = resolve_attachments(&app, "s", &args).await.unwrap();
+    assert!(whole["changes"][0]["content_base64"].is_string());
+}

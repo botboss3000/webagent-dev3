@@ -60,6 +60,40 @@ the count only: the message stays refused, and no model learns from it.
 `POST /models/agents/{id}/reviews/{row}` with `{"wrong": true}` or `false` sets the mark. Both ask
 for the right to edit the agent on every call.
 
+## Pictures and long files
+
+The owner's choice "Pictures and long files" (`attachments`, `review` by default) decides what
+happens to attachments the reviewer would otherwise see only in part. It is applied while a message
+is sent (`admit_attachments` in `manager/host/attachments.rs`), only to people who are reviewed. A long file has
+more text than the message shows (16,384 characters). A shorter file is reviewed whole and
+the agent reads it whole. Of files without readable text (audio, video, scans) both see only the name and type.
+
+| Choice | Pictures | Long files |
+| --- | --- | --- |
+| `review` | Go to the text model as images; its models that cannot see images are not asked, nor is the decision model | The reviewer reads the shown start, and the agent can read no further |
+| `refuse` | The message is not taken | The message is not taken |
+| `allow` | Reach the agent; only the words are reviewed | Reach the agent whole; only the words and the shown start are reviewed |
+
+Under `review` a message with a picture is not taken when no text model of the job sees images, or
+when it has more than 8 pictures or 15 MB of them. A message that is not taken is answered with the
+reason (HTTP 400): nothing is stored or counted, the attachments stay unsent and it is not on the
+owner's list. A picture that cannot be read during the review fails the review.
+
+The stored record of a reviewed long file has `reviewed_chars`. `read_attachment` stops there and says so
+(`not_readable`), and Git Control refuses to commit such a file. The limit stays when the choice
+changes later, and in a forked chat. Under `allow` the review record has `unseen_attachments` and both models are told
+that something was not checked. The message carries no mark, because its words were reviewed.
+
+## Texts that are not messages
+
+Three other texts of a reviewed person reach the agent: edits in the Tasks panel, a saved memory
+and the focus of `/compact`. `admit_text` (`manager/host/review.rs`) asks the same models with the same
+criteria and conversation before anything is stored, and the request waits for the verdict. Only new
+words are reviewed: a tick, a restored request, an unchanged text or an empty focus asks no model.
+Refused, the person reads the owner's reply to a refused message or the standard text (HTTP 422). When no
+model gives a verdict the text is not stored either, whatever `allow_unreviewed` says, and can be
+sent again. Each person has 200 such reviews a day. They are not on the owner's list and their usage is not kept.
+
 ## Lifecycle
 
 The chat API validates a submission and pins the agent run inputs and manager
@@ -114,7 +148,7 @@ private chat search retain the submitted message as conversation evidence.
 
 States: pending_review, reviewing, acceptable, unacceptable, review_error.
 Public message snapshots expose only safe admission status, verdict, sanitized
-error and provider-reported usage. Manager inputs and provider response text are
+error, to those who manage the agent `not_reviewed`, and provider-reported usage. Manager inputs and provider response text are
 not public. While a review is pending the chat (and the website widget) shows "Checking your message…" and
 reads again every 2 seconds, then every 15 seconds after the first minute (`watchReviews` in
 `web/chat/core/client.js`). An accepted message shows no line. A failed review offers "Try again" on
@@ -158,7 +192,9 @@ decides (`allow_unreviewed`, "Let messages through when no review model answers"
 A decision model that answered but was not sure counts as an answer, so such a message is held back.
 Off: the review fails and the sender may send the message again. On: the message reaches the agent
 like an accepted one, with `not_reviewed` in its review record and no verdict (`Runtime::review`). It
-and its reply never count as approved conversation. An answer that was refused, unreadable or broken
+and its reply never count as approved conversation. Those who manage the agent see "Not reviewed: no review
+model answered" under such a message in the chat (`not_reviewed` on the message row, from `reader_messages`);
+everyone else gets neither the line nor the field. An answer that was refused, unreadable or broken
 off, or a message a model could not take (too long), never passes this way, because the message can
 cause that itself. A message that makes every model run out of time does pass.
 
@@ -189,7 +225,7 @@ or bypass reviews already submitted under an enabled gate.
 
 ## Record authority
 
-Agent metadata owns manager_incoming_message (enablement, criteria, staff review, refusal text and the unanswered-review choice) beneath the
+Agent metadata owns manager_incoming_message (enablement, criteria, staff review, refusal text, the unanswered-review choice and the choice for pictures and long files) beneath the
 Identity revision. An internal gate revision advances when its settings change; pending
 reviews pin it, so toggling off and back on cannot resurrect an older verdict. User docs own manager_review:<review-id> (submission, pinned settings,
 model plans, proposed run, state, generation, deadline and verdict) and

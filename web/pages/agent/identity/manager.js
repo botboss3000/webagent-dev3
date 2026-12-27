@@ -1,12 +1,12 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
-import {createActionRow,createConfigForm,createConfigList,createLongTextRow,createTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createActionRow,createConfigForm,createConfigList,createLongTextRow,createSelectRow,createTextRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
 // Expansion and enablement are independent; prompt saves retain the saved enabled state.
 export function renderManager(content, agent, persist, request, agentId) {
   const settings=agent.manager_incoming_message;
   if(!settings)return;
   const {body,toggle,setExpanded}=createSubpage(content,{id:'review-incoming-messages',title:'Review incoming messages',toggleLabel:'Enable incoming-message review'});
   toggle.disabled=!agent.can_manage;
-  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the settings with review on or off. Uses the models of the Message review job on this agent’s Model page. With letting through on, a message reaches the agent unreviewed when no review model answers because of an outage, a usage limit or a time-out.';
+  const note=document.createElement('p');note.className='ac-hint';note.textContent='Reviews visitors’ messages. The agent’s owner and members added by hand skip review unless Also review staff is checked; people who only have an app login are reviewed. Save the settings with review on or off. Uses the models of the Message review job on this agent’s Model page. With letting through on, a message reaches the agent unreviewed when no review model answers because of an outage, a usage limit or a time-out. Reviewed pictures are checked by a text model of that job that can see images; without one they are refused. Of a reviewed long file the agent reads only the checked start. Allowed without review, pictures and long files reach the agent whole and only the words are checked.';
   // The rows save together with the Save button; the header switch saves them with the new state.
   const form=createConfigForm(body,{saveLabel:'Save review settings',onSave:()=>commit(saved.enabled)});
   const list=createConfigList(body,{label:'Incoming-message review settings'});
@@ -17,21 +17,23 @@ export function renderManager(content, agent, persist, request, agentId) {
     placeholder:'Not sent: this is outside the topics this assistant can help with.',key:'rejection',form});
   const unreviewed=createToggleRow(list,{title:'Let messages through when no review model answers',hint:'Off: the visitor can try again.',
     value:!!settings.allow_unreviewed,disabled:!agent.can_manage,key:'allow_unreviewed',form});
+  const attachments=createSelectRow(list,{title:'Pictures and long files',hint:'Long: over about 16,000 characters.',
+    options:[['review','Review them'],['refuse','Refuse them'],['allow','Allow without review']],value:settings.attachments||'review',disabled:!agent.can_manage,key:'attachments',form});
   const status=document.createElement('span');status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   body.append(note);form.attach();body.append(status);
   if(agent.can_manage){renderTrial(body,()=>criteria.getValue(),request,agentId);renderReviewed(body,request,agentId);}
   let saved={...settings},busy=false;
   const paint=()=>{toggle.checked=!!saved.enabled;};
   paint();
-  const lock=off=>{toggle.disabled=off;criteria.setDisabled(off);staff.setDisabled(off);rejection.setDisabled(off);unreviewed.setDisabled(off);};
+  const lock=off=>{toggle.disabled=off;criteria.setDisabled(off);staff.setDisabled(off);rejection.setDisabled(off);unreviewed.setDisabled(off);attachments.setDisabled(off);};
   async function commit(enabled) {
     if(busy)throw Error('A save is already running');
     if(enabled&&!criteria.getValue().trim()){paint();setExpanded(true);status.textContent='Enter an acceptance prompt before enabling review.';criteria.editor.focus();throw Error('Enter an acceptance prompt first');}
     busy=true;lock(true);status.textContent='Saving…';
     try {
-      const result=await persist({manager_incoming_message:{enabled,criteria:criteria.getValue(),review_staff:staff.getValue(),rejection:rejection.getValue().trim(),allow_unreviewed:unreviewed.getValue()}});
-      saved={...result.manager_incoming_message};criteria.setValue(saved.criteria);staff.setValue(!!saved.review_staff);rejection.setValue(saved.rejection||'');unreviewed.setValue(!!saved.allow_unreviewed);paint();status.textContent='Saved';
-      form.set('criteria',saved.criteria,true);form.set('review_staff',!!saved.review_staff,true);form.set('rejection',saved.rejection||'',true);form.set('allow_unreviewed',!!saved.allow_unreviewed,true);
+      const result=await persist({manager_incoming_message:{enabled,criteria:criteria.getValue(),review_staff:staff.getValue(),rejection:rejection.getValue().trim(),allow_unreviewed:unreviewed.getValue(),attachments:attachments.getValue()}});
+      saved={...result.manager_incoming_message};criteria.setValue(saved.criteria);staff.setValue(!!saved.review_staff);rejection.setValue(saved.rejection||'');unreviewed.setValue(!!saved.allow_unreviewed);attachments.setValue(saved.attachments||'review');paint();status.textContent='Saved';
+      form.set('criteria',saved.criteria,true);form.set('review_staff',!!saved.review_staff,true);form.set('rejection',saved.rejection||'',true);form.set('allow_unreviewed',!!saved.allow_unreviewed,true);form.set('attachments',saved.attachments||'review',true);
     } catch(error){setExpanded(true);paint();status.textContent='Save failed: '+error.message;throw error;}
     finally{busy=false;lock(!agent.can_manage);}
   }

@@ -63,7 +63,9 @@ pub(crate) async fn write(app: &App, sid: &str, body: &Value) -> Api {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_millis() as u64);
     let target = write.section.id.clone();
+    let words = new_words(&list, &write);
     let (next, changes) = rules::apply(&list, write, now).map_err(invalid)?;
+    crate::manager::admit_text(app, sid, &words).await?;
     let mut saved = app
         .store
         .task_list_user_write(
@@ -88,6 +90,37 @@ pub(crate) async fn write(app: &App, sid: &str, body: &Value) -> Api {
         });
     }
     Ok(Json(saved))
+}
+
+/// The words `write` brings to the agent: its texts that are not in the list yet, one per line. A
+/// tick, a restored request or a text sent back unchanged brings none.
+fn new_words(list: &List, write: &rules::Write) -> String {
+    fn collect(value: &Value, known: &mut std::collections::HashSet<String>) {
+        match value {
+            Value::String(text) => {
+                known.insert(text.clone());
+            }
+            Value::Array(items) => items.iter().for_each(|item| collect(item, known)),
+            Value::Object(fields) => fields.values().for_each(|field| collect(field, known)),
+            _ => {}
+        }
+    }
+    let mut known = std::collections::HashSet::new();
+    collect(&json!(list), &mut known);
+    let section = &write.section;
+    let mut texts = vec![&section.title, &section.notes, &section.summary];
+    for step in &write.steps {
+        texts.extend([&step.label, &step.outcome]);
+    }
+    let evidence = write.steps.iter().flat_map(|step| &step.evidence).flatten();
+    texts
+        .into_iter()
+        .flatten()
+        .chain(evidence)
+        .map(|text| text.trim())
+        .filter(|text| !text.is_empty() && !known.contains(*text))
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 /// Rewrite the checklist of the plan that seeded `section` from its steps for the user's

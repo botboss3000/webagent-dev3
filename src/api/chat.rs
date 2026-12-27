@@ -51,6 +51,16 @@ pub(crate) async fn memory_save(
     let source = required(&body, "source_run_id", 64)?;
     let id = required(&body, "client_memory_id", 64)?;
     let text = required(&body, "text", 1024)?;
+    // A saved memory reaches every later run. Before the gate, which the review takes itself; a
+    // repeated save of the same memory is not reviewed again.
+    if app
+        .store
+        .get(&format!("memory:{sid}:{id}"))
+        .await?
+        .is_none()
+    {
+        crate::manager::admit_text(&app, &sid, text).await?;
+    }
     let _guard = app.gate.lock().await;
     let created_at = SystemTime::now()
         .duration_since(UNIX_EPOCH)

@@ -441,6 +441,10 @@ async fn resolve_attachments(app: &App, sid: &str, args: &Value) -> Result<Value
             .await?
             .filter(|record| webagent_files::uploads::sent_view(record, sid).is_some())
             .ok_or_else(|| anyhow!("Attachment {id} is not a file sent in this conversation"))?;
+        anyhow::ensure!(
+            record[webagent_files::attachments::REVIEWED_CHARS].is_null(),
+            "Only the start of attachment {id} was reviewed, so the file cannot be used whole"
+        );
         let bytes = app.store.attachment_bytes(&record).await?;
         let object = change
             .as_object_mut()

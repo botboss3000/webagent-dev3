@@ -955,36 +955,14 @@ async fn prepare_message_inner_body(
             return Err(conflict("Run queue is full"));
         }
     }
-    // Review screens visitors; the agent's owner and the members the owner or its agent administrators added by hand skip
-    // it unless it also reviews staff. A member who only has an app login (or came through a
-    // visitor path) is reviewed, and so is anyone whose membership record cannot be read.
-    let staff = match access.relationship {
-        crate::access::Relationship::Owner => true,
-        crate::access::Relationship::Member => app
-            .store
-            .agent_membership(&access.principal.user_id, &agent_id)
-            .await
-            .ok()
-            .flatten()
-            .is_some_and(|membership| added_by_hand(&membership)),
-        _ => false,
-    };
-    let staff_exempt = staff
-        && crate::manager::config::incoming(&app.store, &agent_id)
-            .await
-            .is_ok_and(|settings| !settings.review_staff);
-    // A compaction-only run carries no request for the agent, so review has nothing to judge.
-    let manager = if !reviewable || staff_exempt || body["compaction_only"] == true {
+    let staff_exempt = crate::manager::staff_exempt(app, &agent_id, &access).await;
+    // A compaction-only run carries no request for the agent; `/compact` had its focus reviewed.
+    let mut manager = if !reviewable || staff_exempt || body["compaction_only"] == true {
         None
     } else {
         crate::manager::prepare(&app, &agent_id)
             .await
-            .map_err(|error| {
-                conflict(CatalogBlocked::in_error(&error).map_or(
-                    "Incoming-message review requires valid criteria and an authorized System model",
-                    CatalogBlocked::text,
-                ))
-            })?
+            .map_err(|error| crate::manager::not_ready(&error))?
     };
     let workflow_policy = current_workflow_policy(&app).await?;
     let input: Vec<Value> = if crate::shared_chat::actor(app) != app.store.current_user_id()
@@ -1010,6 +988,9 @@ async fn prepare_message_inner_body(
     .await?;
     if text.trim().is_empty() && prepared.metadata.is_empty() {
         return Err(bad("Message text or attachments required"));
+    }
+    if let Some(manager) = &mut manager {
+        crate::manager::admit_attachments(manager, &mut prepared).map_err(|text| bad(&text))?;
     }
     let mut message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app),"participation_generation":participation["generation"].as_u64().unwrap_or(0)});
     if !prepared.metadata.is_empty() {
@@ -1390,7 +1371,8 @@ async fn prepare_message_inner_body(
         let record = json!({"restores":restores,"attachment_context":attached,"id":run_id,"session_id":id,"agent_id":agent_id,
             "status":"pending_review","generation":"","deadline":0,"verdict":null,"error":null,
             "settings":manager["settings"],"settings_revision":manager["settings_revision"],"selection_plan":manager["selection_plan"],
-            "failover_state":manager["failover_state"],"decision_plan":manager["decision_plan"],"message":message,"run":run,
+            "failover_state":manager["failover_state"],"decision_plan":manager["decision_plan"],
+            "pictures":manager["pictures"],"unseen_attachments":manager["unseen_attachments"],"message":message,"run":run,
             "created_at":now(),"updated_at":now()});
         let result = json!({"run_id":null,"review_id":run_id,"admission":crate::manager::public(&record),"attachments":prepared.metadata});
         let mut docs = prepared.records;
@@ -1443,13 +1425,6 @@ pub(crate) async fn record_admitted_turn(app: &App, agent: &str, message_id: &Va
     if let Err(error) = super::agent_members::record_turn(app, agent, message_id).await {
         tracing::warn!("Message limit log unavailable: {error:#}");
     }
-}
-
-/// Whether a stored membership was added by hand by the owner or an agent administrator (origin `explicit`, or none on
-/// records from before origins were kept), not by an app login, a visitor path or leaving.
-fn added_by_hand(membership: &Value) -> bool {
-    membership["relationship"] == "member"
-        && matches!(membership["origin"].as_str(), None | Some("explicit"))
 }
 
 #[cfg(test)]
@@ -1590,30 +1565,5 @@ mod admission_error_tests {
         let answer = admission_error(error);
         assert_eq!(answer.0, StatusCode::INTERNAL_SERVER_ERROR);
         assert_eq!(answer.1, "Operation failed; check development logs");
-    }
-}
-
-#[cfg(test)]
-mod review_skip_tests {
-    use super::added_by_hand;
-    use serde_json::json;
-
-    #[test]
-    /// Only a member the owner added by hand skips review; an app-login member, a visitor
-    /// membership, one that left or was removed, and an unknown origin are reviewed.
-    fn only_members_added_by_hand_skip_review() {
-        assert!(added_by_hand(
-            &json!({"relationship":"member","origin":"explicit"})
-        ));
-        assert!(added_by_hand(&json!({"relationship":"member"})));
-        for origin in ["app_login", "visitor", "left", "removed", "share_link"] {
-            assert!(
-                !added_by_hand(&json!({"relationship":"member","origin":origin})),
-                "{origin}"
-            );
-        }
-        assert!(!added_by_hand(
-            &json!({"relationship":"caller","origin":"explicit"})
-        ));
     }
 }

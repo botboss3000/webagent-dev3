@@ -1,10 +1,37 @@
 //! What the incoming-message reviewer sees of the chat before the message it judges.
-use super::{Result, Store};
+use super::{anyhow, Result, Store, Value};
 use crate::participation::ParticipationStoreExt;
+use webagent_files_host_storage::AttachmentStoreExt;
 use webagent_manager::incoming_message::{shortened, Earlier, EARLIER_EACH};
 
 /// Rows looked at, newest first: a chat with many refused messages shows less, never costs more.
 const ROWS: i64 = 40;
+
+/// The pictures of the message `record` reviews, as data URLs. A picture that is not there, or was
+/// not sent with this message in this chat, fails the review.
+pub async fn pictures(store: &Store, record: &Value) -> Result<Vec<String>> {
+    let mut urls = Vec::new();
+    for id in record["pictures"].as_array().into_iter().flatten() {
+        let unavailable = || anyhow!("Attached picture unavailable");
+        let id = id.as_str().ok_or_else(unavailable)?;
+        let sent = store.get(&webagent_files::attachment_key(id)).await?;
+        let picture = sent
+            .filter(|sent| {
+                sent["run_id"] == record["id"]
+                    && sent["session_id"] == record["session_id"]
+                    && sent["preview"] == true
+            })
+            .ok_or_else(unavailable)?;
+        let picture = store.attachment_with_data(picture).await?;
+        let data = picture["data"].as_str().filter(|data| !data.is_empty());
+        urls.push(format!(
+            "data:{};base64,{}",
+            picture["media_type"].as_str().ok_or_else(unavailable)?,
+            data.ok_or_else(unavailable)?
+        ));
+    }
+    Ok(urls)
+}
 
 /// The newest visitor messages of chat `sid` the agent may read (approved, or sent while review
 /// did not apply) and the agent's closing replies, without message `id`, oldest first.

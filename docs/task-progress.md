@@ -65,7 +65,8 @@ is the feature's scope and requirements. Mechanics live where they are used:
 - A wrong id is refused with a hint naming the current ones (the open sections, or the
   section's steps), so one retry gets it right.
 - An agent marking a step `blocked` or `cancelled` must give an `outcome` saying why. The
-  user's own panel edits are not checked.
+  user's own panel edits are not checked. In an agent that reviews incoming messages, new words a
+  reviewed person writes there are reviewed first ([manager.md](manager.md#texts-that-are-not-messages)).
 - A refused write is an ordinary failed tool call: the agent reads the hint and carries on.
 
 ### The closeout step

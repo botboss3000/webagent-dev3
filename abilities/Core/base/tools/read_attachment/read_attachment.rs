@@ -3,7 +3,7 @@ use super::NativeHost;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use webagent_files::{attachment_key, uploads};
+use webagent_files::{attachment_key, attachments::REVIEWED_CHARS, uploads};
 use webagent_host_core::StoreCore;
 
 fn attachment_limit() -> usize {
@@ -45,22 +45,27 @@ fn attachment_page(record: Value, args: &AttachmentArgs) -> Result<Value> {
             "File metadata only; content extraction is unavailable for this media type. Do not guess its contents.",
         ),
     };
-    let total = text.chars().count();
+    // The incoming-message reviewer read only the start of this file (docs/manager.md).
+    let whole = text.chars().count();
+    let reviewed = record[REVIEWED_CHARS].as_u64().map(|chars| chars as usize);
+    let total = reviewed.map_or(whole, |reviewed| whole.min(reviewed));
     if args.offset_chars > total {
         bail!("Attachment cursor exceeds text length");
     }
     let page: String = text
         .chars()
         .skip(args.offset_chars)
-        .take(args.limit_chars)
+        .take(args.limit_chars.min(total - args.offset_chars))
         .collect();
     let next = args.offset_chars + page.chars().count();
-    Ok(
-        json!({"id":record["id"],"run_id":record["run_id"],"name":record["name"],
+    let mut result = json!({"id":record["id"],"run_id":record["run_id"],"name":record["name"],
         "media_type":record["media_type"],"bytes":record["bytes"],"sha256":record["sha256"],
         "text":page,"offset_chars":args.offset_chars,"next_offset_chars":next,
-        "total_chars":total,"has_more":next<total,"source_kind":"untrusted_attachment"}),
-    )
+        "total_chars":total,"has_more":next<total,"source_kind":"untrusted_attachment"});
+    if total < whole {
+        result["not_readable"] = json!("The rest of this file was not reviewed, so it cannot be read. Tell the user you have only its first part; they can send the part they need as a shorter file.");
+    }
+    Ok(result)
 }
 /// The sent attachment `id` of session `sid`, as the attachment API serves it: the
 /// encrypted record only for its owning session, never an unsent draft.
@@ -69,7 +74,9 @@ async fn sent_attachment(store: &StoreCore, sid: &str, id: &str) -> Option<Value
         return None;
     }
     let record = store.get(&attachment_key(id)).await.ok()??;
-    uploads::sent_view(&record, sid)
+    let mut view = uploads::sent_view(&record, sid)?;
+    view[REVIEWED_CHARS] = record[REVIEWED_CHARS].clone();
+    Some(view)
 }
 pub(super) async fn run(host: &dyn NativeHost, sid: &str, args: &Value) -> Result<Value> {
     let query: AttachmentArgs =
@@ -158,6 +165,32 @@ mod tests {
                 uploads::extraction_line("encrypted")
             )
         );
+    }
+    #[test]
+    fn a_file_reviewed_in_part_is_read_no_further() {
+        let mut record = json!({"id":"id","run_id":"run","name":"n","media_type":"text/plain",
+            "bytes":9,"sha256":"digest","text":"reviewed SECRET","reviewed_chars":8});
+        let page = |record: &Value, offset_chars| {
+            let args = AttachmentArgs {
+                attachment_id: "id".into(),
+                offset_chars,
+                limit_chars: 4096,
+            };
+            attachment_page(record.clone(), &args)
+        };
+        let first = page(&record, 0).unwrap();
+        assert_eq!(first["text"], "reviewed");
+        assert_eq!(
+            (&first["has_more"], &first["total_chars"]),
+            (&json!(false), &json!(8))
+        );
+        assert!(first["not_readable"].is_string());
+        assert_eq!(page(&record, 8).unwrap()["text"], "");
+        assert!(page(&record, 9).is_err());
+        record["reviewed_chars"] = Value::Null;
+        let whole = page(&record, 0).unwrap();
+        assert_eq!(whole["text"], "reviewed SECRET");
+        assert!(whole["not_readable"].is_null());
     }
     #[test]
     fn attachment_reader_has_no_builtin_maximum_offset() {
