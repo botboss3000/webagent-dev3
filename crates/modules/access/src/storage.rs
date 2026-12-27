@@ -187,6 +187,15 @@ mod integration_tests {
         codec: Codec,
     }
     impl Fixture {
+        /// Adds the signed-out visitors' tier; an account on it is a guest.
+        fn add_guest_tier(&self) {
+            let repo = self.repo();
+            let mut policy = repo.read_access_policy().unwrap();
+            let mut guest = policy["tiers"]["free"].clone();
+            guest["id"] = json!(crate::ANONYMOUS_TIER);
+            policy["tiers"][crate::ANONYMOUS_TIER] = guest;
+            repo.write_access_policy(&policy).unwrap();
+        }
         fn repo(&self) -> Repository<'_, Codec> {
             Repository::new(
                 self.root.path(),
@@ -351,9 +360,10 @@ mod integration_tests {
                 .to_string(),
             "Account not found"
         );
-        // An account without a membership is not admitted; neither a membership for another
-        // agent nor another user's membership is taken for it.
-        let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"user","tier_id":"free","access_revision":1,"generation":"initial","is_approved":true});
+        f.add_guest_tier();
+        // A guest without a membership is not admitted under Registered; neither a membership for
+        // another agent nor another user's membership is taken for it.
+        let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"guest","tier_id":"anonymous","access_revision":1,"generation":"initial","is_approved":true});
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('bob','bob',?)")
             .bind(f.codec.seal(&bob).unwrap())
             .execute(&f.app)
@@ -437,7 +447,15 @@ mod integration_tests {
             .execute(&agent_b)
             .await
             .unwrap();
-        let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"user","tier_id":"free","access_revision":1,"generation":"initial","is_approved":true});
+        f.add_guest_tier();
+        // Both are guests: under Registered only a stored membership lets a guest in.
+        let alice = json!({"user_id":"alice","username":"alice","status":"active","role":"guest","tier_id":"anonymous","access_revision":1,"generation":"initial","is_approved":true});
+        sqlx::query("UPDATE user_accounts SET value=? WHERE user_id='alice'")
+            .bind(f.codec.seal(&alice).unwrap())
+            .execute(&f.app)
+            .await
+            .unwrap();
+        let bob = json!({"user_id":"bob","username":"bob","status":"active","role":"guest","tier_id":"anonymous","access_revision":1,"generation":"initial","is_approved":true});
         sqlx::query("INSERT INTO user_accounts(user_id,username,value) VALUES('bob','bob',?)")
             .bind(f.codec.seal(&bob).unwrap())
             .execute(&f.app)

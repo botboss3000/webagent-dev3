@@ -136,7 +136,8 @@ carrying the retired `agent_id` reads as before, its value ignored.
   and registered. A failure is logged and leaves the Designer unavailable; the app still starts. Nothing ever writes
   over a change made later, its model included.
 - It cannot be registered, removed, archived, deleted or stopped through the agent routes (`built_in`), and its
-  access cannot be opened: members, visitors and share links are refused on the Identity page.
+  access cannot be opened: it is private by its id (`membership::private`), so nobody joins it by signing in or as a
+  visitor whatever is stored, saving Visitors or the share link is refused, and Members and access says so.
 - Who may use it: a person who manages the designed agent gets their own hidden chat. They are let in at the
   Designer's **Member** level (its limits and tools; `designer_member_access`) when all hold, read from the records at
   each decision and never from the run: the chat is hidden, it is a chat of `shared_designer`, its owner is the
@@ -303,7 +304,7 @@ also raises no notification, push, unread count or sound: `stage_notification` a
 
 The setup it is made with; an administrator may change it afterwards (except opening its access):
 
-- **Access** (Identity): app-login members off, visitor access off, share link off, conversations private. Its
+- **Access** (Members and access): private by its id, share link off, conversations private. Its
   only member is its owner. Who may use it from the Ask tab is checked by `live_access` (docs above).
 - **Refusals**: a session request refused for being off, a guest, not managing the designed agent, or not being let
   in logs which check refused (`Designer session refused`, `check=…`), never who asked or what they wrote. Reading the

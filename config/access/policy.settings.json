@@ -186,7 +186,7 @@
     },
     {
       "id": "access.tier.owner_limits.public_visitors",
-      "description": "Whether agents owned by an account at this level may let signed-out visitors chat without a widget.",
+      "description": "Whether agents owned by an account at this level may let signed-out visitors chat without a widget, through the open app link. Off, visitors can still use a website widget.",
       "type": "boolean",
       "pointer": "/tiers/{tier}/owner_limits/public_visitors",
       "layers": [

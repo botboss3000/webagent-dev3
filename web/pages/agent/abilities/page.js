@@ -89,9 +89,8 @@ export async function renderAbilities(host, send, options) {
   effectiveRead?.catch(() => {});
   const reads = [managed('/slots', { slots: [] }), managed('/context-composition', { tokens: 0 }),
     managed('/repository-connections', { load_failed: true }), managed('/source-control/sites', { load_failed: true }),
-    // Who may use the agent, in the app and through its website widget, for the level picker; read once per visit.
-    options.visitors || Promise.all([request('/models/agents/' + encodeURIComponent(agentId) + '/identity').then(identity => identity.member_access, () => null),
-      managed('/embed', null).then(embed => embed?.config)])];
+    // Who may use the agent, for the level picker; read once per visit.
+    options.identity || request('/models/agents/' + encodeURIComponent(agentId) + '/identity').catch(() => null)];
   // The viewer's own repeat counts per tool and, for an administrator, every user's totals
   // (`all_users`), for each tool's Advanced policies; none on failure.
   const repeatsRead = request(scope + '/tool-use').then(
@@ -100,14 +99,14 @@ export async function renderAbilities(host, send, options) {
     () => ({ own: new Map(), everyone: null }));
   const data = await request(scope + '/abilities');
   const canManage = data.authority?.can_manage === true;
-  const [slotsResult, compositionResult, repository, sourceSites, visitors] = canManage
-    ? await Promise.all(reads) : [{ slots: [] }, { tokens: 0 }, null, null, []];
+  const [slotsResult, compositionResult, repository, sourceSites, identity] = canManage
+    ? await Promise.all(reads) : [{ slots: [] }, { tokens: 0 }, null, null, null];
   const effective = canManage && effectiveRead ? await effectiveRead : data;
   const repeatsByTool = await repeatsRead;
   if (host._abilityGeneration !== generation) return;
   const effectiveAbilities = effective.abilities || [];
   const projection = ability => effectiveAbilities.find(item => item.id === ability.id) || ability;
-  const rerender = next => renderAbilities(host, send, { ...options, saveError: '', draft, visitors, ...next });
+  const rerender = next => renderAbilities(host, send, { ...options, saveError: '', draft, identity, ...next });
   // The selected level's view is the server's resolved availability: saved overrides,
   // manifest role defaults and ceilings above it are already applied there.
   const abilities = structuredClone(effective.abilities || []);
@@ -772,7 +771,7 @@ export async function renderAbilities(host, send, options) {
     showChanges(options.saveError);
     if (options.saveError && !options.administratorNotice && !draft.changes().length) status.textContent = 'Saved.';
     const ladder = data.capability_levels || {};
-    const showLevel = () => ladder.order?.length && shelf.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id, refusal: () => levelRefusal(agentId, ...visitors, id, ladder.levels?.[id]?.name) })), value: levelId,
+    const showLevel = () => ladder.order?.length && shelf.setLevel({ levels: ladder.order.map(id => ({ id, name: ladder.levels?.[id]?.name || id, refusal: () => levelRefusal(agentId, identity, id, ladder.levels?.[id]?.name) })), value: levelId,
       label: 'Capability level to configure', onChange: id => rerender({ levelId: id, administratorNotice: '' }).catch(error => {
         // The page still edits the old level, so the picker says so.
         status.textContent = error.message;

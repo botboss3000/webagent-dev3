@@ -1,7 +1,7 @@
 // Browser fixture: the level picker of the three pages that set up a member level (Models, Abilities,
 // the Chat designer's Content mode). While the agent takes no visitors, Visitor is greyed and pressing it
 // (mouse, touch or keyboard) says why, with a link to the people page that asks about unsaved changes;
-// while it takes visitors, in the app or as guests of its website widget, Visitor is picked as before. SHOTS=<folder> keeps pictures.
+// while it takes visitors Visitor is picked as before; a private agent (the built-in Designer) gets its own reason. SHOTS=<folder> keeps pictures.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -24,12 +24,12 @@ const server=http.createServer(async(req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 
-/** Mounts one of the real pages over stubbed answers; `visitors` is the agent's stored setting, `widget`
- *  its website widget's config (null: it cannot be read). */
-async function mount({kind,visitors,widget}){
+/** Mounts one of the real pages over stubbed answers; `visitors` is the agent's stored setting, `isPrivate`
+ *  whether the app keeps it private and `unreadable` whether its identity cannot be read. */
+async function mount({kind,visitors,isPrivate,unreadable}){
  const host=document.querySelector('#host'),clone=v=>structuredClone(v);
  const ladder={revision:1,order:['operator','member','visitor'],levels:{operator:{id:'operator',name:'Operator'},member:{id:'member',name:'Member'},visitor:{id:'visitor',name:'Visitor'}}};
- const identity={member_access:{visitor_access:visitors,app_login_members:true},capability_levels:ladder,execution_modes:[]};
+ const identity={private:isPrivate,member_access:{visitor_access:visitors},capability_levels:ladder,execution_modes:[]};
  window.setVisitors=on=>{identity.member_access={...identity.member_access,visitor_access:on};};
  const roster={agent_id:'one',entry_ids:['m1'],roles:{standard:{entry_id:'m1'}},efforts:{},aliases:{},compaction:{}};
  const ability={id:'base',name:'Base',description:'Core tools',group:'core',group_name:'Core',visibility:'loaded',readiness:'ready',installed:true,declared:true,configured:true,default:'on',default_mode:'loaded',general_skills:[],selectable_skills:[],
@@ -37,7 +37,7 @@ async function mount({kind,visitors,widget}){
  const abilities={authority:{can_manage:true},agent_id:'one',revision:1,permissions:{revision:1,ability_permissions:{},tool_permissions:{}},capability_levels:ladder,abilities:[ability],
   outside_agents:{enabled:true,addresses:{a2a:'https://x.test/a',mcp_agent:'https://x.test/m',mcp_tools:'https://x.test/t'},visitors:false,can_switch:true,administrator_tools:false}};
  const answers={
-  '/models/agents/one/identity':()=>identity,'/agents/one/embed':()=>{if(!widget)throw Error('refused');return {config:widget};},
+  '/models/agents/one/identity':()=>{if(unreadable)throw Error('refused');return identity;},'/agents/one/embed':()=>({config:{enabled:true}}),
   '/models/catalog':()=>({can_manage:true,caller_id:'u1',agent_owner_id:'u1',adoptions:{},catalog:{entries:{m1:{id:'m1',owner_id:'u1',connection_id:'c1',upstream_model:'m',display_name:'Fixture model',capabilities:['text'],allowed_agents:['one'],revision:1}},
    connections:{c1:{id:'c1',owner_id:'u1',transport:'deepseek',allowed_agents:['one'],revision:1,revoked:false}},agent_models:{one:roster},platform_sources:{}}}),
   '/models/agents/one/model-draft':()=>({revision:1,draft:null,published:{roster,compaction:{}},stale:false,problems:[],models:{m1:{name:'Fixture model',context_tokens:128000,limits:{}}},pending_keys:[],fixed_tokens:0,
@@ -55,25 +55,26 @@ async function mount({kind,visitors,widget}){
  if(kind==='Chat designer'){
   const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js'),{renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
   const register=createSubpageList(host,{label:'Identity settings',categories:[{id:'chat-designer',hint:'Chat designer',icon:''}]});
-  renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,levels:ladder,identity:()=>identity,widget:()=>widget});register.present();register.open('chat-designer');
+  renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,levels:ladder,identity:()=>unreadable?null:identity});register.present();register.open('chat-designer');
  }
 }
 
 const TEXT='Visitors can’t use this agent. To set up the Visitor level, change who can use this agent to Visitors.';
+const PRIVATE='This agent is private: only people added to it can use it, so its Visitor level is not used.';
 try{
  const title=JSON.parse(await fs.readFile(root+'/web/pages/agent/catalog.json','utf8')).pages.find(p=>p.id==='members').title;
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
  // The pages do not depend on each other, so they are checked side by side.
  await Promise.all(['Models','Abilities','Chat designer'].map(async kind=>{
- for(const touch of [true,false])for(const access of ['Registered','Visitors','Widget guests','Widget unreadable']){
-  const visitors=access!=='Registered',widget=access==='Widget unreadable'?null:{enabled:access==='Widget guests',guest_access:true};
+ for(const touch of [true,false])for(const access of ['Registered','Private','Visitors','Unreadable']){
+  const visitors=access==='Visitors'||access==='Unreadable',text=access==='Private'?PRIVATE:TEXT;
   const context=await browser.newContext({hasTouch:touch,isMobile:touch,reducedMotion:'reduce',viewport:touch?{width:390,height:844}:{width:1280,height:900}});
   const page=await context.newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   const where=[kind,touch?'phone':'desktop',access].join(', ');
   try{
    await page.goto('http://127.0.0.1:'+server.address().port+'/');
    if(touch)await page.evaluate(()=>document.body.classList.add('light-mode'));
-   await page.evaluate(mount,{kind,visitors:access==='Visitors',widget});
+   await page.evaluate(mount,{kind,visitors:access==='Visitors',isPrivate:access==='Private',unreadable:access==='Unreadable'});
    if(kind==='Chat designer'){await page.locator('.cd-whole-modes [data-mode="content"]').click();await page.locator('.cd-spot').first().waitFor();await page.waitForTimeout(300);}
    const picker=page.locator('.save-shelf-level select'),list=page.locator('.ctl-select-panel'),visitor=list.getByRole('option',{name:'Visitor'}),why=page.getByRole('dialog',{name:'Visitor level'});
    const link=why.getByRole('link',{name:'Open '+title});
@@ -98,7 +99,7 @@ try{
     if(kind==='Models')await page.locator('.model-level-host').waitFor();
    }else{
     await link.waitFor();
-    assert.equal(await why.locator('p').textContent(),TEXT);
+    assert.equal(await why.locator('p').textContent(),text);
     assert.equal(await link.getAttribute('href'),'#/agents/one/members');
     assert.equal(await picker.inputValue(),'operator','the level does not change');
     assert.equal(await list.count(),0);
@@ -116,7 +117,7 @@ try{
     await page.keyboard.press('ArrowDown');await page.keyboard.press('ArrowDown');
     assert.equal(await page.evaluate(()=>document.getElementById(document.activeElement.getAttribute('aria-activedescendant'))?.textContent),'Visitor');
     await page.keyboard.press('Enter');await link.waitFor();
-    assert.equal(await page.evaluate(()=>document.getElementById(document.querySelector('.popover').getAttribute('aria-describedby')).textContent),TEXT);
+    assert.equal(await page.evaluate(()=>document.getElementById(document.querySelector('.popover').getAttribute('aria-describedby')).textContent),text);
     await page.waitForFunction(()=>document.activeElement?.matches('.save-shelf-refusal a'));
     await page.keyboard.press('Escape');await closed();assert.equal(await focused(),true,'Escape goes back to the picker');
     await page.keyboard.press('v');await link.waitFor();await page.waitForFunction(()=>document.activeElement?.matches('.save-shelf-refusal a'));

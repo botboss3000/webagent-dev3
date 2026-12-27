@@ -43,8 +43,8 @@ share a guest.
   origin). The widget keeps a guest's token for its agent and also for the website
   (`webagent.widget.guest:<origin>` in its own storage, `web/embed/embed-app.js`), so another
   agent's widget on that website reconnects the same guest: `POST /api/v3/embed/{agent}/resume`
-  takes a plain guest's token from another agent on the same origin when this agent takes widget
-  guests ("Allow guest chat", open mode), and gives the guest this agent's visitor membership if it
+  takes a plain guest's token from another agent on the same origin when this agent takes
+  visitors (`docs/person-limits.md`, "Who can use an agent"; open mode), and gives the guest this agent's visitor membership if it
   has no membership row (a row the visitor left or was removed from stays as it is;
   `join_site_guest` in `src/api/embed.rs`). It creates no account, so no new-guest cap counts it,
   as with an app guest opening another agent. A signed-in visitor's widget connection stays with
@@ -135,9 +135,9 @@ and it spends nothing of the daily sign-up cap (`new_accounts_per_day` counts re
 only). A returning guest whose cookie still names it creates nothing and is not counted.
 
 1. The existing per-minute limit (`per_address_per_minute.guest`, and the widget's 30 a minute).
-2. The agent must take guests: active, an owner tier that reads, and for an app link Member access
-   open to signed-out visitors (Visitor access on, and the onboarding agent or Share link); a
-   widget needs its own "Allow guest chat" and allowed website. Otherwise 403.
+2. The agent must take guests: active, an owner tier that reads, and Visitors chosen under
+   Members and access; an app link also needs Share a WebAgent link and an owner plan with
+   `public_visitors` (the onboarding agent needs no link), a widget its allowed website. Otherwise 403.
 3. The agent's daily cap (`docs/person-limits.md`, "Guest limits"). At it the visitor gets 503
    "This agent is busy, try later", in the app chat and the widget, phone and desktop alike.
 4. App protection, all per day: the client address group (`guests_per_address_per_day`), the
@@ -191,7 +191,7 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   result over the chosen window (daily counts included once detail is gone), the newest entries
   with their detail, and the networks and browser ids behind more than one entry (attempts,
   admitted, distinct addresses, browser ids or networks, agents, last time, newest entry's detail).
-- Agents → Identity → Member access shows the agent's managers its guests in the last 24 hours from
+- Agents → Members and access → Limits shows the agent's managers its guests in the last 24 hours from
   the same log (a count only), with its guest limits and retention (`docs/person-limits.md`).
 
 ## Retention
@@ -292,7 +292,7 @@ agent's owner (`archive_chat` in `crates/modules/access/app/src/guest_archive.rs
   website widget) a line says "Guest chats are kept for N days after their last use. After that, the
   owner of <agent> keeps a copy for 1 year and can read it." (`web/chat/core/guest-notice.js`; the
   numbers come from `guest_notice` in `GET /auth/access-mode` and the widget descriptor). The owner's
-  Member access page names the archive days too.
+  Members and access page names the archive days too.
 - **Only the owner.** `GET /guest-archives?agent_id=`, `GET /guest-archives/{id}` (a page of 50
   messages), `GET /guest-archives/{id}/download` (Markdown, `Content-Disposition: attachment`,
   `nosniff`) and `POST /guest-archives/delete` (`ids`) read the caller's own store only, so another

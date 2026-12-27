@@ -3697,40 +3697,6 @@ body.light-mode .members-policy-opt-label { color: var(--fg-1); }
   line-height: 1.4;
 }
 
-/* Member levels & policies — standalone, collapsed by default via <details>. */
-.members-levels { margin-bottom: 18px; }
-.members-levels > summary {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  cursor: pointer;
-  list-style: none;
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  border-radius: 6px;
-  color: var(--fg-1);
-  font-size: 12px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.5px;
-}
-.members-levels > summary::-webkit-details-marker { display: none; }
-.members-levels > summary::before { content: '›'; font-size: 17px; line-height: 12px; color: var(--fg-3); transition: transform 0.12s ease; }
-.members-levels[open] > summary { border-bottom-left-radius: 0; border-bottom-right-radius: 0; }
-.members-levels[open] > summary::before { transform: rotate(90deg); }
-.members-levels-count { margin-left: auto; font-size: 10px; color: var(--fg-3); background: var(--bg-1); border: var(--border-width) solid var(--border); border-radius: 10px; padding: 1px 7px; }
-.members-levels-body { border: var(--border-width) solid var(--border); border-top: 0; border-radius: 0 0 6px 6px; padding: 10px; background: var(--bg-elev); }
-.members-level-card { padding: 10px; border: var(--border-width) solid var(--border); border-radius: 6px; background: var(--bg-1); margin-bottom: 8px; }
-.members-level-card:last-child { margin-bottom: 0; }
-.members-level-name { font-size: 12px; font-weight: 700; color: var(--fg-1); }
-.members-level-description { margin-top: 2px; color: var(--fg-3); font-size: 11px; line-height: 1.4; }
-.members-level-meta { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 6px; }
-.members-level-meta span, .members-level-badge, .members-level-limit-chip { display: inline-block; padding: 2px 7px; border: var(--border-width) solid var(--border); border-radius: 10px; background: var(--bg-elev); color: var(--fg-2); font-size: 10px; white-space: nowrap; }
-.members-level-badge { font-weight: 600; color: var(--brand); }
-body.light-mode .members-levels > summary, body.light-mode .members-levels-body { background: var(--bg-1); border-color: var(--border-strong); }
-body.light-mode .members-level-card { background: var(--bg-elev); border-color: var(--border-strong); }
-
 /* ── Membership-level policy editing ───────────────────────────────────────── */
 .member-policy-selector {
   display: grid;
@@ -4815,12 +4781,19 @@ body.light-mode .agent-card-mock .agent-card-name {
 .members-actions .members-btn { -webkit-tap-highlight-color: transparent; margin-left: 4px; }
 .members-btn:not(.authorize):not(.restrict) { color: var(--fg-2); border-color: var(--border); }
 
-/* Request-access prompt for agent links the account cannot use yet. */
-.request-access-dialog { width: min(420px, calc(100vw - 32px)); border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-elev); color: var(--fg-1); padding: 16px; }
-.request-access-dialog > div { display: flex; gap: 8px; justify-content: flex-end; }
-/* Identity: per-level message limits sit under the level name. */
-.member-level-limits { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px; margin-top: 6px; }
-.member-level-limits .ac-input { width: 120px; }
+/* Members and access: the level groups, and the small forms that add a person or a level. */
+.members-access .ac-list .ac-ability-row .ac-ability-desc { display: block; margin-left: 13px; overflow: visible; -webkit-line-clamp: unset; white-space: normal; }
+.members-access h4 { margin: 0 0 6px; font-size: 13px; }
+.members-access .ac-list + h4, .members-access .member-links { margin-top: 14px; }
+.member-level { margin: 18px 0; }
+.member-level .ac-list[aria-disabled='true'] { opacity: .55; }
+.member-link .ac-ability-desc { overflow-wrap: anywhere; user-select: text; }
+.member-add, .member-level-add, .member-level-delete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.member-add { margin-bottom: 12px; }
+.member-level-add { padding: 10px 12px; }
+.member-level-delete { flex-basis: 100%; order: 3; padding-top: 8px; }
+.member-add .ac-input, .member-level-add .ac-input { flex: 1 1 180px; min-width: 0; width: auto; }
+.member-new-guests { margin-top: 10px; font-size: 12px; color: var(--fg-2); overflow-wrap: anywhere; }
 
 /* Artifacts: one stacked layout for phone and desktop; long arguments wrap inside their card. */
 .artifacts-section > .main-notes { margin: 0; }

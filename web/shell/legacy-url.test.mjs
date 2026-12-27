@@ -49,3 +49,10 @@ test('the first page: a phone link with a session opens its chat, desktop shows 
 test('the old Host Admin address opens the Builds page, which holds it now', () => {
   assert.equal(at('?tab=host-admin').hash, '#/admin/builds');
 });
+
+test('the former Identity row Member access opens Members and access', () => {
+  const agent = '?tab=agents&agent=shared_default&agentView=';
+  assert.equal(at(agent + 'identity&identitySection=member-access').hash, '#/agents/shared_default/members');
+  assert.equal(at(agent + 'identity&identitySection=chat-modes').hash, '#/agents/shared_default/identity');
+  assert.equal(at(agent + 'members').hash, '#/agents/shared_default/members');
+});

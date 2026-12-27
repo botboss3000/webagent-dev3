@@ -56,7 +56,7 @@ mod security_tests {
                 .await
                 .unwrap();
         let mut metadata = store.unseal_agent(&raw).unwrap();
-        metadata["member_access"] = json!({"app_login_members":true,"visitor_access":true,"conversation_privacy":"private"});
+        metadata["member_access"] = json!({"visitor_access":true,"conversation_privacy":"private"});
         sqlx::query("UPDATE agents SET metadata=? WHERE id='shared_default'")
             .bind(store.seal_agent(&metadata).unwrap())
             .execute(&store.agent_pool)

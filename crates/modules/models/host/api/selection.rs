@@ -1229,20 +1229,6 @@ mod tests {
         .await
         .unwrap();
         let agent = created["id"].as_str().unwrap();
-        let agent_store = app.store.for_agent(agent).await.unwrap();
-        let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
-            .bind(agent)
-            .fetch_one(&agent_store.agent_pool)
-            .await
-            .unwrap();
-        let mut metadata = agent_store.unseal_agent(&raw).unwrap();
-        metadata["member_access"]["app_login_members"] = json!(false);
-        sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
-            .bind(agent_store.seal_agent(&metadata).unwrap())
-            .bind(agent)
-            .execute(&agent_store.agent_pool)
-            .await
-            .unwrap();
         // The administrator keeps a private connection on their own agent.
         let mut private = catalog.connections["one"].clone();
         private.id = "private".into();

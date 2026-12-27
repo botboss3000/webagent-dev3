@@ -311,7 +311,7 @@ async fn identity_get(
         "description":owned["description"],"revision":owned["revision"],
         "admin_contact_email":metadata["admin_contact_email"].as_str().unwrap_or(""),
         "models":store.agent_model_catalog(&id).await.map_or(Value::Null, |catalog| models_view(&catalog, &id)),
-        "can_manage":rights["can_manage"]}),
+        "private":crate::access::membership::private(&id),"can_manage":rights["can_manage"]}),
     ))
 }
 /// The agent's text model and its backups by entry id and upstream model (#276), so
@@ -360,7 +360,7 @@ pub(crate) const IDENTITY_SETTINGS: [&str; 7] = [
     "member_access",
     "message_visibility",
 ];
-/// The agent's guest rules for its managers on Member access (`docs/person-limits.md`, "Guest
+/// The agent's guest rules for its managers on Members and access (`docs/person-limits.md`, "Guest
 /// limits"): new guests per day with the owner's plan ceiling (`plan_limit`, none on an
 /// administrator's agent) and the agent's own number (`own_limit`), how many it admitted in the
 /// last 24 hours (counted from the guest creation log; counts only, no visitor detail) and the
@@ -613,19 +613,20 @@ async fn identity_put(
         settings
             .validate()
             .map_err(|_| crate::bad("User limits must be whole numbers of at least 1"))?;
-        let before = crate::access::membership::MemberAccess::from_metadata(&metadata)?;
+        let before = crate::access::membership::MemberAccess::from_metadata(&id, &metadata)?;
         let caller = identity["_user_id"].as_str().unwrap_or("");
         // The built-in Designer answers only its owner's and each person's own hidden chats
-        // (docs/designer-agent.md): app members, visitors and share links stay off.
-        if id == webagent_configuration::designer::AGENT
-            && (settings.app_login_members || settings.visitor_access || settings.share_link)
+        // (docs/designer-agent.md): visitors and the share link stay off.
+        if crate::access::membership::private(&id)
+            && (settings.visitor_access || settings.share_link)
         {
             return Err(crate::bad(
-                "The Designer stays private: members, visitors and share links cannot be turned on",
+                "The Designer stays private: visitors and the share link cannot be turned on",
             ));
         }
-        if settings.visitor_access
-            && !before.visitor_access
+        // A plan with widgets only may still choose Visitors: it lacks only the open app link.
+        if settings.share_link
+            && !before.share_link
             && !owner_limits(&app, caller, &id)
                 .await
                 .is_some_and(|limits| limits.allows_public_visitors())
@@ -1380,6 +1381,126 @@ mod tests {
             .0,
             StatusCode::FORBIDDEN
         );
+    }
+    /// Who can use an agent: a new one starts as Registered, both choices save, and only the open
+    /// app link needs the owner's plan to have visitors without a widget.
+    #[tokio::test]
+    async fn who_can_use_an_agent_is_two_choices_and_the_plan_limits_only_the_link() {
+        use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, AccountsInit};
+        use webagent_accounts_host::AccountsStore;
+        let (_root, app) = fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        let owner = tenant_user(&app, "choice-owner").await;
+        let other = tenant_user(&app, "choice-other").await;
+        let caller = json!({"_user_id":owner});
+        let agent = ensure_test_agent(&app, &owner).await.unwrap();
+        let read = || identity(app.clone(), caller.clone(), agent.clone());
+        let save = |access: Value| {
+            let (app, caller, agent) = (app.clone(), caller.clone(), agent.clone());
+            async move {
+                let now = identity(app.clone(), caller.clone(), agent.clone()).await?;
+                let body = json!({"revision":now.0["revision"],"member_access":access});
+                update_identity(app, caller, agent, body).await
+            }
+        };
+        let guest = app.store.create_guest_account().await.unwrap();
+        let guest = guest["user_id"].as_str().unwrap().to_owned();
+        let level = |user: String| {
+            let (app, agent) = (app.clone(), agent.clone());
+            async move {
+                let access = app.store.live_access(&user, &agent).await.unwrap();
+                access
+                    .admitted()
+                    .then(|| access.capability_level.id.clone())
+            }
+        };
+        let first = read().await.unwrap().0;
+        assert_eq!(first["member_access"]["visitor_access"], false);
+        assert!(first["member_access"].get("app_login_members").is_none());
+        assert_eq!(first["private"], false);
+        assert!(first["new_guests"].is_null());
+        assert_eq!(level(other.clone()).await.as_deref(), Some("member"));
+        assert_eq!(level(guest.clone()).await, None);
+        // The retired switch is refused, not silently read as something else.
+        let old = json!({"visitor_access":false,"app_login_members":false});
+        assert_eq!(save(old).await.unwrap_err().0, StatusCode::BAD_REQUEST);
+
+        // A plan with widgets only: Visitors saves, the open link does not.
+        let tier = app.store.account_by_id(&owner).await.unwrap().unwrap()["tier_id"].clone();
+        let tier = tier.as_str().unwrap().to_owned();
+        let plan = |visitors: bool| {
+            let mut policy = app.store.read_access_policy().unwrap();
+            policy["tiers"][&tier]["owner_limits"]["public_visitors"] = json!(visitors);
+            app.store.write_access_policy(&policy).unwrap();
+        };
+        let visitors = json!({"visitor_access":true});
+        let shared = json!({"visitor_access":true,"share_link":true});
+        plan(false);
+        assert!(save(visitors.clone()).await.is_ok());
+        assert_eq!(
+            save(shared.clone()).await.unwrap_err().0,
+            StatusCode::CONFLICT
+        );
+        assert_eq!(level(guest.clone()).await, None);
+        plan(true);
+        assert_eq!(level(guest.clone()).await, None, "the link is still closed");
+        assert!(save(shared).await.is_ok());
+        assert_eq!(level(guest.clone()).await.as_deref(), Some("visitor"));
+        assert_eq!(level(other.clone()).await.as_deref(), Some("member"));
+        // The plan loses it later: the link closes without a save.
+        plan(false);
+        assert_eq!(level(guest.clone()).await, None);
+        plan(true);
+        assert!(save(json!({"visitor_access":false,"share_link":true}))
+            .await
+            .is_ok());
+        assert_eq!(level(guest).await, None);
+        assert_eq!(level(other).await.as_deref(), Some("member"));
+    }
+    /// The built-in Designer is private by its id: nobody joins it, and its page cannot open it.
+    #[tokio::test]
+    async fn the_built_in_designer_stays_private_whatever_is_saved_or_stored() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_access_host_storage::{AccessRepositoryStore, AccountsInit};
+        use webagent_accounts_host::AccountsStore;
+        let (_root, app) = fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        app.store.ensure_designer_agent().await.unwrap();
+        let id = webagent_agents::designer::AGENT;
+        let admin = json!({"_user_id":"admin"});
+        let person = tenant_user(&app, "designer-person").await;
+        let guest = app.store.create_guest_account().await.unwrap();
+        let guest = guest["user_id"].as_str().unwrap().to_owned();
+        let seen = identity(app.clone(), admin.clone(), id.into())
+            .await
+            .unwrap()
+            .0;
+        assert_eq!(seen["private"], true);
+        for (access, saves) in [
+            (json!({"visitor_access":true}), false),
+            (json!({"share_link":true}), false),
+            (json!({"conversation_privacy":"private"}), true),
+        ] {
+            let body = json!({"revision":seen["revision"],"member_access":access});
+            let saved = update_identity(app.clone(), admin.clone(), id.into(), body).await;
+            assert_eq!(saved.is_ok(), saves);
+        }
+        let everything = json!({"visitor_access":true,"share_link":true,"app_login_members":true});
+        crate::runtime_tests::set_member_access(&app, id, everything).await;
+        app.store
+            .set_agent_membership(&guest, id, crate::access::Relationship::Caller, 0)
+            .await
+            .unwrap();
+        for user in [&person, &guest] {
+            assert!(!app.store.live_access(user, id).await.unwrap().admitted());
+        }
+        assert!(app.store.live_access("admin", id).await.unwrap().admitted());
+        // Someone the owner gives a level is in, as before.
+        app.store
+            .set_agent_membership(&person, id, crate::access::Relationship::Member, 0)
+            .await
+            .unwrap();
+        assert!(app.store.live_access(&person, id).await.unwrap().admitted());
     }
     #[tokio::test]
     async fn the_built_in_designer_cannot_be_archived_restored_or_deleted() {

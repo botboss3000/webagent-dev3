@@ -329,9 +329,9 @@ There are no CORS headers: browser pages on other sites cannot call these addres
 
 ## 7. Visitors
 
-**Allowed when** registration is open **and** the Visitor level has this way on **and** the agent takes app visitors: visitor access on, and shared link on or the app's own agent, and the owner's plan allows
-public visitors. The last three are exactly `guest_target(app, agent, true)` (`crates/modules/access/app/src/guest_rules.rs`; the consent page asks `guest_target_of`, the same rule on the store alone). A suspended owner and the Designer agent take none. Because it is the same rule,
-`membership_from` (`crates/modules/access/src/membership.rs:114`) already gives such a guest the Visitor level: **no membership is written**, and turning visitors off
+**Allowed when** registration is open **and** the Visitor level has this way on **and** the agent takes app visitors: Visitors chosen under Members and access, and the shared link on with an owner's plan that allows
+public visitors, or the app's own agent. The last three are exactly `guest_target(app, agent, true)` (`crates/modules/access/app/src/guest_rules.rs`; the consent page asks `guest_target_of`, the same rule on the store alone). A suspended owner and the Designer agent take none. Because it is the same rule,
+`membership_from` (`crates/modules/access/src/membership.rs`) already gives such a guest the Visitor level: **no membership is written**, and turning visitors off
 pauses these connections at the next call. An agent that takes visitors only through its website widget does not take outside-agent visitors; the Abilities card says which setting to change (8.2).
 
 `POST visitor {"request":"…","line":null}`: Origin check; `app.gate`; the rule above; then one of two paths.
@@ -367,7 +367,7 @@ pub struct OutsideAccess { pub a2a: bool, pub mcp_agent: bool, pub mcp_tools: bo
 ```
 - All off in `Default` and in `refused()`. Not touched by `effective`, `follow_upper` or the ladder order check: a lower level may have a way that a higher one lacks.
 - Saved by the existing `PUT /agents/{id}/capability-levels/{level}` (`src/api/ability_admin.rs:397`), with its authority check, revision and audit record. The body is the whole level, so no route is added.
-- New custom levels copy another level at `web/pages/agent/identity/member-access.js:110`: clear the field there, **and** in `save_capability_levels`' path force it off for a level id that did not exist, so the rule does not depend on the page.
+- New custom levels copy another level at `web/pages/agent/members/levels.js`; the server forces the field off for a level id that did not exist, so the rule does not depend on the page.
 - An administrator is not a level of its own. On each agent an administrator has the level that agent gives them (Operator on agents they own). Administrator tools need that level's `mcp_tools` switch.
 
 ### 8.2 Card on the Abilities page
@@ -379,7 +379,7 @@ A switch is drafted until Save like the rest (`draft.js` names each change and s
 - **Tool guard line**, for all three ways, following the page as it is edited. On: critical tools always ask the person first. Off: they are treated like any other tool and in Auto mode nothing asks first; the line names what switched it off: this
   level, a level above it, or the agent's Task Progress setting. The card never changes that setting. A guard counts as `RuntimeLimits::meet` counts it.
 - **Visitor level**: "Anyone who has a link can use this agent without an account, within the guest limits.", or what has to be allowed first when visitors are not let in (the same check as Continue as visitor, without the level switch).
-  While the agent takes no visitors, in the app or as guests of its website widget, the page's picker does not open this level at all and says why ([web-chat-config.md](../web-chat-config.md), "Controls per member level").
+  While the agent takes no visitors, the page's picker does not open this level at all and says why ([web-chat-config.md](../web-chat-config.md), "Controls per member level").
 - **App-wide switch off**: the card stays, says so, and says that an administrator changes it under App → All Settings. Meanwhile a way can be switched off but not on, and no address is shown.
 - **How people connect**: the same at every level. *Common WebAgent link* (`/mcp`) with the switch **Can be found by name**, off at first and drafted until Save like the others. *This agent's own link* (`/a/{short name}/mcp`), with its short name and a link to Identity, Profile, where it is changed; the A2A address is listed too while that way is on. When no way is on for the level, the block says that its people cannot connect; when both MCP ways are on, that the person chooses on the connect page. Each address has a Copy button, under the address at phone width.
 

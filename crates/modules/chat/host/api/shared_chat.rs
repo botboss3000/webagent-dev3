@@ -157,6 +157,8 @@ async fn redeem(Extension(app): Extension<App>, Json(body): Json<Redeem>) -> Api
     let live = app.store.live_access(user, agent).await?;
     if !live.agent_enabled
         || !live.principal.active()
+        || (!live.admitted()
+            && !shared_chat::guest_welcome(&app.store, live.principal.role, agent).await?)
         || app
             .store
             .agent_membership(user, agent)
@@ -741,6 +743,72 @@ mod tests {
                 .unwrap(),
         )
         .unwrap()
+    }
+    /// An invitation lets a guest in only where the agent takes visitors, and closing it to them
+    /// ends what they had; a person with an account keeps the shared chat.
+    #[tokio::test]
+    async fn a_guest_joins_and_stays_in_a_shared_chat_only_while_the_agent_takes_visitors() {
+        use webagent_access_host_storage::AccountsInit;
+        use webagent_accounts_host::AccountsStore;
+        const AGENT: &str = "shared-agent";
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        crate::runtime_tests::admin_agent(&app, AGENT).await;
+        allow_sharing(&app, AGENT).await;
+        let sid = "guest-shared";
+        app.store
+            .put(
+                &format!("session:{sid}"),
+                &json!({"id":sid,"agent_id":AGENT,"title":"Shared"}),
+            )
+            .await
+            .unwrap();
+        app.store
+            .register_shared_session("admin", sid, AGENT)
+            .await
+            .unwrap();
+        let guest = app.store.create_guest_account().await.unwrap();
+        let guest = guest["user_id"].as_str().unwrap().to_owned();
+        let person = active_user(&app, "shared-person").await;
+        let router = crate::router(app.clone());
+        for (visitors, user, joins) in [
+            (false, &guest, false),
+            (false, &person, true),
+            (true, &guest, true),
+        ] {
+            let value = json!({"visitor_access":visitors});
+            crate::runtime_tests::set_member_access(&app, AGENT, value).await;
+            let invitation = app
+                .store
+                .shared_invite_issue(sid, "admin", &crate::uuid(), 3600)
+                .await
+                .unwrap();
+            let redeem = json!({"token":invitation["token"],"client_request_id":"redeem"});
+            let own = cookie(&app, user).await;
+            let answer = router
+                .clone()
+                .oneshot(request(
+                    "POST",
+                    "/api/v3/chat-invitations/redeem",
+                    &own,
+                    redeem,
+                ))
+                .await
+                .unwrap();
+            assert_eq!(answer.status() == StatusCode::OK, joins);
+            assert_eq!(
+                app.store.shared_is_participant(sid, user).await.unwrap(),
+                joins
+            );
+        }
+        for visitors in [true, false, true] {
+            let value = json!({"visitor_access":visitors});
+            crate::runtime_tests::set_member_access(&app, AGENT, value).await;
+            for (user, stays) in [(&guest, visitors), (&person, true)] {
+                let access = shared_chat::live_access(&app.store, user, sid, AGENT).await;
+                assert_eq!(access.unwrap().admitted(), stays);
+            }
+        }
     }
     #[tokio::test]
     async fn archived_sessions_deny_new_admissions_without_consuming_invites() {

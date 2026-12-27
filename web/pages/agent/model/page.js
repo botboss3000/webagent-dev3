@@ -36,7 +36,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
   await bridge.ready();
   const [identity,embed]=await sharing;
   const access=identity.value?.member_access||{};
-  const sharedAgent=!!(access.visitor_access||access.app_login_members||embed.value?.config?.enabled);
+  const sharedAgent=identity.value?.private===false||!!(access.visitor_access||embed.value?.config?.enabled);
   host.replaceChildren();
   const css=document.createElement('link');css.rel='stylesheet';css.href='/web/components/models/reference.css';
   const pendingCss=document.createElement('link');pendingCss.rel='stylesheet';pendingCss.href='/web/components/models/pending.css';
@@ -99,7 +99,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
       const own=id===order[0];levelHost.hidden=own;
       for(const part of group.children)if(part!==hero.element&&part!==levelHost&&!part.classList.contains('save-shelf'))part.hidden=!own;
       levels.draw(id);
-      shelf.setLevel({levels:order.map(level=>({id:level,name:names[level]?.name||level,refusal:()=>levelRefusal(agentId,access,embed.value?.config,level,names[level]?.name)})),value:id,onChange:showLevel});
+      shelf.setLevel({levels:order.map(level=>({id:level,name:names[level]?.name||level,refusal:()=>levelRefusal(agentId,identity.value,level,names[level]?.name)})),value:id,onChange:showLevel});
     };
     levels.ready.then(()=>showLevel(order[0])).catch(()=>{});
     rowCompaction=createRowCompaction(bridge.draft);

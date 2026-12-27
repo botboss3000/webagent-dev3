@@ -74,6 +74,13 @@ applies again once the chat is no longer shared. Switching to Auto is refused, o
 tool. Saved approvals are neither used nor offered there, an automation's critical tools approved at setup ask again, and another person's request is never kept as a guard training example. Someone joining in the middle of a run takes effect at
 the run's next tool call, and the agent is told of the mode in a new `set_execution_mode` row.
 
+## Guests
+
+A guest (a person without an account) can join someone else's shared conversation only while its
+agent takes visitors, or when the agent's Operator gave them a level above Visitor. Choosing
+Registered ends a joined guest's access at their next request; choosing Visitors gives it back
+(`guest_welcome` in `crates/modules/chat/access/src/lib.rs`; `docs/person-limits.md`, "Who can use an agent").
+
 ## Who is speaking
 
 While the chat is shared, and for every message of someone other than the owner, the server puts a

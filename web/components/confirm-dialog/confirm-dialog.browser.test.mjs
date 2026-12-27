@@ -91,11 +91,14 @@ try{
    window.sent=[];
    const request=async(url,method='GET',body)=>{
     if(method==='PUT'){sent.push(body);return {};}
+    if(url.endsWith('/identity'))return {revision:1,private:false,can_manage:true,member_access:{visitor_access:false,conversation_privacy:'private'},capability_levels:{order:['operator','member'],levels:{operator:{name:'Operator'},member:{name:'Member'}}}};
     if(url.endsWith('/members'))return {capability_levels:levels,owner_id:'owner',members:[{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'assigned',revision:4}]};
+    if(url.endsWith('/embed'))return {revision:1,config:{enabled:false,allowed_origins:[]}};
     return {sessions:[],actions:[]};
    };
    await renderMembers(document.querySelector('#host'),request,{agentId:'one'});
   });
+  await page.locator('[data-register-for="people"]').click();
   const level=page.locator('.members-table tbody select'),block=page.getByRole('button',{name:'Block',exact:true});
   await level.selectOption('operator');await press('Cancel');await gone();
   assert.equal(await level.inputValue(),'member','Cancel puts the level back');

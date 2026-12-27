@@ -406,6 +406,15 @@ async fn a_search_finds_only_what_the_seeker_may_connect_to() {
     for short in ["", "h", " "] {
         assert!(desk.found(short, None).await.is_empty(), "{short:?}");
     }
+    // Registered closes the search and the shared link to visitors, and to nobody else.
+    for open in [false, true] {
+        let choice = json!({"visitor_access":open,"share_link":true});
+        crate::visitor_tests::who_can_use(&desk, choice).await;
+        assert_eq!(desk.found("helper", None).await.is_empty(), !open);
+        let door = desk.at(T0);
+        assert_eq!(door.guests(AGENT).await.unwrap().is_some(), open);
+        assert_eq!(desk.found("helper", Some(desk.user())).await, ["helper"]);
+    }
     desk.fixture.member_switch(false).await;
     assert!(desk.found("helper", Some(desk.user())).await.is_empty());
 }

@@ -37,7 +37,9 @@ export function legacyRoute(url) {
     route = '/admin/' + (APP_VIEWS[view] || view);
   } else if (tab === 'agents') {
     const scope = params.get('agentScope');
-    const view = params.get('agentView') || 'config';
+    // Identity's former row "Member access" is the Members and access page.
+    const moved = params.get('agentView') === 'identity' && params.get('identitySection') === 'member-access';
+    const view = moved ? 'members' : params.get('agentView') || 'config';
     const agent = params.get('agent') || '';
     if (scope === 'sessions' || scope === 'all' || view === 'sessions') route = '/sessions';
     else if (scope === 'create' || view === 'create') route = '/agents/new';

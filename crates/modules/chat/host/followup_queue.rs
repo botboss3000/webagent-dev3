@@ -501,6 +501,44 @@ mod lifecycle_tests {
             assert_eq!(queue["reason"], reason);
         }
     }
+    /// A visitor's message that waits behind an earlier reply is held, not run, once the owner
+    /// chooses Registered.
+    #[tokio::test]
+    async fn a_visitors_waiting_followup_is_held_under_registered() {
+        use webagent_access_host_storage::AccountsInit;
+        use webagent_accounts_host::AccountsStore;
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let choose = |visitors: bool| json!({"visitor_access":visitors});
+        crate::runtime_tests::set_member_access(&app, "shared_default", choose(true)).await;
+        app.store.set_registration_policy("open").unwrap();
+        let guest = app.store.create_guest_account().await.unwrap();
+        let mut caller = app.clone();
+        let id = guest["user_id"].as_str().unwrap();
+        caller.store = app.store.for_user(id).await.unwrap();
+        let sid = crate::runtime_tests::conversation(&caller).await;
+        let e = json!({"id":"message_v","message_id":"user:message_v","session_id":sid,"agent_id":"shared_default","revision":0,"choice":"steer","status":"pending","review_status":"acceptable","content":"pending","context_content":"pending","attachments":[]});
+        caller
+            .store
+            .followup_submit(&sid, e, vec![], "submit", "digest", &json!({}))
+            .await
+            .unwrap();
+        let access = |app: App, sid: String| async move {
+            queue_access(&app, &sid, "shared_default")
+                .await
+                .unwrap()
+                .admitted()
+        };
+        assert!(access(caller.clone(), sid.clone()).await);
+        crate::runtime_tests::set_member_access(&app, "shared_default", choose(false)).await;
+        assert!(!access(caller.clone(), sid.clone()).await);
+        scheduler_tick(&caller).await.unwrap();
+        let queue = caller.store.followup_queue(&sid).await.unwrap();
+        assert_eq!(
+            (queue["held"].clone(), queue["reason"].clone()),
+            (json!(true), json!(ACCESS_HOLD))
+        );
+        assert!(caller.store.active_runs_for(&sid).await.unwrap().is_empty());
+    }
     // Condition holds lift on their own once the cause is gone; decision holds stay.
     #[tokio::test]
     async fn condition_holds_release_without_resume_and_decision_holds_stay() {

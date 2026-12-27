@@ -198,7 +198,7 @@ mod tests {
             .unwrap()
             .put(
                 "agent:shared_default:embed",
-                &json!({"revision":1,"config":{"enabled":false,"guest_access":false,
+                &json!({"revision":1,"config":{"enabled":false,
                     "allowed_origins":[],"new_guests_per_day":8}}),
             )
             .await
@@ -215,7 +215,17 @@ mod tests {
         assert_eq!(busy.0, StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(busy.1, "This agent is busy, try later");
         assert_eq!(accounts(&app).await, before + 8);
-        // Member access closed to visitors: no guest for that agent.
+        // Registered: no guest for that agent, and one admitted earlier is refused there.
+        let earlier: String =
+            sqlx::query_scalar("SELECT user_id FROM user_accounts WHERE user_id<>'admin' LIMIT 1")
+                .fetch_one(&app.store.app_pool)
+                .await
+                .unwrap();
+        let admitted = || async {
+            let access = app.store.live_access(&earlier, "shared_default").await;
+            access.unwrap().admitted()
+        };
+        assert!(admitted().await);
         let store = app.store.for_agent("shared_default").await.unwrap();
         let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
             .bind("shared_default")
@@ -233,6 +243,7 @@ mod tests {
         let refused = new_guest(&app, Value::Null, None).await.err().unwrap();
         assert_eq!(refused.0, StatusCode::FORBIDDEN);
         assert_eq!(accounts(&app).await, before + 8);
+        assert!(!admitted().await);
     }
     #[tokio::test]
     async fn registration_defaults_pending_and_never_grants_admin() {

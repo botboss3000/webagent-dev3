@@ -46,7 +46,7 @@
     },
     {
       "id": "agent.member_access.visitor_access",
-      "description": "Whether signed-out visitors may chat with this agent.",
+      "description": "Who can use this agent: on is Visitors (anyone, without an account, at the Visitor level), off is Registered (people with an account only, on the app link, the website widget and outside agents alike). People with an account are Members either way.",
       "type": "boolean",
       "pointer": "/member_access/visitor_access",
       "layers": [
@@ -54,7 +54,8 @@
       ],
       "examples": [
         "let visitors use this agent without signing in",
-        "members only for this agent"
+        "members only for this agent",
+        "only registered users may use this agent"
       ],
       "areas": [
         "access",

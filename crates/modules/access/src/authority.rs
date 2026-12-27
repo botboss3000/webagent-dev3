@@ -812,7 +812,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         };
         let owner_catalog_models =
             catalog_models_allowed(&owner_tier_id, owner_catalog_value, owner_tier.as_ref());
-        let member_access = crate::membership::MemberAccess::from_metadata(&metadata)?;
+        let member_access = crate::membership::MemberAccess::from_metadata(agent_id, &metadata)?;
         // `agent_membership`'s checks: the identity (valid at the top) and the agent scope
         // (`agent_view`); the record is decrypted with the agent key as it was.
         let raw = agent
@@ -822,11 +822,10 @@ impl<C: RecordCodec> Repository<'_, C> {
         let membership =
             crate::membership::membership_from(user_id, agent_id, &owner, raw.clone(), || {
                 // Signed-out visitors without a widget only where the owner's tier allows.
-                let mut policy = member_access.clone();
-                policy.visitor_access &= owner_tier
+                let plan_allows = owner_tier
                     .as_ref()
                     .is_some_and(|tier| tier.owner_limits.allows_public_visitors());
-                Ok((principal.clone(), policy))
+                Ok((principal.clone(), member_access.clone(), plan_allows))
             })?;
         if let Some(value) = &membership {
             if value["user_id"] != user_id

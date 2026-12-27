@@ -314,12 +314,11 @@ The Abilities page uses the same bar: its settings for every level wait for one 
 The Models page has the bar too: below Operator it shows the level's models, defaults and
 highest effort (docs/model-assignment.md, "Models per member level").
 
-**While an agent takes no visitors**, neither in the app (`member_access.visitor_access` is off) nor through a
-website widget that is on and allows guest chat, the picker on these three pages
-lists Visitor greyed. Pressing it by mouse, touch or keyboard leaves the level as it is and opens a small dialog
-that says so, with a link to the agent's Members page (it asks first when there are unsaved changes). The
-Visitor settings are kept and can be edited again once visitors are let in. When either setting cannot be read,
-Visitor stays open. This is guidance on the page only:
+**While an agent takes no visitors** (Registered, `member_access.visitor_access` off; docs/person-limits.md, "Who
+can use an agent"), the picker on these three pages lists Visitor greyed. Pressing it by mouse, touch or keyboard leaves the level as it is and opens a small dialog
+that says so, with a link to the agent's Members and access page (it asks first when there are unsaved changes). The
+Visitor settings are kept and can be edited again once visitors are let in. For the built-in
+Designer, which is always private, the dialog says that instead. When the setting cannot be read, Visitor stays open. This is guidance on the page only:
 the server still accepts a change to that level. The rule is `web/pages/agent/visitor-level.js`, the picker
 `setLevel` in `web/components/save-shelf/save-shelf.js`.
 

@@ -30,8 +30,6 @@ use webagent_notifications_host_storage::UserNotices;
 struct Config {
     enabled: bool,
     allowed_origins: Vec<String>,
-    #[serde(default)]
-    guest_access: bool,
     /// New guests this agent admits per day; the access policy's cap still applies when lower.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     new_guests_per_day: Option<u32>,
@@ -388,11 +386,28 @@ fn origin_valid(origin: &str) -> bool {
 }
 async fn settings(app: &App, id: &str) -> std::result::Result<Value, ApiError> {
     let scoped = admin_agent_view(app, id).await?;
-    Ok(scoped
+    let mut value = scoped
         .store
         .get(&format!("agent:{id}:embed"))
         .await?
-        .unwrap_or_else(|| json!({"revision":0,"config":{"enabled":false,"guest_access":false,"allowed_origins":[]}})))
+        .unwrap_or_else(|| json!({"revision":0,"config":{"enabled":false,"allowed_origins":[]}}));
+    // The widget's own guest switch is retired (the agent's choice decides): an old record may
+    // still hold it until its next save.
+    if let Some(config) = value["config"].as_object_mut() {
+        config.remove("guest_access");
+    }
+    Ok(value)
+}
+/// Whether agent `id`'s widget, whose settings are `config`, admits signed-out visitors: the
+/// agent takes visitors (docs/person-limits.md), and its website widget is on. The app's own site
+/// serves every agent's widget, one that is off too; there a visitor needs the open app link.
+async fn takes_visitors(
+    app: &App,
+    id: &str,
+    config: &Value,
+) -> std::result::Result<bool, ApiError> {
+    let app_link = config["config"]["enabled"] != true;
+    Ok(guest_target(app, id, app_link).await?.is_some())
 }
 /// Whether `origin` is the app's own site, which every agent's widget serves without listing it.
 fn is_app_origin(origin: &str, public: &str) -> bool {
@@ -631,8 +646,11 @@ pub(super) async fn descriptor(
     } else {
         Value::Null
     };
+    let visitors = takes_visitors(&app, &id, &config).await?;
     let mut response = Json(json!({
         "welcome": welcome,
+        // Whether somebody without an account may chat here.
+        "visitors": visitors,
         "agent": {"id": id, "name": name, "avatar_color": avatar_color, "avatar_image": avatar_image},
         "config": config["config"],
         "triggers": {
@@ -643,7 +661,7 @@ pub(super) async fn descriptor(
         "widget": widget,
         "web_chat": web_chat,
         // What a visitor is told before chatting as a guest (docs/guest-accounts.md).
-        "guest_notice": if config["config"]["guest_access"] == true {
+        "guest_notice": if visitors {
             webagent_app_access::guest_archive::guest_notice(&app, &id).await?
         } else {
             Value::Null
@@ -880,7 +898,12 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     if principal.role == access::Role::Administrator {
         return Err(administrators_refused());
     }
-    if principal.role == access::Role::Guest && config["config"]["guest_access"] != true {
+    // `admitted` already refused a visitor of an agent that takes none; a guest an operator
+    // raised above Visitor keeps the widget.
+    if principal.role == access::Role::Guest
+        && access.capability_level.id == "visitor"
+        && !takes_visitors(app, agent, &config).await?
+    {
         return Err(denied());
     }
     if !principal.active()
@@ -1051,10 +1074,10 @@ pub(super) async fn resume(
 /// One guest per website (`docs/guest-accounts.md`, "One guest per website"): the guest a
 /// visitor already has on this website, from another agent's widget (the caller matched the
 /// origin), chats with agent `id` too. Only a plain guest moves between agents; a sign-in stays
-/// with the agent the visitor connected it to. `id` must take widget guests in open mode, as for
-/// a new guest, and a guest with no membership of it gets its visitor membership as a new guest
-/// does (a row the visitor left or was removed from stays). Nothing is created, so no new-guest
-/// cap counts it, like an app guest opening another agent's chat.
+/// with the agent the visitor connected it to. A guest with no membership of `id` gets its visitor
+/// membership as a new guest does, where `id` takes visitors in open mode; one who has a row
+/// (raised, blocked, left or removed too) keeps it and [`issue`] decides. Nothing is created, so
+/// no new-guest cap counts it, like an app guest opening another agent's chat.
 async fn join_site_guest(
     app: &App,
     id: &str,
@@ -1064,7 +1087,6 @@ async fn join_site_guest(
     let principal = access::Principal::from_account(account)?;
     if principal.role != access::Role::Guest
         || webagent_accounts::is_test_account(account)
-        || config["config"]["guest_access"] != true
         || registration::mode(app).await? != "public_registered"
     {
         return Err(unauthorized());
@@ -1073,6 +1095,9 @@ async fn join_site_guest(
     let scoped = admin_agent_view(app, id).await?;
     let repository = scoped.store.access_repository();
     if repository.agent_membership(user, id).await?.is_none() {
+        if !takes_visitors(app, id, config).await? {
+            return Err(unauthorized());
+        }
         app.store
             .set_agent_membership(user, id, access::Relationship::Caller, 0)
             .await?;
@@ -1143,7 +1168,7 @@ pub(super) async fn guest(
     let origin = required(&body, "origin", 256)?;
     let _guard = app.gate.lock().await;
     let config = allowed(&app, &id, origin).await?;
-    if config["config"]["guest_access"] != true
+    if !takes_visitors(&app, &id, &config).await?
         || registration::mode(&app).await? != "public_registered"
         || !app.store.has_admin_account().await?
     {
@@ -1184,7 +1209,7 @@ pub(super) async fn guest(
     let user = account["user_id"].as_str().ok_or_else(denied)?;
     accounts.guest_entry_created(entry, user).await?;
     crate::guest_retention::guest_created(&app, user, now()).await?;
-    // Owner opt-in admits only a fresh guest as Caller. This does not change
+    // The agent's choice admits only a fresh guest as Caller. This does not change
     // account tiers, capability ceilings, tools, or agent ability permissions.
     app.store
         .set_agent_membership(user, &id, crate::access::Relationship::Caller, 0)
@@ -2318,7 +2343,7 @@ mod tests {
         use tower::ServiceExt;
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
-        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let issued = guest(
             State(app.clone()),
             Path("shared_default".into()),
@@ -2478,6 +2503,12 @@ mod tests {
         .await
         .is_err());
         app.store.set_registration_policy("open").unwrap();
+        crate::runtime_tests::set_member_access(
+            &app,
+            "shared_default",
+            json!({"visitor_access":false}),
+        )
+        .await;
         assert!(guest(
             State(app.clone()),
             Path("shared_default".into()),
@@ -2487,7 +2518,12 @@ mod tests {
         )
         .await
         .is_err());
-        let _ = config_put(State(app.clone()),Extension(identity),Path("shared_default".into()),Json(json!({"expected_revision":1,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        crate::runtime_tests::set_member_access(
+            &app,
+            "shared_default",
+            json!({"visitor_access":true}),
+        )
+        .await;
         let issued = guest(
             State(app.clone()),
             Path("shared_default".into()),
@@ -2573,8 +2609,7 @@ mod tests {
         app.store.set_registration_policy("open").unwrap();
         let admin = json!({"_user_id":"admin"});
         let config = |revision: u64| {
-            json!({"expected_revision":revision,"config":{"enabled":true,"guest_access":true,
-                "allowed_origins":["https://example.com","https://other.example"],
+            json!({"expected_revision":revision,"config":{"enabled":true,"allowed_origins":["https://example.com","https://other.example"],
                 "new_guests_per_day":2}})
         };
         let _ = config_put(
@@ -2707,11 +2742,185 @@ mod tests {
         assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
         assert!(app.store.get(&key).await.unwrap().is_none());
     }
+    /// Registered means no visitors through the widget, whichever way in and however long ago
+    /// they came; people given more than Visitor and people with an account keep it.
+    #[tokio::test]
+    async fn registered_closes_every_widget_way_to_visitors_and_visitors_reopens_it() {
+        use crate::runtime_tests::set_member_access;
+        use tower::ServiceExt;
+        const AGENT: &str = "shared_default";
+        const SITE: &str = "https://example.com";
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        crate::runtime_tests::admin_agent(&app, "site-agent").await;
+        // Old records: the login switch and the widget's own guest switch load and mean nothing.
+        let choice = |visitors: bool| json!({"visitor_access":visitors,"app_login_members":false});
+        for agent in [AGENT, "site-agent"] {
+            set_member_access(&app, agent, choice(true)).await;
+            let old = json!({"revision":1,"config":{"enabled":true,"guest_access":agent != AGENT,
+                "allowed_origins":[SITE]}});
+            let store = app.store.for_agent(agent).await.unwrap();
+            store
+                .put(&format!("agent:{agent}:embed"), &old)
+                .await
+                .unwrap();
+        }
+        let new_guest = |agent: &str| {
+            guest(
+                State(app.clone()),
+                Path(agent.into()),
+                None,
+                widget_page(),
+                Json(json!({"origin":SITE})),
+            )
+        };
+        let resume_with = |agent: &str, token: &Value| {
+            resume(
+                State(app.clone()),
+                Path(agent.into()),
+                None,
+                widget_page(),
+                Json(json!({"origin":SITE,"resume_token":token})),
+            )
+        };
+        let id_of = |issued: &Value| issued["user"]["user_id"].as_str().unwrap().to_owned();
+        let live = |issued: &Value| {
+            let app = app.clone();
+            let key = format!("embed:credential:{}", digest(&issued["token"]));
+            async move {
+                let doc = app.store.get(&key).await.unwrap().unwrap();
+                credential_valid(&app, &doc).await
+            }
+        };
+        let status_with = |issued: &Value| {
+            let app = app.clone();
+            let bearer = format!("Bearer {}", issued["token"].as_str().unwrap());
+            async move {
+                let request = Request::builder()
+                    .uri("/api/v3/sessions?status=active")
+                    .header("authorization", bearer)
+                    .body(axum::body::Body::empty())
+                    .unwrap();
+                router(app).oneshot(request).await.unwrap().status()
+            }
+        };
+        let shown = || async {
+            let args = HashMap::from([("origin".to_owned(), SITE.to_owned())]);
+            let answer = descriptor(
+                State(app.clone()),
+                Path(AGENT.into()),
+                Query(args),
+                HeaderMap::new(),
+            );
+            let bytes = axum::body::to_bytes(answer.await.unwrap().into_body(), usize::MAX);
+            serde_json::from_slice::<Value>(&bytes.await.unwrap()).unwrap()
+        };
+        let visitor = new_guest(AGENT).await.unwrap().0;
+        let raised = new_guest(AGENT).await.unwrap().0;
+        let blocked = new_guest(AGENT).await.unwrap().0;
+        let elsewhere = new_guest("site-agent").await.unwrap().0;
+        let never_joined = new_guest("site-agent").await.unwrap().0;
+        let store = app.store.for_agent(AGENT).await.unwrap();
+        for (issued, level, block) in [(&raised, Some("member"), false), (&blocked, None, true)] {
+            store
+                .access_repository()
+                .manage_agent_member("admin", &id_of(issued), AGENT, level, block, 1)
+                .await
+                .unwrap();
+        }
+        let member = widget_member(&app, "site-regular").await;
+        let admitted = |user: String| {
+            let app = app.clone();
+            async move {
+                app.store
+                    .live_access(&user, AGENT)
+                    .await
+                    .unwrap()
+                    .admitted()
+            }
+        };
+        let accounts = || async {
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM user_accounts")
+                .fetch_one(&app.store.app_pool)
+                .await
+                .unwrap()
+        };
+        for open in [true, false, true] {
+            set_member_access(&app, AGENT, choice(open)).await;
+            let public = shown().await;
+            assert_eq!(public["visitors"], open);
+            assert_eq!(public["guest_notice"].is_null(), !open);
+            assert!(public["config"].get("guest_access").is_none());
+            // The connection already open, and every stream that asks it again.
+            assert_eq!(live(&visitor).await, open);
+            assert_eq!(status_with(&visitor).await == StatusCode::OK, open);
+            assert_eq!(admitted(id_of(&visitor)).await, open);
+            // The raised guest and the person with an account never notice; the blocked one stays out.
+            assert!(live(&raised).await && admitted(id_of(&raised)).await);
+            assert!(admitted(member.clone()).await);
+            assert!(!live(&blocked).await && !admitted(id_of(&blocked)).await);
+            // A new guest, a returning one and one from another agent on the same website.
+            let before = accounts().await;
+            let arrived = new_guest(AGENT).await;
+            assert_eq!(arrived.is_ok(), open);
+            assert_eq!(accounts().await, before + i64::from(open));
+            let back = resume_with(AGENT, &visitor["resume_token"]).await;
+            assert_eq!(back.is_ok(), open);
+            if open {
+                let joined = resume_with(AGENT, &elsewhere["resume_token"])
+                    .await
+                    .unwrap()
+                    .0;
+                assert_eq!(id_of(&joined), id_of(&elsewhere));
+            } else {
+                // One who joined while visitors were let in, and one who never did.
+                let joined = resume_with(AGENT, &elsewhere["resume_token"]).await;
+                assert_eq!(joined.unwrap_err().0, StatusCode::FORBIDDEN);
+                let joining = resume_with(AGENT, &never_joined["resume_token"]).await;
+                assert_eq!(joining.unwrap_err().0, StatusCode::UNAUTHORIZED);
+                // Nothing about the earlier guest was removed.
+                assert!(store
+                    .agent_membership(&id_of(&visitor), AGENT)
+                    .await
+                    .unwrap()
+                    .is_some_and(|row| row["relationship"] == "caller"));
+            }
+            assert!(resume_with(AGENT, &raised["resume_token"]).await.is_ok());
+            assert!(resume_with(AGENT, &blocked["resume_token"]).await.is_err());
+        }
+    }
+    /// The app's own site serves every agent's widget, one that is off too: there the share link
+    /// decides about visitors, so its page is no way around that switch.
+    #[tokio::test]
+    async fn a_widget_that_is_off_takes_visitors_in_the_app_only_through_the_open_link() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        crate::runtime_tests::admin_agent(&app, "site-agent").await;
+        let off = json!({"config":{"enabled":false}});
+        let on = json!({"config":{"enabled":true}});
+        for (visitors, link, by_link, by_widget) in [
+            (true, false, false, true),
+            (true, true, true, true),
+            (false, true, false, false),
+        ] {
+            let value = json!({"visitor_access":visitors,"share_link":link});
+            crate::runtime_tests::set_member_access(&app, "site-agent", value).await;
+            assert_eq!(
+                takes_visitors(&app, "site-agent", &off).await.unwrap(),
+                by_link
+            );
+            assert_eq!(
+                takes_visitors(&app, "site-agent", &on).await.unwrap(),
+                by_widget
+            );
+        }
+    }
     #[tokio::test]
     async fn one_guest_per_website_is_shared_by_its_agents() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
         crate::runtime_tests::admin_agent(&app, "site-agent").await;
+        crate::runtime_tests::set_member_access(&app, "site-agent", json!({"visitor_access":true}))
+            .await;
         let admin = json!({"_user_id":"admin"});
         let both = json!(["https://example.com", "https://other.example"]);
         for agent in ["shared_default", "site-agent"] {
@@ -2720,8 +2929,7 @@ mod tests {
                 Extension(admin.clone()),
                 Path(agent.into()),
                 Json(
-                    json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,
-                    "allowed_origins":both}}),
+                    json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":both}}),
                 ),
             )
             .await
@@ -2791,19 +2999,17 @@ mod tests {
             .unwrap()
             .0;
         assert_ne!(other["user"]["user_id"], user.as_str());
-        // An agent that takes no widget guests does not take the website's guest either.
+        // An agent that takes no visitors does not take the website's guest either.
+        crate::runtime_tests::admin_agent(&app, "closed-agent").await;
         let _ = config_put(
             State(app.clone()),
             Extension(admin),
-            Path("site-agent".into()),
-            Json(
-                json!({"expected_revision":1,"config":{"enabled":true,"guest_access":false,
-                "allowed_origins":both}}),
-            ),
+            Path("closed-agent".into()),
+            Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":both}})),
         )
         .await
         .unwrap();
-        let refused = resume_with("site-agent", "https://example.com", &token)
+        let refused = resume_with("closed-agent", "https://example.com", &token)
             .await
             .unwrap_err();
         assert_eq!(refused.0, StatusCode::UNAUTHORIZED);
@@ -2821,17 +3027,6 @@ mod tests {
             )
             .await
             .unwrap();
-        let _ = config_put(
-            State(app.clone()),
-            Extension(json!({"_user_id":"admin"})),
-            Path("site-agent".into()),
-            Json(
-                json!({"expected_revision":2,"config":{"enabled":true,"guest_access":true,
-                "allowed_origins":both}}),
-            ),
-        )
-        .await
-        .unwrap();
         let refused = resume_with("site-agent", "https://example.com", &signed_in)
             .await
             .unwrap_err();
@@ -3751,7 +3946,7 @@ mod shared_scope_tests {
         use tower::ServiceExt;
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
-        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let sign_in = || async {
             guest(
                 State(app.clone()),
@@ -3849,7 +4044,7 @@ mod shared_scope_tests {
         use tower::ServiceExt;
         let (_root, app) = crate::runtime_tests::fixture().await;
         app.store.set_registration_policy("open").unwrap();
-        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"guest_access":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
+        let _ = config_put(State(app.clone()),Extension(json!({"_user_id":"admin"})),Path("shared_default".into()),Json(json!({"expected_revision":0,"config":{"enabled":true,"allowed_origins":["https://example.com"]}}))).await.unwrap();
         let issued = guest(
             State(app.clone()),
             Path("shared_default".into()),

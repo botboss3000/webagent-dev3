@@ -3,7 +3,6 @@ use super::*;
 use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use axum::Extension;
-use serde_json::Map;
 use sqlx::Row;
 use std::collections::{BTreeMap, HashSet};
 use webagent_access_host_storage::AccessPolicyStore;
@@ -94,22 +93,8 @@ async fn read(
         }
         page.push(member);
     }
-    let mut pending = Vec::new();
-    for (user, requested_at) in access_requests(&store, &id).await? {
-        let Some(account) = store.account_by_id(&user).await? else {
-            continue;
-        };
-        let profile = app.store.user_profile(&user).await?.unwrap_or(Value::Null);
-        let revision = store
-            .agent_membership(&user, &id)
-            .await?
-            .and_then(|membership| membership["revision"].as_u64())
-            .unwrap_or(0);
-        pending.push(json!({"user_id":user,"username":account["username"],
-            "display_name":profile["display_name"],"requested_at":requested_at,"revision":revision}));
-    }
     Ok(Json(
-        json!({"members":page,"access_requests":pending,"next_offset":if offset+100<total {Some(offset+100)}else{None},
+        json!({"members":page,"next_offset":if offset+100<total {Some(offset+100)}else{None},
         "capability_levels":store.capability_levels(&id).await?,"owner_id":store.agent_authority(identity["_user_id"].as_str().unwrap(),&id).await?["owner_id"]}),
     ))
 }
@@ -144,10 +129,6 @@ async fn update(
         .map_err(|_| {
             conflict("Membership changed or appointment rejected; reload before retrying")
         })?;
-    if drop_access_request(&store, &id, &body.user_id).await? {
-        let approved = !body.blocked && body.level_id.is_some();
-        notify_access_decision(&app, &id, &body.user_id, approved).await?;
-    }
     drop(guard);
     crate::phase3_api::stop_user_runs(
         &app,
@@ -444,152 +425,6 @@ async fn allowance(
     Ok(Json(json!({"limits":limits})))
 }
 
-/// One-time notice to a requester once an Operator decides their request.
-async fn notify_access_decision(
-    app: &App,
-    agent: &str,
-    user: &str,
-    approved: bool,
-) -> anyhow::Result<()> {
-    app.store
-        .for_user(user)
-        .await?
-        .put(
-            &format!("access_notice:{agent}"),
-            &json!({"agent_id":agent,"decision":if approved {"approved"} else {"declined"},"at":unix_now()}),
-        )
-        .await
-}
-
-/// Returns and clears the caller's pending access-decision notices.
-async fn take_access_notices(State(app): State<App>, Extension(identity): Extension<Value>) -> Api {
-    let user = identity["_user_id"]
-        .as_str()
-        .ok_or_else(|| bad("Sign in required"))?;
-    let view = app.store.for_user(user).await?;
-    let notices = view.list("access_notice:").await?;
-    for notice in &notices {
-        if let Some(agent) = notice["agent_id"].as_str() {
-            view.delete(&format!("access_notice:{agent}")).await?;
-        }
-    }
-    Ok(Json(json!({"notices":notices})))
-}
-
-/// Pending access requests (user id -> requested_at) live in the agent store,
-/// so recording one never bumps the agent revision.
-const ACCESS_REQUESTS_MAX: usize = 200;
-fn requests_key(agent: &str) -> String {
-    format!("agent:{agent}:access_requests")
-}
-async fn access_requests(store: &Store, agent: &str) -> anyhow::Result<Map<String, Value>> {
-    Ok(store
-        .get(&requests_key(agent))
-        .await?
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default())
-}
-async fn drop_access_request(store: &Store, agent: &str, user: &str) -> anyhow::Result<bool> {
-    let mut requests = access_requests(store, agent).await?;
-    let existed = requests.remove(user).is_some();
-    if existed {
-        store
-            .put(&requests_key(agent), &Value::Object(requests))
-            .await?;
-    }
-    Ok(existed)
-}
-
-/// The caller's own request state for an agent they cannot use yet.
-async fn access_request_status(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-) -> Api {
-    let user = identity["_user_id"]
-        .as_str()
-        .ok_or_else(|| bad("Sign in required"))?;
-    let store = app
-        .store
-        .for_agent(&id)
-        .await
-        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Agent unavailable".into()))?;
-    let requested = access_requests(&store, &id).await?.contains_key(user);
-    Ok(Json(json!({"requested":requested})))
-}
-
-/// A signed-in app account without any membership asks the agent's Operators
-/// for access; guests, members and blocked users cannot request.
-async fn request_access(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path(id): Path<String>,
-) -> Api {
-    let user = identity["_user_id"]
-        .as_str()
-        .ok_or_else(|| bad("Sign in required"))?;
-    if !app
-        .store
-        .account_by_id(user)
-        .await?
-        .is_some_and(|account| account["role"] != "guest")
-    {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "Sign in with an app account to request access".into(),
-        ));
-    }
-    let _guard = app.gate.lock().await;
-    let store = app
-        .store
-        .for_agent(&id)
-        .await
-        .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Agent unavailable".into()))?;
-    if store
-        .access_repository()
-        .resolved_membership(user, &id)
-        .await?
-        .is_some()
-    {
-        return Err(conflict(
-            "Your access to this agent is already set by its Operators",
-        ));
-    }
-    let mut requests = access_requests(&store, &id).await?;
-    if !requests.contains_key(user) {
-        if requests.len() >= ACCESS_REQUESTS_MAX {
-            return Err(conflict(
-                "Too many pending access requests; try again later",
-            ));
-        }
-        if let Some(wait) = crate::request_limits::access_request(&app, user).await {
-            return Err(ApiError(
-                StatusCode::TOO_MANY_REQUESTS,
-                format!("Too many access requests. Try again in {wait} seconds."),
-            ));
-        }
-        requests.insert(user.to_owned(), json!(unix_now()));
-        store
-            .put(&requests_key(&id), &Value::Object(requests))
-            .await?;
-    }
-    Ok(Json(json!({"requested":true})))
-}
-
-/// Operator declines a pending request without changing any membership.
-async fn dismiss_access_request(
-    State(app): State<App>,
-    Extension(identity): Extension<Value>,
-    Path((id, user)): Path<(String, String)>,
-) -> Api {
-    let _guard = app.gate.lock().await;
-    let store = operator(&app, &identity, &id).await?;
-    if drop_access_request(&store, &id, &user).await? {
-        notify_access_decision(&app, &id, &user, false).await?;
-    }
-    Ok(Json(json!({"requested":false})))
-}
-
 /// Every user's recorded actions on this agent, read-only, for its Agent Operators.
 async fn actions(
     State(app): State<App>,
@@ -607,16 +442,7 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/members", get(read).put(update))
         .route("/agents/{id}/capability-ladder", put(ladder))
         .route("/agents/{id}/access-summary", get(summary))
-        .route(
-            "/agents/{id}/access-request",
-            get(access_request_status).post(request_access),
-        )
         .route("/agents/{id}/allowance", get(allowance))
-        .route("/access-notices", axum::routing::post(take_access_notices))
-        .route(
-            "/agents/{id}/access-requests/{user}",
-            axum::routing::delete(dismiss_access_request),
-        )
 }
 
 #[cfg(test)]
@@ -868,84 +694,6 @@ mod reassignment_tests {
             .await
             .expect("blocking ends")
             .unwrap();
-    }
-    #[tokio::test]
-    async fn access_requests_are_recorded_listed_and_resolved_by_an_operator_decision() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
-        let agent = "shared_default";
-        let store = app.store.for_agent(agent).await.unwrap();
-        let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
-            .bind(agent)
-            .fetch_one(&store.agent_pool)
-            .await
-            .unwrap();
-        let mut metadata = store.unseal_agent(&raw).unwrap();
-        metadata["member_access"] = json!({"visitor_access":false,"app_login_members":false,"conversation_privacy":"private"});
-        sqlx::query("UPDATE agents SET metadata=? WHERE id=?")
-            .bind(store.seal_agent(&metadata).unwrap())
-            .bind(agent)
-            .execute(&store.agent_pool)
-            .await
-            .unwrap();
-        let account = app
-            .store
-            .create_user_account("asker", "fixture-password-hash")
-            .await
-            .unwrap();
-        let user = account["user_id"].as_str().unwrap().to_owned();
-        let asker = json!({"_user_id":user});
-        let _ = request_access(
-            State(app.clone()),
-            Extension(asker.clone()),
-            Path(agent.into()),
-        )
-        .await
-        .unwrap();
-        let Json(status) = access_request_status(
-            State(app.clone()),
-            Extension(asker.clone()),
-            Path(agent.into()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(status["requested"], true);
-        let admin = json!({"_user_id":"admin"});
-        let Json(listing) = read(
-            State(app.clone()),
-            Extension(admin.clone()),
-            Path(agent.into()),
-            Query(HashMap::new()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(listing["access_requests"][0]["user_id"], user.as_str());
-        let _ = update(
-            State(app.clone()),
-            Extension(admin),
-            Path(agent.into()),
-            Json(MemberUpdate {
-                user_id: user.clone(),
-                level_id: Some("member".into()),
-                blocked: false,
-                expected_revision: listing["access_requests"][0]["revision"].as_u64().unwrap(),
-            }),
-        )
-        .await
-        .unwrap();
-        let Json(status) = access_request_status(
-            State(app.clone()),
-            Extension(asker.clone()),
-            Path(agent.into()),
-        )
-        .await
-        .unwrap();
-        assert_eq!(status["requested"], false);
-        // Now a member: asking again is refused rather than re-queued.
-        assert!(
-            request_access(State(app), Extension(asker), Path(agent.into()))
-                .await
-                .is_err()
-        );
     }
     #[tokio::test]
     async fn activity_counts_only_this_agents_sessions_and_messages() {

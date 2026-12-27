@@ -32,8 +32,8 @@ fn part(title: &str) -> &'static str {
     INSTRUCTIONS[start..end].trim()
 }
 
-/// The agent metadata the Designer starts with, owned by `owner`: private, no members, visitors or share
-/// link; the element and picture modes; Operator and Member allow only its tools, Image Generation on
+/// The agent metadata the Designer starts with, owned by `owner`: no visitors or share link (its id keeps it
+/// private, `webagent_access::membership::private`); the element and picture modes; Operator and Member allow only its tools, Image Generation on
 /// request; Member 30 turns a day, 90 a week, one at a time; Visitor sees nothing; at most 6 steps.
 #[must_use]
 pub fn setup(owner: &str) -> Value {
@@ -55,7 +55,7 @@ pub fn setup(owner: &str) -> Value {
         "skill_modes": {},
         "tool_modes": {},
         "ability_revision": 0,
-        "member_access": {"visitor_access": false, "app_login_members": false,
+        "member_access": {"visitor_access": false,
             "conversation_privacy": "private", "share_link": false},
         "execution_modes": [
             mode("element", "Element", "Change one clicked element's look (Ask tab and its chips).", "Mode: element"),
@@ -96,7 +96,6 @@ mod tests {
             .validate()
             .unwrap_or_else(|error| panic!("{id}: {error}"));
         }
-        assert_eq!(value["member_access"]["app_login_members"], false);
         assert_eq!(value["member_access"]["visitor_access"], false);
         assert_eq!(value["member_access"]["share_link"], false);
         let modes: Vec<&str> = value["execution_modes"]

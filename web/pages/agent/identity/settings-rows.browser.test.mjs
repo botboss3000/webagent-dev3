@@ -30,8 +30,8 @@ try{
    const {consumeBack}=await import('/web/shell/history-back.js');
    window.__unclaimed=0;window.__alive=true;
    window.addEventListener('popstate',()=>{if(!consumeBack())window.__unclaimed+=1;});
-   const agent={name:'Fixture',short_name:'fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,app_login_members:true,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
-   const widget={revision:5,config:{enabled:false,guest_access:false,allowed_origins:['https://example.com']}};
+   const agent={name:'Fixture',short_name:'fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
+   const widget={revision:5,config:{enabled:false,new_guests_per_day:7,allowed_origins:['https://example.com']}};
    window.fixture={agent,widget,writes:[],fail:false};
    const request=async(url,method='GET',body)=>{
     if(url==='/models/agents/one/main-chat')throw Error('Main Chat outside fixture');
@@ -49,7 +49,7 @@ try{
    };
    window.remount=async()=>{await renderIdentity(document.querySelector('#host'),request,{agentId:'one'});};await remount();
   },light);
-  const titles=['Profile','Member access','Website chat widget','Shared conversations','Duplicate tool results','Instructions','Lifetime/budget retention','Chat modes','Review incoming messages','Final response','Voice output','Welcome','Chat configurator','Chat designer'];
+  const titles=['Profile','Website chat widget','Shared conversations','Duplicate tool results','Instructions','Lifetime/budget retention','Chat modes','Review incoming messages','Final response','Voice output','Welcome','Chat configurator','Chat designer'];
   const rowFor=title=>page.locator('.spl-row',{hasText:title}).first();
   const openRow=async title=>{
    await rowFor(title).click();
@@ -95,9 +95,6 @@ try{
   await rename.click();await renaming.getByRole('button',{name:'Change name',exact:true}).click();
   await shortBox.getByText('Saved. Give people the new link.').waitFor();
   assert.deepEqual(await page.evaluate(()=>fixture.renamed),{short_name:'basil-ember'});assert.equal(await shortName.inputValue(),'basil-ember');
-  await toList();await openRow('Member access');
-  assert.match(await page.locator('.spl-detail-body').innerText(),/\/app#\/chat\/basil-ember when the policy/);
-  await toList();await openRow('Profile');
   // An avatar picture takes the initial's place, keeps the colour under it, and can be taken off again.
   const picture=page.locator('[data-field="avatar_image"]'),avatar=page.locator('.identity-avatar');
   assert.equal(await avatar.textContent(),'F');
@@ -154,7 +151,7 @@ try{
   await openRow('Website chat widget');
   await page.locator('.spl-toggle-slot .conn-toggle-wrap').click();
   assert.equal(await page.evaluate(()=>fixture.widget.config.enabled),false);
-  await page.getByRole('button',{name:'Save widget settings',exact:true}).click();await page.waitForFunction(()=>fixture.widget.config.enabled);assert.equal(await page.evaluate(()=>fixture.writes.at(-1).body.expected_revision),5);
+  await page.getByRole('button',{name:'Save widget settings',exact:true}).click();await page.waitForFunction(()=>fixture.widget.config.enabled);assert.equal(await page.evaluate(()=>fixture.writes.at(-1).body.expected_revision),5);assert.deepEqual(await page.evaluate(()=>Object.keys(fixture.widget.config).sort().concat(fixture.widget.config.new_guests_per_day)),['allowed_origins','enabled','new_guests_per_day',7]);
   await toList();
   await openRow('Shared conversations');
   // The shared switch hides its checkbox; press the visible switch.
@@ -175,11 +172,6 @@ try{
   await page.evaluate(()=>{fixture.people=0;});
   await sharing.click();await saveSharing.click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable);
   await sharing.click();await saveSharing.click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable===false);
-  await toList();
-  await openRow('Member access');
-  assert.equal(await page.getByRole('radio',{name:/^Registered/}).isChecked(),true);
-  await page.getByRole('radio',{name:/^Authorized/}).check();await page.waitForFunction(()=>fixture.agent.member_access.app_login_members===false&&fixture.agent.member_access.visitor_access===false);
-  await page.getByLabel('Conversation privacy',{exact:true}).selectOption('private');await page.waitForFunction(()=>fixture.agent.member_access.conversation_privacy==='private');
   await toList();
   await openRow('Chat modes');
   // Never chosen: the menu shows the app-wide default by its mode's name, so choosing Ask really saves Ask.
@@ -225,9 +217,6 @@ try{
    assert.equal(await page.evaluate(()=>window.__alive===true),true);
    assert.equal(await page.evaluate(()=>window.__unclaimed),0);
   }
-  await openRow('Member access');
-  await page.getByLabel('Member messages per 24 hours',{exact:true}).fill('5');await page.getByRole('button',{name:'Save limits'}).first().click();
-  await page.waitForFunction(()=>fixture.ladder?.ladder.levels.member.daily_turns===5&&fixture.ladder.ladder.levels.visitor.daily_turns===undefined);
   // Switching pages starts the new page at the top; a pinned tab header stays pinned above it.
   await toList();
   await page.evaluate(() => {
@@ -257,7 +246,7 @@ try{
   });
   const scrollRowsTo = value => page.evaluate(v => { document.querySelector('#main-panel').scrollTop = v; }, value);
   await scrollRowsTo(100);
-  await openRow('Member access');
+  await openRow('Shared conversations');
   assert.equal((await scrollState()).scrollTop, 0);
   await backToList();
   await scrollRowsTo(600);
@@ -284,7 +273,6 @@ try{
   await openRow('Chat modes');assert.equal(await page.locator('[data-field="default_execution_mode"]').isDisabled(),true);await toList();
   await openRow('Review incoming messages');assert.equal(await page.getByLabel('Enable incoming-message review',{exact:true}).isDisabled(),true);await toList();
   await openRow('Final response');assert.equal(await page.getByLabel('Notification guidance',{exact:true}).getAttribute('contenteditable'),'false');await toList();
-  await openRow('Member access');assert.equal(await page.getByLabel('Conversation privacy',{exact:true}).isDisabled(),true);assert.equal(await page.getByRole('radio',{name:/^Authorized/}).isDisabled(),true);await toList();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
   if(touch)assert.equal(await page.evaluate(()=>innerWidth===390&&matchMedia('(pointer: coarse)').matches),true);
   // A back press the phone did not claim would have reloaded the page instead.

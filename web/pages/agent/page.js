@@ -80,6 +80,14 @@ async function show(host, ctx) {
   const [agentId, requested] = (ctx.route || '').replace(/^\/agents\//, '').split('/').map(decodeURIComponent);
   // The old agent Sessions tile opened the session list; it is the shell's Sessions page now.
   if (requested === 'sessions') { window.location.replace('#/sessions'); return; }
+  // The former Identity row "Member access" is the Members and access page now.
+  const address = new URL(window.location.href);
+  if (requested === 'identity' && address.searchParams.get('identitySection') === 'member-access') {
+    address.searchParams.delete('identitySection');
+    address.hash = '/agents/' + encodeURIComponent(agentId) + '/members';
+    window.location.replace(address.href);
+    return;
+  }
   const agent = (ctx.agents || []).find((item) => item.id === agentId);
   const owns = agent?.owned === true || ctx.me?.is_admin === true;
   const allowed = (page) => VIEWS[page.id] && (page.owner ? owns : agent?.canManage === true || !page.operator);

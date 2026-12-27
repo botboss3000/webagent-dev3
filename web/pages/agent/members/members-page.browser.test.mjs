@@ -1,15 +1,19 @@
+// The Members and access page: one row per group with its state, the two choices, the open link,
+// people and help requests, the member levels with the Visitor fields greyed under Registered, the
+// limits, and the built-in private agent. Phone and desktop.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
+const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','pages/agent/agents.css','shared-assets/shell/app.css','components/option-list/option-list.css','components/models/save-indicator.css','components/skeleton/skeleton.css','components/config-controls/config-controls.css','components/config-rows/config-rows.css'];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
-  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css"><link rel="stylesheet" href="/web/pages/agent/agents.css"><link rel="stylesheet" href="/web/shared-assets/shell/app.css"><main id="host" style="padding:12px;max-width:650px"></main>');return;}
+  if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<main id="host" style="padding:12px;max-width:750px"></main>');return;}
   if(u==='/config/ui/vibrate.json'){res.setHeader('content-type','application/json');res.end('{"enabled":true,"duration_ms":17}');return;}
-  const file=u.startsWith('/shared/')?path.resolve(root,u.slice(8)):path.resolve(root,'.'+u);
+  const file=path.resolve(root,'.'+u);
   if(!file.startsWith(root+'/web/'))throw Error('outside');
   res.setHeader('content-type',file.endsWith('.css')?'text/css':'text/javascript');res.end(await fs.readFile(file));
  }catch{res.statusCode=404;res.end('missing');}
@@ -23,9 +27,23 @@ try{
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async()=>{
    const {renderMembers}=await import('/web/pages/agent/members/page.js');
-   window.fixture={sessions:[{id:'quiet',title:'Quiet chat',can_join:true,help_pending:false},{id:'help',title:'Needs staff',can_join:true,help_pending:true,help_requested_at:1793440000}],joins:[],denied:false};
-   const request=async(url,method='GET',body)=>{
-    if(url==='/agents/one/members')return {capability_levels:{order:['member'],levels:{member:{name:'Member'}}},owner_id:'owner',members:[{user_id:'owner',username:'owner',capability_level_id:'member',relationship:'owner'},{user_id:'gone',username:'gone',capability_level_id:'member',relationship:'caller',access_origin:'none'}]};
+   const level=(id,name,more={})=>({id,name,revision:1,...more});
+   const agent={id:'one',short_name:'basil',revision:3,private:false,can_manage:true,owner_limits:{agent_users:50,agent_users_at_once:3,visitor_daily_turns:30,guest_retention_days:365},
+    member_access:{visitor_access:false,share_link:false,conversation_privacy:'operator_reviewable'},
+    capability_levels:{revision:1,order:['operator','member','visitor'],levels:{operator:level('operator','Operator'),member:level('member','Member'),visitor:level('visitor','Visitor',{daily_turns:50})}}};
+   const embed={revision:5,config:{enabled:true,allowed_origins:['https://example.com'],new_guests_per_day:25}};
+   window.fixture={agent,embed,sent:[],joins:[],denied:false,sessions:[{id:'quiet',title:'Quiet chat',can_join:true,help_pending:false},{id:'help',title:'Needs staff',can_join:true,help_pending:true,help_requested_at:1793440000}]};
+   const refuse=()=>{throw Object.assign(Error('changed elsewhere'),{status:409});};
+   const request=async(url,method='GET',sent)=>{
+    const body=sent&&JSON.parse(JSON.stringify(sent)); // as on the wire: an emptied field is left out
+    if(method!=='GET')fixture.sent.push({url,body:structuredClone(body)});
+    if(url==='/models/agents/one/identity'){
+     if(method==='PUT'){if(body.revision!==agent.revision)refuse();if('app_login_members' in body.member_access)throw Error('retired switch');agent.member_access=structuredClone(body.member_access);agent.revision++;}
+     return {...structuredClone(agent),new_guests:agent.member_access.visitor_access?{per_day:Math.min(10,embed.config.new_guests_per_day??10),plan_limit:10,own_limit:embed.config.new_guests_per_day??null,last_24_hours:4,retention_days:365,archive_days:365}:null};
+    }
+    if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==embed.revision)refuse();embed.config=structuredClone(body.config);embed.revision++;}return structuredClone(embed);}
+    if(url==='/agents/one/capability-ladder'){if(body.expected_revision!==agent.capability_levels.revision)refuse();agent.capability_levels={...structuredClone(body.ladder),revision:body.expected_revision+1};agent.revision++;return {capability_levels:agent.capability_levels};}
+    if(url==='/agents/one/members')return {capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[{user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'gone',username:'gone',capability_level_id:'visitor',relationship:'caller',access_origin:'none'}]};
     if(url==='/agents/one/shared-sessions'){if(fixture.denied)throw Error('No access');return {sessions:fixture.sessions};}
     if(url==='/agents/one/actions')return {actions:[{id:'a1',tool:'source_publish',state:'uncertain',attempt:1,critical:true,requester:'gone',session_id:'help',created_at:1793440000}]};
     if(url==='/sessions/help/join'&&method==='POST'){fixture.joins.push(body);throw Error('fixture join stop');}
@@ -33,36 +51,143 @@ try{
    };
    window.remount=()=>renderMembers(document.querySelector('#host'),request,{agentId:'one'});await remount();
   });
+  const row=id=>page.locator('[data-register-for="'+id+'"]'),state=id=>row(id).locator('.spl-hint');
+  const until=(id,text)=>page.waitForFunction(([id,text])=>document.querySelector('[data-register-for="'+id+'"] .spl-hint')?.textContent===text,[id,text]);
+  const settled=()=>page.waitForFunction(()=>{const menu=document.querySelector('.spl-menu'),detail=document.querySelector('.spl-detail');return menu.hidden!==detail.hidden&&!detail.className.includes('is-')&&!menu.className.includes('is-out')&&!menu.className.includes('is-in-');});
+  const open=async id=>{await row(id).click();await page.waitForFunction(()=>document.querySelector('.spl-menu').hidden);};
+  const back=async()=>{await page.locator('.spl-back').click();await page.waitForFunction(()=>document.querySelector('.spl-detail').hidden);await settled();};
+  const fits=async()=>assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'nothing spills sideways');
+  const detail=page.locator('.spl-detail');
+
+  // Every group is a row, in this order, with its state.
+  assert.deepEqual(await page.locator('.spl-title').allTextContents(),['Who can use this agent','People','Member levels','Limits','Conversation privacy','Actions']);
+  await until('people','1 person, 1 help request');await until('actions','1 recorded');
+  assert.equal(await state('access').textContent(),'Registered: people with an account');
+  assert.equal(await state('levels').textContent(),'Operator, Member, Visitor');
+  assert.equal(await state('limits').textContent(),'Up to 50 people in 30 days, 3 at once');
+  assert.equal(await state('privacy').textContent(),'New conversations: operator-reviewable');
+  await fits();
+
+  // Registered: the link row says it matters only for visitors, and the Visitor fields are greyed.
+  await open('access');
+  assert.equal(await page.getByRole('radio').count(),2);
+  assert.equal(await page.getByRole('radio',{name:/^Registered/}).isChecked(),true);
+  assert.match(await detail.innerText(),/Matters only when visitors can use this agent/);
+  await fits();await back();
+  await open('levels');
+  const closed='Visitors can’t use this agent. To set up the Visitor level, change who can use this agent to Visitors.';
+  assert.equal(await detail.getByText(closed).count(),1);
+  for(const title of ['messages per 24 hours','messages per 7 days','messages per 30 days','runs at once']){
+   assert.equal(await page.getByLabel('Visitor '+title,{exact:true}).isDisabled(),true);
+   assert.equal(await page.getByLabel('Member '+title,{exact:true}).isDisabled(),false);
+  }
+  await fits();await back();
+
+  // Visitors: saved as one switch, even when the agent changed in another tab meanwhile.
+  await open('access');
+  await page.evaluate(()=>{fixture.agent.revision++;fixture.agent.member_access.max_users=40;});
+  await page.getByRole('radio',{name:/^Visitors/}).check();
+  await page.waitForFunction(()=>fixture.agent.member_access.visitor_access===true);
+  assert.equal(await page.evaluate(()=>fixture.agent.member_access.max_users),40,'the other tab\'s change is kept');
+  await detail.getByText(/Visitors can chat through the link below/).waitFor();
+  await detail.locator('.conn-toggle-track').click();
+  await page.waitForFunction(()=>fixture.agent.member_access.share_link===true);
+  assert.match(await detail.innerText(),/\/app#\/chat\/basil\b/,'the link carries the short name');
+  await back();
+  assert.equal(await state('access').textContent(),'Visitors: anyone, open link on');
+  assert.equal(await state('limits').textContent(),'Up to 40 people in 30 days, 3 at once');
+
+  // The Visitor level can be set up now; a wrong number is refused and put back.
+  await open('levels');
+  assert.equal(await detail.getByText(closed).count(),0);
+  const visitor=page.getByLabel('Visitor messages per 24 hours',{exact:true});
+  await visitor.fill('0');await visitor.blur();
+  await detail.getByText(/Use a whole number of at least 1/).waitFor();assert.equal(await visitor.inputValue(),'50');
+  await visitor.fill('20');await visitor.blur();
+  await page.waitForFunction(()=>fixture.agent.capability_levels.levels.visitor.daily_turns===20);
+  await visitor.fill('');await visitor.blur();
+  await page.waitForFunction(()=>fixture.agent.capability_levels.levels.visitor.daily_turns===undefined);
+  // A level of one's own: added, moved, renamed, and deleted with a level for its people.
+  await page.getByLabel('New level name').fill('Staff');await page.getByRole('button',{name:'Add level'}).click();
+  await detail.getByRole('heading',{name:'Staff'}).waitFor();
+  assert.equal(await page.evaluate(()=>fixture.agent.capability_levels.order.length),4);
+  const staff=page.locator('.member-level',{hasText:'Staff'});
+  assert.equal(await staff.getByRole('button',{name:'Move up'}).count(),0,'nothing goes above Operator');
+  await staff.getByRole('button',{name:'Move down'}).click();
+  await page.getByRole('dialog').getByRole('button',{name:'Change order'}).click();
+  await page.waitForFunction(()=>fixture.agent.capability_levels.order[1]==='member');
+  await staff.getByLabel('Name',{exact:true}).fill('Crew');await staff.getByLabel('Name',{exact:true}).blur();
+  const crew=page.locator('.member-level',{hasText:'Crew'});await crew.getByRole('heading',{name:'Crew'}).waitFor();
+  await fits();
+  await crew.getByRole('button',{name:'Delete level'}).click();await crew.getByRole('button',{name:'Delete',exact:true}).click();
+  await page.waitForFunction(()=>fixture.agent.capability_levels.order.length===3);
+  assert.deepEqual(await page.evaluate(()=>Object.values(fixture.sent.filter(s=>s.body?.reassignments).at(-1).body.reassignments)),['member']);
+  await back();assert.equal(await state('levels').textContent(),'Operator, Member, Visitor');
+
+  // Limits: the day's numbers, and New guests per day saved without touching the widget's settings.
+  await open('limits');
+  const text=await detail.innerText();
+  assert.match(text,/anyone else waits in line/);assert.match(text,/Higher plans allow more people at once/);
+  assert.match(text,/New guests allowed now: 10 per day \(the lower of the owner's plan \(10\) and this agent's own number \(25\)\)\./);
+  assert.match(text,/New guests in the last 24 hours: 4\./);
+  assert.match(text,/Messages per visitor per 24 hours: 30 \(the Visitor level, capped by the owner's plan at 30\)\./);
+  assert.match(text,/Guest chats are kept 365 days after their last use \(the owner's plan\), then kept for the owner 365 more days in the Guest archive, then deleted\./);
+  assert.match(text,/This agent is busy, try later/);
+  assert.equal(await page.getByLabel('People at once',{exact:true}).getAttribute('placeholder'),'Plan limit: 3');
+  const guests=page.getByLabel('New guests per day',{exact:true});
+  await guests.fill('6');await guests.blur();await detail.getByText(/New guests allowed now: 6 per day/).waitFor();
+  assert.deepEqual(await page.evaluate(()=>fixture.embed.config),{enabled:true,allowed_origins:['https://example.com'],new_guests_per_day:6});
+  const once=page.getByLabel('People at once',{exact:true});await once.fill('2');await once.blur();
+  await page.waitForFunction(()=>fixture.agent.member_access.max_users_at_once===2);
+  await once.fill('');await once.blur();await page.waitForFunction(()=>!('max_users_at_once' in fixture.agent.member_access));
+  await fits();await back();
+
+  await open('privacy');await page.getByLabel('Conversation privacy',{exact:true}).selectOption('private');
+  await page.waitForFunction(()=>fixture.agent.member_access.conversation_privacy==='private');await back();
+  assert.equal(await state('privacy').textContent(),'New conversations: private');
+
+  // People: removed entries stay hidden until asked for; help requests list only pending ones.
+  await open('people');
   const sections=page.locator('.members-section');
-  assert.deepEqual(await sections.locator('.members-section-title').allTextContents(),['Help requests','All members','Actions']);
-  // Operators audit every member's actions read-only: no settle buttons.
-  const audit=sections.filter({hasText:'Recorded actions of everyone'});
-  const row=audit.locator('.xl-task').first();await row.waitFor();
-  assert.match(await row.textContent(),/User gone/);
-  assert.equal(await audit.locator('.actions-btn').count(),0);
-  const help=sections.first();
-  // Only pending requests become rows, one per notification.
+  assert.deepEqual(await sections.locator('.members-section-title').allTextContents(),['All members','Help requests']);
+  assert.equal(await page.getByText('Access requests').count(),0);
+  assert.equal(await sections.first().locator('tbody tr:visible').count(),1);
+  await sections.first().getByRole('button',{name:'Show inactive (1)'}).click();
+  assert.equal(await sections.first().locator('tbody tr:visible').count(),2);
+  const help=sections.nth(1);
   assert.equal(await help.locator('tbody tr').count(),1);
-  assert.equal(await help.locator('.members-section-count').textContent(),'1');
   assert.equal(await help.locator('tbody tr a').getAttribute('href'),'/app?session_id=help');
-  assert.equal(await help.locator('tbody tr .members-status').textContent(),'Needs a human');
   await help.getByRole('button',{name:'Join'}).click();
+  await detail.getByText('Join failed: fixture join stop').waitFor();
   assert.equal(await page.evaluate(()=>fixture.joins.length),1);
-  assert.match(await page.getByRole('status').textContent(),/Join failed: fixture join stop/);
-  await page.evaluate(async()=>{fixture.denied=true;await remount();});
-  assert.equal(await help.locator('tbody tr').count(),0);
-  assert.equal(await help.locator('.members-empty').textContent(),'Help requests unavailable: No access');
-  assert.equal(await sections.nth(1).locator('tbody tr:visible').count(),1);
-  // Users without access are hidden until asked for, and left out of level counts.
-  const toggle=sections.nth(1).getByRole('button',{name:'Show inactive (1)'});await toggle.click();
-  assert.equal(await sections.nth(1).locator('tbody tr:visible').count(),2);
-  await sections.nth(1).getByRole('button',{name:'Hide inactive'}).click();
-  assert.equal(await sections.nth(1).locator('tbody tr:visible').count(),1);
-  // V2-style level summary counts loaded members; the loading skeleton is gone.
-  assert.equal(await page.locator('.members-level-card .members-level-meta').textContent(),'1 member');
-  assert.equal(await page.locator('.members-skeleton').count(),0);
-  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
+  await fits();await back();
+
+  // Operators read everyone's actions without being able to settle them.
+  await open('actions');
+  const action=detail.locator('.xl-task').first();await action.waitFor();
+  assert.match(await action.textContent(),/User gone/);assert.equal(await detail.locator('.actions-btn').count(),0);
+  await back();
+
+  // A plan without visitors through a link: the switch cannot be turned on, visitors stay possible.
+  await page.evaluate(async()=>{fixture.denied=true;fixture.agent.owner_limits.public_visitors=false;fixture.agent.member_access.share_link=false;await remount();});
+  await until('people','1 person');
+  await open('access');
+  assert.equal(await detail.locator('input.conn-toggle').isDisabled(),true);
+  assert.equal(await page.getByRole('radio',{name:/^Visitors/}).isDisabled(),false);
+  assert.match(await detail.innerText(),/plan does not include visitors through a link/);await back();
+  await open('people');await detail.getByText('Help requests unavailable: No access').waitFor();await back();
+
+  // Without manage rights everything is shown and nothing can be changed.
+  await page.evaluate(async()=>{fixture.agent.can_manage=false;await remount();});
+  await open('access');assert.equal(await page.getByRole('radio',{name:/^Registered/}).isDisabled(),true);await back();
+  await open('levels');assert.equal(await page.getByLabel('Member runs at once',{exact:true}).isDisabled(),true);assert.equal(await page.getByLabel('New level name').count(),0);await back();
+  await open('privacy');assert.equal(await page.getByLabel('Conversation privacy',{exact:true}).isDisabled(),true);await back();
+
+  // The built-in Designer has no choice to make.
+  await page.evaluate(async()=>{fixture.agent.can_manage=true;fixture.agent.private=true;await remount();});
+  assert.equal(await state('access').textContent(),'Private: only people you add');
+  await open('access');assert.equal(await page.getByRole('radio').count(),0);assert.equal(await detail.locator('input.conn-toggle').count(),0);
   assert.deepEqual(errors,[]);await context.close();
  }
- console.log('Members help requests: pending-only rows above the members table, join request and failure status, unavailable fallback, touch and desktop widths.');
+ console.log('Members and access: groups with states, two choices, link and plan, Visitor fields greyed under Registered, own levels, limits, privacy, people, help requests, actions, read-only and private agents, phone and desktop.');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

@@ -53,7 +53,7 @@ try{
    const rows=settings.settings.filter(item=>/^web\.widget\./.test(item.id)).flatMap(item=>LAYERS.map(layer=>({id:item.id,owner:'agent_web_overlay',type:item.type,enum:item.enum,min:item.min,max:item.max,params:{layer}})));
    const request=async(url,method='GET',body)=>{
     if(url==='/auth/me')throw Error('signed out');
-    if(url==='/agents/one/embed')return {revision:1,config:{enabled:true,guest_access:true,allowed_origins:['https://example.com']}};
+    if(url==='/agents/one/embed')return {revision:1,config:{enabled:true,allowed_origins:['https://example.com']}};
     if(url==='/agents/one/embed/triggers')return {revision:1,routing:'open_chat',rules:[]};
     if(url.startsWith('/config/settings'))return {settings:rows};
     if(url==='/agents/one/chat-config/chat')return {revision:1,overlay:{},effective:{}};

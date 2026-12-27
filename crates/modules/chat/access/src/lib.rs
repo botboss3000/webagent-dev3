@@ -131,6 +131,7 @@ async fn in_someone_elses_chat(
     if joined && policy(store, agent).await?.shareable {
         if access.relationship == webagent_access::Relationship::Revoked
             && store.agent_membership(user, agent).await?.is_none()
+            && guest_welcome(store, access.principal.role, agent).await?
         {
             access.relationship = webagent_access::Relationship::Caller;
             // A participant let in this way is not refused (#440): drop the refusal read before.
@@ -143,6 +144,24 @@ async fn in_someone_elses_chat(
         access.refusal = Some(webagent_access::authority::Refusal::AccessLost);
     }
     Ok(())
+}
+
+/// Whether joining a shared chat of `agent` may let somebody with `role` in: a person with an
+/// account always, a guest only where the agent takes visitors (docs/person-limits.md).
+pub async fn guest_welcome(
+    store: &Store,
+    role: webagent_access::Role,
+    agent: &str,
+) -> Result<bool> {
+    if role != webagent_access::Role::Guest {
+        return Ok(true);
+    }
+    let view = store.for_agent(agent).await?;
+    Ok(view
+        .access_repository()
+        .member_access(agent)
+        .await?
+        .visitor_access)
 }
 
 /// What chat `sid` is to the built-in Designer `agent` for `user`.

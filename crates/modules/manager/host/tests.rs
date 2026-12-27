@@ -490,7 +490,7 @@ async fn only_hand_added_members_skip_review() {
         .await
         .unwrap();
     let mut metadata = store.unseal(&raw).unwrap();
-    metadata["member_access"] = json!({"app_login_members": true});
+    metadata["member_access"] = json!({"visitor_access": false});
     sqlx::query("UPDATE agents SET metadata=? WHERE id='shared_default'")
         .bind(store.seal_agent(&metadata).unwrap())
         .execute(&store.agent_pool)

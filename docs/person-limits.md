@@ -1,16 +1,50 @@
 ---
 status: spec
-summary: Per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings
-covers: config/access/policy.json, config/access/policy.settings.json, crates/modules/access/src/capabilities.rs, crates/modules/access/src/lib.rs, crates/modules/access/src/run_limits.rs, crates/modules/access/app/src/message_counts.rs, crates/modules/access/app/src/guest_rules.rs, crates/modules/storage/host/src/requester_quota.rs, crates/modules/engine/src/usage_ledger.rs, web/chat/core/composer-progress.js, web/pages/agent/identity/member-access.js
+summary: Who can use an agent (Registered or Visitors) and per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings
+covers: crates/modules/access/src/membership.rs, config/access/policy.json, config/access/policy.settings.json, crates/modules/access/src/capabilities.rs, crates/modules/access/src/lib.rs, crates/modules/access/src/run_limits.rs, crates/modules/access/app/src/message_counts.rs, crates/modules/access/app/src/guest_rules.rs, crates/modules/storage/host/src/requester_quota.rs, crates/modules/engine/src/usage_ledger.rs, web/chat/core/composer-progress.js, web/pages/agent/members/*
 ---
 
 # Per-person message limits with an agent
 
-Who may send how many messages to one agent, and who pays for a visitor's use.
+Who may use one agent, how many messages they may send it, and who pays for a visitor's use.
+
+## Who can use an agent
+
+Agents → Members and access → Who can use this agent has two choices, stored as
+`member_access.visitor_access` (`crates/modules/access/src/membership.rs`). A new agent is Registered.
+
+| | People with an account | People without an account |
+| --- | --- | --- |
+| **Registered** (`false`) | Member | Refused everywhere: app link, website widget, outside agents, joining a shared conversation |
+| **Visitors** (`true`) | Member | Visitor |
+
+- **The person's own entry counts first.** Owners and Operators give a person another level, remove
+  or block them under People. A blocked person stays out under both choices. A guest raised above
+  Visitor keeps the agent under Registered. Removing an entry gives back what the choice gives.
+- **Registered also stops earlier guests.** A guest whose stored entry is Visitor is refused at the
+  next request: returning to a widget, an open widget connection, its streams, and an outside
+  agent's connection. Nothing is deleted; choosing Visitors again lets them back in.
+  A reply in progress is stopped, not finished: when the model call under way returns, its answer
+  is dropped, no tool it asked for runs and no further call is made. A message waiting in line is
+  refused when its turn comes and reaches no model. It goes back in line only once its hold has
+  run out (the run lease, 90 seconds), so after Visitors is chosen again it is answered with that
+  delay, not at once. Refused for `scheduler.refused_run_expiry_seconds` without a break, it ends
+  (`docs/recovery-policy.md`).
+- **Share a WebAgent link** (`share_link`, off by default) decides whether visitors may use the
+  app's own link; without it they reach the agent through its website widget only. It matters only
+  under Visitors. The app's own agent (`shared_default`) needs no link. An owner's plan without
+  `public_visitors` closes the link, not the choice: such an owner may choose Visitors for a widget,
+  and turning the link on is refused (409).
+- **The widget has no switch of its own.** It takes visitors when the agent does
+  (`docs/chat-widget.md`).
+- **The built-in Designer is private by its id** (`membership::private`), whatever is stored: only
+  people added to it get in (`docs/designer-agent.md`).
+- **Older records.** `app_login_members` in a stored record is ignored when read and dropped at the
+  next save. There are no requests for access any more.
 
 ## Levels (set by the agent's operator)
 
-Each capability level (Visitor, Member, custom levels; Agents → Identity → Member access) may set
+Each capability level (Visitor, Member, custom levels; Agents → Members and access → Member levels) may set
 `daily_turns` (rolling 24 hours), `weekly_turns` (rolling 7 days) and `monthly_turns` (rolling 30 days) with
 this agent (`crates/modules/access/src/capabilities.rs`; the windows are `run_limits::turn_windows`). They are checked when a message is admitted
 (`crates/modules/access/app/src/message_counts.rs` `enforce_turn_limits`, called from
@@ -33,7 +67,7 @@ above it, like the other owner limits. Administrator-owned agents have no owner 
 ## People at once: a queue, not a refusal (2026-12-14)
 
 An agent's **people at once** is the lower of its owner's tier `owner_limits.agent_users_at_once`
-and the agent's own `member_access.max_users_at_once` (Agents → Identity → Member access;
+and the agent's own `member_access.max_users_at_once` (Agents → Members and access → Limits;
 `AgentLimits::users_at_once` in `crates/modules/access/src/authority.rs`). People are counted by
 their held run slots on the agent (`requester_run_slots` in `app.db`: runs queued, running or
 waiting for a tool or approval), leaving out the owner and administrators. A run of an outside
@@ -79,7 +113,7 @@ administrators are never limited.
   their agents, the per-agent cap, the owner's daily compute, the server ceiling, the guest
   creation caps), and the message is shown and given to the agent as an untrusted page event,
   not as the visitor's own words.
-- **What the owner sees.** Member access explains that at the limit visitors wait in line and
+- **What the owner sees.** Members and access → Limits explains that at the limit visitors wait in line and
   feel it as delayed replies, and that higher tiers allow more at once. The Dashboard's People at
   once counts people with a run going or waiting. The owner alert at 80 % and 100 % stays (once a
   day per level): at 100 % it says that anyone else now waits in line.
@@ -113,21 +147,21 @@ level has none):
 | `auto_plus` (true/false) | unset | unset | Whether the owner's agents may move chats up to Auto-plus (`docs/auto-plus.md`). Read since Auto-plus Release A; no shipped plan sets it yet, so only administrators' agents count (an administrator needs no key). `false` on a tier excludes the tiers below; `true` grants only its own tier. Planned: `true` on Plus with Auto-plus B2. |
 
 An agent's daily cap is the lower of its owner's `new_guests_per_agent_per_day` and the agent's own
-**New guests per day** (Agents → Identity → Website chat widget, `config.new_guests_per_day`,
+**New guests per day** (Agents → Members and access → Limits, stored with the widget settings as `config.new_guests_per_day`,
 1–100,000), which counts its app visitors as well as its widget guests. On an administrator's agent
 (`shared_default` included) there is no tier ceiling and the agent's own setting decides, even above
 the default. With neither, `request_limits.default_guests_per_agent_per_day` (500, not in the
 shipped policy file) applies. At the cap visitors see "This agent is busy, try later". Its
 managers (only they get `new_guests` in `GET /models/agents/{id}/identity`; it holds counts and
-limits, never addresses or browser ids) see under Agents → Identity → Member access, "Visitors and
-guests": the agent's cap with where it comes from (`plan_limit`, the tier ceiling, null on an
+limits, never addresses or browser ids) see under Agents → Members and access → Limits, "Visitors and
+guests", while visitors can use the agent: the agent's cap with where it comes from (`plan_limit`, the tier ceiling, null on an
 administrator's agent; `own_limit`, the agent's own number), the guests it admitted in the last 24
 hours (`last_24_hours`, from the guest creation log, so restarts and deploys keep it), messages per
 visitor per 24 hours (the Visitor level's `daily_turns` capped by `visitor_daily_turns`), the days
 its guest chats are kept (`retention_days`, see "Retention" in `docs/guest-accounts.md`) and that
-busy message. Visitors themselves are allowed or refused by the same page's Access policy.
+busy message. Visitors themselves are allowed or refused by "Who can use this agent" on the same page.
 
-`public_visitors` is now on for Free (each agent's Member access still allows or denies visitors).
+`public_visitors` is now on for Free; it covers the open app link only ("Who can use an agent" above).
 The tier only sets amounts.
 
 App protection (`request_limits`, each 1–100,000; app-wide, so one busy agent's own allowance is

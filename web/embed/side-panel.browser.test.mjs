@@ -30,7 +30,7 @@ function appServer(widget) {
     const at = url.pathname.replace('/api/v3', '');
     if (url.pathname.startsWith('/api/')) {
       if (at.endsWith('/descriptor')) {
-        return json(200, { agent: { id: 'agent-a', name: 'Shop helper' }, config: { guest_access: true }, welcome: null, guest_notice: null,
+        return json(200, { agent: { id: 'agent-a', name: 'Shop helper' }, config: {}, visitors: true, welcome: null, guest_notice: null,
           widget: { ...WIDGET, ...widget, panel: { ...WIDGET.panel, ...widget.panel } },
           web_chat: { 'chat-header.json': HEADER, 'chat-shell.json': SHELL } });
       }

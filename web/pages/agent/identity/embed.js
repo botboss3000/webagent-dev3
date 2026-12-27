@@ -1,32 +1,27 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
-import {createConfigForm,createConfigList,createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {createConfigForm} from '../../../components/config-rows/config-rows.js';
 import {renderWidgetLayout} from './widget-layout.js';
-/** Loads and saves per-agent embed enablement, guest access, and exact allowed origins (`onConfig` gets them as saved); the layout and size rows are in widget-layout.js, colours and the chat button in the Chat configurator. */
-export async function renderEmbedSettings(host,request,{agentId,onConfig=()=>{}}){
+/** Loads and saves per-agent embed enablement and exact allowed origins (who may use the agent and New guests per day are on Members and access); the layout and size rows are in widget-layout.js, colours and the chat button in the Chat configurator. */
+export async function renderEmbedSettings(host,request,{agentId}){
  const row=createSubpage(host,{id:'website-chat-widget',title:'Website chat widget',toggleLabel:'Enable website embedding'});
  const section=row.body;row.toggle.disabled=true;
  const status=document.createElement('p');status.className='ac-hint';status.setAttribute('role','status');section.append(status);
  // The owner's plan line: widget trial state and end date, refreshed after each save.
  const plan=document.createElement('p');plan.className='ac-hint';plan.dataset.widgetPlan='';section.prepend(plan);
  let current;try{current=await request('/agents/'+encodeURIComponent(agentId)+'/embed')}catch(error){status.textContent='Widget settings unavailable: '+error.message;return}
- showWidgetPlan(plan,current.widget_plan);onConfig(current.config);
+ showWidgetPlan(plan,current.widget_plan);
  const enabled=row.toggle;enabled.checked=!!current.config.enabled;enabled.disabled=false;
- // The header switch, guest switch and origins save together with one explicit Save.
+ // The header switch and origins save together with one explicit Save.
  const form=createConfigForm(section,{saveLabel:'Save widget settings',onSave:async values=>{
-  current=await request('/agents/'+encodeURIComponent(agentId)+'/embed','PUT',{expected_revision:current.revision,config:{enabled:values.enabled,guest_access:values.guest_access,allowed_origins:values.allowed_origins.split(/\s+/).filter(Boolean),new_guests_per_day:Number(values.new_guests_per_day)||undefined}});
-  onConfig(current.config);status.textContent='Widget settings saved';showWidgetPlan(plan,current.widget_plan);
+  current=await request('/agents/'+encodeURIComponent(agentId)+'/embed','PUT',{expected_revision:current.revision,config:{...current.config,enabled:values.enabled,allowed_origins:values.allowed_origins.split(/\s+/).filter(Boolean)}});
+  status.textContent='Widget settings saved';showWidgetPlan(plan,current.widget_plan);
  }});
  form.register('enabled');form.set('enabled',enabled.checked,true);enabled.addEventListener('change',()=>form.set('enabled',enabled.checked));
- const guests=createToggleRow(createConfigList(section,{label:'Widget access'}),{title:'Allow guest chat when the app admits guests',value:!!current.config.guest_access,key:'guest_access',form});
  // Origins are a list, one per line, so they keep a plain list box rather than the prose editor.
  const origins=document.createElement('textarea');origins.className='ac-input';origins.rows=3;origins.value=current.config.allowed_origins.join('\n');origins.placeholder='https://example.com';origins.setAttribute('aria-label','Allowed website origins, one per line');
  form.register('allowed_origins');form.set('allowed_origins',origins.value,true);origins.addEventListener('input',()=>form.set('allowed_origins',origins.value));
- // A daily cap on new guest accounts for this agent; empty leaves only the app-wide cap.
- const cap=document.createElement('input');cap.type='number';cap.min='1';cap.max='100000';cap.className='ac-input';cap.placeholder='App limit';cap.value=current.config.new_guests_per_day??'';cap.setAttribute('aria-label','New guests per day');
- const capLabel=document.createElement('label');capLabel.className='ac-hint';capLabel.textContent='New guests per day (empty: the app limit)';capLabel.append(cap);
- form.register('new_guests_per_day');form.set('new_guests_per_day',cap.value,true);cap.addEventListener('input',()=>form.set('new_guests_per_day',cap.value));
- const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Allow exact website origins. Agent, account and tool policies govern chat actions. Colours, corners and the chat button are in the Chat configurator.';
- section.append(origins,capLabel,hint);form.attach();
+ const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Allow exact website origins. Who can use the widget, and how many new guests a day, are on Members and access. Agent, account and tool policies govern chat actions. Colours, corners and the chat button are in the Chat configurator.';
+ section.append(origins,hint);form.attach();
  const snippet=document.createElement('pre');snippet.style.whiteSpace='pre-wrap';snippet.style.overflowWrap='anywhere';snippet.textContent='<script src="'+location.origin+'/web/embed/loader.js" data-agent="'+agentId+'" async></script>';
  const own=document.createElement('p');own.className='ac-hint';own.textContent='To give one website a layout of its own, add data-layout="panel" or data-layout="floating" to this tag, and data-side="left" or data-side="right" for the panel’s side.';
  const placed=document.createElement('p');placed.className='ac-hint';placed.textContent='To place the chat inside a page, put an empty box where it belongs, such as <div id="chat" style="height:600px"></div>, and add data-target="#chat" to this tag. The chat fills the box and stays open.';

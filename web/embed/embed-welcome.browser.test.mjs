@@ -9,7 +9,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const TYPES = { '.html': 'text/html; charset=utf-8', '.css': 'text/css', '.js': 'text/javascript; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml' };
-const DESCRIPTOR = { agent: { id: 'agent-a', name: 'Shop helper' }, web_chat: {}, widget: {}, config: { guest_access: true },
+const DESCRIPTOR = { agent: { id: 'agent-a', name: 'Shop helper' }, web_chat: {}, widget: {}, config: {}, visitors: true,
   welcome: { text: 'Welcome to our shop.', starters: ['What are your prices?'] }, guest_notice: { keep_days: 30, archive_days: 0 } };
 
 for (const [width, height] of [[390, 844], [1440, 900]]) {

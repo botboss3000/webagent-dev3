@@ -37,8 +37,8 @@ pub async fn guest_retention_days(app: &App, agent: &str) -> anyhow::Result<u32>
 /// The guest rules of `agent` for a new guest (`docs/person-limits.md`, "Guest limits"), shared
 /// by the app and its widgets: the owner's tier ceiling (none on an administrator's agent), the
 /// agent's own New guests per day, and whether it is an administrator's agent. `None` when the
-/// agent takes no new guests: unknown or not active, an unreadable owner tier, or (for an app
-/// link, `app_link`) Member access that does not open app chats to signed-out visitors.
+/// agent takes no new guests: unknown or not active, an unreadable owner tier, Registered as its
+/// choice, or (for an app link, `app_link`) a link that is not open to visitors.
 pub async fn guest_target(
     app: &App,
     agent: &str,
@@ -69,15 +69,12 @@ pub async fn guest_target_of(
     let Some(tier) = owner_tier_of(store, agent).await?.1 else {
         return Ok(None);
     };
-    if app_link {
-        // The rule `membership_from` applies to a signed-out visitor's app chat.
-        let policy = scoped.access_repository().member_access(agent).await?;
-        if !(policy.visitor_access
-            && (agent == "shared_default" || policy.share_link)
-            && tier.owner_limits.allows_public_visitors())
-        {
-            return Ok(None);
-        }
+    // The rules `membership_from` applies to a visitor.
+    let policy = scoped.access_repository().member_access(agent).await?;
+    if !policy.visitor_access
+        || app_link && !policy.link_open(agent, tier.owner_limits.allows_public_visitors())
+    {
+        return Ok(None);
     }
     let administrator = tier.id == access::ADMINISTRATOR_TIER;
     let own_cap = scoped

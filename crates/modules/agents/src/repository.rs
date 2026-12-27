@@ -222,7 +222,7 @@ pub async fn create_record<C: RecordCodec>(
     }
     let metadata = codec.seal(&json!({"owner_id":owner,"ability_modes":{"codebase_admin":"off"},
         "skill_modes":{},"tool_modes":NEW_AGENT_TOOL_MODES.iter().map(|tool|(tool.to_string(),json!("off"))).collect::<serde_json::Map<_,_>>(),"ability_revision":0,
-        "member_access":{"visitor_access":false,"app_login_members":true,"conversation_privacy":"operator_reviewable"},
+        "member_access":{"visitor_access":false,"conversation_privacy":"operator_reviewable"},
         "creation_digest":digest}))?;
     sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at,avatar_color) VALUES(?,?,?,'openai_subscription','','active',?,1,?,?,?)")
         .bind(agent).bind(request.name.trim()).bind(request.description.as_deref().unwrap_or(""))

@@ -9,7 +9,6 @@ DELETE /api/v3/admin/app-defaults/drafts
 DELETE /api/v3/admin/event-readers/{id}
 DELETE /api/v3/admin/models/catalog/entries/{entry_id}/credential/pending
 DELETE /api/v3/admin/usage/models/analytics
-DELETE /api/v3/agents/{id}/access-requests/{user}
 DELETE /api/v3/agents/{id}/chat-config/{document}
 DELETE /api/v3/agents/{id}/chat-images/{image}
 DELETE /api/v3/agents/{id}/mcp/connections/{connection}
@@ -115,7 +114,6 @@ GET /api/v3/agents/{id}/abilities/effective
 GET /api/v3/agents/{id}/abilities/{ability}/skill-content
 GET /api/v3/agents/{id}/abilities/{ability}/skills/{skill}/content
 GET /api/v3/agents/{id}/abilities/{ability}/tools/{tool}/skill-content
-GET /api/v3/agents/{id}/access-request
 GET /api/v3/agents/{id}/access-summary
 GET /api/v3/agents/{id}/actions
 GET /api/v3/agents/{id}/allowance
@@ -250,7 +248,6 @@ PATCH /api/v3/push/devices/{id}
 PATCH /api/v3/sessions/{id}
 PATCH /api/v3/sessions/{id}/messages/{mid}/delivery
 PATCH /api/v3/wiki/articles/{slug}
-POST /api/v3/access-notices
 POST /api/v3/actions/{id}/resolve
 POST /api/v3/admin/ability-drift/dismiss
 POST /api/v3/admin/ability-drift/rebuild
@@ -288,7 +285,6 @@ POST /api/v3/admin/production/{release_id}/decision
 POST /api/v3/admin/push/new-key
 POST /api/v3/admin/system/memory/release
 POST /api/v3/admin/usage/models/undo
-POST /api/v3/agents/{id}/access-request
 POST /api/v3/agents/{id}/chat-images
 POST /api/v3/agents/{id}/mcp/inspect
 POST /api/v3/agents/{id}/mcp/search

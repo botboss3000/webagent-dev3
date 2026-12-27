@@ -404,9 +404,7 @@ step 1 (the approval floor), embed-and-capacity step 1, sharing step 1, then the
   of the configured public origin (`V3_PUBLIC_ORIGIN`), falling back to the request host only
   when none is set. Revoking a sign-in record that names no owner no longer matches the
   administrator. Both egress tables refuse NAT64 (`64:ff9b::/96`) addresses. Secure deployments
-  (`V3_SECURE_COOKIE` not `false`) send `Strict-Transport-Security: max-age=31536000`. One
-  account may file at most 20 new agent access requests per hour
-  (`request_limits.rs` `access_request`).
+  (`V3_SECURE_COOKIE` not `false`) send `Strict-Transport-Security: max-age=31536000`.
 - 2026-12-24: AUTH-9 widened by owner decision (2026-12-23). Session and message actions a widget
   credential was refused outright now follow the agent's controls for the person's member level,
   guests included, as in the app (`docs/web-chat-config.md`, "Controls per member level").

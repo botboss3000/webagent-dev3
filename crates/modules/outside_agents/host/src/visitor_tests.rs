@@ -6,7 +6,7 @@ use crate::visitor::{cookie, Caller};
 use crate::{end, forget_guest, kept_until};
 use axum::http::{header, HeaderMap, StatusCode};
 use serde_json::{json, Value};
-use webagent_access_host_storage::{AccessRepositoryStore, CapabilityStore};
+use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore, CapabilityStore};
 use webagent_accounts_host::AccountsStore;
 use webagent_outside_agents::{Connection, EndReason, Standing, Way};
 
@@ -55,6 +55,24 @@ fn outside_setting(desk: &Desk, name: &str, value: Value) {
     let mut policy = store.read_access_policy().unwrap();
     policy["outside_agents"][name] = value;
     store.write_access_policy(&policy).unwrap();
+}
+
+/// Store who can use the agent (its `member_access` record).
+pub(crate) async fn who_can_use(desk: &Desk, value: Value) {
+    let store = desk.fixture.store.for_agent(AGENT).await.unwrap();
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+        .bind(AGENT)
+        .fetch_one(&store.agent_pool)
+        .await
+        .unwrap();
+    let mut metadata = store.unseal_agent(&raw).unwrap();
+    metadata["member_access"] = value;
+    sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id=?")
+        .bind(store.seal_agent(&metadata).unwrap())
+        .bind(AGENT)
+        .execute(&store.agent_pool)
+        .await
+        .unwrap();
 }
 
 async fn visitor_switch(desk: &Desk, on: bool) {
@@ -317,10 +335,39 @@ async fn visitors_are_refused_wherever_they_are_not_let_in() {
     visitor_switch(&desk, false).await;
     closed(&desk, request).await;
     visitor_switch(&desk, true).await;
+    for (choice, open) in [
+        // Registered: an open link admits nobody without an account.
+        (json!({"visitor_access":false,"share_link":true}), false),
+        // Visitors: the app's own agent needs no shared link (`link_open`; other agents do).
+        (json!({"visitor_access":true,"share_link":false}), true),
+        (json!({"visitor_access":true,"share_link":true}), true),
+    ] {
+        who_can_use(&desk, choice).await;
+        assert_eq!(!look(&desk, None, &[], T0).await["visitor"].is_null(), open);
+        if !open {
+            closed(&desk, request).await;
+        }
+    }
     outside_setting(&desk, "enabled", json!(false));
     let pressed = press(&desk, request, None, None, T0).await;
     assert_eq!(pressed.status, StatusCode::NOT_FOUND);
     assert_eq!(accounts(&desk).await, before);
+}
+
+/// A connection made while visitors were let in stops with Registered and works again after.
+#[tokio::test]
+async fn an_earlier_visitors_connection_follows_the_agents_choice() {
+    let desk = open_desk().await;
+    let (connection, _) = arrive(&desk, None, T0).await;
+    let store = &desk.fixture.store;
+    for open in [true, false, true] {
+        who_can_use(&desk, json!({"visitor_access":open,"share_link":true})).await;
+        let access = store.live_access(&connection.user_id, AGENT).await.unwrap();
+        assert_eq!(access.admitted(), open);
+        let door = desk.at(T0);
+        let stands = door.stands(&connection.user_id, AGENT, Way::McpAgent);
+        assert_eq!(stands.await.unwrap().is_some(), open);
+    }
 }
 
 #[tokio::test]

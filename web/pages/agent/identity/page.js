@@ -1,6 +1,5 @@
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage, createSubpageList} from '../../../components/subpage-list/subpage-list.js';
-import {renderMemberAccess} from './member-access.js';
 import {renderShortName} from './short-name.js';
 import { renderSharedChat } from './shared-chat.js';
 import { renderEmbedSettings } from './embed.js';
@@ -28,7 +27,6 @@ function announceIdentity(agentId, agent) {
 const ICONS = {
   profile: '<circle cx="12" cy="8" r="4"/><path d="M4.5 20.5a7.5 7.5 0 0 1 15 0"/>',
   'chat-designer': '<path d="M20 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="m9 9 2 2 4-4"/>',
-  'member-access': '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M17 5.2a3.5 3.5 0 0 1 0 6.6"/><path d="M18.5 20a6.5 6.5 0 0 0-2.2-4.9"/>',
   'website-chat-widget': '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3a14 14 0 0 1 0 18a14 14 0 0 1 0-18"/>',
   'shared-conversations': '<path d="M20 14a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/>',
   'duplicate-tool-results': '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M6 15H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v1"/>',
@@ -44,7 +42,6 @@ const ICONS = {
 const HINTS = {
   profile: 'Name, description and how the agent introduces itself.',
   'chat-designer': 'Click any part of a sample chat to change its look, with a theme every part inherits.',
-  'member-access': 'Who can join, conversation privacy and member levels.',
   'website-chat-widget': 'Embed this agent on your own website.',
   'shared-conversations': 'Inviting others and letting people ask for help.',
   'duplicate-tool-results': 'Reference repeated tool results instead of sending them again.',
@@ -127,9 +124,8 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     }});
   nameRow.control.dataset.field = 'name';
   // The agent's own addresses are made from it; it saves by itself, not with the other fields.
-  let memberAccess = null;
   if(agent.short_name) renderShortName(profileList, request, {agentId, value:agent.short_name, disabled:!agent.can_manage,
-    onSaved: name => { agent.short_name = name; memberAccess?.rename(name); }});
+    onSaved: name => { agent.short_name = name; }});
   if(agent.can_manage){
     const library = imageLibrary(request, agentId);
     const pictureRow = createActionRow(profileList, {title:'Avatar picture',
@@ -191,9 +187,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
     styleRow.control.dataset.field = 'chat_template';
     loadTemplates().then(list => { for(const [value,label] of list) styleRow.control.add(new Option(label,value)); }).catch(()=>{});
   }
-  memberAccess = renderMemberAccess(stage,agent,persist,request,{agentId,reload:()=>renderIdentity(host,request,{agentId,onSaved})});
-  let widget = null; // the website widget's saved config, once read
-  if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId,onConfig:config=>{widget=config;}});
+  if(agent.can_manage)await renderEmbedSettings(stage,request,{agentId});
   renderSharedChat(stage, agent, persist, request, agentId);
   renderToolOutputPolicy(stage, agent, persist);
   const {body:modeBody}=createSubpage(stage,{id:'chat-modes',title:'Chat modes'});
@@ -286,7 +280,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
   // Whether the app has a Designer agent for the Ask tab; no answer means no tab.
   const designer = agent.can_manage ? request('/designer').catch(() => null) : null;
-  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent, widget: () => widget, designer});
+  renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent, designer});
 
   await renderLifecycle(stage, request, {agentId});
   register.present();

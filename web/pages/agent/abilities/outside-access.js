@@ -72,7 +72,7 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
   card.body.append(guard);
   if (levelId === 'visitor') card.body.append(node('p', 'oa-note', facts.visitors
     ? 'Anyone who has a link can use this agent without an account, within the guest limits.'
-    : 'Visitors cannot use this yet. On Identity, Member access, allow visitors and switch on the shared WebAgent link; this also needs open sign-up in the app and visitors in the owner’s plan. A website widget alone is not enough.'));
+    : 'Visitors cannot use this yet. On Members and access, let visitors use this agent and switch on the shared WebAgent link; this also needs open sign-up in the app and visitors in the owner’s plan. A website widget alone is not enough.'));
   card.body.append(node('p', 'oa-note', 'Every plan includes this. What an assistant does here counts toward this level’s limits and the agent owner’s plan, like chats in the app.'));
 
   const connect = node('div', 'oa-connect');

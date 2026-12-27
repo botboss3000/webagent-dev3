@@ -195,8 +195,14 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
   }
 
   // shell holds the list and the open pages, so a page search can hide them while it shows results.
-  const api = {stage, shell, open, close, present, push, pop, depth: () => levels.length};
+  const api = {stage, shell, open, close, present, push, pop, describe, depth: () => levels.length};
   stage.__settingsRegister = api;
+
+  /** Replace the line under a category's title in the list, for a category whose hint is its state. */
+  function describe(id, text) {
+    const hint = menu.querySelector('[data-register-for="' + id + '"] .spl-hint');
+    if (hint) hint.textContent = text;
+  }
 
   function pin() {
     if (!menu.isConnected || menu.hidden) return;

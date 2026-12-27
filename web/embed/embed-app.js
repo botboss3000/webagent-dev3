@@ -451,7 +451,7 @@ function refresh() {
 async function ensureAuthenticated() {
   if (credential && Date.now() / 1000 < expires) return;
   if (await refresh()) return;
-  if (!(access.guest_access && descriptor.config?.guest_access)) throw Object.assign(Error('Sign in to send your message'), { signIn: true });
+  if (!(access.guest_access && descriptor.visitors)) throw Object.assign(Error('Sign in to send your message'), { signIn: true });
   await guest();
 }
 
@@ -506,7 +506,7 @@ function login(command = 'login') {
     message: `${register ? 'Create your account' : 'Sign in'} on ${location.host} in a secure popup to use your account access on ${hostOrigin}. Your password is never entered on this website.`,
     identity: live ? (identity.is_guest ? 'Guest' : identity.user) : '',
     signIn: () => signIn(register),
-    guest: !live && access.guest_access && descriptor.config?.guest_access ? guard(guest) : null,
+    guest: !live && access.guest_access && descriptor.visitors ? guard(guest) : null,
   });
 }
 

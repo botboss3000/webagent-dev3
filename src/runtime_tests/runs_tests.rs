@@ -2857,3 +2857,148 @@ async fn refused_at_dispatch(stopped_by_check: bool) {
     assert_eq!(places, 0);
     assert_eq!(app.slots.available_permits(), slots);
 }
+
+/// A visitor (a widget guest with a stored Caller membership) of the default agent, which takes
+/// visitors, with a provider that counts its calls and answers each with `answer`; with `close`
+/// the owner chooses Registered during the call.
+async fn visitor_of(
+    app: &mut App,
+    answer: Value,
+    close: bool,
+) -> (
+    App,
+    Arc<std::sync::atomic::AtomicUsize>,
+    tokio::task::JoinHandle<()>,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use webagent_access_host_storage::{AccessRepositoryStore, AccountsInit};
+    use webagent_accounts_host::AccountsStore;
+    set_member_access(app, "shared_default", json!({"visitor_access":true})).await;
+    app.store.set_registration_policy("open").unwrap();
+    let guest = app.store.create_guest_account().await.unwrap();
+    let guest = guest["user_id"].as_str().unwrap().to_owned();
+    app.store
+        .set_agent_membership(
+            &guest,
+            "shared_default",
+            crate::access::Relationship::Caller,
+            0,
+        )
+        .await
+        .unwrap();
+    let model_calls = Arc::new(AtomicUsize::new(0));
+    let (counted, owner) = (model_calls.clone(), app.clone());
+    let mock = Router::new().route(
+        "/responses",
+        axum::routing::post(move || {
+            let (counted, owner, answer) = (counted.clone(), owner.clone(), answer.clone());
+            async move {
+                counted.fetch_add(1, Ordering::SeqCst);
+                if close {
+                    // The owner chooses Registered while the model is answering.
+                    let registered = json!({"visitor_access":false});
+                    set_member_access(&owner, "shared_default", registered).await;
+                }
+                let event = json!({"type":"response.completed",
+                    "response":{"status":"completed","output":[answer]}});
+                (
+                    [("content-type", "text/event-stream")],
+                    format!("data: {event}\n\n"),
+                )
+            }
+        }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, mock).await.unwrap();
+    });
+    app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&guest).await.unwrap();
+    (caller, model_calls, server)
+}
+
+/// Who can use an agent (docs/person-limits.md): the owner chooses Registered while a visitor's
+/// reply is running. The run stops at its next step: neither the tool the model asked for nor
+/// another model call starts.
+#[tokio::test]
+async fn choosing_registered_stops_a_visitors_running_reply_at_its_next_step() {
+    let (_root, mut app) = fixture().await;
+    let call = json!({"type":"function_call","call_id":"late","name":"load_skill",
+        "arguments":"{\"skill\":\"file_read\"}"});
+    let (caller, model_calls, server) = visitor_of(&mut app, call, true).await;
+    let sid = conversation(&caller).await;
+    let id = queued(&caller, &sid).await;
+    running(&caller, &id, "visitor-inside").await;
+    execute_run(
+        caller.clone(),
+        id.clone(),
+        "visitor-inside".into(),
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap();
+    let run = caller.run(&id).await.unwrap();
+    assert_eq!(
+        model_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "{run}"
+    );
+    assert_eq!(run["status"], "stopped", "{run}");
+    assert_eq!(run["error"], "Access changed during model call");
+    server.abort();
+}
+
+/// The same for a visitor's message still waiting in line: under Registered it does not start
+/// and reaches no model; recovery puts it back in line, and it is answered when the owner
+/// chooses Visitors again.
+#[tokio::test]
+async fn choosing_registered_holds_a_visitors_waiting_message_until_visitors_again() {
+    use std::sync::atomic::Ordering;
+    let (_root, mut app) = fixture().await;
+    let answer = json!({"type":"message","role":"assistant",
+        "content":[{"type":"output_text","text":"Hello visitor"}]});
+    let (caller, model_calls, server) = visitor_of(&mut app, answer, false).await;
+    let sid = conversation(&caller).await;
+    let id = queued(&caller, &sid).await;
+    set_member_access(&app, "shared_default", json!({"visitor_access":false})).await;
+    let task = tokio::spawn(scheduler(app.clone()));
+    let started = std::time::Instant::now();
+    while caller.run(&id).await.unwrap()["refused_since"].is_null() {
+        assert!(
+            started.elapsed() < Duration::from_secs(15),
+            "the dispatch pass did not refuse the visitor's waiting run"
+        );
+        crate::wake::notify(&app).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // The refused run is out of the dispatcher's hands before it is taken back.
+    while !app.active.lock().await.is_empty() {
+        assert!(started.elapsed() < Duration::from_secs(15));
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    task.abort();
+    let _ = task.await;
+    recover(&app, true).await.unwrap();
+    let waiting = caller.run(&id).await.unwrap();
+    assert_eq!(waiting["status"], "queued", "{waiting}");
+    assert!(waiting["refused_since"].as_u64().is_some(), "{waiting}");
+    assert_eq!(model_calls.load(Ordering::SeqCst), 0, "{waiting}");
+    set_member_access(&app, "shared_default", json!({"visitor_access":true})).await;
+    let task = tokio::spawn(scheduler(app.clone()));
+    let reopened = std::time::Instant::now();
+    while status(&caller.run(&id).await.unwrap()) != "completed" {
+        assert!(
+            reopened.elapsed() < Duration::from_secs(30),
+            "the visitor's message was not answered after Visitors was chosen again: {}",
+            caller.run(&id).await.unwrap()
+        );
+        crate::wake::notify(&app).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    app.stop.cancel();
+    task.await.unwrap();
+    assert!(model_calls.load(Ordering::SeqCst) >= 1);
+    server.abort();
+}

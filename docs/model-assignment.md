@@ -74,7 +74,7 @@ The agent's `model_levels` document (`PATCH /api/v3/agents/{id}/chat-config/mode
 holds a sparse record per level below Operator: `entry_ids` (the roster models it may use),
 `standard` and `mode_models` (what its chats start on) and `max_effort`. A level with nothing of its
 own is as the level above it, and never has more (`crates/modules/models/src/levels.rs`).
-The Models page offers Visitor to edit only while the agent takes visitors, in the app or as guests of its website widget (docs/web-chat-config.md, "Controls per member level").
+The Models page offers Visitor to edit only while the agent takes visitors (docs/web-chat-config.md, "Controls per member level").
 In a chat with several people each person has their own saved pick, which serves their own requests only
 ([shared-conversations.md](shared-conversations.md)).
 For a person's own chat, admission, resume, a model change during a run and the model picker resolve

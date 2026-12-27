@@ -620,6 +620,24 @@ pub(crate) async fn admin_agent(app: &App, id: &str) {
         .unwrap();
 }
 
+/// Store `value` as who can use agent `agent` (its `member_access` record), raising its revision.
+pub(crate) async fn set_member_access(app: &App, agent: &str, value: Value) {
+    let store = app.store.for_agent(agent).await.unwrap();
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+        .bind(agent)
+        .fetch_one(&store.agent_pool)
+        .await
+        .unwrap();
+    let mut metadata = store.unseal_agent(&raw).unwrap();
+    metadata["member_access"] = value;
+    sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id=?")
+        .bind(store.seal_agent(&metadata).unwrap())
+        .bind(agent)
+        .execute(&store.agent_pool)
+        .await
+        .unwrap();
+}
+
 // MODEL-SELECTION: agent-bound admission and dispatch safety, isolated fixtures only.
 pub(crate) async fn selection_fixture(app: &App) -> model_selection::Catalog {
     use model_selection::*;
