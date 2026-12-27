@@ -91,7 +91,7 @@ test('every app site is linkable, off limits to the agent, and linked one at a t
     const manifest = JSON.parse(read(file));
     assert.deepEqual(manifest.content_scripts[0].matches, ['https://dev.webagent.live/*', 'https://webagent.live/*']);
     for (const [size, icon] of Object.entries(manifest.icons)) {
-      const png = readFileSync(new URL(icon, import.meta.url));
+      const png = readFileSync(new URL(BUILDS.chrome.files[icon], import.meta.url));
       assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], [Number(size), Number(size)]);
     }
   }

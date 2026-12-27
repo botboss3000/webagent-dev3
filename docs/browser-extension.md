@@ -1,6 +1,6 @@
 ---
 status: spec
-summary: Browser Extension builds, linking and app sites, icons, renaming in one line, and submitting to the Chrome and Firefox stores
+summary: Browser Extension builds, linking and app sites, icons, renaming, and submitting to the Chrome and Firefox stores
 covers: web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
 ---
 
@@ -152,9 +152,10 @@ extension off until the person accepts the new permission, and each person links
 
 ## Renaming
 
-The packed name is `NAME` in `builds.js`; every `WebAgent` in the packed files becomes it. The
-install page, the privacy page and the store listings are edited separately. The icon is `icon.svg`,
-exported to `icon-16/32/48/128.png`. Each change needs a new version and a store review.
+The packed name is the brand's name ([docs/branding.md](branding.md)); `builds.js` puts it in place of
+every `WebAgent` in the packed files, so the sources keep that word as a placeholder. The icons are
+`brand/extension-icon-16/32/48/128.png`, exported from `extension-icon.svg`. The install and privacy pages take the
+name from there too. The store listings are edited separately. Each change needs a new version and a store review.
 
 Never change `browser_specific_settings.gecko.id`: Firefox would treat it as another extension.
 It is a random ID, so it survives a rename or a new domain. Chrome assigns its own permanent ID.

@@ -16,6 +16,7 @@ end up on public pages: no secrets.
 | `logo.svg` | The browser-tab icon |
 | `mark.svg` | The small mark beside the name in the sidebar; only its shape counts, it takes the text colour |
 | `icon.svg`, `icon-192.png` | The installed app's icon, also on notifications and the connect page |
+| `extension-icon.svg`, `extension-icon-16/32/48/128.png` | The browser extension's icon and its exported sizes |
 | `social-card.png` | The 1200 × 630 picture shown when someone shares a link |
 | `apply.mjs`, `render.mjs` | The step that refreshes the copies under `web/` |
 
@@ -37,7 +38,6 @@ These still hold their own copy of the name or web address:
 
 - Server text: emails, notifications, sign-in and authenticator labels, search and link-preview tags,
   the wiki pages, and what agents are told the app is called.
-- The browser extension: its icons, name, and install and privacy pages.
 - The desktop and Android app, and the bridge program.
 - Web addresses.
 

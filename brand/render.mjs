@@ -4,14 +4,15 @@
 
 /** Pages and classic scripts holding the name (and the landing page the tagline) as plain text. */
 export const TEXT_FILES = [
-  'admin/gallery/index.html', 'embed/embed.html', 'embed/loader.js', 'index.html', 'landing/landing.html',
-  'panel/panel.html', 'push/worker.js', 'setup/setup.html',
+  'admin/gallery/index.html', 'browser-extension/install.html', 'browser-extension/privacy.html', 'embed/embed.html',
+  'embed/loader.js', 'index.html', 'landing/landing.html', 'panel/panel.html', 'push/worker.js', 'setup/setup.html',
 ];
 /** Folder under web/ holding nothing but copies made here (and their test). */
 export const SERVED = 'shared-assets/brand/';
 /** Logo copies, path under web/ -> file here. The last two are read by the server and the desktop build. */
 export const COPIES = {
-  ...Object.fromEntries(['logo.svg', 'mark.svg', 'icon.svg', 'icon-192.png'].map(name => [SERVED + name, name])),
+  ...Object.fromEntries(['logo.svg', 'mark.svg', 'icon.svg', 'icon-192.png', 'extension-icon-16.png', 'extension-icon-32.png',
+    'extension-icon-48.png', 'extension-icon-128.png'].map(name => [SERVED + name, name])),
   'app-icon.svg': 'icon.svg', 'og-card.png': 'social-card.png',
 };
 
