@@ -61,6 +61,8 @@ export async function mountSample(host, mount, { agentId, meta = null, docs, pan
   attachStyles();
   await mountChat(host, mount, agent, transport(agentId, meta, panel),
     { id: PREVIEW_SESSION, agent_id: agent, title: 'Preview' }, meta);
+  // The buttons a chat shows only once it is shared are part of the look, so the sample shows them.
+  for (const button of host.querySelectorAll('.chat-panel-head [data-chat-control]')) button.showSharing?.({ share: true, people: true, unread: 0 });
   if (!label) return;
   const badge = Object.assign(document.createElement('span'), { className: 'chat-preview-badge', textContent: 'Preview' });
   badge.setAttribute('role', 'status');

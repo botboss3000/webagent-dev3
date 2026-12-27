@@ -308,9 +308,6 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
             mode["definition"] = webagent_agents::modes::resolve(&config, id)?;
         }
     }
-    if participation["active"] == false {
-        bail!("Recipient agent is inactive");
-    }
     let access = app
         .store
         .live_access(app.store.current_user_id(), &agent)

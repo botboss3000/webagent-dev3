@@ -655,6 +655,7 @@ async fn the_grant_list_is_refused_in_a_shared_chat() {
         agent_id: p.bobs.clone(),
         kind: crate::shared_chat::AccessKind::Participant,
         viewer: webagent_chat::controls::Viewer::level("operator"),
+        history: webagent_access::chat_people::HistoryFrom::Whole,
     });
     let refused = crate::git_hosts::execute(
         &Host(&shared),

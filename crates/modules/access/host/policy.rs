@@ -131,6 +131,52 @@ mod tests {
         );
     }
 
+    /// A tool that is not in this chat for somebody who joined it is Off with its own reason
+    /// before any other rule, also when the call names its abilities; the rest stays as it was.
+    #[tokio::test]
+    async fn a_tool_not_in_this_chat_is_off_before_every_other_rule() {
+        use crate::access::authority::{NOT_FOR_JOINED, NOT_FROM_JOINING};
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .create_admin_account("admin", "hash", "generation")
+            .await
+            .unwrap();
+        crate::runtime_tests::grant_fixture_levels(&store, "shared_default").await;
+        let open = store.live_access("admin", "shared_default").await.unwrap();
+        assert!(open.not_here.is_empty() && open.sees_whole_chat());
+        let mut joined = open.clone();
+        joined.not_here = NOT_FOR_JOINED;
+        let mut from_joining = open.clone();
+        from_joining.not_here = NOT_FROM_JOINING;
+        assert!(joined.sees_whole_chat() && !from_joining.sees_whole_chat());
+        assert_ne!(open.context_fingerprint(), joined.context_fingerprint());
+        assert_ne!(
+            joined.context_fingerprint(),
+            from_joining.context_fingerprint()
+        );
+        for (access, name) in [
+            (&joined, "read_user_file"),
+            (&from_joining, "read_user_file"),
+            (&from_joining, "file_read"),
+        ] {
+            for decision in [
+                access.tool_decision(name, true, true),
+                access.tool_decision_for_abilities(name, &["base".into()], true, true),
+            ] {
+                assert_eq!(decision.permission, Permission::Off, "{name}");
+                assert_eq!(decision.reason, Reason::NotInThisChat, "{name}");
+            }
+        }
+        for (access, name) in [(&joined, "file_read"), (&from_joining, "load_skill")] {
+            assert_eq!(
+                access.tool_decision(name, true, true).permission,
+                open.tool_decision(name, true, true).permission,
+                "{name}"
+            );
+        }
+    }
+
     #[tokio::test]
     async fn live_access_restricts_pending_and_rechecks_revisions() {
         let root = tempfile::tempdir().unwrap();

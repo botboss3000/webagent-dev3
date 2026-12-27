@@ -9,7 +9,6 @@ use webagent_store_host::participation::*;
 mod tests {
     use super::*;
     use crate::store::participation::ParticipationStoreExt;
-    use axum::{extract::Path, Json};
     async fn fixture() -> (tempfile::TempDir, Store) {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
@@ -138,9 +137,11 @@ mod tests {
             store.get("message_meta:asked").await.unwrap().unwrap()["context_eligible"] == true
         };
         assert!(!readable(store.clone()).await);
-        assert!(!json!(store.shared_model_context("s").await.unwrap())
-            .to_string()
-            .contains("sentinel-asked"));
+        assert!(
+            !json!(store.shared_model_context("s", "alice").await.unwrap())
+                .to_string()
+                .contains("sentinel-asked")
+        );
         let record = store.claim_manager_review("asked").await.unwrap().unwrap();
         store
             .finish_manager_review(
@@ -153,7 +154,7 @@ mod tests {
         assert!(readable(store).await);
     }
     #[tokio::test]
-    async fn eligible_attachment_context_is_shared_but_withdrawn_attachment_never_reappears() {
+    async fn eligible_attachment_context_is_shared() {
         let (_root, store) = fixture().await;
         let (docs, mut message) = envelope("attached", "alice");
         message["context_content"] = json!("public message with ACTIVE_ATTACHMENT_SENTINEL");
@@ -161,58 +162,11 @@ mod tests {
             .admit_shared_message(docs, "s", "message", &message)
             .await
             .unwrap();
-        assert!(json!(store.shared_model_context("s").await.unwrap())
-            .to_string()
-            .contains("ACTIVE_ATTACHMENT_SENTINEL"));
-        store
-            .set_participation("s", "bob", false, 0, "off")
-            .await
-            .unwrap();
-        store
-            .set_participation("s", "alice", true, 1, "on")
-            .await
-            .unwrap();
-        for context in [
-            store.context("s").await.unwrap(),
-            store.shared_model_context("s").await.unwrap(),
-        ] {
-            assert!(!json!(context)
+        assert!(
+            json!(store.shared_model_context("s", "alice").await.unwrap())
                 .to_string()
-                .contains("ACTIVE_ATTACHMENT_SENTINEL"));
-        }
-    }
-    #[tokio::test]
-    async fn inactive_attachment_remains_publicly_addressable_without_agent_eligibility() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
-        let sid = crate::runtime_tests::conversation(&app).await;
-        app.store
-            .set_participation(&sid, app.store.current_user_id(), false, 0, "off")
-            .await
-            .unwrap();
-        let (_,Json(result))=crate::send(State(app.clone()),Path(sid.clone()),Json(json!({"text":"human attachment","client_message_id":"human-attachment","attachments":[{"name":"note.txt","media_type":"text/plain","text":"INACTIVE_ATTACHMENT_SENTINEL"}]}))).await.unwrap();
-        let aid = result["attachments"][0]["id"].as_str().unwrap();
-        let record = app
-            .store
-            .get(&format!("attachment:{aid}"))
-            .await
-            .unwrap()
-            .unwrap();
-        let rid = record["run_id"].as_str().unwrap();
-        assert_eq!(
-            app.store
-                .get(&format!("message_attachments:{rid}"))
-                .await
-                .unwrap()
-                .unwrap()[0]["id"],
-            aid
+                .contains("ACTIVE_ATTACHMENT_SENTINEL")
         );
-        app.store
-            .set_participation(&sid, app.store.current_user_id(), true, 1, "on")
-            .await
-            .unwrap();
-        assert!(!json!(app.store.shared_model_context(&sid).await.unwrap())
-            .to_string()
-            .contains("INACTIVE_ATTACHMENT_SENTINEL"));
     }
     #[tokio::test]
     async fn participant_context_uses_public_history_without_owner_private_checkpoint() {
@@ -226,28 +180,19 @@ mod tests {
         session["checkpoint_input"] =
             json!([{"role":"assistant","content":"private-owner-diagnostic-sentinel"}]);
         store.put("session:s", &session).await.unwrap();
-        let public = json!(store.shared_model_context("s").await.unwrap()).to_string();
+        let public = json!(store.shared_model_context("s", "alice").await.unwrap()).to_string();
         assert!(public.contains("sentinel-public"));
         assert!(!public.contains("private-owner-diagnostic-sentinel"));
     }
     #[tokio::test]
-    async fn inactive_transcript_is_durable_but_never_context_or_recall() {
+    async fn a_message_not_for_the_agent_is_durable_but_never_context_or_recall() {
         let (root, store) = fixture().await;
-        let state = store
-            .set_participation("s", "alice", false, 0, "off")
-            .await
-            .unwrap();
-        assert_eq!(state["revision"], 1);
         let (docs, message) = envelope("private", "alice");
         let result = store
-            .admit_shared_message(docs, "s", "message", &message)
+            .admit_shared_message(docs, "s", "human_message", &message)
             .await
             .unwrap();
         assert!(result["run_id"].is_null());
-        store
-            .set_participation("s", "bob", true, 1, "on")
-            .await
-            .unwrap();
         let reopened = Store::open(root.path()).await.unwrap();
         assert_eq!(
             reopened.chat_page("s", 0, 50).await.unwrap()["messages"]
@@ -257,13 +202,12 @@ mod tests {
             1
         );
         assert!(reopened.context("s").await.unwrap().is_empty());
-        assert!(
-            reopened.model_chat_page("s", 0, 50).await.unwrap()["messages"][0]["content"].is_null()
-        );
+        let page = reopened.model_chat_page("s", 0, 50, "alice").await.unwrap();
+        assert!(page["messages"][0]["content"].is_null());
         assert!(reopened.get("run:private").await.unwrap().is_none());
     }
     #[tokio::test]
-    async fn queue_preserves_authors_and_deactivation_withdraws_unprocessed_text() {
+    async fn queue_preserves_authors() {
         let (_root, store) = fixture().await;
         let (docs, message) = envelope("first", "alice");
         store
@@ -282,26 +226,9 @@ mod tests {
         assert!(!json!(store.context("s").await.unwrap())
             .to_string()
             .contains("second"));
-        store
-            .set_participation("s", "bob", false, 0, "off")
-            .await
-            .unwrap();
-        store
-            .set_participation("s", "alice", true, 1, "on")
-            .await
-            .unwrap();
-        store.drain_message_queues().await.unwrap();
-        assert!(store.get("run:second").await.unwrap().is_none());
-        assert!(!json!(store.context("s").await.unwrap())
-            .to_string()
-            .contains("second"));
         assert_eq!(
             store.get("message_meta:second").await.unwrap().unwrap()["author_id"],
             "bob"
-        );
-        assert_eq!(
-            store.get("run:first").await.unwrap().unwrap()["status"],
-            "cancelled"
         );
     }
     #[tokio::test]
@@ -348,45 +275,29 @@ mod tests {
         );
         assert!(store.get("message_queued:s").await.unwrap().is_none());
     }
+    /// A message prepared under an older generation is refused, also in a chat that an older
+    /// version left switched off.
     #[tokio::test]
-    async fn preparation_generation_fences_mode_flips_before_admission() {
+    async fn preparation_generation_fences_admission() {
         let (_root, store) = fixture().await;
-        store
-            .set_participation("s", "alice", false, 0, "off")
-            .await
-            .unwrap();
-        let (docs, mut human) = envelope("prepared-inactive", "alice");
-        human["participation_generation"] = json!(1);
-        store
-            .set_participation("s", "bob", true, 1, "on")
-            .await
-            .unwrap();
-        assert_eq!(
-            store
-                .admit_shared_message(docs, "s", "human_message", &human)
-                .await
-                .unwrap_err()
-                .to_string(),
-            "Participation revision changed"
-        );
-        let (docs, mut active) = envelope("prepared-active", "bob");
-        active["participation_generation"] = json!(2);
-        store
-            .set_participation("s", "alice", false, 2, "off-again")
-            .await
-            .unwrap();
-        store
-            .set_participation("s", "bob", true, 3, "on-again")
-            .await
-            .unwrap();
-        assert_eq!(
-            store
-                .admit_shared_message(docs, "s", "message", &active)
-                .await
-                .unwrap_err()
-                .to_string(),
-            "Participation revision changed"
-        );
+        let mut session = store.get("session:s").await.unwrap().unwrap();
+        session["participation"] = json!({"active":false,"revision":2,"generation":2});
+        store.put("session:s", &session).await.unwrap();
+        for (id, author, kind) in [
+            ("prepared-inactive", "alice", "human_message"),
+            ("prepared-active", "bob", "message"),
+        ] {
+            let (docs, mut message) = envelope(id, author);
+            message["participation_generation"] = json!(1);
+            assert_eq!(
+                store
+                    .admit_shared_message(docs, "s", kind, &message)
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                "Participation revision changed"
+            );
+        }
         assert!(store.chat_page("s", 0, 50).await.unwrap()["messages"]
             .as_array()
             .unwrap()
@@ -402,7 +313,7 @@ mod tests {
             .await
             .unwrap()
             .is_none());
-        // Legacy human-only envelopes cannot acquire eligibility merely because active.
+        // A message that is not for the agent stays out of its context.
         let (docs, human) = envelope("legacy-human", "alice");
         assert!(store
             .admit_shared_message(docs, "s", "human_message", &human)
@@ -410,76 +321,103 @@ mod tests {
             .unwrap()["run_id"]
             .is_null());
         assert!(store.context("s").await.unwrap().is_empty());
-        assert!(store.shared_model_context("s").await.unwrap().is_empty());
-    }
-    #[tokio::test]
-    async fn admitted_unprocessed_message_is_excluded_after_restart_and_reactivation() {
-        let (root, store) = fixture().await;
-        let (docs, message) = envelope("unprocessed-secret", "alice");
-        store
-            .admit_shared_message(docs, "s", "message", &message)
-            .await
-            .unwrap();
-        // Prime both assembled cache and checkpoint to exercise invalidation.
-        let input = store.context("s").await.unwrap();
-        assert!(json!(input).to_string().contains("unprocessed-secret"));
-        let mut session = store.get("session:s").await.unwrap().unwrap();
-        session["checkpoint_input"] = json!(input);
-        session["checkpoint_through"] = json!(1);
-        store.put("session:s", &session).await.unwrap();
-        store
-            .set_participation("s", "bob", false, 0, "off")
-            .await
-            .unwrap();
-        drop(store);
-        let store = Store::open(root.path()).await.unwrap();
-        store
-            .set_participation("s", "alice", true, 1, "on")
-            .await
-            .unwrap();
-        let (docs, message) = envelope("fresh-turn", "bob");
-        store
-            .admit_shared_message(docs, "s", "message", &message)
-            .await
-            .unwrap();
-        for input in [
-            store.context("s").await.unwrap(),
-            store.shared_model_context("s").await.unwrap(),
-        ] {
-            let serialized = json!(input).to_string();
-            assert!(serialized.contains("fresh-turn"));
-            assert!(!serialized.contains("unprocessed-secret"));
-        }
-        assert!(json!(store.chat_page("s", 0, 50).await.unwrap())
-            .to_string()
-            .contains("unprocessed-secret"));
-    }
-    #[tokio::test]
-    async fn state_receipts_and_generation_reject_stale_requests() {
-        let (_root, store) = fixture().await;
-        let first = store
-            .set_participation("s", "alice", false, 0, "off")
-            .await
-            .unwrap();
-        assert_eq!(
-            store
-                .set_participation("s", "alice", false, 0, "off")
-                .await
-                .unwrap(),
-            first
-        );
         assert!(store
-            .set_participation("s", "bob", true, 0, "stale")
+            .shared_model_context("s", "alice")
             .await
-            .is_err());
-        store
-            .set_participation("s", "bob", true, 1, "on")
+            .unwrap()
+            .is_empty());
+    }
+    /// The agent answers in a chat an older version left switched off; the generation still
+    /// fences a run from before.
+    #[tokio::test]
+    async fn a_chat_left_switched_off_is_active_and_keeps_its_fence() {
+        let (_root, store) = fixture().await;
+        let mut session = store.get("session:s").await.unwrap().unwrap();
+        session["participation"] = json!({"active":false,"revision":1,"generation":1});
+        store.put("session:s", &session).await.unwrap();
+        assert_eq!(
+            store.participation_state("s").await.unwrap(),
+            json!({"active":true,"revision":1,"generation":1})
+        );
+        for (generation, allowed) in [(1, true), (0, false)] {
+            let run = json!({"session_id":"s","participation_generation":generation});
+            assert_eq!(store.participation_allows_run(&run).await.unwrap(), allowed);
+        }
+        let (docs, message) = envelope("answered", "alice");
+        let result = store
+            .admit_shared_message(docs, "s", "message", &message)
             .await
             .unwrap();
-        assert!(!store
-            .participation_allows_run(&json!({"session_id":"s","participation_generation":0}))
+        assert_eq!(result["run_id"], "answered");
+        assert!(store.get("run:answered").await.unwrap().is_some());
+    }
+    /// What a run of a joined person reads of a chat: all of it, the part from joining, or with
+    /// an unreadable record only the message they wrote.
+    #[tokio::test]
+    async fn a_joined_persons_run_reads_only_their_part() {
+        let (_root, store) = fixture().await;
+        for (id, author) in [("before", "root"), ("theirs", "alice")] {
+            let mut tx = store.pool.begin().await.unwrap();
+            let text = json!(format!("sentinel-{id}"));
+            store
+                .insert_chat(&mut tx, "s", id, "user", &text)
+                .await
+                .unwrap();
+            store
+                .insert_chat(&mut tx, "s", id, "assistant", &json!(format!("reply-{id}")))
+                .await
+                .unwrap();
+            tx.commit().await.unwrap();
+            store
+                .put(
+                    &format!("message_meta:{id}"),
+                    &json!({"author_id":author,"context_eligible":true,"queued":false}),
+                )
+                .await
+                .unwrap();
+        }
+        let from: i64 = sqlx::query_scalar("SELECT MIN(seq) FROM chat WHERE run_id='theirs'")
+            .fetch_one(&store.pool)
             .await
-            .unwrap());
+            .unwrap();
+        let all = [
+            "sentinel-before",
+            "reply-before",
+            "sentinel-theirs",
+            "reply-theirs",
+        ];
+        for (history, context, page) in [
+            (None, &all[..], &all[..]),
+            (Some(json!({"seq":from,"at":1})), &all[2..], &all[2..]),
+            (Some(json!("unreadable")), &all[2..3], &all[..0]),
+        ] {
+            let mut session = store.get("session:s").await.unwrap().unwrap();
+            let mut alice = json!({"name":"Alice","role":"joined","state":"joined"});
+            if let Some(history) = &history {
+                alice["history_from"] = history.clone();
+            }
+            session["people"] = json!({"revision":1,"members":{"alice":alice}});
+            store.put("session:s", &session).await.unwrap();
+            let input = store.shared_model_context("s", "alice").await.unwrap();
+            let input: Vec<_> = input.iter().map(|item| item["content"].as_str()).collect();
+            assert_eq!(input, context.iter().copied().map(Some).collect::<Vec<_>>());
+            let read = store.model_chat_page("s", 0, 50, "alice").await.unwrap();
+            let rows = read["messages"].as_array().unwrap();
+            assert_eq!(rows.len(), page.len(), "{history:?}");
+            for (row, text) in rows.iter().zip(page) {
+                assert!(row["content"].as_str().unwrap().contains(text), "{row}");
+            }
+            for (rid, shown) in [("before", page.len() == 4), ("theirs", !page.is_empty())] {
+                let allowed = store.model_message_allowed("s", rid, "alice").await;
+                assert_eq!(allowed.unwrap(), shown, "{rid} {history:?}");
+            }
+            // The owner reads the whole chat whatever others see.
+            let owner = store
+                .model_chat_page("s", 0, 50, store.current_user_id())
+                .await
+                .unwrap();
+            assert_eq!(owner["messages"].as_array().unwrap().len(), 4);
+        }
     }
 }
 

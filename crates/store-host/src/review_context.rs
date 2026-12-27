@@ -39,14 +39,17 @@ pub async fn pictures(store: &Store, record: &Value) -> Result<Vec<String>> {
 /// Only a run's published reply counts, or the words it left beside a panel it ended with; not
 /// what it wrote between tool calls. A forked chat's copied replies carry no such mark and are
 /// left out. Other agents' messages, notices and page events are not the visitor's words.
-pub async fn earlier(store: &Store, sid: &str, id: &str) -> Result<Vec<Earlier>> {
+/// `writer` wrote message `id`; the reviewer gets only the part of the chat they see.
+pub async fn earlier(store: &Store, sid: &str, id: &str, writer: &str) -> Result<Vec<Earlier>> {
+    let from = crate::participation::first_seq(store, sid, writer).await?;
     let rows = sqlx::query(
-        "SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND run_id<>? \
+        "SELECT seq,id,run_id,role,content,created_at FROM chat WHERE session_id=? AND run_id<>? AND seq>=? \
          AND (role='user' OR (role='assistant' AND (terminal_run_id IS NOT NULL OR id LIKE 'working:%:kept:%'))) \
          ORDER BY seq DESC LIMIT ?",
     )
     .bind(sid)
     .bind(id)
+    .bind(from)
     .bind(ROWS)
     .fetch_all(&store.pool)
     .await?;
@@ -66,7 +69,11 @@ pub async fn earlier(store: &Store, sid: &str, id: &str) -> Result<Vec<Earlier>>
             continue;
         }
         let run = row["run_id"].as_str().unwrap_or("");
-        if !store.model_message_allowed(sid, run).await? {
+        // The rows above are already the writer's part, so only the message's own state counts.
+        if !store
+            .model_message_allowed(sid, run, store.current_user_id())
+            .await?
+        {
             continue;
         }
         // Passed on without a review, so neither it nor its reply was approved.

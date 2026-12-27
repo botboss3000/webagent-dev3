@@ -419,6 +419,9 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
             CREATE INDEX IF NOT EXISTS activity_boundary_item ON activity_boundaries(boundary_item_id);
             CREATE TABLE IF NOT EXISTS chat(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,session_id TEXT NOT NULL,run_id TEXT NOT NULL,role TEXT NOT NULL CHECK(role IN ('user','assistant','notice')),content BLOB NOT NULL,created_at INTEGER NOT NULL,terminal_run_id TEXT UNIQUE);
             CREATE INDEX IF NOT EXISTS chat_session ON chat(session_id,seq);
+            CREATE TABLE IF NOT EXISTS people_messages(seq INTEGER PRIMARY KEY AUTOINCREMENT,id TEXT NOT NULL UNIQUE,session_id TEXT NOT NULL,author_id TEXT NOT NULL,kind TEXT NOT NULL CHECK(kind IN ('message','line')),body BLOB NOT NULL,created_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS people_messages_session ON people_messages(session_id,seq);
+            CREATE TABLE IF NOT EXISTS people_reads(session_id TEXT NOT NULL,user_id TEXT NOT NULL,read_seq INTEGER NOT NULL,PRIMARY KEY(session_id,user_id));
             CREATE TABLE IF NOT EXISTS loop_commands(seq INTEGER PRIMARY KEY AUTOINCREMENT,command_id TEXT NOT NULL UNIQUE,run_id TEXT NOT NULL,schema_version INTEGER NOT NULL CHECK(schema_version=1),kind TEXT NOT NULL,payload BLOB NOT NULL,created_at INTEGER NOT NULL,acknowledged_at INTEGER);
             CREATE INDEX IF NOT EXISTS loop_commands_run ON loop_commands(run_id,seq);
             CREATE INDEX IF NOT EXISTS loop_commands_open ON loop_commands(seq) WHERE acknowledged_at IS NULL;

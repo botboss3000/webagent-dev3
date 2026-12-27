@@ -47,6 +47,8 @@ mod run_step_records_tests;
 #[cfg(test)]
 mod scan_tests;
 pub(crate) use webagent_storage_host::scan::WriteMarks;
+#[path = "../../crates/modules/chat/host/storage/people_messages.rs"]
+pub(crate) mod people_messages;
 #[path = "../../crates/modules/chat/host/storage/shared_chat.rs"]
 pub(crate) mod shared_chat;
 #[path = "../../crates/modules/files/host/storage/storage_limits.rs"]

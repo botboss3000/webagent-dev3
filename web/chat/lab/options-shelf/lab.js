@@ -58,7 +58,8 @@ function merge(base, over) {
 }
 /* An agent overlay over the app's levels (the server's web_config.rs merge with `agent` set): as
    merge(), but a `rows` layout the agent replaced keeps every control the app had laid out (the
-   lost ones go to the last row's right cell), unless the file sets `rows_may_drop` (the header). */
+   lost ones go to the last row's right cell), unless the file sets `rows_may_drop` (the header):
+   then only its `rows_keep` ones come back, in the second row's right cell. */
 function mergeAgent(base, over) {
   if (none(over)) return null;
   if (base && over && typeof base === 'object' && typeof over === 'object' && !Array.isArray(base) && !Array.isArray(over)) {
@@ -66,7 +67,9 @@ function mergeAgent(base, over) {
     for (const [key, value] of Object.entries(over)) {
       if (!(key in base)) { out[key] = clean(value); continue; }
       out[key] = mergeAgent(base[key], value);
-      if (key === 'rows' && base.rows_may_drop !== true) appendMissing(base[key], out[key]);
+      if (key !== 'rows') continue;
+      if (base.rows_may_drop !== true) appendMissing(base[key], out[key]);
+      else out[key] = returnKept(base.rows_keep || [], out[key]);
     }
     return out;
   }
@@ -82,6 +85,15 @@ const rowIds = (rows, found = new Set()) => {
   }
   return found;
 };
+function returnKept(kept, after) {
+  const has = rowIds(after);
+  const lost = kept.filter((id) => !has.has(id));
+  if (!lost.length) return after;
+  const rows = Array.isArray(after) ? [...after] : [];
+  while (rows.length < 2) rows.push({ left: [], center: [], right: [] });
+  rows[1] = { ...rows[1], right: [...(rows[1].right || []), ...lost] };
+  return rows;
+}
 function appendMissing(before, after) {
   const has = rowIds(after);
   const lost = [...rowIds(before)].filter((id) => !has.has(id)).sort();

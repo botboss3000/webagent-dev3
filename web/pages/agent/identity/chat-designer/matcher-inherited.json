@@ -336,6 +336,8 @@
       "size_px": null
      },
      "session-shelf": {},
+     "share": {},
+     "people": {},
      "new-session": {},
      "window-grip": {},
      "window-minimize": {},
@@ -385,7 +387,10 @@
      {
       "left": [],
       "center": [],
-      "right": []
+      "right": [
+       "share",
+       "people"
+      ]
      },
      {
       "left": [],
@@ -435,7 +440,10 @@
      {
       "left": [],
       "center": [],
-      "right": []
+      "right": [
+       "share",
+       "people"
+      ]
      },
      {
       "left": [],

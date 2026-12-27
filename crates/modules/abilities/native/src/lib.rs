@@ -394,13 +394,15 @@ pub trait NativeHost: Sync {
         rid: &'a str,
         call_id: &'a str,
     ) -> Pending<'a, Result<Option<String>>>;
-    /// A page of session `sid`'s public chat after `after`, context-excluded rows withheld.
+    /// A page of session `sid`'s public chat after `after` as `person` sees it, context-excluded
+    /// rows withheld.
     fn model_chat_page<'a>(
         &'a self,
         store: &'a StoreCore,
         sid: &'a str,
         after: i64,
         limit: i64,
+        person: &'a str,
     ) -> Pending<'a, Result<Value>>;
     /// A bounded literal search of `store`'s caller-owned sessions.
     fn search_private_sessions<'a>(
@@ -423,12 +425,13 @@ pub trait NativeHost: Sync {
         store: &'a StoreCore,
         sid: &'a str,
     ) -> Pending<'a, Result<Value>>;
-    /// Whether the message of run `rid` in session `sid` may enter the agent's context.
+    /// Whether the message of run `rid` in session `sid` may enter the context of a run of `person`.
     fn model_message_allowed<'a>(
         &'a self,
         store: &'a StoreCore,
         sid: &'a str,
         rid: &'a str,
+        person: &'a str,
     ) -> Pending<'a, Result<bool>>;
     /// Agent store `store`'s ordered prompt slots.
     fn prompt_slots<'a>(&'a self, store: &'a StoreCore) -> Pending<'a, Result<Vec<Value>>>;

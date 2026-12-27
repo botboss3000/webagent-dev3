@@ -9,7 +9,7 @@ use webagent_chat_host_storage::SharedChatStore;
 use webagent_engine::runtime::speakers;
 
 /// A provider that answers every call with "Done."; the requests it got.
-async fn model(app: &mut App) -> (Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
+pub(super) async fn model(app: &mut App) -> (Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandle<()>) {
     let requests = Arc::new(Mutex::new(Vec::<Value>::new()));
     let mock = Router::new()
         .route(
@@ -38,7 +38,7 @@ async fn model(app: &mut App) -> (Arc<Mutex<Vec<Value>>>, tokio::task::JoinHandl
     (requests, server)
 }
 
-async fn turn(app: &App, id: &str) {
+pub(super) async fn turn(app: &App, id: &str) {
     // The loop loads the stored conversation before it starts a run.
     let mut run = app.run(id).await.unwrap();
     let sid = run["session_id"].as_str().unwrap().to_owned();
@@ -183,7 +183,7 @@ async fn staff_in_the_chat_turn_auto_off() {
             &staff,
             chat_people::STAFF,
             "Admin",
-            PersonChange::Joined,
+            PersonChange::JOINED_WHOLE,
         )
         .await
         .unwrap();

@@ -1370,7 +1370,12 @@ impl<
                 .await?;
             }
             crate::send_future(self.background_claim_delivery(&mut tx, run)).await?;
-            if kind == "context_reordered" {
+            // Somebody who joined works with their own copy of the public messages, kept in their
+            // run: their saves never replace the owner's saved context.
+            let owners = run["requester_user_id"]
+                .as_str()
+                .is_none_or(|person| person == self.records.current_user_id());
+            if kind == "context_reordered" && owners {
                 // A reorder summarizes nothing, so there is no recall segment: it saves the
                 // reordered history as the checkpoint and rebuilds the Main Notes snapshot.
                 let session_key = format!("session:{sid}");
@@ -1404,7 +1409,7 @@ impl<
                     .execute(&mut *tx)
                     .await?;
             }
-            if kind == "context_compacted" {
+            if kind == "context_compacted" && owners {
                 let session_key = format!("session:{sid}");
                 let row = sqlx::query("SELECT value FROM docs WHERE key=?")
                     .bind(&session_key)
@@ -1508,7 +1513,7 @@ impl<
             // transaction, never the tool journal. One read and at most one write of the session
             // record serve both (the transaction holds the writer lock throughout).
             let projection = run.get("tool_result_projection");
-            let context_state = run.get("tool_context_state");
+            let context_state = run.get("tool_context_state").filter(|_| owners);
             if projection.is_some() || context_state.is_some() {
                 if let Some(mut session) =
                     crate::send_future(self.records.session_record_in(&mut tx, sid)).await?

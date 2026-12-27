@@ -123,6 +123,14 @@
         "title": "Session list",
         "fixed": true
       },
+      "share": {
+        "title": "Share this chat",
+        "fixed": true
+      },
+      "people": {
+        "title": "People in this chat",
+        "fixed": true
+      },
       "agent-name": {
         "title": "Agent name",
         "who": {

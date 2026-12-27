@@ -2,7 +2,10 @@
 //! (docs/shared-conversations.md). Pure rules over the owner's records, no storage.
 //!
 //! The session record carries `people` only once someone other than the owner joined or wrote:
-//! `{"revision": n, "members": {"<uid>": {"name", "role", "state", "wrote"}}}`.
+//! `{"revision": n, "members": {"<uid>": {"name", "role", "state", "wrote"}}}`, or once the owner
+//! let joined people invite (`"invite": true`). A member who joined with only the part from joining
+//! has `history_from`, a guest account `"guest": true`.
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 pub const JOINED: &str = "joined";
@@ -12,6 +15,72 @@ pub const OWNER: &str = "owner";
 pub const STAFF: &str = "staff";
 /// Role of a person who came in by an invitation.
 pub const PARTICIPANT: &str = "joined";
+
+/// Which part of a chat a person sees.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HistoryFrom {
+    Whole,
+    /// Chat rows from `seq` on (their own "joined" line), written at `at`.
+    From {
+        seq: i64,
+        at: u64,
+    },
+    /// Their record cannot be read: nothing is shown.
+    Nothing,
+}
+
+/// The part of the chat `user` sees. Only somebody who joined with the part from joining is
+/// limited; a record that cannot be read, or that others have while this person is missing in it,
+/// shows nothing. The caller answers for the owner and for staff who only look in.
+pub fn history_from(session: &Value, user: &str) -> HistoryFrom {
+    if session["operator_joined"][user] == true || session["people"].is_null() {
+        return HistoryFrom::Whole;
+    }
+    let Some(member) = session["people"]["members"]
+        .as_object()
+        .and_then(|members| members.get(user))
+        .and_then(Value::as_object)
+    else {
+        return HistoryFrom::Nothing;
+    };
+    if member
+        .get("role")
+        .is_some_and(|role| role == OWNER || role == STAFF)
+    {
+        return HistoryFrom::Whole;
+    }
+    let Some(from) = member.get("history_from") else {
+        return HistoryFrom::Whole;
+    };
+    match (from["seq"].as_i64(), from["at"].as_u64()) {
+        (Some(seq), Some(at)) if seq > 0 => HistoryFrom::From { seq, at },
+        _ => HistoryFrom::Nothing,
+    }
+}
+
+/// Whether people who joined may invite others.
+pub fn may_invite(session: &Value) -> bool {
+    session["people"]["invite"] == true
+}
+
+/// Lets joined people invite others, or no longer. True and a new revision only on a change.
+pub fn set_invite(session: &mut Value, on: bool) -> bool {
+    if may_invite(session) == on {
+        return false;
+    }
+    let people = &mut session["people"];
+    if !people.is_object() {
+        *people = json!({"members": {}});
+    }
+    if on {
+        people["invite"] = json!(true);
+    } else if let Some(fields) = people.as_object_mut() {
+        fields.remove("invite");
+    }
+    people["revision"] = json!(people["revision"].as_u64().unwrap_or(0) + 1);
+    true
+}
 
 /// Whether anyone but the owner is in this conversation or has written in it. A `people` record
 /// that cannot be read counts as somebody, so nothing is relaxed on a damaged record.
@@ -47,6 +116,20 @@ pub fn speaker<'a>(session: &'a Value, user: &str) -> Option<(&'a str, &'a str)>
     Some((name, role))
 }
 
+/// Whether `user` came into the conversation as a guest: their name is only what they typed.
+pub fn is_guest(session: &Value, user: &str) -> bool {
+    session["people"]["members"][user]["guest"] == true
+}
+
+/// `name` as text about a person shows it: a guest's is marked, since anybody can type any name.
+pub fn shown_as(name: &str, guest: bool) -> String {
+    if guest {
+        format!("{name} (guest)")
+    } else {
+        name.to_owned()
+    }
+}
+
 /// Whether `user` is recorded as in the conversation now.
 pub fn is_joined(session: &Value, user: &str) -> bool {
     session["people"]["members"]
@@ -71,17 +154,26 @@ fn store_member(session: &mut Value, owner: (&str, &str), user: &str, member: Va
     people["revision"] = json!(people["revision"].as_u64().unwrap_or(0) + 1);
 }
 
+/// Somebody other than the owner, as `set_person` records them.
+#[derive(Clone, Copy, Debug)]
+pub struct Person<'a> {
+    pub id: &'a str,
+    pub name: &'a str,
+    pub role: &'a str,
+    pub guest: bool,
+}
+
 /// Adds or changes a member (`owner` is (id, name)). What the person wrote stays recorded, staff
-/// already in stay staff, and leaving keeps the role. True and a new revision only when something
-/// changed.
+/// already in stay staff, and leaving keeps the role. `history` counts only when they come in:
+/// somebody already in keeps the part they see. True and a new revision only when something changed.
 pub fn set_person(
     session: &mut Value,
     owner: (&str, &str),
-    user: &str,
-    name: &str,
-    role: &str,
+    person: &Person<'_>,
     state: &str,
+    history: Option<HistoryFrom>,
 ) -> bool {
+    let user = person.id;
     if user.is_empty() || user == owner.0 {
         return false;
     }
@@ -96,9 +188,30 @@ pub fn set_person(
     let kept = before["role"]
         .as_str()
         .filter(|kept| state != JOINED || (before["state"] == JOINED && *kept == STAFF));
-    member["role"] = json!(kept.unwrap_or(role));
-    member["name"] = json!(name);
+    member["role"] = json!(kept.unwrap_or(person.role));
+    member["name"] = json!(person.name);
     member["state"] = json!(state);
+    if state == JOINED {
+        if person.guest {
+            member["guest"] = json!(true);
+        } else if let Some(fields) = member.as_object_mut() {
+            fields.remove("guest");
+        }
+        if before["state"] != JOINED {
+            match history {
+                Some(HistoryFrom::Whole) => {
+                    if let Some(fields) = member.as_object_mut() {
+                        fields.remove("history_from");
+                    }
+                }
+                Some(HistoryFrom::From { seq, at }) => {
+                    member["history_from"] = json!({"seq": seq, "at": at});
+                }
+                Some(HistoryFrom::Nothing) => member["history_from"] = Value::Null,
+                None => {}
+            }
+        }
+    }
     if member == before {
         return false;
     }
@@ -131,8 +244,15 @@ pub fn set_wrote(session: &mut Value, owner: &str, user: &str) -> bool {
     true
 }
 
-/// What a fork keeps: the owner and whoever wrote in the copied history, none of them in it.
+/// What a fork keeps: the owner and whoever wrote in the copied history, none of them in it and
+/// without their rights in the original.
 pub fn forked(session: &mut Value) {
+    if let Some(people) = session
+        .pointer_mut("/people")
+        .and_then(Value::as_object_mut)
+    {
+        people.remove("invite");
+    }
     if let Some(members) = session
         .pointer_mut("/people/members")
         .and_then(Value::as_object_mut)
@@ -141,6 +261,9 @@ pub fn forked(session: &mut Value) {
         for member in members.values_mut() {
             if member["role"] != OWNER {
                 member["state"] = json!(LEFT);
+            }
+            if let Some(fields) = member.as_object_mut() {
+                fields.remove("history_from");
             }
         }
         if members.values().any(|member| member["role"] != OWNER) {
@@ -198,8 +321,28 @@ mod tests {
 
     const ANA: (&str, &str) = ("ana", "Ana");
 
+    fn person<'a>(id: &'a str, role: &'a str) -> Person<'a> {
+        Person {
+            id,
+            name: "Bob",
+            role,
+            guest: false,
+        }
+    }
     fn join(session: &mut Value, user: &str, role: &str) -> bool {
-        set_person(session, ANA, user, "Bob", role, JOINED)
+        set_person(session, ANA, &person(user, role), JOINED, None)
+    }
+    fn enter(session: &mut Value, user: &str, history: HistoryFrom) -> bool {
+        set_person(
+            session,
+            ANA,
+            &person(user, PARTICIPANT),
+            JOINED,
+            Some(history),
+        )
+    }
+    fn go(session: &mut Value, user: &str, state: &str) -> bool {
+        set_person(session, ANA, &person(user, PARTICIPANT), state, None)
     }
 
     #[test]
@@ -208,25 +351,11 @@ mod tests {
         assert!(!others_involved(&session));
         assert!(join(&mut session, "bob", PARTICIPANT));
         assert!(others_involved(&session));
-        assert!(set_person(
-            &mut session,
-            ANA,
-            "bob",
-            "Bob",
-            PARTICIPANT,
-            LEFT
-        ));
+        assert!(go(&mut session, "bob", LEFT));
         assert!(!others_involved(&session));
         assert!(join(&mut session, "bob", PARTICIPANT));
         assert!(set_wrote(&mut session, "ana", "bob"));
-        assert!(set_person(
-            &mut session,
-            ANA,
-            "bob",
-            "Bob",
-            PARTICIPANT,
-            REMOVED
-        ));
+        assert!(go(&mut session, "bob", REMOVED));
         assert!(others_involved(&session));
         assert!(!is_joined(&session, "bob"));
         assert_eq!(speaker(&session, "bob"), Some(("Bob", PARTICIPANT)));
@@ -254,14 +383,7 @@ mod tests {
         assert!(!join(&mut session, "sam", PARTICIPANT));
         assert_eq!(session["people"]["revision"], 1);
         assert_eq!(speaker(&session, "sam").unwrap().1, STAFF);
-        assert!(set_person(
-            &mut session,
-            ANA,
-            "sam",
-            "Bob",
-            PARTICIPANT,
-            LEFT
-        ));
+        assert!(go(&mut session, "sam", LEFT));
         assert_eq!(speaker(&session, "sam").unwrap().1, STAFF);
         // Coming back by an invitation is as a participant.
         assert!(join(&mut session, "sam", PARTICIPANT));
@@ -295,6 +417,105 @@ mod tests {
         let mut plain = json!({"id":"s"});
         forked(&mut plain);
         assert_eq!(plain, json!({"id":"s"}));
+    }
+
+    #[test]
+    fn a_cutoff_is_set_at_joining_and_cleared_by_a_whole_history_link() {
+        let mut session = json!({"id":"s"});
+        assert_eq!(history_from(&session, "bob"), HistoryFrom::Whole);
+        let from = HistoryFrom::From { seq: 7, at: 100 };
+        assert!(enter(&mut session, "bob", from));
+        assert_eq!(history_from(&session, "bob"), from);
+        // Already in: another link changes nothing.
+        assert!(!enter(&mut session, "bob", HistoryFrom::Whole));
+        assert_eq!(history_from(&session, "bob"), from);
+        assert!(go(&mut session, "bob", LEFT));
+        assert_eq!(history_from(&session, "bob"), from);
+        let later = HistoryFrom::From { seq: 12, at: 200 };
+        assert!(enter(&mut session, "bob", later));
+        assert_eq!(history_from(&session, "bob"), later);
+        assert!(go(&mut session, "bob", REMOVED));
+        assert!(enter(&mut session, "bob", HistoryFrom::Whole));
+        assert_eq!(history_from(&session, "bob"), HistoryFrom::Whole);
+        assert_eq!(history_from(&session, "ana"), HistoryFrom::Whole);
+        session["operator_joined"] = json!({"sam":true});
+        assert_eq!(history_from(&session, "sam"), HistoryFrom::Whole);
+    }
+
+    #[test]
+    fn a_damaged_cutoff_shows_nothing() {
+        let mut session = json!({"id":"s"});
+        assert!(join(&mut session, "bob", PARTICIPANT));
+        assert_eq!(history_from(&session, "eve"), HistoryFrom::Nothing);
+        for damaged in [
+            Value::Null,
+            json!(7),
+            json!({}),
+            json!({"seq":7}),
+            json!({"seq":0,"at":1}),
+            json!({"seq":-1,"at":1}),
+            json!({"seq":"7","at":1}),
+        ] {
+            session["people"]["members"]["bob"]["history_from"] = damaged;
+            assert_eq!(history_from(&session, "bob"), HistoryFrom::Nothing);
+        }
+        for damaged in [
+            json!([]),
+            json!({"revision":1}),
+            json!({"members":{"bob":1}}),
+        ] {
+            assert_eq!(
+                history_from(&json!({"people":damaged}), "bob"),
+                HistoryFrom::Nothing
+            );
+        }
+    }
+
+    #[test]
+    fn a_fork_keeps_no_cutoff_or_invite_right() {
+        let mut session = json!({"id":"s"});
+        enter(&mut session, "bob", HistoryFrom::From { seq: 7, at: 100 });
+        set_wrote(&mut session, "ana", "bob");
+        assert!(set_invite(&mut session, true));
+        forked(&mut session);
+        assert!(!may_invite(&session));
+        assert!(session["people"]["members"]["bob"]
+            .get("history_from")
+            .is_none());
+        // Only the right to invite was recorded: the fork carries nothing.
+        let mut alone = json!({"id":"s"});
+        assert!(set_invite(&mut alone, true));
+        assert!(!others_involved(&alone));
+        forked(&mut alone);
+        assert_eq!(alone, json!({"id":"s"}));
+    }
+
+    #[test]
+    fn only_a_change_raises_the_revision() {
+        let mut session = json!({"id":"s"});
+        assert!(!set_invite(&mut session, false));
+        assert_eq!(session["people"], Value::Null);
+        assert!(set_invite(&mut session, true));
+        assert!(!set_invite(&mut session, true));
+        assert_eq!(session["people"]["revision"], 1);
+        assert!(join(&mut session, "bob", PARTICIPANT));
+        assert!(may_invite(&session));
+        assert_eq!(session["people"]["revision"], 2);
+        assert!(set_invite(&mut session, false));
+        assert_eq!(session["people"]["revision"], 3);
+        assert!(is_joined(&session, "bob"));
+        let guest = Person {
+            guest: true,
+            ..person("gus", PARTICIPANT)
+        };
+        assert!(set_person(&mut session, ANA, &guest, JOINED, None));
+        assert!(!set_person(&mut session, ANA, &guest, JOINED, None));
+        assert!(go(&mut session, "gus", LEFT));
+        assert_eq!(session["people"]["members"]["gus"]["guest"], true);
+        assert!(is_guest(&session, "gus") && !is_guest(&session, "nobody"));
+        assert_eq!(shown_as("Gus", true), "Gus (guest)");
+        assert_eq!(shown_as("Gus", false), "Gus");
+        assert_eq!(session["people"]["revision"], 5);
     }
 
     #[test]

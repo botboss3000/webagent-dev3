@@ -386,10 +386,7 @@ async fn admitted(
         return Ok(None);
     };
     let participation = store.participation_state(wish.chat).await?;
-    if session["status"] != "active"
-        || webagent_storage::revisions::unlisted(&session)
-        || participation["active"] != true
-    {
+    if session["status"] != "active" || webagent_storage::revisions::unlisted(&session) {
         return Ok(None);
     }
     run["participation_generation"] = participation["generation"].clone();

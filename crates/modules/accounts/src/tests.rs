@@ -1849,6 +1849,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
         },
         false,
         Some(onboarding_target()),
+        None,
     )
     .await
     .unwrap();
@@ -1871,12 +1872,46 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
         },
         false,
         Some(onboarding_target()),
+        Some("Ana"),
     )
     .await
     .unwrap();
     let (next_headers, next) = controller_response(recovered).await;
     let next_token = controller_token(&next_headers);
     assert_eq!(next["user_id"], first["user_id"]);
+    // A guest without a name gets the one typed; from then on it stays.
+    let guest_id = first["user_id"].as_str().unwrap();
+    let mut cookie = HeaderMap::new();
+    cookie.insert(
+        "cookie",
+        format!("v3_session={next_token}").parse().unwrap(),
+    );
+    assert_eq!(
+        repo.user_profile(guest_id).await.unwrap().unwrap()["display_name"],
+        "Ana"
+    );
+    let again = crate::registration_api::guest_login(
+        &repo,
+        &host,
+        &attempts,
+        &cookie,
+        true,
+        crate::AdmissionContext {
+            now: 100,
+            client: std::net::IpAddr::from([127, 0, 0, 1]),
+        },
+        false,
+        Some(onboarding_target()),
+        Some("Eve"),
+    )
+    .await
+    .unwrap();
+    let (next_headers, _) = controller_response(again).await;
+    let next_token = controller_token(&next_headers);
+    assert_eq!(
+        repo.user_profile(guest_id).await.unwrap().unwrap()["display_name"],
+        "Ana"
+    );
     assert!(next_token != first_token);
     assert!(repo
         .authenticate_session(&first_token, 100, RegistrationMode::Open)
@@ -1905,7 +1940,8 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
                 client: std::net::IpAddr::from([127, 0, 0, 1])
             },
             false,
-            Some(onboarding_target())
+            Some(onboarding_target()),
+            None
         )
         .await,
         Err(Error::Public(StatusCode::CONFLICT, _))
@@ -1938,11 +1974,30 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
                 client: std::net::IpAddr::from([127, 0, 0, 1])
             },
             false,
-            Some(onboarding_target())
+            Some(onboarding_target()),
+            None
         )
         .await,
         Err(Error::Public(StatusCode::FORBIDDEN, _))
     ));
+}
+#[test]
+fn a_guest_name_is_short_and_plain() {
+    use crate::registration_api::guest_name;
+    let long = "x".repeat(41);
+    for bad in [
+        "",
+        "  ",
+        "a\nb",
+        "a\u{7}b",
+        "a\u{2028}b",
+        "a\u{202e}b",
+        long.as_str(),
+    ] {
+        assert_eq!(guest_name(bad), None, "{bad:?}");
+    }
+    assert_eq!(guest_name(" Ana Lee "), Some("Ana Lee"));
+    assert_eq!(guest_name(&long[1..]), Some(&long[1..]));
 }
 #[tokio::test]
 async fn session_candidate_defers_only_generation_check_and_never_exposes_credentials() {

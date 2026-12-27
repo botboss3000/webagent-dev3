@@ -222,11 +222,10 @@ pub fn naming_due(session: &Value, recovery: bool, now: u64) -> bool {
 }
 
 pub fn naming_participation(session: &Value) -> bool {
-    session["participation"]["active"] != false
-        && session["participation"]["generation"].as_u64().unwrap_or(0)
-            == session["auto_naming"]["participation_generation"]
-                .as_u64()
-                .unwrap_or(0)
+    session["participation"]["generation"].as_u64().unwrap_or(0)
+        == session["auto_naming"]["participation_generation"]
+            .as_u64()
+            .unwrap_or(0)
 }
 
 pub fn naming_owned(session: &Value, claim: &str, now: u64) -> bool {

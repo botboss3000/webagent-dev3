@@ -247,10 +247,8 @@ pub(super) async fn send_message_from(
         let stopped = stop_outside(&app, &id, &session, &receipt_key, &body).await?;
         return Ok((StatusCode::ACCEPTED, Json(stopped)));
     }
-    let participation = app.store.participation_state(&id).await?;
     // A direct chat has no queue: its messages wait for the outside agent, not for a run.
-    let legacy = participation["active"] == true
-        && !webagent_person_requests::messages::direct(&session)
+    let legacy = !webagent_person_requests::messages::direct(&session)
         && !crate::shared_chat::uses_shared_queue(&app, &id).await?;
     if legacy {
         // Conditions that block every run refuse the message now rather than queue it
@@ -867,10 +865,7 @@ async fn prepare_message_inner_body(
     }
     let participation = app.store.participation_state(id).await.or_else(|error| {
         if let Some(session) = supplied_session {
-            Ok(session
-                .get("participation")
-                .cloned()
-                .unwrap_or_else(|| json!({"active":true,"revision":0,"generation":0})))
+            Ok(webagent_chat::shared::participation_state(session))
         } else {
             Err(error)
         }
@@ -882,7 +877,7 @@ async fn prepare_message_inner_body(
     if direct && body["compaction_only"] == true {
         return Err(bad("This chat has nothing to compact"));
     }
-    if direct || participation["active"] != true {
+    if direct {
         let run_id = message_run_id(app, id, body);
         let mut prepared = attachments::prepare(body.get("attachments"), id, &run_id)
             .map_err(|_| bad("Invalid attachments"))?;
@@ -907,11 +902,11 @@ async fn prepare_message_inner_body(
         let mut result =
             json!({"run_id":null,"agent_active":false,"attachments":prepared.metadata});
         // Only its own person's words reach the outside agent, not those of someone who joined.
-        if direct && crate::shared_chat::actor(app) == app.store.current_user_id() {
+        if crate::shared_chat::actor(app) == app.store.current_user_id() {
             message["to_outside_agent"] = json!(true);
             result["delivered_to"] = json!("outside_agent");
         }
-        if let Some(panel) = body["component_id"].as_str().filter(|_| direct) {
+        if let Some(panel) = body["component_id"].as_str() {
             let revision = body["component_revision"]
                 .as_u64()
                 .ok_or_else(|| bad("component_revision required"))?;
@@ -968,7 +963,9 @@ async fn prepare_message_inner_body(
     let input: Vec<Value> = if crate::shared_chat::actor(app) != app.store.current_user_id()
         && supplied_session.is_none()
     {
-        app.store.shared_model_context(id).await?
+        app.store
+            .shared_model_context(id, crate::shared_chat::actor(app))
+            .await?
     } else {
         Vec::new()
     };
@@ -1031,6 +1028,9 @@ async fn prepare_message_inner_body(
             "{content}\n\n[The user compacted earlier context. No reply is needed.]"
         ));
     }
+    // The notes below tell what happened in the chat before this message. Somebody who sees only
+    // the part from joining gets none; they wait for the next writer who sees the whole chat.
+    let whole = access.sees_whole_chat();
     // Panel outcomes that sent no message (a dismissal, Keep) reach the agent here.
     let notes_key = format!("panel_notes:{id}");
     let panel_notes = app
@@ -1038,7 +1038,7 @@ async fn prepare_message_inner_body(
         .get(&notes_key)
         .await?
         .and_then(|record| record["notes"].as_array().cloned())
-        .filter(|notes| !notes.is_empty());
+        .filter(|notes| whole && !notes.is_empty());
     if let Some(notes) = &panel_notes {
         let content = message["context_content"]
             .as_str()
@@ -1053,7 +1053,7 @@ async fn prepare_message_inner_body(
         .store
         .get(&stop_key)
         .await?
-        .filter(|r| r["delivered"] != true);
+        .filter(|r| whole && r["delivered"] != true);
     if let Some(record) = &stop_record {
         let content = message["context_content"]
             .as_str()
@@ -1064,7 +1064,11 @@ async fn prepare_message_inner_body(
     }
     // A failed run told the agent nothing; the first message after it says how to continue.
     let last_run = app.store.followup_last_run(id).await?;
-    if let Some(note) = last_run.as_ref().and_then(failed_run_note) {
+    if let Some(note) = last_run
+        .as_ref()
+        .filter(|_| whole)
+        .and_then(failed_run_note)
+    {
         let content = message["context_content"]
             .as_str()
             .unwrap_or(text)
@@ -1091,8 +1095,9 @@ async fn prepare_message_inner_body(
             _ => crate::store::shared_chat::shown_name(&app.store, author).await?,
         };
         let content = message["context_content"].as_str().unwrap_or(text);
-        message["context_content"] = json!(speakers::label(content, &name, role));
-        request_text = speakers::label(text, &name, role);
+        let guest = chat_people::is_guest(&session, author);
+        message["context_content"] = json!(speakers::label(content, &name, role, guest));
+        request_text = speakers::label(text, &name, role, guest);
     }
     let stop_delivery = stop_record.map(|mut record| {
         record["delivered"] = json!(true);

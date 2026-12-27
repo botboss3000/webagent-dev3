@@ -67,6 +67,11 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     : '';
   host.style.maskImage = mask;
   host.style.webkitMaskImage = mask;
+  // Who is in a chat with others (sharing/people-state.js readersView), null while it is one person's.
+  let people = null;
+  // Runs whose waiting message was taken back while this chat was open; a read message says so itself.
+  const withdrawn = new Set();
+  const takenBack = (message) => message.role === 'user' && [message.run_id, message.turn_id, message.id].some((id) => withdrawn.has(id));
   const createRow = (message) => {
     const kind = kindOf(message);
     const how = { ...KINDS[kind], ...(spec.kinds?.[kind] || {}) };
@@ -78,7 +83,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
       const row = noticeRow(message, how, host);
       if (row) return row;
     }
-    return createBubbleRow(message, { spec, how, paintSurface, host });
+    return createBubbleRow(takenBack(message) ? { ...message, withdrawn: true } : message, { spec, how, paintSurface, host, people });
   };
   const answers = createAnswerFilter();
   let similarity = 0;
@@ -224,6 +229,38 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     scroll.windowing.remove(ids);
     // A notice row an older run's group took is no longer in the window: remove it by id too.
     for (const id of ids) rowFor(list, id)?.remove();
+    scroll.anchor.changed();
+  };
+  // The name a row's writer label shows.
+  const writerOf = (row) => row.querySelector('.bubble-writer, .notice-label')?.textContent || '';
+  /* Who takes part changed or became known: messages of people that now read differently are drawn again. */
+  host.setPeople = (next) => {
+    if (JSON.stringify(next) === JSON.stringify(people)) return;
+    people = next;
+    for (const row of [...list.querySelectorAll(':scope > .bubble-row')]) {
+      const drawn = drawnAs.get(row);
+      const message = drawn && JSON.parse(drawn);
+      if (!message || (kindOf(message) !== 'user' && kindOf(message) !== 'operator')) continue;
+      const fresh = createRow(message);
+      if (!fresh || (fresh.className === row.className && writerOf(fresh) === writerOf(row))) continue;
+      drawnAs.set(fresh, drawn);
+      row.replaceWith(fresh);
+    }
+    scroll.anchor.changed();
+  };
+  /* The stream's list of taken-back runs: their messages on screen are marked, others when they are drawn. */
+  host.setWithdrawn = (runs) => {
+    const fresh = (runs || []).filter((id) => !withdrawn.has(id));
+    if (!fresh.length) return;
+    for (const id of fresh) withdrawn.add(id);
+    for (const row of [...list.querySelectorAll(':scope > .bubble-row-user:not(.bubble-row-withdrawn)')]) {
+      const drawn = drawnAs.get(row);
+      const message = drawn && JSON.parse(drawn);
+      if (!message || !takenBack(message)) continue;
+      const marked = createRow(message);
+      drawnAs.set(marked, drawn);
+      row.replaceWith(marked);
+    }
     scroll.anchor.changed();
   };
   host.updateRuns = (runs) => {

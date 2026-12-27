@@ -12,3 +12,5 @@ Use context_assets(action="unload", selector=<exact listed selector>, expected_r
 Unloading changes only dynamic selection. It does not delete files, change permissions, disable configured Visible guidance, or reverse an earlier tool effect. Selected identities survive normal messages, compaction and restart. Their current file contents and live permissions are resolved each working call. Unavailable or revoked selections contribute no stale definitions.
 
 Forks begin without inherited dynamic selections. Undo retains selections while resetting their history placements. Successful unload acknowledgment and its selection change commit together under the run's normal ownership fence.
+
+Not available to a person who joined the chat and sees only the part from joining.

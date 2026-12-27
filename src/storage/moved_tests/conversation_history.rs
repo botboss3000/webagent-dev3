@@ -125,10 +125,13 @@ mod tests {
             let context = store.context("excluded-child").await.unwrap();
             assert!(!json!(context).to_string().contains("question r1"));
             assert!(!json!(context).to_string().contains("answer r1"));
-            let shared = store.shared_model_context("excluded-child").await.unwrap();
+            let shared = store
+                .shared_model_context("excluded-child", "alice")
+                .await
+                .unwrap();
             assert!(!json!(shared).to_string().contains("question r1"));
             let page = store
-                .model_chat_page("excluded-child", 0, 20)
+                .model_chat_page("excluded-child", 0, 20, store.current_user_id())
                 .await
                 .unwrap();
             assert!(!page.to_string().contains("question r1"));

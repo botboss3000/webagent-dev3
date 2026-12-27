@@ -27,7 +27,7 @@ export function loadScrollConfig(profile) {
  * messages a new one removed. Returns { anchor, windowing, destroy }.
  */
 export function mountTranscriptScroll({ scroller, inner, header, composer, config, render, paint, replaced }) {
-  const anchor = mountTranscriptAnchor({ scroller, inner, header, composer, layer: scroller.closest('.chat-surface'), getProfile: () => config, userSelector: '.bubble-row-user[data-public-id]' });
+  const anchor = mountTranscriptAnchor({ scroller, inner, header, composer, layer: scroller.closest('.chat-surface'), getProfile: () => config, userSelector: '.bubble-row-user:not(.bubble-row-other)[data-public-id]' });
   const windowing = mountTranscriptWindow({ scroller, inner, getProfile: () => config, render, paint, replaced });
   const stopGestures = config.gesture_forward?.enabled === false ? () => {}
     : forwardFooterGestures({ targets: [header, composer], scroller, markIntent: anchor.intent });

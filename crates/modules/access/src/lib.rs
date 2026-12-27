@@ -504,6 +504,8 @@ pub enum Reason {
     Hidden,
     /// The tool's or ability's `role_access` excludes the caller's level: hidden.
     RoleDenied,
+    /// The chat is somebody else's and people who joined it do not have the tool: hidden.
+    NotInThisChat,
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct ToolDecision {

@@ -1378,9 +1378,6 @@ pub(crate) async fn admit_current(
             return Err(anyhow!("Destination agent mismatch"));
         }
     }
-    if !new_session && app.store.participation_state(sid).await?["active"] != true {
-        return Err(anyhow!("Destination agent inactive"));
-    }
     let supplied = session.as_ref().map(|s| &s.value);
     let mut prepared = match crate::api::chat::prepare_message(&scoped, sid, &body, supplied).await
     {

@@ -296,6 +296,7 @@ mod tests {
             agent_id: "shared_default".into(),
             kind,
             viewer: webagent_chat::controls::Viewer::level("operator"),
+            history: webagent_access::chat_people::HistoryFrom::Whole,
         });
         scoped
     }

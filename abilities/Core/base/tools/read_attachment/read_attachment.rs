@@ -88,10 +88,14 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, args: &Value) -> Resul
     let record = sent_attachment(host.store(), sid, &query.attachment_id)
         .await
         .ok_or_else(|| anyhow::anyhow!("Attachment unavailable in current session"))?;
-    if let Some(rid) = record["run_id"].as_str() {
-        if !host.model_message_allowed(host.store(), sid, rid).await? {
-            bail!("Attachment excluded from agent context");
-        }
+    let rid = record["run_id"].as_str();
+    // For somebody who joined, a file of no known message is not in their part of the chat.
+    if (rid.is_some() || host.actor() != host.store().current_user_id())
+        && !host
+            .model_message_allowed(host.store(), sid, rid.unwrap_or(""), host.actor())
+            .await?
+    {
+        bail!("Attachment excluded from agent context");
     }
     attachment_page(record, &query)
 }

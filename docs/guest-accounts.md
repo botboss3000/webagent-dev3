@@ -1,6 +1,6 @@
 ---
 status: spec
-covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs, crates/modules/access/app/src/guest_archive.rs, crates/modules/storage/host/src/guest_archives.rs, web/pages/agent/guest-archive/*, web/chat/core/guest-notice.js, web/chat/core/sign-in-panel.js, web/components/account-sign-in/*
+covers: crates/modules/accounts/src/guest_*.rs, crates/modules/accounts/src/widget_trial.rs, crates/modules/access/app/src/guest_archive.rs, crates/modules/access/app/src/guest_rules.rs, crates/modules/storage/host/src/guest_archives.rs, web/pages/agent/guest-archive/*, web/chat/core/guest-notice.js, web/chat/core/sign-in-panel.js, web/components/account-sign-in/*
 summary: Guest accounts: the anonymous-tier marker, open-mode guests, the in-place sign-up upgrade (quota skip, session rotation, kept chats), `/login` and `/signup` in the chat, one guest per website (app cookie, widget site token), the sign-in warning, guest admission (per-agent caps, app protection, busy message), retention (the minute retention pass, rolling sign-in, dry run, audit, ended sign-in sweep), the guest archive (expired chats kept for the agent owner, the guest notice, owner-only page, archive space, yearly clean-up) and the creation log (persistent daily caps, refusals, pruning to daily counts, Users page view)
 ---
 
@@ -21,6 +21,14 @@ the guest on the first message (`chat/session/session.js`, `crates/modules/accou
 chat with (`{"agent": …}`, default `shared_default`), and the guest is admitted under that agent's
 rules before anything is created ("Admission" below). The app does not show a full-page sign-in in this mode; restricted mode
 (`admin_approval`) keeps the sign-in page and creates no guest.
+
+**Guests from a chat link.** Somebody signed out who opens a link to a shared chat
+([shared-conversations.md](shared-conversations.md)) can continue as a guest with a name: `POST /auth/guest-login` with
+`{"invitation": token, "name": …}`. The link stands in for the Share link only: open mode, an active
+agent that takes visitors (Visitors chosen under Members and access), the owner's plan and every cap below still apply (`invited_guest_target` in
+`crates/modules/access/app/src/guest_rules.rs`). The name is 1 to 40 characters on one line; a browser that already has a
+guest keeps it, and its name changes only while it is still "Guest". Everywhere in the chat the name is followed by "(guest)". The link's place is
+used only when the guest then joins.
 
 A new guest id is a plain UUID like any account's (`create_guest`). Test personas are the exception:
 `create_test_guest_account` produces `guest_…` ids and sets `is_test_account`.
@@ -82,7 +90,8 @@ working. The account id and all stored chats stay the same.
 Sign-up then logs out the old guest token and issues a real session through the normal login path, so
 the visitor is signed in when the call returns; no second sign-in is needed. Agent memberships are
 not copied by the upgrade: access records re-evaluate against the agent's own policy and the new
-role, which is why the account generation rotates and old guest sessions end.
+role, which is why the account generation rotates and old guest sessions end. In chats of other people the
+person joined as a guest, the "(guest)" mark stays until they join that chat again.
 
 ## Signing in instead of signing up
 
@@ -134,10 +143,10 @@ App guests and website widget guests go through one admission (`Repository::admi
 and it spends nothing of the daily sign-up cap (`new_accounts_per_day` counts registered accounts
 only). A returning guest whose cookie still names it creates nothing and is not counted.
 
-1. The existing per-minute limit (`per_address_per_minute.guest`, and the widget's 30 a minute).
+1. The existing per-minute limit (`per_address_per_minute.guest`, with `.invitation` besides for a guest from a chat link, and the widget's 30 a minute).
 2. The agent must take guests: active, an owner tier that reads, and Visitors chosen under
-   Members and access; an app link also needs Share a WebAgent link and an owner plan with
-   `public_visitors` (the onboarding agent needs no link), a widget its allowed website. Otherwise 403.
+   Members and access; an app link also needs an owner plan with `public_visitors`, and Share a WebAgent
+   link or a working link to one of its shared chats (the onboarding agent needs neither), a widget its allowed website. Otherwise 403.
 3. The agent's daily cap (`docs/person-limits.md`, "Guest limits"). At it the visitor gets 503
    "This agent is busy, try later", in the app chat and the widget, phone and desktop alike.
 4. App protection, all per day: the client address group (`guests_per_address_per_day`), the
@@ -204,7 +213,9 @@ agent (`shared_default` included), an owner whose plan sets none, or an agent th
 An owner tier that cannot be read is an error and the guest is tried again later, never the
 shorter default. A guest with no chat left is deleted once `default_guest_retention_days` have
 passed since it was created (`created_at` in its record), so a visitor whose first message was
-refused, or who never sent one, goes 30 days after creation. A visitor of an outside agent is not
+refused, or who never sent one, goes 30 days after creation. A guest who joined somebody else's chat also stays until that chat's agent's
+retention has passed since they joined or since the chat's last activity, whichever is later (`joined_until`); that chat itself
+is never deleted by this pass. When the guest goes, their place in it goes too and what they wrote stays. A visitor of an outside agent is not
 deleted while one of its connections is open or ended less than 7 days ago; its chats expire as usual.
 
 **Sign-in lasts as long and rolls.** The app guest cookie (`POST /auth/guest-login`) lasts the

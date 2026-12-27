@@ -384,20 +384,34 @@ mod shared {
             .register_session("other", "chat-one", "shared_default")
             .await
             .is_err());
+        let link = NewLink::one_person("req-one", 3600);
         let issued = repo
-            .invite_issue("chat-one", "admin", "req-one", 3600, 1000)
+            .invite_issue("chat-one", "admin", &link, 20, 1000)
             .await
             .unwrap();
         assert_eq!(
-            repo.invite_issue("chat-one", "admin", "req-one", 3600, 1500)
+            repo.invite_issue("chat-one", "admin", &link, 20, 1500)
                 .await
                 .unwrap(),
             issued
         );
-        assert!(repo
-            .invite_issue("chat-one", "admin", "req-one", 7200, 1000)
-            .await
-            .is_err());
+        // The same request with any other choice is refused.
+        for other in [
+            NewLink { ttl: 7200, ..link },
+            NewLink {
+                max_joins: 2,
+                ..link
+            },
+            NewLink {
+                whole_history: false,
+                ..link
+            },
+        ] {
+            assert!(repo
+                .invite_issue("chat-one", "admin", &other, 20, 1000)
+                .await
+                .is_err());
+        }
         let token = issued["token"].as_str().unwrap().to_owned();
         let stored: String = sqlx::query_scalar("SELECT token_hash FROM shared_invitations")
             .fetch_one(&pool)
@@ -407,21 +421,22 @@ mod shared {
         // The invitation secret is an application record and is always sealed.
         assert_eq!(raw(&pool, "shared_invitation_key").await[0], b'S');
         let (a, b) = tokio::join!(
-            repo.invite_redeem(&token, "first", 1001),
-            repo.invite_redeem(&token, "second", 1001)
+            repo.invite_redeem(&token, "first", 200, 1001),
+            repo.invite_redeem(&token, "second", 200, 1001)
         );
         assert_ne!(a.is_ok(), b.is_ok());
         let winner = if a.is_ok() { "first" } else { "second" };
         assert_eq!(
-            repo.invite_redeem(&token, winner, 1002).await.unwrap(),
+            repo.invite_redeem(&token, winner, 200, 1002).await.unwrap(),
             ("chat-one".into(), false)
         );
         assert_eq!(
             repo.invite_session_for(&token, winner, 1002)
                 .await
                 .unwrap()
-                .as_deref(),
-            Some("chat-one")
+                .unwrap()
+                .session_id,
+            "chat-one"
         );
         assert_eq!(repo.participants("chat-one").await.unwrap().len(), 2);
         assert!(repo.sessions_for("unrelated").await.unwrap().is_empty());
@@ -437,33 +452,280 @@ mod shared {
             .await
             .unwrap();
         let revoked = repo
-            .invite_issue("chat-one", "admin", "r1", 3600, 10)
+            .invite_issue(
+                "chat-one",
+                "admin",
+                &NewLink::one_person("r1", 3600),
+                20,
+                10,
+            )
             .await
             .unwrap();
-        repo.invite_revoke("chat-one", revoked["id"].as_str().unwrap())
+        let id = revoked["id"].as_str().unwrap();
+        assert!(!repo
+            .invite_revoke("chat-one", id, Some("bob"))
             .await
-            .unwrap();
+            .unwrap());
+        assert!(repo.invite_revoke("chat-one", id, None).await.unwrap());
         assert!(repo
-            .invite_redeem(revoked["token"].as_str().unwrap(), "u", 11)
+            .invite_redeem(revoked["token"].as_str().unwrap(), "u", 200, 11)
             .await
             .is_err());
         let expiring = repo
-            .invite_issue("chat-one", "admin", "r2", 5, 10)
+            .invite_issue("chat-one", "admin", &NewLink::one_person("r2", 5), 20, 10)
             .await
             .unwrap();
         assert!(repo
-            .invite_session(expiring["token"].as_str().unwrap(), 15)
+            .invite_session_for(expiring["token"].as_str().unwrap(), "u", 15)
             .await
             .unwrap()
             .is_none());
         assert!(repo
-            .invite_redeem(expiring["token"].as_str().unwrap(), "u", 15)
+            .invite_redeem(expiring["token"].as_str().unwrap(), "u", 200, 15)
             .await
             .is_err());
         assert!(repo.join("chat-one", "alice", 20).await.unwrap());
         assert!(!repo.join("chat-one", "admin", 20).await.unwrap());
         let members = repo.participants("chat-one").await.unwrap();
         assert!(members.iter().any(|m| m["user_id"] == "alice"));
+    }
+
+    const CHAT: &str = "chat-one";
+    async fn shared_chat(pool: &sqlx::SqlitePool) -> DirectoryRepository<'_, TaggedCodec> {
+        let repo = DirectoryRepository::new(pool, &TaggedCodec);
+        repo.register_session("admin", CHAT, "shared_default")
+            .await
+            .unwrap();
+        repo
+    }
+    /// A link of `max_joins` people made by `issuer` at 1000: its id and token.
+    async fn link(
+        repo: &DirectoryRepository<'_, TaggedCodec>,
+        issuer: &str,
+        request_id: &str,
+        max_joins: u32,
+    ) -> (String, String) {
+        let link = NewLink {
+            max_joins,
+            ..NewLink::one_person(request_id, 3600)
+        };
+        let made = repo
+            .invite_issue(CHAT, issuer, &link, 20, 1000)
+            .await
+            .unwrap();
+        let text = |field: &str| made[field].as_str().unwrap().to_owned();
+        (text("id"), text("token"))
+    }
+    async fn enters(repo: &DirectoryRepository<'_, TaggedCodec>, token: &str, user: &str) -> bool {
+        repo.invite_redeem(token, user, 200, 1001).await.is_ok()
+    }
+
+    #[tokio::test]
+    async fn an_older_links_table_gets_the_new_columns_and_keeps_its_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        sqlx::raw_sql(
+            "CREATE TABLE shared_invitations(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,issuer_id TEXT NOT NULL,request_id TEXT NOT NULL,expires_at INTEGER NOT NULL,requested_ttl INTEGER NOT NULL,redeemed_by TEXT,revoked INTEGER NOT NULL DEFAULT 0,UNIQUE(session_id,issuer_id,request_id));",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        for (id, letter, redeemed_by) in [("open", "a", None), ("used", "b", Some("bob"))] {
+            sqlx::query("INSERT INTO shared_invitations(id,session_id,token_hash,issuer_id,request_id,expires_at,requested_ttl,redeemed_by) VALUES(?,?,?,'admin',?,9000,3600,?)")
+                .bind(id)
+                .bind(CHAT)
+                .bind(hash_of(&letter.repeat(64)))
+                .bind(id)
+                .bind(redeemed_by)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let repo = shared_chat(&pool).await;
+        let rows = repo.invites(CHAT, None, 1000).await.unwrap();
+        for (id, joins, state) in [("open", 0, "open"), ("used", 1, "used")] {
+            let row = rows.iter().find(|row| row["id"] == id).unwrap();
+            assert_eq!(row["max_joins"], 1);
+            assert_eq!(row["whole_history"], true);
+            assert_eq!(row["joins"], joins);
+            assert_eq!(row["state"], state);
+        }
+        assert!(enters(&repo, &"a".repeat(64), "eve").await);
+        assert!(!enters(&repo, &"b".repeat(64), "eve").await);
+    }
+    fn hash_of(token: &str) -> String {
+        use sha2::Digest;
+        format!("{:x}", sha2::Sha256::digest(token.as_bytes()))
+    }
+
+    #[tokio::test]
+    async fn a_group_link_stops_at_its_limit_under_concurrent_joins() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = shared_chat(&pool).await;
+        let (_, token) = link(&repo, "admin", "group", 2).await;
+        let (a, b, c) = tokio::join!(
+            repo.invite_redeem(&token, "ann", 200, 1001),
+            repo.invite_redeem(&token, "bob", 200, 1001),
+            repo.invite_redeem(&token, "eve", 200, 1001)
+        );
+        assert_eq!([&a, &b, &c].iter().filter(|r| r.is_ok()).count(), 2);
+        assert_eq!(repo.participants(CHAT).await.unwrap().len(), 3);
+        let row = repo.invites(CHAT, None, 1001).await.unwrap().remove(0);
+        assert_eq!((&row["joins"], &row["state"]), (&json!(2), &json!("used")));
+        // The chat's own limit holds whatever the link says.
+        let (_, more) = link(&repo, "admin", "more", 5).await;
+        let refused = repo.invite_redeem(&more, "zoe", 2, 1001).await.unwrap_err();
+        assert_eq!(
+            refused.downcast_ref::<InvitationRefused>(),
+            Some(&InvitationRefused::ChatFull)
+        );
+    }
+
+    #[tokio::test]
+    async fn leaving_and_coming_back_uses_no_second_place() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = shared_chat(&pool).await;
+        let (_, group) = link(&repo, "admin", "group", 2).await;
+        for user in ["ann", "bob"] {
+            assert!(enters(&repo, &group, user).await);
+        }
+        assert!(repo.leave(CHAT, "bob", false).await.unwrap());
+        assert!(enters(&repo, &group, "bob").await);
+        assert!(!enters(&repo, &group, "eve").await);
+        // Somebody already in uses no place of another link.
+        let (_, one) = link(&repo, "admin", "one", 1).await;
+        assert_eq!(
+            repo.invite_redeem(&one, "bob", 200, 1001).await.unwrap(),
+            (CHAT.to_owned(), false)
+        );
+        assert!(enters(&repo, &one, "eve").await);
+        // A one-person link is over once its person left.
+        assert!(repo.leave(CHAT, "eve", false).await.unwrap());
+        assert!(!enters(&repo, &one, "eve").await);
+    }
+
+    #[tokio::test]
+    async fn a_removed_person_needs_a_new_link() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = shared_chat(&pool).await;
+        let (_, group) = link(&repo, "admin", "group", 5).await;
+        let (_, one) = link(&repo, "ann", "one", 1).await;
+        assert!(enters(&repo, &group, "ann").await);
+        assert!(enters(&repo, &group, "bob").await);
+        assert!(repo.leave(CHAT, "bob", true).await.unwrap());
+        assert!(!enters(&repo, &group, "bob").await);
+        assert!(!enters(&repo, &one, "bob").await);
+        let (_, fresh) = link(&repo, "admin", "fresh", 1).await;
+        assert!(enters(&repo, &fresh, "bob").await);
+        // Leaving by oneself ends only one's own links; so does the owner's switch for others'.
+        let (_, own) = link(&repo, "bob", "own", 5).await;
+        let (_, anns) = link(&repo, "ann", "anns", 5).await;
+        let (_, admins) = link(&repo, "admin", "admins", 5).await;
+        assert!(repo.leave(CHAT, "bob", false).await.unwrap());
+        assert!(!enters(&repo, &own, "eve").await);
+        repo.revoke_invites_of_others(CHAT, "admin").await.unwrap();
+        assert!(!enters(&repo, &anns, "eve").await);
+        assert!(enters(&repo, &admins, "eve").await);
+    }
+
+    #[tokio::test]
+    async fn a_link_is_the_same_when_made_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = shared_chat(&pool).await;
+        let (id, token) = link(&repo, "admin", "group", 2).await;
+        assert_eq!(
+            repo.invite_token(CHAT, &id, 1001).await.unwrap(),
+            Some(("admin".to_owned(), token.clone()))
+        );
+        assert_eq!(repo.invite_token("other", &id, 1001).await.unwrap(), None);
+        assert_eq!(repo.invite_token(CHAT, &id, 9000).await.unwrap(), None);
+        repo.invite_revoke(CHAT, &id, None).await.unwrap();
+        assert_eq!(repo.invite_token(CHAT, &id, 1001).await.unwrap(), None);
+    }
+
+    #[tokio::test]
+    async fn tokens_are_kept_only_as_hashes() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = shared_chat(&pool).await;
+        let (id, token) = link(&repo, "admin", "group", 2).await;
+        let row: (String, String, String) =
+            sqlx::query_as("SELECT id,token_hash,request_id FROM shared_invitations WHERE id=?")
+                .bind(&id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(row, (id, hash_of(&token), "group".to_owned()));
+        let listed = json!(repo.invites(CHAT, None, 1001).await.unwrap()).to_string();
+        assert!(!listed.contains(&token) && !listed.contains(&hash_of(&token)));
+    }
+
+    #[tokio::test]
+    async fn only_so_many_links_of_a_chat_are_open_and_long_dead_ones_go() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = shared_chat(&pool).await;
+        let make = |request_id: &'static str, now: u64| {
+            let repo = &repo;
+            async move {
+                repo.invite_issue(CHAT, "admin", &NewLink::one_person(request_id, 60), 2, now)
+                    .await
+            }
+        };
+        let first = make("a", 1000).await.unwrap();
+        assert!(make("b", 1000).await.is_ok());
+        let refused = make("c", 1000).await.unwrap_err();
+        assert_eq!(
+            refused.downcast_ref::<InvitationRefused>(),
+            Some(&InvitationRefused::OpenLinksFull(2))
+        );
+        // Asking for one of them again is no new link.
+        assert_eq!(make("a", 1001).await.unwrap(), first);
+        // Expired ones take no place, and their rows go after 30 days.
+        assert!(make("c", 1060).await.is_ok());
+        assert_eq!(repo.invites(CHAT, None, 1060).await.unwrap().len(), 3);
+        assert!(make("d", 1061 + LONGEST_LINK).await.is_ok());
+        assert_eq!(repo.invites(CHAT, None, 1061).await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn forget_chat_and_forget_person_leave_no_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = shared_chat(&pool).await;
+        repo.register_session("admin", "chat-two", "shared_default")
+            .await
+            .unwrap();
+        let (_, token) = link(&repo, "admin", "group", 5).await;
+        for user in ["ann", "bob"] {
+            assert!(enters(&repo, &token, user).await);
+        }
+        repo.join("chat-two", "ann", 1001).await.unwrap();
+        repo.observe_audit(CHAT, "sam", 1001).await.unwrap();
+        repo.forget_person("ann").await.unwrap();
+        assert!(repo.sessions_for("ann").await.unwrap().is_empty());
+        assert!(repo.is_participant(CHAT, "bob").await.unwrap());
+        for _ in 0..2 {
+            repo.forget_chat(CHAT).await.unwrap();
+        }
+        for table in [
+            "shared_participants",
+            "shared_invitations",
+            "shared_invitation_uses",
+            "shared_observation_audit",
+        ] {
+            let left: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(left, 0, "{table}");
+        }
+        // The directory row stays for the delete receipt.
+        assert!(repo.directory(CHAT).await.unwrap().is_some());
     }
 
     #[tokio::test]

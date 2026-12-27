@@ -86,6 +86,26 @@ async fn guard_control(app: &App, handler: &str) -> Result<(), crate::ApiError> 
         None => Ok(()),
     }
 }
+/// Refuses a run outside the reader's part of the chat, as one that does not exist.
+async fn require_seen_run(app: &App, run_id: &str) -> Result<(), crate::ApiError> {
+    if crate::shared_chat::sees_run(app, run_id).await? {
+        return Ok(());
+    }
+    Err(crate::ApiError(
+        axum::http::StatusCode::NOT_FOUND,
+        "Run not found".into(),
+    ))
+}
+/// Refuses a change to something of the whole chat to somebody who sees only a part of it.
+fn require_whole_chat(app: &App) -> Result<(), crate::ApiError> {
+    if crate::shared_chat::sees_part(app) {
+        return Err(crate::ApiError(
+            axum::http::StatusCode::FORBIDDEN,
+            "You see this chat from when you joined, so this is not available to you".into(),
+        ));
+    }
+    Ok(())
+}
 async fn run_app(app: App, run_id: &str) -> Result<App, crate::ApiError> {
     let actor = crate::shared_chat::actor(&app).to_owned();
     let mut candidates = vec![app.clone()];
@@ -105,7 +125,9 @@ async fn run_app(app: App, run_id: &str) -> Result<App, crate::ApiError> {
                 ));
             }
             if let Some(sid) = run["session_id"].as_str() {
-                return session_app(candidate, sid).await;
+                let scoped = session_app(candidate, sid).await?;
+                require_seen_run(&scoped, run_id).await?;
+                return Ok(scoped);
             }
         }
     }
@@ -148,8 +170,6 @@ macro_rules! path_arg {
                     | "source_review"
                     | "memory_list"
                     | "memory_delete"
-                    | "upload_delete"
-                    | "upload_describe"
             );
             if let Err(error) = guard_access(
                 &app,
@@ -227,6 +247,21 @@ struct SessionStatisticsArgs {
     offset: Option<usize>,
     limit: Option<usize>,
 }
+/// The most joined chats the all-sessions page lists.
+const JOINED_CHATS: usize = 200;
+/// The chats of other people the caller is in, newest first.
+async fn joined_chats(app: &App) -> anyhow::Result<Vec<Value>> {
+    let actor = crate::shared_chat::actor(app);
+    let mut entries = app.store.shared_sessions_for(actor).await?;
+    entries.retain(|entry| entry["owner_id"] != actor);
+    let mut rows = crate::api::chat_sessions::directory_rows(app, &entries, false, None).await?;
+    rows.sort_by_key(|row| std::cmp::Reverse(row["last_active_at"].as_i64()));
+    rows.truncate(JOINED_CHATS);
+    for row in &mut rows {
+        row["usage"] = Value::Null;
+    }
+    Ok(rows)
+}
 async fn session_statistics(
     Extension(app): Extension<App>,
     Query(args): Query<SessionStatisticsArgs>,
@@ -277,6 +312,11 @@ async fn session_statistics(
             }
         }
         crate::api::chat_sessions::add_live_runs(&app, &mut sessions).await?;
+        crate::api::chat_sessions::mark_shared_with(&app, &mut sessions).await?;
+        // The first page also lists the chats of other people the caller is in, without figures.
+        if !archived && args.offset.unwrap_or(0) == 0 {
+            sessions.extend(joined_chats(&app).await?);
+        }
         Ok(Json(
             serde_json::json!({"sessions":sessions,"next_offset":next,
             "flags":crate::api::chat_sessions::flag_catalog(),"server_time":crate::now()}),
@@ -481,6 +521,11 @@ async fn tasks_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> 
     if let Err(error) = crate::chat_config::require(&app, Action::Tasks).await {
         return error.into_response();
     }
+    // The list is the whole chat's: somebody who sees a part of it gets an empty one.
+    if crate::shared_chat::sees_part(&app) {
+        return Json(serde_json::json!({"revision":0,"list":null,"requests":[],"history":[]}))
+            .into_response();
+    }
     crate::api::task_list::read(&app, &sid)
         .await
         .into_response()
@@ -497,7 +542,13 @@ async fn issues_read(
         let app = session_app(app, &sid).await?;
         guard_access(&app, false, false)?;
         let tracker = webagent_issue_reporting::Issues::open(&app.store.root).await?;
-        Ok(tracker.session_entries(&sid).await?)
+        let mut entries = tracker.session_entries(&sid).await?;
+        // An entry does not say which run it is about: somebody who sees a part of the chat
+        // gets none.
+        if crate::shared_chat::sees_part(&app) {
+            entries = serde_json::json!({"entries": []});
+        }
+        Ok(entries)
     }
     .await;
     match result {
@@ -536,6 +587,7 @@ async fn run_report(
         let app = session_app(app, &sid).await?;
         guard_access(&app, false, false)?;
         crate::chat_config::require(&app, Action::Report).await?;
+        require_seen_run(&app, &rid).await?;
         let note = body["note"].as_str();
         crate::api::issues_admin::report_run(&app, &identity, &sid, &rid, note).await
     }
@@ -556,7 +608,18 @@ async fn actions_read(Extension(app): Extension<App>, Path(sid): Path<String>) -
     if let Err(error) = crate::chat_config::require(&app, Action::Actions).await {
         return error.into_response();
     }
-    match crate::actions::panel_list(&app.store, Some(&sid), None).await {
+    let actions = async {
+        let mut actions = crate::actions::panel_list(&app.store, Some(&sid), None).await?;
+        crate::shared_chat::retain_seen(&app, &mut actions, "run_id").await?;
+        // The requests an action answers may quote the part this reader does not see.
+        if crate::shared_chat::sees_part(&app) {
+            for action in &mut actions {
+                action["requests"] = serde_json::json!([]);
+            }
+        }
+        anyhow::Ok(actions)
+    };
+    match actions.await {
         Ok(actions) => Json(serde_json::json!({"actions": actions})).into_response(),
         Err(error) => crate::ApiError::from(error).into_response(),
     }
@@ -665,6 +728,9 @@ async fn tasks_write(
         return error.into_response();
     }
     if let Err(error) = crate::chat_config::require(&app, Action::Tasks).await {
+        return error.into_response();
+    }
+    if let Err(error) = require_whole_chat(&app) {
         return error.into_response();
     }
     crate::api::task_list::write(&app, &sid, &body)
@@ -1538,11 +1604,14 @@ async fn context_remedy_decision(
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
+    if let Err(error) = require_seen_run(&app, &rid).await {
+        return error.into_response();
+    }
     crate::api::context_remedy::decide(app, sid, rid, body)
         .await
         .into_response()
 }
-/// `/compact [focus]`: fold earlier context now; anyone who may send in the session may.
+/// `/compact [focus]`: fold earlier context now; the owner only, whose saved context it folds.
 async fn session_compact(
     Extension(app): Extension<App>,
     Path(sid): Path<String>,
@@ -1552,7 +1621,8 @@ async fn session_compact(
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = guard_access(&app, true, false) {
+    // The owner's saved context is folded, so only the owner may ask for it.
+    if let Err(e) = guard_access(&app, true, true) {
         return e.into_response();
     }
     if let Err(error) = crate::chat_config::require(&app, Action::Context).await {

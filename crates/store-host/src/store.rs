@@ -1553,8 +1553,9 @@ impl webagent_manager::storage::RecordEffects for Store {
         &'a self,
         sid: &'a str,
         id: &'a str,
+        writer: &'a str,
     ) -> Result<Vec<webagent_manager::incoming_message::Earlier>> {
-        crate::review_context::earlier(self, sid, id).await
+        crate::review_context::earlier(self, sid, id, writer).await
     }
     async fn review_pictures<'a>(&'a self, record: &'a Value) -> Result<Vec<String>> {
         crate::review_context::pictures(self, record).await

@@ -28,6 +28,8 @@ pub struct SessionAccess {
     /// The acting person's member level on the agent, for the controls they hold.
     #[serde(default)]
     pub viewer: webagent_chat::controls::Viewer,
+    /// The part of the chat the acting person sees.
+    pub history: webagent_access::chat_people::HistoryFrom,
 }
 
 impl SessionAccess {

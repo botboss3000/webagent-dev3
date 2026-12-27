@@ -9,6 +9,7 @@ pub use super::naming::SessionNamingStoreExt;
 pub use super::session_messaging::SessionMessagingStoreExt;
 use super::*;
 use std::collections::HashSet;
+use webagent_chat_host_storage::SharedChatStore;
 use webagent_files_host_storage::AttachmentStoreExt;
 
 pub use webagent_chat::session::with_session_metadata;
@@ -171,7 +172,7 @@ pub trait ChatSessionStoreExt {
     async fn ordered_sessions_status(&self, archived: bool) -> Result<Vec<Value>>;
     async fn ordered_visible_sessions_status(&self, archived: bool) -> Result<Vec<Value>>;
     async fn session_has_content(&self, sid: &str) -> Result<bool>;
-    async fn first_user_message(&self, sid: &str) -> Result<Option<(Value, i64)>>;
+    async fn first_user_message(&self, sid: &str, earliest: i64) -> Result<Option<(Value, i64)>>;
     async fn session_facts(&self) -> Option<Vec<webagent_storage::revisions::SessionFacts>>;
     async fn live_session_count(&self) -> Result<usize>;
     async fn reusable_draft_session(&self, agent_id: &str) -> Result<Option<Value>>;
@@ -387,11 +388,12 @@ impl ChatSessionStoreExt for Store {
 
     /// A session's first public user message and when it was sent. For a spawned sub-agent
     /// this is the prompt the parent started it with.
-    async fn first_user_message(&self, sid: &str) -> Result<Option<(Value, i64)>> {
+    async fn first_user_message(&self, sid: &str, earliest: i64) -> Result<Option<(Value, i64)>> {
         let row = sqlx::query(
-            "SELECT content,created_at FROM chat WHERE session_id=? AND role='user' ORDER BY seq LIMIT 1",
+            "SELECT content,created_at FROM chat WHERE session_id=? AND role='user' AND seq>=? ORDER BY seq LIMIT 1",
         )
         .bind(sid)
+        .bind(earliest)
         .fetch_optional(&self.pool)
         .await?;
         row.map(|row| {
@@ -1065,7 +1067,12 @@ impl ChatSessionStoreExt for Store {
         sid: &str,
         body: &SessionLifecycle,
     ) -> Result<SessionPatchOutcome> {
-        self.erase_session(sid, body, Erase::Archived).await
+        let outcome = self.erase_session(sid, body, Erase::Archived).await?;
+        // The application database is another file: a repeat of the same request finishes this.
+        if matches!(outcome, SessionPatchOutcome::Saved(_)) {
+            self.shared_forget_chat(sid).await?;
+        }
+        Ok(outcome)
     }
 
     /// Call it before a chat is deleted, without holding a lock: records the plain ownership ids
@@ -1141,7 +1148,10 @@ impl ChatSessionStoreExt for Store {
             expected_revision: session["metadata_revision"].as_u64().unwrap_or(0),
         };
         match self.erase_session(sid, &body, Erase::AgentDeletion).await? {
-            SessionPatchOutcome::Saved(_) | SessionPatchOutcome::NotFound => Ok(()),
+            // This account's chat, deleted now or before: a repeat finishes the other database.
+            SessionPatchOutcome::Saved(_) | SessionPatchOutcome::NotFound => {
+                self.shared_forget_chat(sid).await
+            }
             SessionPatchOutcome::Conflict(message) => Err(anyhow!("{message}")),
             SessionPatchOutcome::Invalid(message) => Err(anyhow!("{message}")),
         }
@@ -1397,6 +1407,8 @@ impl ChatSessionStoreExt for Store {
             "person_requests",
             "outside_messages",
             "outside_calls",
+            "people_messages",
+            "people_reads",
         ] {
             sqlx::query(&format!("DELETE FROM {table} WHERE session_id=?"))
                 .bind(sid)

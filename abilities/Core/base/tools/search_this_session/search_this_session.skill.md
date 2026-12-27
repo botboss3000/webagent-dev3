@@ -21,3 +21,4 @@ model interactions, tool arguments or results.
 
 Excerpts can omit surrounding content and must not be treated as complete evidence.
 Live Rust policy authorizes every read.
+For a person who joined the chat and sees only the part from joining, it searches only that part.

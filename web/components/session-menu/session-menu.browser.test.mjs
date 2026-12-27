@@ -28,9 +28,10 @@ try {
   for (const touch of [false, true]) for (const light of [false, true]) {
     const context = await browser.newContext({ reducedMotion: 'reduce', hasTouch: touch, isMobile: touch, viewport: touch ? { width: 390, height: 844 } : { width: 1280, height: 900 } });
     // `sheet` names the stylesheet to hold back; `serve(route)` decides what it gets.
-    const open = async (sheet, serve) => {
+    const open = async (sheet, serve, shared = false) => {
       const page = await context.newPage();
       page.setDefaultTimeout(8000);
+      if (shared) await page.addInitScript(() => { window.sharedRow = true; });
       if (sheet) await page.route('**/' + sheet, serve);
       await page.goto('http://127.0.0.1:' + server.address().port + '/');
       await page.evaluate(async (light) => {
@@ -40,8 +41,8 @@ try {
         const none = () => {};
         bindSessionMenu(document.getElementById('rows'), {
           rowSelector: '.row',
-          itemFor: () => ({ id: '47836811-181c-44f6-a896-0079e3e87681', agent_id: 'agent-b45439f9ccad494a2f5a6f40249cc524' }),
-          actionsFor: () => ({ pin: none, rename: none, refresh: none, flag: none, archive: none }),
+          itemFor: () => ({ id: '47836811-181c-44f6-a896-0079e3e87681', agent_id: 'agent-b45439f9ccad494a2f5a6f40249cc524', ...(window.sharedRow ? { shared: true, can_delete: false, owner_name: 'Ann' } : {}) }),
+          actionsFor: () => ({ pin: none, rename: none, refresh: none, flag: none, archive: none, leave: () => { window.left = true; } }),
           onError: (error) => window.failures.push(error.message),
         });
       }, light);
@@ -64,6 +65,20 @@ try {
       });
       assert.deepEqual(look, { display: 'flex', border: '0px', select: 'none', glimmer: 0, inside: true });
     };
+
+    // A chat somebody else shared offers Leave chat and nothing only its owner may do; one's own has no Leave.
+    let shared = await open('', null, true);
+    await press(shared);
+    await shared.getByRole('menuitem', { name: 'Leave chat' }).waitFor();
+    assert.equal(await shared.locator('.session-menu :is([data-action="archive"], [data-action="rename"], [data-action="pin"])').count(), 0);
+    await shared.getByRole('menuitem', { name: 'Leave chat' }).click();
+    assert.equal(await shared.evaluate(() => window.left), true);
+    await shared.close();
+    shared = await open('', null);
+    await press(shared);
+    await shared.locator('.session-menu [data-action="pin"]').waitFor();
+    assert.equal(await shared.locator('.session-menu [data-action="leave"]').count(), 0);
+    await shared.close();
 
     // A late stylesheet: the glimmer, not bare buttons, then the finished menu.
     let release;

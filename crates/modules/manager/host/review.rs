@@ -121,7 +121,7 @@ pub(crate) async fn admit_text(
     }
     let settings = config::IncomingMessage::stored(&review["settings"])?;
     let mut runtime = bridge::runtime(app);
-    runtime.trial = Some(app.store.earlier_messages(sid, "").await?);
+    runtime.trial = Some(app.store.earlier_messages(sid, "", actor).await?);
     let id = format!("text-{}", uuid());
     let judged = runtime
         .try_message(&agent, &id, &settings.criteria, text)

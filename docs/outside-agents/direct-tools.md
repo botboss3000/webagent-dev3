@@ -130,7 +130,7 @@ Steps, in order:
 | 2 | `gate.shared()` and `gate.accounts(person, person)`, as a message does (`send_message` :146). All steps below are therefore one at a time per account | `crates/gate/src/lib.rs:341,354` | |
 | 3 | Repeat lookup (section 8). A match ends here with the earlier run id | table | |
 | 4 | Stop switch, storage full | `app.shutoff()`, `store.storage_full()` | `app_stopped`, `storage_full` |
-| 5 | Session active; participation active; `live_access(person, chat, agent)` admitted; `outside_allowed` (section 6.2) | as :690-760 | `access_ended` |
+| 5 | Session active; `live_access(person, chat, agent)` admitted; `outside_allowed` (section 6.2) | as :690-760 | `access_ended` |
 | 6 | The tool is in `outside_tools(...)` (section 11) | | `unknown_tool` (same text for hidden, off and non-existent) |
 | 7 | Unfinished rows of this connection < `max_open_calls`, not counting runs whose saved status is `recovery` (they wait for no one and may never finish); account below `max_unresolved_runs` (200) | table + `run_index`; `admission_counts` REPO:670 | `too_many_open` |
 | 8 | Burst: new one -> `enforce_turn_limits` and `usage_ledger::refusal`; same one -> only `usage_ledger::refusal` | section 9 | `allowance_used` |

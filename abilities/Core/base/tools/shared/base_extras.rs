@@ -31,7 +31,8 @@ pub async fn execute(
     let run = host.authorize(call, name, args, &cancel).await?;
     if host.actor() != host.store().current_user_id() {
         return Err(anyhow!(
-            "Use an owner-private conversation for private account records"
+            "invalid_arguments: Private account records belong to the owner of this chat and are not \
+             available to people who joined it."
         ));
     }
     let _: Args = serde_json::from_value(args.clone())?;

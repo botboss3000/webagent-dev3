@@ -389,9 +389,11 @@ pub trait StartupPolicy<S>: Clone + Send + Sync + 'static {
 /// Storage/Chat retain canonical history and physical queue/retirement infrastructure.
 pub trait SessionRecords: Sync {
     fn context<'a>(&'a self, sid: &'a str) -> impl Future<Output = Result<Vec<Value>>> + Send + 'a;
+    /// The public messages of chat `sid` that `person` sees, for the start of their run.
     fn shared_model_context<'a>(
         &'a self,
         sid: &'a str,
+        person: &'a str,
     ) -> impl Future<Output = Result<Vec<Value>>> + Send + 'a;
     /// Returns whether any session had queued messages to act on.
     fn drain_message_queues(&self) -> impl Future<Output = Result<bool>> + Send;

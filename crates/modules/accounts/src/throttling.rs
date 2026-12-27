@@ -35,6 +35,8 @@ pub enum Admission {
     SecondFactor,
     /// Passkey sign-in options and answers (`/auth/passkeys/login/*`).
     Passkey,
+    /// Chat invitation links looked at or used by somebody not signed in.
+    Invitation,
 }
 /// Connection identity and the host's admission clock belong to one request.
 #[derive(Clone, Copy)]
@@ -147,6 +149,8 @@ pub struct AddressLimits {
     pub second_factor: u32,
     /// Passkey sign-in options and answers.
     pub passkey: u32,
+    /// Chat invitation links looked at or used.
+    pub invitation: u32,
     pub pairing: u32,
     /// Every `/api/` request; only for addresses a trusted front names.
     pub api: u32,
@@ -162,6 +166,7 @@ impl Default for AddressLimits {
             password_reset: 5,
             second_factor: 10,
             passkey: 20,
+            invitation: 30,
             pairing: 10,
             api: 600,
         }
@@ -174,6 +179,8 @@ pub struct UserLimits {
     pub chat_send: u32,
     pub upload: u32,
     pub messaging_api: u32,
+    /// Messages to the other people of a shared chat.
+    pub people_send: u32,
 }
 impl Default for UserLimits {
     fn default() -> Self {
@@ -181,6 +188,7 @@ impl Default for UserLimits {
             chat_send: 20,
             upload: 30,
             messaging_api: 60,
+            people_send: 20,
         }
     }
 }
@@ -273,11 +281,13 @@ impl RequestLimits {
             ("per_address_per_minute.password_reset", a.password_reset),
             ("per_address_per_minute.second_factor", a.second_factor),
             ("per_address_per_minute.passkey", a.passkey),
+            ("per_address_per_minute.invitation", a.invitation),
             ("per_address_per_minute.pairing", a.pairing),
             ("per_address_per_minute.api", a.api),
             ("per_user_per_minute.chat_send", u.chat_send),
             ("per_user_per_minute.upload", u.upload),
             ("per_user_per_minute.messaging_api", u.messaging_api),
+            ("per_user_per_minute.people_send", u.people_send),
             (
                 "pairing_failures_per_minute",
                 limits.pairing_failures_per_minute,
@@ -660,6 +670,7 @@ impl LoginAttempts {
             Admission::PasswordReset => caps.password_reset,
             Admission::SecondFactor => caps.second_factor,
             Admission::Passkey => caps.passkey,
+            Admission::Invitation => caps.invitation,
         } as usize;
         let per_account = kind == Admission::Login && !client.is_unspecified();
         if windows.count(&lane, now) >= cap || (per_account && windows.count(&account, now) >= 5) {
@@ -1288,6 +1299,8 @@ mod tests {
     fn request_limits_default_and_reject_out_of_range_values() {
         let defaults = RequestLimits::from_policy(&serde_json::json!({})).unwrap();
         assert_eq!(defaults.per_user_per_minute.chat_send, 20);
+        assert_eq!(defaults.per_user_per_minute.people_send, 20);
+        assert_eq!(defaults.per_address_per_minute.invitation, 30);
         assert_eq!(defaults.new_accounts_per_day, 50);
         assert_eq!(defaults.guests_per_address_per_day, 20);
         assert_eq!(defaults.guests_per_browser_per_day, 5);
@@ -1320,6 +1333,8 @@ mod tests {
         for section in [
             serde_json::json!([]),
             serde_json::json!({"per_user_per_minute":{"chat_send":0}}),
+            serde_json::json!({"per_user_per_minute":{"people_send":0}}),
+            serde_json::json!({"per_address_per_minute":{"invitation":0}}),
             serde_json::json!({"new_accounts_per_day":100001}),
             serde_json::json!({"guests_per_address_per_day":0}),
             serde_json::json!({"app_guests_per_day":100001}),

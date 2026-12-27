@@ -1815,6 +1815,7 @@ async fn run_rows_project_alike_from_a_view_with_or_without_its_requester() {
         agent_id: "shared_default".into(),
         kind: crate::shared_chat::AccessKind::Observer,
         viewer: webagent_chat::controls::Viewer::level("operator"),
+        history: webagent_access::chat_people::HistoryFrom::Whole,
     });
     let callers = [
         ("owner", app.clone()),

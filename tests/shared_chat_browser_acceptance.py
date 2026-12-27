@@ -35,77 +35,75 @@ def run(session_id, output):
     def visible(driver, selector):
         return wait(driver).until(EC.visibility_of_element_located((By.CSS_SELECTOR, selector)))
 
-    def login(driver, prefix, route):
-        driver.get(origin + route)
-        visible(driver, '[data-private-access-reveal]')
-        reveal = driver.find_elements(By.CSS_SELECTOR, '[data-private-access-reveal]')
-        if reveal and reveal[0].is_displayed():
-            reveal[0].click()
+    def login(driver, prefix, route=None):
+        if route:
+            driver.get(origin + route)
+            visible(driver, '[data-private-access-reveal]')
+        reveal = wait(driver).until(EC.presence_of_element_located((By.CSS_SELECTOR, '[data-private-access-reveal]')))
+        if reveal.is_displayed():
+            reveal.click()
         user = visible(driver, '#login-username')
         user.send_keys(os.environ[prefix + '_USER'])
         driver.find_element(By.CSS_SELECTOR, '#login-password').send_keys(os.environ[prefix + '_PASSWORD'])
         driver.find_element(By.CSS_SELECTOR, '#login-submit').click()
-        wait(driver).until(lambda d: not d.find_element(By.CSS_SELECTOR, '#app').get_attribute('hidden'))
+        wait(driver).until(EC.staleness_of(user))
 
     def control(driver, name):
-        return visible(driver, '[data-header-control="' + name + '"]')
+        return visible(driver, '[data-chat-control="' + name + '"]')
+
+    def button(scope, label):
+        return wait(scope).until(EC.element_to_be_clickable((By.XPATH, '//button[normalize-space(.)="' + label + '"]')))
 
     try:
         owner = browser()
         login(owner, 'V3_CHAT_OWNER', '/app?session_id=' + session_id)
-        active = control(owner, 'agent_active')
-        wait(owner).until(lambda d: active.is_enabled())
-        if active.get_attribute('aria-pressed') == 'true':
-            active.click()
-        wait(owner).until(lambda d: control(d, 'agent_active').get_attribute('aria-pressed') == 'false')
         control(owner, 'share').click()
-        dialog = visible(owner, '.v3-shared-chat-panel')
-        wait(owner).until(EC.element_to_be_clickable((By.XPATH, "//section[contains(@class, 'v3-shared-chat-panel')]/button[normalize-space(.)='Create invitation']"))).click()
-        link = visible(owner, 'input[aria-label="Single-use invitation link"]').get_attribute('value')
-        panel_rect = owner.find_element(By.CSS_SELECTOR, '#chat-panel').rect
-        assert dialog.rect['y'] + dialog.rect['height'] <= panel_rect['y'] + panel_rect['height'] + 1
-        wait(owner).until(EC.presence_of_element_located((By.XPATH, "//section[contains(@class, 'v3-shared-chat-panel')]/button[normalize-space(.)='Close']"))).click()
-        wait(owner).until(EC.invisibility_of_element_located((By.CSS_SELECTOR, '.v3-shared-chat-panel')))
+        panel = visible(owner, '[role="dialog"][aria-label="Share this chat"]')
+        button(owner, 'Create link').click()
+        link = visible(owner, 'input[aria-label="Link to this chat"]').get_attribute('value')
+        panel.find_element(By.CSS_SELECTOR, 'button[aria-label="Close"]').click()
+        wait(owner).until(EC.invisibility_of_element_located((By.CSS_SELECTOR, '.chat-people-panel')))
         assert control(owner, 'share').get_attribute('aria-expanded') == 'false'
-        assert link.startswith(origin + '/app?chat_invite=')
+        assert link.startswith(origin + '/app#/join/')
 
+        # The link opens the join page signed out; signing in keeps the invitation.
         joined = browser()
-        login(joined, 'V3_CHAT_JOIN', link[len(origin):])
-        wait(joined).until(lambda d: 'chat_invite=' not in d.current_url and 'session_id=' + session_id in d.current_url)
-        wait(joined).until(lambda d: control(d, 'agent_active').get_attribute('aria-pressed') == 'false')
-        assert visible(joined, '#chat-input').is_enabled()
-        sentinel = 'Shared chat browser acceptance: human conversation while inactive.'
-        visible(joined, '#chat-input').send_keys(sentinel)
-        visible(joined, '#chat-send').click()
-        wait(owner).until(lambda d: sentinel in visible(d, '#chat-messages-inner').text)
-        wait(joined).until(lambda d: sentinel in visible(d, '#chat-messages-inner').text)
-        assert control(owner, 'agent_active').get_attribute('aria-pressed') == 'false'
-        bubble = next(row for row in owner.find_elements(By.CSS_SELECTOR, '.chat-bubble.user') if sentinel in row.text)
-        assert bubble.find_element(By.CSS_SELECTOR, '.label').text != 'You'
-        wait(owner).until(lambda d: 'joined this chat' in visible(d, '#chat-messages-inner').text)
-        control(joined, 'agent_active').click()
-        wait(owner).until(lambda d: control(d, 'agent_active').get_attribute('aria-pressed') == 'true')
+        joined.get(link)
+        visible(joined, '.join-card')
+        assert link.rsplit('/', 1)[1] not in joined.current_url, 'the token stayed in the address'
+        button(joined, 'Sign in').click()
+        login(joined, 'V3_CHAT_JOIN')
+        button(joined, 'Join chat').click()
+        wait(joined).until(lambda d: 'session_id=' + session_id in d.current_url)
+        sentinel = 'Shared chat browser acceptance: a message between people.'
+        for driver in (joined, owner):
+            wait(driver).until(EC.element_to_be_clickable((By.CSS_SELECTOR, '[data-chat-control="people"]'))).click()
+            visible(driver, '[role="dialog"][aria-label="People"]')
+        visible(joined, '.people-field').send_keys(sentinel)
+        joined.find_element(By.CSS_SELECTOR, '.people-write .btn').click()
+        for driver in (joined, owner):
+            wait(driver).until(lambda d: sentinel in visible(d, '.people-messages').text)
+        assert 'joined' in visible(owner, '.people-line').text
         owner.refresh()
-        wait(owner).until(lambda d: control(d, 'agent_active').get_attribute('aria-pressed') == 'true')
+        control(owner, 'people')
         assert 'session_id=' + session_id in owner.current_url
-        wait(owner).until(lambda d: sentinel in visible(d, '#chat-messages-inner').text)
+        assert sentinel not in visible(owner, '#chat-messages').text, 'the agent chat holds no message between people'
 
         if os.environ.get('V3_CHAT_OBSERVER_USER'):
             observer = browser()
             login(observer, 'V3_CHAT_OBSERVER', '/app?session_id=' + session_id)
-            wait(observer).until(lambda d: visible(d, '#chat-input').get_attribute('readonly') is not None)
-            assert not control(observer, 'agent_active').is_enabled()
-            assert not control(observer, 'share').is_enabled()
-            send = observer.find_element(By.CSS_SELECTOR, '#chat-send')
-            assert not send.is_displayed() or not send.is_enabled()
+            control(observer, 'people').click()
+            visible(observer, '.people-list')
+            assert not observer.find_element(By.CSS_SELECTOR, '.people-talk').is_displayed()
+            assert not any(item.is_displayed() for item in observer.find_elements(By.CSS_SELECTOR, '[data-chat-control="share"]'))
 
         output.mkdir(parents=True, exist_ok=True)
         owner.save_screenshot(str(output / 'shared-chat-desktop.png'))
         joined.set_window_size(390, 844)
         joined.refresh()
-        wait(joined).until(lambda d: control(d, 'agent_active').is_displayed())
+        wait(joined).until(lambda d: control(d, 'people').is_displayed())
         joined.save_screenshot(str(output / 'shared-chat-mobile.png'))
-        print('PASS: invitation, full shared transcript, attribution-visible message, shared mode persistence, and mobile controls')
+        print('PASS: invitation link, join page, People messages, reload, and mobile controls')
     finally:
         for driver in drivers:
             driver.quit()

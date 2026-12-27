@@ -82,7 +82,8 @@ async fn count(app: &App, key: String, cap: u32, what: &str) -> Option<Response>
     Some(too_many(wait, what))
 }
 
-/// The per-user cap a signed-in request falls under: chat sends and uploads.
+/// The per-user cap a signed-in request falls under: chat sends, messages to the people of a chat
+/// and uploads.
 pub fn user_lane(method: &axum::http::Method, path: &str) -> Option<&'static str> {
     if method != axum::http::Method::POST {
         return None;
@@ -90,6 +91,7 @@ pub fn user_lane(method: &axum::http::Method, path: &str) -> Option<&'static str
     let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
     match parts.as_slice() {
         ["messages"] | ["sessions", _, "messages"] => Some("chat_send"),
+        ["sessions", _, "people-messages"] => Some("people_send"),
         ["sessions", _, "attachments"] | ["sessions", _, "attachments", _, "describe"] => {
             Some("upload")
         }
@@ -109,6 +111,7 @@ pub async fn signed_in(
     let user = limits.per_user_per_minute;
     let (cap, what) = match lane {
         "chat_send" => (user.chat_send, "messages"),
+        "people_send" => (user.people_send, "messages"),
         _ => (user.upload, "uploads"),
     };
     count(app, format!("user:{lane}:{user_id}"), cap, what).await

@@ -20,6 +20,7 @@ import { _esc,_escAttr,_fmtTime,_formatRelativeTime,positionKebabPopup,icon,clau
 import { advanceDeleteBtn,resetDeleteBtn } from './delete-control.js';
 import { openStoragePanel,usedPercent } from './storage-panel.js';
 import { bindSessionMenu,openSessionMenu } from '../../../components/session-menu/session-menu.js';
+import { leaveChat } from '../../../chat/sharing/leave-chat.js';
 import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.js';
 import { loadViewerConfig,getColumns,getGutterConfig,getDataSources,getBreakpointRules,getHiddenColumns,getStickyTotalWidth,respHideClass } from './column-config.js';
 
@@ -1840,7 +1841,7 @@ function _toast(msg) {
   if (!msg) return;
   const toast = document.createElement('div');
   toast.textContent = msg;
-  toast.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--accent);color:#fff;padding:8px 18px;border-radius:8px;font-size:13px;font-weight:600;z-index:9999;';
+  toast.style.cssText = 'position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:var(--accent);color:var(--on-accent);padding:8px 18px;border-radius:8px;font-size:13px;font-weight:600;z-index:9999;';
   document.body.appendChild(toast);
   setTimeout(() => toast.remove(), 2500);
 }
@@ -1879,6 +1880,7 @@ function _sessionMenuActions(sess, tableRow) {
     archive: lifecycle('archive', 'Session archived'),
     unarchive: lifecycle('unarchive', 'Session unarchived'),
     delete: lifecycle('delete', 'Session deleted'),
+    leave: () => leaveChat(sid),
   };
 }
 
@@ -2805,6 +2807,10 @@ const initSessionsPage = startSessions;
     const cell=event.target.closest('.sessions-check-cell');if(cell&&['Enter',' '].includes(event.key)){event.preventDefault();_toggleCheck(cell);return;}
     const row=event.target.closest('tr[data-session-id]');if(row&&!event.target.closest('button,input,[role="button"]')&&event.key==='Enter')_onRowClick(event);
   });
+  // Leaving a chat (chat/sharing/leave-chat.js) ends here: said once, now or when the page opens.
+  const saidLeft=()=>{if(!window.__webagentLeftChat)return;window.__webagentLeftChat=false;_toast('You left the chat.');};
+  _listen(window,'v3-chat-left',()=>{saidLeft();void _loadAndRender('mutation');});
   startSessions();
+  saidLeft();
   return {refresh:()=>_loadAndRender('mutation'),destroy(){disposed=true;++loadGeneration;++searchGeneration;stopSessions();abort.abort();for(const id of timers)window.clearTimeout(id);for(const id of intervals)window.clearInterval(id);for(const observer of observers)observer.disconnect();_closeSessionRowActions();_onResizeUp?.();host.replaceChildren();}};
 }

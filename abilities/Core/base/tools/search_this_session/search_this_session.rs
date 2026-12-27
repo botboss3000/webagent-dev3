@@ -80,7 +80,7 @@ pub(super) async fn run(host: &dyn NativeHost, sid: &str, args: &Value) -> Resul
     let mut complete = false;
     while rows.len() < SEARCH_ROWS {
         let page = host
-            .model_chat_page(host.store(), sid, after, SEARCH_PAGE)
+            .model_chat_page(host.store(), sid, after, SEARCH_PAGE, host.actor())
             .await
             .context("Current-session chat unavailable")?;
         let messages = page["messages"]

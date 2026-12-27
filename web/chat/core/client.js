@@ -182,6 +182,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
         if(issues)issues.resolve('chat_sync',state.id);else clearNoticeFrom('chat-sync');
       } catch(error) {
         if (!valid(state)) return;
+        // Deleted, or no longer open to this reader: the browser keeps no copy of it either.
+        if (error?.status === 404) void forgetConversation(cacheUser(), state.id);
         issues?.fail('chat_sync',error,state.id);
         if (++state.failures === 4 && !issues) note("Couldn't sync chat history", 'chat-sync');
         // Keeps retrying with backoff capped at 30 s, so the sync notice clears once the server answers again.
@@ -278,7 +280,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
         lookChanged({version: look.look_version, scope: look.scope, live_update: state.liveUpdate});
       } catch { /* an unreadable frame is not a reason to drop the stream */ }
     });
-    source.addEventListener('session_updated', event => { if (valid(state)) {try {const summary=JSON.parse(event.data).session,activitySeq=JSON.parse(event.data).activity_seq;if(Number.isSafeInteger(activitySeq))announceActivity({session_id:state.id,seq:activitySeq});if((summary?.history_revision||0)>state.historyRevision)state.historyChanged=true;metadataChanged(summary);if((JSON.parse(event.data).app_view_revision||0)>state.appViewRevision||(JSON.parse(event.data).component_revision||0)>state.componentRevision)void recover(state);} catch {metadataChanged();}} });
+    source.addEventListener('session_updated', event => { if (valid(state)) {try {const summary=JSON.parse(event.data).session,activitySeq=JSON.parse(event.data).activity_seq;if(Number.isSafeInteger(activitySeq))announceActivity({session_id:state.id,seq:activitySeq});if((summary?.history_revision||0)>state.historyRevision)state.historyChanged=true;metadataChanged(summary,JSON.parse(event.data).people,JSON.parse(event.data).withdrawn);if((JSON.parse(event.data).app_view_revision||0)>state.appViewRevision||(JSON.parse(event.data).component_revision||0)>state.componentRevision)void recover(state);} catch {metadataChanged();}} });
     // Validates each SSE payload; rendering/parse failures trigger snapshot recovery.
     source.onmessage = event => {
       if (!valid(state)||state.historyChanged) return;
@@ -354,10 +356,18 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     invite:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/invitations','POST',body),
     /** Revokes one invitation belonging to the session. */
     revokeInvite:(id,invite,body)=>request('/sessions/'+encodeURIComponent(id)+'/invitations/'+encodeURIComponent(invite),'DELETE',body),
-    /** Redeems an invitation using the supplied token. */
-    redeemInvite:body=>request('/chat-invitations/redeem','POST',body),
-    /** Updates the caller participation state for a session. */
-    participation:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/participation','PUT',body),
+    /** One open link's token, made again for copying. */
+    inviteLink:(id,invite)=>request('/sessions/'+encodeURIComponent(id)+'/invitations/'+encodeURIComponent(invite)+'/link','POST',{}),
+    /** Lets the people who joined make links too, or stops that. */
+    peopleInvite:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/people-invite','PUT',body),
+    /** Takes `user` out of the chat; one's own id leaves it. */
+    removePerson:(id,user)=>request('/sessions/'+encodeURIComponent(id)+'/people/'+encodeURIComponent(user),'DELETE'),
+    /** The people's own messages: the newest page, or the one `{after}` or `{before}` a seq. */
+    peopleMessages:(id,place={})=>request('/sessions/'+encodeURIComponent(id)+'/people-messages?'+new URLSearchParams({...place,limit:50})),
+    /** Writes one message to the people in the chat; the agent never reads it. */
+    writePeople:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/people-messages','POST',body),
+    /** Marks the people's messages up to `seq` as read. */
+    readPeople:(id,seq)=>request('/sessions/'+encodeURIComponent(id)+'/people-messages/read','POST',{seq}),
     /** Requests assistance for the selected session. */
     help:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/help','POST',body),
     /** Cancels the caller outstanding assistance request. */

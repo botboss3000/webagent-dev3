@@ -1,12 +1,12 @@
 ---
 status: living
-covers: crates/modules/access/src/chat_people.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, web/chat/sharing/sharing.js, web/pages/agent/identity/shared-chat.js
-summary: Chats with several people - who may decide, stop and answer what, each person's own choices, the people record, Auto, who is speaking, leaving and removal
+covers: crates/modules/access/src/chat_people.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/identity/shared-chat.js
+summary: Chats with several people - links and joining, seeing the whole chat or only from joining, tools that are not for joined people, who may decide, stop and answer what, People messages, the people record, Auto, who is speaking, leaving and removal, limits
 ---
 
 # Shared conversations
 
-A chat belongs to one person, its owner. Others come in by a single-use invitation of the owner,
+A chat belongs to one person, its owner. Others come in by a link ("Links and joining" below),
 or as staff of the agent (its operators), where the agent's sharing policy allows it. Work in the chat always runs on
 the owner's conversation; the person who asked for a run is its requester, and the run has that
 person's access, mode, model and abilities.
@@ -26,8 +26,13 @@ A chat nobody else ever joined behaves as if none of this existed.
 | Answer or dismiss a panel the agent showed | any | the ones made for their run | no |
 | Answer a build auditor's card; clear, stop or cancel a broker task, or audit it again | yes | no | no |
 | Set the mode, model and abilities | for their own requests | for their own requests | for their own requests |
-| Switch the agent on or off, invite, revoke invitations, take someone out, see background work, stop everything | yes | no | no |
+| Make links | yes | while the owner allows it, not staff | while the owner allows it, not staff |
+| Turn off a link or copy it again | any link | the links they made | the links they made |
+| Say whether joined people may make links, take someone out, compact the chat, see background work, stop everything | yes | no | no |
+| Write and read People messages | yes | yes | yes, not somebody who only looks in |
 | Leave | no | yes | yes |
+
+There is no switch that turns the agent off in a chat: every message to the agent may start a run.
 
 Observers (an agent that lets its administrators read chats) see the chat without private details and change nothing.
 
@@ -41,8 +46,9 @@ Observers (an agent that lets its administrators read chats) see the chat withou
   that stays recorded on the run. A joined person who types a stop word stops their own run; with none
   running the word is an ordinary message.
 - **Waiting messages.** `DELETE /sessions/{sid}/queued/{message_id}` (the message's `run_id`) takes
-  one back: 404 once it became a run, 403 for someone else's.
-
+  one back: 404 once it became a run, 403 for someone else's. The message stays in the chat for everyone,
+  marked "Taken back - the agent didn't read it" (`withdrawn` in its record), and never reaches the agent.
+  Messages withdrawn because their writer left or was taken out get the same mark.
 - **Results that come later.** The result of a background call, a build or an answered request belongs to
   the person whose run it came from (`deliver_notices`). It starts a run of that person, with their access,
   mode and limits, behind the messages already waiting; for a request it goes on with the steps and time of the
@@ -51,14 +57,111 @@ Observers (an agent that lets its administrators read chats) see the chat withou
 - **Other chats.** The agent's cross-chat tools refuse a shared chat, as sender and as target, so nothing
   others wrote reaches the owner's private chats that way.
 
+## Links and joining
+
+The header's **Share** button (shown to whoever may make links) opens the Share panel. A link is one of
+these, chosen when it is made (`POST /sessions/{sid}/invitations`):
+
+- **Who:** one person, or a group up to a number of joins.
+- **What they see:** the whole chat, or only from when they join. Somebody who themselves sees only from joining can
+  give no more than that.
+- **How long:** the panel offers 1 hour, 24 hours and 7 days; the server takes at most 30 days.
+
+At most `open_links_per_chat` links are open at once (409 past it). Only a hash of the link's token is stored; the token is
+made again from the link's own record when its maker or the owner copies it (`POST …/invitations/{id}/link`). The owner sees
+every link, others only their own, never a token in a list. "Joined people can invite too"
+(`PUT /sessions/{sid}/people-invite`, the owner, off by default) lets joined people make links; turning it off
+turns their links off. Turning a link off leaves in the chat whoever already joined.
+
+**The link** is `/app#/join/<token>`. The page (`web/pages/join/join.js`) opens before the app does. It takes the token out of the
+address at once and keeps it for this browser tab until the person joined or said no, so a reload or a sign-in keeps it. An
+address of the older kind, `/app?chat_invite=…`, opens the same page. `POST /chat-invitations/preview` tells it who invites, the
+agent's name and picture, whether the whole chat is shown and whether a guest may join; never the chat's title, its id or who is in it.
+Then the person joins (`POST /chat-invitations/redeem`), signs in first, or continues as a guest with a name
+([guest-accounts.md](guest-accounts.md), "Guests from a chat link"). Guests may join only while the agent takes visitors
+(Visitors chosen under Members and access) and its owner's plan includes public visitors, because the join page is in the app. Otherwise the page offers signing in only.
+"Guests" below says what happens to a guest who already joined.
+
+- Every link that does not work (unknown, turned off, expired, used up, its maker gone or no longer allowed, sharing off, the chat full or gone)
+  gets the same 404, "This link doesn't work any more". Only somebody who may not use the agent hears that instead (403).
+- The maker is checked again at each join: still in the chat, still allowed to invite, and giving no more than they see.
+- Joins are counted in one transaction, so a group link never lets in more than its number. Opening a link again, the owner's
+  own look at it, and somebody already in the chat use up no place and change nothing about what they see.
+- A link lets in somebody without a relationship to the agent, or whose only relationship is that they once signed in to it.
+  It never lets in a person who left the agent or is blocked there, nor a guest who was removed from it (`invitation_admits`).
+  Removing somebody with an account only puts them back to the Member level everyone with an account has.
+- Looking at a link and becoming a guest through one share a limit per address
+  (`request_limits.per_address_per_minute.invitation`), dead links included.
+- A file attached but not sent yet belongs to the person who attached it: the others neither see nor remove it. The text description
+  of a picture is made only for the chat owner's own files, because it calls a model outside each person's limits.
+- The open page asks regularly who is in the chat. Only a refusal ("not found") makes it leave the chat; a busy server answers 503 and
+  the chat stays on screen.
+
+## Seeing only from joining
+
+A person who joined "only from when they join" has a starting point in the chat: their own "joined" line
+(`history_from` in the people record). For them the earlier part does not exist, on the page and for the agent:
+
+- **On the page.** The snapshot, older messages, the live stream, runs, waiting messages, panels, files and
+  actions start there; anything of the earlier part answers 404. The chat is called "Chat with <the owner's name>" for them, since a title can give away the
+  subject; push notices too. The task list, the issues panel, the chat's build tasks from before and its use are left out, and changing
+  something that belongs to the whole chat is refused (403).
+- **For the agent.** A run they asked for gets the messages from their starting point on, without the saved summaries, notes and task list of
+  the whole chat, and its search and file reading stop there. The message review reads only their part too. A note for the agent about the earlier
+  part waits for the next writer who sees the whole chat.
+- **More or less later.** Joining again with a link to the whole chat removes the starting point. Joining again with a from-joining link sets a new, later one.
+- The owner and staff always see the whole chat. A starting point that cannot be read shows nothing.
+
+## Tools that are not for joined people
+
+Some tools read or change what belongs to the owner: their files, the exact history behind a summary, other accounts. They are left out for everybody
+but the owner, staff who look in included. Those that reach the chat's earlier part (task list, background
+calls, sandbox and workspace files, browser, terminal, scripts and others) are also left out for from-joining
+people. This comes before every other rule: the tool is not offered and no approval is asked; a call to one
+is refused with "This is not available to people who joined this chat." The two lists are
+`OWNER_ONLY_TOOLS` and `EARLIER_PART_TOOLS` in `crates/modules/access/src/authority.rs`. A new tool must be put
+in one of them or among the reviewed ones: `every_tool_is_reviewed_for_people_who_joined` fails until it is.
+
+## The saved context stays the owner's
+
+A run of somebody else may fold its own history when it grows too long, but it never writes the chat's saved summary, its notes or
+the recall segments; background folds of theirs are kept apart. Only the owner's runs do, and only
+the owner may compact by hand ([compaction.md](compaction.md)).
+
+## People messages
+
+The header's **People** button opens a panel where the people in the chat write to each other and see who is in it. The
+button shows once the chat is shared, with the number of unread messages. The agent never reads these messages: they start no run, enter
+no model call, search, summary, recall, fork or message review, and send no notification.
+
+`GET` and `POST /sessions/{sid}/people-messages`, and `…/read` for the read mark, are for the owner, joined people and staff
+who joined; everyone else gets 404. Joining, leaving and removal each add a line. A from-joining person sees the messages from
+their own latest joining on. They are kept sealed in the owner's database (`people_messages`, `people_reads`), the newest
+`people_messages_kept` per chat, and go with the chat. The live stream carries only that something is new
+(`people: {revision, last_seq}`), never the text. Each person may send
+`request_limits.per_user_per_minute.people_send` a minute.
+
+## Settings
+
+`config/chat/shared-chats.json` holds the limits: `group_link_default` (10) and `group_link_max` (50) joins of a group link,
+`open_links_per_chat` (20), `people_per_chat` (200), `people_message_characters` (4,000) and `people_messages_kept`
+(2,000). The file is read at each use; one that cannot be read means these defaults. The two request limits,
+`per_address_per_minute.invitation` (30) and `per_user_per_minute.people_send` (20), are in `request_limits` of
+`config/access/policy.json`.
+
+**Going back to an older version:** a version from before these two keys refuses all of `request_limits` when it finds them and works
+with its built-in limits instead. Take both keys out of the file first.
+
 ## The people record
 
-The owner's session record holds `people`: `{"revision", "members": {"<user id>": {"name", "role",
-"state", "wrote"}}}`, with role `owner`, `staff` or `joined` and state `joined`, `left` or
-`removed`. It exists only once someone other than the owner came in or wrote. The chat counts as
+The owner's session record holds `people`: `{"revision", "invite", "members": {"<user id>": {"name", "role",
+"state", "wrote", "history_from", "guest"}}}`, with role `owner`, `staff` or `joined` and state `joined`, `left` or
+`removed`. `invite` says that joined people may make links, `history_from` is the starting point of somebody who sees
+only from joining, and `guest` marks a guest; these three stand there only when they apply. The record
+exists only once someone other than the owner came in or wrote, or the owner let joined people invite. The chat counts as
 **shared** (`chat_people::others_involved`) while anyone else is in it, and stays so when someone who
 wrote has gone, because the agent still reads what they wrote. A record that cannot be read counts
-as shared. A fork keeps the owner and those who wrote.
+as shared. A fork keeps the owner and those who wrote, without starting points and without the permission to invite.
 
 ## Each person's own mode, model and abilities
 
@@ -90,7 +193,8 @@ line on top of the text the model reads (`runtime/speakers.rs`):
 - `[Message from "Ana", who joined this chat]`
 - `[Message from "Ana", staff]`
 
-The page shows the message as typed. Names are put in quotes on one line without quote or control
+A guest's name is followed by `(guest)` there, on the page and in the lines of the chat, because guests choose their own
+name. The page shows the message as typed, other people's on the left with their name. Names are put in quotes on one line without quote or control
 characters, and text that imitates the line is changed to `[Quoted: message from …`, so only the
 server can name a writer. Messages from before are not rewritten. Each call of such a chat also
 carries one line for that call only: a message without the label is the owner's, except a background report,
@@ -104,19 +208,33 @@ keep who said what. Messages from outside agents, automations and other chats ke
 `DELETE /sessions/{sid}/people/{user}`: the owner takes someone out, or a person leaves. Their access
 ends first; then their runs and the background calls these left going stop (a broker job goes on, without
 waking the agent), and their waiting messages and a message under review are
-withdrawn. A message sent at the same moment is checked again where it is admitted. Joining, leaving and removal each write one line in the chat. Removing someone also revokes the
-invitations not used yet, and an old invitation does not let anyone back in.
+withdrawn. A message sent at the same moment is checked again where it is admitted. Joining, leaving and removal each write one line in the chat. Removing someone also turns off every open
+link of the chat; somebody who leaves takes the links they made with them. A one-person link does not work again
+after its person left; a group link does while it is open. A guest whose account was deleted is recorded as gone at the next change of the
+people, without a line.
+
+People leave from the People panel, the chat's menu or All sessions, where the chats a person joined stand among
+their own.
 
 "Allow sharing chats" (agent, Identity, Shared conversations) is checked at every access: while it is off, people
 who joined cannot open the chat or go on working in it, and they can again when it is on. Before it goes off, the
 page says how many people in how many chats lose access (`GET /agents/{id}/shared-people`, counts
 only, staff only).
 
+## Known limits
+
+- A guest who later creates an account stays marked as a guest in a chat until they join it again.
+- Somebody who leaves and joins again with a from-joining link no longer sees their own earlier messages.
+- The agent still knows the whole chat when it answers the owner, so such an answer can mention earlier things to
+  a from-joining person. The Share panel says so.
+- An administrator's agent with the raw database tools can read People messages in the database; no ordinary tool, search or
+  summary does.
+- The task list, tracker issues, the chat's issues panel and its use are hidden completely from from-joining people,
+  not only their earlier part.
+- A picture attached by somebody who joined gets no text description; the file itself still goes with their message.
+
 ## Planned
 
-- **Release 2 (planned):** group links with a join limit, a choice between the whole history and from
-  joining on, a join page that also takes guests, a list of the people with their names, a separate place
-  for people to write to each other, and no agent on/off switch.
 - **Release 3 (planned):** help requests that reach staff, a list of the chats staff may join, and the
   user sending staff away.
 - **Release 4 (planned):** the same in the website widget.

@@ -18,10 +18,15 @@ test('old tab links map to the new routes', () => {
   assert.equal(at('?tab=unknown').hash, '');
 });
 
-test('a session id and an invitation are carried, a malformed id is dropped', () => {
-  assert.deepEqual(at('?session_id=24e7e508-ff12-4dd1-94a6-55e586897b46'), { hash: '', sessionId: '24e7e508-ff12-4dd1-94a6-55e586897b46', invite: '' });
+test('a session id is carried, a malformed id is dropped', () => {
+  assert.deepEqual(at('?session_id=24e7e508-ff12-4dd1-94a6-55e586897b46'), { hash: '', sessionId: '24e7e508-ff12-4dd1-94a6-55e586897b46' });
   assert.equal(at('?session_id=../x').sessionId, '');
-  assert.equal(at('?chat_invite=tok').invite, 'tok');
+});
+
+test('an old invitation link opens the join page on a phone and on a computer', () => {
+  assert.deepEqual(at('?chat_invite=T'), { hash: '#/join/T', sessionId: '' });
+  assert.equal(at('?chat_invite=a%2Fb&tab=builds&session_id=24e7e508-ff12-4dd1-94a6-55e586897b46').hash, '#/join/a%2Fb');
+  for (const narrow of [true, false]) assert.equal(startHash({ legacy: at('?chat_invite=T'), hash: '#/chat', narrow }), '#/join/T');
 });
 
 test('the first page: a phone link with a session opens its chat, desktop shows the list beside the column', () => {

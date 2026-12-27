@@ -3,6 +3,8 @@ use anyhow::bail;
 use anyhow::Result;
 use serde_json::{json, Value};
 use webagent_accounts_host::AccountsStore;
+use webagent_chat::shared::{Invitation, NewLink};
+use webagent_chat::shared_settings::{Settings, FILE};
 use webagent_host_core::StoreCore;
 use webagent_storage_host::StorageStore;
 
@@ -11,6 +13,21 @@ fn directory_repository(
     store: &StorageStore,
 ) -> webagent_chat::shared::DirectoryRepository<'_, StoreCore> {
     webagent_chat::shared::DirectoryRepository::new(&store.app_pool, &store.core)
+}
+
+/// The live shared-chat numbers (`config/chat/shared-chats.json`), or the defaults when the file
+/// cannot be read (logged once per process; `--validate-assets` refuses an invalid file at release).
+pub fn settings() -> Settings {
+    const FILE_LIMIT: u64 = 64 * 1024;
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    webagent_configuration::live::parsed(FILE, FILE_LIMIT, Settings::parse).unwrap_or_else(
+        |error| {
+            WARNED.call_once(|| {
+                tracing::warn!(%error, "Shared chat settings unreadable; using the defaults");
+            });
+            Settings::default()
+        },
+    )
 }
 
 /// The app-plane shared-session directory, invites and help requests. Methods on the storage handle; import the trait to call them on `Store`.
@@ -43,8 +60,13 @@ pub trait SharedChatStore {
         &'a self,
         sid: &'a str,
         user: &'a str,
-        revoke_invites: bool,
+        revoke_all: bool,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a;
+    /// The chats of `owner` that somebody else has joined.
+    fn shared_joined_chats<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> impl std::future::Future<Output = Result<std::collections::HashSet<String>>> + Send + 'a;
     /// (people, chats): who loses access when `agent` stops sharing chats.
     fn shared_people_of_agent<'a>(
         &'a self,
@@ -73,30 +95,57 @@ pub trait SharedChatStore {
         owner: &'a str,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
+    /// Makes a link within the chat's number of open links; see `DirectoryRepository::invite_issue`.
     fn shared_invite_issue<'a>(
         &'a self,
         sid: &'a str,
         issuer: &'a str,
-        request: &'a str,
-        ttl: u64,
+        link: &'a NewLink<'a>,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
+    /// (who made it, token) of a link that still lets somebody in, made again from its row.
+    fn shared_invite_token<'a>(
+        &'a self,
+        sid: &'a str,
+        id: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<(String, String)>>> + Send + 'a;
+    /// The chat's links without tokens; `issuer`: only theirs.
     fn shared_invites<'a>(
         &'a self,
         sid: &'a str,
+        issuer: Option<&'a str>,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a;
-    fn shared_invite_session<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a;
     fn shared_invite_redeem<'a>(
         &'a self,
         token: &'a str,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<(String, bool)>> + Send + 'a;
+    /// Turns a link off; `issuer`: only if they made it. False when there is no such link.
     fn shared_invite_revoke<'a>(
         &'a self,
         sid: &'a str,
         id: &'a str,
+        issuer: Option<&'a str>,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a;
+    /// Turns off every link of the chat that `owner` did not make.
+    fn shared_revoke_invites_of_others<'a>(
+        &'a self,
+        sid: &'a str,
+        owner: &'a str,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
+    /// Deletes a deleted chat's people, links and audit rows; repeatable.
+    fn shared_forget_chat<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
+    /// The chats of others `user` is in: session id, owner, agent and when they joined.
+    fn shared_joined_by<'a>(
+        &'a self,
+        user: &'a str,
+    ) -> impl std::future::Future<Output = Result<Vec<(String, String, String, i64)>>> + Send + 'a;
+    /// Takes a deleted account out of every chat it joined; repeatable.
+    fn shared_forget_person<'a>(
+        &'a self,
+        user: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
     fn shared_observe_audit<'a>(
         &'a self,
@@ -112,11 +161,13 @@ pub trait SharedChatStore {
         asked_by_run: Option<&'a str>,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
 
+    /// The link `user` (empty: somebody not signed in) may use; see
+    /// `DirectoryRepository::invite_session_for`. No place is taken.
     fn shared_invite_session_for<'a>(
         &'a self,
         token: &'a str,
         user: &'a str,
-    ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a;
+    ) -> impl std::future::Future<Output = Result<Option<Invitation>>> + Send + 'a;
 }
 
 impl SharedChatStore for StorageStore {
@@ -163,13 +214,22 @@ impl SharedChatStore for StorageStore {
         &'a self,
         sid: &'a str,
         user: &'a str,
-        revoke_invites: bool,
+        revoke_all: bool,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
         webagent_boundary::future(async move {
             directory_repository(self)
-                .leave(sid, user, revoke_invites)
+                .leave(sid, user, revoke_all)
                 .await
         })
+    }
+    fn shared_joined_chats<'a>(
+        &'a self,
+        owner: &'a str,
+    ) -> impl std::future::Future<Output = Result<std::collections::HashSet<String>>> + Send + 'a
+    {
+        webagent_boundary::future(
+            async move { directory_repository(self).joined_chats(owner).await },
+        )
     }
     fn shared_people_of_agent<'a>(
         &'a self,
@@ -232,28 +292,39 @@ impl SharedChatStore for StorageStore {
         &'a self,
         sid: &'a str,
         issuer: &'a str,
-        request: &'a str,
-        ttl: u64,
+        link: &'a NewLink<'a>,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         webagent_boundary::future(async move {
             directory_repository(self)
-                .invite_issue(sid, issuer, request, ttl, webagent_host_core::now())
+                .invite_issue(
+                    sid,
+                    issuer,
+                    link,
+                    settings().open_links_per_chat,
+                    webagent_host_core::now(),
+                )
+                .await
+        })
+    }
+    fn shared_invite_token<'a>(
+        &'a self,
+        sid: &'a str,
+        id: &'a str,
+    ) -> impl std::future::Future<Output = Result<Option<(String, String)>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            directory_repository(self)
+                .invite_token(sid, id, webagent_host_core::now())
                 .await
         })
     }
     fn shared_invites<'a>(
         &'a self,
         sid: &'a str,
+        issuer: Option<&'a str>,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        webagent_boundary::future(async move { directory_repository(self).invites(sid).await })
-    }
-    fn shared_invite_session<'a>(
-        &'a self,
-        token: &'a str,
-    ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a {
         webagent_boundary::future(async move {
             directory_repository(self)
-                .invite_session(token, webagent_host_core::now())
+                .invites(sid, issuer, webagent_host_core::now())
                 .await
         })
     }
@@ -263,8 +334,12 @@ impl SharedChatStore for StorageStore {
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<(String, bool)>> + Send + 'a {
         webagent_boundary::future(async move {
-            let directory = match self.shared_invite_session(token).await? {
-                Some(sid) => directory_repository(self).directory(&sid).await?,
+            let directory = match self.shared_invite_session_for(token, user).await? {
+                Some(link) => {
+                    directory_repository(self)
+                        .directory(&link.session_id)
+                        .await?
+                }
                 None => None,
             };
             if let Some(directory) = directory {
@@ -272,7 +347,12 @@ impl SharedChatStore for StorageStore {
                     .await?;
             }
             directory_repository(self)
-                .invite_redeem(token, user, webagent_host_core::now())
+                .invite_redeem(
+                    token,
+                    user,
+                    settings().people_per_chat,
+                    webagent_host_core::now(),
+                )
                 .await
         })
     }
@@ -280,9 +360,44 @@ impl SharedChatStore for StorageStore {
         &'a self,
         sid: &'a str,
         id: &'a str,
+        issuer: Option<&'a str>,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
+        webagent_boundary::future(async move {
+            directory_repository(self)
+                .invite_revoke(sid, id, issuer)
+                .await
+        })
+    }
+    fn shared_revoke_invites_of_others<'a>(
+        &'a self,
+        sid: &'a str,
+        owner: &'a str,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        webagent_boundary::future(async move {
+            directory_repository(self)
+                .revoke_invites_of_others(sid, owner)
+                .await
+        })
+    }
+    fn shared_forget_chat<'a>(
+        &'a self,
+        sid: &'a str,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        webagent_boundary::future(async move { directory_repository(self).forget_chat(sid).await })
+    }
+    fn shared_joined_by<'a>(
+        &'a self,
+        user: &'a str,
+    ) -> impl std::future::Future<Output = Result<Vec<(String, String, String, i64)>>> + Send + 'a
+    {
+        webagent_boundary::future(async move { directory_repository(self).joined_by(user).await })
+    }
+    fn shared_forget_person<'a>(
+        &'a self,
+        user: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         webagent_boundary::future(
-            async move { directory_repository(self).invite_revoke(sid, id).await },
+            async move { directory_repository(self).forget_person(user).await },
         )
     }
     fn shared_observe_audit<'a>(
@@ -381,7 +496,7 @@ impl SharedChatStore for StorageStore {
         &'a self,
         token: &'a str,
         user: &'a str,
-    ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a {
+    ) -> impl std::future::Future<Output = Result<Option<Invitation>>> + Send + 'a {
         webagent_boundary::future(async move {
             directory_repository(self)
                 .invite_session_for(token, user, webagent_host_core::now())

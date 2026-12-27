@@ -12,6 +12,7 @@ pub mod messaging;
 pub mod naming;
 pub mod session;
 pub mod shared;
+pub mod shared_settings;
 pub mod task_list;
 
 use anyhow::Result;

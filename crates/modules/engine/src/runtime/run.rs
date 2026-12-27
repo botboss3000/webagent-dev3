@@ -1855,14 +1855,15 @@ impl<
         );
         app.save(run).await?;
         let sid = request.sid.to_owned();
-        let mut job = json!({"state":"running","plan":plan,"step":step,"summarizer":summarizer,
+        let fold_id = background_compaction::of_run(run, &sid, app.store.current_user_id());
+        let mut job = json!({"state":"running","session_id":sid,"plan":plan,"step":step,"summarizer":summarizer,
             "fork":bridge_fork,"fork_failures":request.fork_failures,
             "reason":reason,"model":selection.model,"entry_id":entry_id,
             "connection_owner_id":crate::usage_ledger::connection_owner(&token_run, &entry_id)});
         app.store
-            .put(&background_compaction::key(&sid), &job)
+            .put(&background_compaction::key(&fold_id), &job)
             .await?;
-        let done = background_compaction::register(&sid);
+        let done = background_compaction::register(&fold_id);
         let app = app.clone();
         let cancel = cancel.child_token();
         // A fork leaves the chat's harness session as it is.
@@ -1990,10 +1991,14 @@ impl<
                     job["error"] = json!(error.to_string());
                 }
             }
-            if let Err(error) = app.store.put(&background_compaction::key(&sid), &job).await {
+            if let Err(error) = app
+                .store
+                .put(&background_compaction::key(&fold_id), &job)
+                .await
+            {
                 eprintln!("Background summary result for session {sid} not saved: {error}");
             }
-            background_compaction::finish(&sid, done);
+            background_compaction::finish(&fold_id, done);
         });
         Ok(())
     }
@@ -2044,15 +2049,16 @@ impl<
         );
         app.save(run).await?;
         let sid = sid.to_owned();
-        let mut job = json!({"state":"running","plan":plan,"step":step,"summarizer":"compaction",
+        let fold_id = background_compaction::of_run(run, &sid, app.store.current_user_id());
+        let mut job = json!({"state":"running","session_id":sid,"plan":plan,"step":step,"summarizer":"compaction",
             "fork":false,"reason":reason,"model":running.selection.model,
             "entry_id":running.entry_id,
             "connection_owner_id":
                 crate::usage_ledger::connection_owner(&running.run, &running.entry_id)});
         app.store
-            .put(&background_compaction::key(&sid), &job)
+            .put(&background_compaction::key(&fold_id), &job)
             .await?;
-        let done = background_compaction::register(&sid);
+        let done = background_compaction::register(&fold_id);
         let app = app.clone();
         let cancel = cancel.child_token();
         let config = config.clone();
@@ -2108,10 +2114,14 @@ impl<
                     job["error"] = json!(error.to_string());
                 }
             }
-            if let Err(error) = app.store.put(&background_compaction::key(&sid), &job).await {
+            if let Err(error) = app
+                .store
+                .put(&background_compaction::key(&fold_id), &job)
+                .await
+            {
                 eprintln!("Chunked summary result for session {sid} not saved: {error}");
             }
-            background_compaction::finish(&sid, done);
+            background_compaction::finish(&fold_id, done);
         });
         Ok(())
     }
@@ -2895,7 +2905,7 @@ impl<
         webagent_issue_reporting::system::note_work_owner(
             webagent_issue_reporting::system::run_owner(&run),
         );
-        run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
+        run["task_off"] = json!(task_list_off(&visibility, &access));
         Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
         Self::task_gate(&app, &run, &sid, &id, &name, &visibility).await?;
         if effective.permission != access::Permission::Off && H::messaging_owns(&name) {
@@ -3826,6 +3836,7 @@ impl<
                 .as_str()
                 .expect("a run has a session id")
                 .to_owned();
+            let fold_id = background_compaction::of_run(&run, &sid, app.store.current_user_id());
             // LOOP-CPU step counters: one more step preparation (counters only).
             super::step_counters::note(super::step_counters::Event::Preparation);
             hold.mark(super::step_counters::Part::Checks);
@@ -4107,7 +4118,7 @@ impl<
                         || access.principal.role == access::Role::Guest
                         || run["task_admin"] != true
                 );
-                run["task_off"] = json!(!ability_on(&visibility, "task_progress", true));
+                run["task_off"] = json!(task_list_off(&visibility, &access));
                 Box::pin(Self::improvement_flush(&app, &mut run, &sid)).await;
                 // Read-only window: schemas, gating and guidance are built from reads, and the
                 // skill guidance read retries (sleeps) without the gate. The dispatch fence
@@ -4973,11 +4984,11 @@ impl<
                 } else {
                     compaction_config.clone()
                 };
-                let job_key = background_compaction::key(&sid);
+                let job_key = background_compaction::key(&fold_id);
                 let mut job = app.store.get(&job_key).await?.unwrap_or(Value::Null);
                 // A job this process does not run was cut off by a restart; record it and let
                 // the trigger plan a fresh one. A failed job never stops the run.
-                if job["state"] == "running" && background_compaction::running(&sid).is_none() {
+                if job["state"] == "running" && background_compaction::running(&fold_id).is_none() {
                     job["state"] = json!("failed");
                     job["error"] = json!("Background summary interrupted by a restart");
                 }
@@ -4993,7 +5004,7 @@ impl<
                     // fold (the agent's task fold, `/compact`) is queued again so Compaction retries
                     // it now; the user sees a failure only when Compaction fails too.
                     let same_model = job["summarizer"] == "self";
-                    let request_key = background_compaction::request_key(&sid);
+                    let request_key = background_compaction::request_key(&fold_id);
                     let retried = same_model
                         && job["reason"] == "requested"
                         && match app.store.get(&request_key).await? {
@@ -5209,7 +5220,7 @@ impl<
                 // A history already over the limit folds once, to the tail, not twice.
                 let cache_lost_fold = run["cache_lost"]["fold"] == true
                     && !context_limit_fold
-                    && background_compaction::running(&sid).is_none()
+                    && background_compaction::running(&fold_id).is_none()
                     && role_dispatch_run(&run, ModelRole::Compaction).is_ok();
                 let assembled = match assembled {
                     assembled if cache_lost_fold => {
@@ -5236,7 +5247,7 @@ impl<
                 // At the ceiling a running summary is awaited
                 // instead of starting a second one; its result applies on the next pass.
                 if matches!(assembled, context_assembly::Prepared::Compact(_)) {
-                    if let Some(mut finished) = background_compaction::running(&sid) {
+                    if let Some(mut finished) = background_compaction::running(&fold_id) {
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         hold.stop();
@@ -5913,11 +5924,11 @@ impl<
                 let report = serde_json::to_value(&envelope.report)?;
                 let envelope_bytes = envelope.report.envelope_bytes;
                 let job_free =
-                    job["state"] != "running" && background_compaction::running(&sid).is_none();
+                    job["state"] != "running" && background_compaction::running(&fold_id).is_none();
                 // REQUESTED COMPACTION: the agent's task fold or `/compact`
                 // folds in the background like the trigger's summary. A request is used once;
                 // one that finds nothing to fold leaves a notice row.
-                let request_key = background_compaction::request_key(&sid);
+                let request_key = background_compaction::request_key(&fold_id);
                 let request = if job_free {
                     app.store
                         .get(&request_key)
@@ -6187,7 +6198,7 @@ impl<
                 // on the next pass. When it did not start, the next pass uses the Compaction fold.
                 if hard_limit_fork {
                     run["hard_limit_fork"] = Value::Null;
-                    if let Some(mut finished) = background_compaction::running(&sid) {
+                    if let Some(mut finished) = background_compaction::running(&fold_id) {
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         hold.stop();
@@ -6209,7 +6220,7 @@ impl<
                     run["usage_resume"] = Value::Null;
                     // The resumed call records its activity row once it knows the revision.
                     run["usage_resumed"] = json!({"waited":false});
-                    if let Some(mut finished) = background_compaction::running(&sid) {
+                    if let Some(mut finished) = background_compaction::running(&fold_id) {
                         run["usage_resumed"] = json!({"waited":true});
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
@@ -6234,8 +6245,8 @@ impl<
                         app.save(&mut run).await?;
                         continue;
                     }
-                    background_compaction::finish_fold_before_check(&sid).await;
-                    if let Some(mut finished) = background_compaction::running(&sid) {
+                    background_compaction::finish_fold_before_check(&fold_id).await;
+                    if let Some(mut finished) = background_compaction::running(&fold_id) {
                         run["phase"] = json!("compacting");
                         app.save(&mut run).await?;
                         hold.stop();
@@ -6256,7 +6267,7 @@ impl<
                     // job then has left the registry): stored but not yet applied, it would end
                     // the run without the fold. The next pass applies a done job or retries a
                     // failed one; both leave the job idle, so this cannot repeat.
-                    let stored = app.store.get(&background_compaction::key(&sid)).await?;
+                    let stored = app.store.get(&background_compaction::key(&fold_id)).await?;
                     if stored.is_some_and(|job| job["state"] == "done" || job["state"] == "failed")
                     {
                         continue;
@@ -7762,6 +7773,12 @@ fn ability_on(visibility: &Value, id: &str, unsaved: bool) -> bool {
     visibility["visibility"][id]
         .as_str()
         .map_or(unsaved, |mode| mode != "off")
+}
+
+/// Whether this step leaves the chat's task list out: Task Progress is off, or the list belongs
+/// to a part of the chat the person does not see.
+fn task_list_off(visibility: &Value, access: &access::authority::LiveAccess) -> bool {
+    !ability_on(visibility, "task_progress", true) || !access.sees_whole_chat()
 }
 
 /// Whether this turn showed the user a choice or form panel still awaiting an answer: one

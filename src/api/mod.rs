@@ -1,4 +1,6 @@
 //! HTTP admission, administration, and routing. Rust checks authority before a run is queued.
+#[path = "../../crates/modules/chat/host/api/people_messages.rs"]
+mod people_messages;
 #[path = "../../crates/modules/chat/host/api/shared_chat.rs"]
 pub(crate) mod shared_chat;
 use super::*;
@@ -697,6 +699,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(agent_members::router())
         .merge(issues_admin::script_errors_router())
         .merge(self::shared_chat::router())
+        .merge(self::people_messages::router())
         .merge(admin_api)
         // Dependency scan card: administrators only, 404 to everyone else.
         .merge(supply_chain::router(&app))
@@ -738,7 +741,9 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/browser/ack",post(crate::browser::ack))
         .route("/api/v3/browser/result",post(crate::browser::result))
         .route("/api/v3/auth/register",post(registration::register))
-        .route("/api/v3/auth/guest-login",post(registration::guest_login))
+        .route("/api/v3/auth/guest-login",post(self::shared_chat::guest_login))
+        // The join page of an invitation link: signed in or not.
+        .route("/api/v3/chat-invitations/preview",post(self::shared_chat::preview).layer(middleware::from_fn_with_state(app.clone(),optional_auth::optional)))
         .route("/api/v3/auth/access-mode",get(registration::access_mode))
         .route("/api/v3/auth/setup-status",get(setup_status))
         .route("/api/v3/auth/setup-admin",post(setup_admin))

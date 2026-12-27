@@ -533,11 +533,12 @@ impl NativeHost for Host<'_> {
         sid: &'a str,
         after: i64,
         limit: i64,
+        person: &'a str,
     ) -> Pending<'a, Result<Value>> {
         Box::pin(async move {
             on(self.0, store)
                 .store
-                .model_chat_page(sid, after, limit)
+                .model_chat_page(sid, after, limit, person)
                 .await
         })
     }
@@ -575,11 +576,12 @@ impl NativeHost for Host<'_> {
         store: &'a StoreCore,
         sid: &'a str,
         rid: &'a str,
+        person: &'a str,
     ) -> Pending<'a, Result<bool>> {
         Box::pin(async move {
             on(self.0, store)
                 .store
-                .model_message_allowed(sid, rid)
+                .model_message_allowed(sid, rid, person)
                 .await
         })
     }

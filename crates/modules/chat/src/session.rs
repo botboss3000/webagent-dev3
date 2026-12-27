@@ -7,6 +7,19 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::collections::HashMap;
 
 pub const MIGRATION_KEY: &str = "storage:session_metadata_v1";
+/// Session field: run ids of the messages last taken back from the queue, newest last, so pages
+/// showing the chat mark them. It changes with `queue_revision`.
+pub const WITHDRAWN: &str = "withdrawn_messages";
+/// How many of them are kept; a page that missed more reads the marks with the messages.
+const WITHDRAWN_KEPT: usize = 16;
+
+/// Notes on `session` that the message of run `rid` was taken back.
+pub fn note_withdrawn(session: &mut Value, rid: &str) {
+    let mut ids = session[WITHDRAWN].as_array().cloned().unwrap_or_default();
+    ids.push(json!(rid));
+    let extra = ids.len().saturating_sub(WITHDRAWN_KEPT);
+    session[WITHDRAWN] = Value::Array(ids.split_off(extra));
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -360,8 +373,10 @@ pub async fn prepare_session_document<C: RecordCodec>(
                 }
             }
             if field == "message_queue" && (older || !object.contains_key(revision)) {
-                if let Some(saved) = previous.get(revision) {
-                    object.insert(revision.into(), saved.clone());
+                for with_it in [revision, WITHDRAWN] {
+                    if let Some(saved) = previous.get(with_it) {
+                        object.insert(with_it.into(), saved.clone());
+                    }
                 }
             }
         }

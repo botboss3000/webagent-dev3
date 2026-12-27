@@ -48,6 +48,26 @@ pub async fn guest_target(
     Ok(guest_target_of(&app.store, days, agent, app_link).await?)
 }
 
+/// The guest rules for somebody opening an invitation to a chat of `agent`. The invitation stands
+/// in for the Share link only; everything else holds: open registration, an active agent that
+/// takes visitors, a plan that allows them, and every cap counted when the guest is made.
+pub async fn invited_guest_target(
+    app: &App,
+    agent: &str,
+) -> std::result::Result<Option<webagent_accounts::GuestTarget>, ApiError> {
+    if crate::registration::mode(app).await? != "public_registered" {
+        return Ok(None);
+    }
+    let plan_allows = agent_owner_tier(app, agent)
+        .await?
+        .1
+        .is_some_and(|tier| tier.owner_limits.allows_public_visitors());
+    if !plan_allows {
+        return Ok(None);
+    }
+    guest_target(app, agent, false).await
+}
+
 /// [`guest_target`] for a caller with only the store; `default_days` is
 /// `request_limits.default_guest_retention_days`.
 pub async fn guest_target_of(

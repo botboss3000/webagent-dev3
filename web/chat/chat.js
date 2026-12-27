@@ -3,6 +3,7 @@
 
 import { applyChatLook } from '../components/appearance/chat-look.js';
 import { WEB_ASSET_VERSION } from '../shell/version.js';
+import { leaveChat } from './sharing/leave-chat.js';
 import { mountChatHeader } from './header/header.js';
 import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
@@ -193,25 +194,14 @@ function loadFlagCatalog(request) {
 }
 
 /* The session an app load opens: the one an old /app link asked for (shell/legacy-url.js), taken
-   once by the first chat (an invitation is redeemed into its session, a session id is opened),
+   once by the first chat,
    else, when `newest` is set, the caller's most recently active session of any agent, or of `only`
    (the agent a shared link names); a pin or Main Chat gives no priority. Null opens no session: the
    first send creates one. */
 async function requestedSession(newest = false, only = '') {
-  const invite = window.__webagentInvite;
   const id = window.__webagentOpenSession;
-  window.__webagentInvite = window.__webagentOpenSession = null;
+  window.__webagentOpenSession = null;
   try {
-    if (invite) {
-      const redeemed = await api('/chat-invitations/redeem', 'POST', { token: invite, client_request_id: crypto.randomUUID() });
-      try {
-        const url = new URL(location.href);
-        url.searchParams.delete('chat_invite');
-        url.searchParams.set('session_id', redeemed.session_id);
-        history.replaceState(history.state, '', url.pathname + url.search + url.hash);
-      } catch {}
-      return { id: redeemed.session_id };
-    }
     if (id) {
       // Only the row (title, agent): the history is read once, when the chat attaches.
       const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary').catch((error) => {
@@ -293,7 +283,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   }
   // Header, transcript and composer fill separate hosts, so they load together.
   await Promise.all([
-    mountChatHeader(host.querySelector('.chat-panel-head'), profile, configAgent),
+    mountChatHeader(host.querySelector('.chat-panel-head'), profile, configAgent,
+      profile === 'widget' || Boolean(transport?.request && !host.dataset.chatPreview)),
     mountMessages(host.querySelector('#chat-messages'), profile, configAgent),
     mountComposer(host.querySelector('#composer'), profile, configAgent),
   ]);
@@ -422,6 +413,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       refresh: () => fetchRow(item.id),
       flag: (changes) => mutate(item, 'patch', changes),
       archive: () => mutate(item, 'archive'),
+      ...(transport?.request ? {} : { leave: () => leaveChat(item.id) }),
     }),
     onError: failed,
     signal,

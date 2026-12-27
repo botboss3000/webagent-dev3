@@ -1,0 +1,20 @@
+/* The join page (join.js): one card over the whole window, in the app's theme. The sign-in screen
+   (#app-restricted-overlay) opens above it. */
+.join-page { position: fixed; inset: 0; z-index: 45; box-sizing: border-box; display: flex; overflow-y: auto;
+  padding: max(var(--space-4), env(safe-area-inset-top, 0px)) var(--space-4) max(var(--space-4), env(safe-area-inset-bottom, 0px)); background: var(--bg-0); color: var(--fg-1); }
+body.app-restricted .join-page { display: none; }
+.join-card { box-sizing: border-box; width: min(420px, 100%); margin: auto; padding: var(--space-5); display: flex; flex-direction: column; align-items: center; gap: var(--space-3);
+  border: var(--border-width) solid var(--border); border-radius: var(--r-3xl); background: var(--bg-elev); text-align: center; }
+.join-card p, .join-card h1 { margin: 0; max-width: 100%; overflow-wrap: anywhere; }
+.join-title { font-size: 20px; line-height: 1.3; font-weight: 650; }
+.join-text { font-size: 14px; line-height: 1.5; color: var(--fg-2); }
+.join-or { font-size: 13px; color: var(--fg-3); }
+.join-error { font-size: 14px; line-height: 1.45; color: var(--danger); }
+.join-error:empty { display: none; }
+.join-form { width: 100%; display: flex; flex-direction: column; gap: var(--space-3); }
+.join-label { display: flex; flex-direction: column; gap: var(--space-1); font-size: 13px; font-weight: 600; text-align: start; }
+/* 16px keeps a phone from zooming into the field. */
+.join-field { box-sizing: border-box; width: 100%; min-height: 44px; padding: 0 var(--space-3); border: var(--border-width) solid var(--border-strong); border-radius: var(--r-md);
+  background: var(--bg-0); color: var(--fg-1); font: inherit; font-size: 16px; font-weight: 400; }
+.join-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.join-card .btn { width: 100%; min-height: 44px; }

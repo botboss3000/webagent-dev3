@@ -79,6 +79,9 @@ pub(crate) fn denial_message(reason: access::Reason, invalid_arguments: bool) ->
         return "Tool invocation denied: arguments must be a JSON object matching the tool schema"
             .to_owned();
     }
+    if reason == Reason::NotInThisChat {
+        return "This is not available to people who joined this chat.".to_owned();
+    }
     let cause = match reason {
         Reason::TierDenied => {
             "this agent's owner is on a tier that no longer includes this ability; do not \
@@ -93,7 +96,9 @@ pub(crate) fn denial_message(reason: access::Reason, invalid_arguments: bool) ->
         Reason::Unavailable => "no installed ability provides this tool",
         Reason::Hidden => "this tool is switched off for this agent or session",
         Reason::RoleDenied => "this tool is not available to your role on this agent",
-        Reason::Allowed | Reason::ApprovalRequired => "the call was not permitted",
+        Reason::NotInThisChat | Reason::Allowed | Reason::ApprovalRequired => {
+            "the call was not permitted"
+        }
     };
     format!("Tool invocation denied: {cause}")
 }
@@ -1296,6 +1301,10 @@ mod denial_tests {
         assert_eq!(
             denial_message(access::Reason::RoleDenied, false),
             "Tool invocation denied: this tool is not available to your role on this agent"
+        );
+        assert_eq!(
+            denial_message(access::Reason::NotInThisChat, false),
+            "This is not available to people who joined this chat."
         );
         assert!(denial_message(access::Reason::RoleDenied, true)
             .contains("arguments must be a JSON object"));

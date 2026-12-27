@@ -153,6 +153,7 @@ impl RecordEffects for Fixture {
         &'a self,
         _: &'a str,
         _: &'a str,
+        _: &'a str,
     ) -> Result<Vec<crate::incoming_message::Earlier>> {
         Ok(vec![crate::incoming_message::Earlier {
             agent: false,
@@ -552,6 +553,7 @@ mod independent_runtime_io {
         }
         async fn earlier_messages<'a>(
             &'a self,
+            _: &'a str,
             _: &'a str,
             _: &'a str,
         ) -> Result<Vec<crate::incoming_message::Earlier>> {

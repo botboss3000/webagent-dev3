@@ -47,6 +47,9 @@ mod tests {
             Some("chat_send")
         );
         assert_eq!(user_lane(&Method::POST, "/messages"), Some("chat_send"));
+        let people = "/sessions/s1/people-messages";
+        assert_eq!(user_lane(&Method::POST, people), Some("people_send"));
+        assert_eq!(user_lane(&Method::GET, people), None);
         assert_eq!(
             user_lane(&Method::POST, "/sessions/s1/attachments"),
             Some("upload")

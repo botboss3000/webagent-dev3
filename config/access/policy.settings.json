@@ -674,6 +674,51 @@
       "notes": "Counts every guest of the agent, so new guests can't get around the per-visitor limit."
     },
     {
+      "id": "access.request_limits.per_address_per_minute.invitation",
+      "description": "Most times a minute one client address group may open or use a chat invitation link.",
+      "type": "integer",
+      "pointer": "/request_limits/per_address_per_minute/invitation",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow 60 invitation checks a minute per address",
+        "slow down people guessing chat links"
+      ],
+      "areas": [
+        "guests",
+        "limits",
+        "security"
+      ],
+      "unit": "requests a minute",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Links that no longer work count too."
+    },
+    {
+      "id": "access.request_limits.per_user_per_minute.people_send",
+      "description": "Most People messages one person may send a minute in shared chats.",
+      "type": "integer",
+      "pointer": "/request_limits/per_user_per_minute/people_send",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let people send 40 messages a minute to each other",
+        "slow down the People panel"
+      ],
+      "areas": [
+        "chat",
+        "limits"
+      ],
+      "unit": "messages a minute",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Messages to the agent have their own limit."
+    },
+    {
       "id": "access.request_limits.guests_per_address_per_day",
       "description": "Most new guests one client address group may create per day, over all agents and the app.",
       "type": "integer",

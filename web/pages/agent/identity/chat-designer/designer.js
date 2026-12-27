@@ -30,7 +30,7 @@ import {imageLibrary, imagePicker, imageThumb} from '../../../../components/imag
 import {MAX_LAYERS} from '../../../../chat/widget/launcher-look.js';
 import {ART_FIELDS, COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, partOf, partOptions,
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
-  clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
+  clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, HEADER_KEPT, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
 import {createContentBoard} from './content-board.js';
 import {createAsk} from './designer-ask.js';
@@ -521,7 +521,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
 
   // ---- which control sits in which row and cell: three rows of Left, Centre and Right, each a
   // comma list of control ids. The header keeps a list of rows, the message box numbered rows.
-  const HEADER_IDS = ['agent-name', 'agent-avatar', 'session-title', 'session-shelf', 'sidebar', 'window-grip', 'window-minimize',
+  const HEADER_IDS = ['agent-name', 'agent-avatar', 'session-title', 'session-shelf', 'share', 'people', 'sidebar', 'window-grip', 'window-minimize',
     'window-close', 'window-dock'];
   const COMPOSER_IDS = ['input', 'send', 'stop', 'attach', 'mic', 'mode', 'models', 'chat-options', 'run-activity', 'progress'];
   function slotGrid(option, value, commit, name) {
@@ -1971,7 +1971,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       const layer = effective?.components?.[component]?.[view] || {};
       const stage = api.layout.stage;
       const tree = component === 'header' ? layer : (layer[stage] || layer.primary || {});
-      return {component, stage, tree, cells: layoutCells(component, tree)};
+      return {component, stage, tree, cells: layoutCells(component, tree, view !== 'widget')};
     }
     function editLayout(changes) {
       const {component, stage, cells} = layoutNow();
@@ -2138,6 +2138,12 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       board.hidden = false;
       board.scrollTop = top;
     }
+    // The controls that can be moved but not taken out: their Remove is off and says why.
+    function lockRemove(remove, component, id) {
+      const why = component === 'composer' && id === 'input' ? 'The message field always stays in the composer rows.'
+        : component === 'header' && HEADER_KEPT.includes(id) ? 'This button always stays in the header. It shows only when the chat can be shared or has other people in it.' : '';
+      if (why) Object.assign(remove, {disabled: true, title: why});
+    }
     // The shelf in Content mode: the stage, where edits go, and the picked cell's controls.
     function layoutBody() {
       const scroll = node('div', 'cd-pop-body cd-layout-body');
@@ -2188,7 +2194,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         change.setAttribute('aria-label', 'Change ' + controlName(id));
         const remove = button('Remove', () => editLayout(removeControl(cells, id)));
         remove.setAttribute('aria-label', 'Remove ' + controlName(id));
-        if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the composer rows.'; }
+        lockRemove(remove, component, id);
         line.append(node('span', 'cd-placed-name', controlName(id)), earlier, later, change, remove);
         placed.append(line);
       });
@@ -2258,7 +2264,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         editLayout(removeControl(cells, id));
       });
       remove.dataset.action = 'remove-control';
-      if (component === 'composer' && id === 'input') { remove.disabled = true; remove.title = 'The message field always stays in the composer rows.'; }
+      lockRemove(remove, component, id);
       box.append(remove);
       return box;
     }

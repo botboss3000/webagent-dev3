@@ -22,6 +22,10 @@
       "descriptors": "config/chat/message-review.settings.json"
     },
     {
+      "config": "config/chat/shared-chats.json",
+      "descriptors": "config/chat/shared-chats.settings.json"
+    },
+    {
       "config": "config/webapp/app-settings.json",
       "descriptors": "config/webapp/app-settings.settings.json"
     },

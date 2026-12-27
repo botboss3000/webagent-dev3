@@ -127,6 +127,7 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
   };
   async function poll() {
     // An unused tab asks the server for nothing; it polls again after the next input.
+    if (stopped) return;
     if (idlePaused()) { schedule(); return; }
     try {
       // A queued run of this tab asks for the reader's place in the agent's people line.
@@ -156,6 +157,8 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     band,
     /** Stops the activity view's own refreshing while the tab is unused. */
     pause() { elements.disconnect(); },
+    /** Ends the reading for good: the chat is no longer open to this reader. */
+    stop() { stopped = true; clearTimeout(timer); elements.disconnect(); runs([]); },
     /** Reads the runs once more when the session row shows a finished run's saved status: its
      * suggestions are saved with it, a moment after the run's last poll. */
     statusSaved(row) {

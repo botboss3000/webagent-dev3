@@ -77,6 +77,8 @@ function applyHeaderStyle(host, grid, profile, paintSurface) {
 
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
+// Not loaded in a website chat, which has nobody to share with yet.
+const APP_ONLY = ['share', 'people'];
 
 // The rows when chat-header.json cannot be read: the header keeps its session title.
 const BUILT_IN = { rows: [{ left: [], center: [], right: ['session-title'] }] };
@@ -88,8 +90,9 @@ async function control(id, settings = {}) {
 // A row with a surface block but no fill or radius of its own: transparent, pill ends (CSS).
 const ROW_DEFAULT = { style: 'plain', fill: null, ink: 'inherit' };
 
-/* Mounts the header into the region the chat partial provides (.chat-panel-head). */
-export async function mountChatHeader(host, profileName = 'desktop', agent = '') {
+/* Mounts the header into the region the chat partial provides (.chat-panel-head); `website` marks
+   a chat on somebody's website. */
+export async function mountChatHeader(host, profileName = 'desktop', agent = '', website = profileName === 'widget') {
   if (!host || host.dataset.mounted === 'yes') return host;
   const profile = await loadChatConfig('chat-header.json', { agent, profile: profileName, fallback: BUILT_IN });
   const paintSurface = (element, surface) => paintWithStyles(element, surface, agentStylesOf(profile));
@@ -108,6 +111,7 @@ export async function mountChatHeader(host, profileName = 'desktop', agent = '')
       cell.className = `chat-head-cell chat-head-cell-${cellName}`;
       cell.dataset.chatHeadCell = cellName;
       for (const id of spec[cellName] || []) {
+        if (website && APP_ONLY.includes(id)) continue;
         const settings = profile?.controls?.[id] || {};
         const element = await control(id, settings);
         if (element && ['agent-name', 'agent-avatar'].includes(id)) element.dataset.chatPlain = 'yes';

@@ -106,7 +106,10 @@ struct View {
 }
 async fn view(host: &dyn NativeHost, sid: &str, run_id: &str) -> Result<View> {
     if host.actor() != host.store().current_user_id() {
-        bail!("Shared chat membership does not authorize caller-owned private records");
+        bail!(
+            "invalid_arguments: The compacted history belongs to the owner of this chat and is not \
+             available to people who joined it."
+        );
     }
 
     let agent = host.session_agent_id(sid).await?;

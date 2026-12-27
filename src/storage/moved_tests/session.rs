@@ -1826,7 +1826,7 @@ mod tests {
     async fn first_user_message_returns_the_starting_prompt_only() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
-        assert!(store.first_user_message("s").await.unwrap().is_none());
+        assert!(store.first_user_message("s", 0).await.unwrap().is_none());
         for (id, role, text, at) in [
             ("a", "assistant", "Welcome", 10),
             ("u1", "user", "You are tasked with checking", 20),
@@ -1837,7 +1837,7 @@ mod tests {
                 .execute(&store.pool).await.unwrap();
         }
         assert_eq!(
-            store.first_user_message("s").await.unwrap(),
+            store.first_user_message("s", 0).await.unwrap(),
             Some((json!("You are tasked with checking"), 20))
         );
     }

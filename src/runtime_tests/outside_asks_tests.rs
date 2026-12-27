@@ -2,11 +2,10 @@
 //! app's own admission and engine (docs/outside-agents/protocols.md).
 use super::*;
 use crate::api::outside_port::Chats;
-use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use webagent_outside_agents::{Connection, EndReason, Standing, Way};
 use webagent_outside_protocols::{
-    ask, cancel, read, schema, Admitted, Ask, Asked, ChatPort, Message, OutsideMessage, State as At,
+    ask, cancel, read, schema, Ask, Asked, ChatPort, Message, State as At,
 };
 
 fn seconds() -> i64 {
@@ -358,28 +357,6 @@ async fn an_ask_that_is_not_taken_leaves_nothing_behind() {
     Chats.close_unused_chat(&app, &chat).await.unwrap();
     let kept = app.store.get(&key("session", &chat)).await.unwrap();
     assert_eq!(kept.unwrap()["status"], "active");
-
-    // The person switched the agent off in the chat: nothing is stored there.
-    let quiet = Chats.open_chat(&app, &from).await.unwrap();
-    let state = app.store.participation_state(&quiet).await.unwrap();
-    let user = app.store.current_user_id().to_owned();
-    let revision = state["revision"].as_u64().unwrap_or(0);
-    app.store
-        .set_participation(&quiet, &user, false, revision, "off")
-        .await
-        .unwrap();
-    let message = OutsideMessage {
-        ask_id: "direct",
-        text: "Hello",
-        files: &[],
-    };
-    let sent = Chats.send(&app, &from, &quiet, message).await.unwrap();
-    assert!(matches!(sent, Admitted::AgentOff));
-    let turned_away = asked(&app, &from, "Hello", Some(&quiet)).await;
-    assert_eq!(turned_away.state, At::Rejected);
-    assert_eq!(turned_away.reason.as_deref(), Some("agent_off"));
-    let (messages, _) = app.store.chat_snapshot(&quiet).await.unwrap();
-    assert!(messages.is_empty());
 }
 
 #[tokio::test]

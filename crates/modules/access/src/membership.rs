@@ -102,6 +102,13 @@ impl MemberAccess {
     }
 }
 
+/// Whether an invitation to a chat lets this person in although their access to its agent is
+/// revoked. `raw` is their stored membership: none, or one that only recorded that the agent was
+/// open to them. Anything else is a decision about the person, which an invitation never undoes.
+pub fn invitation_admits(raw: Option<&Value>) -> bool {
+    raw.is_none_or(|value| matches!(value["origin"].as_str(), Some("app_login" | "visitor")))
+}
+
 /// Whether `agent` is one the app keeps private: the built-in Designer answers only its owner,
 /// the people given a level on it and each person's own hidden chats (docs/designer-agent.md).
 pub fn private(agent: &str) -> bool {
@@ -271,6 +278,26 @@ mod two_choices_tests {
             level_of("agent-a", Role::Guest, &visitors(), caller(), false).as_deref(),
             Some("visitor")
         );
+    }
+
+    #[test]
+    fn an_invitation_undoes_only_a_lapsed_open_door() {
+        assert!(invitation_admits(None));
+        for (origin, admits) in [
+            (json!("app_login"), true),
+            (json!("visitor"), true),
+            (json!("removed"), false),
+            (json!("left"), false),
+            (json!("blocked"), false),
+            (json!("explicit"), false),
+            (json!("unknown"), false),
+            (Value::Null, false),
+            (json!(1), false),
+        ] {
+            let raw = json!({"relationship":"revoked","origin":origin});
+            assert_eq!(invitation_admits(Some(&raw)), admits, "{origin}");
+        }
+        assert!(!invitation_admits(Some(&json!({"relationship":"revoked"}))));
     }
 
     #[test]

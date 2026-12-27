@@ -1,5 +1,6 @@
 //! Caller-specific public views for one canonical shared conversation.
 use crate::{json, shared_chat, App, Result, Value};
+use webagent_access::chat_people;
 use webagent_accounts_host::AccountsStore;
 use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
 pub(crate) fn observer(app: &App) -> bool {
@@ -16,7 +17,13 @@ pub(crate) fn may_save_example(app: &App) -> bool {
         })
 }
 pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
-    for row in rows {
+    let owner = app.store.current_user_id();
+    // Read once, and only for a chat somebody joined.
+    let mut others = app
+        .chat_access
+        .as_ref()
+        .is_some_and(|access| matches!(access.kind, shared_chat::AccessKind::Participant));
+    for row in rows.iter_mut() {
         let rid = row["run_id"].as_str().unwrap_or("");
         let message_id = row["id"].as_str().unwrap_or("");
         let mut metadata = app.store.get(&format!("message_meta:{message_id}")).await?;
@@ -27,6 +34,11 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
             row["agent_message"] = webagent_chat::messaging::public_binding(&meta["agent_message"]);
             row["author_id"] = meta["author_id"].clone();
             row["author_name"] = meta["author_name"].clone();
+            others |= row["author_id"].as_str().is_some_and(|id| id != owner);
+            // Taken back before the agent read it.
+            if meta["withdrawn"].is_object() {
+                row["withdrawn"] = json!(true);
+            }
             if meta["not_reviewed"] == true {
                 row["not_reviewed"] = json!(true);
             }
@@ -55,7 +67,45 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
                 }
             }
         } else if row["role"] == "user" {
-            row["author_id"] = json!(app.store.current_user_id());
+            row["author_id"] = json!(owner);
+        }
+    }
+    if others {
+        people_in_rows(app, rows).await?;
+    }
+    Ok(())
+}
+/// In a chat with others: marks what guests wrote, and names the owner on their messages from
+/// before anybody else came in, which carry no name.
+async fn people_in_rows(app: &App, rows: &mut [Value]) -> Result<()> {
+    let owner = app.store.current_user_id();
+    let mut owner_name = None;
+    let mut session: Option<Value> = None;
+    for row in rows {
+        let Some(author) = row["author_id"].as_str().map(str::to_owned) else {
+            continue;
+        };
+        if author != owner {
+            if session.is_none() {
+                let sid = row["session_id"].as_str().or(app
+                    .chat_access
+                    .as_ref()
+                    .map(|access| access.session_id.as_str()));
+                let Some(sid) = sid else { continue };
+                session = app.store.get(&format!("session:{sid}")).await?;
+            }
+            if session
+                .as_ref()
+                .is_some_and(|session| chat_people::is_guest(session, &author))
+            {
+                row["author_guest"] = json!(true);
+            }
+        } else if row["role"] == "user" && row["author_name"].is_null() {
+            if owner_name.is_none() {
+                let profile = app.store.user_profile(owner).await?.unwrap_or_default();
+                owner_name = Some(profile["display_name"].clone());
+            }
+            row["author_name"] = owner_name.clone().unwrap_or_default();
         }
     }
     Ok(())

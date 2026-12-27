@@ -712,6 +712,7 @@ async fn an_observers_snapshot_is_audited_once_under_the_shared_gate() {
         agent_id: "shared_default".into(),
         kind: crate::shared_chat::AccessKind::Observer,
         viewer: webagent_chat::controls::Viewer::level("operator"),
+        history: webagent_access::chat_people::HistoryFrom::Whole,
     });
     let take = || snapshot(State(observer.clone()), Path(sid.clone()));
     let _ = take().await.unwrap();

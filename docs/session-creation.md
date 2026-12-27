@@ -39,7 +39,7 @@ a conversation (`open_labelled` in `crates/modules/chat/host/api/outside_port.rs
 
 create_session locks the host gate and checks the owner-scoped receipt.
 prepare_session/prepare_session_id validate agent access, title, limits and
-initial participation/execution mode. Store::atomic_docs_event/atomic_admission
+the initial execution mode. Store::atomic_docs_event/atomic_admission
 commit session, session-mode, request receipt and session_created event together
 in the owner's encrypted user plane. Store::register_shared_session then projects
 the immutable owner/agent into the application directory. These are separate
@@ -63,7 +63,7 @@ and API user wrappers still separate actor from storage owner and enforce access
 Warnings contain only the fixed operation and sqlite_busy/sqlite_database/storage
 classification, never SQL text or session content; the content-free backend-error
 counter advances. The finalization rule is an invariant, not a configurable bypass.
-Named/default modes and initial participation remain agent-owned settings. The records written here hold the
+Named/default modes remain agent-owned settings. The records written here hold the
 owner's choices; someone who joins later starts from the agent's default mode and keeps their own
 ([shared-conversations.md](shared-conversations.md)).
 Config: config/chat/chat-preferences.json -> /chat_common/execution_mode/default_mode and

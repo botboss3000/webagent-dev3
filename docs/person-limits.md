@@ -177,6 +177,10 @@ never used up by it):
 | `default_guest_retention_days` | 30 | Retention of guest chats with administrators' agents or under a plan that sets none, and of a guest with no chat (from its creation); also their sign-in length. Enforced. |
 | `guest_expiry_dry_run` | false | On: the retention pass only reports (API log, audit) what it would delete. Boolean. |
 
+A guest who comes by a link to a shared chat counts in all of these. The two request limits of shared chats
+(`per_address_per_minute.invitation`, `per_user_per_minute.people_send`), and what to do with them before going back to an older
+version, are in [shared-conversations.md](shared-conversations.md), "Settings".
+
 `widget_resume_days` is gone: widget resume tokens follow the agent's guest retention. These
 replace the former widget-only `widget_guests_per_address_per_day` (merged into
 `guests_per_address_per_day`) and `widget_guests_per_agent_per_day` (now

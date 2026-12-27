@@ -174,6 +174,7 @@ async fn public_sign_up_routes_skip_the_admin_guard_but_not_the_request_limit() 
     for (index, (method, path)) in [
         ("POST", "/api/v3/auth/register"),
         ("POST", "/api/v3/auth/guest-login"),
+        ("POST", "/api/v3/chat-invitations/preview"),
         ("GET", "/api/v3/auth/access-mode"),
     ]
     .into_iter()

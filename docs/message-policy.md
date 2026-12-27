@@ -33,8 +33,8 @@ sessions in [session-messaging.md](session-messaging.md), context layout in
 - **Messages from other sessions** (`message_session`) choose `steer`, which joins at the next
   step like a user message, or `now`, which also cancels the model call in flight (its partial
   response is thrown away) and continues the run with the message.
-- **Reviewed or held messages:** message review, shared-chat participation and recovery holds
-  can keep a queued message waiting. An explicit Stop holds queued messages until **Resume queue**.
+- **Reviewed or held messages:** message review and recovery holds
+  can keep a queued message waiting. One taken back stays in the chat, marked as not read by the agent. An explicit Stop holds queued messages until **Resume queue**.
 
 ## Stop  <a id="stop"></a>
 

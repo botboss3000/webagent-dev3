@@ -427,6 +427,7 @@ pub fn panel_row(action: &Value) -> Value {
     let mut row = summary(action);
     for key in [
         "session_id",
+        "run_id",
         "agent_id",
         "arguments",
         "created_at",

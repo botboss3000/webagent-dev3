@@ -404,33 +404,7 @@ async fn system_review_proxy_retains_trusted_requester_and_session() {
 }
 
 #[tokio::test]
-async fn deactivated_review_never_dispatches_system_model() {
-    let (_root, mut app) = crate::runtime_tests::fixture().await;
-    settings(&app, true).await;
-    let (server, calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
-    let sid = session(&app).await;
-    let result = submit(&app, &sid, "inactive-review", "What sizes?").await;
-    let id = result["review_id"].as_str().unwrap();
-    let mut record = app.store.claim_manager_review(id).await.unwrap().unwrap();
-    let state = app.store.participation_state(&sid).await.unwrap();
-    app.store
-        .set_participation(
-            &sid,
-            app.store.current_user_id(),
-            false,
-            state["revision"].as_u64().unwrap(),
-            "deactivate-review",
-        )
-        .await
-        .unwrap();
-    assert!(super::review::judge(&app, &mut record).await.is_err());
-    assert!(calls.lock().await.is_empty());
-    assert!(app.store.get(&format!("run:{id}")).await.unwrap().is_none());
-    server.abort();
-}
-
-#[tokio::test]
-async fn reactivation_cannot_revive_an_older_review_generation() {
+async fn a_new_generation_cannot_revive_an_older_review() {
     let (_root, mut app) = crate::runtime_tests::fixture().await;
     settings(&app, true).await;
     let (server, calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
@@ -438,26 +412,15 @@ async fn reactivation_cannot_revive_an_older_review_generation() {
     let result = submit(&app, &sid, "old-review-generation", "What sizes?").await;
     let id = result["review_id"].as_str().unwrap();
     let mut record = app.store.claim_manager_review(id).await.unwrap().unwrap();
-    let state = app.store.participation_state(&sid).await.unwrap();
-    let off = app
+    let mut session = app
         .store
-        .set_participation(
-            &sid,
-            app.store.current_user_id(),
-            false,
-            state["revision"].as_u64().unwrap(),
-            "off-before-review",
-        )
+        .get(&format!("session:{sid}"))
         .await
+        .unwrap()
         .unwrap();
+    session["participation"] = json!({"revision":1,"generation":1});
     app.store
-        .set_participation(
-            &sid,
-            app.store.current_user_id(),
-            true,
-            off["revision"].as_u64().unwrap(),
-            "on-before-review",
-        )
+        .put(&format!("session:{sid}"), &session)
         .await
         .unwrap();
     assert!(super::review::judge(&app, &mut record).await.is_err());

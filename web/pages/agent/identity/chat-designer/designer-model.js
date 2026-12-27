@@ -572,15 +572,17 @@ export const STAGES = [['idle', 'Idle'], ['compact', 'Compact'], ['primary', 'Pr
 export const LAYOUT_IDS = {
   composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'run-activity', 'progress', 'tasks', 'artifacts',
     'actions', 'main-notes', 'sub-agents', 'builds', 'issues', 'new-session'],
-  header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
+  header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'share', 'people', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
     'window-close'],
 };
 export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode',
   models: 'Models', 'chat-options': 'Chat options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
   'chat-configurator': 'Chat designer', tasks: 'Tasks', artifacts: 'Artifacts', actions: 'Actions', 'main-notes': 'Main Notes',
   'sub-agents': 'Sub-agents', builds: 'Builds', issues: 'Issues', 'new-session': 'New session', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
-  'session-shelf': 'Sessions', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
+  'session-shelf': 'Sessions', share: 'Share', people: 'People', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
   'window-close': 'Close'};
+/** Header buttons that can be moved but not removed (chat-header.json `rows_keep`). */
+export const HEADER_KEPT = ['share', 'people'];
 export const ZONE_TITLES = {above: 'Above', bar: 'Composer', left: 'Left side', right: 'Right side', below: 'Below'};
 const CELLS = ['left', 'center', 'right'];
 const ROWS = ['1', '2', '3'];
@@ -588,14 +590,20 @@ const ids = value => (Array.isArray(value) ? value.filter(item => typeof item ==
 
 /** The cells of one footer stage (`tree` is the stage as a layout resolves it) or of the header
  *  (`tree` is the header's layer): each {key, zone, row, cell, ids}. Bands and side columns show
- *  their filled rows and one more, up to three; the bar always shows three rows of three cells. */
-export function layoutCells(component, tree) {
+ *  their filled rows and one more, up to three; the bar always shows three rows of three cells.
+ *  With `keep`, header buttons the agent's rows leave out sit where the server puts them back: row 2, right. */
+export function layoutCells(component, tree, keep = false) {
   const cells = [];
   const bar = row => {
     const at = component === 'header' ? (Array.isArray(tree?.rows) ? tree.rows[Number(row) - 1] : undefined) : tree?.rows?.[row];
     for (const cell of CELLS) cells.push({key: 'bar:' + row + ':' + cell, zone: 'bar', row, cell, ids: ids(at?.[cell])});
   };
-  if (component === 'header') { ROWS.forEach(bar); return cells; }
+  if (component === 'header') {
+    ROWS.forEach(bar);
+    const placed = new Set(cells.flatMap(cell => cell.ids));
+    if (keep) cells.find(cell => cell.key === 'bar:2:right').ids.push(...HEADER_KEPT.filter(id => !placed.has(id)));
+    return cells;
+  }
   const extra = (zone, read) => {
     const filled = ROWS.filter(row => read(row).length);
     const last = filled.length ? Number(filled.at(-1)) : 0;

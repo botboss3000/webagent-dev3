@@ -98,7 +98,7 @@ run ends starts the next run. Now is a steer that also cancels the recipient's
 current model call (its partial response is discarded and the run continues with
 the message) and detaches a running tool call without grace. Human queue choices
 (Send now, Cancel) remain revision-fenced. Eligible steers are consumed as one
-combined input. Review, participation and recovery holds can postpone
+combined input. Review and recovery holds can postpone
 consumption. Explicit Stop/failure holds queued work until Resume queue under
 the existing queue contract.
 

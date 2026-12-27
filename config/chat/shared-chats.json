@@ -1,0 +1,9 @@
+{
+  "group_link_default": 10,
+  "group_link_max": 50,
+  "open_links_per_chat": 20,
+  "people_message_characters": 4000,
+  "people_messages_kept": 2000,
+  "people_per_chat": 200,
+  "schema_version": 1
+}

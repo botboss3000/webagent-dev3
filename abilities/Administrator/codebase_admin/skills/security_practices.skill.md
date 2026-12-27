@@ -24,7 +24,7 @@ The platform-wide requirements (who may do what, tool permissions, browsers, sha
   - This matters most in shared chats, where a participant's requests run against the owner's whole database.
   - Return the same 404 for "doesn't exist" and "not yours", so IDs can't be probed.
 - **Agent routes check the agent.** Every `/agents/{id}/...` handler checks the caller with `agent_authority(...).can_manage` for writes, or `live_access(...).admitted()` for member reads. Never trust a client-sent agent_id or session_id without that check.
-- **Widening access is owner-only.** Anything that lets more people see a conversation (invitations, sharing settings) requires `SessionAccess::is_owner()`. Revoking or narrowing access may be open to participants.
+- **Widening access belongs to the owner.** Anything that lets more people see a conversation (links, sharing settings) requires `SessionAccess::is_owner()`. The one exception is a link made by a joined person while the owner allows it, and it never gives more than that person sees (`docs/shared-conversations.md`). Revoking or narrowing access may be open to participants.
 - **The UI gate is not the gate.** Hiding a button is cosmetic. The handler must enforce the same rule, and the UI should read its flags (`can_invite`, `can_send`, …) from the server.
 - **Public routes bind the caller another way.** A route outside `auth` must identify its caller through a one-time code, a digest-keyed secret, a sealed token, or PKCE. Re-check the owner's live access when the token is used. One-time setup routes (such as setup-admin) must refuse once done.
 

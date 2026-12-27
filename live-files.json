@@ -29,6 +29,7 @@
     "config/chat/auto-plus.json",
     "config/chat/message-review.json",
     "config/chat/model-backup.json",
+    "config/chat/shared-chats.json",
     "config/configuration/prompts/*.json",
     "config/configuration/prompts/*.md",
     "config/configuration/prompts/main_chat_skills/*.md",

@@ -50,6 +50,12 @@
   justify-content: flex-end;
 }
 
+/* A control with nothing to show now takes no space, and neither does a row of only such ones. */
+.chat-head-grid [data-chat-control][hidden],
+.chat-head-row:has([data-chat-control][hidden]):not(:has([data-chat-control]:not([hidden]))) {
+  display: none;
+}
+
 /* Header control button: the same footprint as the sidebar and composer buttons — a
    borderless 34 px control, 44 px on a coarse pointer — with no surface until hover. */
 .chat-head-btn {
@@ -90,6 +96,30 @@
     height: 44px;
     min-width: 44px;
   }
+}
+
+/* The number of unread messages between people, on the People button's corner. It stays inside the
+   button, which can sit against the card's clipped edge. */
+.chat-people-badge {
+  position: absolute;
+  top: 0;
+  right: 0;
+  min-width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  padding: 0 4px;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.chat-people-badge[hidden] {
+  display: none;
 }
 
 /* Window buttons (controls/window) act only on a corner window: the app's own (.wa-chat-window)

@@ -550,8 +550,11 @@ impl webagent_engine::runtime::ports::SessionRecords for Store {
     fn shared_model_context<'a>(
         &'a self,
         sid: &'a str,
+        person: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        <Store as crate::participation::ParticipationStoreExt>::shared_model_context(self, sid)
+        <Store as crate::participation::ParticipationStoreExt>::shared_model_context(
+            self, sid, person,
+        )
     }
     fn drain_message_queues(&self) -> impl std::future::Future<Output = Result<bool>> + Send {
         <Store as crate::participation::ParticipationStoreExt>::drain_message_queues(self)

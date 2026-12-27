@@ -267,9 +267,10 @@ mod tests {
                 .await
                 .unwrap();
         }
-        let seen = webagent_store_host::review_context::earlier(&s, "s", "new")
-            .await
-            .unwrap();
+        let seen =
+            webagent_store_host::review_context::earlier(&s, "s", "new", s.current_user_id())
+                .await
+                .unwrap();
         let seen: Vec<_> = seen.iter().map(|turn| turn.text.as_str()).collect();
         assert_eq!(seen, ["shirts", "about shirts"]);
     }
@@ -525,30 +526,23 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn private_queued_text_stays_excluded_after_deactivation_and_reactivation() {
+    async fn private_queued_text_stays_excluded_from_every_run() {
         let (_root, s) = fixture().await;
         submit(&s, "private-sentinel", "PRIVATE-QUEUED-SENTINEL", "steer").await;
         assert!(!s
-            .model_message_allowed("s", "private-sentinel")
+            .model_message_allowed("s", "private-sentinel", s.current_user_id())
             .await
             .unwrap());
-        assert!(s.shared_model_context("s").await.unwrap().is_empty());
-        s.set_participation("s", s.current_user_id(), false, 0, "off")
+        assert!(s
+            .shared_model_context("s", "alice")
+            .await
+            .unwrap()
+            .is_empty());
+        let page = s
+            .model_chat_page("s", 0, 50, s.current_user_id())
             .await
             .unwrap();
-        assert_eq!(
-            s.followup_queue("s").await.unwrap()["entries"][0]["status"],
-            "cancelled"
-        );
-        s.set_participation("s", s.current_user_id(), true, 1, "on")
-            .await
-            .unwrap();
-        assert!(!s
-            .model_message_allowed("s", "private-sentinel")
-            .await
-            .unwrap());
-        assert!(s.shared_model_context("s").await.unwrap().is_empty());
-        assert!(s.model_chat_page("s", 0, 50).await.unwrap()["messages"][0]["content"].is_null());
+        assert!(page["messages"][0]["content"].is_null());
         assert!(s.context("s").await.unwrap().is_empty());
     }
     /// A queued message whose review refuses it or fails ends there, gives its panel back, and the

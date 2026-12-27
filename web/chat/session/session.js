@@ -29,6 +29,9 @@ import { mountIdlePause } from './idle.js';
 import { linkBrowserExtension } from './browser-link.js';
 import { loadSessionConfig } from './session-config.js';
 import { mountSharedChat } from '../sharing/sharing.js';
+import { createPeopleState, readersView, showHeaderButtons, watchComposerHint } from '../sharing/people-state.js';
+import { addSharingStyles } from '../sharing/panel-frame.js';
+import { forgetConversation } from '../core/conversation-cache.js';
 import { mountScreenAwake } from '../screen-awake/screen-awake.js';
 import { mountDetails } from './details.js';
 import { isLive } from '../controls/session-dropdown/row.js';
@@ -186,27 +189,49 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
     sessionId: session.id, client, request, refresh: () => progress.poll(), transcript,
   });
-  // Share, Request help and Agent active for the open session; their status line and invitation
-  // dialog use the band and the surface.
-  const sheet = new URL('../sharing/sharing.css', import.meta.url).href;
-  if (!document.querySelector(`link[href="${sheet}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: sheet }));
+  // Who is in the open session, for the header's Share and People buttons and their panels, Request
+  // help, the status line in the band, the names on the messages and the composer's hint.
+  addSharingStyles();
   // Sharing needs the signed-in browser; the embed widget has none of it.
-  const sharing = transport.request ? { controls: {}, open: async () => {}, destroy() {} } : mountSharedChat({
-    root: surface.querySelector('.chat-surface') || surface, statusHost: progress.band, client,
+  const people = transport.request ? null : createPeopleState({ client });
+  const sharing = !people ? { controls: {}, destroy() {} } : mountSharedChat({
+    statusHost: progress.band, client, people,
     guard: (fn) => async (...args) => { try { return await fn(...args); } catch (error) { console.warn('chat:', error.message); } },
-    note: (message) => console.warn('chat:', message), ensureSession: async () => {},
   });
   const shareSlot = document.createElement('span');
   shareSlot.className = 'chat-share-controls';
   shareSlot.append(...Object.values(sharing.controls));
-  // The shelf shows them for the open session (a phone header has no room beside the title).
+  // The shelf shows Request help for the open session.
   surface.shareControls = shareSlot;
-  void sharing.open(session.id).catch(() => {});
+  surface.chatPeople = people;
+  const hint = watchComposerHint(composer);
+  let known = false;
+  let lost = false;
+  people?.subscribe((data) => {
+    if (lost) return;
+    showHeaderButtons(surface, data);
+    hint.show(data?.people?.shown === true);
+    transcript.setPeople?.(readersView(data));
+    if (data) known = true;
+    else if (known && people.session) losePlace();
+  });
+  void people?.open(session.id).catch(() => {});
   const dictation = mountDictation({ composer, sessionId: session.id, client, note: (message) => progress.note(message), onActive: (on) => awake.hold(on) });
   const keys = createKeys();
   const note = (message) => progress.note(message);
   const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) { note(error.message); } };
   const access = createAccess(composer, surface);
+  // Taken out of the chat, or it was deleted: nothing of it stays on screen or in this browser.
+  function losePlace() {
+    lost = true;
+    client.disconnect();
+    progress.stop();
+    panels.runs([]);
+    access.update({ access: { can_send: false, can_control: false, can_manage_queue: false } });
+    transcript.showTranscript([]);
+    transcript.showStatus('You\u2019re no longer in this chat.');
+    void forgetConversation(me.user_id || me.user, session.id).catch(() => {});
+  }
   // Declared before the awaits below: the details panel's sendText can use it at once.
   // Every message carries this browser's time zone for its run only (never stored on an account).
   const post = (body) => postMessage(client, access, session.id,
@@ -306,7 +331,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       paintedLook(data);
     },
     (item) => { transcript.addMessage(item); followups.paint(); outside.paint(); progress.paint(); details.published(item); return true; },
-    (summary) => {
+    (summary, inChat, withdrawn) => {
+      people?.noticed(inChat);
+      transcript.setWithdrawn?.(withdrawn);
       history.changed(summary);
       progress.statusSaved(summary);
       // The header title redraws from the pushed row (chat.js) instead of reading the session list.
@@ -534,7 +561,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     notices.destroy();
     dictation.destroy();
     attachments.destroy();
+    people?.destroy();
     sharing.destroy();
+    hint.destroy();
+    transcript.setPeople?.(null);
+    surface.chatPeople = null;
     shareSlot.remove();
     if (surface.shareControls === shareSlot) surface.shareControls = null;
     awake.destroy();

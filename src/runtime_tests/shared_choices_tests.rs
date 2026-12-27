@@ -43,7 +43,7 @@ pub(super) async fn join(app: &App, sid: &str, user: &str) {
         .register_shared_session("admin", sid, "shared_default")
         .await
         .unwrap();
-    change(app, sid, user, PersonChange::Joined).await;
+    change(app, sid, user, PersonChange::JOINED_WHOLE).await;
     app.store.shared_join(sid, user).await.unwrap();
 }
 
@@ -321,7 +321,7 @@ async fn auto_is_off_while_the_chat_is_shared() {
     assert_eq!(alone["execution_mode"], "auto");
     assert!(alone.get("shared").is_none());
 
-    change(&app, &sid, &bob, PersonChange::Joined).await;
+    change(&app, &sid, &bob, PersonChange::JOINED_WHOLE).await;
     let shared = engine.session_mode(&sid).await.unwrap();
     assert_eq!(shared["execution_mode"], "ask");
     assert_eq!(shared["chosen_mode"], "auto");

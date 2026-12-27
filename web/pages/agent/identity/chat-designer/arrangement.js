@@ -7,7 +7,7 @@
 // is the `controls` document's lowest level (docs/web-chat-config.md, Controls per member level).
 
 import {getAt, layOver, setAt} from '../../../../components/appearance-rows/appearance-model.js';
-import {PROFILES, STAGES, cellPath, layoutCells, layoutLayer, keepOwn, writeLayout} from './designer-model.js';
+import {HEADER_KEPT, PROFILES, STAGES, cellPath, layoutCells, layoutLayer, keepOwn, writeLayout} from './designer-model.js';
 
 const STAGE_IDS = STAGES.map(([id]) => id);
 const CORNERS = [['top_left', 'Top left'], ['top_right', 'Top right'], ['bottom_left', 'Bottom left'], ['bottom_right', 'Bottom right']];
@@ -25,12 +25,12 @@ const LISTS = [
 const MORE_ONLY = new Set(['context', 'cost', 'model', 'message_id', 'refresh', 'report']);
 /** Chat controls no list lays out as a Chat options row, and rows with no button. */
 const NO_ROW = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options', 'sidebar', 'session-title', 'session-shelf',
-  'agent-name', 'agent-avatar', 'new-session', 'window-grip', 'window-minimize', 'window-close', 'window-dock']);
+  'agent-name', 'agent-avatar', 'new-session', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
 const NO_BUTTON = new Set(['context-summary', 'chat-configurator', 'details']);
-const HEADER_ONLY = new Set(['sidebar', 'session-title', 'agent-name', 'agent-avatar', 'window-grip', 'window-minimize', 'window-close', 'window-dock']);
+const HEADER_ONLY = new Set(['sidebar', 'session-title', 'agent-name', 'agent-avatar', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
 const COMPOSER_ONLY = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options']);
 /** Controls that must stay placed: without them the chat, or the way between chats, is gone. */
-const KEPT = new Set(['input', 'send', 'stop', 'run-activity']);
+const KEPT = new Set(['input', 'send', 'stop', 'run-activity', ...HEADER_KEPT]);
 
 /** The resolved values with a setup's arrangement under the agent's own (the server's `layered`). */
 export function withArrange(inherited, arrange) {
@@ -48,7 +48,7 @@ export function withArrange(inherited, arrange) {
 /** Every place of one layout and message-box stage: {key, group, area, title, ids, max}. */
 export function places(effective, view, stage) {
   const tree = component => effective.components?.[component]?.[view];
-  const cells = component => layoutCells(component, component === 'header' ? tree('header') : getAt(tree('composer'), [stage]))
+  const cells = component => layoutCells(component, component === 'header' ? tree('header') : getAt(tree('composer'), [stage]), view !== 'widget')
     .map(cell => ({...cell, key: component + '/' + cell.key, cell, component, group: 'chat', area: component}));
   const lists = LISTS.filter(list => tree(list.component)).map(list => {
     const ids = getAt(tree(list.component), list.path);
@@ -83,7 +83,7 @@ export function removable(all, id, group, view) {
 /** What the group has that no place holds, in the catalogue's order. */
 export function warehouse(all, catalogue, group) {
   const used = new Set(all.filter(place => place.group === group).flatMap(place => place.ids));
-  return Object.keys(catalogue.controls?.[group] || {}).filter(id => id !== 'progress' && !used.has(id));
+  return Object.keys(catalogue.controls?.[group] || {}).filter(id => id !== 'progress' && !HEADER_KEPT.includes(id) && !used.has(id));
 }
 
 /** Puts `id` in place `to` at `index` (else last), out of any other place of its group; `to` null is
@@ -128,8 +128,12 @@ function write(draft, {effective, inherited}, view, stage, place, ids) {
   }
   if (place.component === 'header' || place.component === 'composer') {
     writeLayout(draft, effective, inherited, {component: place.component, view, stage}, [place.cell], new Map([[place.cell.key, ids]]));
-    // The header's rows are one list: the next write of this move must see this one.
-    if (place.component === 'header') setAt(effective.components.header, [view, 'rows'], getAt(draft, ['header', layoutLayer(draft, inherited, 'header', view, ['rows']), 'rows']));
+    // The header's rows are one list: the next write of this move must see this one. A copy, because
+    // an untouched layout is the app's own object, which has to stay as the app has it.
+    if (place.component === 'header') {
+      const rows = getAt(draft, ['header', layoutLayer(draft, inherited, 'header', view, ['rows']), 'rows']);
+      effective.components.header = {...effective.components.header, [view]: {...effective.components.header[view], rows}};
+    }
     return;
   }
   const layer = layoutLayer(draft, inherited, place.component, view, place.path);

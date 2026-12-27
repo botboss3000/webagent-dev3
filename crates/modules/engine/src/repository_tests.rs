@@ -1099,3 +1099,86 @@ async fn scheduler_work_read_counts_each_run_state_and_pending_commands() {
     assert_eq!(r.acknowledge_loop_commands().await.unwrap(), 1);
     assert!(!r.scheduler_has_work().await.unwrap());
 }
+
+/// S8: folding the history of somebody who joined keeps their folded copy in their run; the
+/// owner's saved context, the chat's record and its recall segments stay as they were.
+#[tokio::test]
+async fn a_joined_persons_compaction_leaves_the_owners_checkpoint() {
+    let f = Fixture::new().await;
+    // The checkpoint cursor reads this column of the real table.
+    sqlx::query("ALTER TABLE interactions ADD COLUMN seq INTEGER")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let session = json!({"id":"s","agent_id":"shared_default","status":"active",
+        "notes_front":3,"checkpoint_through":7,
+        "compaction_segments":[{"segment_id":"old","item_count":1}]});
+    f.document("session:s", &session).await;
+    let checkpoint = json!({"session_id":"s","checkpoint_through":7,
+        "checkpoint_input":[{"role":"user","content":"the owner's own"}]});
+    f.document("session_checkpoint:s", &checkpoint).await;
+    async fn record(f: &Fixture, key: &str) -> Value {
+        let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        f.unseal(&raw).unwrap()
+    }
+    async fn claimed(f: &Fixture, id: &str, person: &str) -> Value {
+        let mut run = json!({"id":id,"session_id":"s","agent_id":"shared_default",
+            "requester_user_id":person,"status":"queued","generation":"seed","lease_epoch":0,
+            "run_revision":0,"input":[],"updated_at":1,"turns":0});
+        let repo = f.repo();
+        repo.save_run(&mut run, "run_status", &json!({}))
+            .await
+            .unwrap();
+        assert!(repo.claim_run(&mut run, "worker", id).await.unwrap());
+        run
+    }
+    let folded = json!([{"role":"user","content":"folded for the one who joined"}]);
+    for kind in ["context_compacted", "context_reordered"] {
+        let mut run = claimed(&f, &format!("joined-{kind}"), "joined-person").await;
+        run["input"] = folded.clone();
+        run["compactions"] = json!(1);
+        run["tool_context_state"] = json!({"clock":9});
+        let payload = json!({"segment_id":"theirs","merge":true});
+        f.repo().save_run(&mut run, kind, &payload).await.unwrap();
+        let kept = record(&f, "session:s").await;
+        for field in [
+            "notes_front",
+            "checkpoint_through",
+            "compaction_segments",
+            "tool_context_state",
+        ] {
+            assert_eq!(kept[field], session[field], "{kind} {field}");
+        }
+        assert_eq!(
+            record(&f, "session_checkpoint:s").await,
+            checkpoint,
+            "{kind}"
+        );
+        let segments = f.docs().await;
+        assert!(
+            segments
+                .iter()
+                .all(|(key, _)| !key.starts_with("compaction_segment:")),
+            "{kind}"
+        );
+        let id = run["id"].as_str().unwrap();
+        let saved = f.repo().read_run(id).await.unwrap().unwrap();
+        assert_eq!(saved["input"], folded, "{kind}");
+    }
+    // The same save of the owner's own run does replace it.
+    let mut run = claimed(&f, "owners", "admin").await;
+    run["input"] = json!([{"role":"user","content":"reordered"}]);
+    f.repo()
+        .save_run(&mut run, "context_reordered", &json!({}))
+        .await
+        .unwrap();
+    assert_eq!(
+        record(&f, "session_checkpoint:s").await["checkpoint_input"],
+        run["input"]
+    );
+    assert_eq!(record(&f, "session:s").await["notes_front"], 4);
+}

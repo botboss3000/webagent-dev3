@@ -412,9 +412,10 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             let earlier = {
                 let id = record["id"].as_str().unwrap_or("");
                 let sid = record["session_id"].as_str().unwrap_or("");
+                let writer = record["message"]["author_id"].as_str().unwrap_or("");
                 match &self.trial {
                     Some(typed) => typed.clone(),
-                    None => send_future(self.storage.earlier_messages(sid, id)).await?,
+                    None => send_future(self.storage.earlier_messages(sid, id, writer)).await?,
                 }
             };
             if let Some(verdict) = self.decide(record, &pinned.criteria, &earlier).await {

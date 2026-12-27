@@ -90,6 +90,38 @@ let browser;try{
 assert.equal(await page.locator('tr[data-session-id="main-protected"] .sessions-check-cell').count(),0);
  await page.locator('tr[data-session-id="main-protected"] [data-session-row-more]').click();assert.equal(await page.locator('.popover :is([data-action="archive"],[data-action="delete"])').count(),0);assert.equal(await page.locator('.popover [data-action="rename"]').count(),1);assert.deepEqual(await page.evaluate(()=>protectedResult),{blocked:true,writes:0});await page.evaluate(()=>protectedPage.destroy());
  assert.deepEqual(errors,[]);
+ // Chats with others in them: the server's row of a joined chat has no counts and no usage.
+ for(const [viewport,label] of [[{width:1200,height:800},'desktop'],[{width:360,height:740},'phone']]){
+  await page.setViewportSize(viewport);
+  await page.evaluate(async()=>{
+   document.getElementById('together-look')?.remove();const look=document.createElement('style');look.id='together-look';look.textContent='@import "/web/shell/tokens.css";@import "/web/shell/shell.css";@import "/web/chat/controls/session-dropdown/row.css";body{background:var(--bg-0);color:var(--fg-1);font-family:sans-serif}';document.head.append(look);
+   document.body.innerHTML='<div id="tab-agents" class="active"><div id="sessions-region"><section id="sessions-section" style="height:600px;display:flex;flex-direction:column"></section></div></div>';
+   const host=document.getElementById('sessions-section');host.innerHTML=await(await fetch('/web/pages/sessions/sessions.html')).text();
+   const own={agent_id:'one',status:'active',metadata_revision:0,created_at:1};
+   const rows=[{...own,id:'theirs',title:'Chat with Ann <b>Lee</b>',last_active_at:9,shared:true,owner_id:'ann',owner_name:'Ann <b>Lee</b>',can_delete:false,usage:null},{...own,id:'mine',title:'My shared chat',last_active_at:8,shared_with:true,message_count:4},{...own,id:'alone',title:'Mine alone',last_active_at:7,message_count:2}];
+   const {mountSessions}=await import('/web/pages/sessions/js/sessions-page.js');
+   window.together={opens:[],controller:mountSessions(host,{request:async url=>({sessions:url.includes('status=active')?rows:[],next_offset:null}),userId:'together',roster:[{id:'one',name:'One'}],getSessionId:()=>null,open:id=>together.opens.push(id),changed:()=>{}})};
+  });
+  const row=id=>page.locator('tr[data-session-id="'+id+'"]');
+  await row('theirs').waitFor();
+  assert.equal(await row('theirs').locator('.srow-shared').innerText(),'Shared');
+  assert.equal(await row('theirs').locator('.srow-shared').getAttribute('title'),'Shared by Ann <b>Lee</b>');
+  assert.equal(await row('theirs').locator('b').count(),0);
+  assert.equal(await row('theirs').locator('td.col-msgs').textContent(),'—');
+  assert.equal(await row('mine').locator('.srow-shared').isVisible(),true);assert.equal(await row('alone').locator('.srow-shared').isVisible(),false);
+  assert.equal(await row('theirs').locator('.sessions-check-cell').count(),0,'a joined chat is not picked for archiving');
+  if(process.env.SHOTS)for(const theme of ['dark','light']){await page.evaluate(light=>document.body.classList.toggle('light-mode',light),theme==='light');await page.waitForTimeout(100);await page.screenshot({path:process.env.SHOTS+'/all-sessions-'+label+'-'+theme+'.png'});}
+  await row('theirs').locator('[data-session-row-more]').click();await page.locator('.popover [data-action="leave"]').waitFor();
+  assert.equal(await page.locator('.popover :is([data-action="archive"],[data-action="delete"],[data-action="rename"])').count(),0);
+  if(process.env.SHOTS){await page.waitForTimeout(300);await page.screenshot({path:process.env.SHOTS+'/all-sessions-menu-'+label+'.png'});}
+  await page.keyboard.press('Escape');await page.waitForTimeout(450);
+  await row('mine').locator('[data-session-row-more]').click();await page.locator('.popover [data-action="rename"]').waitFor();
+  assert.equal(await page.locator('.popover [data-action="leave"]').count(),0);
+  await page.keyboard.press('Escape');await page.waitForTimeout(450);
+  await page.evaluate(()=>{window.__webagentLeftChat=true;window.dispatchEvent(new Event('v3-chat-left'));});await page.getByText('You left the chat.').waitFor();
+  await page.evaluate(()=>{together.controller.destroy();document.getElementById('together-look').remove();document.body.classList.remove('light-mode');});
+ }
+ assert.deepEqual(errors,[]);
  // Exercise the public page mount with a long catalog and its docked footer.
  await page.evaluate(async()=>{
   document.body.innerHTML='<main id="main-panel"><section id="tab-agents" class="active sessions-view"><div id="agents-grid"><div class="agents-top-row">Sessions</div><div id="sessions-region"><div class="agent-row"><div class="agent-card-tabs-only">Sessions</div><div class="agent-detail-panel"><div class="agent-detail-content"><section id="sessions-section"></section></div></div></div></div></div></section></main>';

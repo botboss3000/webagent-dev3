@@ -611,6 +611,7 @@ async fn only_the_waiting_reader_of_a_shared_chat_is_told_their_place_in_line() 
             agent_id: "shared_default".into(),
             kind: crate::shared_chat::AccessKind::Participant,
             viewer: webagent_chat::controls::Viewer::level("operator"),
+            history: webagent_access::chat_people::HistoryFrom::Whole,
         });
         let sid = sid.clone();
         async move {
@@ -741,6 +742,7 @@ async fn session_tree_gives_the_owner_their_family_and_nobody_else_anything() {
             agent_id: "shared_default".into(),
             kind,
             viewer: webagent_chat::controls::Viewer::level("operator"),
+            history: webagent_access::chat_people::HistoryFrom::Whole,
         });
         caller
     };
@@ -924,6 +926,7 @@ async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all()
             agent_id: "shared_default".into(),
             kind,
             viewer: webagent_chat::controls::Viewer::level("operator"),
+            history: webagent_access::chat_people::HistoryFrom::Whole,
         });
         caller
     };
@@ -1122,6 +1125,7 @@ async fn tail_and_older_page_reads_send_part_of_the_history_under_the_full_read_
             agent_id: "shared_default".into(),
             kind,
             viewer: webagent_chat::controls::Viewer::level("operator"),
+            history: webagent_access::chat_people::HistoryFrom::Whole,
         });
         caller
     };

@@ -39,17 +39,28 @@ function shapeBubble(bubble, role, side) {
   if (typeof text.line_height === 'number') bubble.style.lineHeight = String(text.line_height);
 }
 
+/** The name over a person's message: "Bo", "Bo (guest)" or "Bo (staff)"; `person` is what the chat knows of them now. */
+function writerName(message, person) {
+  const name = message.author?.display_name || message.author_name || person?.name || (person?.staff ? 'Staff' : 'Somebody');
+  if (message.author_guest === true || person?.guest) return `${name} (guest)`;
+  return person?.staff && name !== 'Staff' ? `${name} (staff)` : name;
+}
+
 /**
  * Builds the row for a user, assistant, agent or operator message. `spec` is the profile's
  * chat-messages.json block, `how` the kind's render settings, `paintSurface` the shared
  * resolver (or null) and `host` the transcript, which names the session for attachment links.
  */
-export function createBubbleRow(message, { spec, how, paintSurface, host }) {
+export function createBubbleRow(message, { spec, how, paintSurface, host, people = null }) {
   const kind = kindOf(message);
+  // In a chat with others, a person's message names its writer unless it is the reader's own. The
+  // reader's id comes a moment after the messages; until then no side is guessed.
+  const others = people && message.role === 'user' && kind === 'user' && message.author_id && message.author_id !== people.reader;
+  const theirs = Boolean(others && people.reader);
   const role = message.role === 'user' ? 'user' : 'agent';
   const side = (role === 'user' ? spec.user : spec.agent) || {};
   const row = document.createElement('div');
-  row.className = `bubble-row bubble-row-${role}`;
+  row.className = `bubble-row bubble-row-${role}${theirs ? ' bubble-row-other' : ''}`;
   // publicId is the key the ported activity groups anchor to (web/chat/elements).
   if (message.id) row.dataset.messageId = row.dataset.publicId = message.id;
   if (message.created_at) row.dataset.created = String(message.created_at);
@@ -61,17 +72,19 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
   bubble.className = `bubble bubble-${role}`;
   if (typeof side.max_width_pct === 'number') bubble.style.maxWidth = `${side.max_width_pct}%`;
   if (typeof side.radius_px === 'number') bubble.style.setProperty('--bubble-radius', `${side.radius_px}px`);
-  if (paintSurface) void Promise.resolve(paintSurface(bubble, side.surface || BUBBLE_DEFAULT)).then(() => shapeBubble(bubble, role, side));
-  else shapeBubble(bubble, role, side);
+  if (paintSurface) void Promise.resolve(paintSurface(bubble, side.surface || BUBBLE_DEFAULT)).then(() => shapeBubble(bubble, theirs ? 'agent' : role, side));
+  else shapeBubble(bubble, theirs ? 'agent' : role, side);
   fillBubble(bubble, role, text);
   const surface = host.closest('[data-session]');
   appendAttachments(bubble, message.attachments, surface?.dataset.session, surface?.resolveAsset);
   if (how.label !== false && (kind === 'agent_message' || kind === 'operator')) {
     const name = kind === 'operator'
-      ? `${message.author?.display_name || message.author?.user_id || message.author_id || 'Human'} (Agent Operator)`
+      ? writerName(message, { ...people?.people?.[message.author_id], staff: true })
       : message.author_name || 'Message from another agent';
     bubble.prepend(Object.assign(document.createElement('span'), { className: 'notice-label', textContent: name }));
   }
+  // Above the bubble, where one's own message has nothing.
+  if (others) row.prepend(Object.assign(document.createElement('span'), { className: 'bubble-writer', textContent: writerName(message, people.people?.[message.author_id]) }));
   // doc: message-policy#after-stop
   if (how.label !== false && kind === 'after_stop') {
     bubble.prepend(Object.assign(document.createElement('span'), {
@@ -80,8 +93,8 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
     }));
   }
   // Files already sent cannot be sent again, so such a message must be written anew.
-  const resend = role === 'user' && text && !message.attachments?.length && surface?.chatResend;
-  updateAdmission(bubble, message.admission, resend ? () => resend(text) : null);
+  const resend = role === 'user' && !others && !message.withdrawn && text && !message.attachments?.length && surface?.chatResend;
+  updateAdmission(bubble, message.withdrawn === true ? null : message.admission, resend ? () => resend(text) : null);
   // Sent only to those who manage the agent; a visitor's page never gets it.
   if (message.not_reviewed === true) {
     bubble.append(Object.assign(document.createElement('p'), {
@@ -89,12 +102,18 @@ export function createBubbleRow(message, { spec, how, paintSurface, host }) {
     }));
   }
   row.append(bubble);
+  if (message.withdrawn === true) {
+    row.classList.add('bubble-row-withdrawn');
+    bubble.append(Object.assign(document.createElement('p'), { className: 'message-admission-status', textContent: 'Taken back - the agent didn\'t read it' }));
+  }
   // The gutter and its actions come from the session this transcript belongs to.
   const gutter = createGutter({
     message, role, bubble, config: spec.gutters || {},
     ctx: {
       getText: () => (typeof text === 'string' ? text : JSON.stringify(text)),
       history: surface?.chatHistory || null,
+      // Undo acts on one's own message: it is not drawn on another person's.
+      own: !others,
       canWrite: () => surface?.chatAccess?.can_send !== false,
       getRun: (id) => surface?.chatRuns?.get(id) || null,
       refresh: (item) => surface.chatRefreshMessage(item),

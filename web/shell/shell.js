@@ -12,6 +12,7 @@ import { agentBackground, agentColor, agentLetter } from '../components/agent-av
 import { installPullToRefresh, wireRefreshButton } from '../components/refresh/refresh.js';
 import { answerBack, consumeBack, installEscapeClose, pushBackHandler } from './history-back.js';
 import { legacyRoute, startHash } from './legacy-url.js';
+import { takeInvitation, watchJoinLinks } from './join-link.js';
 import { installAppPalette } from './app-palette.js';
 import { waveColours } from './colour-wave.js';
 import { installEnvironment } from './environment.js';
@@ -769,6 +770,24 @@ async function linkedAgent(name) {
 }
 
 async function boot() {
+  // An invitation link has its own page, signed in or not, before anything of the app loads; joined
+  // or not, the app then starts as usual, on the joined chat.
+  const invitation = takeInvitation();
+  watchJoinLinks();
+  let joined = false;
+  if (invitation !== null) {
+    applyTheme();
+    const { showJoin } = await import('../pages/join/join.js');
+    const answer = await showJoin(invitation, { onDrawn: () => window.__boot?.shellReady() });
+    joined = Boolean(answer.joined);
+    const url = new URL(window.location.href);
+    if (joined) {
+      url.searchParams.set('session_id', answer.joined.id);
+      window.addEventListener('webagent-app-ready', answer.finish, { once: true });
+    }
+    // The link's page keeps no place in the history.
+    history.replaceState(history.state, '', url.pathname + url.search);
+  }
   // Signed out, a mailed link or the widget's sign-in popup: that screen instead of the shell.
   const { gate } = await import('./sign-in/sign-in.js');
   if (await gate()) {
@@ -779,8 +798,8 @@ async function boot() {
     window.__boot?.reveal();
     return;
   }
-  // An old /app link (or a deep link) becomes this shell's route; its session or invitation waits for
-  // the chat. The session id and any invitation stay in the address bar so a reload restores them.
+  // An old /app link (or a deep link) becomes this shell's route; its session waits for the chat. The
+  // session id stays in the address bar so a reload restores it.
   const legacy = legacyRoute(window.location.href);
   // The page to show (startHash): a phone link with a session opens its chat page, a desktop
   // shows the list beside the chat column for #/chat; the same 800 px line as the column.
@@ -792,10 +811,8 @@ async function boot() {
   const hash = startHash({ legacy, hash: window.location.hash, narrow: window.matchMedia('(max-width: 800px)').matches });
   if (legacy) {
     if (legacy.sessionId) window.__webagentOpenSession = legacy.sessionId;
-    if (legacy.invite) window.__webagentInvite = legacy.invite;
     const url = new URL(window.location.href);
     if (legacy.sessionId) url.searchParams.set('session_id', legacy.sessionId);
-    if (legacy.invite) url.searchParams.set('chat_invite', legacy.invite);
     history.replaceState(history.state, '', url.pathname + url.search + hash);
   } else if (hash !== window.location.hash) {
     // A bare /app keeps its default page in the address bar so the route survives a reload.
@@ -1020,6 +1037,8 @@ async function boot() {
   applyChatHidden();
   // Opened by a notification tap (web/push/worker.js): its chat shows beside the page for this
   // visit, without changing the remembered choice; then the marker leaves the address.
+  // So does a chat just joined by a link.
+  if (joined) document.body.classList.remove('chat-hidden');
   try {
     const url = new URL(window.location.href);
     if (url.searchParams.get('from') === 'push') {

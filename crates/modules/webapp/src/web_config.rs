@@ -270,10 +270,15 @@ fn merge_layer(base: &Value, overlay: &Value, agent: bool) -> Value {
                     Some(inherited) => {
                         let mut next = merge_layer(inherited, value, agent);
                         // A layout the agent replaced never hides a control the app has, unless
-                        // the file lets an agent's rows drop controls (`rows_may_drop`: the header).
+                        // the file lets an agent's rows drop controls (`rows_may_drop`: the header);
+                        // then only the ones its `rows_keep` names come back.
                         let free = base.get("rows_may_drop") == Some(&Value::Bool(true));
-                        if agent && key == "rows" && !free {
-                            append_missing(inherited, &mut next);
+                        if agent && key == "rows" {
+                            if !free {
+                                append_missing(inherited, &mut next);
+                            } else if let Some(kept) = base.get("rows_keep") {
+                                return_kept(kept, &mut next);
+                            }
                         }
                         next
                     }
@@ -354,6 +359,38 @@ fn append_missing(before: &Value, after: &mut Value) {
         _ => None,
     };
     if let Some(row) = last.and_then(Value::as_object_mut) {
+        let cell = row.entry("right").or_insert_with(|| json!([]));
+        if let Some(cell) = cell.as_array_mut() {
+            cell.extend(lost);
+        }
+    }
+}
+
+/// Put the controls `kept` names that `rows` lost back in the second row's right cell, adding the
+/// rows when they are missing.
+fn return_kept(kept: &Value, rows: &mut Value) {
+    let mut has = BTreeSet::new();
+    row_ids(rows, &mut has);
+    let lost: Vec<Value> = kept
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|id| id.as_str().is_some_and(|id| !has.contains(id)))
+        .cloned()
+        .collect();
+    if lost.is_empty() {
+        return;
+    }
+    if !rows.is_array() {
+        *rows = json!([]);
+    }
+    let Some(rows) = rows.as_array_mut() else {
+        return;
+    };
+    while rows.len() < 2 {
+        rows.push(json!({"left": [], "center": [], "right": []}));
+    }
+    if let Some(row) = rows[1].as_object_mut() {
         let cell = row.entry("right").or_insert_with(|| json!([]));
         if let Some(cell) = cell.as_array_mut() {
             cell.extend(lost);

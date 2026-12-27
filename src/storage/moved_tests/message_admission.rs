@@ -432,7 +432,7 @@ mod tests {
         let unreviewed = json!({"context_eligible":true,"queued":false,"not_reviewed":true});
         said(&store, "user", "f", "Any joke", Some(unreviewed)).await;
         said(&store, "user", "review", "the blue one", None).await;
-        let seen = earlier(&store, "session", "review").await.unwrap();
+        let seen = earlier(&store, "session", "review", "admin").await.unwrap();
         let seen: Vec<_> = seen
             .iter()
             .map(|turn| (turn.agent, turn.text.as_str()))
@@ -444,7 +444,7 @@ mod tests {
         for turn in 0..6 {
             said(&store, "user", &format!("more{turn}"), "More?", allowed()).await;
         }
-        let bounded = earlier(&store, "session", "review").await.unwrap();
+        let bounded = earlier(&store, "session", "review", "admin").await.unwrap();
         assert_eq!(
             bounded.len(),
             webagent_manager::incoming_message::EARLIER_EACH

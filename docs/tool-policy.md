@@ -26,6 +26,9 @@ or a release or live edit that changes a tool definition.
 - Optional packages (Automation, outbound notifications, MCP, Optimization) count while
   installed and enabled, whatever their health; the catalog's host interface has no health
   input. A call made while a package is unhealthy fails at execution (step 5).
+- In a run somebody other than the chat's owner asked for, the tools that reach what is the owner's are left
+  out before any other rule, and a call to one is refused without a question
+  ([shared-conversations.md](shared-conversations.md), "Tools that are not for joined people").
 
 ## 2. May this caller use it?
 

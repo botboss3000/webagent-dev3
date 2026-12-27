@@ -34,7 +34,7 @@ export function createGutter({ message, role, bubble, config, ctx }) {
     else if (name === 'full_view') control = fullViewAction(bubble);
     else if (name === 'copy') control = copyAction(ctx.getText);
     else if (name === 'collapse') control = collapseAction(bubble);
-    else if (name === 'undo' && role === 'user') control = historyAction('undo', message, ctx.history, ctx);
+    else if (name === 'undo' && role === 'user' && ctx.own !== false) control = historyAction('undo', message, ctx.history, ctx);
     else if (name === 'fork' && role === 'agent') control = historyAction('fork', message, ctx.history, ctx);
     else if (name === 'more') {
       // This side's own More list, else the one both sides share.

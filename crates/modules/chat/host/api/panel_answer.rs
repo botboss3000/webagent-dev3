@@ -120,10 +120,14 @@ async fn may_answer_panel(app: &App, document: &Value) -> Result<bool> {
     if document["artifact"]["type"] == "audit_card" {
         return Ok(false);
     }
-    let drawn_by = document["origin"]["run_id"]
+    asked_for(app, drawn_by(document), actor).await
+}
+
+/// The run that drew the stored panel `document`.
+fn drawn_by(document: &Value) -> Option<&str> {
+    document["origin"]["run_id"]
         .as_str()
-        .or_else(|| document["updated_by_run"].as_str());
-    asked_for(app, drawn_by, actor).await
+        .or_else(|| document["updated_by_run"].as_str())
 }
 
 /// Whether `person` asked for run `run`.
@@ -137,6 +141,12 @@ async fn asked_for(app: &App, run: Option<&str>, person: &str) -> Result<bool> {
 
 /// Refuses anyone who may not answer the stored panel `document`.
 pub(crate) async fn allow_answer(app: &App, document: &Value) -> std::result::Result<(), ApiError> {
+    if crate::shared_chat::sees_part(app) {
+        let drawn_by = drawn_by(document).unwrap_or_default();
+        if !crate::shared_chat::sees_run(app, drawn_by).await? {
+            return Err(ApiError(StatusCode::NOT_FOUND, "Panel not found".into()));
+        }
+    }
     if may_answer_panel(app, document).await? {
         return Ok(());
     }

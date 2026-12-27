@@ -63,7 +63,8 @@ pub async fn execute(
     let actor = host.actor();
     if actor != host.store().current_user_id() {
         return Err(anyhow!(
-            "Use an owner-private conversation for private saved files"
+            "invalid_arguments: Private saved files belong to the owner of this chat and are not \
+             available to people who joined it."
         ));
     }
     let user = host.user_store(actor).await?;

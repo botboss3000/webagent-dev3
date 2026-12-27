@@ -656,6 +656,47 @@ fn a_header_layout_may_drop_controls() {
 }
 
 #[test]
+fn kept_header_controls_return_to_the_second_row() {
+    let rows = |overlay: Value, profile: &str| {
+        resolve_file(&real_base(), "chat-header.json", profile, &overlay)
+            .unwrap()
+            .unwrap()
+            .document["rows"]
+            .clone()
+    };
+    let common = |rows: Value| json!({"header": {"common": {"rows": rows}}});
+    // One row without them, as agents saved before the buttons existed: a second row is added.
+    let old = common(json!([{"left": ["agent-name"], "center": [], "right": []}]));
+    let returned = json!([
+        {"left": ["agent-name"], "center": [], "right": []},
+        {"left": [], "center": [], "right": ["share", "people"]}
+    ]);
+    assert_eq!(rows(old.clone(), "desktop"), returned);
+    assert_eq!(rows(old.clone(), "mobile"), returned);
+    // Only the lost one comes back, after what the row holds; the last row is left alone.
+    let moved = common(json!([
+        {"left": ["share"], "center": [], "right": []},
+        {"left": [], "center": [], "right": ["new-session"]},
+        {"left": [], "center": [], "right": []}
+    ]));
+    assert_eq!(
+        rows(moved, "desktop"),
+        json!([
+            {"left": ["share"], "center": [], "right": []},
+            {"left": [], "center": [], "right": ["new-session", "people"]},
+            {"left": [], "center": [], "right": []}
+        ])
+    );
+    // No change when both are present, wherever they are, and none on a website.
+    let present = json!([{"left": ["people"], "center": ["share"], "right": []}]);
+    assert_eq!(rows(common(present.clone()), "desktop"), present);
+    assert_eq!(
+        rows(old, "widget"),
+        json!([{"left": ["agent-name"], "center": [], "right": []}])
+    );
+}
+
+#[test]
 fn resolution_orders_base_profile_agent_and_limits_an_agent_to_its_keys() {
     let base = fixed_base();
     let desktop = resolve_file(&base, "chat-messages.json", "desktop", &json!({}))

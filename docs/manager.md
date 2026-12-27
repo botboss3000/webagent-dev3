@@ -118,7 +118,8 @@ to the text model has the administrator's criteria in its trusted instructions a
 - the approved conversation before it (`store-host/src/review_context.rs`): the visitors' last four
   messages the agent may read and the agent's closing replies between them, at most four, each
   shortened. Refused and undecided messages, what the agent wrote between tool calls, other
-  agents' messages, notices and page events are left out, and so are the replies a forked chat copied.
+  agents' messages, notices and page events are left out, and so are the replies a forked chat copied. When the
+  writer sees a shared chat only from joining, so does the reviewer ([shared-conversations.md](shared-conversations.md)).
 
 A message is acceptable when it meets the criteria itself or directly continues the approved
 conversation ("yes", "the blue one"); a new subject must meet the criteria itself. A greeting,

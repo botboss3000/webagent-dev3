@@ -170,6 +170,10 @@ fn context_layout(report: &Value) -> Value {
         "per_step_bytes":report["projection_extra_bytes"].as_u64()})
 }
 pub(crate) async fn chat_usage_get(State(app): State<App>, Path(sid): Path<String>) -> Api {
+    // The figures are of the whole chat: somebody who sees a part of it gets none.
+    if crate::shared_chat::sees_part(&app) {
+        return Ok(Json(json!({"usage":null,"latest":null})));
+    }
     let totals = usage::public(
         &app.store
             .get(&format!("session_usage:{sid}"))

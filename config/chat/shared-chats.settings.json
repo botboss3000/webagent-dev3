@@ -1,0 +1,140 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults. Shared chats are described in docs/shared-conversations.md.",
+  "settings": [
+    {
+      "id": "chat.shared_chats.group_link_default",
+      "description": "How many people a new group link to a chat lets in when the person making it does not change the number.",
+      "type": "integer",
+      "pointer": "/group_link_default",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "group links let in 5 people unless changed",
+        "start a group invitation at 20 people"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "people",
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.shared_chats.group_link_max",
+      "description": "The most people one group link to a chat may let in.",
+      "type": "integer",
+      "pointer": "/group_link_max",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow group links for up to 100 people",
+        "a chat link lets in at most 20 people"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "people",
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.shared_chats.open_links_per_chat",
+      "description": "Most invitation links of one chat that work at the same time.",
+      "type": "integer",
+      "pointer": "/open_links_per_chat",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow 50 open links per chat",
+        "at most 5 working invitation links for a chat"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "links",
+      "min": 1,
+      "max": 200,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.shared_chats.people_per_chat",
+      "description": "Most people who can be in one shared chat at the same time, not counting its owner.",
+      "type": "integer",
+      "pointer": "/people_per_chat",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let 500 people join one chat",
+        "at most 20 people in a shared chat"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "people",
+      "min": 1,
+      "max": 1000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.shared_chats.people_message_characters",
+      "description": "Longest message, in characters, people in a shared chat can write to each other in the People panel.",
+      "type": "integer",
+      "pointer": "/people_message_characters",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow longer People messages",
+        "limit messages between people to 1000 characters"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "characters",
+      "min": 100,
+      "max": 20000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.shared_chats.people_messages_kept",
+      "description": "How many of the newest People messages of one chat are kept; older ones are deleted.",
+      "type": "integer",
+      "pointer": "/people_messages_kept",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep the last 5000 messages between people",
+        "keep fewer People messages per chat"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "messages",
+      "min": 100,
+      "max": 20000,
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {
+    "/schema_version": "File format version; not a setting."
+  }
+}

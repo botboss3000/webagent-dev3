@@ -50,7 +50,7 @@ try {
       window.started = null;
       window.selected = null;
       window.allSessions = [
-        { id: 's1', agent_id: 'shared_default', title: 'First session', last_active_at: 20, run_status: 'running' },
+        { id: 's1', agent_id: 'shared_default', title: 'First session', shared_with: true, last_active_at: 20, run_status: 'running' },
         { id: 's2', agent_id: 'agent-b', title: 'Beta session', last_active_at: 10, pinned: true, outside_agent: { name: '<b>Claude</b> with a name of many many letters', way: 'mcp_agent' } },
       ];
       window.delay = 0;
@@ -124,6 +124,9 @@ try {
     assert.ok(chipWidth > 0 && chipWidth <= lineWidth * 0.41 && titleWidth >= lineWidth * 0.4, `chip ${chipWidth}, title ${titleWidth}, line ${lineWidth}`);
     assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .srow-outside').isVisible(), false, 'no chip on the person\'s own chat');
     if (process.env.SHELF_SHOTS) await page.screenshot({ path: `${process.env.SHELF_SHOTS}/shelf-${touch ? 'phone' : 'desktop'}-${light ? 'light' : 'dark'}.png` });
+    // A chat with others in it says so, on either side of it; a row without a count is fine.
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s1"] .srow-shared').innerText(), 'Shared');
+    assert.equal(await page.locator('.chat-shelf-row[data-id="s2"] .srow-shared').isVisible(), false);
     const firstAvatar = page.locator('.chat-shelf-row[data-id="s1"] .agent-placeholder-avatar');
     const betaAvatar = page.locator('.chat-shelf-row[data-id="s2"] .agent-placeholder-avatar');
     assert.equal(await firstAvatar.innerText(), 'W');

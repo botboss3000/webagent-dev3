@@ -28,6 +28,8 @@ const CONTROLS = {
   'agent-name': () => import('./agent-name/agent-name.js'),
   'new-session': () => import('./new-session/new-session.js'),
   'session-shelf': () => import('./session-shelf/session-shelf.js'),
+  share: () => import('./share/share.js'),
+  people: () => import('./people/people.js'),
   'agent-avatar': () => import('./agent-avatar/agent-avatar.js'),
   'window-grip': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('grip') })),
   'window-minimize': () => import('./window/window.js').then((m) => ({ create: () => m.createWindowControl('minimize') })),

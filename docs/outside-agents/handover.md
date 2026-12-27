@@ -157,7 +157,7 @@ CREATE INDEX handover_pages_end ON handover_pages(expires_at);
 ```
 
 - Link token: 32 bytes = HMAC-SHA256(server key, [purpose, link_id, user, chat, request, expires_at]), 64 hex characters. The same link can be shown
-  again without storing it, as chat invitations do (`crates/modules/chat/src/shared.rs:263 invite_issue`). Only the SHA-256 is stored.
+  again without storing it, as chat links do (`crates/modules/chat/src/shared.rs` `link_token`). Only the SHA-256 is stored.
   Reason: a caller that polls every few seconds must see one steady link, not a new one each time. Own sealed key document `handover_link_key`.
 - Page credential: 32 random bytes, written `wahp_` + 64 hex (69 characters, so the widget's 72-character check never accepts it), SHA-256 stored.
 - One unused, unexpired link per request (checked in the insert's transaction). Rows are deleted 7 days after their end, at most 500 per insert.
@@ -421,7 +421,7 @@ Whoever finds that too much removes the flag in `tool.json`, for the app's own a
 | direct chat | stored as the person's own row; **no run, no model**. Delivered with the next tool result, `check_request` or status read |
 
 Direct chat, exactly (H5b): in `send_message` (`message_admission.rs`) a chat with `outside_agent.way == "mcp_tools"` has no message queue and takes the path that stores a message
-for an inactive agent (kind `human_message`, no run) with the result `{"run_id":null,"delivered_to":"outside_agent"}`. `admit_shared_message_in` (`crates/store-host/src/participation.rs`) inserts the
+without a run (kind `human_message`), the only use of that path, with the result `{"run_id":null,"agent_active":false,"delivered_to":"outside_agent"}`. `admit_shared_message_in` (`crates/store-host/src/participation.rs`) inserts the
 `outside_messages` row in the same transaction. A form answered in a direct chat takes the same path and ends its request there. Only the words of the chat's own person are delivered; what somebody who joined the chat writes stays in the chat.
 `/compact` is refused: no model has a history there.
 

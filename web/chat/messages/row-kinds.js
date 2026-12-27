@@ -7,7 +7,7 @@
 //                      user, as a card the agent never reads
 //   system             role "system": a one-line status
 //   agent_message      another agent's message: a bubble labelled with its sender
-//   operator           an agent operator's message: a bubble labelled "(Agent Operator)"
+//   operator           a message of staff who joined: a bubble labelled "NAME (staff)"
 //   after_stop         text a stopped reply wrote after the Stop (or Undo): a labelled bubble the
 //                      agent never sees
 //   page_event         a website page event a widget sent for its trigger rules (docs/widget-

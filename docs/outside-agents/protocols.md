@@ -333,7 +333,7 @@ Task id = ask id. `contextId` = chat id. A task keeps its id when the person's a
 | `completed` with no open waiting request | `COMPLETED` | none; the answer is the artifact |
 | `cancelled`; `stopped` with `stopped_by:"user"` | `CANCELED` | "Stopped." |
 | `failed`, other `stopped`, `paused` | `FAILED` | the run's public error |
-| message review refused it, or the agent is switched off in the chat | `REJECTED` | the app's text |
+| message review refused it | `REJECTED` | the app's text |
 
 - `INPUT_REQUIRED` is never used: it would invite the outside agent to answer, but forms are for the person. A question the agent asks in plain text is simply its answer; the caller sends the next message with the same `contextId`.
 - An ended state is final for the outside agent, even if the person later resumes the run in the app.
@@ -444,7 +444,7 @@ Changes in existing functions:
 
 | Function | Change |
 | --- | --- |
-| `send_message` (`CHAT/api/message_admission.rs`) | done: it calls `send_message_from(.., None)`; an ask passes its connection. Then the stop words are not read; where a message would enter the follow-up queue or a shared chat's queue the answer is `Busy` and nothing is stored, also while messages of the person are held there; an agent switched off in the chat gives `AgentOff`; an outside agent its person stopped gets `Held` with the id of the waiting `continue` request, read before the message replaces paused or stopped runs of the chat and again in the transaction that would store it; while a run of the person's own is paused there the answer is `Busy`; `run.outside` (kind `ask`) is set and the model is told that an outside agent wrote. The chat label's `connection_id` moves to the connection of the newest ask in the same transaction |
+| `send_message` (`CHAT/api/message_admission.rs`) | done: it calls `send_message_from(.., None)`; an ask passes its connection. Then the stop words are not read; where a message would enter the follow-up queue or a shared chat's queue the answer is `Busy` and nothing is stored, also while messages of the person are held there; `AgentOff` stays in the port for a chat whose agent doesn't answer, but no ask chat is in that state since the chat's on/off switch was removed (2026-12-26); an outside agent its person stopped gets `Held` with the id of the waiting `continue` request, read before the message replaces paused or stopped runs of the chat and again in the transaction that would store it; while a run of the person's own is paused there the answer is `Busy`; `run.outside` (kind `ask`) is set and the model is told that an outside agent wrote. The chat label's `connection_id` moves to the connection of the newest ask in the same transaction |
 | `command` (`src/api/chat.rs`), `prepare_session_id` (`sessions.rs`, with `handover.md`'s label), `upload` (`uploads.rs`) | called, not changed here |
 | `admit_shared_message` (`crates/store-host/src/participation.rs`) | done: `admit_shared_message_on` does the same in the caller's transaction |
 | `src/api/mod.rs` | done: one `.merge(...)` line; rows in the route table (`access.md` section 6) |

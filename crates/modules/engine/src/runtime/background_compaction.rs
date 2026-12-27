@@ -18,6 +18,15 @@ fn jobs() -> std::sync::MutexGuard<'static, HashMap<String, watch::Receiver<bool
         .unwrap_or_else(|error| error.into_inner())
 }
 
+/// The fold `run` of chat `sid` works with. The owner's runs share the chat's; a person who
+/// joined folds the copy their own run holds, so they never take or replace the owner's.
+pub fn of_run(run: &Value, sid: &str, owner: &str) -> String {
+    match run["requester_user_id"].as_str() {
+        Some(person) if person != owner => format!("{sid}:{person}"),
+        _ => sid.to_owned(),
+    }
+}
+
 /// Store key holding a session's job: `state` is `running`, `done`, `failed` or `idle`.
 pub fn key(sid: &str) -> String {
     format!("context_compaction_job:{sid}")
@@ -217,6 +226,14 @@ mod tests {
         finish("bg-test", sender);
         assert!(running("bg-test").is_none());
         assert!(*receiver.borrow_and_update());
+    }
+
+    #[test]
+    fn a_joined_persons_run_folds_apart_from_the_owner() {
+        let run = |person: Value| json!({"requester_user_id":person});
+        assert_eq!(of_run(&run(json!("alice")), "s", "admin"), "s:alice");
+        assert_eq!(of_run(&run(json!("admin")), "s", "admin"), "s");
+        assert_eq!(of_run(&run(Value::Null), "s", "admin"), "s");
     }
 
     /// A one-token verbatim tail, so the requested cut itself decides the fold.

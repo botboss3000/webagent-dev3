@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {componentOptions, partOptions, rowsOf, tick, setRowValue, resetRow, themeOptions, parseRadius, freeValue,
+import {CONTROL_TITLES, HEADER_KEPT, LAYOUT_IDS, componentOptions, partOptions, rowsOf, tick, setRowValue, resetRow, themeOptions, parseRadius, freeValue,
   colourChoice, partTemplates, partSlice, applyTemplate, clearPart, templateOf, partIsBlank, parseSpaces, chatTemplateOf,
   asPartSources, layoutCells, layoutLayer, placeControl, removeControl, shiftControl, writeLayout} from './designer-model.js';
 import {draftEffective} from '../../../../components/appearance-rows/appearance-model.js';
@@ -262,6 +262,14 @@ test('placing a control moves it, and the edit goes to Common unless the layout 
   assert.deepEqual(band.get('above:2'), ['stop']);
   writeLayout(draft, draftEffective(FOOTER, draft), FOOTER, {component: 'composer', view: 'desktop', stage: 'primary'}, cells, band);
   assert.deepEqual(draft.composer.common.primary.above.rows['2'].controls, ['stop']);
+});
+
+test('the header offers its kept buttons and shows the ones its rows left out', () => {
+  for (const id of HEADER_KEPT) assert.ok(LAYOUT_IDS.header.includes(id) && !LAYOUT_IDS.composer.includes(id) && CONTROL_TITLES[id], id);
+  const tree = {rows: [{left: ['people'], center: [], right: []}]};
+  const ids = keep => layoutCells('header', tree, keep).find(cell => cell.key === 'bar:2:right').ids;
+  assert.deepEqual([ids(true), ids(false)], [['share'], []]);
+  assert.deepEqual(tree.rows.length, 1, 'the draft itself is not changed');
 });
 
 test('the header writes its three rows whole, in the layout that has its own', () => {

@@ -204,7 +204,7 @@ async fn run_diagnostics_api(
         .run_fields(&rid)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
-    if run["session_id"] != sid {
+    if run["session_id"] != sid || !shared_chat::sees_run(&app, &rid).await? {
         return Err(ApiError(StatusCode::NOT_FOUND, "Run not found".into()));
     }
     let mut diagnostic = run_diagnostics(&run);
@@ -220,8 +220,12 @@ async fn run_diagnostics_api(
             diagnostic[field] = Value::Null;
         }
     }
-    diagnostic["reasoning_cleanup_logical_bytes_removed"] =
-        json!(app.store.reasoning_cleanup_total(&sid).await?);
+    // A total of the whole chat, not of this run.
+    diagnostic["reasoning_cleanup_logical_bytes_removed"] = if shared_chat::sees_part(&app) {
+        Value::Null
+    } else {
+        json!(app.store.reasoning_cleanup_total(&sid).await?)
+    };
     Ok(Json(diagnostic))
 }
 /// Grouped run-health issues of the session's conversation tree (the session, its spawn root
@@ -229,6 +233,13 @@ async fn run_diagnostics_api(
 async fn session_issues_api(State(app): State<App>, Path(sid): Path<String>) -> Api {
     if app.store.get(&key("session", &sid)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
+    }
+    // Counts over the whole conversation tree: none for somebody who sees a part of the chat.
+    if shared_chat::sees_part(&app) {
+        let mut view = webagent_engine::runtime::health::aggregate(&[]);
+        view["notes"] = json!([]);
+        view["agent_issues"] = json!([]);
+        return Ok(Json(view));
     }
     Ok(Json(app.store.issues(Some(&sid), 0).await?))
 }
@@ -243,7 +254,7 @@ async fn run_progress_api(State(app): State<App>, Path((sid, rid)): Path<(String
         .run_fields(&rid)
         .await
         .map_err(|_| ApiError(StatusCode::NOT_FOUND, "Run not found".into()))?;
-    if run["session_id"] != sid {
+    if run["session_id"] != sid || !shared_chat::sees_run(&app, &rid).await? {
         return Err(ApiError(StatusCode::NOT_FOUND, "Run not found".into()));
     }
     Ok(Json(task_progress::project(&run)))
@@ -525,6 +536,7 @@ pub(crate) async fn run_process() -> Result<()> {
             "access_policy",
             "message_visibility",
             "closing_status",
+            "shared_chats",
         ] {
             let file = if id == "access_policy" {
                 webagent_access::policy_file::LIVE_POLICY.to_owned()

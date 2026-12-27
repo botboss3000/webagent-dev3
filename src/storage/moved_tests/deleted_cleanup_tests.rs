@@ -95,6 +95,72 @@ async fn overwrite(store: &Store, key: &str, value: &Value) {
         .unwrap();
 }
 
+/// Deleting a chat takes its People rows with it and, in the application database, who was in it
+/// and its links.
+#[tokio::test]
+async fn deleting_a_chat_takes_its_people_and_links() {
+    use crate::store::shared_chat::{PersonChange, SharedSessionStoreExt};
+    use webagent_access::chat_people::PARTICIPANT;
+    use webagent_chat::shared::NewLink;
+    use webagent_chat_host_storage::SharedChatStore;
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::open(root.path()).await.unwrap();
+    chat(&store, "shared", json!({})).await;
+    store
+        .register_shared_session("admin", "shared", "shared_default")
+        .await
+        .unwrap();
+    let link = store
+        .shared_invite_issue("shared", "admin", &NewLink::one_person("one", 3600))
+        .await
+        .unwrap();
+    store
+        .publish_shared_change(
+            "shared",
+            "bob",
+            "Bob",
+            PARTICIPANT,
+            "Admin",
+            PersonChange::JOINED_WHOLE,
+        )
+        .await
+        .unwrap();
+    store
+        .shared_invite_redeem(link["token"].as_str().unwrap(), "bob")
+        .await
+        .unwrap();
+    let rows = |pool: sqlx::SqlitePool, table: &'static str| async move {
+        let statement = format!("SELECT COUNT(*) FROM {table}");
+        let count: i64 = sqlx::query_scalar(&statement)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        count
+    };
+    let owners = ["people_messages", "people_reads"];
+    let app = [
+        "shared_participants",
+        "shared_invitations",
+        "shared_invitation_uses",
+    ];
+    for expected in [1, 0] {
+        for table in owners {
+            assert_eq!(rows(store.pool.clone(), table).await, expected, "{table}");
+        }
+        for table in app {
+            assert_eq!(
+                rows(store.app_pool.clone(), table).await,
+                expected,
+                "{table}"
+            );
+        }
+        if expected == 1 {
+            delete(&store, "shared", "request-1").await;
+        }
+    }
+    assert!(store.shared_directory("shared").await.unwrap().is_some());
+}
+
 /// Only chats their owner deleted, past the retention time to the second, are due, and exactly
 /// their copy of the Main Notes goes. Counting changes nothing and finds what erasing then takes.
 #[tokio::test]

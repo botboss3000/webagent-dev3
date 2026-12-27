@@ -496,7 +496,6 @@ mod acceptance_tests {
     //! pin_edits_keep_naming_but_saving_the_same_title_locks_it.
     use super::*;
     use crate::model_selection::ModelSelectionStoreExt;
-    use crate::store::participation::ParticipationStoreExt;
     use crate::store::session::ChatSessionStoreExt;
     use crate::store::session::SessionNamingStoreExt;
     /// Verify the configured naming deadline exhausts a job while preserving its fallback and durable chat rows.
@@ -745,44 +744,6 @@ mod acceptance_tests {
             )
             .await
             .unwrap());
-    }
-
-    /// Verify a participation generation change withdraws naming authority permanently from the old claim.
-    #[tokio::test]
-    async fn deactivation_cancels_naming_claim_and_reactivation_cannot_publish_late_title() {
-        let (_root, app) = fixture().await;
-        let sid = create(&app, None).await;
-        let mut run = accept(&app, &sid, "NAMING-SENTINEL").await;
-        finish(&app, &mut run).await;
-        let claimed = app.store.naming_claim(&sid, false).await.unwrap().unwrap();
-        let claimed = prepare_plan(&app, &claimed).await.unwrap();
-        let naming_run = dispatch(&claimed, &model_selection::FailoverState::default()).unwrap();
-        assert_eq!(naming_run["requester_user_id"], run["requester_user_id"]);
-        assert_eq!(
-            naming_run["participation_generation"],
-            run["participation_generation"]
-        );
-        let claim = claimed["auto_naming"]["claim"].as_str().unwrap();
-        app.store
-            .set_participation(&sid, app.store.current_user_id(), false, 0, "off")
-            .await
-            .unwrap();
-        app.store
-            .set_participation(&sid, app.store.current_user_id(), true, 1, "on")
-            .await
-            .unwrap();
-        assert!(!permitted(&app, &claimed, &naming_run).await);
-        assert!(!app
-            .store
-            .naming_finish(&sid, claim, Some("Late private title"))
-            .await
-            .unwrap());
-        assert!(app.store.naming_claim(&sid, true).await.unwrap().is_none());
-        work(app.clone(), sid.clone(), true).await.unwrap();
-        let saved = saved(&app, &sid).await;
-        assert_eq!(saved["auto_naming"]["stage"], "cancelled");
-        assert!(saved["auto_naming"]["source"].is_null());
-        assert_ne!(saved["title"], "Late private title");
     }
 
     use crate::runtime_tests::fixture;

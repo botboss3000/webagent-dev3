@@ -92,6 +92,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
+        "crates/modules/chat/host/api/people_messages.rs",
+        "pub(super) fn router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "crates/modules/chat/host/api/shared_chat.rs",
         "pub fn router()",
         Some("/api/v3"),
@@ -498,7 +504,8 @@ fn the_widget_allowlist_stays_inside_the_chat() {
             "background-tasks",
             "messaging-routes",
             "invitations",
-            "participation",
+            "people-invite",
+            "people-messages",
             "page-preview",
             "feedback",
             "file-manager",

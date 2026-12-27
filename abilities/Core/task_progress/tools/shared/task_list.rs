@@ -134,10 +134,16 @@ async fn request_fold(
         .await?
         .context("run not found")?;
     let input = run["input"].as_array().context("run context unavailable")?;
-    let request_key = format!("compaction_request:{}", call.sid);
+    // Somebody who joined folds only their own run's context (`background_compaction::of_run`).
+    let fold = if host.actor() == host.store().current_user_id() {
+        call.sid.to_owned()
+    } else {
+        format!("{}:{}", call.sid, host.actor())
+    };
+    let request_key = format!("compaction_request:{fold}");
     let request = scoped.get(&request_key).await?.unwrap_or(Value::Null);
     let job = scoped
-        .get(&format!("context_compaction_job:{}", call.sid))
+        .get(&format!("context_compaction_job:{fold}"))
         .await?
         .unwrap_or(Value::Null);
     if request["state"] == "pending" || job["state"] == "running" {
@@ -151,7 +157,7 @@ async fn request_fold(
         .put(
             &request_key,
             &json!({"state":"pending","source":"task","focus":focus,
-                "until":{"turn_key":turn},"requested_at":now_ms()}),
+                "until":{"turn_key":turn},"requested_at":now_ms(),"session_id":call.sid}),
         )
         .await
 }

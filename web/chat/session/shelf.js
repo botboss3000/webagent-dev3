@@ -22,6 +22,7 @@ import { icon } from '../../components/icon/icon.js';
 import { createShelf } from '../../components/shelf/shelf.js';
 import { backAnswered, pushBackHandler } from '../../shell/history-back.js';
 import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.js';
+import { leaveChat } from '../sharing/leave-chat.js';
 import { createBlock, fillBlock, isLive, liveRingHTML, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 
 // The agent avatar and its Main Chat and live-run treatments come from the session list styles.
@@ -174,7 +175,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   status.textContent = 'Loading sessions…';
   list.append(status);
   shelf.append(head);
-  // The open session's own actions (Share, Request help, Agent active) sit under the heading.
+  // The open session's own action (Request help) sits under the heading.
   const actionRow = document.createElement('div');
   actionRow.className = 'chat-shelf-actions';
   if (actions) { actionRow.append(actions); shelf.append(actionRow); }
@@ -510,6 +511,8 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
       refresh: () => load(),
       flag: (changes) => mutate(item, 'patch', changes),
       archive: () => mutate(item, 'archive'),
+      // The website chat has no All sessions page to go to.
+      ...(request === api ? { leave: async () => { if (await leaveChat(item.id)) done(); } } : {}),
     }),
     onError: (error) => { status.textContent = error.message; list.prepend(status); },
   });

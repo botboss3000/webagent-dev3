@@ -14,3 +14,5 @@ detail, an earlier revision or a comparison.
 
 The list is this session's working record; it ends with the session. Facts, decisions or
 open work that another session or a later day needs belong in Main Notes instead.
+
+Not available to a person who joined the chat and sees only the part from joining.

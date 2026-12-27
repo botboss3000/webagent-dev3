@@ -152,8 +152,29 @@ pub(crate) async fn list(app: &App, sid: &str) -> Api {
     if refresh(app, sid, &mut record, None).await {
         app.store.put(&record_key(sid), &record).await?;
     }
-    let tasks: Vec<Value> = newest_first(&record).into_iter().map(summary).collect();
+    let mut tasks = Vec::new();
+    for task in newest_first(&record) {
+        if visible(app, task).await? {
+            tasks.push(summary(task));
+        }
+    }
     Ok(Json(json!({"tasks":tasks,"now":now()})))
+}
+
+/// Whether this reader's part of the chat has `task`: begun after it starts, and last worked on
+/// by a run they see (its name may come from what was said before).
+async fn visible(app: &App, task: &Value) -> Result<bool> {
+    let since = crate::shared_chat::part_since(app);
+    if since == 0 {
+        return Ok(true);
+    }
+    Ok(task["created_at"]
+        .as_u64()
+        .is_some_and(|made| made >= since)
+        && match task["run_id"].as_str() {
+            Some(run) => crate::shared_chat::sees_run(app, run).await?,
+            None => false,
+        })
 }
 
 fn find<'a>(record: &'a Value, task_id: &str) -> Result<&'a Value, ApiError> {
@@ -170,7 +191,12 @@ fn find<'a>(record: &'a Value, task_id: &str) -> Result<&'a Value, ApiError> {
 /// `now` lets the card count from the server's clock.
 pub(crate) async fn detail(app: &App, sid: &str, task_id: &str, can_write: bool) -> Api {
     let mut record = record(app, sid).await?;
-    find(&record, task_id)?;
+    if !visible(app, find(&record, task_id)?).await? {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "Broker task not found".into(),
+        ));
+    }
     if refresh(app, sid, &mut record, Some(task_id)).await {
         app.store.put(&record_key(sid), &record).await?;
     }

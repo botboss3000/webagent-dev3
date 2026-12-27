@@ -240,6 +240,10 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.
         let mut tx = store.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("DELETE FROM shared_invitation_uses WHERE invitation_id IN (SELECT i.id FROM shared_invitations i JOIN shared_sessions s ON s.session_id=i.session_id WHERE s.agent_id=?)")
+            .bind(agent)
+            .execute(&mut *tx)
+            .await?;
         for table in [
             "shared_participants",
             "shared_invitations",

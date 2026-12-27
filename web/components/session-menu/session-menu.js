@@ -2,7 +2,7 @@
 // session lists the actions its agent's design names for this person's level, in that order
 // (chat-sessions.json menu.order: pin, rename, flag, archive, refresh, widget, copy_agent_id,
 // copy_session_id); without an order it lists them all. An archived one offers unarchive and
-// delete. App administrators always get the ids. Archive, unarchive and delete need a second press.
+// delete. A chat somebody else shared also offers Leave chat. App administrators always get the ids. Archive, unarchive and delete need a second press.
 //
 //   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, orderFor, onError })
 //
@@ -56,7 +56,10 @@ function entries(item, actions, order) {
     flag: flag && ['flag', flag.title, flag.glyph, () => actions.flag(flag.changes)],
     archive: ['archive', 'Archive session', 'archive', actions.archive, 'Archive?'],
   };
-  return rowActions(item, order).map((id) => all[id]).filter(Boolean);
+  const rows = rowActions(item, order).map((id) => all[id]).filter(Boolean);
+  // A chat somebody else shared can always be left, whatever the design lists; leaving asks first.
+  if (item.shared === true && actions.leave) rows.push(['leave', 'Leave chat', 'log-out', actions.leave]);
+  return rows;
 }
 
 /** Shows the agent's website widget over the app, added with the same loader script a website

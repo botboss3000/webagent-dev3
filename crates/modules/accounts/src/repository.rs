@@ -5,6 +5,8 @@ use serde_json::{json, Value};
 use sqlx::Row;
 const ADMIN_ID: &str = "admin";
 /// The refusal `upgrade_guest` gives when the guest no longer matches the presented generation.
+/// The name of a guest who typed none.
+pub(crate) const GUEST_NAME: &str = "Guest";
 pub(crate) const GUEST_CHANGED: &str = "Account changed; sign in again";
 pub(crate) async fn audit(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
@@ -369,7 +371,17 @@ impl<C: RecordCodec> Repository<'_, C> {
 
     /// Guests are durable independent identities, never password accounts.
     pub async fn create_guest_account(&self, initial: crate::InitialAccess<'_>) -> Result<Value> {
-        self.create_guest(initial, GuestKind::App).await
+        self.create_guest(initial, GuestKind::App, None).await
+    }
+
+    /// [`Self::create_guest_account`] for a visitor who typed how others see them (checked by
+    /// [`crate::registration_api::guest_name`]).
+    pub async fn create_named_guest_account(
+        &self,
+        initial: crate::InitialAccess<'_>,
+        name: Option<&str>,
+    ) -> Result<Value> {
+        self.create_guest(initial, GuestKind::App, name).await
     }
 
     /// A visitor of an outside agent: a guest nobody is signed in as, marked because it takes
@@ -378,7 +390,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         &self,
         initial: crate::InitialAccess<'_>,
     ) -> Result<Value> {
-        self.create_guest(initial, GuestKind::Outside).await
+        self.create_guest(initial, GuestKind::Outside, None).await
     }
 
     /// A guest exactly like a visitor's (same tier and path), flagged as a test account.
@@ -386,13 +398,14 @@ impl<C: RecordCodec> Repository<'_, C> {
         &self,
         initial: crate::InitialAccess<'_>,
     ) -> Result<Value> {
-        self.create_guest(initial, GuestKind::Test).await
+        self.create_guest(initial, GuestKind::Test, None).await
     }
 
     async fn create_guest(
         &self,
         initial: crate::InitialAccess<'_>,
         kind: GuestKind,
+        name: Option<&str>,
     ) -> Result<Value> {
         initial.validate()?;
         let test = kind == GuestKind::Test;
@@ -409,7 +422,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             "generation":uuid::Uuid::new_v4().to_string(),"is_approved":true,
             "status":"active","role":initial.role,"tier_id":initial.tier_id,
             "access_revision":1,"created_at":created_at});
-        let mut profile = json!({"user_id":id,"display_name":"Guest","is_admin":initial.profile_is_admin,
+        let mut profile = json!({"user_id":id,"display_name":name.unwrap_or(GUEST_NAME),"is_admin":initial.profile_is_admin,
             "default_agent_id":null,"last_login_at":null,"source_channel":"web_public"});
         if test {
             account["is_test_account"] = json!(true);

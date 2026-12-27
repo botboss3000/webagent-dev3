@@ -107,6 +107,11 @@ whose words count as the owner's (`crates/modules/engine/src/runtime/speakers.rs
 rewritten, so the cached prefix stays; a chat with its owner alone gets neither line. A summary of labelled messages is
 asked to keep who said what. Rules: [shared-conversations.md](shared-conversations.md).
 
+**A person who sees the chat only from joining.** A run they asked for is assembled from the messages from
+their starting point on (`shared_model_context` in `crates/store-host/src/participation.rs`): no saved
+summary, notes or task list of the whole chat, and the tools that reach the earlier part are left out of its tool
+list. Rules: [shared-conversations.md](shared-conversations.md), "Seeing only from joining".
+
 **What the tool definitions depend on.** The tool list is every installed tool of an
 ability that is not Off, minus tools switched Off, abilities removed from the session and
 tools the caller's permissions deny, with fixed per-agent schema edits (web search
@@ -160,8 +165,9 @@ providers and for bridge harnesses.
 | Step line | Per-step guidance message: `Session tasks: s1 "Title", 2 open, active s1.2 "Label", next s1.3 "Label".` (each open section with unfinished steps) | One call, never saved | A step starts or finishes; it carries no revision |
 | Gate filing | The task gate's filing reaches the history as a `task_list_read-<id>` row under `gate_change_heading` | Durable, delivered once | The gate filed unfiled requests before a tool call (docs/tool-policy.md) |
 
-The list belongs to the session: every participant's runs get the snapshot, step line and
-reminders, and the agent's tool calls write the session owner's list.
+The list belongs to the session: the runs of every participant who sees the whole chat get the
+snapshot, step line and reminders, and the agent's tool calls in them write the session owner's list. A
+run of somebody who sees the chat only from joining gets none of it and no task gate.
 
 **Turn end.** When a final reply publishes, the server settles the list once
 (`settle`, saved with `by: turn_end`): requests still unfiled are set aside as answered in

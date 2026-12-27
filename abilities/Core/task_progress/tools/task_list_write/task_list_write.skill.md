@@ -54,3 +54,5 @@ already has its section, and that section's progress also updates the plan's che
 you as a `task_list_read` result from the user, and the list's revision moves with it.
 Statuses are your claims, not verified evidence: report what checks proved.
 Anything another session or a later day needs also goes in Main Notes.
+
+Not available to a person who joined the chat and sees only the part from joining.

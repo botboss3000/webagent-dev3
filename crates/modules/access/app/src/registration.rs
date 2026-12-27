@@ -63,16 +63,28 @@ pub async fn guest_login(
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid agent".into())),
     };
     let target = crate::guest_rules::guest_target(&app, agent, true).await?;
-    let (client, via_edge) = crate::account_authentication::throttle_source(&app, peer, &headers)?;
+    guest_login_to(&app, peer, &headers, target, None).await
+}
+/// Signs a visitor in as a guest of `target` (`None`: no new guests), under the name they typed on
+/// an invitation, checked by `webagent_accounts::registration_api::guest_name`.
+pub async fn guest_login_to(
+    app: &App,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: &HeaderMap,
+    target: Option<webagent_accounts::GuestTarget>,
+    name: Option<&str>,
+) -> std::result::Result<Response, ApiError> {
+    let (client, via_edge) = crate::account_authentication::throttle_source(app, peer, headers)?;
     webagent_accounts::registration_api::guest_login(
         &app.store.accounts_repository(),
-        AccountsHost::of(&app),
+        AccountsHost::of(app),
         &app.login_attempts,
-        &headers,
+        headers,
         app.secure,
         webagent_accounts::AdmissionContext { now: now(), client },
         via_edge,
         target,
+        name,
     )
     .await
     .map_err(Into::into)

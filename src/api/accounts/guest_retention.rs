@@ -11,6 +11,7 @@ use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
 use webagent_accounts::guest_retention::{self as rules, GuestChat, GUEST_EXPIRY_DUE};
+use webagent_chat_host_storage::SharedChatStore;
 
 /// Guests one deleting pass visits, so a pass stays short.
 const BATCH: usize = 25;
@@ -259,6 +260,42 @@ async fn chats(app: &App, store: &Store) -> anyhow::Result<Vec<(String, GuestCha
     Ok(chats)
 }
 
+/// When to look again at a guest who is in somebody else's chat: that chat's agent keeps the guest
+/// as long as one of their own chats, counted from when they joined or the chat's last activity.
+/// `None`: no such chat keeps them. The chat itself is its owner's and is never touched here.
+async fn joined_until(app: &App, guest: &str, now: u64) -> anyhow::Result<Option<u64>> {
+    let mut until: Option<u64> = None;
+    for (sid, owner, agent, joined_at) in app.store.shared_joined_by(guest).await? {
+        if !app
+            .store
+            .accounts_repository()
+            .account_exists(&owner)
+            .await?
+        {
+            continue;
+        }
+        let session = app
+            .store
+            .for_user(&owner)
+            .await?
+            .get(&format!("session:{sid}"))
+            .await?;
+        let Some(session) = session.filter(|session| session["status"] != "deleted") else {
+            continue;
+        };
+        let used = session["last_active_at"].as_i64().unwrap_or(0);
+        let chat = GuestChat {
+            last_used: u64::try_from(used.max(joined_at)).unwrap_or(0),
+            retention_days: crate::api::embed::guest_retention_days(app, &agent).await?,
+        };
+        let expires = chat.expires_at();
+        if expires > now {
+            until = Some(until.map_or(expires, |known| known.min(expires)));
+        }
+    }
+    Ok(until)
+}
+
 /// Visit one due guest: delete its expired chats, then the guest once none is left, or set its
 /// next visit. A record that is no longer a plain guest (upgraded, a test account, gone) loses
 /// its row and is never touched.
@@ -292,6 +329,12 @@ async fn visit(
         if kept.is_some() {
             plan.delete_account = false;
             plan.next_due = kept;
+        }
+    }
+    if plan.delete_account {
+        if let Some(until) = joined_until(app, guest, now).await? {
+            plan.delete_account = false;
+            plan.next_due = Some(until);
         }
     }
     if dry_run {
@@ -351,6 +394,7 @@ async fn visit(
         .await?;
     let widget_tokens = crate::api::embed::forget_visitor(app, guest).await?;
     webagent_outside_agents_host::forget_guest(&app.store, guest, now).await?;
+    app.store.shared_forget_person(guest).await?;
     let details = json!({"chats":deleted.len(),"session_ids":deleted,
         "memberships":memberships,"widget_tokens":widget_tokens});
     if repo.delete_guest(guest, &details).await? == webagent_accounts::GuestDeletion::Deleted {
@@ -551,6 +595,42 @@ mod tests {
         let report = run(&app, start + 50 * DAY, false, false).await.unwrap();
         assert_eq!(report["accounts"], json!([guest.clone()]));
         assert!(!exists(&app, &guest).await);
+    }
+
+    /// A guest without a chat of their own stays while the chat they joined is used, and that chat
+    /// stays when they go.
+    #[tokio::test]
+    async fn a_guest_in_somebodys_live_chat_is_kept() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        // The running app has these tables from its start.
+        app.store.requester_slots_schema().await.unwrap();
+        let (guest, _) = new_guest(&app).await;
+        let start = due_at(&app, &guest).await.unwrap() - DAY;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        app.store
+            .register_shared_session("admin", &sid, "shared_default")
+            .await
+            .unwrap();
+        app.store.shared_join(&sid, &guest).await.unwrap();
+        let key = format!("session:{sid}");
+        let used = start + 20 * DAY;
+        let mut session = app.store.get(&key).await.unwrap().unwrap();
+        session["last_active_at"] = json!(used);
+        app.store.put(&key, &session).await.unwrap();
+        webagent_engine::due::set(&app.store.app_pool, &guest, GUEST_EXPIRY_DUE, Some(start))
+            .await
+            .unwrap();
+
+        let report = run(&app, start + 31 * DAY, false, false).await.unwrap();
+        assert_eq!(report["accounts"], json!([]));
+        assert!(exists(&app, &guest).await);
+        assert_eq!(due_at(&app, &guest).await, Some(used + 30 * DAY));
+
+        let report = run(&app, used + 30 * DAY, false, false).await.unwrap();
+        assert_eq!(report["accounts"], json!([guest.clone()]));
+        assert!(!app.store.shared_is_participant(&sid, &guest).await.unwrap());
+        assert!(app.store.get(&key).await.unwrap().is_some());
     }
 
     #[tokio::test]

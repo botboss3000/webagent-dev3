@@ -308,8 +308,7 @@ impl SessionNamingStoreExt for Store {
         if !matches!(
             session["auto_naming"]["stage"].as_str(),
             Some("awaiting_message" | "cancelled")
-        ) || session["participation"]["active"] == false
-            || session["designer_hidden"] == true
+        ) || session["designer_hidden"] == true
         {
             return Ok(());
         }

@@ -573,7 +573,12 @@ async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Opt
         .or_else(|| session["notify_session_id"].as_str())
         .filter(|id| !id.is_empty())
         .map(str::to_owned);
-    let own_title = title_of(&session);
+    // Somebody who sees the chat only from joining gets its replaced title, as in the app.
+    let own_title = match &access {
+        Ok(access) => webagent_app_chat_access::replaced_title(&app.store, access).await?,
+        Err(_) => None,
+    }
+    .unwrap_or_else(|| title_of(&session));
     // The main chat's title only when the person may see that chat too and it is listed;
     // otherwise the helper chat's own title alone.
     let mut title = own_title.clone();
@@ -586,7 +591,14 @@ async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Opt
         {
             if let Some(main) = storage.get(&format!("session:{parent}")).await? {
                 if !unlisted(&main) {
-                    title = format!("{} \u{203a} {own_title}", title_of(&main));
+                    let main_title = match &reach {
+                        Ok(access) => {
+                            webagent_app_chat_access::replaced_title(&app.store, access).await?
+                        }
+                        Err(_) => None,
+                    }
+                    .unwrap_or_else(|| title_of(&main));
+                    title = format!("{main_title} \u{203a} {own_title}");
                 }
             }
         }

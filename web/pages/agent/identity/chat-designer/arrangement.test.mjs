@@ -54,6 +54,24 @@ test('places take only what they can draw, and what the chat needs stays', () =>
   assert.deepEqual(draft, {});
 });
 
+test('Share and People move within the header but never leave it', () => {
+  const draft = {};
+  assert.deepEqual(where(draft, 'chat', 'share'), ['header/bar:2:right']);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', null), false);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', 'composer/bar:2:left'), false);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', 'options'), false);
+  assert.equal(move(draft, state(draft), at, 'share', 'chat', 'header/bar:1:left'), true);
+  assert.deepEqual([where(draft, 'chat', 'share'), where(draft, 'chat', 'people')], [['header/bar:1:left'], ['header/bar:2:right']]);
+  // Rows saved before the buttons existed show them where the server puts them back; a website has none.
+  const old = {header: {common: {rows: [{left: ['agent-name'], center: [], right: []}]}}};
+  const all = view => places(state(old).effective, view, 'idle');
+  assert.deepEqual(all('desktop').find(place => place.key === 'header/bar:2:right').ids, ['share', 'people']);
+  assert.ok(!all('widget').some(place => place.ids.includes('share')));
+  for (const view of ['desktop', 'widget']) assert.ok(!warehouse(all(view), catalogue, 'chat').some(id => id === 'share' || id === 'people'));
+  assert.equal(move(old, state(old), at, 'people', 'chat', 'header/bar:1:left', 0), true);
+  assert.deepEqual(old.header.common.rows.map(row => [row.left, row.right]), [[['people', 'agent-name'], []], [[], ['share']], [[], []]]);
+});
+
 test('order changes stay in their list', () => {
   const draft = {};
   assert.equal(step(draft, state(draft), at, 'archive', 'swipe', -1), true);

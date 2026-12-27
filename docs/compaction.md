@@ -180,7 +180,7 @@ reserved)" rows.
 
 ## Compact now
 
-`POST /sessions/{id}/compact`, or `/compact [focus]` in the chat box, folds the oldest
+`POST /sessions/{id}/compact` (the chat's owner only), or `/compact [focus]` in the chat box, folds the oldest
 history now and keeps at least the verbatim tail. A one-line `focus` (≤ 300 characters) steers the
 summary; from a person whose messages are reviewed it is reviewed first ([manager.md](manager.md#texts-that-are-not-messages)). On a running chat it is stored as a `compaction_request` and runs at the next
 model call (`202`, `scheduled`); on an idle chat `plan_command` must find a fold first,
@@ -221,6 +221,11 @@ note Compact now folds as above.
   free-form summary shaped by the note; the note is appended as data, never an instruction.
 - **Cost.** The history after the instructions changes once, so the next call re-sends it;
   tool definitions and instructions stay cached.
+
+**In a shared chat only the owner's runs save.** A fold or reorder in a run somebody else asked for shortens that
+run's own history; the session's saved summary, notes and recall segments stay as the owner's runs left
+them, and its background fold is keyed by person (`of_run` in `background_compaction.rs`)
+([shared-conversations.md](shared-conversations.md)).
 
 **Recall after a fold.** Every fold, merge and whole-session summary saves the exact history
 it replaced (reasoning removed, encrypted) as a compaction segment listed on the session;

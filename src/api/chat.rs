@@ -11,6 +11,7 @@ use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::session::MainNotesStoreExt;
 use crate::store::StoreRootExt;
+use webagent_access::chat_people::HistoryFrom;
 use webagent_accounts_host::AccountsStore;
 use webagent_chat_host_storage::SharedChatStore;
 pub(crate) async fn workflow_policy_get(State(app): State<App>) -> Api {
@@ -197,6 +198,11 @@ pub(crate) async fn events(
     let resolved = crate::shared_chat::resolve(&app, &id, &user_id)
         .await
         .map_err(|_| ApiError(StatusCode::FORBIDDEN, "Session unavailable".into()))?;
+    // The part of the chat this reader sees; the stream ends when it changes.
+    let history = app
+        .chat_access
+        .as_ref()
+        .map_or(resolved.history, |access| access.history);
     if !resolved.can_write() {
         app.store.shared_observe_audit(&id, &user_id).await?;
     }
@@ -278,9 +284,9 @@ pub(crate) async fn events(
                     {
                         return None;
                     }
-                    if crate::shared_chat::resolve(&app, &id, &user_id)
+                    if !crate::shared_chat::resolve(&app, &id, &user_id)
                         .await
-                        .is_err()
+                        .is_ok_and(|access| access.history == history)
                     {
                         return None;
                     }
@@ -367,10 +373,24 @@ pub(crate) async fn events(
                 }
                 if now() >= metadata_checked.saturating_add(STREAM_RECHECK_SECONDS) {
                     metadata_checked = now();
-                    let summary = app.store.session_read_summary(&id).await.ok()?;
-                    let participation = app.store.participation_state(&id).await.ok()?;
-                    let queue_state =
-                        crate::followup_queue::public(&app.store.followup_queue(&id).await.ok()?);
+                    let summary = crate::shared_chat::session_row(&app, &id).await.ok()?;
+                    let session = app.store.get(&key("session", &id)).await.ok()??;
+                    let participation = webagent_chat::shared::participation_state(&session);
+                    // Only a chat somebody joined has a People panel, and only its number goes out.
+                    let people = if session["people"].is_null() {
+                        Value::Null
+                    } else {
+                        let last = match history {
+                            HistoryFrom::Nothing => 0,
+                            _ => crate::store::people_messages::last_seq(&app.store, &id)
+                                .await
+                                .ok()?,
+                        };
+                        json!({"revision":session["people"]["revision"],"last_seq":last})
+                    };
+                    // Messages taken back since: a page showing them marks them.
+                    let withdrawn = session[webagent_chat::session::WITHDRAWN].clone();
+                    let queue_state = super::chat_sessions::reader_queue(&app, &id).await.ok()?;
                     // Private notes revisions refresh the dedicated element without adding transcript messages.
                     let notes_revision = if opening_main_owner(&app, &id, &user_id).await {
                         app.store
@@ -461,6 +481,8 @@ pub(crate) async fn events(
                         summary["notification"],
                         participation["revision"],
                         participation["generation"],
+                        people,
+                        withdrawn,
                         queue_state["queue_state"]["revision"],
                         notes_revision,
                         activity_seq
@@ -477,7 +499,7 @@ pub(crate) async fn events(
                         // Metadata events deliberately carry no SSE ID: event-log
                         // sequence numbers are not public chat sequence numbers.
                         let event = Event::default().event("session_updated")
-                            .data(json!({"component_revision":component_revision,"app_view_revision":app_view_revision,"session":summary,"participation":participation,"queue":queue_state["queue"],"queue_state":queue_state["queue_state"],"main_notes_revision":notes_revision,"activity_seq":activity_seq,"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id()}).to_string());
+                            .data(json!({"component_revision":component_revision,"app_view_revision":app_view_revision,"session":summary,"participation":participation,"people":people,"withdrawn":withdrawn,"queue":queue_state["queue"],"queue_state":queue_state["queue_state"],"main_notes_revision":notes_revision,"activity_seq":activity_seq,"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id()}).to_string());
                         return Some((
                             Ok(event),
                             (
@@ -1047,6 +1069,8 @@ async fn stream_batch(
     reader: &str,
     agent: &str,
 ) -> Option<Vec<Value>> {
+    // The database never answers below the reader's part of the chat, whatever cursor is asked.
+    let cursor = cursor.max(crate::shared_chat::earliest(app) - 1);
     let mut batch = app.store.chat_events(id, cursor).await.ok()?;
     if !batch.is_empty() {
         super::chat_sessions::reader_messages(app, reader, agent, &mut batch)

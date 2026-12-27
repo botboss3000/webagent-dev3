@@ -448,7 +448,7 @@ async fn session_items(
     let mut after = 0;
     while rows.len() < MAX_CHAT_ROWS {
         let page = host
-            .model_chat_page(host.store(), target, after, CHAT_PAGE)
+            .model_chat_page(host.store(), target, after, CHAT_PAGE, host.actor())
             .await?;
         let Some(messages) = page["messages"].as_array() else {
             break;

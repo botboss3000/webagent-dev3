@@ -1070,11 +1070,10 @@ impl<
                                 )
                                 .await
                             } else {
-                                crate::send_future(
-                                    user_app
-                                        .store
-                                        .shared_model_context(run["session_id"].as_str().unwrap()),
-                                )
+                                crate::send_future(user_app.store.shared_model_context(
+                                    run["session_id"].as_str().unwrap(),
+                                    requester,
+                                ))
                                 .await
                             };
                             match context {

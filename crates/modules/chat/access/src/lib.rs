@@ -2,8 +2,10 @@
 //! moved out of the root package; the root names it `shared_chat`).
 use anyhow::{anyhow, bail, Result};
 use serde_json::Value;
+use std::collections::{BTreeSet, HashSet};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+use webagent_access::chat_people::{self, HistoryFrom};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
@@ -102,6 +104,13 @@ pub async fn live_access(
         if let Some((owner, chat_agent, joined)) = store.shared_standing(sid, user).await? {
             if owner != user {
                 in_someone_elses_chat(store, user, agent, &chat_agent, joined, &mut access).await?;
+                access.not_here = if joined
+                    && joined_history(store, &owner, sid, user).await? != HistoryFrom::Whole
+                {
+                    webagent_access::authority::NOT_FROM_JOINING
+                } else {
+                    webagent_access::authority::NOT_FOR_JOINED
+                };
             }
         }
     }
@@ -113,37 +122,16 @@ pub async fn live_access(
     Ok(access)
 }
 
-/// `access` of `user` to a chat owned by someone else: someone who joined it, while its agent
-/// allows sharing chats, or staff of the agent. Anyone else, a removed person or one whose agent
-/// stopped sharing included, is refused, whatever they may do with the agent itself, so their
-/// run stops at its next check in any process.
-async fn in_someone_elses_chat(
-    store: &Store,
-    user: &str,
-    agent: &str,
-    chat_agent: &str,
-    joined: bool,
-    access: &mut webagent_access::authority::LiveAccess,
-) -> Result<()> {
-    if chat_agent != agent {
-        bail!("Session agent conflict");
-    }
-    if joined && policy(store, agent).await?.shareable {
-        if access.relationship == webagent_access::Relationship::Revoked
-            && store.agent_membership(user, agent).await?.is_none()
-            && guest_welcome(store, access.principal.role, agent).await?
-        {
-            access.relationship = webagent_access::Relationship::Caller;
-            // A participant let in this way is not refused (#440): drop the refusal read before.
-            if access.admitted() {
-                access.refusal = None;
-            }
-        }
-    } else if !staff(store, user, agent).await? {
-        access.relationship = webagent_access::Relationship::Revoked;
-        access.refusal = Some(webagent_access::authority::Refusal::AccessLost);
-    }
-    Ok(())
+/// The part of `owner`'s chat a person who joined it sees, from the chat's own record.
+async fn joined_history(store: &Store, owner: &str, sid: &str, user: &str) -> Result<HistoryFrom> {
+    let owner = store.for_user(owner).await?;
+    Ok(
+        webagent_host_core::StoreCore::get_shared(&owner, &key("session", sid))
+            .await?
+            .map_or(HistoryFrom::Nothing, |session| {
+                chat_people::history_from(&session, user)
+            }),
+    )
 }
 
 /// Whether joining a shared chat of `agent` may let somebody with `role` in: a person with an
@@ -162,6 +150,42 @@ pub async fn guest_welcome(
         .member_access(agent)
         .await?
         .visitor_access)
+}
+
+/// `access` of `user` to a chat owned by someone else: someone who joined it, while its agent
+/// allows sharing chats (and visitors, for a guest without a level of their own), or staff of the
+/// agent. Anyone else, a removed person or one whose agent
+/// stopped sharing included, is refused, whatever they may do with the agent itself, so their
+/// run stops at its next check in any process.
+async fn in_someone_elses_chat(
+    store: &Store,
+    user: &str,
+    agent: &str,
+    chat_agent: &str,
+    joined: bool,
+    access: &mut webagent_access::authority::LiveAccess,
+) -> Result<()> {
+    if chat_agent != agent {
+        bail!("Session agent conflict");
+    }
+    if joined && policy(store, agent).await?.shareable {
+        if access.relationship == webagent_access::Relationship::Revoked
+            && webagent_access::membership::invitation_admits(
+                store.agent_membership(user, agent).await?.as_ref(),
+            )
+            && guest_welcome(store, access.principal.role, agent).await?
+        {
+            access.relationship = webagent_access::Relationship::Caller;
+            // A participant let in this way is not refused (#440): drop the refusal read before.
+            if access.admitted() {
+                access.refusal = None;
+            }
+        }
+    } else if !staff(store, user, agent).await? {
+        access.relationship = webagent_access::Relationship::Revoked;
+        access.refusal = Some(webagent_access::authority::Refusal::AccessLost);
+    }
+    Ok(())
 }
 
 /// What chat `sid` is to the built-in Designer `agent` for `user`.
@@ -391,9 +415,136 @@ async fn resolve_store_internal(
         owner_id: owner.into(),
         session_id: sid.into(),
         agent_id: agent.into(),
-        kind,
         viewer: webagent_chat::controls::Viewer::of(&live),
+        history: match kind {
+            // Only somebody who joined can be limited to a part of the chat.
+            AccessKind::Participant => chat_people::history_from(&session, user),
+            AccessKind::Owner | AccessKind::Observer => HistoryFrom::Whole,
+        },
+        kind,
     })
+}
+/// The access of a reader who sees only a part of the chat; `None` for everybody else.
+fn limited(app: &App) -> Option<&SessionAccess> {
+    app.chat_access
+        .as_ref()
+        .filter(|access| access.history != HistoryFrom::Whole)
+}
+/// Whether this reader sees only a part of the chat (docs/shared-conversations.md).
+pub fn sees_part(app: &App) -> bool {
+    limited(app).is_some()
+}
+/// The first message sequence of this reader's part of the chat; 0 for the whole chat.
+pub fn earliest(app: &App) -> i64 {
+    match limited(app).map(|access| access.history) {
+        None | Some(HistoryFrom::Whole) => 0,
+        Some(HistoryFrom::From { seq, .. }) => seq,
+        Some(HistoryFrom::Nothing) => i64::MAX,
+    }
+}
+/// When this reader's part of the chat begins, in seconds; 0 for the whole chat.
+pub fn part_since(app: &App) -> u64 {
+    match limited(app).map(|access| access.history) {
+        None | Some(HistoryFrom::Whole) => 0,
+        Some(HistoryFrom::From { at, .. }) => at,
+        Some(HistoryFrom::Nothing) => u64::MAX,
+    }
+}
+/// Which of `runs` this reader sees; `None` when they see the whole chat (nothing is read then).
+/// A run counts by its own message; one without a message by when it was made. A run that cannot
+/// be found is hidden.
+pub async fn seen_runs(app: &App, runs: &[&str]) -> Result<Option<HashSet<String>>> {
+    let Some(access) = limited(app) else {
+        return Ok(None);
+    };
+    let HistoryFrom::From { seq, at } = access.history else {
+        return Ok(Some(HashSet::new()));
+    };
+    let sid = access.session_id.as_str();
+    let runs: BTreeSet<&str> = runs.iter().copied().filter(|id| !id.is_empty()).collect();
+    if runs.is_empty() {
+        return Ok(Some(HashSet::new()));
+    }
+    let runs: Vec<&str> = runs.into_iter().collect();
+    let messages = app.store.first_message_seqs(sid, &runs).await?;
+    let mut seen = HashSet::new();
+    for run in runs {
+        let visible = match messages.get(run) {
+            Some(first) => *first >= seq,
+            None => app
+                .store
+                .get(&format!("run_view:{run}"))
+                .await?
+                .is_some_and(|view| {
+                    view["session_id"] == sid
+                        && view["created_at"].as_u64().is_some_and(|made| made >= at)
+                }),
+        };
+        if visible {
+            seen.insert(run.to_owned());
+        }
+    }
+    Ok(Some(seen))
+}
+/// Whether this reader's part of the chat has run `run`.
+pub async fn sees_run(app: &App, run: &str) -> Result<bool> {
+    Ok(seen_runs(app, &[run])
+        .await?
+        .is_none_or(|seen| seen.contains(run)))
+}
+/// Leaves in `rows` only those whose run (`field` names it) this reader sees. A row that names no
+/// run is left out for somebody who sees a part of the chat.
+pub async fn retain_seen(app: &App, rows: &mut Vec<Value>, field: &str) -> Result<()> {
+    let runs: Vec<&str> = rows.iter().filter_map(|row| row[field].as_str()).collect();
+    if let Some(seen) = seen_runs(app, &runs).await? {
+        rows.retain(|row| row[field].as_str().is_some_and(|run| seen.contains(run)));
+    }
+    Ok(())
+}
+/// The name a chat's owner is shown with.
+pub async fn owner_name(store: &Store, owner: &str) -> Result<String> {
+    let profile = store.user_profile(owner).await?.unwrap_or_default();
+    let name = profile["display_name"].as_str().unwrap_or("").trim();
+    Ok(if name.is_empty() {
+        "the chat owner"
+    } else {
+        name
+    }
+    .to_owned())
+}
+/// The chat's name for somebody who sees only a part of it (`access`), since its title may tell
+/// the rest; `None` for everybody else.
+pub async fn replaced_title(store: &Store, access: &SessionAccess) -> Result<Option<String>> {
+    if access.history == HistoryFrom::Whole {
+        return Ok(None);
+    }
+    let name = owner_name(store, &access.owner_id).await?;
+    Ok(Some(format!("Chat with {name}")))
+}
+/// The chat's row (`session_read_summary`) as this reader sees it: for somebody who sees only a
+/// part of the chat, without its title and without the note and flag of a run they do not see.
+pub async fn session_row(app: &App, sid: &str) -> Result<Value> {
+    use webagent_store_host::session::ChatSessionStoreExt;
+    let mut row = app.store.session_read_summary(sid).await?;
+    let Some(access) = limited(app) else {
+        return Ok(row);
+    };
+    if let Some(title) = replaced_title(&app.store, access).await? {
+        row["title"] = Value::String(title);
+    }
+    if !sees_run(app, row["flag_run_id"].as_str().unwrap_or("")).await? {
+        for field in [
+            "flag",
+            "flag_source",
+            "notification",
+            "flag_run_id",
+            "flag_set_at",
+        ] {
+            row[field] = Value::Null;
+        }
+        row["notification_pending"] = Value::Bool(false);
+    }
+    Ok(row)
 }
 /// Whether an error of [`resolve_store`] is a refusal (no such chat or account, or no access)
 /// rather than a failure to read (a busy database), which callers may try again.

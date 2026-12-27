@@ -173,50 +173,22 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
                 })
                 .collect()
         });
-    let mut listed: std::collections::HashSet<String> = list
+    let listed: std::collections::HashSet<String> = list
         .iter()
         .filter_map(|row| row["id"].as_str().map(str::to_owned))
         .collect();
-    for entry in app.store.shared_sessions_for(actor).await? {
-        let Some(sid) = entry["session_id"].as_str() else {
-            continue;
-        };
-        if listed.contains(sid) {
-            continue;
-        }
-        if entry["owner_id"] == actor
-            && own_listable
-                .as_ref()
-                .is_some_and(|own| !own.get(sid).copied().unwrap_or(false))
-        {
-            continue;
-        }
-        let Ok(scoped) = crate::shared_chat::scope(app.clone(), sid).await else {
-            continue;
-        };
-        if scoped
-            .store
-            .get(&key("session", sid))
-            .await?
-            .is_some_and(|s| webagent_storage::revisions::unlisted(&s))
-        {
-            continue;
-        }
-        let mut summary = scoped.store.session_read_summary(sid).await?;
-        if (summary["status"] == "archived") != archived || !wanted(&summary) {
-            continue;
-        }
-        if summary["main_chat"] != true
-            && !summary["outside_agent"].is_object()
-            && !scoped.store.session_has_content(sid).await?
-        {
-            continue;
-        }
-        summary["shared"] = json!(true);
-        summary["owner_id"] = entry["owner_id"].clone();
-        listed.insert(sid.to_owned());
-        list.push(summary);
-    }
+    let mut entries = app.store.shared_sessions_for(actor).await?;
+    entries.retain(|entry| {
+        entry["session_id"].as_str().is_some_and(|sid| {
+            !listed.contains(sid)
+                && !(entry["owner_id"] == actor
+                    && own_listable
+                        .as_ref()
+                        .is_some_and(|own| !own.get(sid).copied().unwrap_or(false)))
+        })
+    });
+    mark_shared_with(&app, &mut list).await?;
+    list.extend(directory_rows(&app, &entries, archived, args.agent.as_deref()).await?);
     list.sort_by(|a, b| {
         (b["main_chat"] == true)
             .cmp(&(a["main_chat"] == true))
@@ -241,6 +213,71 @@ pub(crate) async fn sessions(State(app): State<App>, Query(args): Query<SessionL
     }
     page["sessions"] = json!(list);
     Ok(Json(page))
+}
+/// Marks the caller's own chats in `rows` that somebody else has joined: `shared_with`.
+pub(crate) async fn mark_shared_with(app: &App, rows: &mut [Value]) -> anyhow::Result<()> {
+    let joined = app
+        .store
+        .shared_joined_chats(app.store.current_user_id())
+        .await?;
+    for row in rows {
+        if row["id"].as_str().is_some_and(|id| joined.contains(id)) {
+            row["shared_with"] = json!(true);
+        }
+    }
+    Ok(())
+}
+/// The list rows of the chats `entries` of the shared-chat directory names, as the caller sees
+/// them: chats they may open, with content, that are not sub-agent chats, optionally of one
+/// agent. Somebody else's chat names its owner and cannot be deleted.
+pub(crate) async fn directory_rows(
+    app: &App,
+    entries: &[Value],
+    archived: bool,
+    agent: Option<&str>,
+) -> anyhow::Result<Vec<Value>> {
+    let actor = crate::shared_chat::actor(app);
+    let mut rows = Vec::new();
+    for entry in entries {
+        let Some(sid) = entry["session_id"].as_str() else {
+            continue;
+        };
+        let Ok(scoped) = crate::shared_chat::scope(app.clone(), sid).await else {
+            continue;
+        };
+        if scoped
+            .store
+            .get(&key("session", sid))
+            .await?
+            .is_some_and(|s| webagent_storage::revisions::unlisted(&s))
+        {
+            continue;
+        }
+        let mut row = crate::shared_chat::session_row(&scoped, sid).await?;
+        if (row["status"] == "archived") != archived
+            || row["parent_session_id"]
+                .as_str()
+                .is_some_and(|parent| !parent.is_empty())
+            || agent
+                .is_some_and(|agent| row["agent_id"].as_str().unwrap_or("shared_default") != agent)
+        {
+            continue;
+        }
+        if row["main_chat"] != true
+            && !row["outside_agent"].is_object()
+            && !scoped.store.session_has_content(sid).await?
+        {
+            continue;
+        }
+        row["shared"] = json!(true);
+        row["owner_id"] = entry["owner_id"].clone();
+        if let Some(owner) = entry["owner_id"].as_str().filter(|owner| *owner != actor) {
+            row["owner_name"] = json!(crate::shared_chat::owner_name(&app.store, owner).await?);
+            row["can_delete"] = json!(false);
+        }
+        rows.push(row);
+    }
+    Ok(rows)
 }
 /// Give each row whose newest run is live that run's start time and latest activity
 /// counts, for the row's bottom line. Shared rows are skipped.
@@ -514,9 +551,6 @@ async fn prepare_session_for(
         return Err(bad("Agent not found"));
     }
     let id = id.unwrap_or_else(uuid);
-    let initial_active = crate::shared_chat::policy(&app.store, agent_id)
-        .await?
-        .initial_active;
     let privacy = agent_store
         .access_repository()
         .member_access(agent_id)
@@ -535,7 +569,7 @@ async fn prepare_session_for(
     app.store
         .record_agent_visit(app.store.current_user_id(), agent_id)
         .await?;
-    let value = json!({"conversation_privacy":privacy,"participation":{"active":initial_active,"revision":0,"generation":0},"id":id,"agent_id":agent_id,"title":title,"checkpoint_input":[],"checkpoint_through":0,"created_at":now(),
+    let value = json!({"conversation_privacy":privacy,"participation":{"revision":0,"generation":0},"id":id,"agent_id":agent_id,"title":title,"checkpoint_input":[],"checkpoint_through":0,"created_at":now(),
         "auto_naming":{"version":1,"stage":if supplied.is_some() {"locked"} else {"awaiting_message"}}});
     // An auditor chat records its builder chat and audit; the tree nests it and the rows route reads it.
     let mut value = value;
@@ -641,8 +675,13 @@ async fn snapshot_runs(
     let reads_as = run_view(app, session);
     if let Some((instance, clock, view)) = after.and_then(parse_run_cursor) {
         if view == reads_as {
-            if let Some(changed) = app.store.changed_runs(id, clock).await? {
+            if let Some(mut changed) = app.store.changed_runs(id, clock).await? {
                 if changed.instance == instance && clock <= changed.clock {
+                    crate::shared_chat::retain_seen(app, &mut changed.views, "id").await?;
+                    let window: Vec<&str> = changed.window.iter().map(String::as_str).collect();
+                    if let Some(seen) = crate::shared_chat::seen_runs(app, &window).await? {
+                        changed.window.retain(|run| seen.contains(run));
+                    }
                     let runs = public_runs(app, changed.views).await?;
                     let cursor = run_cursor(&changed.instance, changed.clock, reads_as);
                     return Ok((runs, true, Some(cursor), Some(changed.window)));
@@ -653,6 +692,7 @@ async fn snapshot_runs(
     let clock = app.store.run_clock().await?;
     let mut views = app.store.recent_runs(Some(id)).await?;
     views.truncate(SNAPSHOT_RUNS);
+    crate::shared_chat::retain_seen(app, &mut views, "id").await?;
     let runs = public_runs(app, views).await?;
     let cursor = clock.map(|(instance, clock)| run_cursor(&instance, clock, reads_as));
     Ok((runs, false, cursor, None))
@@ -681,15 +721,24 @@ const STOPPABLE_RUNS: [&str; 5] = [
     "paused",
     "waiting_external",
 ];
+/// The chat's waiting messages as this reader sees them (`followup_queue::public`).
+pub(crate) async fn reader_queue(app: &App, id: &str) -> anyhow::Result<Value> {
+    let mut queue = crate::followup_queue::public(&app.store.followup_queue(id).await?);
+    if let Some(entries) = queue["queue"].as_array_mut() {
+        crate::shared_chat::retain_seen(app, entries, "id").await?;
+    }
+    Ok(queue)
+}
 /// The answer for [`SnapshotView::Work`]. The queue is read before the runs: a message that
 /// becomes a run in between is then seen at least once.
 async fn open_work(app: &App, id: &str) -> Api {
-    let queue = app.store.followup_queue(id).await?;
-    let runs = app
+    let queue = reader_queue(app, id).await?;
+    let mut runs = app
         .store
         .session_runs_with_status(id, &STOPPABLE_RUNS)
         .await?;
-    let waiting: Vec<Value> = queue["entries"]
+    crate::shared_chat::retain_seen(app, &mut runs, "id").await?;
+    let waiting: Vec<Value> = queue["queue"]
         .as_array()
         .into_iter()
         .flatten()
@@ -708,17 +757,19 @@ async fn open_work(app: &App, id: &str) -> Api {
         .map(|run| json!({"id":run["id"],"status":run["status"]}))
         .collect();
     Ok(Json(
-        json!({"session":app.store.session_read_summary(id).await?,
+        json!({"session":crate::shared_chat::session_row(app, id).await?,
         "runs":runs,"queue":waiting}),
     ))
 }
 /// The answer for [`SnapshotView::Panels`], each part as the full snapshot has it.
 async fn open_panels(app: &App, id: &str, session: &Value) -> Api {
-    let waiting = app
+    let mut waiting = app
         .store
         .session_runs_with_status(id, &["waiting_approval"])
         .await?;
+    crate::shared_chat::retain_seen(app, &mut waiting, "id").await?;
     let mut components = app.store.base_chat_components(id).await?;
+    crate::shared_chat::retain_seen(app, &mut components, "run_id").await?;
     super::panel_answer::mark_answerable(app, session, &mut components).await?;
     components.retain(|row| {
         let card = &row["component"];
@@ -726,7 +777,7 @@ async fn open_panels(app: &App, id: &str, session: &Value) -> Api {
             && card["lifecycle"]["user_state"].is_null()
             && card["lifecycle"]["dismissed"] != true
     });
-    let mut body = json!({"session":app.store.session_read_summary(id).await?,
+    let mut body = json!({"session":crate::shared_chat::session_row(app, id).await?,
         "access":{"can_control":!crate::shared_projection::observer(app)},
         "runs":public_runs(app, waiting).await?,"components":components,
         "app_view":tools::core_app_control::projection(app, id).await?});
@@ -773,7 +824,7 @@ pub(crate) async fn snapshot_query(
     // access guard and observer audit, without reading the history.
     if args.view == SnapshotView::Summary {
         return Ok(Json(
-            json!({"session":app.store.session_read_summary(&id).await?}),
+            json!({"session":crate::shared_chat::session_row(&app, &id).await?}),
         ));
     }
     if args.view == SnapshotView::Work {
@@ -783,6 +834,9 @@ pub(crate) async fn snapshot_query(
         return open_panels(&app, &id, &_session).await;
     }
     let history_revision = _session["history_revision"].as_u64().unwrap_or(0);
+    // Somebody who joined with the part from joining is sent nothing below it, on any read.
+    let part = crate::shared_chat::sees_part(&app);
+    let earliest = crate::shared_chat::earliest(&app);
     // An older page: the same session lookup, gate and observer audit as above, and the same
     // message projection as the full read below, over only the rows below `before`.
     if let Some(before) = args.before {
@@ -793,7 +847,12 @@ pub(crate) async fn snapshot_query(
             .limit
             .unwrap_or(SNAPSHOT_RECENT)
             .clamp(1, SNAPSHOT_RECENT);
-        let (mut messages, first_seq) = app.store.chat_snapshot_before(&id, before, limit).await?;
+        let (mut messages, mut first_seq) =
+            app.store.chat_snapshot_before(&id, before, limit).await?;
+        if part {
+            messages.retain(|row| row["seq"].as_i64().is_some_and(|seq| seq >= earliest));
+            first_seq = app.store.chat_first_seq(&id, earliest).await?;
+        }
         public_messages(&app, &_session, &mut messages).await?;
         return Ok(Json(
             json!({"messages":messages,"first_seq":first_seq,"history_revision":history_revision}),
@@ -813,7 +872,7 @@ pub(crate) async fn snapshot_query(
     let (mut messages, last_seq) = match delta {
         Some(since) => {
             app.store
-                .chat_snapshot_since(&id, since, SNAPSHOT_RECENT)
+                .chat_snapshot_since(&id, since.max(earliest - 1), SNAPSHOT_RECENT)
                 .await?
         }
         // Past every sequence: only the newest SNAPSHOT_RECENT rows.
@@ -822,8 +881,16 @@ pub(crate) async fn snapshot_query(
                 .chat_snapshot_since(&id, i64::MAX, SNAPSHOT_RECENT)
                 .await?
         }
+        None if part => {
+            app.store
+                .chat_snapshot_since(&id, earliest - 1, SNAPSHOT_RECENT)
+                .await?
+        }
         None => app.store.chat_snapshot(&id).await?,
     };
+    if part {
+        messages.retain(|row| row["seq"].as_i64().is_some_and(|seq| seq >= earliest));
+    }
     let agent_operator = public_messages(&app, &_session, &mut messages).await?;
     let held = crate::shared_chat::held(&app).await?;
     let usage = crate::usage::public(
@@ -842,8 +909,10 @@ pub(crate) async fn snapshot_query(
     )
     .await?;
     let mut components = app.store.base_chat_components(&id).await?;
+    crate::shared_chat::retain_seen(&app, &mut components, "run_id").await?;
     super::panel_answer::mark_answerable(&app, &_session, &mut components).await?;
-    let artifacts = app.store.session_artifacts(&id).await?;
+    let mut artifacts = app.store.session_artifacts(&id).await?;
+    crate::shared_chat::retain_seen(&app, &mut artifacts, "run_id").await?;
     // Everyone in the chat sees the session task list's progress and the requests it must
     // account for.
     let requests = app.store.task_requests(&id).await?;
@@ -856,22 +925,27 @@ pub(crate) async fn snapshot_query(
             "requests":crate::api::task_list::request_view(&requests)})),
         None => None,
     };
-    let task_list = task_list.filter(|_| held.allows(Action::Tasks));
-    let usage = if held.allows(Action::Cost) {
+    // The task list and the totals are of the whole chat.
+    let task_list = task_list.filter(|_| !part && held.allows(Action::Tasks));
+    let usage = if !part && held.allows(Action::Cost) {
         usage
     } else {
         Value::Null
     };
     let component_revision = app.store.base_component_revision(&id).await?;
     let app_view = tools::core_app_control::projection(&app, &id).await?;
-    let designer_proposal = crate::api::designer::projection(&app, &id, &_session).await;
-    let queue = crate::followup_queue::public(&app.store.followup_queue(&id).await?);
+    let designer_proposal = if part {
+        Value::Null
+    } else {
+        crate::api::designer::projection(&app, &id, &_session).await
+    };
+    let queue = reader_queue(&app, &id).await?;
     // What this chat painted, and how a repaint is paced: the catch-up path for a live look
     // change (the push is the stream's `config_updated`).
     let agent_id = _session["agent_id"].as_str().unwrap_or("shared_default");
     let look = crate::chat_config::look(&app.store, agent_id).await?;
     let mut body = json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
-        "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":app.store.session_read_summary(&id).await?,
+        "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":crate::shared_chat::session_row(&app, &id).await?,
         "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"runs_delta":runs_delta,"run_cursor":run_cursor,"run_window":run_window,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()});
     // Only a hidden Designer session with a fresh proposal carries this key, so other snapshots stay as they were.
     if !designer_proposal.is_null() {
@@ -922,7 +996,7 @@ pub(crate) async fn snapshot_query(
     }
     // Only a tail reader is told where the history starts; every other answer is unchanged.
     if tail {
-        body["first_seq"] = json!(app.store.chat_first_seq(&id).await?);
+        body["first_seq"] = json!(app.store.chat_first_seq(&id, earliest).await?);
     }
     if let Some(cut) = cut {
         body["history_cut"] = json!(cut);
@@ -1037,7 +1111,10 @@ pub(crate) async fn first_message(State(app): State<App>, Path(id): Path<String>
             "Not available in a shared chat".into(),
         ));
     }
-    let first = app.store.first_user_message(&id).await?;
+    let first = app
+        .store
+        .first_user_message(&id, crate::shared_chat::earliest(&app))
+        .await?;
     let text = first.as_ref().map(|(content, _)| {
         let text = content
             .as_str()
@@ -2484,6 +2561,7 @@ mod session_visit_tests {
             agent_id: "shared_default".into(),
             kind,
             viewer: webagent_chat::controls::Viewer::level("operator"),
+            history: webagent_access::chat_people::HistoryFrom::Whole,
         });
         scoped
     }

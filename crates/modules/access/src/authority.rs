@@ -133,6 +133,90 @@ pub const DESIGNER_RUN_TOOLS: &[&str] = &[
     "generate_image",
 ];
 
+/// Tools nobody but the chat's owner has, in any chat (docs/shared-conversations.md): the
+/// owner's private saved files, the compacted history and registering accounts. The tools refuse
+/// the call themselves too.
+pub const OWNER_ONLY_TOOLS: &[&str] = &[
+    "save_file",
+    "list_user_files",
+    "read_user_file",
+    "attach_file",
+    "recall_compacted",
+    "register_user",
+];
+
+/// Tools that reach what a chat gathered before somebody joined it (its lists, records, folder,
+/// browser and terminals), so a person who sees only the part from joining has none of them.
+/// The test `every_tool_is_reviewed_for_people_who_joined` fails on a new tool until it is
+/// reviewed.
+pub const EARLIER_PART_TOOLS: &[&str] = &[
+    "action_ledger_read",
+    "agent_review",
+    "background_calls_cancel",
+    "background_calls_read",
+    "browser_extension_action",
+    "browser_extension_status",
+    "browser_input",
+    "browser_read",
+    "browser_record",
+    "build_edit",
+    "build_release",
+    "build_status",
+    "build_work",
+    "checkout_edit",
+    "commit_and_push",
+    "context_assets",
+    "file_edit",
+    "file_list",
+    "file_read",
+    "file_search",
+    "file_write",
+    "git_tool",
+    "host_admin",
+    "performance_work",
+    "python",
+    "read_diagnostics",
+    "resolve_conflict",
+    "sandbox_delete",
+    "sandbox_elements",
+    "sandbox_file",
+    "sandbox_present",
+    "sandbox_python",
+    "sandbox_save",
+    "sandbox_share",
+    "sandbox_shell",
+    "score_directory_with_jev",
+    "script_list",
+    "script_run",
+    "script_save",
+    "shell",
+    "source_patch",
+    "source_preview_start",
+    "source_preview_stop",
+    "source_publish",
+    "source_remote_commit",
+    "source_remote_read",
+    "source_review",
+    "source_rollback",
+    "source_site_create",
+    "source_site_status",
+    "state_inspect",
+    "task_list_read",
+    "task_list_write",
+    "terminal_close",
+    "terminal_list",
+    "terminal_open",
+    "terminal_read",
+    "terminal_send",
+    "terminal_wait",
+    "workspace_seed",
+];
+
+/// [`LiveAccess::not_here`] of a person who joined a chat and sees all of it.
+pub const NOT_FOR_JOINED: &[&[&str]] = &[OWNER_ONLY_TOOLS];
+/// [`LiveAccess::not_here`] of a person who sees a chat only from joining it.
+pub const NOT_FROM_JOINING: &[&[&str]] = &[OWNER_ONLY_TOOLS, EARLIER_PART_TOOLS];
+
 #[derive(Clone, Debug)]
 pub struct LiveAccess {
     pub principal: Principal,
@@ -185,6 +269,9 @@ pub struct LiveAccess {
     /// server-written mark): the only tools this access may decide on. Every other tool is Off
     /// before any other rule, so it only narrows; the rules below still apply to these.
     pub only_tools: Option<&'static [&'static str]>,
+    /// Tools the caller does not have in this chat, because it is somebody else's: set by the
+    /// chat's `live_access` ([`NOT_FOR_JOINED`], [`NOT_FROM_JOINING`]). Off before any other rule.
+    pub not_here: &'static [&'static [&'static str]],
     tool_permissions: Value,
     ability_permissions: Value,
     tool_callers: Value,
@@ -218,7 +305,8 @@ impl LiveAccess {
             self.ability_permissions,
             self.tool_callers,
             self.blocked,
-            self.only_tools
+            self.only_tools,
+            self.not_here
         ])
     }
 
@@ -493,8 +581,19 @@ impl LiveAccess {
         })
     }
 
-    /// Off for a tool outside [`Self::only_tools`], when that is set.
-    fn beyond_only_tools(&self, name: &str) -> Option<ToolDecision> {
+    /// Whether the caller sees all of this chat, not only the part from joining it.
+    pub fn sees_whole_chat(&self) -> bool {
+        !self.not_here.contains(&EARLIER_PART_TOOLS)
+    }
+
+    /// Off for a tool in [`Self::not_here`] or outside [`Self::only_tools`], when that is set.
+    fn off_in_this_chat(&self, name: &str) -> Option<ToolDecision> {
+        if self.not_here.iter().any(|tools| tools.contains(&name)) {
+            return Some(ToolDecision {
+                permission: Permission::Off,
+                reason: access::Reason::NotInThisChat,
+            });
+        }
         self.only_tools
             .is_some_and(|only| !only.contains(&name))
             .then_some(ToolDecision {
@@ -507,7 +606,7 @@ impl LiveAccess {
     /// must come from the agent and session visibility state. Neither grants
     /// access over a Deny in the tier, role or agent permission plane.
     pub fn tool_decision(&self, name: &str, available: bool, visible: bool) -> ToolDecision {
-        if let Some(off) = self.beyond_only_tools(name) {
+        if let Some(off) = self.off_in_this_chat(name) {
             return off;
         }
         if !self.tool_role_allowed(name, &[]) {
@@ -526,7 +625,7 @@ impl LiveAccess {
         available: bool,
         visible: bool,
     ) -> ToolDecision {
-        if let Some(off) = self.beyond_only_tools(name) {
+        if let Some(off) = self.off_in_this_chat(name) {
             return off;
         }
         if matches!(
@@ -1035,6 +1134,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             blocked: None,
             outside_visitor,
             only_tools: None,
+            not_here: &[],
             tool_permissions,
             ability_permissions,
             tool_callers,

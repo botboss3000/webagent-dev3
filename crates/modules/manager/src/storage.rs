@@ -48,11 +48,12 @@ pub trait RecordEffects: Sync {
     where
         'c: 'a;
     /// The newest approved visitor messages of chat `sid` and the agent's closing replies before
-    /// message `id`, oldest first and shortened for the reviewer.
+    /// message `id` that its `writer` sees, oldest first and shortened for the reviewer.
     fn earlier_messages<'a>(
         &'a self,
         sid: &'a str,
         id: &'a str,
+        writer: &'a str,
     ) -> impl Future<Output = Result<Vec<crate::incoming_message::Earlier>>> + Send + 'a;
     /// The pictures `record["pictures"]` names, as data URLs. Fails unless every one is there and
     /// was sent with this message.

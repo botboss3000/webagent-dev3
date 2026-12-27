@@ -141,16 +141,46 @@ impl StorageStore {
         Ok((self.chat_rows(&rows)?, first))
     }
 
-    /// The chat's lowest public message sequence, 0 when it has none.
-    pub async fn chat_first_seq(&self, sid: &str) -> Result<i64> {
-        Ok(
-            sqlx::query_scalar::<_, i64>(
-                "SELECT COALESCE(MIN(seq),0) FROM chat WHERE session_id=?",
-            )
-            .bind(sid)
-            .fetch_one(&self.pool)
-            .await?,
+    /// The chat's lowest public message sequence from `earliest` on, 0 when it has none there.
+    pub async fn chat_first_seq(&self, sid: &str, earliest: i64) -> Result<i64> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT COALESCE(MIN(seq),0) FROM chat WHERE session_id=? AND seq>=?",
         )
+        .bind(sid)
+        .bind(earliest)
+        .fetch_one(&self.pool)
+        .await?)
+    }
+
+    /// The first user message each of `runs` has in the chat; a run without one is left out.
+    pub async fn first_message_seqs(
+        &self,
+        sid: &str,
+        runs: &[&str],
+    ) -> Result<std::collections::HashMap<String, i64>> {
+        Ok(sqlx::query_as::<_, (String, i64)>(
+            "SELECT run_id,MIN(seq) FROM chat WHERE session_id=? AND role='user' \
+             AND run_id IN (SELECT value FROM json_each(?)) GROUP BY run_id",
+        )
+        .bind(sid)
+        .bind(json!(runs).to_string())
+        .fetch_all(&self.pool)
+        .await?
+        .into_iter()
+        .collect())
+    }
+
+    /// Whether the chat has the message `id` at `earliest` or later.
+    pub async fn chat_has_message_from(&self, sid: &str, id: &str, earliest: i64) -> Result<bool> {
+        Ok(sqlx::query_scalar::<_, i64>(
+            "SELECT 1 FROM chat WHERE id=? AND session_id=? AND seq>=?",
+        )
+        .bind(id)
+        .bind(sid)
+        .bind(earliest)
+        .fetch_optional(&self.pool)
+        .await?
+        .is_some())
     }
 
     pub fn chat_rows(&self, rows: &[sqlx::sqlite::SqliteRow]) -> Result<Vec<Value>> {

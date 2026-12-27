@@ -256,9 +256,7 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
     let Some(session) = app.store.get(&format!("session:{s}")).await? else {
         return Ok(());
     };
-    if session["status"].as_str().unwrap_or("active") != "active"
-        || app.store.participation_state(&s).await?["active"] != true
-    {
+    if session["status"].as_str().unwrap_or("active") != "active" {
         return Ok(());
     }
     crate::session_messaging::revalidate(app, &s).await?;

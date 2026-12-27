@@ -86,7 +86,20 @@ body.light-mode .bubble-md .md-table > table:not(:where([data-theme-mode="dark"]
 .message-admission-retry:focus-visible { outline: 2px solid var(--fg-1); outline-offset: 2px; }
 .message-admission-retry:disabled { opacity: .55; cursor: wait; }
 /* Only the newest user message can be tried again. */
-.bubble-row-user:has(~ .bubble-row-user) .message-admission-retry { display: none; }
+.bubble-row-user:has(~ .bubble-row-user:not(.bubble-row-other)) .message-admission-retry { display: none; }
+/* A chat with others: another person's message sits on the left like the agent's, in the user's
+   surface, with the writer's name above it. A message taken back before the agent read it fades. */
+.bubble-row:has(> .bubble-writer) { flex-wrap: wrap; }
+.bubble-writer { flex: 0 0 100%; box-sizing: border-box; padding: 0 var(--bubble-pad) 3px; color: var(--fg-2); font-size: calc(12px * var(--font-scale, 1)); overflow-wrap: anywhere; }
+.bubble-row-user:not(.bubble-row-other) > .bubble-writer { text-align: end; padding-inline-end: 0; }
+.bubble-row-other { justify-content: flex-start; padding-inline: var(--bubble-pad) 0; }
+.bubble-row-other > .bubble-writer { padding-inline-start: 0; }
+.bubble-row.bubble-row-other > .turn-gutter { justify-content: flex-start; padding-inline: 0; }
+.bubble-row-other:has(> .bubble-tail) { padding-inline: max(var(--bubble-pad), 10px) 0; }
+.bubble-row-other > .bubble-user.bubble-tail::after { left: -8px; right: auto; }
+.bubble-row-other > .bubble-user.bubble-tail-bottom::after { clip-path: polygon(100% 0, 100% 100%, 0 100%); }
+.bubble-row-other > .bubble-user.bubble-tail-top::after { clip-path: polygon(0 0, 100% 0, 100% 100%); }
+.bubble-row-withdrawn > .bubble { opacity: .75; }
 /* A long user message folds its text to --user-clamp-lines lines; the toggle sits inside the bubble under it. */
 .bubble-clamp-text:not(.is-expanded) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: var(--user-clamp-lines, 3); overflow: hidden; }
 .user-clamp-toggle { display: block; margin: 4px 0 0; padding: 0; border: 0; background: transparent; color: inherit; font: inherit; font-size: 0.85em; text-align: start; cursor: pointer; }

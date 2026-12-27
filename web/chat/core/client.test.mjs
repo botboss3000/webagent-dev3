@@ -315,3 +315,14 @@ test('a waiting review is read again until its verdict, which redraws only that 
     assert.deepEqual([drawn, timers.length], [['m1:unacceptable'], 0], 'the verdict is drawn once and the reads stop');
   } finally { client.disconnect(); }
 });
+
+test('a session update passes on what changed about the people in the chat', async () => {
+  const heard = {}, updates = [];
+  const client = createChatClient({ request: async (path) => path.endsWith('/visit') ? {} : opened, note() {}, EventSourceClass: class {}, cacheUser: () => '',
+    createStream: () => ({ addEventListener(name, fn) { heard[name] = fn; }, close() {} }) });
+  try {
+    await client.open('s1', () => {}, () => true, (session, people) => updates.push(people));
+    heard.session_updated({ data: JSON.stringify({ session: { history_revision: 3 }, people: { revision: 4, last_seq: 9 } }) });
+    assert.deepEqual(updates, [{ revision: 4, last_seq: 9 }]);
+  } finally { client.disconnect(); }
+});

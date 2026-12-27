@@ -22,7 +22,7 @@ const APP_VIEWS = { files: 'file-manager', config: 'dashboard', models: 'model-c
 const AGENT_VIEWS = { model: 'agent-models' };
 
 /**
- * The new route for `url`'s old query, or null when it carries none: `{hash, sessionId, invite}`.
+ * The new route for `url`'s old query, or null when it carries none: `{hash, sessionId}`.
  * Only known values map; anything else falls back to the shell's default page.
  */
 export function legacyRoute(url) {
@@ -31,6 +31,8 @@ export function legacyRoute(url) {
   const sessionId = params.get('session_id') || '';
   const invite = params.get('chat_invite') || '';
   if (!tab && !sessionId && !invite) return null;
+  // An invitation has its own page (shell/join-link.js takes the token from there).
+  if (invite) return { hash: '#/join/' + encodeURIComponent(invite), sessionId: '' };
   let route = '';
   if (tab === 'app') {
     const view = params.get('appView') || 'dashboard';
@@ -48,7 +50,7 @@ export function legacyRoute(url) {
   } else if (TABS[tab]) {
     route = TABS[tab];
   }
-  return { hash: route ? '#' + route : '', sessionId: /^[A-Za-z0-9-]{1,64}$/.test(sessionId) ? sessionId : '', invite };
+  return { hash: route ? '#' + route : '', sessionId: /^[A-Za-z0-9-]{1,64}$/.test(sessionId) ? sessionId : '' };
 }
 
 /**

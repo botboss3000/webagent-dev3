@@ -408,6 +408,10 @@ pub(crate) async fn upload_delete(
                 "Attachment not found".into(),
             ));
         }
+        // Somebody who joined takes back only what they attached themselves.
+        if !owns_chat(&app) {
+            require_draft_owner(&app, &record)?;
+        }
         if !record["run_id"].is_null() {
             return Err(conflict(
                 "Sent attachments are preserved with their message",
@@ -424,11 +428,47 @@ pub(crate) async fn lookup(app: &App, sid: &str, aid: &str) -> Result<Value, Api
             "Attachment not found".into(),
         ));
     }
-    app.store
+    let record = app
+        .store
         .get(&attachment_key(aid))
         .await?
         .filter(|v| v["session_id"] == sid)
-        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Attachment not found".into()))
+        .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Attachment not found".into()))?;
+    require_seen_file(app, sid, &record).await?;
+    Ok(record)
+}
+/// Refuses a sent file outside the reader's part of the chat, as one that does not exist: a file
+/// counts by its run, or by the reply it was sent with. An unsent file is its uploader's.
+async fn require_seen_file(app: &App, sid: &str, record: &Value) -> Result<(), ApiError> {
+    let Some(run) = record["run_id"].as_str() else {
+        return Ok(());
+    };
+    if crate::shared_chat::sees_run(app, run).await? {
+        return Ok(());
+    }
+    let replied = app
+        .store
+        .get(&reply_files_key(run))
+        .await?
+        .is_some_and(|link| {
+            link["files"]
+                .as_array()
+                .is_some_and(|files| files.iter().any(|file| file["id"] == record["id"]))
+        });
+    let earliest = crate::shared_chat::earliest(app);
+    let reply = format!("assistant:{run}");
+    if replied
+        && app
+            .store
+            .chat_has_message_from(sid, &reply, earliest)
+            .await?
+    {
+        return Ok(());
+    }
+    Err(ApiError(
+        StatusCode::NOT_FOUND,
+        "Attachment not found".into(),
+    ))
 }
 /// The conversation-tree root of a session: itself when it has no spawn record.
 async fn tree_root(app: &App, sid: &str) -> String {
@@ -488,6 +528,12 @@ async fn with_file_text(app: &App, mut record: Value) -> Result<Value, ApiError>
 fn draft_owner<'a>(app: &'a App, record: &'a Value) -> &'a str {
     files::draft_owner(record, app.store.current_user_id())
 }
+/// Whether the caller is the owner of the chat they are in.
+fn owns_chat(app: &App) -> bool {
+    app.chat_access
+        .as_ref()
+        .is_none_or(|access| access.is_owner())
+}
 fn require_draft_owner(app: &App, record: &Value) -> Result<(), ApiError> {
     if draft_owner(app, record) != crate::shared_chat::actor(app) {
         return Err(ApiError(
@@ -514,6 +560,7 @@ pub(crate) async fn attachment_get(
         .get(&attachment_key(&aid))
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Attachment not found".into()))?;
+    require_seen_file(&app, &sid, &record).await?;
     let record = with_file_text(&app, record).await?;
     files::sent_view(&record, &sid)
         .map(Json)
@@ -614,6 +661,12 @@ pub(crate) async fn upload_describe(
     Path((sid, aid)): Path<(String, String)>,
 ) -> Api {
     let record = lookup(&app, &sid, &aid).await?;
+    // A description is a model call outside anybody's own limits, so only the chat's owner gets
+    // one; a file of somebody who joined stays without.
+    if !owns_chat(&app) {
+        require_draft_owner(&app, &record)?;
+        return Ok(Json(metadata(&record)));
+    }
     if record["preview"] != true {
         return Ok(Json(metadata(&record)));
     }
@@ -747,6 +800,7 @@ mod shared_upload_tests {
                 agent_id: "shared_default".into(),
                 kind,
                 viewer: webagent_chat::controls::Viewer::level("operator"),
+                history: webagent_access::chat_people::HistoryFrom::Whole,
             });
             assert_eq!(
                 upload_content(State(other.clone()), Path((sid.into(), aid.clone())))

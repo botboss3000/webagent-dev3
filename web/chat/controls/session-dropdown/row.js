@@ -87,7 +87,9 @@ export function createBlock() {
   const outside = make('srow-outside');
   outside.hidden = true;
   outside.setAttribute('role', 'img');
-  top.append(make('session-row-title-label'), outside, make('srow-flag'));
+  const shared = make('srow-shared', 'Shared');
+  shared.hidden = true;
+  top.append(make('session-row-title-label'), shared, outside, make('srow-flag'));
   bottom.append(note, make('srow-time'));
   block.append(top, bottom);
   return block;
@@ -103,6 +105,10 @@ export function fillBlock(block, item, title = item?.title || 'New Session') {
   outside.textContent = name;
   outside.title = name ? name + ' · Outside agent. The name is not verified.' : '';
   outside.setAttribute('aria-label', outside.title);
+  // A chat with others in it: one's own, or somebody else's. The owner's name is plain text.
+  const shared = block.querySelector('.srow-shared');
+  shared.hidden = item?.shared !== true && item?.shared_with !== true;
+  shared.title = shared.hidden ? '' : item.shared === true ? `Shared by ${item.owner_name || 'somebody else'}` : 'Shared with others';
   const key = rowFlag(item), spec = catalog.get(key);
   const flag = block.querySelector('.srow-flag');
   flag.hidden = !key;

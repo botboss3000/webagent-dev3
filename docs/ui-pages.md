@@ -19,7 +19,9 @@ The shell's hash router (`resolvePage` in `web/shell/shell.js`) names each page'
 `#/notifications` and `#/session-metrics` load the matching `web/pages/<id>/page.js`;
 `#/automations` loads the automation module's `page.js` from its asset route
 `/api/v3/modules/automation/assets/`; `#/admin/<id>` loads `web/admin/pages/<id>/page.js` for administrators and a "missing page" view
-for anyone else; any other route opens All sessions. A new page needs its route there and its
+for anyone else; any other route opens All sessions. `#/join/<token>`, a link to a shared chat, is not one of
+these: the shell shows `web/pages/join/join.js` before it starts
+([shared-conversations.md](shared-conversations.md)). A new page needs its route there and its
 link in the sidebar.
 
 ## Administrator pages

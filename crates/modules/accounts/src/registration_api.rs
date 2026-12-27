@@ -237,12 +237,27 @@ pub async fn register<C: RecordCodec, H: Host>(
         .insert("cache-control", HeaderValue::from_static("no-store"));
     Ok(response)
 }
+/// Longest name a guest can type, in characters.
+const GUEST_NAME_MAX: usize = 40;
+
+/// The name a guest typed, trimmed; `None` when it cannot be shown to others. Characters that
+/// turn the writing direction are refused, since they could move the guest mark behind it.
+pub fn guest_name(typed: &str) -> Option<&str> {
+    let name = typed.trim();
+    let unfit = |c: char| {
+        c.is_control() || matches!(c as u32, 0x2028..=0x202e | 0x2066..=0x2069 | 0x200e | 0x200f)
+    };
+    let fits = !name.is_empty() && name.len() <= 128 && name.chars().count() <= GUEST_NAME_MAX;
+    (fits && !name.chars().any(unfit)).then_some(name)
+}
+
 /// Signs the browser in as a guest: the guest its cookie still names, or a new one for
 /// `target`, the agent the visitor is about to chat with (`None`: that agent takes no new
 /// guests). A new guest is admitted before anything is created, so a refused visitor gets no
 /// account; it spends none of the daily sign-up cap (`new_accounts_per_day`). Each new-guest
 /// attempt past the per-minute limit is recorded in the guest creation log (`crate::guest_log`),
-/// with location headers only when `via_edge` (the edge proved the client address).
+/// with location headers only when `via_edge` (the edge proved the client address). `name` is what
+/// they typed ([`guest_name`]): a returning guest who has a name already keeps it.
 #[allow(clippy::too_many_arguments)]
 pub async fn guest_login<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
@@ -253,6 +268,7 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     request: crate::AdmissionContext,
     via_edge: bool,
     target: Option<crate::GuestTarget>,
+    name: Option<&str>,
 ) -> Result<Response, Error> {
     let crate::AdmissionContext { now, client } = request;
     origin(headers, secure)?;
@@ -301,6 +317,13 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
         }
     }
     let account = if let Some(account) = recovered {
+        if let (Some(name), Some(id)) = (name, account["user_id"].as_str()) {
+            let profile = repo.user_profile(id).await?.unwrap_or_default();
+            if profile["display_name"] == crate::repository::GUEST_NAME {
+                let username = account["username"].as_str().unwrap_or(id);
+                repo.update_user_profile(id, username, name).await?;
+            }
+        }
         account
     } else {
         if !attempts
@@ -337,7 +360,7 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
             })?;
         new_browser = Some(browser);
         let account = repo
-            .create_guest_account(host.initial_guest_access())
+            .create_named_guest_account(host.initial_guest_access(), name)
             .await?;
         if let Some(id) = account["user_id"].as_str() {
             repo.guest_entry_created(entry, id).await?;
