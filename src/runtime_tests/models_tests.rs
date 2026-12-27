@@ -712,9 +712,17 @@ async fn model_roles_custom_uses_roster_without_reassigning_standard() {
     .is_err());
 }
 
+/// The run as a Compaction call sees it: its own pinned plan and backup state.
+fn compaction_dispatch(run: &Value) -> Result<Value> {
+    webagent_engine::runtime::failure::role_dispatch_run(
+        run,
+        model_selection::ModelRole::Compaction,
+    )
+}
+
 #[tokio::test]
 // Compaction owns a separate pinned plan and retry state across storage recovery.
-async fn model_roles_system_is_pinned_and_failover_is_separate_after_recovery() {
+async fn model_roles_compaction_is_pinned_and_failover_is_separate_after_recovery() {
     let (root, app) = fixture().await;
     let mut catalog = selection_fixture(&app).await;
     let Json(session) = create_session(
@@ -734,10 +742,10 @@ async fn model_roles_system_is_pinned_and_failover_is_separate_after_recovery() 
     let mut run = app.run(id).await.unwrap();
     let standard = run["selection_plan"].clone();
     let standard_state = run["failover_state"].clone();
-    assert_eq!(run["system_selection_plan"]["role"], "admission");
+    assert_eq!(run["compaction_selection_plan"]["role"], "compaction");
     assert_eq!(
-        system_dispatch_run(&run).unwrap()["provider_selection"]["model"],
-        "model-one"
+        compaction_dispatch(&run).unwrap()["provider_selection"]["model"],
+        "model-two"
     );
     catalog
         .agent_models
@@ -745,15 +753,16 @@ async fn model_roles_system_is_pinned_and_failover_is_separate_after_recovery() 
         .unwrap()
         .roles
         .insert(
-            model_selection::ModelRole::Admission,
-            model_selection::RoleAssignment::new("two"),
+            model_selection::ModelRole::Compaction,
+            model_selection::RoleAssignment::new("one"),
         );
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await
         .unwrap();
-    system_model_failure(
+    webagent_engine::runtime::failure::role_model_failure(
         &mut run,
+        model_selection::ModelRole::Compaction,
         &provider::typed_failure(
             model_selection::FailureKind::ModelUnavailable,
             false,
@@ -763,31 +772,32 @@ async fn model_roles_system_is_pinned_and_failover_is_separate_after_recovery() 
     .unwrap();
     assert_eq!(run["selection_plan"], standard);
     assert_eq!(run["failover_state"], standard_state);
-    assert_eq!(run["system_failover_state"]["candidate_index"], 1);
+    assert_eq!(run["compaction_failover_state"]["candidate_index"], 1);
     assert_eq!(
-        system_dispatch_run(&run).unwrap()["provider_selection"]["model"],
-        "model-two"
+        compaction_dispatch(&run).unwrap()["provider_selection"]["model"],
+        "model-one"
     );
     app.save(&mut run).await.unwrap();
     let reopened = Store::open(root.path()).await.unwrap();
     let restored = reopened.get(&key("run", id)).await.unwrap().unwrap();
     assert_eq!(
-        restored["system_selection_plan"],
-        run["system_selection_plan"]
+        restored["compaction_selection_plan"],
+        run["compaction_selection_plan"]
     );
     assert_eq!(
-        restored["system_failover_state"],
-        run["system_failover_state"]
+        restored["compaction_failover_state"],
+        run["compaction_failover_state"]
     );
     assert_eq!(restored["selection_plan"], standard);
     catalog = app.store.model_catalog_of("admin").await.unwrap();
-    catalog.connections.get_mut("two").unwrap().credential_ref = "rotated-system-credential".into();
+    catalog.connections.get_mut("one").unwrap().credential_ref =
+        "rotated-compaction-credential".into();
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await
         .unwrap();
     assert!(app
-        .run_candidate(&system_dispatch_run(&restored).unwrap())
+        .run_candidate(&compaction_dispatch(&restored).unwrap())
         .await
         .is_err());
 }
@@ -1448,31 +1458,6 @@ async fn provider_recovery_never_marks_partial_or_uncertain_or_contract_failures
         assert_eq!(run["status"], "failed");
         assert!(run["provider_recovery"].is_null());
     }
-    let mut run = baseline.clone();
-    let chat_state = run["failover_state"].clone();
-    let error = provider::typed_failure(
-        model_selection::FailureKind::Transient,
-        false,
-        "summary connection failure",
-    );
-    // Two rounds of retries with one automatic resume between them, then the stop.
-    for _ in 0..2 * (webagent_models::backup_policy::BackupPolicy::default().same_model_retries + 1)
-    {
-        system_model_failure(&mut run, &error).unwrap();
-    }
-    assert_eq!(run["status"], "stopped");
-    assert_eq!(run["provider_recovery"]["system"], true);
-    app.save(&mut run).await.unwrap();
-    let _ = command(
-        State(app.clone()),
-        Path((id.clone(), "resume".into())),
-        Json(json!({"client_request_id":uuid()})),
-    )
-    .await
-    .unwrap();
-    let resumed = app.run(&id).await.unwrap();
-    assert_eq!(resumed["system_failover_state"]["retries"], 0);
-    assert_eq!(resumed["failover_state"], chat_state);
 }
 
 #[tokio::test]

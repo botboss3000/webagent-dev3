@@ -371,7 +371,6 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     let mut changed = false;
     for field in [
         "selection_plan",
-        "system_selection_plan",
         "compaction_selection_plan",
         "run_status_selection_plan",
     ] {
@@ -440,7 +439,7 @@ pub(crate) async fn apply_chat_model_preference(app: &App, run: &mut Value) -> R
     Ok(true)
 }
 
-/// Re-resolve the agent's Message admission, Compaction and Run status slots after a Models-page change.
+/// Re-resolve the agent's Compaction and Run status slots after a Models-page change.
 /// An unappointed role resolves like admission does (System default, else Modes default) and is
 /// cleared only when that cannot resolve; an appointed role that fails keeps its pinned plan.
 async fn refresh_role_plans(
@@ -451,11 +450,6 @@ async fn refresh_role_plans(
 ) -> Result<bool> {
     let mut changed = false;
     for (role, plan_field, state_field) in [
-        (
-            model_selection::ModelRole::Admission,
-            "system_selection_plan",
-            "system_failover_state",
-        ),
         (
             model_selection::ModelRole::Compaction,
             "compaction_selection_plan",
@@ -490,8 +484,8 @@ async fn refresh_role_plans(
     Ok(changed)
 }
 
-/// The agent's plan for one pinned role (Compaction or Run status), resolved and pinned like
-/// System's; `None` without a usable appointment.
+/// The agent's plan for one pinned role (Compaction or Run status), resolved and pinned;
+/// `None` without a usable appointment.
 pub(crate) async fn role_plan(
     app: &App,
     catalog: &model_selection::Catalog,

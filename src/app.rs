@@ -259,15 +259,6 @@ fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     webagent_engine::runtime::failure::model_failure(run, error)
 }
 // Diagnostic ownership comes from the caller's Store, never model/run arguments.
-// System calls have their own pinned cursor. Failover must never rewrite the chat role.
-#[cfg(test)]
-fn system_dispatch_run(run: &Value) -> Result<Value> {
-    webagent_engine::runtime::failure::system_dispatch_run(run)
-}
-#[cfg(test)]
-fn system_model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
-    webagent_engine::runtime::failure::system_model_failure(run, error)
-}
 // System requests use their own model ceiling, including instructions and JSON framing.
 #[cfg(test)]
 fn system_summary_input(

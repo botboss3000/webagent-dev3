@@ -35,7 +35,7 @@ is shown as Text), an optional text model per execution mode (`mode_models`,
 falling back to Text) and, per model, an ordered list of aliases: other roster models a call falls back to under the
 model backup policy (`config/chat/model-backup.json`, with a per-agent
 overlay; the whole recovery behaviour is in `docs/recovery-policy.md`). An explicit empty role map stays empty. User-owned run documents pin
-the chat plan and independent System plan and failover cursor. Role changes
+the chat plan and the independent Compaction and Run status plans, each with its own failover cursor. Role changes
 affect new runs, while live revocation and account ceilings still stop dispatch.
 No session database inspection or alternate state access path is introduced.
 

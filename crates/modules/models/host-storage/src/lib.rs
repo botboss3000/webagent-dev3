@@ -1,9 +1,9 @@
 //! Model selection storage on the root's store, below the root package (root split M0; the root names
 //! it `model_selection`). Test-only methods are behind `test-support` (the root's dev-dependency).
 #[cfg(all(feature = "test-support", not(debug_assertions)))]
-compile_error!("webagent-models-host-storage: test-support must not be enabled in an optimized build");
-use webagent_store_host::store::StoreExt;
-use webagent_store_host::Store;
+compile_error!(
+    "webagent-models-host-storage: test-support must not be enabled in an optimized build"
+);
 use anyhow::Result;
 #[cfg(test)]
 use serde_json::json;
@@ -11,6 +11,8 @@ use serde_json::Value;
 #[cfg(test)]
 use std::collections::{BTreeMap, BTreeSet};
 pub use webagent_models::model_selection::*;
+use webagent_store_host::store::StoreExt;
+use webagent_store_host::Store;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
 /// `Store` can become a plain alias of the storage handle once no inherent impl remains.
 #[allow(async_fn_in_trait)]
@@ -196,7 +198,7 @@ mod tests {
             .get_mut("agent-a")
             .unwrap()
             .roles
-            .insert(ModelRole::Admission, RoleAssignment::new("a"));
+            .insert(ModelRole::Manager, RoleAssignment::new("a"));
         assert!(prepared(&store)
             .await
             .save_model_catalog(&invalid, 2)

@@ -87,35 +87,27 @@ impl SessionNamingStoreExt for Store {
         {
             return Ok(());
         }
-        // A later successful turn can trigger a failed first run's naming, but
-        // source and pinned plan still belong to the first accepted message.
+        // A later successful turn can trigger a failed first run's naming, but the source still
+        // belongs to the first accepted message, whose run must still exist.
         let rid = session["auto_naming"]["run_id"].as_str().unwrap_or("");
-        let first = if run["id"] == rid {
-            run.clone()
-        } else {
-            let Some(raw) = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
+        if run["id"] != rid
+            && sqlx::query_scalar::<_, i64>("SELECT 1 FROM docs WHERE key=?")
                 .bind(format!("run:{rid}"))
                 .fetch_optional(&mut **tx)
                 .await?
-            else {
-                return Ok(());
-            };
-            self.unseal(&raw)?
-        };
+                .is_none()
+        {
+            return Ok(());
+        }
         let settings = match webagent_chat::naming::load_config(&self.root) {
             Ok(settings) => settings,
             // Optional title generation must not roll back the completed run.
             Err(_) => return self.skip_naming_configuration(tx, sid, &mut session).await,
         };
-        // Naming re-resolves its own slot (inheriting Default) when no matching plan is pinned.
-        let plan = if first["system_selection_plan"]["role"] == json!(settings.model_role) {
-            first["system_selection_plan"].clone()
-        } else {
-            Value::Null
-        };
         session["auto_naming"]["config"] = json!(settings);
         session["auto_naming"]["stage"] = json!("queued");
-        session["auto_naming"]["system_plan"] = plan;
+        // The naming job resolves its own model and pins it here.
+        session["auto_naming"]["system_plan"] = Value::Null;
         session["auto_naming"]["queued_at"] = json!(webagent_host_core::now());
         // Sparse encrypted queue markers keep discovery scoped to pending
         // jobs, rather than decrypting completed session checkpoints.

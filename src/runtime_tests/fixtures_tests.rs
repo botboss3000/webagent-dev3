@@ -159,14 +159,11 @@ pub(crate) async fn fixture() -> (TempDir, App) {
         .await
         .unwrap();
     // The default agent's subscription model is its Standard and, for compaction fixtures,
-    // its System and Compaction roles; capabilities alone never select a role.
+    // its Compaction role; capabilities alone never select a role.
     let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
     default_subscription_roster(&app.store, &mut catalog).await;
     let roster = catalog.agent_models.get_mut("shared_default").unwrap();
     let standard = roster.roles[&model_selection::ModelRole::Standard].clone();
-    roster
-        .roles
-        .insert(model_selection::ModelRole::Admission, standard.clone());
     roster
         .roles
         .insert(model_selection::ModelRole::Compaction, standard);
@@ -700,10 +697,7 @@ pub(crate) async fn selection_fixture(app: &App) -> model_selection::Catalog {
                 owner_id: "admin".into(),
                 entry_ids: vec!["one".into(), "two".into()],
                 revision,
-                roles: BTreeMap::from([
-                    (ModelRole::Standard, RoleAssignment::new(primary)),
-                    (ModelRole::Admission, RoleAssignment::new("one")),
-                ]),
+                roles: BTreeMap::from([(ModelRole::Standard, RoleAssignment::new(primary))]),
                 mode_models: Default::default(),
                 compaction: BTreeMap::new(),
                 aliases: aliases

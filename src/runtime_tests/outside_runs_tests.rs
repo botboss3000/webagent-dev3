@@ -132,9 +132,7 @@ async fn outside_turn(kind: &str) -> fixtures_tests::GuardedTurn {
     run["input"].as_array_mut().unwrap().push(turn.call.clone());
     if kind == "call" {
         run["parked"] = json!(true);
-        for plan in ["selection_plan", "system_selection_plan"] {
-            run.as_object_mut().unwrap().remove(plan);
-        }
+        run.as_object_mut().unwrap().remove("selection_plan");
     }
     turn.app.save(&mut run).await.unwrap();
     turn

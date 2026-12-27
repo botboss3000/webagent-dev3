@@ -629,22 +629,6 @@ fn pin_refusal(error: &anyhow::Error) -> ApiError {
     })
 }
 
-/// The Message admission plan pinned for the run. While the owner's catalog switch leaves it no
-/// model the run goes without one: only system calls use it, never the reply.
-async fn pin_system_plan(
-    app: &App,
-    plan: Option<model_selection::SelectionPlan>,
-) -> std::result::Result<Option<model_selection::SelectionPlan>, ApiError> {
-    let Some(mut plan) = plan else {
-        return Ok(None);
-    };
-    match app.pin_model_plan(&mut plan).await {
-        Ok(()) => Ok(Some(plan)),
-        Err(error) if CatalogBlocked::in_error(&error).is_some() => Ok(None),
-        Err(error) => Err(pin_refusal(&error)),
-    }
-}
-
 /// The model the acting person chose in this chat; `None` when they chose nothing.
 async fn own_model_choice(app: &App, id: &str) -> anyhow::Result<Option<Value>> {
     let record = app
@@ -711,30 +695,8 @@ pub(crate) async fn resume_model_plans(
         None => chat_catalog.resolve_mode(agent_id, mode.as_str()),
     }
     .map_err(|_| conflict("Text model required, or selected model is unavailable"))?;
-    // The Message admission slot (or the Default it inherits) answers system calls; a later
-    // assignment applies at the next model call.
-    let system_plan = if catalog.agent_models.get(agent_id).is_some_and(|models| {
-        models
-            .roles
-            .contains_key(&model_selection::ModelRole::Admission)
-    }) {
-        Some(
-            catalog
-                .resolve_role(agent_id, model_selection::ModelRole::Admission)
-                .map_err(|_| {
-                    conflict("Message admission model assignment is invalid or unauthorized")
-                })?,
-        )
-    } else {
-        catalog
-            .resolve_role(agent_id, model_selection::ModelRole::Admission)
-            .ok()
-    };
     // Preserve the public forbidden response for live BYO entitlement denial.
-    for candidate in std::iter::once(&plan)
-        .chain(system_plan.iter())
-        .flat_map(|p| &p.candidates)
-    {
+    for candidate in &plan.candidates {
         if candidate.platform.is_none()
             && !access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
         {
@@ -744,8 +706,7 @@ pub(crate) async fn resume_model_plans(
     app.pin_model_plan(&mut plan)
         .await
         .map_err(|error| pin_refusal(&error))?;
-    let system_plan = pin_system_plan(app, system_plan).await?;
-    // Compaction is pinned beside System; without a usable one the run pauses only when a
+    // Compaction is pinned beside the chat's plan; without a usable one the run pauses only when a
     // fold needs the Compaction model.
     // Run status is pinned the same way; without a usable one the closing status falls back.
     let run_status_plan = super::chat_controls::role_plan(
@@ -784,7 +745,6 @@ pub(crate) async fn resume_model_plans(
     };
     Ok(json!({
         "selection_plan":plan,
-        "system_selection_plan":system_plan,
         "compaction_selection_plan":compaction_plan,
         "run_status_selection_plan":run_status_plan,
         "provider_selection":selection.value(),
@@ -1248,31 +1208,8 @@ async fn prepare_message_inner_body(
         }
         .map_err(|_| conflict("Text model required, or selected model is unavailable"))?,
     );
-    // Pin the Message admission slot (or the Default it inherits) for system calls now; a
-    // later assignment applies at the next model call.
-    let system_plan = if catalog.agent_models.get(&agent_id).is_some_and(|models| {
-        models
-            .roles
-            .contains_key(&model_selection::ModelRole::Admission)
-    }) {
-        Some(
-            catalog
-                .resolve_role(&agent_id, model_selection::ModelRole::Admission)
-                .map_err(|_| {
-                    conflict("Message admission model assignment is invalid or unauthorized")
-                })?,
-        )
-    } else {
-        catalog
-            .resolve_role(&agent_id, model_selection::ModelRole::Admission)
-            .ok()
-    };
     // Preserve the public forbidden response for live BYO entitlement denial.
-    for candidate in plan
-        .iter()
-        .chain(system_plan.iter())
-        .flat_map(|p| &p.candidates)
-    {
+    for candidate in plan.iter().flat_map(|p| &p.candidates) {
         if candidate.platform.is_none()
             && !access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
         {
@@ -1284,8 +1221,7 @@ async fn prepare_message_inner_body(
             .await
             .map_err(|error| pin_refusal(&error))?;
     }
-    let system_plan = pin_system_plan(app, system_plan).await?;
-    // Compaction is pinned beside System, keeping only the models this caller may use. Without
+    // Compaction is pinned beside the chat's plan, keeping only the models this caller may use. Without
     // a usable one the run still starts; it pauses only when a fold needs the Compaction model.
     // Run status is pinned the same way; without a usable one the closing status falls back.
     let run_status_plan = super::chat_controls::role_plan(
@@ -1390,7 +1326,6 @@ async fn prepare_message_inner_body(
     }
     run["participation_generation"] = participation["generation"].clone();
     // The role cursors survive recovery without changing one another on failover.
-    run["system_selection_plan"] = json!(system_plan);
     run["compaction_selection_plan"] = json!(compaction_plan);
     run["compaction_failover_state"] = json!(model_selection::FailoverState::default());
     run["run_status_selection_plan"] = json!(run_status_plan);
@@ -1398,7 +1333,6 @@ async fn prepare_message_inner_body(
     // Role changes on the Models page after this revision apply at the next model call.
     run["model_catalog_revision"] = json!(catalog.revision);
     run["chat_model_mode"] = mode;
-    run["system_failover_state"] = json!(model_selection::FailoverState::default());
     run["attachments"] = json!(prepared.metadata.clone());
     run["chat_model_revision"] = json!(saved_model
         .as_ref()

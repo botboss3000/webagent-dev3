@@ -6,7 +6,7 @@ import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { COMPACTION_TITLES } from './compaction.js';
 
 const ROLE_TITLES = {standard: 'Modes default', system_default: 'System default', compaction: 'Compaction', session_naming: 'Session naming', run_status: 'Run status', decision: 'Critical tool guard', decision_default: 'Decision default', scout: 'Scout', helper: 'Helper',
-  admission: 'Message admission', manager: 'Message review: text', review_decision: 'Message review: decision', voice: 'Voice', dictation: 'Dictation', image: 'Image generation'};
+  manager: 'Message review: text', review_decision: 'Message review: decision', voice: 'Voice', dictation: 'Dictation', image: 'Image generation'};
 // Per-model roster settings, keyed by entry ID.
 const PER_MODEL = [['efforts', 'effort'], ['aliases', 'aliases'], ['compaction', 'compaction limits']];
 // Roster fields that are bookkeeping, not settings.

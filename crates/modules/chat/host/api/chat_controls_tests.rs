@@ -160,7 +160,7 @@ async fn composer_model_choice_applies_at_next_loop_boundary_without_a_message()
     .unwrap();
     let mut run = app.run(sent["run_id"].as_str().unwrap()).await.unwrap();
     let original = run["selection_plan"].clone();
-    let system = run["system_selection_plan"].clone();
+    let compaction = run["compaction_selection_plan"].clone();
     let _ = chat_model_set(
         State(app.clone()),
         Path(sid.clone()),
@@ -180,7 +180,7 @@ async fn composer_model_choice_applies_at_next_loop_boundary_without_a_message()
     assert!(apply_chat_model_preference(&app, &mut run).await.unwrap());
     assert_eq!(run["provider_selection"]["model"], "model-two");
     assert_eq!(run["chat_model_revision"], 1);
-    assert_eq!(run["system_selection_plan"], system);
+    assert_eq!(run["compaction_selection_plan"], compaction);
     assert!(!apply_chat_model_preference(&app, &mut run).await.unwrap());
     assert_eq!(app.store.chat_snapshot(&sid).await.unwrap().0.len(), 1);
     assert_eq!(
@@ -297,11 +297,10 @@ async fn models_page_role_changes_apply_at_next_loop_boundary() {
         .get_mut(&model_selection::ModelRole::Standard)
         .unwrap()
         .entry_id = "two".into();
-    roster
-        .roles
-        .get_mut(&model_selection::ModelRole::Admission)
-        .unwrap()
-        .entry_id = "two".into();
+    roster.roles.insert(
+        model_selection::ModelRole::Compaction,
+        model_selection::RoleAssignment::new("two"),
+    );
     roster.aliases.insert("two".into(), vec!["one".into()]);
     catalog = app
         .store
@@ -311,7 +310,7 @@ async fn models_page_role_changes_apply_at_next_loop_boundary() {
     assert!(apply_chat_model_preference(&app, &mut run).await.unwrap());
     assert_eq!(run["provider_selection"]["model"], "model-two");
     assert_eq!(
-        run["system_selection_plan"]["candidates"][0]["upstream_model"],
+        run["compaction_selection_plan"]["candidates"][0]["upstream_model"],
         "model-two"
     );
     assert!(!apply_chat_model_preference(&app, &mut run).await.unwrap());
@@ -321,13 +320,13 @@ async fn models_page_role_changes_apply_at_next_loop_boundary() {
         .get_mut("shared_default")
         .unwrap()
         .roles
-        .remove(&model_selection::ModelRole::Admission);
+        .remove(&model_selection::ModelRole::Compaction);
     app.store
         .save_model_catalog(&catalog, catalog.revision)
         .await
         .unwrap();
     apply_chat_model_preference(&app, &mut run).await.unwrap();
-    assert!(run["system_selection_plan"]["candidates"][0]["upstream_model"].is_string());
+    assert!(run["compaction_selection_plan"]["candidates"][0]["upstream_model"].is_string());
 }
 
 #[tokio::test]
@@ -450,7 +449,7 @@ async fn active_run_picks_up_composer_model_and_mode_on_next_call() {
     let mut run = app.run(&rid).await.unwrap();
     assert_eq!(run["dispatch_mode"]["execution_mode"], "plan");
     assert_eq!(
-        run["system_selection_plan"]["candidates"][0]["upstream_model"],
+        run["compaction_selection_plan"]["candidates"][0]["upstream_model"],
         "model-one"
     );
     assert_eq!(run["usage"]["input_tokens"], 35);

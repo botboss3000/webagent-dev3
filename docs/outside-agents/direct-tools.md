@@ -70,7 +70,7 @@ later: check_request(request_id) returns the result, also if the outside agent n
  "loaded_abilities":[], "ability_catalog_version":"...", "uncertain":false, "error":null, "retry_guard":{...} ,
  "outside":{"kind":"call","way":"mcp_tools","connection_id":"...","line_id":"...","client_name":"Claude","client_host":"claude.ai","journaled":false}}
 ```
-- Never present: `selection_plan`, `system_selection_plan`, `compaction_selection_plan`, `run_status_selection_plan`, `instructions`, `memory_context`, `parked_tasks`.
+- Never present: `selection_plan`, `compaction_selection_plan`, `run_status_selection_plan`, `instructions`, `memory_context`, `parked_tasks`.
 - `outside` is added to `SERVER_FIELDS` (`CHATAPI/message_admission.rs:23`), so no request body can set it.
 - `public_run` (`crates/modules/engine/run-presentation/src/lib.rs:59`) is an allow-list. Add `outside: {client_name, client_host}` only (for the page); never the connection id.
 - `outside.client_name` is unverified text: at most 80 characters, control characters removed, always shown as plain text.

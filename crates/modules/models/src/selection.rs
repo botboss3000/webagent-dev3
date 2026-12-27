@@ -792,8 +792,6 @@ pub enum ModelRole {
     SessionNaming,
     /// Writes the flag and note a finished run leaves in the session list, and its next-prompt suggestions.
     RunStatus,
-    /// Classifies messages sent to a running chat.
-    Admission,
     /// Message review, the text model: decides what the review's decision model leaves open.
     Manager,
     /// Message review, the decision model asked first. It may be set to none
@@ -815,7 +813,6 @@ impl ModelRole {
             Self::Compaction => "Compaction",
             Self::SessionNaming => "Session naming",
             Self::RunStatus => "Run status",
-            Self::Admission => "Message admission",
             Self::Manager => "Message review (text)",
             Self::ReviewDecision => "Message review (decision)",
         }
@@ -827,7 +824,6 @@ impl ModelRole {
             | Self::Compaction
             | Self::SessionNaming
             | Self::RunStatus
-            | Self::Admission
             | Self::Manager
             | Self::Helper => "text",
             Self::Image => "image",
@@ -847,7 +843,6 @@ impl ModelRole {
             Self::Compaction
             | Self::SessionNaming
             | Self::RunStatus
-            | Self::Admission
             | Self::Manager
             | Self::Helper => &[Self::SystemDefault, Self::Standard],
             Self::Decision | Self::Scout | Self::ReviewDecision => &[Self::DecisionDefault],
@@ -899,9 +894,9 @@ pub struct AgentModels {
     pub compaction: BTreeMap<String, crate::compaction::ModelCompaction>,
     pub revision: u64,
 }
-/// Saved rosters may still appoint the retired Premium and Vision roles, dropped on load (a
-/// vision-capable running model reads images itself), or the retired
-/// System role, which fills the session naming, admission and manager slots it does not name.
+/// Saved rosters may still appoint the retired Premium, Vision and Message admission
+/// roles, dropped on load (a vision-capable running model reads images itself), or the retired
+/// System role, which fills the session naming and manager slots it does not name.
 /// Names this version does not know are dropped too.
 fn roles_without_retired<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
@@ -909,6 +904,7 @@ fn roles_without_retired<'de, D: serde::Deserializer<'de>>(
     let mut raw = BTreeMap::<String, RoleAssignment>::deserialize(deserializer)?;
     raw.remove("premium");
     raw.remove("vision");
+    raw.remove("admission");
     let system = raw.remove("system");
     // A job this version does not know was saved by a later one: without it the agent keeps its
     // other models instead of losing them all.
@@ -921,11 +917,7 @@ fn roles_without_retired<'de, D: serde::Deserializer<'de>>(
         })
         .collect::<BTreeMap<_, _>>();
     if let Some(system) = system {
-        for slot in [
-            ModelRole::SessionNaming,
-            ModelRole::Admission,
-            ModelRole::Manager,
-        ] {
+        for slot in [ModelRole::SessionNaming, ModelRole::Manager] {
             roles.entry(slot).or_insert_with(|| system.clone());
         }
     }
@@ -1671,7 +1663,6 @@ mod tests {
         for slot in [
             ModelRole::Compaction,
             ModelRole::SessionNaming,
-            ModelRole::Admission,
             ModelRole::Manager,
         ] {
             assert_eq!(ids(&c.resolve_role("agent-a", slot).unwrap()), vec!["b"]);
@@ -1724,14 +1715,14 @@ mod tests {
         roles["system"] = json!({"entry_id":"b"});
         roles["manager"] = json!({"entry_id":"c"});
         roles["vision"] = json!({"entry_id":"a"});
+        roles["admission"] = json!({"entry_id":"a"});
         roles["from_a_later_version"] = json!({"entry_id":"a"});
         let loaded: Catalog = serde_json::from_value(saved).unwrap();
         let roles = &loaded.agent_models["agent-a"].roles;
         assert_eq!(roles[&ModelRole::SessionNaming].entry_id, "b");
-        assert_eq!(roles[&ModelRole::Admission].entry_id, "b");
         assert_eq!(roles[&ModelRole::Manager].entry_id, "c");
-        // The retired Vision role and a job this version does not know are dropped.
-        assert_eq!(roles.len(), c.agent_models["agent-a"].roles.len() + 3);
+        // The retired Vision and Message admission roles and an unknown job are dropped.
+        assert_eq!(roles.len(), c.agent_models["agent-a"].roles.len() + 2);
     }
     #[test]
     fn roles_and_custom_selections_stay_explicit_and_pinned() {

@@ -66,13 +66,13 @@ cannot select another owner's stored secret.
 [models/src/selection.rs](../crates/modules/models/src/selection.rs) separates roster membership,
 capabilities and role appointments (Modes default, System default, Image generation, Voice,
 Critical guard, Decision default, Scout, Helper, Dictation, Compaction, Session naming, Run
-status, Message admission, Manager) plus per-mode models; see
+status, Message review's text and decision models) plus per-mode models; see
 [model-assignment.md](model-assignment.md). Backups belong to each roster entry (its ordered
 aliases); role-level backups are retired. A permitted
 custom choice selects one roster entry without changing Standard. The chat footer
 reads permitted choices through `crates/modules/chat/host/api/chat_controls.rs`. Its revisioned preference
 and retry receipt live in the owning user session; admission rechecks the choice
-and pins it for dispatch. The loop consumes a newer composer revision at the next model-call boundary without another user message, preserving the current call and separate System plan. The public run view exposes only the dispatched model ID.
+and pins it for dispatch. The loop consumes a newer composer revision at the next model-call boundary without another user message, preserving the current call and separate Compaction and Run status plans. The public run view exposes only the dispatched model ID.
 Usage accounting in `crates/modules/usage/src/lib.rs` accepts only bounded provider-reported numeric fields. `index_run` (Engine crate `repository.rs`) updates session totals by the difference from the previous encrypted run view in the same transaction; repeated saves do not double-count. GET /sessions/{id}/usage returns a safe numeric summary and latest context projection. Context bytes and provider tokens remain separate, and unreported cost/cache values stay unknown.
 Execution-mode changes from the footer supply the current revision; moving from
 read-only to write-capable requires explicit browser confirmation. Model-tool
@@ -532,7 +532,7 @@ Session naming reads its live prompt files, `config/configuration/prompts/sessio
 and `session_naming/prompt.md`, through the Chat crate (`crates/modules/chat/src/naming.rs`).
 Storage snapshots settings when naming queues, fences configured-role plan writes and
 enforces the total claim limit. `crates/modules/chat/host/session_naming/mod.rs` uses the snapshot for prompt, role, provider-attempt
-limits and timing; chat's System plan remains independent. See
+limits and timing; the run's own plans remain independent. See
 workflow-foundation.md for validation bounds and recovery ownership.
 
 ## Outbound lifecycle events

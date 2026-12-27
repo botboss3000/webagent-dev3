@@ -745,13 +745,8 @@ async fn run_command(
             if run["provider_recovery"]["version"] == 1
                 && run["provider_recovery"]["safe_to_resume"] == true
             {
-                let field = if run["provider_recovery"]["system"] == true {
-                    "system_failover_state"
-                } else {
-                    "failover_state"
-                };
                 let mut state: model_selection::FailoverState =
-                    serde_json::from_value(run[field].clone())
+                    serde_json::from_value(run["failover_state"].clone())
                         .map_err(|_| conflict("Provider recovery state is invalid"))?;
                 if state.response_started || state.uncertain_tool_effect {
                     return Err(conflict("Provider response cannot be safely replayed"));
@@ -759,7 +754,7 @@ async fn run_command(
                 // Keep the pinned candidate and failover history. Only a human
                 // resume grants another bounded attempt on this connection.
                 state.retries = 0;
-                run[field] = serde_json::to_value(state).map_err(anyhow::Error::from)?;
+                run["failover_state"] = serde_json::to_value(state).map_err(anyhow::Error::from)?;
                 run["provider_recovery"] = Value::Null;
                 // The per-call attempt limit counts the spent retries too; resume starts it again.
                 run["attempt"] = json!(0);
@@ -789,7 +784,6 @@ async fn run_command(
             if let Some(plans) = plans {
                 for field in [
                     "selection_plan",
-                    "system_selection_plan",
                     "compaction_selection_plan",
                     "provider_selection",
                     "model_catalog_revision",
@@ -803,7 +797,6 @@ async fn run_command(
                 let fresh = serde_json::to_value(model_selection::FailoverState::default())
                     .map_err(anyhow::Error::from)?;
                 run["failover_state"] = fresh.clone();
-                run["system_failover_state"] = fresh.clone();
                 run["compaction_failover_state"] = fresh;
             }
             run["offline_resumes"] = json!(0);

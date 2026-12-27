@@ -685,7 +685,7 @@ mod acceptance_tests {
         write_settings(root.path(), &settings);
         let sid = create(&app, None).await;
         let mut run = accept(&app, &sid, "Use configured title role").await;
-        let system = run["system_selection_plan"].clone();
+        let compaction = run["compaction_selection_plan"].clone();
         finish(&app, &mut run).await;
         let claimed = app.store.naming_claim(&sid, false).await.unwrap().unwrap();
         let pinned = prepare_plan(&app, &claimed).await.unwrap();
@@ -694,7 +694,7 @@ mod acceptance_tests {
             saved(&app, &sid).await["auto_naming"]["system_plan"],
             pinned["auto_naming"]["system_plan"]
         );
-        assert_eq!(run["system_selection_plan"], system);
+        assert_eq!(run["compaction_selection_plan"], compaction);
         assert!(!app
             .store
             .naming_pin_plan(&sid, "stale", &pinned["auto_naming"]["system_plan"])

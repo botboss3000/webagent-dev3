@@ -129,7 +129,7 @@ Two consequences:
 
 - With keep-alive switched on, the cache never times out, so the chat stays on the backup until its
   tools change or keep-alive ends.
-- The Message admission model (run field `system_selection_plan`) and the Compaction model each keep their own separate backup state and
+- The Compaction and Run status models each keep their own separate backup state and
   do not stay on a backup between runs.
 
 ## 2. Bridge models (Claude, OpenCode, Muse, Codex, Antigravity, Gemini, Grok and Copilot Bridges)

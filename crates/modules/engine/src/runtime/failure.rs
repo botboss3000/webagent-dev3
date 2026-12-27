@@ -9,10 +9,6 @@ use webagent_models::model_selection::{self, SelectionPlan};
 /// The run fields holding `role`'s admission-pinned plan and its own backup cursor.
 fn role_fields(role: model_selection::ModelRole) -> Result<(&'static str, &'static str)> {
     match role {
-        // The admission-pinned plan for system calls keeps its historic field names.
-        model_selection::ModelRole::Admission => {
-            Ok(("system_selection_plan", "system_failover_state"))
-        }
         model_selection::ModelRole::Compaction => {
             Ok(("compaction_selection_plan", "compaction_failover_state"))
         }
@@ -23,16 +19,16 @@ fn role_fields(role: model_selection::ModelRole) -> Result<(&'static str, &'stat
     }
 }
 
-/// A dispatch view of `run` on `role`'s pinned plan and cursor: System's own calls, or
-/// Compaction's folds. Failover on it never touches the chat's plan.
+/// A dispatch view of `run` on `role`'s pinned plan and cursor: Compaction's folds or
+/// the Run status call. Failover on it never touches the chat's plan.
 pub fn role_dispatch_run(run: &Value, role: model_selection::ModelRole) -> Result<Value> {
     let (plan_field, state_field) = role_fields(role)?;
     let plan: model_selection::SelectionPlan = serde_json::from_value(run[plan_field].clone())
         .map_err(|_| match role {
             model_selection::ModelRole::Compaction => anyhow!(COMPACTION_REQUIRED),
             _ => anyhow!(
-                "Message admission model required; appoint one on the agent's Model page before \
-                 starting a new run"
+                "{} model required; appoint one on the agent's Model page before starting a new run",
+                role.label()
             ),
         })?;
     if plan.role != role {
@@ -49,11 +45,6 @@ pub fn role_dispatch_run(run: &Value, role: model_selection::ModelRole) -> Resul
         "phase":run["phase"],"_activity_items":run["_activity_items"],"provider_selection":provider::ProviderSelection {
             provider:candidate.transport.provider_id(),model:candidate.upstream_model.clone()}.value()}),
     )
-}
-
-/// [`role_dispatch_run`] for the admission-pinned system plan.
-pub fn system_dispatch_run(run: &Value) -> Result<Value> {
-    role_dispatch_run(run, model_selection::ModelRole::Admission)
 }
 
 /// Seconds before each retry of a model call that was never sent because the app's own database
@@ -1022,10 +1013,6 @@ pub fn role_model_failure(
         run[field] = dispatch[field].clone();
     }
     run["provider_recovery"] = dispatch["provider_recovery"].clone();
-    // A human resume of a stopped System call grants its own cursor another attempt.
-    if role == model_selection::ModelRole::Admission && run["provider_recovery"].is_object() {
-        run["provider_recovery"]["system"] = json!(true);
-    }
     run["provider_retry_at"] = dispatch["provider_retry_at"].clone();
     run["status"] = dispatch["status"].clone();
     run["error"] = dispatch["error"].clone();
@@ -1057,11 +1044,6 @@ pub fn role_model_failure(
         set_operator_detail(run, detail);
     }
     Ok(())
-}
-
-/// [`role_model_failure`] for the admission-pinned system plan.
-pub fn system_model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
-    role_model_failure(run, model_selection::ModelRole::Admission, error)
 }
 pub fn terminal(status: &str) -> bool {
     matches!(status, "completed" | "cancelled" | "failed")

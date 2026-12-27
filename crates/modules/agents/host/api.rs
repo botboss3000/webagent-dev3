@@ -3238,7 +3238,7 @@ mod manager_disabled_prompt_tests {
     use super::*;
     use crate::model_selection::ModelSelectionStoreExt;
     #[tokio::test]
-    async fn save_criteria_while_off_without_system_model_and_reload_from_the_agent_record() {
+    async fn save_criteria_while_off_without_a_review_model_and_reload_from_the_agent_record() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let identity = json!({"_user_id":"admin"});
         let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
@@ -3247,7 +3247,7 @@ mod manager_disabled_prompt_tests {
             .get_mut("shared_default")
             .unwrap()
             .roles
-            .remove(&crate::model_selection::ModelRole::Admission);
+            .remove(&crate::model_selection::ModelRole::Standard);
         app.store
             .put("model_catalog", &serde_json::to_value(catalog).unwrap())
             .await

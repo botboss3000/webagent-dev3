@@ -8,7 +8,7 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 23] = [
+const IDS: [&str; 24] = [
     "app_settings",
     "build_audit",
     "designer",
@@ -32,6 +32,7 @@ const IDS: [&str; 23] = [
     "mail",
     "push",
     "auto_plus",
+    "message_review",
 ];
 /// Live files (checkout-relative, listed in `live-files.json`) for configuration edited in place.
 pub(crate) fn live(id: &str) -> Option<&'static str> {
@@ -51,6 +52,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "mail" => webagent_notifications::mail::settings::LIVE,
         "push" => webagent_notifications::push::settings::LIVE,
         "auto_plus" => webagent_engine::runtime::auto_plus::FILE,
+        "message_review" => webagent_manager::decision_settings::FILE,
         "build_audit" => "config/system/build-audit.json",
         "designer" => webagent_configuration::designer::LIVE,
         #[cfg(feature = "local-worker")]
@@ -177,6 +179,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "auto_plus" => {
             webagent_engine::runtime::auto_plus::validate_file(&serde_json::to_string(value)?)?;
+        }
+        "message_review" => {
+            webagent_manager::decision_settings::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "billing" => {
             crate::access::billing::Config::parse(&serde_json::to_vec(value)?)?;
@@ -511,6 +516,10 @@ mod tests {
             Some("designer")
         );
         validate("designer", &json!({"enabled": false})).unwrap();
+        assert_eq!(
+            id_for_live(&app, "config/chat/message-review.json"),
+            Some("message_review")
+        );
         let root = webagent_configuration::paths::checkout();
         if !root.join("live-files.json").is_file() {
             eprintln!("skipped: no checkout live-files.json beside this build");
@@ -524,6 +533,24 @@ mod tests {
                     "{id}: {path} is not in live-files.json"
                 );
             }
+        }
+    }
+
+    /// The message review's certainty levels are checked on save by the review's own rules, with
+    /// its message: too low a level, or refusing on less certainty than accepting.
+    #[test]
+    fn message_review_settings_are_checked_on_save() {
+        let save = |accept: f64, refuse: f64| {
+            validate(
+                "message_review",
+                &json!({"schema_version": 1, "accept_confidence": accept,
+                    "refuse_confidence": refuse, "seconds": 5}),
+            )
+        };
+        save(0.8, 0.9).unwrap();
+        for (accept, refuse) in [(0.1, 0.9), (0.9, 0.8)] {
+            let refused = save(accept, refuse).unwrap_err().to_string();
+            assert!(refused.contains("refuse_confidence at least accept_confidence"));
         }
     }
 

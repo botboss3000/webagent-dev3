@@ -35,10 +35,9 @@ Roles (`ModelRole`) and the capability each needs:
 | Role (UI label) | Capability | Used for |
 | --- | --- | --- |
 | Standard ("Modes default", ★) | text | Chat calls when no mode or chat pick applies; stand-in for Image, Voice and Dictation. |
-| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message admission, Message review's text model, Helper, and the critical tool guard when no decision model is set or none answers. |
+| SystemDefault ("System default", ⚙) | text | Stand-in for Compaction, Session naming, Run status, Message review's text model, Helper, and the critical tool guard when no decision model is set or none answers. |
 | DecisionDefault ("Decision default", ◆) | decision | Optional. Stand-in for the decision jobs: Critical guard, Scout and Message review's decision model. Also asked first by the turn-end flag check (`runtime/turn_flag.rs`), which uses the Run status model when it is unset or gives no sure answer. |
 | Compaction | text | Summaries the running model may not write itself. |
-| Admission ("Message admission", no longer on the Model page) | text | Pinned with each run (`system_selection_plan`), but no model call uses it. Not the incoming-message review. |
 | SessionNaming ("Session naming") | text | Chat titles. |
 | RunStatus ("Run status") | text | The flag and note a finished run leaves in the session list, and up to three next-prompt suggestions after a completed run (same call). |
 | ReviewDecision ("Message review", decision model) | decision | Asked first for the incoming-message review ([manager.md](manager.md#the-decision-model)). May be "None", saved as an empty `entry_id` (`RoleAssignment::is_none`): then only the text model reviews. No other role may be empty. |
@@ -60,11 +59,10 @@ a cheaper text model (by the provider's published price), the Model page names i
 possible System default after a save; it never moves the default itself. Publish is refused while either default does not name a text model of
 the roster (`ModesDefaultMissing`, `SystemDefaultMissing` in `publish_problems`). The
 retired `system` role below is unrelated to the System default. When a saved roster loads,
-`roles_without_retired` drops `premium`, `vision` and any role name this version does not know (a later version
+`roles_without_retired` drops `premium`, `vision`, `admission` (Message admission, a job no call used) and any role name this version does not know (a later version
 may have saved it), and a saved `system` appointment fills
-Session naming, Message admission and Manager where those have none. Role-level
-`backup_entry_ids` and `limits` are ignored. The run fields `system_selection_plan` and
-`system_failover_state` keep their old names but hold the **Message admission** plan.
+Session naming and Manager where those have none. Role-level
+`backup_entry_ids` and `limits` are ignored.
 
 An agent's identity read (`GET /models/agents/{id}/identity`, the `get_agent` tool) carries
 `models`: the Standard (text) entry and its backups, each as entry id and upstream model, plus
@@ -110,7 +108,7 @@ Grok and Antigravity bridges pass text only, so the public catalog never adds im
 
 - `resolve_role(agent, role)`: the role's own appointment; else the first of
   `ModelRole::defaults` whose model has the role's capability; else the error "<role> model
-  required". System slots (Compaction, Session naming, Run status, Message admission, Message review's text model) try the
+  required". System slots (Compaction, Session naming, Run status, Message review's text model) try the
   System default, then the Modes default (an agent saved before the System default existed);
   Helper tries the System default, then the Modes default; Decision, Scout and ReviewDecision try the Decision
   default; Image, Voice and Dictation try the Modes default; the defaults have no stand-in,
@@ -160,12 +158,6 @@ with no usable Compaction model the cache-lost fold is skipped and the running m
 chat's model for its next call) writes every needed fold. Publish requires a Compaction or
 default text model. A whole-session summary (Compact now with a note) is the running
 model's first, then the Compaction model's, in chunks when one call cannot hold it.
-
-**Message admission.** Pinned at admission in `system_selection_plan`: an explicit but
-unusable appointment refuses the message (409); otherwise it inherits the System default
-(else the Modes default) and is left
-out when that cannot resolve. The incoming-message review does not use it
-([manager.md](manager.md)); the run-status call no longer uses it either; see Run status below.
 
 **Run status.** Pinned at admission in `run_status_selection_plan` with its own cursor
 `run_status_failover_state` (`role_plan`, `chat/host/api/chat_controls.rs`); the Run status
@@ -304,8 +296,8 @@ waits for an offline client. The whole recovery order is in [recovery-policy.md]
 ## Changes during a run
 
 Applied at the next model call (`chat/host/api/chat_controls.rs`):
-- a changed backup policy is copied into the chat, admission, compaction and run status plans;
-- a new catalog revision re-resolves Message admission, Compaction and Run status; a
+- a changed backup policy is copied into the chat, compaction and run status plans;
+- a new catalog revision re-resolves Compaction and Run status; a
   removed appointment falls back to the defaults (no plan when none resolves), and an
   appointment that cannot be resolved keeps the pinned plan;
 - a mode change or a composer pick re-resolves the chat plan; the chat's own pick
