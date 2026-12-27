@@ -45,6 +45,19 @@ pub(super) async fn list<T: ToolPort>(from: &Caller, tools: &T) -> Result<Value,
     Ok(Value::Array(list))
 }
 
+/// The abilities `list`, from [`list`], can show skills of.
+pub(super) fn abilities(list: &Value) -> Vec<String> {
+    list.as_array()
+        .into_iter()
+        .flatten()
+        .find(|tool| tool["name"] == "list_skills")
+        .and_then(|tool| tool["inputSchema"]["properties"]["ability_id"]["enum"].as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|ability| ability.as_str().map(str::to_owned))
+        .collect()
+}
+
 /// One offered tool as MCP describes tools.
 fn entry(mut tool: Value) -> Value {
     let name = tool["name"].as_str().unwrap_or_default();

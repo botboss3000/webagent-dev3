@@ -35,6 +35,7 @@ fn an_answer_counts_only_with_its_state_and_in_the_current_form() {
         method: "tools/call".into(),
         params,
         declared: Declared::default(),
+        agent: None,
     };
     let current = |params| call(Form::Current, params);
     assert_eq!(again(&current(json!({}))), Ok(None));

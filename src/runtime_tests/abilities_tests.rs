@@ -547,6 +547,15 @@ async fn prompt_slot_instructions_reload_after_a_message_is_accepted() {
     assert_eq!(requests.len(), 2);
     let first = requests[0]["instructions"].as_str().unwrap();
     let second = requests[1]["instructions"].as_str().unwrap();
+    // The agent's profile leads, made from its record and not saved as a prompt.
+    // This agent has no short name and no description, so its line ends after the name.
+    assert!(
+        first
+            .trim_start()
+            .starts_with("You are WebAgent\n\nUse the second instruction."),
+        "{first}"
+    );
+    assert_eq!(app.store.list_prompt_slots().await.unwrap().len(), 1);
     assert!(!first.contains("Use the first instruction."));
     assert!(first.contains("Use the second instruction."));
     assert!(second.contains("Use the second instruction."));

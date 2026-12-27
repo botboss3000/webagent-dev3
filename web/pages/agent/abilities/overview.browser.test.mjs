@@ -51,7 +51,7 @@ const composition = tokens => {
   return {
     tokens, estimated:true, revision:'stamp-' + revision,
     breakdown:{system_prompt:{tokens:400},skills:{tokens:300},tools:{tokens:tokens-700}},
-    prompt:{base:120,now:400,slots:[{name:'system',tokens:280}]},
+    prompt:{now:400,slots:[{name:'__profile__',tokens:120},{name:'system',tokens:280}]},
     groups:[
       {id:'core',name:'Core',now:600,potential:900,abilities:[
         {id:'base',name:'Base',now:600,potential:900,guidance:{now:100,potential:200},skills:[],
@@ -63,7 +63,7 @@ const composition = tokens => {
            skill_now:0,skill_potential:250}]}]},
     ],
     sources:{
-      system_prompt:[{label:'Base instructions',tokens:400}],
+      system_prompt:[{label:'Profile',tokens:120},{label:'system',tokens:280}],
       skills:[{label:'Visible ability guidance',tokens:300}],
       tools:[{label:'shell',tokens:tokens-700}],
     },
@@ -81,7 +81,7 @@ const request = async (url, method = 'GET', body) => {
     }
     if (path.endsWith('/abilities/effective')) return clone(data(/level_id=visitor/.test(url) ? visitorLevel : operatorLevel));
     if (path.endsWith('/abilities')) { if (slow) { slow = false; await new Promise(done => setTimeout(done, 200)); } return clone(data()); }
-    if (path.endsWith('/slots')) return {slots:[{slot_name:'system',content:'Configured prompt'}]};
+    if (path.endsWith('/slots')) return {profile:'You are Ada (ada)\\nDescription: Counts things',slots:[{slot_name:'identity',content:'Be brief'},{slot_name:'system',content:'Configured prompt'}]};
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
     if (path.endsWith('/tool-use')) return {tools:[]};
@@ -459,6 +459,41 @@ test("a tool row opens its skill, parameters and definition under it", async () 
     assert.equal(result.editable, false, 'a read view: tool skills are edited on the Ability configuration page');
     assert.equal(result.expanded, 'true');
     assert.equal(result.after, 0, 'a second click anywhere on the row closes it');
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+// The profile is made from the agent's own fields: it leads the prompts and links to where they are edited.
+test('the prompts start with the profile, which links to its fields', async () => {
+  const server = await serve();
+  let browser;
+  try {
+    const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/snap/bin/chromium', headless: true, args: ['--no-sandbox']});
+    for (const viewport of [{width: 390, height: 844}, {width: 1280, height: 800}]) {
+      const page = await browser.newPage({viewport});
+      page.setDefaultTimeout(8000);
+      await page.goto('http://127.0.0.1:' + server.address().port + '/');
+      await waitForChart(page, '1,000 tokens');
+      await page.click('.spl-row[data-register-for="prompts"]');
+      await page.waitForSelector('.prompt-item');
+      assert.deepEqual(await page.$$eval('.prompt-item .ac-ability-name', names => names.map(name => name.textContent)),
+        ['Profile', 'Main instructions', 'system']);
+      assert.equal((await page.textContent('[data-token-for="slot:__profile__"]')).trim(), '120');
+      await page.click('.prompt-item');
+      const link = page.locator('.ab-row-band a', {hasText: 'Identity, Profile'});
+      await link.waitFor();
+      const target = new URL(await link.getAttribute('href'), 'http://x');
+      assert.equal(target.searchParams.get('agent'), 'a');
+      assert.equal(target.searchParams.get('identitySection'), 'profile');
+      assert.match(await page.textContent('.ab-row-band'), /You are Ada \(ada\)\s*Description: Counts things/);
+      const box = await link.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, JSON.stringify(box));
+      if (process.env.SHOT_DIR) await page.screenshot({path: process.env.SHOT_DIR + '/profile-' + viewport.width + '.png'});
+      await page.close();
+    }
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

@@ -4,6 +4,7 @@ use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
+use webagent_storage_host::agent_profile::PROFILE_SLOT;
 pub(crate) async fn overview(State(app): State<App>) -> Api {
     // Installation status must not reveal another owner\'s device authorization code.
     let operator = app
@@ -116,18 +117,20 @@ pub(crate) fn estimated_tokens(text: &str) -> usize {
     text.chars().count().div_ceil(4)
 }
 /// Revision stamp over every input the composition estimate reads: the catalog
-/// guidance version, this agent's ability visibility revision and the
-/// prompt-slot rows. The abilities overview polls it often and
+/// guidance version, this agent's ability visibility revision, the prompt-slot rows
+/// and the profile. The abilities overview polls it often and
 /// rebuilds the estimate only when it moves, so it must cover every input.
 pub(crate) fn composition_revision(
     catalog_version: &str,
     visibility: &Value,
     prompt_slots: (i64, i64, i64),
+    profile: &Option<String>,
 ) -> String {
     let (slots, updated, revisions) = prompt_slots;
     format!(
-        "{catalog_version}:{}:{slots}:{updated}:{revisions}",
+        "{catalog_version}:{}:{slots}:{updated}:{revisions}:{}",
         visibility["revision"].as_u64().unwrap_or(0),
+        &crate::digest(&json!(profile))[..16],
     )
 }
 /// Capability levels hold each tool's Off (its permission deny), so a toggle there moves
@@ -154,7 +157,7 @@ pub(crate) async fn agent_context_composition(
         .await?;
     let levels = levels_stamp(&app, &id).await?;
     let app = admin_agent_view(&app, &id).await?;
-    let slots = app.store.list_prompt_slots().await?;
+    let slots = app.store.instruction_slots(&id).await?;
     let mut visibility = agent_abilities(&app).await?;
     access.capability_level.decorate_visibility(&mut visibility);
     let revision = format!(
@@ -163,10 +166,13 @@ pub(crate) async fn agent_context_composition(
             app.abilities.version(),
             &visibility,
             app.store.prompt_slot_stamp().await?,
+            &app.store
+                .agent_profile(&id)
+                .await?
+                .map(|profile| profile.prompt()),
         )
     );
-    // Base instructions and every prompt slot are always in the prompt.
-    let base_tokens = estimated_tokens(provider::DEFAULT_INSTRUCTIONS);
+    // The agent's profile and every saved prompt are always in the prompt.
     let mut prompt_slots = Vec::new();
     let mut slot_tokens = 0;
     for slot in slots {
@@ -178,7 +184,6 @@ pub(crate) async fn agent_context_composition(
         slot_tokens += tokens;
         prompt_slots.push(json!({"name":slot["slot_name"],"tokens":tokens}));
     }
-    let prompt_tokens = base_tokens + slot_tokens;
     // Guidance arrives one line at a time, so an ability, its skills and its tools each
     // carry their own share of the estimate and the parts add up to the whole.
     let lines = app
@@ -194,12 +199,17 @@ pub(crate) async fn agent_context_composition(
             offered_tokens.insert(name.to_owned(), estimated_tokens(&schema.to_string()));
         }
     }
-    let mut prompt_sources = vec![json!({"label":"Base instructions","tokens":base_tokens})];
-    prompt_sources.extend(
-        prompt_slots
-            .iter()
-            .map(|slot| json!({"label":slot["name"],"tokens":slot["tokens"]})),
-    );
+    let prompt_sources: Vec<Value> = prompt_slots
+        .iter()
+        .map(|slot| {
+            let label = if slot["name"] == PROFILE_SLOT {
+                &json!("Profile")
+            } else {
+                &slot["name"]
+            };
+            json!({"label":label,"tokens":slot["tokens"]})
+        })
+        .collect();
     let mut groups: Vec<Value> = Vec::new();
     let mut positions: std::collections::BTreeMap<String, usize> = Default::default();
     let mut skill_sources: Vec<Value> = Vec::new();
@@ -304,14 +314,14 @@ pub(crate) async fn agent_context_composition(
     let skill_tokens = sum(&skill_sources);
     let tool_tokens = sum(&tool_sources);
     Ok(Json(json!({
-        "tokens":prompt_tokens + skill_tokens + tool_tokens,
+        "tokens":slot_tokens + skill_tokens + tool_tokens,
         "estimated":true,
         "revision":revision,
-        "breakdown":{"system_prompt":{"tokens":prompt_tokens},
+        "breakdown":{"system_prompt":{"tokens":slot_tokens},
             "skills":{"tokens":skill_tokens},"tools":{"tokens":tool_tokens}},
         "sources":{"system_prompt":prompt_sources,"skills":skill_sources,
             "tools":tool_sources},
-        "prompt":{"base":base_tokens,"slots":prompt_slots,"now":prompt_tokens},
+        "prompt":{"slots":prompt_slots,"now":slot_tokens},
         "groups":groups
     })))
 }
@@ -336,6 +346,10 @@ pub(crate) async fn agent_context_composition_revision(
             app.abilities.version(),
             &visibility,
             app.store.prompt_slot_stamp().await?,
+            &app.store
+                .agent_profile(&id)
+                .await?
+                .map(|profile| profile.prompt()),
         )
     );
     Ok(Json(json!({"revision":revision})))
@@ -475,24 +489,22 @@ mod composition_revision_tests {
     #[test]
     fn stamp_moves_with_each_estimated_input_and_is_stable_otherwise() {
         let visibility = json!({"revision":3});
-        let base = composition_revision("catalog-a", &visibility, (2, 100, 9));
+        let base = composition_revision("catalog-a", &visibility, (2, 100, 9), &None);
         assert_eq!(
             base,
-            composition_revision("catalog-a", &visibility, (2, 100, 9))
+            composition_revision("catalog-a", &visibility, (2, 100, 9), &None)
         );
         for changed in [
-            composition_revision("catalog-b", &visibility, (2, 100, 9)),
-            composition_revision("catalog-a", &json!({"revision":4}), (2, 100, 9)),
-            composition_revision("catalog-a", &visibility, (3, 100, 9)),
-            composition_revision("catalog-a", &visibility, (2, 101, 9)),
-            composition_revision("catalog-a", &visibility, (2, 100, 10)),
+            composition_revision("catalog-b", &visibility, (2, 100, 9), &None),
+            composition_revision("catalog-a", &json!({"revision":4}), (2, 100, 9), &None),
+            composition_revision("catalog-a", &visibility, (3, 100, 9), &None),
+            composition_revision("catalog-a", &visibility, (2, 101, 9), &None),
+            composition_revision("catalog-a", &visibility, (2, 100, 10), &None),
+            composition_revision("catalog-a", &visibility, (2, 100, 9), &Some("x".into())),
         ] {
             assert_ne!(base, changed);
         }
-        assert_eq!(
-            composition_revision("c", &json!({}), (0, 0, 0)),
-            "c:0:0:0:0"
-        );
+        assert!(composition_revision("c", &json!({}), (0, 0, 0), &None).starts_with("c:0:0:0:0:"));
     }
 
     /// A tool switched Off (refused by `sent`) adds nothing now, schema or skill, and

@@ -125,6 +125,8 @@ struct View {
     fingerprint: String,
     /// The run is one direct call of an outside agent, which sees no prompt of this app.
     direct: bool,
+    /// An outside agent started the run, so nothing may tell which other abilities exist.
+    outside: bool,
 }
 /// Resolve private caller/agent scope and fingerprint current source, selectors and live authority.
 /// A caller who may not read loaded skills: a normal state, not a failure to retry.
@@ -201,6 +203,7 @@ async fn view(app: &App, sid: &str, run_id: &str, name: &str) -> Result<View> {
         version,
         fingerprint,
         direct: webagent_engine::runtime::outside::call(&run),
+        outside: webagent_engine::runtime::outside::started(&run),
     })
 }
 /// Describe current exposure or retained selection after authorized source resolution.
@@ -593,6 +596,9 @@ async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> R
                 allow_ability,
                 allow_tool,
             );
+            if listed.is_err() && current.outside {
+                bail!("Ability `{}` is unknown, or this connection does not include it. Use an ability your tool list or instructions name", query.ability_id);
+            }
             if listed.is_err() && switched_off(&current, sid, &query.ability_id).await {
                 bail!("Ability `{}` is off for this agent: it can be switched on on the agent's Abilities page", query.ability_id);
             }

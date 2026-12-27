@@ -8,7 +8,14 @@ const _PROMPT_ICON_MAP = {
   misc: 'file-text', automation: 'clock', bootstrap_tools: 'wrench',
 };
 
-export async function buildPromptsGroup(request, agentId, { figureFor } = {}) {
+// The agent's own profile leads its prompt. The server makes it from the name, short name and
+// description, so it is edited there and not saved as a prompt.
+export const PROFILE = '__profile__';
+export const promptsOf = data => [
+  ...(data.profile ? [{ slot_name: PROFILE, content: data.profile }] : []), ...(data.slots || [])];
+const LABELS = { [PROFILE]: 'Profile', identity: 'Main instructions' };
+
+export async function buildPromptsGroup(request, agentId, { figureFor, onDrawn } = {}) {
   const groupEl = document.createElement('div');
   groupEl.className = 'ac-row ac-group ac-group-prompts';
   groupEl.id = 'ac-group-prompts';
@@ -51,7 +58,7 @@ export async function buildPromptsGroup(request, agentId, { figureFor } = {}) {
     built = true;
     try {
       const data = await request('/agents/' + encodeURIComponent(agentId) + '/slots');
-      const slots = data.slots || [];
+      const slots = promptsOf(data);
       const overrides = {};
       bodyEl.innerHTML = '';
       if (!slots.length) {
@@ -60,9 +67,10 @@ export async function buildPromptsGroup(request, agentId, { figureFor } = {}) {
         empty.textContent = 'No prompts configured for this agent.';
         bodyEl.appendChild(empty);
       } else {
-        slots.forEach(slot => bodyEl.appendChild(_buildPromptItem(slot, overrides, figureFor)));
+        slots.forEach(slot => bodyEl.appendChild(_buildPromptItem(slot, overrides, figureFor, agentId)));
         countEl.textContent = `${slots.length} prompt${slots.length === 1 ? '' : 's'}`;
         window.lucide?.createIcons({ nodes: [...bodyEl.querySelectorAll('[data-lucide]:not(.lucide)')] });
+        onDrawn?.(bodyEl);
       }
     } catch (_) {
       bodyEl.innerHTML = '<div style="padding:12px;color:var(--danger);font-size:12px;">Prompts could not be loaded.</div>';
@@ -85,8 +93,19 @@ export async function buildPromptsGroup(request, agentId, { figureFor } = {}) {
   return groupEl;
 }
 
-function _buildPromptItem(slot, overrides, figureFor) {
+function profileNote(agentId) {
+  const note = document.createElement('p');
+  note.className = 'ac-hint';
+  const link = document.createElement('a');
+  link.href = '/app?tab=agents&agent=' + encodeURIComponent(agentId) + '&agentView=identity&identitySection=profile';
+  link.textContent = 'Identity, Profile';
+  note.append('Made from this agent\u2019s name, short name and description. Change them under ', link, '.');
+  return note;
+}
+
+function _buildPromptItem(slot, overrides, figureFor, agentId) {
   const slotId = slot.slot_name || slot.id || 'prompt';
+  const title = LABELS[slotId] || slotId.replace(/_/g, ' ');
   const isOverridden = overrides && slotId in overrides;
   const content = slot.override_content != null ? slot.override_content : (slot.content || '');
 
@@ -97,13 +116,13 @@ function _buildPromptItem(slot, overrides, figureFor) {
   head.dataset.promptSlot = slotId;
   head.dataset.searchItem = '';
   head.dataset.searchIn = 'prompts';
-  head.dataset.search = slotId + ' ' + content;
+  head.dataset.search = title + ' ' + content;
 
   const label = document.createElement('div');
   label.className = 'ac-ability-label';
   const name = document.createElement('div');
   name.className = 'ac-ability-name';
-  name.textContent = slotId.replace(/_/g, ' ');
+  name.textContent = title;
   label.appendChild(name);
   const preview = document.createElement('div');
   preview.className = 'ac-ability-desc';
@@ -131,6 +150,7 @@ function _buildPromptItem(slot, overrides, figureFor) {
   if (badges.childNodes.length) head.appendChild(badges);
 
   makeRowExpandable(head, { icon: iconHtml(_PROMPT_ICON_MAP[slotId] || 'file-text', '16px'),
-    load: () => [rowSection('Prompt', readOnlyText(slotId + ' prompt', content || '(empty prompt)', 420))] });
+    load: () => [rowSection('Prompt', readOnlyText(title + ' prompt', content || '(empty prompt)', 420)),
+      ...(slotId === PROFILE ? [profileNote(agentId)] : [])] });
   return head;
 }

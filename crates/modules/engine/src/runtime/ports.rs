@@ -241,6 +241,7 @@ pub trait SkillSources<S>: Clone + Send + Sync + 'static {
     fn apply_skill_selection(run: &mut Value, result: &Value);
 }
 pub trait PromptSlots<S>: Clone + Send + Sync + 'static {
+    /// What the agent's instructions start with, in order: its profile, then its saved prompts.
     fn prompt_slots<'a>(
         &'a self,
         store: &'a S,

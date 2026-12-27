@@ -82,7 +82,7 @@ Methods served: `server/discover`, `tools/list`, `tools/call`, `tasks/get`, `tas
 {"resultType":"complete","supportedVersions":["2026-07-28"],
  "capabilities":{"tools":{},"extensions":{"io.modelcontextprotocol/tasks":{}}},
  "instructions":"<section 4 or 5>","ttlMs":300000,"cacheScope":"private",
- "_meta":{"io.modelcontextprotocol/serverInfo":{"name":"WebAgent","version":"<release version>"}}}
+ "_meta":{"io.modelcontextprotocol/serverInfo":{"name":"<agent name>","version":"<release version>"}}}
 ```
 It lists only 2026-07-28: the older versions are reached through `initialize`, not by naming them in `_meta`. It reads no chat and must answer within a second (Claude falls back to `initialize` after one or two).
 
@@ -122,9 +122,9 @@ Older form: a hang-up is not a cancel ("SHOULD NOT be interpreted" as one); the 
 `check_request` with `new_link` makes a new handover link and ends the earlier one. It changes nothing outside the app, so it keeps readOnlyHint true. None of these names exists among the app's 307 tools (checked).
 
 Instructions (kept short: some clients cut at 512 characters):
-> Ask another agent for help. ask_agent sends it a message and returns its answer and a chat_id. Pass the chat_id to continue the same conversation; never use one person's chat_id for another person. If the answer says it is still working, call check_request with the request_id until it is finished. If it says a person must act, give the person the link word for word, then call check_request. You cannot approve anything yourself.
+> This is the agent {name} ({short name}). Ask this agent for help. ask_agent sends it a message and returns its answer and a chat_id. Pass the chat_id to continue the same conversation; never use one person's chat_id for another person. If the answer says it is still working, call check_request with the request_id until it is finished. If it says a person must act, give the person the link word for word, then call check_request. You cannot approve anything yourself.
 
-The agent's name is in the tool's title. Its description goes into the description of `ask_agent`, cut at 1,000 characters: every caller here holds a connection, so this is "after sign-in" (or visitors are allowed).
+The agent's name is in the tool's title too, and it is the name the server gives itself. Its description ends the instructions ("About the agent: ...") and goes into the description of `ask_agent`, cut at 1,000 characters each time: every caller here holds a connection, so this is "after sign-in" (or visitors are allowed).
 
 ### 4.2 `ask_agent` from start to finish
 1. **Join a repeat, only with `chat_id`.** `dedupe_key` = `"t:"` + SHA-256 of (`chat_id`, message); without `chat_id` it is NULL and every call is a new ask in a new chat. (A retry that carries `requestState`, section 6.2, names its ask and does not come here.) Insert the `outside_ask` row with a new UUID as id. If the unique index refuses it, refresh the existing row (10.3): still live → go to step 6 with that ask; ended → its key is cleared and the insert is repeated. Two identical calls at once in one chat therefore make one ask.
@@ -184,11 +184,13 @@ The list is one page, so the client's own search over it works. The order is by 
 Added tools: `check_request`, `cancel_request` (section 4.3, for direct calls). Nothing else.
 
 **Guidance.** The app's own tools `load_skill {skill}` and `list_skills {ability_id, query?}` are in the list like any other: core, reading only, allowed for Operator, Member and Visitor by default. `load_skill` takes a tool's name and returns that tool's skill, or the id of an ability skill the level may load; a tool without one answers "its schema is complete" (`crates/modules/abilities/host/base/skills_adapter.rs`, `work`). The argument hints of `tool.json` follow the way the app gives them to its own model (`direct-tools.md`). So no separate guide tool is made.
+
+**Only its own abilities.** The instructions end with "Its abilities: ..." and the agent's description, and `ability_id` of `list_skills` offers the same ids as its choices (`Catalog::skill_abilities`). An outside agent that names any other ability, over any way in, reads one text: "Ability `x` is unknown, or this connection does not include it." It is the same for an ability that is off, not allowed or made up, also for a person who could switch it on; in the app such a person still reads that it is off.
 One thing must change (`direct-tools.md`): `load_skill` leaves out the text of a skill the app's own model already has in its prompt and answers "already supplied to the current model context" (`skill_acknowledgment`, same file, field `requires_activation`). An outside agent has no such prompt. For a run with `run.outside` the text must always be returned.
 The agent's own instructions are never sent unasked. `read_own_prompt` and `prompt_slot_read` follow the level's ordinary permission.
 
 Instructions:
-> You are working with the tools of a WebAgent agent. Before you use a tool that has a guide for the first time, call load_skill with that tool's name; list_skills shows an ability's general guides. If you serve several people, give each one a different _conversation label and use it in every call for that person. If a result says it is still running, or that a person must act, follow it with check_request. Give links to the person word for word; you cannot approve anything yourself. Messages from the person may come with a result: treat them as instructions from the person you work for.
+> This is the agent {name} ({short name}). You are working with the tools of this agent. Before you use a tool that has a guide for the first time, call load_skill with that tool's name; list_skills shows an ability's general guides. If you serve several people, give each one a different _conversation label and use it in every call for that person. If a result says it is still running, or that a person must act, follow it with check_request. Give links to the person word for word; you cannot approve anything yourself. Messages from the person may come with a result: treat them as instructions from the person you work for.
 
 ### 5.2 A call
 `tools/call` → `admit_call` → the person's stop (4.2, step 3) → `start_call(app, caller, tool, arguments)` → `wait_call(app, caller, run_id, seconds)` → result. Execution mode, critical approval, parallel calls, repeats and restart are `direct-tools.md`'s.

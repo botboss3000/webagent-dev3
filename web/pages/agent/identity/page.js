@@ -165,6 +165,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   const field = colorRow.row.querySelector('.cfr-field, .ac-row-control, .cfr-control, .config-row-control') || colorRow.control.parentElement;
   (field || colorRow.control).append(colorInput);
   const descriptionRow = createLongTextRow(profileList, {title:'Description', value:agent.description||'', placeholder:'Describe what this agent is for…',
+    hint:'The agent reads its name, short name and this text at the start of every chat. Assistants connected to it see them too.',
     minHeight:80, disabled:!agent.can_manage, onSave: value => saveField('description', value)});
   descriptionRow.editor.area.dataset.field = 'description';
   const contactRow = createTextRow(profileList, {title:'Administrator contact email', value:agent.admin_contact_email||'',

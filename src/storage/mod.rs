@@ -430,7 +430,7 @@ mod tests {
     async fn prompt_slots_enforce_name_size_count_total_and_metadata_bounds() {
         let root = tempfile::tempdir().unwrap();
         let store = Store::open(root.path()).await.unwrap();
-        for name in ["", " bad", "bad\nname", "__skills__"] {
+        for name in ["", " bad", "bad\nname", "__skills__", "__profile__"] {
             assert!(store
                 .upsert_prompt_slot(name, "", None, None, None, 0)
                 .await

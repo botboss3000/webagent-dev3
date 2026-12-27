@@ -293,6 +293,42 @@ async fn an_unknown_tool_makes_no_chat() {
     assert_eq!(desk.chats().await, chats);
 }
 
+/// An outside agent is told the abilities it has. One that is off for this agent answers like
+/// one that never was, also for somebody who could switch it on.
+#[tokio::test]
+async fn an_ability_that_is_off_is_not_known_to_exist() {
+    let desk = Desk::new().await;
+    let agent = &desk.app;
+    let known = agent.abilities.ids();
+    let (_, listed) = desk.send("tools/list", json!({})).await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let skills = tools.iter().find(|tool| tool["name"] == "list_skills");
+    let usable = skills.unwrap()["inputSchema"]["properties"]["ability_id"]["enum"]
+        .as_array()
+        .unwrap();
+    assert!(usable.contains(&json!("base")), "{usable:?}");
+    let off = known
+        .iter()
+        .find(|id| !usable.contains(&json!(id)))
+        .expect("an ability that is off");
+    let (_, found) = desk.send("server/discover", json!({})).await;
+    let abilities = found["result"]["instructions"].as_str().unwrap();
+    let abilities = abilities.split("Its abilities: ").nth(1).unwrap();
+    assert!(abilities.contains("base") && !abilities.contains(off.as_str()));
+
+    let mut told = Vec::new();
+    for ability in [off.as_str(), "no_such_ability"] {
+        let id = desk
+            .begin("list_skills", json!({"ability_id":ability}))
+            .await;
+        desk.execute(&id).await;
+        let (text, error) = desk.said("check_request", json!({"request_id":id})).await;
+        assert!(text.contains("is unknown, or this connection"), "{text}");
+        told.push((text.replace(ability, "X"), error));
+    }
+    assert_eq!(told[0], told[1]);
+}
+
 /// The two addresses share everything but what they are for.
 #[tokio::test]
 async fn the_address_describes_itself_and_is_closed_like_the_other_one() {
@@ -300,6 +336,7 @@ async fn the_address_describes_itself_and_is_closed_like_the_other_one() {
     let (_, found) = desk.send("server/discover", json!({})).await;
     let instructions = found["result"]["instructions"].as_str().unwrap();
     assert!(instructions.contains("_conversation") && instructions.contains("load_skill"));
+    assert!(instructions.starts_with("This is the agent WebAgent (helper). "));
 
     let list = |token: &str| message(token, "tools/list", json!({}));
     let (_, asks) = connected_with_token(&desk.app, Way::McpAgent).await;

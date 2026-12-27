@@ -37,6 +37,7 @@ webagent-outside-run = { path = "../run" }
 webagent-person-requests = { path = "../../chat/person_requests" }
 webagent-push = { path = "../../notifications/push" }
 webagent-storage = { path = "../../storage" }
+webagent-storage-host = { path = "../../storage/host" }
 
 [dev-dependencies]
 tempfile = "3"

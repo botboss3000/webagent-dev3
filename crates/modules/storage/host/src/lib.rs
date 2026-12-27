@@ -17,6 +17,7 @@ pub mod activity;
 pub mod agent_memberships;
 pub mod agent_pages;
 pub mod agent_plane;
+pub mod agent_profile;
 pub mod agent_records;
 pub mod app_pages;
 pub mod base_task;

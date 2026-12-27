@@ -53,6 +53,8 @@ pub(super) struct Call {
     pub method: String,
     pub params: Value,
     pub declared: Declared,
+    /// The name of the agent that answers.
+    pub agent: Option<String>,
 }
 
 /// A request that is refused as a message, before or instead of doing anything.
@@ -95,10 +97,6 @@ pub(super) fn error(id: Option<&Value>, code: i64, text: &str, data: Option<Valu
         body["error"]["data"] = data;
     }
     body
-}
-
-pub(super) fn server_info() -> Value {
-    json!({"name":"WebAgent","version":env!("CARGO_PKG_VERSION")})
 }
 
 /// Read one message; `None` for a notification, which wants no answer.
@@ -147,6 +145,7 @@ pub(super) fn read(headers: &HeaderMap, body: &[u8]) -> Result<Option<Call>, Fau
         method: method.to_owned(),
         params,
         declared,
+        agent: None,
     }))
 }
 
@@ -246,6 +245,12 @@ fn decoded(value: &str) -> Option<String> {
 }
 
 impl Call {
+    /// Who answers: to a client, the agent is the server.
+    pub fn server_info(&self) -> Value {
+        let name = self.agent.as_deref().unwrap_or("WebAgent");
+        json!({"name":name,"version":env!("CARGO_PKG_VERSION")})
+    }
+
     /// The answer `result`, with what this form adds to every one.
     pub fn result(&self, mut result: Value) -> Response {
         if self.form == Form::Current {
@@ -253,7 +258,7 @@ impl Call {
             if result["resultType"].is_null() {
                 result["resultType"] = json!("complete");
             }
-            result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":server_info()});
+            result["_meta"] = json!({"io.modelcontextprotocol/serverInfo":self.server_info()});
         }
         Json(json!({"jsonrpc":"2.0","id":self.id,"result":result})).into_response()
     }

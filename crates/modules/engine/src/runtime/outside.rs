@@ -231,6 +231,20 @@ impl<
                 .as_str()
                 .is_some_and(|name| !LEFT_OUT.contains(&name) && !RESERVED.contains(&name))
         });
+        // An outside agent reads no guidance that names its abilities, so the choices say them.
+        let usable = self.abilities.skill_abilities(
+            &visibility,
+            &state,
+            &|ability| access.ability_offered(ability),
+            &|name| tools.iter().any(|tool| tool["name"] == name),
+        );
+        let lists = tools.iter_mut().find(|tool| tool["name"] == "list_skills");
+        if let Some(asked) = lists
+            .filter(|_| !usable.is_empty())
+            .and_then(|tool| tool["parameters"]["properties"]["ability_id"].as_object_mut())
+        {
+            asked.insert("enum".into(), json!(usable));
+        }
         let warn_only = !access.capability_level.runtime.critical_guard_on();
         for tool in &mut tools {
             let name = tool["name"].as_str().unwrap_or_default().to_owned();

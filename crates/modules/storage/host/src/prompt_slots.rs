@@ -17,6 +17,7 @@ impl StorageStore {
             || name.trim() != name
             || name.chars().any(char::is_control)
             || name == "__skills__"
+            || name == crate::agent_profile::PROFILE_SLOT
         {
             return Err(anyhow!("Invalid prompt slot name"));
         }

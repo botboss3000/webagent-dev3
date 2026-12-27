@@ -150,7 +150,7 @@ impl webagent_engine::runtime::ports::PromptSlots<crate::store::Store> for Nativ
         store: &'a crate::store::Store,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        store.list_agent_prompt_slots(agent)
+        store.instruction_slots(agent)
     }
 }
 impl webagent_engine::runtime::ports::MainGuidance<crate::store::Store> for NativePolicy {

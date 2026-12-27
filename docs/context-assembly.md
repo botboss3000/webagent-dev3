@@ -22,7 +22,7 @@ the first byte that changed.
 | Part | What it holds | When it changes |
 | --- | --- | --- |
 | Tool definitions | Schemas of every installed, enabled tool the agent may use | Only a direct change; see **What the tool definitions depend on** |
-| Instructions | Base instructions and prompt slots, skills not in the history, the skill menu, Main Notes guidance and snapshot, the session task list snapshot | A merge or major reorder; a changed live source (prompt, skill or menu file) |
+| Instructions | The agent's profile (name, short name, description), its prompt slots, skills not in the history, the skill menu, Main Notes guidance and snapshot, the session task list snapshot | A merge or major reorder; a changed live source (profile, prompt, skill or menu file) |
 | Skill rows S1, S2, ... | Per fold, the loaded skills (`load_skill` results) it kept, just ahead of its block | Written once by their fold; unchanged until a merge or major reorder |
 | Summary blocks B1, B2, ... | One summary per fold | A merge rewrites the oldest ones into one |
 | Trailing group K | One group after the newest block: latest `set_execution_mode` result, combined Main Notes changes, combined task list changes | Each fold starts its range with the previous K, puts its block where K was and a recombined K after it |
@@ -48,7 +48,7 @@ the mounted checkout first, then the call's release snapshot); validation and te
 candidate use `resolved_prompts_at`. Both assemble the live
 Markdown prompt files under `config/configuration/prompts` (`name.md` text, `name.json`
 settings, folders nest). There is no base prompt file: an agent's instructions are its
-prompt slots (host-owned encrypted records, read again by `prepare_capability`; edited and
+profile, made at each call from its name, short name and description, and then its prompt slots (host-owned encrypted records, read again by `prepare_capability`; edited and
 versioned as in [agent-instructions.md](agent-instructions.md), versions never sent), and
 general rules live in the core Base skill.
 

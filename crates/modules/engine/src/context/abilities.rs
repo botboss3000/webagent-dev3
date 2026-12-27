@@ -94,6 +94,14 @@ pub trait Catalog: Clone + Send + Sync + 'static {
         state: &Value,
         loaded: &Value,
     ) -> Vec<String>;
+    /// The abilities whose skills can be listed with these rights.
+    fn skill_abilities(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        allow_ability: &dyn Fn(&str) -> bool,
+        allow_tool: &dyn Fn(&str) -> bool,
+    ) -> Vec<String>;
     fn tool_off(&self, name: &str, visibility: &Value) -> bool;
     /// Whether an Administrator-group ability provides the tool.
     fn administrator_tool(&self, name: &str) -> bool;
@@ -256,6 +264,21 @@ impl<H: webagent_abilities::Host> Catalog for webagent_abilities::Catalog<H> {
         loaded: &Value,
     ) -> Vec<String> {
         webagent_abilities::Catalog::<H>::tool_abilities(self, name, visibility, state, loaded)
+    }
+    fn skill_abilities(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        allow_ability: &dyn Fn(&str) -> bool,
+        allow_tool: &dyn Fn(&str) -> bool,
+    ) -> Vec<String> {
+        webagent_abilities::Catalog::<H>::skill_abilities(
+            self,
+            visibility,
+            state,
+            allow_ability,
+            allow_tool,
+        )
     }
     fn tool_off(&self, name: &str, visibility: &Value) -> bool {
         webagent_abilities::Catalog::<H>::tool_off(self, name, visibility)

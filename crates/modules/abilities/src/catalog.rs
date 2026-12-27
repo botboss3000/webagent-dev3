@@ -1447,7 +1447,7 @@ impl<H: Host> Catalog<H> {
             Some(_) => "",
         };
         let Some(ability) = ability.filter(|_| reason.is_empty()) else {
-            bail!("Bundled skills unavailable under current access: ability `{ability_id}` {reason}. Pass an ability id from your instructions' ability guidance (for example codebase_admin); a tool's skill loads with load_skill by tool name");
+            bail!("Bundled skills unavailable under current access: ability `{ability_id}` {reason}. Pass an ability id from your instructions' ability guidance; a tool's skill loads with load_skill by tool name");
         };
         let mut assets = Vec::new();
         if Self::skill_mode(visibility, ability) != "off" {
@@ -1477,6 +1477,25 @@ impl<H: Host> Catalog<H> {
         }
         assets.retain(|(kind, name, text)| Self::skill_live(ability, kind, name, text));
         Ok((ability, assets))
+    }
+
+    /// The abilities [`Self::bundled_skill_list`] answers for with the same arguments.
+    pub fn skill_abilities(
+        &self,
+        visibility: &Value,
+        state: &Value,
+        allow_ability: impl Fn(&str) -> bool,
+        allow_tool: impl Fn(&str) -> bool,
+    ) -> Vec<String> {
+        self.abilities
+            .iter()
+            .map(|ability| &ability.id)
+            .filter(|id| {
+                self.bundled_candidates(id, visibility, state, &allow_ability, &allow_tool)
+                    .is_ok()
+            })
+            .cloned()
+            .collect()
     }
 
     /// Project current authorized skill metadata without returning instruction text.
@@ -2972,7 +2991,16 @@ pub mod registered_tests {
                 ),
                 refused("no_such_ability", &visible, true, true)
             );
+            assert!(!refused("no_such_ability", &visible, true, true).contains("codebase_admin"));
+            let usable = |visible: &Value, ability: bool, tool: bool| {
+                catalog
+                    .skill_abilities(visible, &active, |_| ability, |_| tool)
+                    .contains(&"codebase_admin".to_owned())
+            };
+            assert!(usable(&visible, true, true));
+            assert!(!usable(&visible, false, true) && !usable(&visible, true, false));
             let switched_off = json!({"visibility":{"codebase_admin":"off"}});
+            assert!(!usable(&switched_off, true, true));
             assert!(refused("codebase_admin", &switched_off, true, true)
                 .contains("is off for this agent"));
             assert!(refused("codebase_admin", &visible, true, false)

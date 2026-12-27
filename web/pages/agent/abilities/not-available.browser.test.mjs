@@ -58,7 +58,7 @@ const composition = tokens => {
   return {
     tokens, estimated:true, revision:'stamp-' + revision,
     breakdown:{system_prompt:{tokens:400},skills:{tokens:300},tools:{tokens:tokens-700}},
-    prompt:{base:120,now:400,slots:[{name:'system',tokens:280}]},
+    prompt:{now:400,slots:[{name:'__profile__',tokens:120},{name:'system',tokens:280}]},
     groups:[
       {id:'core',name:'Core',now:600,potential:900,abilities:[
         {id:'base',name:'Base',now:600,potential:900,guidance:{now:100,potential:200},skills:[],
@@ -70,7 +70,7 @@ const composition = tokens => {
            skill_now:0,skill_potential:250}]}]},
     ],
     sources:{
-      system_prompt:[{label:'Base instructions',tokens:400}],
+      system_prompt:[{label:'Profile',tokens:120},{label:'system',tokens:280}],
       skills:[{label:'Visible ability guidance',tokens:300}],
       tools:[{label:'shell',tokens:tokens-700}],
     },
@@ -88,7 +88,7 @@ const request = async (url, method = 'GET', body) => {
     }
     if (path.endsWith('/abilities/effective')) return clone(data());
     if (path.endsWith('/abilities')) return clone(data());
-    if (path.endsWith('/slots')) return {slots:[{slot_name:'system',content:'Configured prompt'}]};
+    if (path.endsWith('/slots')) return {profile:'You are Ada (ada)\\nDescription: Counts things',slots:[{slot_name:'identity',content:'Be brief'},{slot_name:'system',content:'Configured prompt'}]};
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
     if (path.endsWith('/tools/get_weather/skill-content')) return {content:'Use the weather tool for forecasts.',

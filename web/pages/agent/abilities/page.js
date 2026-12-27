@@ -8,7 +8,7 @@ import { buildBrowserSites } from './browser-sites.js';
 import { buildMcpControls } from './mcp.js';
 import { buildShopControls } from './shop.js';
 import { renderMainChat } from './main-chat.js';
-import { buildPromptsGroup } from './prompts.js';
+import { buildPromptsGroup, promptsOf } from './prompts.js';
 import { mountSaveShelf } from '../../../components/save-shelf/save-shelf.js';
 import { levelRefusal } from '../visitor-level.js';
 import { createAbilityDraft } from './draft.js';
@@ -110,7 +110,7 @@ export async function renderAbilities(host, send, options) {
   // The selected level's view is the server's resolved availability: saved overrides,
   // manifest role defaults and ceilings above it are already applied there.
   const abilities = structuredClone(effective.abilities || []);
-  const slots = slotsResult.slots || [];
+  const slots = promptsOf(slotsResult);
   const groups = new Map();
   for (const ability of abilities) {
     const key = ability.group || 'Other';
@@ -194,7 +194,6 @@ export async function renderAbilities(host, send, options) {
   const tokenParts = key => {
     const [kind, abilityId, name] = key.split(':');
     if (kind === 'prompts') return [{ value: compositionData?.prompt?.now }];
-    if (kind === 'base') return [{ value: compositionData?.prompt?.base }];
     if (kind === 'slot') {
       const slot = (compositionData?.prompt?.slots || []).find(item => item.name === abilityId);
       return [{ value: slot?.tokens }];
@@ -292,7 +291,7 @@ export async function renderAbilities(host, send, options) {
     placeholder: 'Search abilities, skills, tools and prompts', value: searchText, root: page,
     onQuery: value => { searchText = value.trim(); } });
   const prompts = canManage ? await buildPromptsGroup(request, agentId,
-    { figureFor: name => tokenFigure('slot:' + name) }) : null;
+    { figureFor: name => tokenFigure('slot:' + name), onDrawn: root => paintTokenFigures(root) }) : null;
   if (host._abilityGeneration !== generation) return;
   // Reload sits with the level selector so it is reachable without scrolling the whole list.
   const reload = node('button', 'btn btn-sm', 'Reload abilities');
@@ -782,16 +781,7 @@ export async function renderAbilities(host, send, options) {
   window.lucide?.createIcons({ nodes: [...page.querySelectorAll('[data-lucide]:not(.lucide)')] });
   register.present();
   if (promptsSection) {
-    // Base instructions lead the prompt page: the app-wide text every request starts with.
-    const base = node('div', 'ac-ability-row ac-config-row');
-    base.dataset.searchItem = '';
-    base.dataset.searchIn = 'prompts';
-    base.dataset.search = 'Base instructions The instructions every request starts with';
-    const baseLabel = node('span', 'ac-ability-label');
-    baseLabel.append(node('span', 'ac-ability-name', 'Base instructions'),
-      node('span', 'ac-ability-desc', 'The instructions every request starts with'));
-    base.append(baseLabel, tokenFigure('base'));
-    promptsSection.body.append(base, prompts);
+    promptsSection.body.append(prompts);
   }
   // A group row is the group; its ability rows and prompts are what a search shows as results.
   for (const row of page.querySelectorAll('.spl-row[data-register-for]')) {

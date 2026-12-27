@@ -20,7 +20,7 @@ compaction keeps everything before its newest rows byte-identical.
 | Part | What it holds | When it changes |
 | --- | --- | --- |
 | Tool definitions | Schemas of every tool the agent may use | Only a direct change (a major reorder); see **What the tool definitions depend on** in [context-assembly.md](context-assembly.md#placement-and-cache-behavior) |
-| Instructions | Base and prompt slots, skills not in the history, skill menu, Main Notes guidance and snapshot, task list snapshot | A merge or major reorder; a changed live source |
+| Instructions | The agent's profile and prompt slots, skills not in the history, skill menu, Main Notes guidance and snapshot, task list snapshot | A merge or major reorder; a changed live source |
 | Skill rows S1, S2, ... | The `load_skill` exchanges a fold kept, just ahead of its block | Written once by their fold; unchanged until a merge or major reorder |
 | Summary blocks B1, B2, ... | One summary per fold; a merged block is labelled by the range it replaces (B1-15, then B16) | A merge rewrites the oldest ones into one |
 | Trailing group K | One group after the newest block: the latest `set_execution_mode` result, one combined Main Notes change, one combined task list change | Each fold: its range starts with the previous K; the new block goes where K was and a recombined K follows it |

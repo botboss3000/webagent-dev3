@@ -3818,6 +3818,7 @@ dependencies = [
  "webagent-person-requests",
  "webagent-push",
  "webagent-storage",
+ "webagent-storage-host",
 ]
 
 [[package]]

@@ -262,7 +262,7 @@ async fn run_progress_api(State(app): State<App>, Path((sid, rid)): Path<(String
 async fn assembled_agent_instructions(store: &Store, agent_id: &str) -> Result<String> {
     context_assembly::pinned_instructions(
         provider::DEFAULT_INSTRUCTIONS,
-        &store.list_agent_prompt_slots(agent_id).await?,
+        &store.instruction_slots(agent_id).await?,
     )
 }
 /// Advance a pinned cursor only for a typed, safe pre-response failure.

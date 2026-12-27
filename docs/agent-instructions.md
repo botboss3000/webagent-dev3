@@ -1,7 +1,7 @@
 ---
 status: living
-summary: Agent instructions (prompt slots) - the Instructions section on the agent's Identity page, kept versions with compare and restore, who may delete history, and the New agent field.
-covers: crates/modules/storage/host/src/prompt_versions.rs, crates/modules/storage/host/src/prompt_slots.rs, crates/modules/storage/host/src/own_skills.rs, crates/store-host/src/store.rs, src/api/ability_admin.rs, web/pages/agent/identity/instructions.js, web/pages/new-agent/create-page.js
+summary: Agent instructions - the profile prompt made from the agent's name, short name and description, and the prompt slots: the Instructions section on the agent's Identity page, kept versions with compare and restore, who may delete history, and the New agent field.
+covers: crates/modules/storage/host/src/agent_profile.rs, crates/modules/storage/host/src/prompt_versions.rs, crates/modules/storage/host/src/prompt_slots.rs, crates/modules/storage/host/src/own_skills.rs, crates/store-host/src/store.rs, src/api/ability_admin.rs, web/pages/agent/identity/instructions.js, web/pages/new-agent/create-page.js
 ---
 
 # Agent instructions
@@ -10,6 +10,22 @@ An agent's instructions are its prompt slots: named texts in the agent's own enc
 database (`agent_prompts`: name, order, lock, replace/append, sealed content, revision).
 They are part of every model call's instructions ([context-assembly.md](context-assembly.md)),
 so a save applies to the next reply in every open chat, visitors' chats included.
+
+## Profile
+
+Every agent's instructions start with its profile, before any slot:
+
+```
+You are <name> (<short name>)
+Description: <description>
+```
+
+It is made from the agent's record at each model call (`agent_profile.rs`, `instruction_slots`) and never
+saved, so a new name, short name or description applies to the next reply. An empty description
+leaves its line out. It is edited under **Identity → Profile**. The Abilities page shows it first under
+**Prompts**, with a link to those fields; `GET /api/v3/agents/{id}/slots` returns it as `profile` beside
+`slots`. Its slot name `__profile__` is reserved. An agent connected over MCP reads the same facts
+in its greeting ([protocols.md](outside-agents/protocols.md), sections 4 and 5).
 
 ## Editing
 

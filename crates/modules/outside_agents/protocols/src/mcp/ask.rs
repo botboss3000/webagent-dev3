@@ -23,7 +23,7 @@ const PROBE: Duration = Duration::from_secs(1);
 /// After this many of them the connection is checked again.
 const CHECK_EVERY: u32 = 3;
 /// Characters of the agent's own description in the tool list.
-const ABOUT_LIMIT: usize = 1000;
+pub(super) const ABOUT_LIMIT: usize = 1000;
 
 /// The tool list, by name; the same for every connection of this person and agent.
 pub(super) async fn tools(from: &Caller) -> anyhow::Result<Value> {

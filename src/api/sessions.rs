@@ -245,7 +245,9 @@ pub(crate) async fn execute_prompt_slot_receipted(
 }
 pub(crate) async fn prompt_slots_api(State(app): State<App>, Path(id): Path<String>) -> Api {
     let app = admin_agent_view(&app, &id).await?;
-    Ok(Json(json!({"slots":app.store.list_prompt_slots().await?})))
+    let profile = app.store.agent_profile(&id).await?;
+    Ok(Json(json!({"slots":app.store.list_prompt_slots().await?,
+        "profile":profile.map(|profile| profile.prompt())})))
 }
 pub(crate) async fn prompt_slot_api(
     State(app): State<App>,
