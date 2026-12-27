@@ -1792,6 +1792,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         fit();
       },
       close() {
+        clearTimeout(settleTimer);
         api.current = null;
         partPicker.value = '';
         api.mode = 'design';

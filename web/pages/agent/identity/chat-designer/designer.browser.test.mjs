@@ -243,6 +243,14 @@ try{
   }
   await shelf.waitFor({state:'hidden'}).catch(()=>{});
   assert.equal(await shelf.isHidden(),true,'the Night template puts the saved look back');
+  if(touch){
+   // Closing the sheet right after an edit puts the pill back in the page, and it stays there.
+   await openPart('Message box');await still(pop);
+   assert.equal(await page.locator('.save-pill.is-raised').count(),1,'the open sheet lifts the pill');
+   await pop.evaluate(n=>{const close=n.querySelector(".cd-pop-close");n.querySelector(".cd-template[data-template=\"night\"]").click();close.click();});
+   await shut();await wait(400);
+   assert.equal(await page.locator('.save-pill.is-raised').count(),0,'the pill is back in the page');
+  }
 
   // Another tab saves first: a 409 shows the banner, and the draft stays until Reload.
   await page.evaluate(()=>{stub.web.revision+=5;});
