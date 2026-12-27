@@ -62,8 +62,10 @@ function startServer() {
     }
     if (url.pathname === '/fixture.html') return send(200, FIXTURE, TYPES['.html']);
     if (url.pathname === '/config/web/styles.json') return send(200, JSON.stringify(STYLES_DOC));
-    if (!url.pathname.startsWith('/web/')) return send(404, '{"error":"not found"}');
-    const file = path.join(WEB, url.pathname.slice('/web/'.length));
+    if (!url.pathname.startsWith('/web/') && url.pathname !== '/app') return send(404, '{"error":"not found"}');
+    // As the real server: the app's own page has one address, /app.
+    if (url.pathname === '/web/index.html') return send(404, '{"error":"not found"}');
+    const file = path.join(WEB, url.pathname === '/app' ? 'index.html' : url.pathname.slice('/web/'.length));
     try {
       const body = await readFile(file);
       return send(200, body, TYPES[path.extname(file)] || 'application/octet-stream');
@@ -184,6 +186,9 @@ test('the Components page opens each category as its own subpage', async () => {
       await block('popover').locator('.gallery-places').waitFor();
       const chat = block('popover').locator('.gallery-places a', { hasText: 'Chat' }).first();
       assert.equal(await chat.getAttribute('href'), '/app#/chat', 'a part of the app links to itself');
+      const popoverUse = await page.locator('.spl-detail:not([hidden]) [data-component="popover"]').innerText();
+      assert.match(popoverUse, /Agent settings/, 'pages reached only from the app\'s own page are counted');
+      assert.doesNotMatch(popoverUse, /may be incomplete/, 'every starting page is read');
       await block('popover').locator('.gallery-files summary').click();
       assert.match(await block('popover').locator('.gallery-files').innerText(), /web\/chat\/controls\/mode\/mode\.js/, 'the files are listed');
       assert.equal(await page.locator('.spl-detail-body').getByText('checking the app…').count(), 0, 'every card is filled in');

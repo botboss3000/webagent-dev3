@@ -2,6 +2,7 @@
 // transcript changes underneath. Escape, the close button and the phone's back press close it.
 import { icon } from '../../components/icon/icon.js';
 import { pushBackHandler } from '../../shell/history-back.js';
+import { wearLook } from '../../components/appearance/panel-look.js';
 
 /** Opens `source`'s copy in a dialog titled `title`; focus returns to `opener` on close. */
 export function openFullView(source, opener, title = 'Full message') {
@@ -24,6 +25,7 @@ export function openFullView(source, opener, title = 'Full message') {
   copy.removeAttribute('aria-controls');
   body.append(copy);
   dialog.append(head, body);
+  wearLook(dialog, opener, 'sheet');
   document.body.append(dialog);
   const release = pushBackHandler(() => { dialog.close(); return true; });
   dialog.addEventListener('close', () => {

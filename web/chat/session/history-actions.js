@@ -25,7 +25,7 @@ export function createHistoryActions({ client, keys, composer, getSession, getLa
     const actionKey = `${sid}:${kind}:${message.id}`;
     try {
       let stop = kind === 'undo' && isBusy();
-      let choice = kind === 'undo' ? await confirmUndo(!!draft.trim(), { stop }) : null;
+      let choice = kind === 'undo' ? await confirmUndo(!!draft.trim(), { stop, from: input() }) : null;
       if (kind === 'undo' && choice === null) return;
       if (sid !== getSession()) return;
       const prepare = () => {
@@ -49,7 +49,7 @@ export function createHistoryActions({ client, keys, composer, getSession, getLa
           if (kind !== 'undo' || pending.body.stop || error.status !== 409 || !/^Resolve the existing run/.test(error.message || '')) throw error;
           keys.forgetKey(pending.receipt);
           stop = true;
-          choice = await confirmUndo(!!draft.trim(), { stop, blocked: 'Something is still running in this chat.' });
+          choice = await confirmUndo(!!draft.trim(), { stop, blocked: 'Something is still running in this chat.', from: input() });
           if (choice === null) { pendingByAction.delete(actionKey); return; }
           if (sid !== getSession()) return;
           pending = prepare();

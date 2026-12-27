@@ -41,6 +41,15 @@ where it fits, and a page-made one is a follow-up, not a hold.
 An entry with `mergesInto` in the inventory will become part of the block it names. Use that block for
 something new when it already covers the need.
 
+## Whose look a floating panel takes
+
+A panel on `<body>` sits outside the page or chat that opened it, so its opener names itself:
+`wearLook(panel, opener, kind)` from `web/components/appearance/panel-look.js`. Opened from a chat it
+takes that agent's look, from a page the app's. `popover`, `config-controls` dropdowns and `tooltip`
+do this themselves; pass `from` (the button or panel that asks) to a `confirm-dialog` opened in a
+chat. Never guess the look from what was last pressed, and never list a panel's class in the chat
+look's rules (`docs/web-chat-config.md`, "Panels outside the chat").
+
 ## When a new component is justified
 
 First look for one that does the job, then for one that would with one more option, and add that

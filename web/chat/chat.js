@@ -413,7 +413,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       refresh: () => fetchRow(item.id),
       flag: (changes) => mutate(item, 'patch', changes),
       archive: () => mutate(item, 'archive'),
-      ...(transport?.request ? {} : { leave: () => leaveChat(item.id) }),
+      ...(transport?.request ? {} : { leave: () => leaveChat(item.id, title) }),
     }),
     onError: failed,
     signal,

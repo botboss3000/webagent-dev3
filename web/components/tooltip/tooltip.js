@@ -1,3 +1,5 @@
+
+import { wearLook } from '../appearance/panel-look.js';
 'use strict';
 
 // ── Tooltip: the shared "?" help badge + floating bubble ─────────────────────
@@ -121,6 +123,7 @@ function _show(anchor, pinned) {
     pop.textContent = tip;
     pop.style.maxWidth = '';
   }
+  wearLook(pop, anchor, 'small');           // one bubble serves the chat and the app
   pop.hidden = false;                       // make it measurable before placing
   _anchor = anchor;
   _pinned = pinned || _pinned;

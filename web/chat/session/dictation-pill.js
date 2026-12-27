@@ -4,6 +4,8 @@
 // (one pill per wrapped line), and the layer follows the field each frame while it shows. Before
 // any text arrives the pill is an empty EMPTY_PX-wide placeholder at the insertion point.
 
+import { wearLook } from '../../components/appearance/panel-look.js';
+
 const EMPTY_PX = 16;
 // Line pieces this narrow hold only a space wrapped at the end of a line.
 const SPACE_PX = 6;
@@ -69,6 +71,7 @@ export function createDictationPill() {
       layer.append(inner);
       document.body.append(layer);
     }
+    wearLook(layer, input);
     layer.style.color = getComputedStyle(input).color;
     inner.replaceChildren(...measure(input, before, text, after).map((r) => {
       const pill = document.createElement('div');

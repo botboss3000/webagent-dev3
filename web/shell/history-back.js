@@ -10,6 +10,7 @@
 
 const layers = [];
 let selfPops = 0;
+let waiting = [];
 let answered = false;
 
 /** The shell calls this once its popstate listener is installed. */
@@ -44,6 +45,19 @@ export function pushBackHandler(handler) {
   };
 }
 
+/**
+ * Resolves once the browser has dropped the entries of surfaces that closed themselves. history.back()
+ * lands later, so opening another page before it does would be undone by it: await this first. Gives up
+ * waiting after half a second, for a page where nothing answers back presses.
+ */
+export function backSettled() {
+  if (!selfPops) return Promise.resolve();
+  return new Promise((resolve) => {
+    waiting.push(resolve);
+    setTimeout(resolve, 500);
+  });
+}
+
 // Esc on a keyboard closes the newest open surface the way a phone's back press does; with
 // nothing open it does nothing, so it never leaves the page.
 let layersAtEscape = 0;
@@ -67,6 +81,7 @@ export function installEscapeClose(target = window) {
 export function consumeBack() {
   if (selfPops > 0) {
     selfPops -= 1;
+    if (!selfPops) for (const done of waiting.splice(0)) done();
     return true;
   }
   const layer = layers.pop();

@@ -512,7 +512,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
       flag: (changes) => mutate(item, 'patch', changes),
       archive: () => mutate(item, 'archive'),
       // The website chat has no All sessions page to go to.
-      ...(request === api ? { leave: async () => { if (await leaveChat(item.id)) done(); } } : {}),
+      ...(request === api ? { leave: async () => { if (await leaveChat(item.id, row)) done(); } } : {}),
     }),
     onError: (error) => { status.textContent = error.message; list.prepend(status); },
   });

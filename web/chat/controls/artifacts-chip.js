@@ -7,6 +7,7 @@
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createExpandList} from '../../components/expand-list/expand-list.js';
 import {elementFrame} from './artifact-element.js';
+import {wearLook} from '../../components/appearance/panel-look.js';
 
 const KINDS = {plan: 'Plan', ui_element: 'Element'};
 const ICONS = {plan: 'ClipboardList', ui_element: 'AppWindow'};
@@ -56,7 +57,7 @@ export function createArtifactsChip({session = () => '', send = async () => {}, 
   /** Places a body-mounted popup under the chip; phone widths get a full-width panel (CSS). */
   function show(node) {
     if (host) { popup = node; host.replaceChildren(node); return; }
-    close(); popup = node; document.body.append(node); chip.setAttribute('aria-expanded', 'true');
+    close(); popup = node; wearLook(node, chip, 'popup'); document.body.append(node); chip.setAttribute('aria-expanded', 'true');
     const r = chip.getBoundingClientRect();
     node.style.top = (r.bottom + 4) + 'px';
     if (!matchMedia('(max-width: 600px)').matches) node.style.left = Math.max(4, Math.min(r.left, innerWidth - node.offsetWidth - 8)) + 'px';

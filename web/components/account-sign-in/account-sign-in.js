@@ -138,7 +138,7 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
     if (asking) return;
     asking = true;
     const chats = await hasGuestChats();
-    const proceed = !chats || (await confirmDialog(LEAVE_GUEST_CHATS));
+    const proceed = !chats || (await confirmDialog({ ...LEAVE_GUEST_CHATS, from: button }));
     asking = false;
     if (!proceed) return;
     approved = true;

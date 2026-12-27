@@ -6,15 +6,19 @@
 //   openPopover({ anchor, content, label, role, placement, width, onClose })
 //   openPopover({ point: { x, y }, content })      // a context menu at the pointer
 //
+// It takes the look of the anchor, or of what is under the point: a chat's from inside a chat, else the
+// app's. `from` names another element to take it from (appearance/panel-look.js).
+//
 // placement: 'above' (default) or 'below' the anchor; with a point it opens at the pointer.
 // width: px cap, or null to size to the content. Returns { element, place, close };
 // call place() after changing the content's size.
 
 import { popoverStyle } from './popover-style.js';
+import { wearLook } from '../appearance/panel-look.js';
 
 let current = null;
 
-export function openPopover({ anchor = null, point = null, content, label = '', role = 'dialog', placement = 'above', width = 272, align = 'start', className = '', data = {}, onClose = () => {} }) {
+export function openPopover({ anchor = null, point = null, from = null, content, label = '', role = 'dialog', placement = 'above', width = 272, align = 'start', className = '', data = {}, onClose = () => {} }) {
   current?.close();
   const element = document.createElement('div');
   element.className = `popover ${className}`.trim();
@@ -34,6 +38,7 @@ export function openPopover({ anchor = null, point = null, content, label = '', 
   // frame for the panel (web/embed/embed-app.js) and the chat moves inside it.
   const under = point ? document.elementFromPoint(point.x, point.y) : null;
   const opened = under?.getBoundingClientRect();
+  wearLook(element, from || anchor || under, 'popup');
   document.body.append(element);
 
   // Layout size, not the rendered box: the closed state is scaled to 96%, which would place a

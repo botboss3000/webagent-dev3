@@ -20,7 +20,7 @@ globalThis.history = {
 };
 globalThis.location = { href: 'https://example.test/web/index.html' };
 
-const { pushBackHandler, consumeBack, installEscapeClose } = await import('./history-back.js');
+const { pushBackHandler, consumeBack, installEscapeClose, backSettled } = await import('./history-back.js');
 
 assert.equal(consumeBack(), false, 'an unclaimed press falls through to the shell');
 
@@ -90,3 +90,14 @@ assert.equal(consumeBack(), true, 'the next Esc reaches the lower surface');
 assert.deepEqual(shut, ['upper', 'lower'], 'the next Esc closes the lower surface');
 
 console.log('history-back: claimed, unclaimed, self-pop and Esc cases passed');
+
+// A page change waits for the step back of a surface that closed itself, or that step would undo it.
+await backSettled();
+pushBackHandler(() => true)();
+let settled = false;
+const waited = backSettled().then(() => { settled = true; });
+await Promise.resolve();
+assert.equal(settled, false, 'the step back has not landed yet');
+assert.equal(consumeBack(), true, 'the step back lands');
+await waited;
+assert.equal(settled, true, 'the page change may go on');

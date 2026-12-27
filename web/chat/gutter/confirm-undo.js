@@ -6,7 +6,7 @@
 import { choiceDialog } from '../../components/confirm-dialog/confirm-dialog.js';
 
 /** Resolves 'replace' | 'keep' | 'append', or null when cancelled. */
-export function confirmUndo(hasDraft, { stop = false, blocked = '' } = {}) {
+export function confirmUndo(hasDraft, { stop = false, blocked = '', from = null } = {}) {
   return choiceDialog({
     title: 'Undo this message and all later messages?',
     text: [
@@ -19,7 +19,7 @@ export function confirmUndo(hasDraft, { stop = false, blocked = '' } = {}) {
       ? [[stop ? 'Stop, clear & replace' : 'Clear & replace', 'replace'], ['Keep current', 'keep'], ['Append', 'append']]
       : [[stop ? 'Stop and undo' : 'Undo', 'replace']],
     danger: stop,
-    // The agent's chat look paints this class (components/appearance/chat-look.js).
+    from,
     className: 'message-confirm',
   });
 }

@@ -15,7 +15,8 @@ import { tipBadge } from '../../components/tooltip/tooltip.js';
 import { createConfigText } from '../../components/config-text/config-text.js';
 import { createSwitch } from '../../components/config-controls/config-controls.js';
 import { stampedModule } from '../../shell/version.js';
-import { placesOf, readComponentUsage } from './component-usage.js';
+import { applyChatLook } from '../../components/appearance/chat-look.js';
+import { ENTRY_FILES, placesOf, readComponentUsage, servedAt } from './component-usage.js';
 const COMPONENTS_BASE = new URL('../../components/', import.meta.url);
 
 // Draws a specimen with the component's own module; one that needs the running app says so.
@@ -25,6 +26,23 @@ async function live(body, path, draw) {
   } catch {
     body.replaceChildren(Object.assign(document.createElement('p'), { className: 'card-note', textContent: 'This part needs the running app to draw.' }));
   }
+}
+
+// The colours of a made-up agent, the same in both themes, so a chat's look is plainly not the app's.
+const CHAT_LOOK = { theme: { base: { light: '#1d3a2f', dark: '#1d3a2f' }, accent: { light: '#7fd1a5', dark: '#7fd1a5' } } };
+
+// The same specimen twice: as the app shows it, and as a chat with its own colours does.
+function bothLooks(body, draw) {
+  const looks = Object.assign(document.createElement('div'), { className: 'g-looks' });
+  for (const [name, look] of [['In the app', null], ['In a chat with its own colours', CHAT_LOOK]]) {
+    const side = Object.assign(document.createElement('div'), { className: 'g-look' });
+    const stage = Object.assign(document.createElement('div'), { className: 'g-look-stage' });
+    side.append(Object.assign(document.createElement('p'), { className: 'g-look-name', textContent: name }), stage);
+    if (look) applyChatLook(stage, look);
+    draw(stage);
+    looks.append(side);
+  }
+  body.append(looks);
 }
 
 // One specimen per component id. A component without a specimen is still listed,
@@ -84,19 +102,19 @@ const SPECIMENS = {
       <span class="badge" style="background: var(--accent); color: var(--bg-0)">agent overlay</span>
       <span class="badge" style="border: var(--border-width) solid var(--border)">resolved by the server</span>
     </div>`,
-  popover: `
-    <div class="popover is-open" style="position: static; width: 240px;" role="listbox" aria-label="Specimen">
+  popover: (body) => bothLooks(body, (stage) => { stage.innerHTML = `
+    <div class="popover is-open" data-panel="popup" style="position: static; width: 240px; max-width: 100%;" role="listbox" aria-label="Specimen">
       <div style="padding: 10px 12px;"><b>Ask</b><br><small>Investigate and recommend.</small></div>
       <div style="padding: 10px 12px;"><b>Plan</b><br><small>Agree the plan first.</small></div>
-    </div>`,
-  'session-menu': `
-    <div class="popover is-open" style="position: static; width: max-content;" role="menu" aria-label="Specimen">
+    </div>`; }),
+  'session-menu': (body) => bothLooks(body, (stage) => { stage.innerHTML = `
+    <div class="popover is-open" data-panel="popup" style="position: static; width: max-content;" role="menu" aria-label="Specimen">
       <div class="session-menu">
         <button type="button" class="session-menu-item"><span>Pin session</span></button>
         <button type="button" class="session-menu-item"><span>Rename session</span></button>
         <button type="button" class="session-menu-item is-danger"><span>Archive session</span></button>
       </div>
-    </div>`,
+    </div>`; }),
   badge: `
     <div class="g-row">
       <span class="badge">Default</span>
@@ -237,7 +255,7 @@ const SPECIMENS = {
     form.style.maxWidth = '360px';
     body.append(form);
   }),
-  'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog, promptDialog }) => {
+  'confirm-dialog': (body) => live(body, '../../components/confirm-dialog/confirm-dialog.js', ({ confirmDialog, promptDialog }) => bothLooks(body, (stage) => {
     const text = 'Nothing happens either way.';
     for (const [label, options] of [
       ['Open the dialog', { title: 'Try the dialog?', text }],
@@ -245,10 +263,10 @@ const SPECIMENS = {
       ['Open a text question', { title: 'Name this sample', label: 'Name', value: 'Sample', approveLabel: 'Save' }],
     ]) {
       const open = Object.assign(document.createElement('button'), { type: 'button', className: 'btn', textContent: label });
-      open.addEventListener('click', () => void (options.label ? promptDialog : confirmDialog)(options));
-      body.append(open);
+      open.addEventListener('click', () => void (options.label ? promptDialog : confirmDialog)({ ...options, from: open }));
+      stage.append(open);
     }
-  }),
+  })),
   // The context panel's footer: the pencil grows into a note composer over its neighbour; sending does nothing here.
   'expanding-composer': (body) => live(body, '../../components/expanding-composer/expanding-composer.js', ({ createExpandingComposer }) => {
     const row = document.createElement('div');
@@ -599,9 +617,10 @@ function appUsage() {
     let complete = true;
     const { users } = await readComponentUsage(components, async (path) => {
       try {
-        const response = await fetch(path, { credentials: 'same-origin' });
+        const response = await fetch(servedAt(path), { credentials: 'same-origin' });
         if (response.ok) return await response.text();
-        if (response.status !== 404) complete = false;
+        // A quoted name that is no file is normal; a missing starting page hides everything behind it.
+        if (response.status !== 404 || ENTRY_FILES.includes(path)) complete = false;
       } catch {
         complete = false;
       }

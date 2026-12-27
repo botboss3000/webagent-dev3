@@ -7,6 +7,7 @@
 
 import { _refreshLucideIcons } from './presentation.js';
 import { pushBackHandler } from '../../shell/history-back.js';
+import { wearLook } from '../../components/appearance/panel-look.js';
 
 let _activeFullView = null;
 let _viewerId = 0;
@@ -57,6 +58,7 @@ export function openChatElementFullView(source, returnFocus, title = 'Full view'
   snapshot.appendChild(source.cloneNode(true));
   viewer.append(header, snapshot);
   backdrop.appendChild(viewer);
+  wearLook(backdrop, source);
   document.body.appendChild(backdrop);
 
   // The named handler is removed by closeChatElementFullView with the same function identity.

@@ -156,7 +156,7 @@ export function fill({ body, close, people, client }) {
     from.disabled = true;
     try { await work(); } catch { actionError.textContent = 'That didn\'t work. Try again.'; } finally { from.disabled = false; }
   };
-  const leave = button('Leave chat', (event) => { requestTouchVibration(event); void act(leave, () => leaveChat(session)); }, 'btn btn-danger people-leave');
+  const leave = button('Leave chat', (event) => { requestTouchVibration(event); void act(leave, () => leaveChat(session, leave)); }, 'btn btn-danger people-leave');
   inside.append(count, persons, leave, actionError);
   const drawn = new Map();
   function personRow(person) {
@@ -166,7 +166,7 @@ export function fill({ body, close, people, client }) {
     if (people.data.access?.can_remove === true && person.role !== 'owner') {
       const remove = button('Remove', async (event) => {
         requestTouchVibration(event);
-        if (!await confirmDialog({ title: `Remove ${person.display_name}?`, approveLabel: 'Remove', danger: true,
+        if (!await confirmDialog({ title: `Remove ${person.display_name}?`, approveLabel: 'Remove', danger: true, from: remove,
           text: `They lose access to this chat and their unfinished requests stop. All open links are turned off, so ${person.display_name} needs a new one.` })) return;
         void act(remove, async () => { await client.removePerson(session, person.user_id); await people.refresh().catch(() => {}); });
       }, 'btn btn-sm');

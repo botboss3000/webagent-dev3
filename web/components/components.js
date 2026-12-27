@@ -77,7 +77,7 @@ export const components = [
     css: 'popover/popover.css',
     js: 'popover/popover.js',
     group: 'block',
-    options: 'Above, below or at the pointer; width; start or end aligned',
+    options: 'Above, below or at the pointer; width; start or end aligned; from (whose look: a chat\'s or the app\'s)',
   },
   {
     id: 'tooltip',
@@ -156,7 +156,7 @@ export const components = [
     css: 'confirm-dialog/confirm-dialog.css',
     js: 'confirm-dialog/confirm-dialog.js',
     group: 'block',
-    options: 'Yes or no, one text answer, or several choices; red for deleting',
+    options: 'Yes or no, one text answer, or several choices; red for deleting; from (the button that asks: in a chat, the dialog takes its look)',
   },
   {
     id: 'drawer-swipe',

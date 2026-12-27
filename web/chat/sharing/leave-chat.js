@@ -3,17 +3,20 @@
 // saved copy, empties a chat still showing it and opens All sessions, which says so (pages/sessions).
 
 import { api } from '../../shell/api.js';
+import { backSettled } from '../../shell/history-back.js';
 import { confirmDialog } from '../../components/confirm-dialog/confirm-dialog.js';
 import { forgetConversation } from '../core/conversation-cache.js';
 
-/** Asks, then leaves the chat `id`. Resolves false when the person stays; throws when it failed. */
-export async function leaveChat(id) {
-  if (!await confirmDialog({ title: 'Leave this chat?', text: 'You lose access and your unfinished requests stop. You need a link to come back.', approveLabel: 'Leave', danger: true })) return false;
+/** Asks, then leaves the chat `id`; the question takes the look of `from`, where it was asked. Resolves false when the person stays; throws when it failed. */
+export async function leaveChat(id, from = null) {
+  if (!await confirmDialog({ title: 'Leave this chat?', text: 'You lose access and your unfinished requests stop. You need a link to come back.', approveLabel: 'Leave', danger: true, from })) return false;
   const me = await api('/auth/me');
   const user = me.user_id || me.user;
   await api(`/sessions/${encodeURIComponent(id)}/people/${encodeURIComponent(user)}`, 'DELETE');
   await forgetConversation(user, id).catch(() => {});
   for (const host of document.querySelectorAll('[data-chat-mount]')) if (host.dataset.session === id) await host.attachChat?.(null);
+  // The People panel closed with the chat; its history step back must not undo the page change below.
+  await backSettled();
   // Read by the All sessions page now, or when it opens.
   window.__webagentLeftChat = true;
   window.location.hash = '#/sessions';

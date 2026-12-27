@@ -546,11 +546,20 @@ Each group takes `tone.shift` (−0.3–0.3), `color`, `ink`, `shape` and `font`
   (half the height of one line, or of the controls inside), never the panel radius.
 - **Layers.** Outside `common` only `shape` keys may change: colours and fonts are the same in every
   layout for an agent.
-- **Meaning colours** (danger, success, warning) are not configurable.
-- **Panels outside the chat.** A panel appended to `<body>` (popover, dialog, chip popup) while the
-  person was using a chat copies that chat's `--ap-*` values and its scope attribute, so it matches;
-  the same shared component elsewhere keeps the app's look. `#app-notifications` takes the look
-  whenever it is applied.
+- **Meaning colours** (danger, success, warning) are not configurable. On a coloured panel the danger
+  red keeps its hue and turns lighter or darker with the panel, so a delete button stays readable.
+- **Panels outside the chat.** A panel on `<body>` (popover, dialog, chip popup, dropdown list, help
+  bubble) takes the look of what opened it: its opener calls `wearLook(panel, opener, kind)`
+  (`web/components/appearance/panel-look.js`), which copies the chat's `--ap-*` values and its scope
+  attribute when the opener is inside a chat, or inside a panel that already wears a chat's look, and
+  leaves the app's look otherwise. `kind` (`data-panel`) says how it is painted: `popup` (colour,
+  border, corners, shadow), `sheet` (colour and one line on its open side), `small` (colour only).
+  The shared popover, dialog, dropdown and help bubble call it themselves; a dialog needs its `from`
+  option, the button or panel that asks. Panels already open follow a changed look or theme.
+  `#app-notifications` takes a mounted chat's look whenever it is applied, never that of a sample on
+  the Components page. Tests: `web/components/appearance/chat-look.browser.test.mjs`;
+  `web/components/appearance/panel-look.test.mjs` refuses a chat or shared file that puts a panel on
+  `<body>` without saying whose look it takes.
 - **How it paints.** The resolver writes `--ap-misc-{fill,border,shadow,backdrop,radius,ink}`,
   `--ap-radius-inner`, `--ap-composer-radius`, `--ap-{composer,controls,send,agent,user}-{fill,ink}`,
   `--accent` and `--font-sans` on the chat host, and one `<style id="ap-look-…">` scoped by

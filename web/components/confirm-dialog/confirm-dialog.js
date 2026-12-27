@@ -1,9 +1,12 @@
 // A modal question with Cancel and one approving button. Focus starts on Cancel, so an Enter still
 // held from the field behind it cannot approve.
 
+import { wearLook } from '../appearance/panel-look.js';
+
 /** Shows the dialog; resolves true when approved, false on Cancel, Escape or a page change.
  *  `text` may hold paragraphs separated by an empty line; `danger` makes the approving button red; `cancelLabel: null`
- *  leaves one button, for a message with nothing to refuse. */
+ *  leaves one button, for a message with nothing to refuse. `from` is the button or panel that asks: from
+ *  inside a chat the dialog takes that chat's look, else the app's. */
 export async function confirmDialog(options) {
   return (await show(options)) !== null;
 }
@@ -16,13 +19,13 @@ export function promptDialog({ label, value = '', type = 'text', ...options }) {
 }
 
 /** The same dialog with several answers, `choices` as [label, value] pairs with the main one first; resolves
- *  the chosen value, or null when refused. `className` adds a class, such as one a chat's look paints. */
+ *  the chosen value, or null when refused. `className` adds a class, such as one that sets its width. */
 export function choiceDialog(options) {
   return show(options);
 }
 
 // Resolves null when refused, else the field's text or the chosen value.
-function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false, field = null, choices = [[approveLabel, 'approve']], className = '' }) {
+function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Cancel', danger = false, field = null, choices = [[approveLabel, 'approve']], className = '', from = null }) {
   return new Promise((resolve) => {
     const dialog = document.createElement('dialog');
     dialog.className = ('confirm-dialog ' + className).trim();
@@ -73,6 +76,7 @@ function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Canc
       dialog.remove();
       resolve(dialog.returnValue ? (input ? input.value.trim() : dialog.returnValue) : null);
     }, { once: true });
+    wearLook(dialog, from, 'popup');
     document.body.append(dialog);
     dialog.showModal();
     (input || actions.firstElementChild).focus();

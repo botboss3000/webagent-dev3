@@ -7,6 +7,7 @@
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createExpandList} from '../../components/expand-list/expand-list.js';
 import {idlePaused} from '../core/idle-pause.js';
+import {wearLook} from '../../components/appearance/panel-look.js';
 
 // 'parked': built, and waiting for its build audit.
 const ACTIVE = ['queued','running','needs_decision','parked'];
@@ -276,7 +277,7 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
   /** Places a body-mounted popup under the chip; phone widths get a full-width panel (CSS). */
   function show(node) {
     if (host) { close(); popup = node; host.replaceChildren(node); draw(); return; }
-    close(); popup = node; document.body.append(node); chip.setAttribute('aria-expanded', 'true');
+    close(); popup = node; wearLook(node, chip, 'popup'); document.body.append(node); chip.setAttribute('aria-expanded', 'true');
     const r = chip.getBoundingClientRect();
     node.style.top = (r.bottom + 4) + 'px';
     if (!matchMedia('(max-width: 600px)').matches) node.style.left = Math.max(4, Math.min(r.left, innerWidth - node.offsetWidth - 8)) + 'px';
@@ -335,6 +336,7 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
 
   /** A menu over the host's list, at its top right; any press outside it closes it. */
   function float(box) {
+    wearLook(box, host, 'popup');
     document.body.append(box);
     const r = host.getBoundingClientRect();
     box.style.top = (r.top + 8) + 'px';

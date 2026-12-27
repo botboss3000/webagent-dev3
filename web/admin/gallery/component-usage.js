@@ -10,6 +10,9 @@ export const ENTRY_FILES = [
   '/web/landing/landing.html', '/web/pages/webhook-setup/setup.js',
 ];
 
+/** The address the server gives a file at: the app's own page is served only as /app. */
+export const servedAt = (path) => (path === '/web/index.html' ? '/app' : path);
+
 // Never read: libraries, tests, and the inventory with the pages that draw it, which name every
 // component without using one.
 const SKIPPED = /^\/web\/(vendor|admin\/gallery|admin\/pages\/components|chat\/lab)\/|\/components\/components\.js$|\.test\./;

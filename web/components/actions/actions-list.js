@@ -67,7 +67,7 @@ export function renderActions(box, actions, {resolve, changed = () => {}, showSe
         button.onclick = async event => {
           requestTouchVibration(event);
           const question = state === 'completed' ? {title: 'Mark this action done?', text: 'The agent will treat it as finished and not repeat it.'} : {title: 'Mark this action failed?', text: 'The agent may then try it again.'};
-          if (!await confirmDialog({...question, approveLabel: label})) return;
+          if (!await confirmDialog({...question, approveLabel: label, from: button})) return;
           for (const b of buttons.querySelectorAll('button')) b.disabled = true;
           try { await resolve(action.id, state, action); changed(); }
           catch (error) { host.append(el('p', 'actions-error', error.message)); for (const b of buttons.querySelectorAll('button')) b.disabled = false; }

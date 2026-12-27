@@ -4,6 +4,7 @@
 // done or failed after checking its real outcome. Others see the list read-only.
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {renderActions} from '../../components/actions/actions-list.js';
+import {wearLook} from '../../components/appearance/panel-look.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 
@@ -23,7 +24,7 @@ export function createActionsChip({session = () => '', request, canResolve = () 
     renderActions(box, actions, {changed: refresh,
       resolve: canResolve() ? (id, state) => request(path() + '/' + encodeURIComponent(id) + '/resolve', 'POST', {state}) : null});
     if (host) { popup = box; host.replaceChildren(box); return; }
-    popup?.remove(); popup = box; document.body.append(box); chip.setAttribute('aria-expanded', 'true');
+    popup?.remove(); popup = box; wearLook(box, chip, 'popup'); document.body.append(box); chip.setAttribute('aria-expanded', 'true');
     const r = chip.getBoundingClientRect();
     box.style.top = (r.bottom + 4) + 'px';
     if (!matchMedia('(max-width: 600px)').matches) box.style.left = Math.max(4, Math.min(r.left, innerWidth - box.offsetWidth - 8)) + 'px';

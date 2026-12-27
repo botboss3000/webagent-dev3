@@ -141,7 +141,7 @@ export function fill({ body, close, people, client }) {
     }, 'btn btn-sm');
     buttons.append(copyRow, button('Turn off', async (event) => {
       requestTouchVibration(event);
-      if (!await confirmDialog({ title: 'Turn off this link?', text: 'People who already joined stay in the chat.', approveLabel: 'Turn off', danger: true })) return;
+      if (!await confirmDialog({ title: 'Turn off this link?', text: 'People who already joined stay in the chat.', approveLabel: 'Turn off', danger: true, from: list })) return;
       void act(async () => {
         await client.revokeInvite(session, link.id, { client_request_id: crypto.randomUUID() });
         await people.refresh().catch(() => {});
@@ -176,7 +176,7 @@ export function fill({ body, close, people, client }) {
     othersError.textContent = '';
     try {
       const theirs = (people.data?.invitations || []).some((link) => !link.mine && link.state === 'open');
-      if (!allowed && theirs && !await confirmDialog({ title: 'Joined people can invite too', text: 'Links made by others stop working.', approveLabel: 'Turn off', danger: true })) { allow.setValue(true); return; }
+      if (!allowed && theirs && !await confirmDialog({ title: 'Joined people can invite too', text: 'Links made by others stop working.', approveLabel: 'Turn off', danger: true, from: list })) { allow.setValue(true); return; }
       await client.peopleInvite(session, { allowed, expected_revision: people.data?.people?.revision || 0 });
       await people.refresh().catch(() => {});
     } catch {

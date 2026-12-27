@@ -7,12 +7,13 @@
 // Borders are the fill moved a further theme.border_shift. `auto` ink is pure CSS: black on a
 // light fill, white on a dark one, judged on the painted colour.
 //
-// Panels opened outside the chat (popovers, dialogs, chip popups appended to <body>) take the
-// look of the chat the person was interacting with: see adoptPortal below.
+// Panels on <body> that the chat opens (popovers, dialogs, chip popups) take its look from the
+// code that opens them: see panel-look.js. The rules below paint them by kind.
 
 import { isLightTheme } from '../chat-config/chat-config.js';
 import { fontStack } from './fonts.js';
 import { imageStyles, shadowList } from './appearance.js';
+import { LOOK_VARS, copyLook } from './panel-look.js';
 
 const TONES = {
   page: '--bg-0', elev: '--bg-elev', tint: '--bg-tint', tint_2: '--bg-tint-2',
@@ -22,18 +23,20 @@ const TONES = {
 
 const DEFAULT_BORDER_SHIFT = 0.08;
 
-// Selectors per group. misc lists the panel roots that paint from --ap-misc-* (task 1a/1b).
+// Selectors per group. misc lists the panel roots that paint from --ap-misc-*: the parts inside the
+// chat by class, the panels it opens by the kind they were given.
 const COMPOSER = '.composer-surface';
 const CONTROLS = '.composer-btn';
 const SEND = '.composer-btn-send';
 const BUBBLES = { agent: '.bubble-agent', user: '.bubble-user' };
-const MISC = ['.popover', '.chat-action', '.sub-chip-menu', '.session-dropdown-menu', '.chat-activity-panel',
-  '.chat-activity-bar', '.chat-zoom-chip', '.message-full-view', '.message-confirm', '.v3-shared-chat-panel',
-  '.notice-card', '.wa-confirm-panel', '#chat-sub-header .sub-chip', '.chat-shelf'].join(',');
+const MISC = ['[data-panel]', '.chat-action', '.sub-chip-menu', '.chat-activity-panel',
+  '.chat-activity-bar', '.chat-zoom-chip', '.v3-shared-chat-panel',
+  '.notice-card', '#chat-sub-header .sub-chip', '.chat-shelf'].join(',');
 // The panels the chat opens. Floating pop-ups take the panel shadow; sheets sit against a screen
 // edge, so they keep the colour and a line on their open side but no shadow.
-const POPOVERS = ['.popover', '.sub-chip-menu', '.session-dropdown-menu', '.message-confirm', '.wa-confirm-panel'].join(',');
-const SHEETS = ['.chat-shelf', '.message-full-view', '.v3-shared-chat-panel'].join(',');
+const POPOVERS = ['[data-panel="popup"]', '.sub-chip-menu'].join(',');
+const SHEETS = ['[data-panel="sheet"]', '.chat-shelf', '.v3-shared-chat-panel'].join(',');
+const SMALL = '[data-panel="small"]';
 // The panels misc.image is painted on: everything roomy enough to show a picture, not the small chips.
 const PICTURED = [POPOVERS, SHEETS, '.chat-action', '.notice-card', '.chat-activity-panel'].join(',');
 // A panel colour is one small step from the theme base unless misc.tone.shift says otherwise.
@@ -41,11 +44,6 @@ const PANEL_SHIFT = 0.04;
 // The agent card's shadows, reused on pop-ups at this size so a hard offset stays in proportion.
 const FRAME_SHADOW_SCALE = 0.6;
 const ACTIVE = '[aria-pressed="true"],[aria-selected="true"],[aria-checked="true"]';
-
-// Every property this module writes, so a later apply (or a portal copy) can clear and copy them.
-const VARS = ['--accent', '--font-sans', '--bubble-radius', '--ap-composer-radius', '--ap-radius-inner',
-  ...['misc', 'composer', 'controls', 'send', 'agent', 'user'].flatMap((g) => [`--ap-${g}-fill`, `--ap-${g}-ink`]),
-  '--ap-misc-border', '--ap-misc-shadow', '--ap-misc-backdrop', '--ap-misc-radius', '--ap-misc-border-width'];
 
 const isObject = (value) => Boolean(value) && typeof value === 'object' && !Array.isArray(value);
 const num = (value) => (typeof value === 'number' && Number.isFinite(value) ? value : null);
@@ -132,6 +130,8 @@ const PANEL_TOKENS = [
   '--fg-4: color-mix(in oklab, var(--ap-misc-ink) 44%, var(--ap-misc-fill))',
   '--border: var(--ap-misc-border)', '--border-soft: var(--ap-misc-border)', '--border-strong: var(--ap-misc-border)',
   '--accent-soft: color-mix(in oklab, var(--accent) 16%, var(--ap-misc-fill))',
+  // The delete red keeps its hue but follows the panel: light on a dark one, dark on a light one.
+  '--danger: oklch(from var(--ap-misc-fill) clamp(0.52, (0.62 - l) * 1000, 0.76) 0.17 25)',
 ].join('; ');
 
 const INK_TOKENS = PANEL_TOKENS.split('; ').filter((token) => token.startsWith('--fg-')).join('; ');
@@ -148,7 +148,7 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
   const scope = `[data-ap-look="${host.dataset.apLook}"]`;
   host._chatLook = appearance || null;
   host._chatFrame = frame || null;
-  for (const name of VARS) host.style.removeProperty(name);
+  for (const name of LOOK_VARS) host.style.removeProperty(name);
   const set = (name, value) => { if (value !== null && value !== undefined && value !== '') host.style.setProperty(name, value); };
   const rules = [];
   const rule = (selector, body) => rules.push(`:is(${scope} :is(${selector}), :is(${selector})${scope}) { ${body} }`);
@@ -191,7 +191,7 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
   // dark card in the light theme stays readable.
   if (miscPaint.ink) rule(MISC, `${miscPaint.fill ? INK_TOKENS + '; ' : ''}color: var(--ap-misc-ink);`);
   if (miscPaint.fill) {
-    rule(`${POPOVERS},${SHEETS}`, `${PANEL_TOKENS}; background-color: var(--ap-misc-fill) !important; color: var(--ap-misc-ink);`);
+    rule(`${POPOVERS},${SHEETS},${SMALL}`, `${PANEL_TOKENS}; background-color: var(--ap-misc-fill) !important; color: var(--ap-misc-ink);`);
     const line = 'var(--ap-misc-border-width, var(--border-width, 1px)) solid var(--ap-misc-border)';
     rule(POPOVERS, `border: ${line} !important; border-radius: var(--ap-misc-radius, 20px) !important; box-shadow: var(--ap-misc-shadow, none) !important;`);
     rule(SHEETS, `border-inline-start: ${line} !important; box-shadow: none !important;`);
@@ -266,40 +266,10 @@ export function applyChatLook(host, appearance, frame = host?._chatFrame) {
     document.head.append(sheet);
   }
   sheet.textContent = rules.join('\n');
-  // The shared notification area belongs to the chat: it takes the look whenever it is applied.
-  const notices = document.getElementById('app-notifications');
+  // The shared notification area belongs to the open chat: it takes a mounted chat's look, never a
+  // sample's (the Components page draws panels in a made-up agent's colours).
+  const notices = host.dataset.chatMount ? document.getElementById('app-notifications') : null;
   if (notices) copyLook(host, notices);
-  watchPortals();
-}
-
-function copyLook(host, element) {
-  element.dataset.apLook = host.dataset.apLook;
-  for (const name of VARS) {
-    const value = host.style.getPropertyValue(name);
-    if (value) element.style.setProperty(name, value);
-    else element.style.removeProperty(name);
-  }
-}
-
-let watching = false;
-let lastTarget = null;
-
-/* A panel appended to <body> while the person was using a chat takes that chat's look, so
-   popovers, dialogs and chip popups match it; the same shared panel elsewhere keeps the app look. */
-function watchPortals() {
-  if (watching || typeof MutationObserver === 'undefined') return;
-  watching = true;
-  const remember = (event) => { lastTarget = event.target instanceof Element ? event.target : null; };
-  document.addEventListener('pointerdown', remember, true);
-  document.addEventListener('focusin', remember, true);
-  document.addEventListener('keydown', remember, true);
-  new MutationObserver((records) => {
-    const host = lastTarget?.closest?.('[data-ap-look]');
-    if (!host || !host.isConnected) return;
-    for (const record of records) {
-      for (const node of record.addedNodes) {
-        if (node instanceof HTMLElement && !node.dataset.apLook && !node.dataset.chatMount) copyLook(host, node);
-      }
-    }
-  }).observe(document.body, { childList: true });
+  // Panels open now follow a changed look or theme.
+  for (const panel of document.querySelectorAll(scope)) if (panel !== host) copyLook(host, panel);
 }

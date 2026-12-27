@@ -5,6 +5,7 @@ import {toolFailure,tokenCount,limitsText} from '../../core/activity.js';
 import {lineCount} from '../mini-transcript/rows.js';
 import {pushBackHandler} from '../../../shell/history-back.js';
 import {PHASE} from '../../controls/session-dropdown/row.js';
+import {wearLook} from '../../../components/appearance/panel-look.js';
 /** Compact group label: nonzero counts, any extra parts (such as sub-agent notices), then status. */
 export function activityLabel(group,{error='',extra=[]}={}) {
     // Summarize nonzero category counts without changing the underlying journal rows.
@@ -123,7 +124,7 @@ function showPop(chip,file) {
     const more=document.createElement('div');more.className='tc-line-more';
     more.textContent='… '+(file.lines.length-MAX_POP_LINES)+' more lines';lines.append(more);
   }
-  pop.replaceChildren(head,lines);pop.hidden=false;
+  wearLook(pop,chip,'small');pop.replaceChildren(head,lines);pop.hidden=false;
   popAnchor=chip;chip.setAttribute('aria-expanded','true');chip.setAttribute('aria-describedby',pop.id);
   const box=chip.getBoundingClientRect(),width=pop.offsetWidth,height=pop.offsetHeight;
   let top=box.bottom+6;
