@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Browser Extension builds, linking and app sites, icons, renaming in one line, and submitting to the Chrome and Firefox stores
-covers: web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
+covers: web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
 ---
 
 # Browser Extension
@@ -48,6 +48,53 @@ download's files; the install page and `build.mjs` pack the same bytes.
   field's value, and without an earlier read none are listed. Nothing seen: `no_visible_change`, which
   says it does not mean the action failed; the same action again with no change adds `repeated`.
   Still changing at the cap: `still_changing`.
+
+## New tabs and page dialogs (0.9.0)
+
+- A tab that an agent tab opens while the agent's click, typing or key runs there (a link with
+  `target=_blank`, `window.open`) becomes the agent's, never one opened at another time or during the
+  person's take-over, and never one the person opens. Each such tab is tied to that one action and its
+  chat: the action's own result reports it, or, when its address comes later, the next result of the
+  same chat only (no chat, no report). A take-over drops every tab still waiting for its address, and
+  an action that fails ends its window all the same. In Chrome a click, typing or key first makes the
+  tab its window's shown tab when it is not (the window is not focused), because Chrome names the
+  shown tab as a new tab's opener. This happens before aiming, so a page that changes when shown is
+  aimed at as it is then. Firefox names the right opener and does not do this (on Android it would
+  pull the agent's tab over the person's). It joins only once its address is known (a popup
+  starting at `about:blank` is decided when it gets one, up to a minute), on a listed, agreed site
+  that is not forbidden (`newTabVerdict` in `guard.js`); every action checks it again as any agent tab.
+  Otherwise it stays open as the person's (it may be their sign-in or payment window), is never closed
+  and is reported with its host only. The result lists it in `new_tabs` (`adopted`, and `current: true`
+  when it became the current tab). For another owner's agent (`confined`) it is recorded with that
+  agent's tabs, never the person's own agents' current tab; the server pins such a chat to tabs its
+  own `open` returned, so it cannot act in that tab yet (Planned with lane B: the server records
+  `new_tabs`).
+- Chrome: a tab in the agent's group window joins the group; one in another window (a popup window)
+  stays there, recorded as the agent's, since grouping would move it (input to a just-moved tab can
+  arrive late enough to look like the person's take-over). Once the person moves it to another window
+  or into a group it is theirs again. A tab left to the person that the browser put in the agent's
+  group is taken out of it. Firefox gives a popup window no opener tab,
+  so it is never adopted; the result says the page opened one (counted by `dialogs.js`'s
+  `window.open` wrapper).
+- Dialogs in an agent tab are answered by the extension, never during the person's take-over (those
+  stay for them): an alert is closed, a confirm or prompt cancelled, and "leave this page?" answered by
+  staying, with a note on how to go elsewhere. Accepting a confirm waits for lane B's risky-click
+  check. Results (and reads) list them in `dialogs` (`type`, the page's text up to 300 characters,
+  `answered`). The text is shown only when the dialog came from a site this call may use and was
+  agreed to (`shownDialogs` in `guard.js`; the tab may have passed through another site since), the
+  kind and answer otherwise. Chrome answers through
+  `Page.handleJavaScriptDialog` in attached (agent) tabs. A page that loads while the person has control (they followed a link) is marked as theirs before
+  `dialogs.js` goes in, so its dialogs stay theirs too. Firefox cannot answer a real dialog:
+  `dialogs.js` in the page's own world of agent tabs on a listed, agreed site of their last call
+  replaces alert, confirm and prompt (off the list a page keeps its own dialogs, for the person, and
+  no extension script is put in it); a page can
+  call the originals it kept, or send the same event itself, which only adds its own text.
+- Known limits: in Firefox a dialog the page opens while loading, before `dialogs.js` runs, stays real;
+  the page then stops answering and the next action fails after 10 s saying so, for the person to
+  close it (while the tab still loads, the message says it may be either). `navigate` still works from
+  a page the extension's scripts do not run on (about:blank, a failed load), without the overlay. Dialogs and popup counts are
+  only read from pages where the extension's scripts already run, never by injecting them. Firefox does not ask "leave this page?" for the agent's input, which is not a real user
+  action, so the page is simply left.
 
 ## App sites
 

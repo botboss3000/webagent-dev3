@@ -4,6 +4,7 @@
 
 - Act in the chatting user's own browser, in the agent's own WebAgent window, on allowed sites only. open: new tab at url. navigate: current agent tab to url. read: the page's text and controls, each control with a ref. click/type/press need a ref from your latest read. scroll: dy pixels. tabs: list agent tabs. close: close the current agent tab.
 - click, type and press wait until the page stops changing and return `changes`: new address, title, controls that appeared (their refs work next) or went. `no_visible_change` is not a failure: read the page to check before repeating. A click on a control covered by something else (a banner, a dialog) is refused and names it: close or scroll that away first.
+- A tab the page opens from your action (a new-tab link, a popup) becomes yours and current when its site is allowed (`new_tabs`); otherwise it stays the person's and shows only its host. Page dialogs are answered for you and listed in `dialogs`: alerts closed, confirm and prompt cancelled, "leave this page?" refused (open the address in a new tab instead).
 - The user watches and can take over at any time.
 - Every action checks the tab's address at that moment. If a page leads off the site list, every action there is refused except navigate (or open) to an allowed address, and close.
 - This app's own address, loopback, private-network and Tailscale hosts and IP addresses are never opened or acted on, even when listed; a tab that ends up there can only be closed.

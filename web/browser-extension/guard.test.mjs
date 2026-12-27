@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {COMMANDS, consentRefusal, describeTab, forbiddenHost, frameRefusal, pickTab, siteAllowed, tabRefusal} from './guard.js';
+import {COMMANDS, consentRefusal, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
+  siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
 const rules = {sites: ['example.com'], blocked: APP, group: 7};
@@ -132,7 +133,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.8.0', browser);
+    assert.equal(manifest.version, '0.9.0', browser);
   }
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);
@@ -157,4 +158,104 @@ test('own agents and another owner\'s agents never share a tab', () => {
   // The confined call names its own tab (the server fills it in).
   assert.equal(pickTab(tabs, 3, 1, []).id, 3);
   assert.equal(pickTab(tabs, 9, 1, []), null);
+});
+
+test('a tab a page opens is adopted only on an allowed, agreed site; a popup waits for its address', () => {
+  const r = {sites: ['example.com'], blocked: APP};
+  assert.equal(newTabVerdict('', r), 'wait');
+  assert.equal(newTabVerdict('about:blank', r), 'wait');
+  assert.equal(newTabVerdict('https://shop.example.com/pay', r), 'adopt');
+  // A sign-in or payment window on another site stays the person's.
+  assert.equal(newTabVerdict('https://accounts.other.test/login', r), 'leave');
+  assert.equal(newTabVerdict('https://dev.webagent.live/app', {...r, sites: ['webagent.live']}), 'leave');
+  assert.equal(newTabVerdict('http://192.168.1.1/', r), 'leave');
+  assert.equal(newTabVerdict('chrome://settings', r), 'leave');
+  assert.equal(newTabVerdict('https://example.com/', {...r, consent: []}), 'leave');
+  assert.equal(newTabVerdict('https://example.com/', {...r, consent: ['example.com']}), 'adopt');
+});
+
+test('alerts are closed, confirm and prompt cancelled, and leaving a page refused; text kept short', () => {
+  assert.deepEqual(dialogAnswer('alert', 'Saved', 'https://shop.example.com/x'),
+    {accept: true, record: {type: 'alert', text: 'Saved', answered: 'closed', host: 'shop.example.com'}});
+  assert.equal(dialogAnswer('confirm', 'Delete?').accept, false);
+  assert.equal(dialogAnswer('confirm', 'Delete?').record.answered, 'cancelled');
+  assert.equal(dialogAnswer('prompt', 'Name?').accept, false);
+  const leave = dialogAnswer('beforeunload', '');
+  assert.equal(leave.accept, false);
+  assert.equal(leave.record.answered, 'stayed on the page');
+  assert.match(leave.record.note, /open the address in a new tab/);
+  assert.equal(dialogAnswer('alert', 'x'.repeat(1000)).record.text.length, 300);
+  assert.ok(COMMANDS.has('Page.handleJavaScriptDialog'));
+  // Dialogs are answered only in attached (agent) tabs and never during a take-over.
+  const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  assert.match(source, /if \(!attached\.has\(source\.tabId\) \|\| await paused\(\)\) return;/);
+  const shim = readFileSync(new URL('./dialogs.js', import.meta.url), 'utf8');
+  assert.match(shim, /if \(person\(\)\) return real\[type\]/);
+  const builds = readFileSync(new URL('./builds.js', import.meta.url), 'utf8');
+  assert.match(builds, /'dialogs\.js'/);
+});
+
+test('only a tab opened from the agent tab during its own action, outside a take-over, is a candidate', () => {
+  const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(source, /if \(!acting \|\| tab\.openerTabId !== acting\.tab\) return;/);
+  // Recorded before any wait, dropped when the person has taken over; a take-over drops them all,
+  // adoption checks again, and every action clears `acting` however it ends.
+  assert.ok(source.indexOf('candidates.set(tab.id') < source.indexOf("session.get('paused').then"));
+  assert.match(source, /if \(paused\) dropCandidates\(\);/);
+  assert.match(source.slice(source.indexOf('async function decideNewTab')), /if \(await session\.get\('paused'\)\) return null;/);
+  assert.match(source, /try \{\n    return await actIn\(args, rules\);\n  \} finally \{\n    acting = null;/);
+  // Only this action's candidates are waited for; late news goes only to the same chat.
+  assert.match(source, /c\.action === acting\?\.id/);
+  assert.match(source, /rules\.chat \? lateNews\.filter\(n => n\.chat === rules\.chat\)/);
+  // A tab left to the person is never closed.
+  const decide = source.slice(source.indexOf('async function decideNewTab'), source.indexOf('async function adoptTab'));
+  assert.doesNotMatch(decide, /tabs\.remove/);
+});
+
+test('dialog text is shown only from a site this call may use', () => {
+  const r = {sites: ['example.com'], blocked: APP};
+  const records = [dialogAnswer('alert', 'Hello', 'https://example.com/a').record,
+    dialogAnswer('confirm', 'Pay?', 'https://pay.other.test/').record,
+    dialogAnswer('alert', 'Admin', 'https://dev.webagent.live/app').record];
+  assert.deepEqual(shownDialogs(records, r), [
+    {type: 'alert', text: 'Hello', answered: 'closed'},
+    {type: 'confirm', answered: 'cancelled'},
+    {type: 'alert', answered: 'closed'}]);
+  assert.deepEqual(shownDialogs(records.slice(0, 1), {...r, consent: []}), [{type: 'alert', answered: 'closed'}]);
+});
+
+test('Firefox collects dialogs and popups without injecting scripts', () => {
+  const source = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
+  const collect = source.slice(source.indexOf('async function collect'), source.indexOf('async function settle'));
+  assert.doesNotMatch(collect, /files:/);
+  // dialogs.js (the page's own world) only where the core allows it; injecting at all only where
+  // the overlay may be.
+  assert.match(source, /if \(await pageWorldAllowed\(tabId\)\) \{\n    await chrome\.scripting\.executeScript\(\{target: \{tabId\}, files: \['dialogs\.js'\]/);
+  assert.ok(source.indexOf('if (!await mayRun(tabId))') < source.indexOf('await injectAll(tabId);\n        continue;'));
+  assert.match(source, /takePopups: async tabId => await collect\(tabId, 'takePopups'\)/);
+  assert.match(source, /await collect\(tabId, 'takeDialogs'\)/);
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(core, /if \(driver\.name === 'Firefox' && !await showsOverlay\(tabId\)\) return \[\];/);
+  assert.match(core, /acting && await showsOverlay\(acting\.tab\) \? await driver\.takePopups/);
+});
+
+test('the acted-on tab is shown before aiming, in Chrome only, never inside startWatch', () => {
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  const watch = core.slice(core.indexOf('async function startWatch'), core.indexOf('async function startWatch') + 400);
+  assert.doesNotMatch(watch, /tabs\.update/);
+  assert.match(core, /if \(driver\.name !== 'Chrome' \|\| tab\.active\) return;/);
+  assert.ok(core.indexOf("if (['click', 'type', 'press'].includes(action)) await showTab(tab);") < core.indexOf("await pointAt(tab.id, args.ref, 'Clicking '"));
+});
+
+test('a page loading during the take-over is marked before dialogs.js goes in', () => {
+  const source = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
+  const inject = source.slice(source.indexOf('const injectAll'), source.indexOf('const attached'));
+  assert.ok(inject.indexOf('await isPaused()') > -1);
+  assert.ok(inject.indexOf("overlay('user', [true])") < inject.indexOf("files: ['dialogs.js']"));
+  assert.match(source, /init\(\{showsOverlay, pageWorld, paused\}\)/);
+});
+
+test('afterAction keeps the dialogs of both page reads', () => {
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(core, /const dialogs = \[\.\.\.result\.dialogs \|\| \[\], \.\.\.again\.dialogs \|\| \[\]\];/);
 });

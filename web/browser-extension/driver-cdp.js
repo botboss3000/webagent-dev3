@@ -1,7 +1,7 @@
 // Chrome's page driver: the agent's tab is read and acted on with the debugger (DevTools
 // Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
 // from the user's own mouse and keyboard.
-import {COMMANDS} from './guard.js';
+import {COMMANDS, dialogAnswer} from './guard.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
 const WORLD = 'webagent-overlay';
@@ -15,6 +15,8 @@ const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
 const failure = message => new Error(message);
 
 const attached = new Set();
+// Dialogs answered in each tab since its last action result (A2).
+const dialogs = new Map();
 let overlaySource, probeSource;
 
 async function cdp(tabId, method, params = {}) {
@@ -303,13 +305,31 @@ async function read(tabId) {
 
 export const driver = {
   name: 'Chrome',
-  init({userSignal}) {
+  init({userSignal, paused}) {
     chrome.debugger.onDetach.addListener(source => attached.delete(source.tabId));
-    chrome.tabs.onRemoved.addListener(tabId => { attached.delete(tabId); readFrom.delete(tabId); choosing.delete(tabId); });
-    chrome.debugger.onEvent.addListener((source, method, params) => {
+    chrome.tabs.onRemoved.addListener(tabId => {
+      attached.delete(tabId); readFrom.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);
+    });
+    chrome.debugger.onEvent.addListener(async (source, method, params) => {
+      if (method === 'Page.javascriptDialogOpening') {
+        // Only the agent's own tabs are attached. During a take-over the dialog is the person's.
+        if (!attached.has(source.tabId) || await paused()) return;
+        const {accept, record} = dialogAnswer(params.type, params.message, params.url);
+        await cdp(source.tabId, 'Page.handleJavaScriptDialog', {accept}).catch(() => {});
+        dialogs.set(source.tabId, [...dialogs.get(source.tabId) || [], record].slice(-5));
+        return;
+      }
       if (method !== 'Runtime.bindingCalled' || params.name !== '__webagentUser') return;
       userSignal(source.tabId, params.payload);
     });
+  },
+  // Chrome tells the opener of every new tab, popup windows included (core.js adopts them).
+  takePopups: async () => 0,
+  // The dialogs answered in the tab since the last call, then forgotten.
+  takeDialogs(tabId) {
+    const taken = dialogs.get(tabId) || [];
+    dialogs.delete(tabId);
+    return taken;
   },
   attached: tabId => attached.has(tabId),
   attach, detach, overlay, settle, watch, changes, navigate, read, point, frameAt, click, focus, prepareType, insertText, key, scroll,

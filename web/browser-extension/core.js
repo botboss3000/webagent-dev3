@@ -9,7 +9,8 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, pickTab, siteAllowed, tabRefusal} from './guard.js';
+import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+  tabRefusal} from './guard.js';
 import {overlayLook} from './look.js';
 import {changeSummary, settleByChange} from './settle.js';
 
@@ -45,7 +46,20 @@ let driver;
 
 export function start(pageDriver) {
   driver = pageDriver;
-  driver.init({showsOverlay, userSignal});
+  driver.init({showsOverlay, pageWorld, userSignal, paused: async () => await session.get('paused') === true});
+  chrome.tabs.onCreated.addListener(noteNewTab);
+  chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (!change.url || !candidates.has(tabId) || candidates.get(tabId).action === acting?.id) return;
+    decideNewTab(tabId).then(decided => {
+      if (decided?.chat) lateNews = [...lateNews, decided].slice(-5);
+    }).catch(() => {});
+  });
+  chrome.tabs.onRemoved.addListener(async tabId => {
+    candidates.delete(tabId);
+    tabRules.delete(tabId);
+    const popups = await session.get('popups') || [];
+    if (popups.some(p => p.tab === tabId)) await session.set('popups', popups.filter(p => p.tab !== tabId));
+  });
   chrome.runtime.onMessage.addListener(onMessage);
   chrome.alarms.create('poll', {periodInMinutes: 0.5});
   chrome.alarms.onAlarm.addListener(() => poll());
@@ -257,7 +271,7 @@ async function run(link, call) {
     // The app's own hosts: those the server names, plus the one this browser is linked to.
     const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean))];
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
-      look, confined: call.confined === true})};
+      look, confined: call.confined === true, chat: call.session || null})};
   } catch (error) {
     body = {id: call.id, error: String(error.message || error), started: error.started === true};
   }
@@ -269,6 +283,16 @@ async function run(link, call) {
 // A tab as the guard sees it: without tab groups, the agent's own tabs count as its group.
 async function ownTab(tabId) {
   const tab = await chrome.tabs.get(tabId);
+  // A tab the agent's page opened in another window (a popup) counts as in the group while it
+  // stays in that window outside any group (adoptTab); moved or grouped by the person, it is theirs.
+  const popups = await session.get('popups') || [];
+  const popup = popups.find(p => p.tab === tab.id);
+  if (popup && popup.window === tab.windowId && !(tab.groupId > -1)) return {...tab, groupId: await session.get('group')};
+  if (popup) {
+    await session.set('popups', popups.filter(p => p !== popup));
+    if (GROUPS) return tab;
+    return {...tab, groupId: -1};
+  }
   if (GROUPS) return tab;
   return {...tab, groupId: (await session.get('tabs') || []).includes(tab.id) ? OWN : -1};
 }
@@ -285,6 +309,23 @@ async function showsOverlay(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !/^https?:/.test(tab.url || '') || !await isAgentTab(tabId)) return false;
   return forbiddenHost(hostOf(tab.url), [...APP_HOSTS, hostOf(link?.origin)].filter(Boolean)) === null;
+}
+
+// The rules of the last call that acted in each tab, for pageWorld.
+const tabRules = new Map();
+
+function rememberRules(tabId, rules) {
+  tabRules.set(tabId, {sites: rules.sites, blocked: rules.blocked, consent: rules.consent});
+}
+
+// Whether the extension may change the page's own script world of `tabId` (Firefox's dialogs.js
+// replaces the page's alert, confirm and prompt): only where the overlay may be and on a site the
+// last call in that tab may use and was agreed to.
+async function pageWorld(tabId) {
+  const rules = tabRules.get(tabId);
+  if (!rules || !await showsOverlay(tabId)) return false;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  return !!tab && siteAllowed(tab.url, rules.sites, rules.blocked) && !consentRefusal(tab.url, rules.sites, rules.consent);
 }
 
 // The agent's tabs: those it opened that are still in its tab group. A tab the user drags out
@@ -336,8 +377,118 @@ async function guard(tabId, action, rules) {
   return tab;
 }
 
+// ---- Tabs a page opens from the agent's tab (A2) ----------------------------------------
+
+// The agent tab a click, typing or key is acting in, from just before the input until its
+// result (cleared whatever happens: act()'s finally), with the calling chat and its rules. A tab
+// opened from it meanwhile is the result of the agent's action; any other tab, the person's own
+// included, never becomes the agent's this way.
+let acting = null;
+// Tabs opened that way, not decided yet: id -> {action, chat, rules, at}.
+const candidates = new Map();
+// Decided after the action's result was sent (a popup that found its address late): reported
+// with the next result for the same chat only, at most a few; without a chat id, not at all.
+let lateNews = [];
+const NEW_TAB_WAIT_MS = 60000;
+
+function noteNewTab(tab) {
+  if (!acting || tab.openerTabId !== acting.tab) return;
+  // Recorded at once, so the action's own result cannot miss it; dropped when the person has
+  // taken over.
+  candidates.set(tab.id, {action: acting.id, chat: acting.chat, rules: acting.rules, at: Date.now()});
+  session.get('paused').then(paused => { if (paused) candidates.delete(tab.id); });
+}
+
+// The person's take-over ends every pending adoption: what opens now is theirs.
+function dropCandidates() {
+  candidates.clear();
+  acting = null;
+}
+
+// Adopt the candidate when its address is known and allowed; otherwise leave it as the
+// person's, open, and report only its host. Null while it still has no address, or when the
+// person has taken over meanwhile (then it is simply theirs).
+async function decideNewTab(tabId) {
+  const candidate = candidates.get(tabId);
+  if (!candidate) return null;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab) { candidates.delete(tabId); return null; }
+  const url = tab.pendingUrl || tab.url || '';
+  const verdict = newTabVerdict(url, candidate.rules);
+  if (verdict === 'wait') {
+    if (Date.now() - candidate.at > NEW_TAB_WAIT_MS) candidates.delete(tabId);
+    return null;
+  }
+  candidates.delete(tabId);
+  if (await session.get('paused')) return null;
+  const {chat, rules} = candidate;
+  if (verdict === 'adopt' && await adoptTab(tab, rules.confined)) {
+    rememberRules(tab.id, rules);
+    const news = {...describeTab(await ownTab(tabId), await context(rules)), adopted: true,
+      ...(rules.confined ? {} : {current: true})};
+    return {news, chat};
+  }
+  // The browser may have put it in the agent's purple group by itself; the group would tell the
+  // person it is the agent's.
+  const group = await session.get('group');
+  if (GROUPS && group != null && tab.groupId === group) await chrome.tabs.ungroup(tabId).catch(() => {});
+  const news = {tab: tabId, host: hostOf(url) || null, adopted: false,
+    note: verdict === 'adopt'
+      ? "A page the agent acted on opened this tab, but it could not join the agent's tabs; it stays open as the person's"
+      : "A page the agent acted on opened this tab on a site the agent may not use; it stays open as the person's"};
+  return {news, chat};
+}
+
+// Into the agent's tab group when it opened in the group's window. A tab in another window (a
+// popup window) is not grouped: grouping would move it into the group's window, away from where
+// the page expects it, and input sent to a tab just moved between windows can arrive late enough
+// to look like the person's. It stays there, recorded with its window: it stops being the
+// agent's when the person moves it to another window or into a group (ownTab).
+async function adoptTab(tab, confined) {
+  const group = await session.get('group');
+  if (group == null) return false;
+  const groupWindow = GROUPS ? (await chrome.tabGroups.get(group).catch(() => null))?.windowId : null;
+  if (GROUPS && groupWindow === tab.windowId) {
+    try { await chrome.tabs.group({tabIds: [tab.id], groupId: group}); } catch { return false; }
+  } else if (GROUPS) {
+    await session.set('popups', [...await session.get('popups') || [], {tab: tab.id, window: tab.windowId}]);
+  }
+  if (confined) await session.set('confinedTabs', [...await session.get('confinedTabs') || [], tab.id]);
+  await session.set('tabs', [...(await agentTabs()).map(t => t.id), tab.id]);
+  if (!confined) await session.set('current', tab.id);
+  return true;
+}
+
+// The new tabs this action's page opened, waiting a little for a popup to get its address, plus
+// those decided late since this chat's last result. Other actions' candidates are not touched.
+async function newTabs(rules) {
+  const found = [];
+  const mine = () => [...candidates].filter(([, c]) => c.action === acting?.id).map(([id]) => id);
+  const until = Date.now() + 2000;
+  for (;;) {
+    for (const id of mine()) {
+      const decided = await decideNewTab(id);
+      if (decided) found.push(decided.news);
+    }
+    if (!mine().length || Date.now() > until) break;
+    await sleep(200);
+  }
+  // Firefox: popup windows the page opened that no new tab above accounts for; asked only where
+  // the extension's scripts may be (never injected just to ask).
+  const popups = acting && await showsOverlay(acting.tab) ? await driver.takePopups(acting.tab) - found.length : 0;
+  for (let i = 0; i < popups; i += 1) {
+    found.push({adopted: false, note: "The page opened a popup window; Firefox does not say which tab opened it, so the agent does not use it, and it stays open as the person's"});
+  }
+  const late = rules.chat ? lateNews.filter(n => n.chat === rules.chat).map(n => n.news) : [];
+  lateNews = lateNews.filter(n => n.chat !== rules.chat);
+  return [...late, ...found];
+}
+
 async function openTab(url, agent, confined = false) {
-  const tabs = await agentTabs();
+  // New tabs go beside the agent's tabs in a normal window, not into a popup it adopted.
+  const popups = (await session.get('popups') || []).map(p => p.tab);
+  const all = await agentTabs();
+  const tabs = all.filter(t => !popups.includes(t.id));
   let tab;
   if (tabs.length || typeof chrome.windows?.create !== 'function') {
     tab = await chrome.tabs.create({...(tabs[0] && chrome.windows ? {windowId: tabs[0].windowId} : {}), url, active: true});
@@ -363,7 +514,7 @@ async function openTab(url, agent, confined = false) {
     await session.set('group', OWN);
   }
   if (confined) await session.set('confinedTabs', [...await session.get('confinedTabs') || [], tab.id]);
-  await session.set('tabs', [...tabs.map(t => t.id), tab.id]);
+  await session.set('tabs', [...all.map(t => t.id), tab.id]);
   // A tab another owner's agent opened never becomes the current tab of the person's own agents.
   if (!confined) await session.set('current', tab.id);
   return tab;
@@ -376,10 +527,11 @@ async function userSignal(tabId, payload) {
 }
 
 async function setPaused(paused) {
+  if (paused) dropCandidates();
   await session.set('paused', paused);
-  for (const tab of await agentTabs()) {
-    if (driver.attached(tab.id)) await driver.overlay(tab.id, 'user', paused).catch(() => {});
-  }
+  // All tabs at once: one stuck on a dialog (Firefox) must not hold back the others' marking.
+  await Promise.all((await agentTabs()).filter(tab => driver.attached(tab.id))
+    .map(tab => driver.overlay(tab.id, 'user', paused).catch(() => {})));
 }
 
 // Draws the overlay as the working agent. A new page starts with the plain overlay, so this
@@ -388,10 +540,20 @@ async function dress(tabId, look) {
   if (driver.attached(tabId) && await showsOverlay(tabId)) await driver.overlay(tabId, 'agent', look).catch(() => {});
 }
 
+// Dialogs the extension answered in this tab since the last result, the page's text only from a
+// site this call may use (shownDialogs). Firefox's are asked for only where its scripts may be.
+async function answeredDialogs(tabId, rules) {
+  if (driver.name === 'Firefox' && !await showsOverlay(tabId)) return [];
+  return shownDialogs(await driver.takeDialogs(tabId), rules);
+}
+
 // The tab after an action; one that has left the list shows only its host.
 async function page(tabId, rules) {
   await dress(tabId, rules.look);
-  return describeTab(await ownTab(tabId), await context(rules));
+  const shown = describeTab(await ownTab(tabId), await context(rules));
+  const dialogs = await answeredDialogs(tabId, rules);
+  if (dialogs.length) shown.dialogs = dialogs;
+  return shown;
 }
 
 // A click that would not reach the control is refused before any input. The names come from
@@ -453,29 +615,48 @@ async function afterAction(tabId, rules, before, what, typing = false) {
     try {
       const {names} = await driver.read(tabId);
       const again = await page(tabId, rules);
+      // Each page() call takes the dialogs answered since the last; none is dropped.
+      const dialogs = [...result.dialogs || [], ...again.dialogs || []];
       if (!again.not_allowed && again.url === result.url) {
         labels.set(tabId, names);
         after = {...after, controls: [...names]};
+        if (dialogs.length) result = {...result, dialogs};
       } else {
-        result = again;
+        result = dialogs.length ? {...again, dialogs} : again;
         after = {controls: null, url: again.url, title: again.title};
       }
     } catch { /* the page is between documents: the summary keeps the address and title */ }
   }
   if (result.not_allowed) after = {controls: null, url: null, title: null, host: result.host};
   const changes = changeSummary(before, after, settled);
-  // Typed text changes a value, not the DOM: typed_into already says it arrived.
-  if (typing) delete changes.no_visible_change;
+  const opened = await newTabs(rules);
+  acting = null;
+  // Typed text changes a value, not the DOM: typed_into already says it arrived. A new tab is a
+  // change too.
+  if (typing || opened.length) delete changes.no_visible_change;
   if (changes.no_visible_change) {
     if (lastQuiet.get(tabId) === what) changes.repeated = 'This is the same action as the last one, which also showed no visible change';
     lastQuiet.set(tabId, what);
   } else {
     lastQuiet.delete(tabId);
   }
-  return {...result, changes};
+  return {...result, changes, ...(opened.length ? {new_tabs: opened} : {})};
 }
 
-async function startWatch(tabId) {
+// Chrome names a window's shown tab, not the tab whose page called window.open, as a new tab's
+// opener (tested), so a tab the page opens is tied to this action only if the tab acted on is
+// shown. Done before any aim: showing a tab can resize it and fire visibilitychange, and the aim
+// must stay the last thing before the input. Chrome only: Firefox names the right opener, and on
+// Android, where every tab shares one window, this would pull the agent's tab over the person's.
+async function showTab(tab) {
+  if (driver.name !== 'Chrome' || tab.active) return;
+  await chrome.tabs.update(tab.id, {active: true}).catch(() => {});
+  await driver.settle(tab.id);
+}
+
+async function startWatch(tabId, rules) {
+  acting = {id: crypto.randomUUID(), tab: tabId, chat: rules.chat || null,
+    rules: {sites: rules.sites, blocked: rules.blocked, consent: rules.consent, confined: rules.confined === true}};
   const tab = await chrome.tabs.get(tabId);
   if (await showsOverlay(tabId)) await driver.watch(tabId).catch(() => {});
   return {controls: seen(tabId), url: tab.url, title: tab.title};
@@ -497,7 +678,17 @@ async function read(tabId, offset = 0) {
 
 // ---- Actions ----------------------------------------------------------------------------
 
+// `acting` is cleared however an action ends, a failed input or refusal included, so no later tab
+// the person opens counts as the agent's.
 async function act(args, rules) {
+  try {
+    return await actIn(args, rules);
+  } finally {
+    acting = null;
+  }
+}
+
+async function actIn(args, rules) {
   if (await session.get('paused')) {
     throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.');
   }
@@ -516,6 +707,7 @@ async function act(args, rules) {
   if (unagreed) throw failure(unagreed);
   if (action === 'open') {
     const tab = await openTab(args.url, rules.look.name, rules.confined);
+    rememberRules(tab.id, rules);
     await driver.attach(tab.id);
     await driver.settle(tab.id);
     // A redirect to a forbidden host lets go of the tab and says so.
@@ -530,14 +722,19 @@ async function act(args, rules) {
     await chrome.tabs.remove(tab.id);
     return {closed: tab.id};
   }
+  rememberRules(tab.id, rules);
   // Before each input: the page may have moved since the check above.
   const still = () => guard(tab.id, action, rules);
   const overlay = (...call) => driver.overlay(tab.id, ...call);
   await driver.attach(tab.id);
   await dress(tab.id, rules.look);
-  await overlay('user', false);
+  if (['click', 'type', 'press'].includes(action)) await showTab(tab);
+  // Navigate also leads away from a page the extension's scripts do not run on (about:blank),
+  // where the overlay cannot be shown.
+  const shown = action === 'navigate' ? promise => promise.catch(() => {}) : promise => promise;
+  await shown(overlay('user', false));
   if (action === 'navigate') {
-    await overlay('caption', 'Opening ' + args.url);
+    await shown(overlay('caption', 'Opening ' + args.url));
     await still();
     await driver.navigate(tab.id, args.url);
     await driver.settle(tab.id);
@@ -550,7 +747,8 @@ async function act(args, rules) {
     // A page that moved during the read is not returned: it may be somewhere else now.
     const after = await still();
     if (after.url !== before.url) throw failure('The page changed while it was read; read again');
-    return text;
+    const dialogs = await answeredDialogs(tab.id, rules);
+    return dialogs.length ? {...text, dialogs} : text;
   }
   // A ref names a control of the agent's latest read of this tab, and nothing else: an older
   // read's ref may name another element now (Chrome reuses node ids across pages).
@@ -568,7 +766,7 @@ async function act(args, rules) {
     // Checked before any input reaches the page (D6).
     const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target), here.url, rules.sites);
     if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
-    const before = await startWatch(tab.id);
+    const before = await startWatch(tab.id, rules);
     try {
       await driver.click(tab.id, args.ref, target);
     } catch (error) {
@@ -582,7 +780,7 @@ async function act(args, rules) {
     // The driver focuses the control, selects what is there to replace it, and says whether
     // it is a password field (checked out of the page scripts' reach).
     const secret = await driver.prepareType(tab.id, args.ref, args.clear !== false);
-    const before = await startWatch(tab.id);
+    const before = await startWatch(tab.id, rules);
     let typed = '';
     try {
       // A few characters at a time, so the user can follow the typing.
@@ -610,7 +808,7 @@ async function act(args, rules) {
       await overlay('caption', 'Pressing ' + args.key);
     }
     await still();
-    const before = await startWatch(tab.id);
+    const before = await startWatch(tab.id, rules);
     try { await key(tab.id, args.key); } catch (error) { throw failure(String(error.message || error), true); }
     return {...await afterAction(tab.id, rules, before, `press ${args.ref} ${args.key}`), pressed: args.key};
   }

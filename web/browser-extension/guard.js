@@ -12,6 +12,9 @@ export const COMMANDS = new Set([
   'DOM.getDocument', 'DOM.scrollIntoViewIfNeeded', 'DOM.getBoxModel', 'DOM.focus', 'DOM.resolveNode',
   'DOM.getNodeForLocation', 'DOM.describeNode',
   'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
+  // Answers a dialog the page opened (driver-cdp.js does so only in an agent tab, never during
+  // a take-over).
+  'Page.handleJavaScriptDialog',
 ]);
 
 // Name suffixes that only resolve inside a private network (as the server's list).
@@ -111,4 +114,39 @@ export function pickTab(tabs, wanted, current, avoid = []) {
   const usable = tabs.filter(tab => !avoid.includes(tab.id));
   if (wanted != null) return usable.find(tab => tab.id === wanted) || null;
   return usable.find(tab => tab.id === current) || usable.at(-1) || null;
+}
+
+// What a page that a click, typing or key in an agent tab opened in a new tab becomes (A2):
+// 'wait' while it has no web address yet (a popup starts at about:blank), 'adopt' when the agent
+// may act there (on the list, not forbidden, agreed to), otherwise 'leave': the tab stays open as
+// the person's (it may be their sign-in or payment window) and only its host is reported.
+export function newTabVerdict(url, {sites, blocked, consent = null}) {
+  if (!/^https?:/i.test(String(url || ''))) return /^(about:blank)?$/.test(String(url || '')) ? 'wait' : 'leave';
+  if (!siteAllowed(url, sites, blocked)) return 'leave';
+  return consentRefusal(url, sites, consent) ? 'leave' : 'adopt';
+}
+
+// How the extension answers a page dialog in an agent tab outside a take-over: an alert is
+// closed; a confirm or prompt is cancelled (accepting one waits for the risky-click check); a
+// "leave this page?" question is answered by staying. The text is the page's, kept short.
+export const DIALOG_TEXT_LIMIT = 300;
+export function dialogAnswer(type, message, url = '') {
+  const answer = type === 'alert' ? {accept: true, answered: 'closed'}
+    : type === 'beforeunload' ? {accept: false, answered: 'stayed on the page',
+      note: 'The page asked whether to leave it; the agent never agrees, so it stayed. To go elsewhere, open the address in a new tab, or ask the person'}
+      : {accept: false, answered: 'cancelled'};
+  return {accept: answer.accept,
+    record: {type, text: String(message || '').slice(0, DIALOG_TEXT_LIMIT), answered: answer.answered,
+      ...(answer.note ? {note: answer.note} : {}), host: hostOf(url)}};
+}
+
+// The dialogs a result shows: the page's text only for a dialog from a site this call may use (a
+// tab may have passed through another site since), otherwise the kind and answer only. The host
+// is the extension's own bookkeeping and is not shown.
+export function shownDialogs(records, {sites, blocked, consent = null}) {
+  return records.map(({host, ...record}) => {
+    const url = 'https://' + (host || 'invalid.invalid') + '/';
+    const readable = host && siteAllowed(url, sites, blocked) && !consentRefusal(url, sites, consent);
+    return readable ? record : {type: record.type, answered: record.answered, ...(record.note ? {note: record.note} : {})};
+  });
 }

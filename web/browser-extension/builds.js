@@ -22,6 +22,6 @@ export const BUILDS = {
   firefox: {
     // Firefox installs the archive itself, with the manifest at its root.
     archive: 'webagent-browser-extension-firefox.xpi', folder: '',
-    files: {'manifest.json': 'manifest.firefox.json', ...same(['background.firefox.js', 'driver-dom.js', 'page.js', ...SHARED])},
+    files: {'manifest.json': 'manifest.firefox.json', ...same(['background.firefox.js', 'driver-dom.js', 'page.js', 'dialogs.js', ...SHARED])},
   },
 };

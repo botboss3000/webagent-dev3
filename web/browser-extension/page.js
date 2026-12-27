@@ -291,12 +291,29 @@
     else window.scrollBy(0, dy);
   }
 
+  // Dialogs dialogs.js answered in the page's own world, until the next result takes them. A page
+  // can send this event itself, but only its own text arrives: the same as page text.
+  let dialogs = [], popups = 0;
+  document.addEventListener('webagent-dialog', event => {
+    try {
+      const {type, message} = JSON.parse(event.detail);
+      if (['alert', 'confirm', 'prompt'].includes(type)) dialogs = [...dialogs, {type, message, url: location.href}].slice(-5);
+      if (type === 'popup') popups = Math.min(popups + 1, 5);
+    } catch { /* not ours */ }
+  });
+
   window.__webagentPage = {
     readyState: () => document.readyState,
     watch: () => window.__webagentProbe.watch(),
     changes: () => window.__webagentProbe.changes(),
     scrollY: () => scrollY,
-    overlay: (method, args) => { window.__webagentOverlay?.[method]?.(...args); },
+    overlay: (method, args) => {
+      // Marks the take-over for dialogs.js, which leaves the person's dialogs alone.
+      if (method === 'user') document.documentElement.toggleAttribute('data-webagent-user', args[0] === true);
+      window.__webagentOverlay?.[method]?.(...args);
+    },
+    takeDialogs: () => { const taken = dialogs; dialogs = []; return taken; },
+    takePopups: () => { const taken = popups; popups = 0; return taken; },
     read, point, frameAt, click, focus, prepareType, insertText, key, scroll,
   };
 })();
