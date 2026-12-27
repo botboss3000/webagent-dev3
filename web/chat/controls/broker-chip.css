@@ -1,6 +1,6 @@
 /* Broker chip (broker-chip.js): the header chip beside Spawns, its task list, task and job
    menus, and the stage card. Chip and menu rows reuse the shared .sub-chip,
-   .sub-chip-menu and .family-menu-item skins. */
+   .sub-chip-menu skin. */
 #chat-sub-header .sub-chip.chip-broker .broker-icon svg { width: 12px; height: 12px; }
 .broker-running svg { animation: broker-spin 1s linear infinite; }
 .broker-done { color: var(--success, #2e9d5b); }
@@ -9,9 +9,7 @@
 @keyframes broker-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .broker-running svg { animation: none; } }
 
-.broker-menu { min-width: 200px; }
-.broker-menu .chip-status svg, .broker-list .chip-status svg { width: 14px; height: 14px; }
-.broker-menu .broker-confirm { color: var(--danger, #d04545); }
+.broker-list .chip-status svg { width: 14px; height: 14px; }
 .broker-list.family-spawn-menu { width: min(460px, calc(100vw - 16px)); max-width: none; max-height: min(70vh, 560px); overflow-y: auto; padding-top: 6px; padding-bottom: 6px; padding-left: 6px; --wa-scroll-pad: 10px; }
 /* A card opened inside its list row: no popup frame, and the row already shows its title. */
 .broker-card.broker-card-inline { width: auto; max-height: none; overflow: visible; padding: 2px 0 6px; }

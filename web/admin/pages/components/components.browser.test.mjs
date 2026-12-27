@@ -146,19 +146,19 @@ test('the Components page opens each category as its own subpage', async () => {
       assert.equal(found.listHidden, false, 'the category list shows with no query');
       assert.equal(found.moved, 0, 'no card is a result before a query');
 
-      await page.fill('.gallery-page > .page-search .page-search-input', 'zzz-no-such-component');
+      await page.fill('.gallery-page > .page-search .search-field-input', 'zzz-no-such-component');
       found = await searchState();
       assert.equal(found.hidden, false, 'the result area shows while a query is present');
       assert.equal(found.moved, 0, 'a query matching nothing shows no container');
       assert.equal(found.status, 'No results for "zzz-no-such-component"', 'the field reports that nothing matched');
       assert.equal(found.listHidden, true, 'the category list steps aside while results show');
 
-      await page.fill('.gallery-page > .page-search .page-search-input', 'Subpage');
+      await page.fill('.gallery-page > .page-search .search-field-input', 'Subpage');
       found = await searchState();
       assert.ok(found.matches.includes('subpage-list'), 'the matching card itself is shown as the result');
       assert.ok(found.matches.every((id) => id), 'every result is a card or panel, not a category row');
 
-      await page.fill('.gallery-page > .page-search .page-search-input', '');
+      await page.fill('.gallery-page > .page-search .search-field-input', '');
       found = await searchState();
       assert.equal(found.hidden, true, 'clearing closes the results');
       assert.equal(found.moved, 0, 'clearing empties the result list');
@@ -173,14 +173,12 @@ test('the Components page opens each category as its own subpage', async () => {
       await page.waitForFunction(() => document.querySelector('.spl-detail')?.hidden === true);
       assert.equal(await page.$eval('.spl-menu', (menu) => menu.hidden), false, 'the list returns after a back press inside the opening slide');
 
-      // Building blocks: the standard ones by name, then those another block will replace.
+      // Building blocks: the standard ones by name; a finished piece built on one is a feature.
       await open('blocks', '.gallery-card');
       const blocks = await page.$$eval('.spl-detail-body .gallery-grid > *', (nodes) => nodes.map((node) => node.dataset.component || 'heading'));
-      const heading = blocks.indexOf('heading');
-      assert.ok(blocks.indexOf('card') < heading && blocks.indexOf('list') < heading && blocks.indexOf('popover') < heading, 'standard blocks come first');
-      assert.ok(blocks.indexOf('page-search') > heading && blocks.indexOf('session-menu') > heading, 'merging blocks come last');
+      for (const id of ['card', 'list', 'popover', 'config-controls', 'search-field']) assert.ok(blocks.includes(id), id + ' is a building block');
+      assert.ok(!blocks.includes('session-menu') && !blocks.includes('heading'), 'nothing waits to be merged');
       const block = (id) => page.locator(`.spl-detail-body .gallery-card[data-component="${id}"]`);
-      assert.match(await block('page-search').innerText(), /Will become part of Search field\./);
       assert.match(await block('button').innerText(), /Options: Outlined, primary/);
       // Where each is used comes from the app's own files once the cards are in view.
       await block('popover').locator('.gallery-places').waitFor();

@@ -62,7 +62,7 @@ export function fill({ body, close, people, client }) {
   // The link just made, or one the browser would not copy by itself.
   const result = node('div', 'share-result');
   result.hidden = true;
-  const field = node('input', 'share-link');
+  const field = node('input', 'ac-input ac-input-lg share-link');
   field.readOnly = true;
   field.setAttribute('aria-label', 'Link to this chat');
   field.addEventListener('focus', () => field.select());

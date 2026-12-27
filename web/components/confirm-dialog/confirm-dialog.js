@@ -44,7 +44,7 @@ function show({ title, text = '', approveLabel = 'Continue', cancelLabel = 'Canc
     let input = null;
     const row = document.createElement('label');
     if (field) {
-      input = Object.assign(document.createElement('input'), { type: field.type, value: field.value, autocomplete: 'off', spellcheck: false });
+      input = Object.assign(document.createElement('input'), { className: 'ac-input ac-input-lg', type: field.type, value: field.value, autocomplete: 'off', spellcheck: false });
       input.setAttribute('autocapitalize', 'off');
       const ready = () => { approve.disabled = !input.value.trim(); };
       input.addEventListener('input', ready);

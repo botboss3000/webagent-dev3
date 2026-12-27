@@ -31,7 +31,7 @@ export function createRecoveryDetails(run,{expanded,button,decide,code}) {
     const head=document.createElement('p');head.className='recovery-call-tool';
     const action=typeof call.arguments?.action==='string'&&call.arguments.action.length<=40?' · '+call.arguments.action:'';
     head.textContent=(identifier(call.name)||'Tool')+action;section.append(head);
-    const known=document.createElement('textarea');known.placeholder='If you know what happened, describe it here';
+    const known=document.createElement('textarea');known.className='ac-input';known.placeholder='If you know what happened, describe it here';
     known.setAttribute('aria-label',call.single?'Known action result':'Known result for '+call.call_id);section.append(known);
     const row=document.createElement('div');row.className='recovery-actions';
     const callId=call.single?undefined:call.call_id;

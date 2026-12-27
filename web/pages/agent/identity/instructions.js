@@ -26,7 +26,7 @@ export async function renderInstructions(content, request, {agentId, canManage})
     const head = el('h3', 'instr-slot-title', slot.slot_name === MAIN ? 'Main instructions' : slot.slot_name);
     if (slot.lock) head.append(el('span', 'instr-locked', ' (locked)'));
     const area = document.createElement('textarea');
-    area.className = 'instr-text';
+    area.className = 'ac-input instr-text';
     area.value = slot.content || '';
     area.maxLength = 16384;
     area.rows = slot.slot_name === MAIN ? 10 : 5;

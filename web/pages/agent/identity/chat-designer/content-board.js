@@ -74,10 +74,10 @@ export function createContentBoard({read, edit}) {
 
   function openMenu(anchor, place, id, group) {
     const all = places(read().effective, read().view, stage);
-    const menu = node('div', 'cd-move-menu');
+    const menu = node('div', 'popover-menu');
     let popover = null;
     const add = (label, act, disabled = false) => {
-      const item = press(label, 'cd-move-item', () => { popover?.close(); act(); });
+      const item = press(label, 'popover-item', () => { popover?.close(); act(); });
       item.setAttribute('role', 'menuitem');
       item.disabled = disabled;
       menu.append(item);
@@ -90,7 +90,7 @@ export function createContentBoard({read, edit}) {
       }
       add('Back to the warehouse', () => put(id, group, null), !removable(all, id, group, read().view));
     }
-    menu.append(node('div', 'cd-move-title', 'Move to'));
+    menu.append(node('div', 'popover-title', 'Move to'));
     for (const target of all) if (target !== place && target.key !== place?.key && accepts(target, id, group)) {
       const full = target.max && target.ids.length >= target.max && group !== 'launcher';
       add(nameOf(target) + (full ? ' (full)' : ''), () => put(id, group, target.key), full);

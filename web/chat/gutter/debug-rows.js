@@ -21,11 +21,9 @@ const runUrl = (message, run, tail) => `/sessions/${encodeURIComponent(message.s
 // The optional note on a report just filed: the person's own words, sent only on Add note.
 function noteForm(message, run, ctx) {
   const form = make('form', 'bubble-more-note', '');
-  const field = make('textarea', 'bubble-more-note-field', '');
+  const field = make('textarea', 'ac-input ac-input-lg bubble-more-note-field', '');
   Object.assign(field, { rows: 2, maxLength: 1000, placeholder: 'Add a note (optional)' });
   field.setAttribute('aria-label', 'Note for this report');
-  // The panel keeps presses from moving focus; this field needs it.
-  field.addEventListener('mousedown', (event) => event.stopPropagation());
   const send = make('button', 'bubble-more-note-send', 'Add note');
   send.type = 'submit';
   send.disabled = true;

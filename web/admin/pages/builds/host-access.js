@@ -121,7 +121,7 @@ export function hostAccess({redraw}) {
   const hostRules = () => ({opens: (page?.window_openers || []).includes('app'), approves: (page?.approvers || ['app', 'host']).includes('app')});
 
   function passwordInput(id) {
-    const input = el('input');
+    const input = el('input', 'ac-input ac-input-lg');
     input.type = 'password';
     input.autocomplete = 'off';
     input.id = id;
@@ -130,7 +130,7 @@ export function hostAccess({redraw}) {
     return input;
   }
   function choice(label, value, onChange) {
-    const node = el('select');
+    const node = el('select', 'ac-input');
     node.setAttribute('aria-label', label);
     for (const [seconds, text] of LIMITS) node.append(new Option(text, String(seconds)));
     node.value = String(value);

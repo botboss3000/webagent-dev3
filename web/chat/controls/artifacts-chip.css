@@ -1,6 +1,6 @@
 /* Artifacts chip (artifacts-chip.js): the header chip for what the agent produced in this
    chat, its list and the read-only artifact card. Chip and rows reuse the shared .sub-chip,
-   .sub-chip-menu and .family-menu-item skins. */
+   .sub-chip-menu skin. */
 #chat-sub-header .sub-chip.chip-artifacts .chip-status { color: var(--brand); }
 #chat-sub-header .sub-chip.chip-artifacts .chip-status svg { width: 12px; height: 12px; }
 #chat-sub-header .sub-chip.chip-artifacts:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

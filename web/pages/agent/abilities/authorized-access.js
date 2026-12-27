@@ -126,6 +126,7 @@ function grantEditor({ grant, credential, credentials, provider, agentId, reques
 function tokenForm({ credentialName, provider, request, onSaved, onCancel }) {
   const form = node('form', 'authorized-access-token');
   const input = document.createElement('input');
+  input.className = 'ac-input';
   input.type = 'password';
   input.autocomplete = 'off';
   input.required = true;

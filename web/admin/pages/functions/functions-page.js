@@ -13,7 +13,7 @@ export function mountFunctions(host) {
  for(const [key,label,min,max] of fields){
  if(key==='max_unresolved_runs'){const h=document.createElement('h3');h.textContent='More configuration';form.append(h);}
  const lab=document.createElement('label');lab.textContent=label;
- const input=document.createElement('input');input.name=key;input.type='number';input.min=min;input.max=max;input.step='1';input.required=key!=='max_active_runs';lab.append(input);form.append(lab);
+ const input=document.createElement('input');input.className='ac-input';input.name=key;input.type='number';input.min=min;input.max=max;input.step='1';input.required=key!=='max_active_runs';lab.append(input);form.append(lab);
  const help=runtimeHelp['scheduler.'+key]||runtimeHelp['tools.'+key];
  const description=document.createElement('p');description.id='runtime-help-'+key;description.textContent=help.purpose+' Used by: '+help.used+'. Takes effect: '+help.effect+'.';input.setAttribute('aria-describedby',description.id);form.append(description);
  if(key==='max_active_runs')input.placeholder='Unlimited';

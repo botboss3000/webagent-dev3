@@ -139,7 +139,7 @@ export function createExpandList({canEdit = () => false, onToggle, onRemove, onA
     }
     if (editable && onAdd) {
       const form = el('form', 'xl-add');
-      const input = el('input', 'xl-add-input'); input.type = 'text'; input.placeholder = 'Add a step'; input.maxLength = 240;
+      const input = el('input', 'ac-input xl-add-input'); input.type = 'text'; input.placeholder = 'Add a step'; input.maxLength = 240;
       input.setAttribute('aria-label', 'Add a step to ' + task.title);
       const add = el('button', 'xl-add-button', 'Add'); add.type = 'submit';
       form.onsubmit = e => { e.preventDefault(); requestTouchVibration(e); onAdd(task, input.value.trim()); };

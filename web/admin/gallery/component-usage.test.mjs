@@ -62,3 +62,29 @@ test('no file still names the row styles List replaced', async () => {
   }
   assert.deepEqual(found, [], 'use the names in web/components/list/list.css');
 });
+
+// The shared field, menu rows and search box, and the places that keep a field of their own (docs/ui-components.md, "Fields").
+const OWN_FIELDS = ['landing/', 'setup/', 'shell/sign-in/', 'browser-extension/', 'chat/lab/', 'chat/controls/', 'admin/pages/file-manager/',
+  'components/config-controls/', 'components/search-field/', 'components/expanding-composer/', 'components/control-popover-panel/',
+  'pages/agent/model/compaction-slider.css', 'components/models/model-table.css'];
+// Nothing uses these any more; the clean-up removes them, and this list with them.
+const LEFT_OVER = /agents-(textarea|input|test-input)|lv-edit-textarea|ability-search-field|agent-mock-name-input|members-credit-input|ac-model-table|build-clear-controls/;
+
+test('no page draws a text field or a menu of its own', async () => {
+  const found = [];
+  for (const name of await readdir(WEB, { recursive: true })) {
+    if (!name.endsWith('.css') || OWN_FIELDS.some((own) => name.startsWith(own))) continue;
+    const text = (await readFile(WEB + name, 'utf8')).replace(/\/\*[^]*?\*\//g, '');
+    for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+      const field = /(^|[\s>(,])(input|textarea|select)\b|-(input|field)\b|textarea/.test(selector) && !/checkbox|radio|range/.test(selector);
+      if (field && /(^|;)\s*border\s*:\s*(?!0|none)/.test(body) && /padding/.test(body) && !LEFT_OVER.test(selector)) found.push(`${name}: ${selector.trim()}`);
+    }
+  }
+  assert.deepEqual(found, [], 'use ac-input and set --field-* on the surface (web/components/config-controls/config-controls.css)');
+  const old = /\b(files-tab-menu|ac-menu-item|cd-move-item|nav-agent-menu-item|session-menu-item|family-menu-item|ac-pm-action)\b/;
+  const menus = [];
+  for (const name of await readdir(WEB, { recursive: true })) {
+    if (/\.(js|css|html)$/.test(name) && !name.includes('vendor/') && old.test(await readFile(WEB + name, 'utf8'))) menus.push(name);
+  }
+  assert.deepEqual(menus, [], 'use the popover-menu rows in web/components/popover/popover.css');
+});

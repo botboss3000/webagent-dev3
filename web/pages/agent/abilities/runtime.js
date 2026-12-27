@@ -36,7 +36,7 @@ export function guardAbove(ladder, levelId, key) {
 function numberField(spec, value) {
   const label = el('label', 'v3-runtime-field');
   label.append(el('span', null, spec.label));
-  const input = el('input');
+  const input = el('input', 'ac-input');
   input.type = 'number';
   input.name = spec.key;
   input.min = spec.min;
@@ -70,7 +70,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
   }
   const delays = el('label', 'v3-runtime-field');
   delays.append(el('span', null, 'Retry delays (seconds, up to 120 each)'));
-  const delayInput = el('input');
+  const delayInput = el('input', 'ac-input');
   delayInput.name = 'retry_delays_seconds';
   delayInput.placeholder = '2, 8';
   delayInput.value = (backup.retry_delays_seconds || []).join(', ');

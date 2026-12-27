@@ -1,12 +1,12 @@
 'use strict';
 
+import { openPopover } from '../../../components/popover/popover.js';
 import { pushBackHandler } from '../../../shell/history-back.js';
 // The shared copy falls back to a hidden textarea on plain-HTTP pages (phones on the LAN).
 export { copyText } from '../../../components/models/clipboard.js';
 export { makeCarousel } from '../../../components/carousel/carousel.js';
 
 let menu = null;
-let cleanup = null;
 let releaseBack = null;
 
 export function authHeaders() {
@@ -26,13 +26,11 @@ export function _refreshLucideIcons() {
 /** Closes the menu; keepBack leaves the back press claimed when the same menu is only repainted. */
 export function closeFloatingMenu(keepBack = false) {
   if (!keepBack && releaseBack) { const release = releaseBack; releaseBack = null; release(); }
-  cleanup?.();
-  cleanup = null;
-  menu?.remove();
+  const open = menu;
   menu = null;
-}
-function onMenuKey(event) {
-  if (event.key === 'Escape') closeFloatingMenu();
+  // The fading panel must not still count as the open menu.
+  open?.element.querySelector('#files-floating-menu')?.removeAttribute('id');
+  open?.close();
 }
 export function openFloatingMenu(items, top, left) {
   // A repaint replaces the same menu, so the claim it already holds carries over.
@@ -40,19 +38,20 @@ export function openFloatingMenu(items, top, left) {
   closeFloatingMenu(true);
   if (!claimed) releaseBack = pushBackHandler(() => { closeFloatingMenu(); return true; });
   const host = document.createElement('div');
-  host.className = 'files-tab-menu';
+  host.className = 'popover-menu';
   host.id = 'files-floating-menu';
-  host.setAttribute('role', 'menu');
   for (const item of items.filter(entry => !/production/i.test(entry.label || ''))) {
     if (item.separator) {
+      // No divider first, or after another where a left-out entry stood between them.
+      if (!host.lastElementChild || host.lastElementChild.className === 'popover-sep') continue;
       const line = document.createElement('div');
-      line.className = 'files-tab-menu-sep';
+      line.className = 'popover-sep';
       host.append(line);
       continue;
     }
     if (item.info) {
       const row = document.createElement('div');
-      row.className = 'files-tab-menu-info';
+      row.className = 'popover-text';
       if (item.id) row.id = item.id;
       row.textContent = item.label || '';
       host.append(row);
@@ -60,10 +59,11 @@ export function openFloatingMenu(items, top, left) {
     }
     if (item.field) {
       const wrap = document.createElement('div');
-      wrap.className = 'files-tab-menu-field';
+      wrap.className = 'popover-field';
       const label = document.createElement('label');
       label.textContent = item.label || '';
       const input = document.createElement('input');
+      input.className = 'ac-input';
       input.type = item.fieldType || 'text';
       input.value = item.value || '';
       input.placeholder = item.placeholder || '';
@@ -85,18 +85,18 @@ export function openFloatingMenu(items, top, left) {
     }
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'files-tab-menu-item' + (item.danger ? ' danger' : '') +
-      (item.checked ? ' checked' : '');
+    button.className = 'popover-item' + (item.danger ? ' is-danger' : '') +
+      (item.checked ? ' is-checked' : '');
     button.setAttribute('role', 'menuitem');
     button.disabled = !!item.disabled;
     if (item.title) button.title = item.title;
     const icon = document.createElement('i');
     icon.setAttribute('data-lucide', item.icon || 'circle');
-    icon.className = 'lucide-icon';
+    icon.className = 'lucide-icon popover-icon';
     const label = document.createElement('span');
     label.textContent = item.label || '';
     const check = document.createElement('span');
-    check.className = 'files-tab-menu-check';
+    check.className = 'popover-check';
     check.textContent = '✓';
     button.append(icon, label, check);
     button.addEventListener('click', event => {
@@ -106,62 +106,9 @@ export function openFloatingMenu(items, top, left) {
     });
     host.append(button);
   }
-  document.body.append(host);
-  menu = host;
-  // Cap the menu to the viewport so it scrolls inside itself instead of spilling
-  // past an edge; re-run on resize so a resized window keeps it whole.
-  const position = () => {
-    host.style.maxWidth = (window.innerWidth - 16) + 'px';
-    host.style.maxHeight = (window.innerHeight - 16) + 'px';
-    host.style.overflowY = 'auto';
-    const rect = host.getBoundingClientRect();
-    host.style.top = Math.max(8, Math.min(window.innerHeight - rect.height - 8, top)) + 'px';
-    host.style.left = Math.max(8, Math.min(window.innerWidth - rect.width - 8, left)) + 'px';
-  };
-  position();
+  const shown = openPopover({ point: { x: left, y: top }, content: host, label: 'File actions', role: 'menu', width: null, closeOnScroll: true, onClose: () => { if (menu === shown) closeFloatingMenu(); } });
+  menu = shown;
   _refreshLucideIcons();
-  // An outside press only closes the menu: its mousedown, touchend and click never
-  // reach the page, so engaging another control takes a second press. The next
-  // pointerdown ends the swallow even if no click followed (a drag).
-  const outside = event => {
-    if (host.contains(event.target)) return;
-    closeFloatingMenu();
-    if (event.type !== 'pointerdown') return;
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    const swallowed = ['mousedown', 'mouseup', 'touchend', 'click'];
-    const release = () => {
-      for (const type of swallowed) document.removeEventListener(type, eat, true);
-      document.removeEventListener('pointerdown', release, true);
-    };
-    const eat = e => {
-      e.preventDefault();
-      e.stopImmediatePropagation();
-      if (e.type === 'click') release();
-    };
-    for (const type of swallowed) document.addEventListener(type, eat, true);
-    document.addEventListener('pointerdown', release, true);
-  };
-  // Scrolling anything but the menu closes it instead of leaving it behind; a
-  // focused field inside it is exempt because a mobile keyboard scrolls the page.
-  const onScroll = event => {
-    const active = document.activeElement;
-    if (host.contains(event.target) || (active?.tagName === 'INPUT' && host.contains(active))) return;
-    closeFloatingMenu();
-  };
-  cleanup = () => {
-    document.removeEventListener('pointerdown', outside, true);
-    document.removeEventListener('scroll', onScroll, true);
-    document.removeEventListener('keydown', onMenuKey, true);
-    window.removeEventListener('resize', position);
-  };
-  queueMicrotask(() => {
-    if (menu !== host) return;
-    document.addEventListener('pointerdown', outside, true);
-    document.addEventListener('scroll', onScroll, true);
-    document.addEventListener('keydown', onMenuKey, true);
-    window.addEventListener('resize', position);
-  });
 }
 function key(primary, fallback) { return 'v3:file-manager:' + (primary || fallback); }
 export function kvRead(primary, fallback) {

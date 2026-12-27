@@ -1134,22 +1134,9 @@ body.page-full-bleed .content-body {
   outline-offset: 2px;
 }
 
-.account-feedback textarea,
-.account-feedback input[type="email"] {
-  box-sizing: border-box;
-  width: 100%;
-  padding: 8px 10px;
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--r-md);
-  background: var(--bg-tint);
-  color: var(--fg-1);
-  font: inherit;
-  font-size: 16px;
-}
 
-.account-feedback textarea {
-  min-height: 110px;
-  resize: vertical;
+.account-feedback {
+  --field-area-h: 110px;
 }
 
 .account-feedback-hint,
@@ -1206,59 +1193,15 @@ body.debug-layout #content *:hover {
 .site-chat-panel > .chat-surface { flex: 1; min-height: 0; }
 .site-chat-panel .chat-panel-head .sidebar-button { display: none; }
 
-/* The right-click / long-press menu on a sidebar agent row, above the sidebar and widgets. */
-/* A long press opens the menu without also selecting the row's or the menu's text. */
-.nav-agent-row,
-.nav-agent-menu {
+/* A long press on a sidebar agent row opens its menu without also selecting the row's text. */
+.nav-agent-row {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
   user-select: none;
 }
 .nav-agent-menu {
-  position: fixed;
-  z-index: 10001;
-  display: flex;
-  flex-direction: column;
-  min-width: 180px;
-  max-width: min(280px, calc(100vw - 8px));
-  padding: var(--space-1);
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  border-radius: var(--r-md);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
-  -webkit-tap-highlight-color: transparent;
+  max-width: 260px;
 }
-.nav-agent-menu-item {
-  min-height: 32px;
-  padding: 0 var(--space-2);
-  text-align: left;
-  color: var(--fg-1);
-  background: none;
-  border: none;
-  border-radius: var(--r-sm);
-  font: inherit;
-  cursor: pointer;
-}
-.nav-agent-menu-item:hover:not(:disabled),
-.nav-agent-menu-item:focus-visible {
-  background: var(--bg-tint);
-}
-.nav-agent-menu-item.is-danger {
-  color: var(--danger);
-}
-.nav-agent-menu-item:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-.nav-agent-menu-label {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  padding: var(--space-1) var(--space-2);
-  color: var(--fg-2);
-  font-size: 12px;
-}
-.nav-agent-menu-input,
 .nav-agent-rename {
   -webkit-user-select: text;
   user-select: text;
@@ -1274,9 +1217,3 @@ body.debug-layout #content *:hover {
   flex: 1 1 auto;
   margin: 2px 0;
 }
-.nav-agent-menu-status {
-  margin: var(--space-1) var(--space-2);
-  color: var(--fg-2);
-  font-size: 12px;
-}
-

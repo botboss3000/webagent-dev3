@@ -110,13 +110,3 @@
     opacity: 0.45;
   }
 
-/* SEARCH-FIELD-INLINE-ICON — the magnifier is a SIBLING of the input in the */
-.session-manage-search > .ui-icon {
-    position: absolute;
-    left: 7px;
-    top: 50%;
-    transform: translateY(-50%);
-    pointer-events: none;
-    z-index: 1;
-    flex-shrink: 0;
-  }

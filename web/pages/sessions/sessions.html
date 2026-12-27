@@ -12,12 +12,12 @@
     </button>
     <div id="sessions-search-panel" class="sessions-header-popover sessions-search-popover" hidden>
       <button type="button" id="sessions-search-mode-btn" class="sessions-search-mode-btn" data-mode="content" title="Search mode: Title + Content">T+C</button>
-      <div class="sessions-search-wrap">
-        <i data-lucide="search" class="sessions-search-icon" style="width:14px;height:14px;"></i>
-        <input type="text" id="sessions-search-input" class="sessions-search-input" placeholder="Search sessions" spellcheck="false" autocomplete="off">
+      <div class="search-field sessions-search-wrap" role="search">
+        <span class="search-field-icon" aria-hidden="true"><i data-lucide="search"></i></span>
+        <input type="text" id="sessions-search-input" class="search-field-input" placeholder="Search sessions" aria-label="Search sessions" spellcheck="false" autocomplete="off">
         <span id="sessions-msg-scanning" class="sessions-msg-scanning" title="Searching messages…"></span>
-        <button type="button" id="sessions-search-clear" class="sessions-search-clear" title="Clear search" aria-label="Clear search" style="display:none;">
-          <i data-lucide="x" style="width:13px;height:13px;"></i>
+        <button type="button" id="sessions-search-clear" class="search-field-clear" title="Clear search" aria-label="Clear search" hidden>
+          <i data-lucide="x"></i>
         </button>
       </div>
     </div>
@@ -74,7 +74,7 @@
   <button type="button" class="session-manage-checkbox-toggle sessions-footer-check-all" data-sessions-footer-checkall title="Select all sessions" aria-label="Select all sessions" aria-pressed="false" hidden><i data-lucide="check-square" style="width:15px;height:15px;"></i></button>
   <!-- SESSION-FOOTER-FILTERS — the Sessions toolbar owns the search field.
        The docked reference footer retains search mode and the pending FLAG filter. -->
-  <span class="session-manage-search">
+  <span class="session-manage-filters">
     <button type="button" class="session-manage-search-mode" data-sessions-footer-mode title="Search mode: Title">Title</button>
     <button type="button" class="session-manage-flag-filter" data-sessions-footer-flag data-state="off" title="Show only sessions with a flag" aria-pressed="false">FLAG</button>
   </span>

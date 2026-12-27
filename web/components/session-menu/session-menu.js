@@ -141,7 +141,7 @@ function placeholder(count) {
 /** Opens the menu for `item` at `point` (a pointer position) or under `anchor`. */
 export function openSessionMenu({ item, anchor = null, point = null, actions, order = null, lead = null, onError = () => {} }) {
   const list = document.createElement('div');
-  list.className = 'session-menu';
+  list.className = 'popover-menu session-menu';
   list.setAttribute('role', 'menu');
   let popover = null;
   let closed = false;
@@ -152,7 +152,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
   const add = (key, title, icon, fn, confirm = '') => {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'session-menu-item' + (confirm && key !== 'unarchive' ? ' is-danger' : '');
+    button.className = 'popover-item' + (confirm && key !== 'unarchive' ? ' is-danger' : '');
     button.setAttribute('role', 'menuitem');
     button.dataset.action = key;
     button.innerHTML = `${glyph(icon)}<span>${title}</span>`;
@@ -178,7 +178,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
   };
   const separate = () => {
     const sep = document.createElement('div');
-    sep.className = 'session-menu-sep';
+    sep.className = 'popover-sep';
     list.append(sep);
   };
   // Leading rows (a corner window's move, minimize and close) come first, set apart.
@@ -196,7 +196,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
   for (const [title, value] of ids) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'session-menu-item session-menu-id';
+    button.className = 'popover-item session-menu-id';
     button.setAttribute('role', 'menuitem');
     button.innerHTML = `${glyph('copy')}<span></span>`;
     button.querySelector('span').textContent = `${title}: ${value}`;

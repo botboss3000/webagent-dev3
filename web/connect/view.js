@@ -6,6 +6,7 @@
 import { brand } from '../shared-assets/brand/brand.js';
 import { agentAvatarElement, agentBackground, agentLetter } from '../components/agent-avatar/agent-avatar.js';
 import { createChoiceCards } from '../components/config-controls/config-controls.js';
+import { createSearchField } from '../components/search-field/search-field.js';
 import { passkeyReauth, passkeysSupported } from '../components/passkey/passkey.js';
 import { requestTouchVibration } from '../components/vibrate/vibrate.js';
 
@@ -158,9 +159,11 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
 
   /** The agents a search finds; before two letters, somebody signed in sees their own. */
   function finder(shown, say = '') {
-    const field = node('label', 'Agent', 'connect-field');
-    const input = Object.assign(node('input'), { type: 'search', autocomplete: 'off', maxLength: 100, placeholder: 'Search by name' });
-    field.append(input);
+    const field = node('div', 'Agent', 'connect-field');
+    const box = createSearchField({ label: 'Agent', placeholder: 'Search by name', attributes: { maxlength: 100 },
+      onInput: () => { clearTimeout(timer); timer = setTimeout(find, SEARCH_MS); } });
+    const { input } = box;
+    field.append(box.element);
     const results = node('div', '', 'connect-results');
     results.setAttribute('role', 'status');
     let asked = 0;
@@ -182,7 +185,6 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
       } catch (error) { parts = [node('p', error.message, 'connect-error')]; }
       if (mine === asked) results.replaceChildren(...parts);
     };
-    input.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(find, SEARCH_MS); });
     void find();
     const status = line('alert');
     status.textContent = say;
@@ -290,7 +292,7 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
       const proof = node('form', '', 'connect-confirm');
       const field = (label, type, autocomplete) => {
         const box = node('label', label, 'connect-field');
-        const input = Object.assign(node('input'), { type, autocomplete, maxLength: 1024 });
+        const input = Object.assign(node('input'), { className: 'ac-input ac-input-lg', type, autocomplete, maxLength: 1024 });
         box.append(input);
         proof.append(box);
         return input;

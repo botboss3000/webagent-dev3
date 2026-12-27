@@ -3,6 +3,8 @@
 // the column; a search box matches any shown cell. Rows are filtered and sorted here, in the
 // browser. State (sort, value filters, hidden columns) is kept per `storageKey` in
 // localStorage, read and written inside try/catch so a blocked store changes nothing.
+import { openPopover } from '../../../components/popover/popover.js';
+
 const el = (tag, cls = '', text = '') => { const n = document.createElement(tag); if (cls) n.className = cls; if (text) n.textContent = text; return n; };
 const PAGE = 50;
 
@@ -70,14 +72,11 @@ export function createDataTable({host, columns, storageKey, onRow = () => {}, de
   restore.onclick = () => { state.hidden = []; changed(); };
   clear.onclick = () => { state.excluded = {}; state.query = ''; search.value = ''; changed(); };
 
-  function closeMenu() { menu?.remove(); menu = null; document.removeEventListener('pointerdown', outside, true); }
-  function outside(event) { if (menu && !menu.contains(event.target)) closeMenu(); }
+  function closeMenu() { menu?.close(); menu = null; }
 
   function openMenu(column, anchor) {
     closeMenu();
-    menu = el('div', 'dt-menu');
-    menu.setAttribute('role', 'dialog');
-    menu.setAttribute('aria-label', column.label + ' column');
+    const box = el('div', 'dt-menu');
     const actions = el('div', 'dt-menu-actions');
     for (const [label, dir] of [['Sort A → Z', 'asc'], ['Sort Z → A', 'desc']]) {
       const b = el('button', 'btn btn-sm', label); b.type = 'button';
@@ -116,14 +115,8 @@ export function createDataTable({host, columns, storageKey, onRow = () => {}, de
       else { const next = {...state.excluded}; delete next[column.key]; state.excluded = next; }
       closeMenu(); changed();
     };
-    menu.append(actions, find, list, apply);
-    document.body.append(menu);
-    const box = anchor.getBoundingClientRect();
-    const width = Math.min(280, window.innerWidth - 32);
-    menu.style.width = width + 'px';
-    menu.style.left = Math.max(16, Math.min(box.left, window.innerWidth - width - 16)) + 'px';
-    menu.style.top = Math.min(box.bottom + 4, window.innerHeight - 120) + 'px';
-    setTimeout(() => document.addEventListener('pointerdown', outside, true));
+    box.append(actions, find, list, apply);
+    menu = openPopover({anchor, content: box, label: column.label + ' column', placement: 'auto', width: 280});
     find.focus();
   }
 

@@ -160,30 +160,6 @@ body.light-mode .sub-chip-menu {
 .spawn-prompt-status { margin: 4px 8px; color: var(--fg-2); font-size: calc(12px * var(--font-scale, 1)); }
 /* The grouped-elements trigger mirrors the Spawns trigger: accent icon, and its
    status icon never spins — a group of chat elements has no running state. */
-.family-menu-item {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 34px;
-  gap: 8px;
-  padding: 6px 8px;
-  background: transparent;
-  border: none;
-  border-radius: 4px;
-  color: var(--fg-2);
-  cursor: pointer;
-  font: inherit;
-  font-size: calc(12px * var(--font-scale, 1));
-  font-weight: 600;
-  text-align: left;
-}
-.family-menu-item:hover { background: rgba(var(--brand-rgb), 0.1); color: var(--fg-1); }
-.family-menu-item.selected { background: rgba(var(--brand-rgb), 0.16); color: var(--fg-1); }
-.family-menu-item .chip-status { display: inline-flex; flex: 0 0 auto; align-items: center; }
-.family-menu-root .chip-status { color: var(--brand); }
-.family-menu-text { display: flex; flex: 1 1 auto; flex-direction: column; min-width: 0; gap: 1px; }
-.family-menu-text > span, .family-menu-text > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.family-menu-text > small { color: var(--fg-3); font-size: calc(10px * var(--font-scale, 1)); font-weight: 500; }
 .sub-chip.chip-spawn-menu .chip-status svg { animation: none; }
 body.light-mode #chat-sub-header { border-bottom-color: var(--border); }
 

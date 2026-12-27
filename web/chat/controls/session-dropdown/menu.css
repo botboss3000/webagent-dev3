@@ -253,23 +253,7 @@ body.light-mode .session-dropdown-menu::-webkit-scrollbar-thumb {
 .session-row-delete.warning:hover,
 .session-manage-delete-selected.warning:hover { background: rgba(var(--warning-rgb), 0.15); color: var(--warning); }
 
-/* ── Dropdown search bar + archived-view toggle (footer) ── */
-.session-manage-search:has(> .ui-icon) > .session-manage-search-input { padding-left: 24px; }
-.session-manage-search-input {
-    flex: 1 1 auto;
-    min-width: 0;
-    background: var(--bg-0);
-    border: var(--border-width) solid var(--border);
-    border-radius: 6px;
-    color: var(--fg-1);
-    font-size: 12px;
-    padding: 3px 6px;
-    outline: none;
-    transition: border-color .15s;
-  }
-body.light-mode .session-manage-search-input { background: var(--bg-2); }
-.session-manage-search-input:focus { border-color: var(--brand); }
-.session-manage-search-input::placeholder { color: var(--fg-3); }
+/* ── Archived-view toggle (footer) ── */
 .session-row-archived {
     display: inline-flex;
     align-items: center;

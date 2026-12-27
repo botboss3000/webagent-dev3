@@ -127,20 +127,12 @@ body:has(> .connect) {
   font-weight: 600;
 }
 
-.connect-field input {
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 44px;
-  padding: 0 var(--space-3);
-  border: var(--border-width) solid var(--border-strong);
-  border-radius: var(--r-md);
-  background: var(--bg-1);
-  color: var(--fg-1);
-  /* 16px keeps a phone from zooming in on the field. */
-  font: 400 16px var(--font-sans);
+.connect-field {
+  --search-h: 44px;
+  --search-room: 44px;
+  --search-clear: 44px;
 }
 
-.connect-field input:focus-visible,
 button.connect-agent:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

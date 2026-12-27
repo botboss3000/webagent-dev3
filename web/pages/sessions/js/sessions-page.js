@@ -2198,7 +2198,7 @@ function _wireDom() {
       const searchInput = _qs('sessions-search-input');
       const searchClear = _qs('sessions-search-clear');
       if (searchInput) searchInput.value = '';
-      if (searchClear) searchClear.style.display = 'none';
+      if (searchClear) searchClear.hidden = true;
       _searchQuery = '';
       _msgScanBusy = null;
       _setMsgScanning(false);
@@ -2494,7 +2494,7 @@ function _wireDom() {
   const searchClear = _qs('sessions-search-clear');
   if (searchInput) {
     const syncSearchClear = () => {
-      if (searchClear) searchClear.style.display = searchInput.value ? 'inline-flex' : 'none';
+      if (searchClear) searchClear.hidden = !searchInput.value;
     };
     // Debounced: re-render 150ms after the user stops typing.
     let _searchTimer = null;

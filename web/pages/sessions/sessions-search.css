@@ -1,6 +1,9 @@
 /* Moved from the app-wide stylesheets (legacy shared/css/app1-3.css, index.css) in their
    original order; linked from index.html where that sheet loaded. */
-/* SEARCH-FIELD-INLINE-ICON — the magnifier is a SIBLING of the input in the */
+/* The footer's search mode and flag filter, beside each other. */
+.session-manage-filters { display: inline-flex; align-items: center; gap: 4px; min-width: 0; margin-right: 6px; color: var(--fg-3); }
+/* Archived rows are dimmed. */
+.session-row.archived .session-row-title { opacity: .72; }
 .session-manage-search-mode {
     background: var(--bg-tint);
     border: none;

@@ -104,17 +104,18 @@ try{
   // Bring it into view first: a scroll after the menu opens closes it.
   await own.scrollIntoViewIfNeeded();await page.waitForTimeout(150);
   await own.click();
-  const menuFacts=await page.evaluate(()=>{const pop=document.querySelector('.ac-saved-roles-popover:not([hidden])');
-   return {slider:!!pop.querySelector('input[type=range]'),actions:[...pop.querySelectorAll('.ac-pm-action')].map(b=>b.textContent),
+  await page.locator('.popover.is-open .ac-saved-roles-popover').waitFor();
+  const menuFacts=await page.evaluate(()=>{const pop=document.querySelector('.popover.is-open .ac-saved-roles-popover');
+   return {slider:!!pop.querySelector('input[type=range]'),actions:[...pop.querySelectorAll('.popover-item')].map(b=>b.textContent),
     fits:(r=>r.left>=0&&r.right<=innerWidth)(pop.getBoundingClientRect())};});
   assert.deepEqual(menuFacts.actions,['Remove from agent','Delete from My Models'],where+': the menu\'s actions');
   assert.ok(menuFacts.slider,where+': the menu sets the effort');
   assert.ok(menuFacts.fits,where+': the menu fits the window');
-  await page.evaluate(()=>{const s=document.querySelector('.ac-saved-roles-popover:not([hidden]) input[type=range]');s.value='2';s.dispatchEvent(new Event('input'));s.dispatchEvent(new Event('change'));});
+  await page.evaluate(()=>{const s=document.querySelector('.popover.is-open .ac-saved-roles-popover input[type=range]');s.value='2';s.dispatchEvent(new Event('input'));s.dispatchEvent(new Event('change'));});
   await page.waitForFunction(()=>window.calls.saves.length===1);
   assert.deepEqual(await page.evaluate(()=>window.calls.saves[0]),[['own','high'],['shared','']],where+': effort saved on the row');
   assert.equal(await page.locator('.ac-saved-injected[data-entry-id="own"] .ac-saved-col[data-col="effort"]').textContent(),'high',where+': the effort column follows');
-  const deleteButton=page.locator('.ac-saved-roles-popover:not([hidden]) .ac-pm-action',{hasText:'Delete from My Models'});
+  const deleteButton=page.locator('.popover.is-open .ac-saved-roles-popover .popover-item',{hasText:'Delete from My Models'});
   try{await deleteButton.click();}
   catch(error){
    // Everything a diagnosis needs, printed so the broker's job receipt keeps it. A dialog left open blocks the
@@ -139,7 +140,8 @@ try{
   const shared=page.locator('.ac-saved-injected[data-entry-id="shared"] .ac-saved-roles-btn');
   await shared.scrollIntoViewIfNeeded();await page.waitForTimeout(150);
   await shared.click();
-  const remove=page.locator('.ac-saved-roles-popover:not([hidden]) .ac-pm-action');
+  await page.locator('.popover.is-open .ac-saved-roles-popover').waitFor();
+  const remove=page.locator('.popover.is-open .ac-saved-roles-popover .popover-item');
   assert.deepEqual(await remove.allTextContents(),['Remove from agent'],where+': no Delete for a model that is not the caller\'s');
   await remove.click();
   assert.equal(await remove.textContent(),'Press again to remove from this agent',where+': first press arms');
@@ -150,7 +152,8 @@ try{
   // A viewer who can't change the roster gets no actions.
   await mount(false);
   await page.locator('.ac-saved-roles-btn').first().click();
-  assert.equal(await page.locator('.ac-saved-roles-popover:not([hidden]) .ac-pm-action').count(),0,where+': read only: no actions');
+  await page.locator('.popover.is-open .ac-saved-roles-popover').waitFor();
+  assert.equal(await page.locator('.popover.is-open .ac-saved-roles-popover .popover-item').count(),0,where+': read only: no actions');
   assert.deepEqual(errors,[]);
   await context.close();
  }

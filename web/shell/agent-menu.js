@@ -1,6 +1,7 @@
 // The right-click / long-press menu on sidebar agent rows: open in the chat panel, rename in
 // place, archive, unarchive, delete permanently, and leave an agent the caller does not own.
 import { api } from './api.js';
+import { openPopover } from '../components/popover/popover.js';
 import { menuItems } from './agent-sidebar-state.js';
 
 const LONG_PRESS_MS = 500;
@@ -58,7 +59,6 @@ async function openInPanel(agentId) {
 }
 
 let lifted = null;
-let follow = null;
 
 // On a phone, scroll an agent row near the top of the sidebar before a field takes the keyboard,
 // padding the sidebar's scroller so even the last row can rise; `drop()` undoes the padding.
@@ -72,33 +72,21 @@ function lift(row) {
 }
 
 function drop() {
-  if (follow) window.visualViewport?.removeEventListener('resize', follow);
-  follow = null;
   if (!lifted) return;
   lifted.scroller.style.paddingBottom = lifted.padding;
   lifted = null;
 }
 
+// Closing (a choice, a press outside, Escape) also puts the sidebar back where it was.
 function close() {
-  open?.remove();
-  open = null;
-  drop();
-}
-
-// Keep the menu inside the visible area, which shrinks above the phone keyboard.
-function place(menu, x, y) {
-  const view = window.visualViewport;
-  const top = view ? view.offsetTop : 0;
-  const bottom = top + (view ? view.height : innerHeight);
-  menu.style.left = Math.max(4, Math.min(x, innerWidth - menu.offsetWidth - 4)) + 'px';
-  menu.style.top = Math.max(top + 4, Math.min(y, bottom - menu.offsetHeight - 4)) + 'px';
+  open?.popover.close();
 }
 
 function status(menu, text) {
   let line = menu.querySelector('.nav-agent-menu-status');
   if (!line) {
     line = document.createElement('p');
-    line.className = 'nav-agent-menu-status';
+    line.className = 'popover-text nav-agent-menu-status';
     line.setAttribute('role', 'status');
     menu.append(line);
   }
@@ -109,15 +97,15 @@ function status(menu, text) {
 function confirmDelete(menu, agent, run) {
   menu.replaceChildren();
   const label = document.createElement('label');
-  label.className = 'nav-agent-menu-label';
+  label.className = 'popover-field';
   label.textContent = `Type ${agent.name} to delete it and all its sessions forever`;
   const input = document.createElement('input');
-  input.className = 'nav-agent-menu-input';
+  input.className = 'ac-input nav-agent-menu-input';
   input.autocomplete = 'off';
   label.append(input);
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'nav-agent-menu-item is-danger';
+  button.className = 'popover-item is-danger';
   button.textContent = 'Delete permanently';
   button.disabled = true;
   input.addEventListener('input', () => { button.disabled = input.value !== agent.name; });
@@ -174,9 +162,7 @@ function show(row, x, y, { info, setPersonal, refresh }) {
   const items = menuItems(agent);
   if (!items.length) return;
   const menu = document.createElement('div');
-  menu.className = 'nav-agent-menu';
-  menu.setAttribute('role', 'menu');
-  menu.setAttribute('aria-label', `${agent.name} actions`);
+  menu.className = 'popover-menu nav-agent-menu';
   const act = async (action) => {
     const path = `/models/agents/${encodeURIComponent(agent.id)}`;
     const revision = async () => ({ expected_revision: (await current(agent.id)).revision });
@@ -211,40 +197,39 @@ function show(row, x, y, { info, setPersonal, refresh }) {
   for (const item of items) {
     const button = document.createElement('button');
     button.type = 'button';
-    button.className = 'nav-agent-menu-item' + (/delete|leave$/.test(item.action) ? ' is-danger' : '');
+    button.className = 'popover-item' + (/delete|leave$/.test(item.action) ? ' is-danger' : '');
     button.setAttribute('role', 'menuitem');
     button.dataset.action = item.action;
     button.textContent = item.label;
     button.addEventListener('click', () => {
       if (item.action === 'rename') { close(); rename(row, agent, refresh); return; }
       if (item.action === 'delete') {
-        // Lift the row first so the menu, placed just under it, stays above the keyboard.
+        // Lift the row first so the menu, which follows it, stays above the keyboard.
         lift(row);
         confirmDelete(menu, agent, () => act('delete'));
-        follow = () => { if (open === menu) place(menu, x, row.getBoundingClientRect().bottom); };
-        follow();
-        window.visualViewport?.addEventListener('resize', follow);
+        open?.popover.place();
         return;
       }
       void act(item.action);
     });
     menu.append(button);
   }
-  document.body.append(menu);
-  place(menu, x, y);
-  open = menu;
+  const shown = { agentId: row.dataset.agentId };
+  open = shown;
+  shown.popover = openPopover({ point: { x, y }, content: menu, label: `${agent.name} actions`, role: 'menu', width: null, onClose: () => {
+    if (open === shown) { open = null; drop(); }
+  } });
   menu.querySelector('button')?.focus();
 }
 
-// Right-click, or a long press on touch, opens an agent row's menu; outside clicks and Escape close it.
+// Right-click, or a long press on touch, opens an agent row's menu.
 export function wireAgentMenu(host, actions) {
   host.addEventListener('contextmenu', (event) => {
     const row = event.target.closest('.nav-agent-row');
     if (!row || event.target.closest('.nav-agent-rename')) return;
     event.preventDefault();
-    if (open?.dataset.agentId === row.dataset.agentId) return;
+    if (open?.agentId === row.dataset.agentId) return;
     show(row, event.clientX, event.clientY, actions);
-    if (open) open.dataset.agentId = row.dataset.agentId;
   });
   let timer = null;
   let start = null;
@@ -257,7 +242,6 @@ export function wireAgentMenu(host, actions) {
       timer = null;
       pressed = true;
       show(row, start.x, start.y, actions);
-      if (open) open.dataset.agentId = row.dataset.agentId;
     }, LONG_PRESS_MS);
   });
   const cancel = () => { clearTimeout(timer); timer = null; };
@@ -273,8 +257,4 @@ export function wireAgentMenu(host, actions) {
     event.preventDefault();
     event.stopImmediatePropagation();
   }, true);
-  document.addEventListener('pointerdown', (event) => {
-    if (open && !open.contains(event.target) && !event.target.closest?.('.nav-agent-row')) close();
-  });
-  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') close(); });
 }

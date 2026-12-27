@@ -39,20 +39,8 @@
   color: var(--fg-2);
 }
 
-/* 16px keeps a phone from zooming into the field. */
-.confirm-dialog input {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 38px;
+.confirm-dialog .ac-input {
   margin-top: 4px;
-  padding: 0 10px;
-  border: var(--border-width) solid var(--border-strong);
-  border-radius: var(--r-md);
-  background: var(--bg-0);
-  color: var(--fg-1);
-  font: inherit;
-  font-size: 16px;
 }
 
 .confirm-dialog-actions {

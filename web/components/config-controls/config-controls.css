@@ -13,11 +13,18 @@
 button, input, select, textarea, label, summary, a, [role="button"], [role="tab"], [role="switch"],
 [role="radio"], [role="checkbox"], [role="option"], [role="menuitem"], [tabindex] { -webkit-tap-highlight-color: transparent; }
 
-/* ── Text field and dropdown ── */
-.ac-input { height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--bg-base, var(--bg-0)); border: var(--border-width) solid var(--border); border-radius: 6px; color: var(--fg-1, var(--fg-1)); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
+/* ── Text field, multi-line field and dropdown ──
+   Markup: <input|select|textarea class="ac-input">. Sizes: `ac-input-sm`, and `ac-input-lg` (44px tall,
+   16px text, so a phone does not zoom in) for a form that stands alone: a dialog, a question, a panel.
+   A surface with its own look sets these on itself and never draws a field of its own:
+   --field-bg, --field-border, --field-radius, --field-area-h (least height of a multi-line field). */
+.ac-input { height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--field-bg, var(--bg-base, var(--bg-0))); border: var(--border-width) solid var(--field-border, var(--border)); border-radius: var(--field-radius, 6px); color: var(--fg-1); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
 .ac-input:focus { outline: none; border-color: var(--accent); }
 .ac-input-sm { padding: 0 9px; font-size: 12px; }
-body.light-mode .ac-input { background: var(--bg-1); border-color: var(--border-strong); color: var(--fg-1); }
+.ac-input-lg { height: 44px; margin-block: 0; font-size: 16px; }
+:where(textarea).ac-input { height: auto; min-height: var(--field-area-h, 60px); padding-block: 8px; line-height: 1.45; resize: vertical; }
+.ac-input:disabled { opacity: .6; cursor: not-allowed; }
+body.light-mode .ac-input { background: var(--field-bg, var(--bg-1)); border-color: var(--field-border, var(--border-strong)); }
 body.light-mode .ac-input:focus { border-color: var(--brand); }
 
 /* ── Dropdown: a native select whose list is drawn by the app; open, the field and list join as one piece ── */

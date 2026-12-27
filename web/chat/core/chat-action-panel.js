@@ -144,7 +144,7 @@ export function mountChatActionPanel({root,guard,request,note}) {
     info.onclick=()=>{note.hidden=!note.hidden;info.setAttribute('aria-expanded',String(!note.hidden));};
     where.append(document.createTextNode(' '),info);
     body.append(...secretWarning());
-    const input=document.createElement('input');input.type='password';input.autocomplete='off';input.required=true;input.maxLength=8192;input.dataset.secret='true';input.setAttribute('aria-label',title);
+    const input=document.createElement('input');input.className='ac-input';input.type='password';input.autocomplete='off';input.required=true;input.maxLength=8192;input.dataset.secret='true';input.setAttribute('aria-label',title);
     const status=document.createElement('p');status.className='chat-action-message';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
     body.append(where,note,input,status);
     const save=async()=>{
@@ -214,11 +214,11 @@ export function mountChatActionPanel({root,guard,request,note}) {
     reach.append(choice('reach','account','All repositories this token can reach',detail.proposal.scopeKind==='account'),
       choice('reach','repos','Only these repositories',detail.proposal.scopeKind==='repos'),
       choice('reach','branch','Only these branches of one repository',detail.proposal.scopeKind==='branch'));
-    const repos=document.createElement('input');repos.type='text';repos.maxLength=2000;repos.value=detail.proposal.repos.join(', ');repos.placeholder='owner/repo, owner/other';
+    const repos=document.createElement('input');repos.className='ac-input';repos.type='text';repos.maxLength=2000;repos.value=detail.proposal.repos.join(', ');repos.placeholder='owner/repo, owner/other';
     repos.setAttribute('aria-label','Repositories');
-    const repo=document.createElement('input');repo.type='text';repo.maxLength=201;repo.value=detail.proposal.repo;repo.placeholder='owner/repo';
+    const repo=document.createElement('input');repo.className='ac-input';repo.type='text';repo.maxLength=201;repo.value=detail.proposal.repo;repo.placeholder='owner/repo';
     repo.setAttribute('aria-label','Repository');
-    const branches=document.createElement('input');branches.type='text';branches.maxLength=1000;branches.value=detail.proposal.branches.join(', ');branches.placeholder='main, agent/*';
+    const branches=document.createElement('input');branches.className='ac-input';branches.type='text';branches.maxLength=1000;branches.value=detail.proposal.branches.join(', ');branches.placeholder='main, agent/*';
     branches.setAttribute('aria-label','Branches');
     const reposRow=document.createElement('div');reposRow.className='chat-action-access-row';reposRow.append(repos);
     const repoRow=document.createElement('div');repoRow.className='chat-action-access-row';repoRow.append(repo,branches);
@@ -234,9 +234,9 @@ export function mountChatActionPanel({root,guard,request,note}) {
     deleteBranch.lastChild.textContent='Delete branches';
     createRepo.lastChild.textContent='Create repositories';
     extras.append(merge,forcePush,deleteBranch,createRepo);
-    const which=document.createElement('select');which.setAttribute('aria-label','Which agents');
+    const which=document.createElement('select');which.className='ac-input';which.setAttribute('aria-label','Which agents');
     for(const [value,text] of [['this','Only this agent'],['all','All my agents']]){const option=document.createElement('option');option.value=value;option.textContent=text;which.append(option);}
-    const expiry=document.createElement('select');expiry.setAttribute('aria-label','Expires');
+    const expiry=document.createElement('select');expiry.className='ac-input';expiry.setAttribute('aria-label','Expires');
     for(const [value,text] of [['0','Never'],['1','In 1 day'],['7','In 7 days'],['30','In 30 days']]){const option=document.createElement('option');option.value=value;option.textContent=text;expiry.append(option);}
     const options=group('Agents and expiry');options.append(which,expiry);
     const sync=()=>{

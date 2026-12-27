@@ -495,7 +495,7 @@ function openFloatingMenu(items, owner) {
 
 function renderFloatingMenu(list, items, owner) {
   const menu = document.createElement('div');
-  menu.className = 'ac-menu';
+  menu.className = 'popover-menu';
   menu.id = 'files-floating-menu';
   menu._owner = owner;
   // A `keepOpen` item belongs to a multi-section panel: the user may still set another section,
@@ -506,7 +506,7 @@ function renderFloatingMenu(list, items, owner) {
 
   for (const item of list) {
     if (item.separator) {
-      menu.appendChild(Object.assign(document.createElement('div'), { className: 'ac-menu-sep' }));
+      menu.appendChild(Object.assign(document.createElement('div'), { className: 'popover-sep' }));
       continue;
     }
     if (item.disclosure) {
@@ -525,7 +525,7 @@ function renderFloatingMenu(list, items, owner) {
     }
     if (item.info) {
       const row = document.createElement('div');
-      row.className = 'ac-menu-info' + (item.className ? ' ' + item.className : '');
+      row.className = item.className === 'ac-tool-state-head' ? 'popover-title' : 'popover-text' + (item.className ? ' ' + item.className : '');
       if (item.id) row.id = item.id;
       row.textContent = item.label || '';
       menu.appendChild(row);
@@ -533,13 +533,14 @@ function renderFloatingMenu(list, items, owner) {
     }
     if (item.field) {
       const wrap = document.createElement('div');
-      wrap.className = 'ac-menu-field';
+      wrap.className = 'popover-field';
       if (item.label) {
         const lab = document.createElement('label');
         lab.textContent = item.label;
         wrap.appendChild(lab);
       }
       const inp = document.createElement('input');
+      inp.className = 'ac-input';
       inp.type = item.fieldType || 'text';
       inp.value = item.value ?? '';
       inp.disabled = !!item.disabled;
@@ -552,8 +553,6 @@ function renderFloatingMenu(list, items, owner) {
       inp.spellcheck = false;
       inp.autocomplete = item.fieldType === 'password' ? 'new-password' : 'off';
       if (item.fieldKey) inp.dataset.field = item.fieldKey;
-      // The popover cancels presses inside it to keep focus where it was; a field needs its own.
-      inp.addEventListener('mousedown', (e) => e.stopPropagation());
       inp.addEventListener('click', (e) => e.stopPropagation());
       if (typeof item.onInput === 'function') {
         inp.addEventListener('input', () => item.onInput(inp.value));
@@ -569,7 +568,7 @@ function renderFloatingMenu(list, items, owner) {
       continue;
     }
     const btn = document.createElement('button');
-    btn.className = 'ac-menu-item' + (item.danger ? ' danger' : '') + (item.checked ? ' checked' : '');
+    btn.className = 'popover-item' + (item.danger ? ' is-danger' : '') + (item.checked ? ' is-checked' : '');
     btn.type = 'button';
     btn.disabled = !!item.disabled;
     if (item.title) btn.title = item.title;
@@ -580,20 +579,20 @@ function renderFloatingMenu(list, items, owner) {
     let i;
     if (item.iconHtml) {
       i = document.createElement('span');
-      i.className = 'ac-menu-icon';
+      i.className = 'popover-icon';
       i.setAttribute('aria-hidden', 'true');
       i.innerHTML = item.iconHtml;
     } else if (item.icon) {
       i = document.createElement('i');
       i.setAttribute('data-lucide', item.icon);
-      i.className = 'ac-menu-icon';
+      i.className = 'popover-icon';
     }
     if (i) btn.appendChild(i);
     const lbl = document.createElement('span');
     lbl.textContent = item.label;
     btn.appendChild(lbl);
     const check = document.createElement('span');
-    check.className = 'ac-menu-check';
+    check.className = 'popover-check';
     check.setAttribute('aria-hidden', 'true');
     check.textContent = '✓';
     btn.appendChild(check);

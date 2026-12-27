@@ -40,8 +40,8 @@ function feedbackForm(onDone) {
       <label data-press="wide"><input type="radio" name="feedback-type" value="feature">Idea</label>
       <label data-press="wide"><input type="radio" name="feedback-type" value="message">Message</label>
     </fieldset>
-    <textarea name="body" maxlength="8000" placeholder="What happened, or what would you like?" aria-label="Feedback"></textarea>
-    <input name="email" type="email" maxlength="254" autocomplete="email" placeholder="Email for a reply (optional)" aria-label="Email for a reply (optional)">
+    <textarea class="ac-input ac-input-lg" name="body" maxlength="8000" placeholder="What happened, or what would you like?" aria-label="Feedback"></textarea>
+    <input class="ac-input ac-input-lg" name="email" type="email" maxlength="254" autocomplete="email" placeholder="Email for a reply (optional)" aria-label="Email for a reply (optional)">
     <p class="account-feedback-hint">Sent to the ${brand.name} developers as an issue. Your account name is not included. <span class="account-feedback-count">0</span>/8000</p>
     <p class="account-feedback-status" role="status" aria-live="polite"></p>
     <div class="account-feedback-buttons">

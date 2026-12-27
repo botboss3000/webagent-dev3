@@ -3,11 +3,12 @@
 /* Responsive pending dashboard tiles; sizes read from cards.json by page.js */
 .v3-dashboard { --dashboard-danger:var(--danger,#ef4444); min-width:0; }
 .v3-dashboard .dashboard-toolbar { display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px; }
-.v3-dashboard button,.v3-dashboard select { -webkit-tap-highlight-color:transparent;border:1px solid var(--border,#888);border-radius:8px;background:var(--bg-elev,transparent);color:inherit;padding:7px 10px; }
+.v3-dashboard .dashboard-toolbar .ac-input { width:auto; }
+.v3-dashboard button { -webkit-tap-highlight-color:transparent;border:1px solid var(--border,#888);border-radius:8px;background:var(--bg-elev,transparent);color:inherit;padding:7px 10px; }
 .v3-dashboard button:enabled:hover { border-color:var(--fg-1,currentColor); }
 .v3-dashboard button:focus-visible { outline:2px solid currentColor;outline-offset:2px; }
 .v3-dashboard button[aria-pressed="true"] { border-color:var(--brand,currentColor); }
-.v3-dashboard button:disabled,.v3-dashboard select:disabled { opacity:.55; }
+.v3-dashboard button:disabled { opacity:.55; }
 .v3-dashboard .dashboard-tile { --card-tone:var(--dashboard-danger);color:var(--dashboard-danger); }
 .v3-dashboard .dashboard-tile h3 { margin:0 0 8px;font-size:15px; }
 .v3-dashboard .dashboard-pending { font-size:12px;font-weight:700;margin:4px 0 12px; }

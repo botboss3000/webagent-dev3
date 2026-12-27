@@ -1,7 +1,7 @@
 // Durable private notes live outside transcript rendering and session compaction.
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import {createExpandList} from '../../../components/expand-list/expand-list.js';
-import { wearLook } from '../../../components/appearance/panel-look.js';
+import { openPopover } from '../../../components/popover/popover.js';
 const states=['open','waiting','blocked','scheduled','in_progress','done','cancelled'];
 /** Build text-only DOM content so note text cannot become executable markup. */
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n;};
@@ -23,15 +23,13 @@ export function createMainNotes({request,agentId=null,EventSourceClass=EventSour
   const receipts=new Map(),abort=new AbortController();
   /** The session-tabs row shared with Spawns and Broker; the chip lives in its scroller. */
   const tabs=()=>document.getElementById('chat-sub-header');
-  /** Closes on any press outside the card and its chip. */
-  function outside(event){if(card.contains(event.target)||element.contains(event.target))return;close();}
+  let popover=null;
   /** Dismisses the card without discarding unsaved panel content. */
-  function close(){if(!opened)return;opened=false;document.removeEventListener('pointerdown',outside,true);const inside=card.contains(document.activeElement);card.remove();element.setAttribute('aria-expanded','false');if(inside)element.focus({preventScroll:true});}
-  /** Opens the card under the chip; phone widths get the full-width chip-menu panel. */
-  function open(){if(host){if(element.hidden)return;opened=true;host.replaceChildren(card);window.lucide?.createIcons();return;}if(opened||element.hidden)return;opened=true;wearLook(card,element,'popup');document.body.append(card);element.setAttribute('aria-expanded','true');
-    const box=element.getBoundingClientRect();card.style.top=(box.bottom+4)+'px';
-    if(!matchMedia('(max-width: 600px)').matches)card.style.left=Math.max(4,Math.min(box.left,innerWidth-card.offsetWidth-8))+'px';
-    document.addEventListener('pointerdown',outside,true);card.focus({preventScroll:true});window.lucide?.createIcons();}
+  function close(){if(!opened)return;opened=false;const inside=card.contains(document.activeElement);if(popover){const shown=popover;popover=null;shown.close();}else card.remove();element.setAttribute('aria-expanded','false');if(inside)element.focus({preventScroll:true});}
+  /** Shows the card in the place the chat gives it, else (on a page) in a popover beside its button. */
+  function open(){if(element.hidden)return;if(host){opened=true;host.replaceChildren(card);window.lucide?.createIcons();return;}if(opened)return;opened=true;
+    card.classList.remove('sub-chip-menu');popover=openPopover({anchor:element,content:card,role:'presentation',placement:'auto',width:420,onClose:()=>{popover=null;close();}});
+    card.focus({preventScroll:true});window.lucide?.createIcons();}
   /** Applies agent, access and configured visibility; keeps the tab row visible with the chip. */
   function sync(){const show=shown&&!!agentId&&enabled()!==false;element.hidden=!show;onChange();tabs()?.toggleAttribute('data-notes',show);
     if(!show)return close();
@@ -70,7 +68,7 @@ export function createMainNotes({request,agentId=null,EventSourceClass=EventSour
   /** Capture edit-time revisions and preserve untouched intent/timing fields exactly. */
   function edit(topic,entry){if(!state||writing)return;editing=true;const revision=state.revision;const topicId=topic?.id||crypto.randomUUID(),entryId=entry?.id||crypto.randomUUID();painted='';body.replaceChildren();const form=node('form',undefined,'main-notes-editor');body.append(form);form.append(node('h4',entry?'Edit entry':topic?'Add entry':'Add topic'));const fields={};
     /** Register a labelled editor control and retain its original value for updates. */
-    function field(key,label,value='',kind='text',choices=null){const wrap=node('label',label);const input=node(choices?'select':kind==='textarea'?'textarea':'input');if(choices){for(const value of choices){const o=node('option',value.label??value);o.value=value.value??value;input.append(o);}}else if(kind!=='textarea')input.type=kind;input.className='ac-input';input.setAttribute('aria-label',label);input.value=value??'';input.name=key;wrap.append(input);form.append(wrap);fields[key]=input;return input;}
+    function field(key,label,value='',kind='text',choices=null){const wrap=node('label',label);const input=node(choices?'select':kind==='textarea'?'textarea':'input',undefined,'ac-input');if(choices){for(const value of choices){const o=node('option',value.label??value);o.value=value.value??value;input.append(o);}}else if(kind!=='textarea')input.type=kind;input.className='ac-input';input.setAttribute('aria-label',label);input.value=value??'';input.name=key;wrap.append(input);form.append(wrap);fields[key]=input;return input;}
     field('title','Topic',topic?.title).required=true;field('scope','Topic scope',topic?.scope,'textarea').required=true;field('groups','Related topic groups (comma separated)',topic?.groups?.join(', '));field('text','Action or decision',entry?.text,'textarea').required=true;field('state','State',entry?.state||'open','text',states);field('subtopic','Subtopic (optional)',entry?.subtopic);field('condition','Requested condition (optional)',entry?.condition,'textarea');field('timing','Requested timing (optional)',entry?.timing?.kind||'','text',[{value:'',label:'No requested time'},{value:'once',label:'One requested date and time'},{value:'cron',label:'Requested recurring schedule'},...(entry?.timing?.kind==='delay'?[{value:'delay',label:'Retain existing relative timing'}]:[])]);
     const originalAt=entry?.timing?.kind==='once'?Number(entry.timing.at_ms):NaN;const date=new Date(originalAt);const local=Number.isFinite(date.getTime())?new Date(originalAt-date.getTimezoneOffset()*60000).toISOString().slice(0,23):'';field('at','Requested date and time',local,'datetime-local').step='0.001';const initialAt=fields.at.value;field('expression','Requested cron expression',entry?.timing?.expression);field('timezone','Schedule timezone',entry?.timing?.timezone||'');field('sources','Source references (one per line)',entry?.sources?.join('\n'),'textarea');field('progress','Progress',entry?.progress,'textarea');field('outcome','Outcome',entry?.outcome,'textarea');
     // Compare against the captured inputs so unchanged fields remain byte-preserving.

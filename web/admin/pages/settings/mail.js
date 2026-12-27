@@ -10,7 +10,7 @@ export function mountMail(section) {
     + '<p class="mail-note" data-mail="state" role="status">Loading mail status…</p>'
     + '<p class="mail-note" data-mail="counts"></p>'
     + '<form class="mail-test" hidden><label for="mail-test-to">Send a test mail to</label>'
-    + '<input id="mail-test-to" type="email" autocomplete="email" inputmode="email" maxlength="254" required>'
+    + '<input class="ac-input ac-input-lg" id="mail-test-to" type="email" autocomplete="email" inputmode="email" maxlength="254" required>'
     + '<button class="mail-btn" type="submit">Send test mail</button>'
     + '<p class="mail-note" data-mail="result" role="status"></p></form>';
   const state = section.querySelector('[data-mail=state]');

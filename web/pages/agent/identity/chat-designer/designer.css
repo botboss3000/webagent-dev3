@@ -333,11 +333,7 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-store { display: flex; flex-wrap: wrap; gap: 5px; min-height: 40px; padding: 4px; border-radius: var(--r-sm); }
 .cd-store .cd-zone-label { flex: 1 0 100%; }
 .cd-store.is-drop { background: var(--accent-soft); }
-.cd-move-menu { display: grid; gap: 2px; max-height: 50vh; overflow-y: auto; }
-.cd-move-title { padding: 6px 8px 2px; font-size: 11px; font-weight: 650; color: var(--fg-3); }
-.cd-move-item { min-height: 34px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--fg-1); font: inherit; font-size: 13px; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
-.cd-move-item:hover, .cd-move-item:focus-visible { background: var(--bg-tint); }
-.cd-move-item:disabled { opacity: .5; cursor: default; }
+
 @media (max-width: 800px) {
   .cd-content-layout { grid-template-columns: minmax(0, 1fr); }
   /* The warehouse is a sheet over the lower edge, above the save bar. */

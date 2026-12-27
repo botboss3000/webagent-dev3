@@ -8,6 +8,7 @@ import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createExpandList} from '../../components/expand-list/expand-list.js';
 import {idlePaused} from '../core/idle-pause.js';
 import {wearLook} from '../../components/appearance/panel-look.js';
+import {popoverStyle} from '../../components/popover/popover-style.js';
 
 // 'parked': built, and waiting for its build audit.
 const ACTIVE = ['queued','running','needs_decision','parked'];
@@ -316,26 +317,29 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
   function soon() { clearTimeout(pending); pending = setTimeout(() => void refresh(), 500); }
 
   function menu(items) {
-    const box = el('div', 'sub-chip-menu broker-menu'); box.setAttribute('role', 'menu');
+    const box = el('div', 'popover-menu'); box.setAttribute('role', 'menu');
     for (const {label, glyph, run, confirm} of items) {
-      const row = el('button', 'family-menu-item'); row.type = 'button'; row.setAttribute('role', 'menuitem');
-      row.innerHTML = `<span class="chip-status"><i data-lucide="${glyph}"></i></span>`;
-      const text = el('span', 'family-menu-text', label); row.append(text);
+      const row = el('button', 'popover-item'); row.type = 'button'; row.setAttribute('role', 'menuitem');
+      row.innerHTML = `<span class="popover-icon"><i data-lucide="${glyph}"></i></span>`;
+      const text = el('span', '', label); row.append(text);
       let armed = false;
       row.onclick = async e => {
         e.stopPropagation();
         // Hard-to-undo actions ask once more on the same row.
-        if (confirm && !armed) { armed = true; text.textContent = confirm; row.classList.add('broker-confirm'); return; }
+        if (confirm && !armed) { armed = true; text.textContent = confirm; row.classList.add('is-danger', 'is-armed'); return; }
         row.disabled = true;
-        try { await run(); } catch (error) { note(error.message); } finally { if (host) box.remove(); else close(); }
+        try { await run(); } catch (error) { note(error.message); } finally { if (host) box.parentElement?.remove(); else close(); }
       };
       box.append(row);
     }
     if (host) float(box); else show(box);
   }
 
-  /** A menu over the host's list, at its top right; any press outside it closes it. */
-  function float(box) {
+  /** A menu over the host's list, at its top right; any press outside it closes it. The list is itself in a
+   *  popover, and only one opens at a time, so this one is the popover's surface placed here. */
+  function float(menu) {
+    const box = el('div', 'popover is-open'); box.append(menu);
+    void popoverStyle();
     wearLook(box, host, 'popup');
     document.body.append(box);
     const r = host.getBoundingClientRect();

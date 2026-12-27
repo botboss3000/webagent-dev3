@@ -72,8 +72,8 @@ window.fixture = {
     result: !!node.closest('.page-search-matches'),
     parent: node.parentElement?.className || '',
   })),
-  value: () => search.element.querySelector('.page-search-input').value,
-  clearHidden: () => search.element.querySelector('.page-search-clear').hidden,
+  value: () => search.element.querySelector('.search-field-input').value,
+  clearHidden: () => search.element.querySelector('.search-field-clear').hidden,
   resultsHidden: () => host.querySelector('.page-search-results').hidden,
   status: () => host.querySelector('.page-search-status').textContent,
   listHidden: () => list.hasAttribute('data-search-hidden'),
@@ -147,7 +147,7 @@ test('the page search shows the matching containers as results', async () => {
       assert.deepEqual(current.rows.map((row) => row.text), ['Alpha', 'Beta', 'Gamma', 'Delta', 'Zeta'],
         'every container starts in the list');
 
-      await page.fill('.page-search-input', 'alp');
+      await page.fill('.search-field-input', 'alp');
       current = await state();
       assert.equal(current.resultsHidden, false, 'a query shows results');
       assert.equal(current.listHidden, true, 'the page list steps aside while results show');
@@ -158,31 +158,31 @@ test('the page search shows the matching containers as results', async () => {
         'the rows that do not match stay in the list');
       assert.equal(current.clearHidden, false, 'the clear button appears with a query');
 
-      await page.fill('.page-search-input', 'cards');
+      await page.fill('.search-field-input', 'cards');
       current = await state();
       assert.equal(current.status, '3 results');
       assert.deepEqual(results(current), ['Gamma', 'Delta', 'Zeta'],
         'a matching group shows every container it holds');
 
-      await page.fill('.page-search-input', 'hidden');
+      await page.fill('.search-field-input', 'hidden');
       current = await state();
       assert.deepEqual(results(current), ['Zeta'], 'data-search overrides the visible text');
 
-      await page.fill('.page-search-input', 'zzz');
+      await page.fill('.search-field-input', 'zzz');
       current = await state();
       assert.deepEqual(results(current), [], 'a query matching nothing shows no containers');
       assert.equal(current.status, 'No results for "zzz"', 'the field says nothing matched');
       assert.equal(current.resultsHidden, false, 'the empty result state still shows');
 
-      await page.fill('.page-search-input', 'alp');
+      await page.fill('.search-field-input', 'alp');
       await page.click('.page-search-matches .spl-row');
       current = await state();
       assert.equal(current.value, '', 'opening a result clears the query');
       assert.equal(current.resultsHidden, true, 'the results close with the query');
       assert.equal(current.listHidden, false, 'the page list returns');
 
-      await page.fill('.page-search-input', 'a');
-      await page.click('.page-search-clear');
+      await page.fill('.search-field-input', 'a');
+      await page.click('.search-field-clear');
       current = await state();
       assert.equal(current.value, '', 'the clear button empties the field');
       assert.equal(current.resultsHidden, true, 'clearing closes the results');

@@ -107,13 +107,25 @@ const SPECIMENS = {
     <div class="popover is-open" data-panel="popup" style="position: static; width: 240px; max-width: 100%;" role="listbox" aria-label="Specimen">
       <div style="padding: 10px 12px;"><b>Ask</b><br><small>Investigate and recommend.</small></div>
       <div style="padding: 10px 12px;"><b>Plan</b><br><small>Agree the plan first.</small></div>
+    </div>
+    <div class="popover is-open" data-panel="popup" style="position: static; width: 240px; max-width: 100%; margin-top: 12px;">
+      <div class="popover-menu" role="menu" aria-label="Specimen menu">
+        <div class="popover-title">Heading</div>
+        <button type="button" class="popover-item is-checked" role="menuitem"><span class="popover-icon">${icon('eye', 15)}</span><span>Ticked</span><span class="popover-check">✓</span></button>
+        <button type="button" class="popover-item" role="menuitem" disabled><span class="popover-icon">${icon('eye', 15)}</span><span>Not available</span></button>
+        <div class="popover-text">A line that is not pressed.</div>
+        <div class="popover-sep"></div>
+        <button type="button" class="popover-item is-danger" role="menuitem"><span>Dangerous</span></button>
+        <button type="button" class="popover-item is-danger is-armed" role="menuitem"><span>Press again to confirm</span></button>
+        <div class="popover-field"><label for="g-popover-field">A field</label><input id="g-popover-field" class="ac-input" placeholder="Type here"></div>
+      </div>
     </div>`; }),
   'session-menu': (body) => bothLooks(body, (stage) => { stage.innerHTML = `
     <div class="popover is-open" data-panel="popup" style="position: static; width: max-content;" role="menu" aria-label="Specimen">
       <div class="session-menu">
-        <button type="button" class="session-menu-item"><span>Pin session</span></button>
-        <button type="button" class="session-menu-item"><span>Rename session</span></button>
-        <button type="button" class="session-menu-item is-danger"><span>Archive session</span></button>
+        <button type="button" class="popover-item"><span>Pin session</span></button>
+        <button type="button" class="popover-item"><span>Rename session</span></button>
+        <button type="button" class="popover-item is-danger"><span>Archive session</span></button>
       </div>
     </div>`; }),
   badge: `
@@ -377,6 +389,9 @@ const SPECIMENS = {
       createStepper({ label: 'Number', value: 3, min: 0, max: 9 }).element,
     );
     body.append(row, createChoiceCards({ label: 'Choice', options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element);
+    const more = document.createElement('div');
+    more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone">';
+    body.append(more);
   }),
   'expand-list': (body) => live(body, '../../components/expand-list/expand-list.js', ({ createExpandList }) => {
     const list = createExpandList({ label: 'Specimen tasks' });
@@ -491,8 +506,10 @@ const SPECIMENS = {
     shelf.setLevel({ value: 'member', onChange: () => {}, levels: [{ id: 'member', name: 'Member' }, { id: 'visitor', name: 'Visitor',
       refusal: () => ({ text: 'A level that cannot be edited now says why here.', link: { label: 'Open Components', href: '#/admin/components' } }) }] });
   }),
-  'search-field': `
-    <div class="session-manage-search"><input type="search" placeholder="Search sessions" aria-label="Search sessions"></div>`,
+  'search-field': (body) => live(body, '../../components/search-field/search-field.js', ({ createSearchField }) => {
+    body.append(createSearchField({ label: 'Search the example', placeholder: 'Search sessions' }).element,
+      createSearchField({ label: 'Search the filled example', value: 'with text' }).element);
+  }),
   skeleton: `
     <div class="grid grid-one" style="--grid-gap: var(--space-2); width: 240px">
       <div class="sk-shimmer sk-line" style="width: 80%"></div>

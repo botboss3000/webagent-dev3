@@ -46,7 +46,7 @@ function question(field,saved,locked,addFiles,key,savedComment){
       // "Something else…" reveals a one-line text box; its text is the answer for that row.
       const extra=picked.filter(value=>!options.includes(value));
       otherBox=row('Something else…',OTHER);
-      other=document.createElement('input');other.type='text';other.className='v3-reply-other';other.maxLength=200;other.placeholder='Type your answer';other.setAttribute('aria-label',(label||'Answer')+': something else');other.disabled=locked;
+      other=document.createElement('input');other.type='text';other.className='ac-input v3-reply-other';other.maxLength=200;other.placeholder='Type your answer';other.setAttribute('aria-label',(label||'Answer')+': something else');other.disabled=locked;
       if(extra.length){otherBox.checked=true;other.value=extra.join(', ');}
       other.hidden=!otherBox.checked;list.append(other);
       for(const box of boxes)box.addEventListener('change',()=>{other.hidden=!otherBox.checked;if(box===otherBox&&otherBox.checked)other.focus();});
@@ -59,7 +59,7 @@ function question(field,saved,locked,addFiles,key,savedComment){
     page.append(list);
     if(field.comment!==false&&(!locked||savedComment)){
       // The comment box sits on the same step as its decision, so a paged form keeps one page per question.
-      const box=document.createElement('textarea');box.className='v3-reply-comment';box.rows=2;box.maxLength=1000;box.placeholder='Comments (optional)';box.setAttribute('aria-label',(label||'Answer')+': comments');box.disabled=locked;if(typeof savedComment==='string')box.value=savedComment;
+      const box=document.createElement('textarea');box.className='ac-input v3-reply-comment';box.rows=2;box.maxLength=1000;box.placeholder='Comments (optional)';box.setAttribute('aria-label',(label||'Answer')+': comments');box.disabled=locked;if(typeof savedComment==='string')box.value=savedComment;
       page.append(box);comment=()=>box.value.trim();clearComment=()=>{box.value='';};
     }
     read=()=>{const values=boxes.filter(box=>box.checked).map(box=>box===otherBox?other.value.trim():box.value).filter(Boolean);return single?values[0]||'':values;};
@@ -71,7 +71,7 @@ function question(field,saved,locked,addFiles,key,savedComment){
     if(field.type==='select'){input=document.createElement('select');input.append(new Option('Choose…',''));for(const value of Array.isArray(field.options)?field.options:[])input.append(new Option(value,value));}
     else if(field.type==='textarea'){input=document.createElement('textarea');input.rows=3;input.maxLength=2000;}
     else{input=document.createElement('input');input.type=['email','number'].includes(field.type)?field.type:'text';}
-    input.setAttribute('aria-label',label||'Answer');input.disabled=locked;if(typeof saved==='string'||typeof saved==='number')input.value=String(saved);
+    input.className='ac-input';input.setAttribute('aria-label',label||'Answer');input.disabled=locked;if(typeof saved==='string'||typeof saved==='number')input.value=String(saved);
     wrap.append(input);page.append(wrap);
     if(field.attach===true&&!locked&&addFiles){
       // + sits inside the box and stages files exactly like the composer's picker; they go out with the answer message.

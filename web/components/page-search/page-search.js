@@ -11,6 +11,8 @@
 // The page hands over the element a query replaces with setList(); its content is hidden while
 // the results show, and restored when the query clears.
 
+import { createSearchField } from '../search-field/search-field.js';
+
 const normalize = (value) => String(value ?? '').trim().toLowerCase();
 
 // The text a container is searched by: its data-search value, or its visible text.
@@ -22,31 +24,8 @@ function searchTextOf(element) {
 // Creates the control without placing it; the page appends `element` where it belongs.
 export function createPageSearch({ label = 'Search this page', placeholder = 'Search', value = '',
   root, list = null, onQuery = null } = {}) {
-  const element = document.createElement('div');
-  element.className = 'page-search';
-  element.setAttribute('role', 'search');
-
-  const icon = document.createElement('span');
-  icon.className = 'page-search-icon';
-  icon.setAttribute('aria-hidden', 'true');
-  icon.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><line x1="16.5" y1="16.5" x2="21" y2="21"/></svg>';
-
-  const input = document.createElement('input');
-  input.className = 'page-search-input';
-  input.type = 'search';
-  input.placeholder = placeholder;
-  input.setAttribute('aria-label', label);
-  input.autocomplete = 'off';
-  input.spellcheck = false;
-  input.value = value;
-
-  const reset = document.createElement('button');
-  reset.type = 'button';
-  reset.className = 'page-search-clear';
-  reset.setAttribute('aria-label', 'Clear search');
-  reset.textContent = '×';
-
-  element.append(icon, input, reset);
+  const field = createSearchField({ label, placeholder, value, className: 'page-search', onInput: () => apply() });
+  const { element, input } = field;
 
   // The matching containers, shown under the field while the page's own list is hidden.
   const results = document.createElement('div');
@@ -59,6 +38,7 @@ export function createPageSearch({ label = 'Search this page', placeholder = 'Se
   matches.className = 'page-search-matches';
   results.append(status, matches);
 
+  let live = true;
   const scope = () => root || document;
   let target = list;
   // A container shown as a result keeps a comment where it sat, so clearing puts it back.
@@ -96,8 +76,8 @@ export function createPageSearch({ label = 'Search this page', placeholder = 'Se
 
   // Shows the containers that match the query in place of the page's list.
   const apply = () => {
+    if (!live) return;
     const query = normalize(input.value);
-    reset.hidden = !query;
     onQuery?.(input.value);
     // The results box sits directly under the field, between it and the page's list.
     placeResults();
@@ -136,26 +116,16 @@ export function createPageSearch({ label = 'Search this page', placeholder = 'Se
       : 'No results for "' + input.value.trim() + '"';
   };
 
-  const onInput = () => apply();
-  const onClear = () => {
-    input.value = '';
-    apply();
-    input.focus();
-  };
   // A row or link that opens a page ends the search, so the page it opens is what shows.
   const onResultsClick = (event) => {
     if (!event.target.closest('.spl-row, a')) return;
-    input.value = '';
-    apply();
+    field.clear();
   };
-  input.addEventListener('input', onInput);
-  reset.addEventListener('click', onClear);
   results.addEventListener('click', onResultsClick);
 
   // Removes the listeners, puts every container back and drops the results.
   const destroy = () => {
-    input.removeEventListener('input', onInput);
-    reset.removeEventListener('click', onClear);
+    live = false;
     results.removeEventListener('click', onResultsClick);
     restore();
     results.remove();
@@ -169,13 +139,10 @@ export function createPageSearch({ label = 'Search this page', placeholder = 'Se
     input,
     value: () => input.value,
     setValue: (next) => {
-      input.value = next ?? '';
+      field.setValue(next);
       apply();
     },
-    clear: () => {
-      input.value = '';
-      apply();
-    },
+    clear: field.clear,
     setList: (next) => {
       target?.removeAttribute('data-search-hidden');
       target = next || null;

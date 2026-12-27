@@ -9,6 +9,7 @@ import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { modelAddGuard } from './model-add-guard.js';
 import { mountBridgeComputers, routeWarningBadge, routeLabel } from './bridge-computers.js';
+import { openPopover } from '../popover/popover.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
@@ -301,27 +302,6 @@ export function capabilityFlagsHtml(row, { all = true } = {}) {
     if (!all && !state.on) return '';
     return `<span class="ac-role-flag${state.on ? '' : ' off'}" title="${state.title}">${symbol}</span>`;
   }).join('');
-}
-
-// The press that dismisses a floating popover only closes it: its mousedown,
-// touchend and click never reach the page, so engaging another control takes a
-// second press. The next pointerdown ends the swallow even if no click followed.
-function _swallowDismissPress(event) {
-  if (event.type !== 'pointerdown') return;
-  event.preventDefault();
-  event.stopImmediatePropagation();
-  const swallowed = ['mousedown', 'mouseup', 'touchend', 'click'];
-  const release = () => {
-    for (const type of swallowed) document.removeEventListener(type, eat, true);
-    document.removeEventListener('pointerdown', release, true);
-  };
-  const eat = (e) => {
-    e.preventDefault();
-    e.stopImmediatePropagation();
-    if (e.type === 'click') release();
-  };
-  for (const type of swallowed) document.addEventListener(type, eat, true);
-  document.addEventListener('pointerdown', release, true);
 }
 
 export function mountModelTable(host, opts = {}) {
@@ -2034,40 +2014,6 @@ export function mountModelTable(host, opts = {}) {
     parent.appendChild(row);
   }
 
-  // Keep the fixed roles menu inside the visible viewport. Fixed positioning
-  // lets it escape short/scrolling model-table ancestors; the menu opens on
-  // whichever side of its button has more usable room and scrolls internally
-  // when neither side can fit its full content.
-  function _positionRolesPopover(button, popover) {
-    if (!button || !popover || popover.hidden) return;
-    const margin = 8;
-    const gap = 4;
-    popover.style.top = '0px';
-    popover.style.left = '0px';
-    popover.style.right = 'auto';
-    popover.style.bottom = 'auto';
-    popover.style.maxHeight = 'none';
-    popover.style.overflowY = 'hidden';
-
-    // Show the whole panel whenever the window can hold it: below the button,
-    // else above it, else slid along the window so it fits (overlapping the
-    // button). Only a panel taller than the window is capped and scrolls.
-    const anchor = button.getBoundingClientRect();
-    const width = popover.offsetWidth;
-    const naturalHeight = popover.scrollHeight;
-    const maxHeight = Math.min(naturalHeight, window.innerHeight - 2 * margin);
-    let top;
-    if (anchor.bottom + gap + maxHeight <= window.innerHeight - margin) top = anchor.bottom + gap;
-    else if (anchor.top - gap - maxHeight >= margin) top = anchor.top - gap - maxHeight;
-    else top = Math.max(margin, Math.min(anchor.bottom + gap, window.innerHeight - margin - maxHeight));
-    const maxLeft = Math.max(margin, window.innerWidth - width - margin);
-    const left = Math.min(Math.max(margin, anchor.right - width), maxLeft);
-
-    popover.style.left = Math.round(left) + 'px';
-    popover.style.top = Math.round(top) + 'px';
-    popover.style.maxHeight = Math.round(maxHeight) + 'px';
-    popover.style.overflowY = naturalHeight > maxHeight ? 'auto' : 'visible';
-  }
   // usagePending holds the request in flight, so a row re-rendered before its answer
   // arrives waits for it instead of asking again.
   const usageCache = {}, usagePending = {}, metaCache = {};
@@ -2931,9 +2877,6 @@ export function mountModelTable(host, opts = {}) {
     // so future per-model controls can be added as their own sections.
     const popover = document.createElement('div');
     popover.className = 'ac-saved-roles-popover';
-    popover.hidden = true;
-    popover.setAttribute('role', 'menu');
-    rolesCell.appendChild(popover);
 
     // ── Roles section ──
     const rolesSection = document.createElement('div');
@@ -2986,49 +2929,22 @@ export function mountModelTable(host, opts = {}) {
     if (rowMenuActions && !readOnly && !catalogReadOnly) _buildRowMenuActions(popover, p);
 
     // ── Wire popover open/close ──
+    let shown = null;
     const openRoles = () => {
-      closeRolesPopover?.();
-      // The agent panel's transform and backdrop blur would become this fixed
-      // popover's containing block and push it off screen, so it lives on
-      // <body> while open and returns to its row on close.
-      document.body.appendChild(popover);
-      popover.hidden = false;
-      rolesBtn.classList.add('open');
-      const reposition = () => _positionRolesPopover(rolesBtn, popover);
-      reposition();
-      const outside = (e) => {
-        if (popover.contains(e.target) || rolesBtn.contains(e.target)) return;
-        close();
-        _swallowDismissPress(e);
-      };
-      // Scrolling anything but the popover closes it instead of leaving it behind.
-      const onScroll = (e) => {
-        const active = document.activeElement;
-        if (popover.contains(e.target) || (active?.tagName === 'INPUT' && popover.contains(active))) return;
-        close();
-      };
-      const onKey = (e) => { if (e.key === 'Escape') close(); };
-      const close = () => {
-        document.removeEventListener('pointerdown', outside, true);
-        document.removeEventListener('scroll', onScroll, true);
-        document.removeEventListener('keydown', onKey, true);
-        window.removeEventListener('resize', reposition);
-        popover.hidden = true;
+      const close = () => shown?.close();
+      shown = openPopover({ anchor: rolesBtn, content: popover, label: 'Model actions', placement: 'auto', align: 'end', width: 260, closeOnScroll: true, onClose: () => {
+        shown = null;
         rolesBtn.classList.remove('open');
-        rolesCell.appendChild(popover);
         if (closeRolesPopover === close) closeRolesPopover = null;
-      };
+      } });
+      rolesBtn.classList.add('open');
       closeRolesPopover = close;
-      document.addEventListener('pointerdown', outside, true);
-      document.addEventListener('scroll', onScroll, true);
-      document.addEventListener('keydown', onKey, true);
-      window.addEventListener('resize', reposition);
     };
     rolesBtn._openRoles = openRoles;
     rolesBtn.addEventListener('click', (e) => {
       e.stopPropagation();
-      if (popover.hidden) openRoles();
-      else closeRolesPopover?.();
+      if (shown) shown.close();
+      else openRoles();
     });
     } // end !catalogOnly role-popover block
     const { cell: usageCell, stat: usageStat } = usageCellParts();
@@ -3076,7 +2992,7 @@ export function mountModelTable(host, opts = {}) {
     const actions = section('Model');
     const action = (text, onClick) => {
       const btn = document.createElement('button'); btn.type = 'button';
-      btn.className = 'ac-pm-action ac-pm-danger'; btn.textContent = text;
+      btn.className = 'popover-item is-danger'; btn.textContent = text;
       btn.addEventListener('click', event => { event.stopPropagation(); onClick(btn); });
       actions.appendChild(btn);
       return btn;
@@ -3085,9 +3001,9 @@ export function mountModelTable(host, opts = {}) {
     const confirmLabel = agentLocalRoster ? 'Press again to remove from this agent' : 'Press again to remove';
     action(removeLabel, btn => {
       if (btn.dataset.armed !== '1') {
-        btn.dataset.armed = '1'; btn.textContent = confirmLabel;
+        btn.dataset.armed = '1'; btn.classList.add('is-armed'); btn.textContent = confirmLabel;
         clearTimeout(btn._disarm);
-        btn._disarm = setTimeout(() => { delete btn.dataset.armed; btn.textContent = removeLabel; }, 4000);
+        btn._disarm = setTimeout(() => { delete btn.dataset.armed; btn.classList.remove('is-armed'); btn.textContent = removeLabel; }, 4000);
         return;
       }
       clearTimeout(btn._disarm);

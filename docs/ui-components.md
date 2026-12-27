@@ -37,8 +37,9 @@ where it fits, and a page-made one is a follow-up, not a hold.
 | Rows of one thing each, rows that open in place | `list` | Standard |
 | Setting categories, each opening its own page | `subpage-list` | Standard |
 | Tasks or steps with their state | `expand-list` | Standard |
-| A floating panel or menu | `popover` | Being built: one Popover with an app and a chat look |
-| Filter or search a list | `page-search`, `search-field` | Being built: one Search field |
+| A floating panel or menu | `popover` | Standard |
+| Filter or search a list | `search-field` | Standard |
+| Find a setting on a page of settings | `page-search` | Standard |
 
 An entry with `mergesInto` in the inventory will become part of the block it names. Use that block for
 something new when it already covers the need.
@@ -78,6 +79,26 @@ around the row and a `list-body`). The markup and options are listed at the top 
 open another page come from `subpage-list`, which draws them larger, without a frame. `expand-list` is for
 tasks and steps: its rows carry a state, so it stays a part of its own. A page places its lists and may set
 what its rows hold; it does not redraw the frame, lines or text. Test: `web/components/list/list.browser.test.mjs`.
+
+## Fields
+
+Every box to type or choose in is `ac-input` (`web/components/config-controls/config-controls.css`), on an
+`input`, a `textarea` or a `select`; `ac-input-sm` is for dense rows and `ac-input-lg` for a form that stands
+alone, where its larger text keeps a phone from zooming in. A surface with its own look sets `--field-bg`,
+`--field-border`, `--field-radius` and `--field-area-h` on itself; the chat's panels do. A page only places its
+fields. These keep their own: the composer, a name edited in place, the model picker (its box and its list
+are one piece), the file editor and its panels, the sign-in screen, first setup and the landing page. Test: `web/components/config-controls/fields.browser.test.mjs`.
+
+A box to search or filter with is `createSearchField` (`web/components/search-field/search-field.js`): its
+magnifier, clear button and Escape are always the same. `page-search` is that field plus finding settings.
+
+## Popover and menus
+
+`openPopover` (`web/components/popover/popover.js`) opens every floating panel: it keeps it on the screen and
+above a phone's keyboard, closes it, and gives it the look of what opened it. Never place a panel by hand.
+A menu inside it uses the `popover-menu` rows listed at the top of the menu part of `popover.css`; a page adds
+no row style of its own. One popover is open at a time. `session-menu` and `control-popover-panel` are finished
+pieces built on it. Test: `web/components/popover/popover.browser.test.mjs`.
 
 ## Whose look a floating panel takes
 

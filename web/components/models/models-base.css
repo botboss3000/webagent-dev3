@@ -33,7 +33,7 @@ body.light-mode .ac-info-banner { background: var(--bg-1); border-left-color: va
    over the locked side is gone, by request). The limit is read in the PANEL
    instead: `_buildToolStateControl` disables the looser-than-ceiling row (e.g.
    Auto when the ceiling is Ask), which renders greyed via
-   `.files-tab-menu-item:disabled` — that greyed row IS the user's signal. So no
+   `.popover-item:disabled` — that greyed row IS the user's signal. So no
    ceiling styling belongs on the track. */
 
 /* ╔══════════════════════════════════════════════════════════════════════╗

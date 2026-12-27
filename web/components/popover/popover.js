@@ -9,7 +9,10 @@
 // It takes the look of the anchor, or of what is under the point: a chat's from inside a chat, else the
 // app's. `from` names another element to take it from (appearance/panel-look.js).
 //
-// placement: 'above' (default) or 'below' the anchor; with a point it opens at the pointer.
+// placement: 'above' (default), 'below', or 'auto' (the side of the anchor that holds it, else the roomier
+// one, no taller than the room there); with a point it opens at the pointer.
+// closeOnScroll: scrolling the page behind closes it, unless a field inside is being typed in.
+// A menu's rows are the `popover-menu` markup listed in popover.css; never draw rows of your own.
 // width: px cap, or null to size to the content. Returns { element, place, close };
 // call place() after changing the content's size.
 
@@ -18,12 +21,12 @@ import { wearLook } from '../appearance/panel-look.js';
 
 let current = null;
 
-export function openPopover({ anchor = null, point = null, from = null, content, label = '', role = 'dialog', placement = 'above', width = 272, align = 'start', className = '', data = {}, onClose = () => {} }) {
+export function openPopover({ anchor = null, point = null, from = null, content, label = '', role = 'dialog', placement = 'above', width = 272, align = 'start', className = '', data = {}, closeOnScroll = false, onClose = () => {} }) {
   current?.close();
   const element = document.createElement('div');
   element.className = `popover ${className}`.trim();
-  const mode = point ? 'point' : placement;
-  element.dataset.placement = mode;
+  let mode = point ? 'point' : placement;
+  element.dataset.placement = mode === 'auto' ? 'below' : mode;
   Object.assign(element.dataset, data);
   element.setAttribute('role', role);
   if (label) element.setAttribute('aria-label', label);
@@ -32,8 +35,9 @@ export function openPopover({ anchor = null, point = null, from = null, content,
   element.style.maxHeight = 'min(80vh, 640px)';
   element.style.overflowY = 'auto';
   element.append(content);
-  // Pressing inside the panel must not pull focus from the field it was opened beside (a phone's keyboard stays up).
-  element.addEventListener('mousedown', (event) => event.preventDefault());
+  // Pressing inside the panel must not pull focus from the field it was opened beside (a phone's keyboard
+  // stays up); a field inside the panel takes the press as any field does.
+  element.addEventListener('mousedown', (event) => { if (!event.target.closest('input, textarea, select, [contenteditable]')) event.preventDefault(); });
   // A menu at the pointer keeps to the element it was opened over: an embedded widget grows its
   // frame for the panel (web/embed/embed-app.js) and the chat moves inside it.
   const under = point ? document.elementFromPoint(point.x, point.y) : null;
@@ -46,12 +50,23 @@ export function openPopover({ anchor = null, point = null, from = null, content,
   const clamp = (value, size, limit) => Math.max(12, Math.min(value, limit - size - 12));
   // Positions the panel beside its anchor (or point) for the current viewport.
   const place = () => {
+  if (placement === 'auto' && !point) {
+    const rect = anchor.getBoundingClientRect();
+    const under = window.innerHeight - rect.bottom - 24, over = rect.top - 24;
+    element.style.maxHeight = 'min(80vh, 640px)';
+    mode = element.offsetHeight <= under || under >= over ? 'below' : 'above';
+    element.dataset.placement = mode;
+    element.style.maxHeight = `min(80vh, 640px, ${Math.max(mode === 'below' ? under : over, 160)}px)`;
+    element.style[mode === 'below' ? 'bottom' : 'top'] = 'auto';
+  }
   const box = { width: element.offsetWidth, height: element.offsetHeight };
   if (mode === 'point') {
     const now = under?.isConnected ? under.getBoundingClientRect() : opened;
     const x = point.x + (now ? now.left - opened.left : 0), y = point.y + (now ? now.top - opened.top : 0);
     element.style.left = `${clamp(x, box.width, window.innerWidth)}px`;
-    element.style.top = `${clamp(y, box.height, window.innerHeight)}px`;
+    // Above a phone's keyboard, which covers the window's lower part without resizing it.
+    const view = window.visualViewport;
+    element.style.top = `${clamp(y, box.height, view ? Math.min(window.innerHeight, view.offsetTop + view.height) : window.innerHeight)}px`;
     element.style.transformOrigin = 'top left';
   } else {
     const rect = anchor.getBoundingClientRect();
@@ -101,6 +116,13 @@ export function openPopover({ anchor = null, point = null, from = null, content,
     openWidth = window.innerWidth;
     replace();
   };
+  const scrolled = (event) => {
+    const active = document.activeElement;
+    if (element.contains(event.target) || event.target.closest?.('.ctl-select-panel') || (active?.matches?.('input, textarea') && element.contains(active))) return;
+    popover.close();
+  };
+  if (closeOnScroll) document.addEventListener('scroll', scrolled, true);
+  window.visualViewport?.addEventListener('resize', replace);
   document.addEventListener('pointerdown', outside, true);
   document.addEventListener('keydown', keys, true);
   window.addEventListener('resize', resize);
@@ -113,10 +135,15 @@ export function openPopover({ anchor = null, point = null, from = null, content,
       if (current !== popover) return;
       current = null;
       element.classList.remove('is-open');
+      // While it fades it can no longer be pressed, focused or read out.
+      element.inert = true;
+      element.setAttribute('aria-hidden', 'true');
       anchor?.setAttribute('aria-expanded', 'false');
       document.removeEventListener('pointerdown', outside, true);
       document.removeEventListener('keydown', keys, true);
       window.removeEventListener('resize', resize);
+      document.removeEventListener('scroll', scrolled, true);
+      window.visualViewport?.removeEventListener('resize', replace);
       setTimeout(() => element.remove(), 300);
       onClose();
     },

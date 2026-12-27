@@ -68,7 +68,7 @@ try{
   });
   const board=page.locator('.cd-content');
   // The one just opened: a closed menu fades out before it leaves the page.
-  const menu=page.locator('.cd-move-menu').last();
+  const menu=page.locator('.popover-menu').last();
   const spot=key=>board.locator(`.cd-spot[data-place="${key}"]`);
   const names=async box=>(await box.locator('.cd-chip').allInnerTexts()).map(text=>text.trim());
   const until=async(check,message)=>{const end=Date.now()+8000;let last;for(;;){last=await check().catch(error=>error);if(last===true)return;if(Date.now()>end)assert.fail(message+': '+last);await new Promise(r=>setTimeout(r,25));}};
@@ -88,7 +88,7 @@ try{
   await is('options',['Attach files'],'and left Chat options');
   if(!touch){
    // A mouse drag: Archive goes before Pin in the menu; the swipe keeps its own order.
-   await until(async()=>await page.locator('.cd-move-menu').count()===0,'the menu closes');
+   await until(async()=>await page.locator('.popover-menu').count()===0,'the menu closes');
    await spot('menu').evaluate(n=>n.scrollIntoView({block:'center'}));
    const from=await spot('menu').locator('[data-control="archive"]').boundingBox(),to=await spot('menu').locator('[data-control="pin"]').boundingBox();
    await page.mouse.move(from.x+from.width/2,from.y+from.height/2);await page.mouse.down();
@@ -107,7 +107,7 @@ try{
   if(touch)await toggle.click();
   await spot('composer/bar:2:center').locator('[data-control="input"]').click();
   assert.equal(await menu.getByRole('menuitem',{name:'Back to the warehouse'}).isDisabled(),true);
-  await page.keyboard.press('Escape');await until(async()=>await page.locator('.cd-move-menu').count()===0,'the menu closes');
+  await page.keyboard.press('Escape');await until(async()=>await page.locator('.popover-menu').count()===0,'the menu closes');
   // Members: Fork is hidden, which Operators do not notice; the setup's Visitors lack it already.
   await shelf.locator('.save-shelf-level select').selectOption('member');
   const fork=spot('replies').locator('[data-control="fork"]');

@@ -80,11 +80,9 @@
 .chat-action-copy:hover{color:var(--fg-1);background:color-mix(in oklab,var(--bg-elev) 70%,var(--fg-1) 8%)}
 .chat-action-copy:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 #app-notifications .chat-action{box-shadow:var(--ap-misc-shadow,0 8px 24px color-mix(in oklab,black 25%,transparent))}
-.chat-action textarea{box-sizing:border-box;max-width:100%;margin:8px 0;padding:8px 10px;min-height:60px;border:var(--border-width) solid var(--border);border-radius:var(--ap-radius-inner,12px);background:var(--bg-1);color:var(--fg-1);font:inherit;resize:vertical}
-.chat-action textarea:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
+.chat-action{--field-radius:var(--ap-radius-inner,12px);--field-bg:var(--panel-well,var(--bg-1));--field-border:var(--border)}
+.chat-action textarea.ac-input{margin-block:8px}
 .chat-action-credential{display:flex;flex-direction:column;align-items:stretch;margin:0}
-.chat-action-credential input{box-sizing:border-box;width:100%;margin:4px 0;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--ap-radius-inner,12px);background:var(--bg-1);color:var(--fg-1);font:inherit}
-.chat-action-credential input:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
 .chat-action-credential a{color:var(--brand);overflow-wrap:anywhere}
 .chat-action-credential .chat-action-message:empty{display:none}
 .chat-action-access{display:flex;flex-direction:column;gap:8px;margin:0;min-width:0}
@@ -95,8 +93,6 @@
 .chat-action-access-choice input:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
 .chat-action-access-row{display:flex;flex-direction:column;gap:6px;min-width:0}
 .chat-action-access-row[hidden]{display:none}
-.chat-action-access input[type=text],.chat-action-access select{box-sizing:border-box;width:100%;margin:0;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--ap-radius-inner,12px);background:var(--bg-1);color:var(--fg-1);font:inherit}
-.chat-action-access input[type=text]:focus-visible,.chat-action-access select:focus-visible{outline:2px solid var(--brand);outline-offset:3px}
 .chat-action-info{display:inline-flex;align-items:center;justify-content:center;width:18px;height:18px;margin:0 0 0 2px;padding:0;border:var(--border-width) solid color-mix(in oklab,currentColor 35%,transparent);border-radius:50%;background:transparent;color:var(--fg-2);font:italic 600 11px/1 Georgia,serif;vertical-align:middle;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .chat-action-info:hover{border-color:var(--brand);color:var(--brand)}
 .chat-action-info:focus-visible{outline:2px solid var(--brand);outline-offset:2px}
@@ -126,12 +122,9 @@
 .v3-reply-option:has(input:disabled){cursor:default}
 @media (hover:hover){.v3-reply-option:not(:has(input:disabled)):hover{background:color-mix(in oklab,var(--fg-1) 8%,transparent)}}
 .v3-reply-input{display:flex;align-items:flex-start;gap:8px;min-width:0}
-.v3-reply-form :is(input:not([type=radio],[type=checkbox],[type=file]),select,textarea){background:color-mix(in oklab,var(--fg-1) 6%,transparent);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px)}
-.v3-reply-form :is(input:not([type=radio],[type=checkbox],[type=file]),select,textarea){font:inherit;color:var(--fg-1);border:var(--border-width) solid var(--border);border-radius:8px;padding:6px 10px;min-height:32px;box-sizing:border-box;width:100%;min-width:0}
-.v3-reply-form textarea{resize:vertical;min-height:64px;line-height:1.45}
+.v3-reply-form{--field-radius:8px;--field-area-h:64px}
 .v3-reply-form .v3-reply-options input.v3-reply-other{width:auto;margin:0 0 8px 26px}
-.v3-reply-form textarea.v3-reply-comment{margin-top:0;min-height:48px}
-.v3-reply-form :is(input,select,textarea):disabled{opacity:.7}
+.v3-reply-form textarea.v3-reply-comment{--field-area-h:48px;margin-top:0}
 .v3-reply-attach{flex:none;width:32px;height:32px;border-radius:50%;border:var(--border-width) solid var(--border);color:var(--fg-1);font:inherit;font-size:18px;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
 .v3-reply-files{color:var(--fg-2);font-size:12px}
 .v3-reply-error{margin:0;color:var(--danger);font-size:12px}

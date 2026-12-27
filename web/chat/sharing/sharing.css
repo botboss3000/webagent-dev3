@@ -28,9 +28,6 @@
 .share-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); }
 .share-result { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); border: var(--border-width) solid var(--border); border-radius: var(--r-md); }
 /* 16px keeps a phone from zooming into the field. */
-.share-link, .people-field { box-sizing: border-box; width: 100%; min-width: 0; padding: var(--space-2) var(--space-3); border: var(--border-width) solid var(--border-strong);
-  border-radius: var(--r-md); background: var(--bg-0); color: var(--fg-1); font: inherit; font-size: 16px; }
-.share-link:focus-visible, .people-field:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .share-links { display: flex; flex-direction: column; border: var(--border-width) solid var(--border); border-radius: var(--r-md); }
 .share-link-row { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3); }
 .share-link-row + .share-link-row { border-top: var(--border-width) solid var(--border); }
@@ -54,7 +51,7 @@
 .people-message.is-mine .people-message-text { background: none; border-color: var(--border-strong); }
 .people-line { text-align: center; font-size: 12px; color: var(--fg-3); }
 .people-write { display: flex; align-items: flex-end; gap: var(--space-2); }
-.people-field { flex: 1 1 auto; max-height: 140px; resize: none; field-sizing: content; }
+.people-field { --field-area-h: 44px; flex: 1 1 auto; min-width: 0; max-height: 140px; resize: none; field-sizing: content; }
 .people-in { display: flex; flex-direction: column; gap: var(--space-2); }
 .people-list { display: flex; flex-direction: column; border: var(--border-width) solid var(--border); border-radius: var(--r-md); }
 .people-person { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-2); min-height: 44px; box-sizing: border-box; padding: var(--space-1) var(--space-3); }

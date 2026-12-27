@@ -106,7 +106,7 @@ export function fill({ body, close, people, surface, client }) {
 
   // Writing: the text stays until the server has it.
   const form = node('div', 'people-write');
-  const field = node('textarea', 'people-field');
+  const field = node('textarea', 'ac-input ac-input-lg people-field');
   field.rows = 2;
   field.placeholder = 'Write to the people here';
   field.setAttribute('aria-label', 'Write to the people here');

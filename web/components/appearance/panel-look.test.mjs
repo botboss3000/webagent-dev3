@@ -15,7 +15,6 @@ const NO_LOOK = {
   'chat/preview/widget-preview.js': 'the website widget, a chat of its own',
   'components/session-menu/session-menu.js': 'a script element',
   'components/models/clipboard.js': 'a hidden field for copying text',
-  'components/models/model-table.js': 'only on the app\'s Models pages',
 };
 
 async function scripts(dir) {

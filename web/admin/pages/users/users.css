@@ -404,10 +404,6 @@ body.light-mode .browser-cache-panel { background: var(--bg-1); border-color: va
 .anon-switch input { accent-color: var(--brand); }
 .anon-control-grid { display: grid; gap: 8px; grid-template-columns: repeat(3, minmax(155px,1fr)); }
 .anon-control-grid > label { color: var(--fg-3); display: grid; font-size: 9px; gap: 4px; text-transform: uppercase; }
-.anon-control-grid input {
-  background: var(--bg-1); border: 1px solid var(--border-strong); border-radius: 4px;
-  box-sizing: border-box; color: var(--fg-1); font: inherit; font-size: 11px; height: 30px; min-width: 0; padding: 4px 7px; width: 100%;
-}
 .anon-money { align-items: center; display: flex; gap: 5px; }
 .anon-money > span { color: var(--fg-2); font-size: 12px; }
 .anon-control-foot { color: var(--fg-3); font-size: 10px; }

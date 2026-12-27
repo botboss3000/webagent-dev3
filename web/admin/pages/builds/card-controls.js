@@ -92,6 +92,7 @@ export function controlsArea({actions, state, disabled = false, loading = false,
       const label = document.createElement('label');
       label.textContent = 'Reason, sent to its session';
       reason = document.createElement('input');
+      reason.className = 'ac-input ac-input-lg';
       reason.type = 'text'; reason.required = true; reason.minLength = 3; reason.maxLength = 500;
       reason.value = state.reason ?? action.reason;
       reason.addEventListener('input', () => { state.reason = reason.value; });

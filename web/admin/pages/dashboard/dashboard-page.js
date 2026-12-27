@@ -47,10 +47,10 @@ export async function mountDashboard(host) {
   const add=node('button','Add card');add.type='button';add.setAttribute('aria-expanded','false');
   const reset=node('button','Restore all tiles');reset.type='button';
   const edit=node('button','Edit layout');edit.type='button';edit.setAttribute('aria-pressed','false');
-  const windowSelect=node('select');windowSelect.setAttribute('aria-label','Dashboard time window');
+  const windowSelect=node('select',undefined,'ac-input');windowSelect.setAttribute('aria-label','Dashboard time window');
   for(const [index,label] of ['Last 5 min','Last hour','Last 24 hours','Last 7 days'].entries()){const option=node('option',label);option.value=['5m','1h','24h','7d'][index];windowSelect.append(option);}
   windowSelect.selectedIndex=1;
-  const metricSelect=node('select');metricSelect.setAttribute('aria-label','History chart metric');
+  const metricSelect=node('select',undefined,'ac-input');metricSelect.setAttribute('aria-label','History chart metric');
   for(const [value,label] of metricOptions){const option=node('option',label);option.value=value;metricSelect.append(option);}
   const refreshNow=node('button','Refresh now');refreshNow.type='button';
   toolbar.append(count,windowSelect,metricSelect,refreshNow,edit,add,reset);

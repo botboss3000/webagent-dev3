@@ -17,12 +17,12 @@
       <span class="wiki-banner-mark"><i data-lucide="book-open" class="lucide-icon"></i></span>
       <span class="wiki-banner-title">Wiki</span>
     </div>
-    <div class="wiki-search">
-      <i data-lucide="search" class="lucide-icon wiki-search-icon"></i>
-      <input class="wiki-search-input" type="search" spellcheck="false" autocomplete="off"
+    <div class="search-field wiki-search" role="search">
+      <span class="search-field-icon" aria-hidden="true"><i data-lucide="search" class="lucide-icon"></i></span>
+      <input class="search-field-input wiki-search-input" type="search" spellcheck="false" autocomplete="off"
              placeholder="Search articles&hellip;" aria-label="Search the wiki" />
       <kbd class="wiki-search-kbd" aria-hidden="true">Ctrl K</kbd>
-      <button class="wiki-search-clear" type="button" data-act="clear-search"
+      <button class="search-field-clear wiki-search-clear" type="button" data-act="clear-search"
               title="Clear search" aria-label="Clear search" hidden>
         <i data-lucide="x" class="lucide-icon"></i>
       </button>
@@ -155,16 +155,16 @@
           <form class="wiki-editor" hidden>
             <label class="wiki-field">
               <span class="wiki-field-label">Title</span>
-              <input class="wiki-editor-title" name="title" type="text" maxlength="200" placeholder="Article title" required />
+              <input class="ac-input wiki-editor-title" name="title" type="text" maxlength="200" placeholder="Article title" required />
             </label>
             <div class="wiki-field-row">
               <label class="wiki-field">
                 <span class="wiki-field-label">Category</span>
-                <input class="wiki-editor-input" name="category" type="text" placeholder="e.g. HR, Product (optional)" />
+                <input class="ac-input" name="category" type="text" placeholder="e.g. HR, Product (optional)" />
               </label>
               <label class="wiki-field">
                 <span class="wiki-field-label">Status</span>
-                <select class="wiki-editor-input" name="status">
+                <select class="ac-input" name="status">
                   <option value="draft">Draft &mdash; administrators only</option>
                   <option value="published">Published &mdash; everyone, with a public link</option>
                 </select>
@@ -172,19 +172,19 @@
             </div>
             <label class="wiki-field">
               <span class="wiki-field-label">Tags <span class="wiki-field-hint">comma-separated</span></span>
-              <input class="wiki-editor-input" name="tags" type="text" placeholder="onboarding, policy" />
+              <input class="ac-input" name="tags" type="text" placeholder="onboarding, policy" />
             </label>
             <label class="wiki-field">
               <span class="wiki-field-label">Keywords
                 <span class="wiki-field-hint">comma-separated synonyms and questions this answers, so searches find it</span>
               </span>
-              <input class="wiki-editor-input" name="keywords" type="text" placeholder="time off, how do I book holiday" />
+              <input class="ac-input" name="keywords" type="text" placeholder="time off, how do I book holiday" />
             </label>
             <label class="wiki-field wiki-field-grow">
               <span class="wiki-field-label">Content
                 <span class="wiki-field-hint">Markdown &middot; link another article with <code>[[Title]]</code></span>
               </span>
-              <textarea class="wiki-editor-body" name="body" placeholder="Write the article in Markdown&hellip;"></textarea>
+              <textarea class="ac-input wiki-editor-body" name="body" placeholder="Write the article in Markdown&hellip;"></textarea>
             </label>
           </form>
         </div>

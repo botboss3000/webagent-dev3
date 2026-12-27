@@ -105,7 +105,7 @@ export async function showJoin(token, { onDrawn = () => {} } = {}) {
           press('Join chat', (button) => run(button, redeem), 'btn btn-primary'), note, press('Not now', leave, 'btn btn-quiet'));
       } else if (link.guest_allowed) {
         const label = node('label', 'join-label', 'Your name');
-        const field = Object.assign(node('input', 'join-field'), { type: 'text', autocomplete: 'name', maxLength: NAME_MAX * 2 });
+        const field = Object.assign(node('input', 'ac-input ac-input-lg'), { type: 'text', autocomplete: 'name', maxLength: NAME_MAX * 2 });
         label.append(field);
         let guest = false;
         const form = node('form', 'join-form');

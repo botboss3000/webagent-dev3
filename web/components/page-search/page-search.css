@@ -1,53 +1,7 @@
 /* A page-wide search box: the reusable filter for the rows, cards and panels of one page.
    Pages mark what it filters with data-search-item, data-search-in and data-search-group. */
-.page-search {
-    position: relative;
-    display: flex;
-    align-items: center;
-    margin: 16px 0;
-}
-.page-search-icon {
-    position: absolute;
-    left: 11px;
-    display: inline-flex;
-    color: var(--fg-3);
-    pointer-events: none;
-}
-.page-search-icon svg { width: 16px; height: 16px; }
-.page-search-input {
-    display: block;
-    width: 100%;
-    box-sizing: border-box;
-    padding: 9px 34px;
-    border: var(--border-width) solid var(--border);
-    border-radius: 8px;
-    background: var(--bg-elev);
-    color: var(--fg-1);
-    font: inherit;
-}
-.page-search-input::placeholder { color: var(--fg-3); }
-/* The component draws its own clear button, so the browser's search cancel stays hidden. */
-.page-search-input::-webkit-search-cancel-button { display: none; }
-.page-search-clear {
-    position: absolute;
-    right: 6px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 26px;
-    height: 26px;
-    padding: 0;
-    border: 0;
-    border-radius: 6px;
-    background: none;
-    color: var(--fg-3);
-    font: inherit;
-    font-size: 17px;
-    line-height: 1;
-    cursor: pointer;
-}
-.page-search-clear:hover { background: rgba(var(--brand-rgb), 0.1); color: var(--fg-1); }
-.page-search-clear[hidden] { display: none; }
+/* The box itself is the shared Search field (components/search-field). */
+.page-search { margin: 16px 0; }
 /* The page's own list while the matching containers are shown in its place. */
 [data-search-hidden] { display: none !important; }
 /* The matching containers, listed under the field where the page's own list was. */

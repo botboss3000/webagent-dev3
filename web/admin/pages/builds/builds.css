@@ -310,8 +310,6 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-queue button[data-tone=danger]:hover:not(:disabled){background:rgba(var(--danger-rgb),.12)}
 #tab-builds .tp-control-ask{display:grid;gap:8px;margin:0 0 4px;padding:10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);scroll-margin:16px}
 #tab-builds .tp-control-ask label{display:grid;gap:4px;color:var(--fg-2)}
-#tab-builds .tp-control-ask input{box-sizing:border-box;width:100%;min-height:44px;padding:8px 10px;font:inherit;font-size:16px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-1)}
-#tab-builds .tp-control-ask input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 #tab-builds .tp-control-buttons{display:flex;flex-wrap:wrap;gap:6px}
 
 /* The stage table is a hairline-divided list of rows. */
@@ -674,8 +672,6 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .ha-opener{display:grid;gap:12px}
 #tab-builds .ha-field{display:grid;gap:5px;min-width:0;color:var(--fg-2)}
 #tab-builds .ha-card .ha-field{width:100%;max-width:420px}
-#tab-builds .ha-field input{box-sizing:border-box;width:100%;min-height:44px;padding:8px 12px;font:inherit;font-size:16px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-1);color:var(--fg-1)}
-#tab-builds .ha-field input:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
 #tab-builds .ha-limits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:3px;border-radius:var(--r-md);background:var(--bg-1)}
 #tab-builds .ha-dialog button:not(.ha-close){min-height:44px;padding:6px 14px;font:inherit;font-weight:600;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
 #tab-builds .ha-dialog .ha-limits button{min-height:40px;padding:6px 2px;border-color:transparent;background:none;color:var(--fg-2)}
@@ -708,7 +704,7 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .ha-card .tp-queue{gap:10px}
 #tab-builds .ha-card .tp-queue-bar{align-items:center}
 #tab-builds .ha-for{display:inline-flex;align-items:center;gap:6px;color:var(--fg-2)}
-#tab-builds .ha-card select{min-height:36px;padding:6px 8px;font:inherit;font-size:.82rem;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1)}
+#tab-builds .ha-card select{width:auto}
 @media(pointer:coarse){#tab-builds .ha-card select{min-height:44px}}
 #tab-builds .bq-more .ha-preview{margin:6px 0}
 

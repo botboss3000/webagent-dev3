@@ -217,7 +217,7 @@ test('the agent menu renames, confirms deletes by name and leaves into the perso
   page.on('pageerror', (error) => errors.push(error.message));
   await page.goto(`http://127.0.0.1:${server.address().port}/web/index.html#/sessions`);
   await page.waitForSelector('#sidebar-nav .nav-agent-row');
-  const items = () => page.$$eval('.nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action));
+  const items = () => page.$$eval('.popover:not([inert]) .nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action));
 
   // An owner's menu; a right-click never navigates.
   const before = await page.evaluate(() => location.hash);
@@ -226,19 +226,19 @@ test('the agent menu renames, confirms deletes by name and leaves into the perso
   assert.equal(await page.evaluate(() => location.hash), before);
 
   // Permanent delete waits for the exact agent name.
-  await page.locator('.nav-agent-menu [data-action="delete"]').click();
-  const confirm = page.locator('.nav-agent-menu .nav-agent-menu-item.is-danger');
+  await page.locator('.popover:not([inert]) .nav-agent-menu [data-action="delete"]').click();
+  const confirm = page.locator('.nav-agent-menu .popover-item.is-danger');
   assert.equal(await confirm.isDisabled(), true);
   await page.locator('.nav-agent-menu-input').fill('alpha');
   assert.equal(await confirm.isDisabled(), true);
   await page.locator('.nav-agent-menu-input').fill('Alpha');
   assert.equal(await confirm.isDisabled(), false);
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.nav-agent-menu').count(), 0);
+  assert.equal(await page.locator('.popover:not([inert]) .nav-agent-menu').count(), 0);
 
   // Rename edits the name in the row and saves it with the agent's current revision.
   await row(page, 'alpha').click({ button: 'right' });
-  await page.locator('.nav-agent-menu [data-action="rename"]').click();
+  await page.locator('.popover:not([inert]) .nav-agent-menu [data-action="rename"]').click();
   await page.locator('.nav-agent-rename').fill('Alpha Two');
   await page.keyboard.press('Enter');
   await page.waitForFunction(() => document.querySelector('.nav-agent-row[data-agent-id="alpha"] .nav-label')?.textContent === 'Alpha Two');
@@ -248,7 +248,7 @@ test('the agent menu renames, confirms deletes by name and leaves into the perso
   // and saves the agent in the personal archived list.
   await row(page, 'beta').click({ button: 'right' });
   assert.deepEqual(await items(), ['open', 'leave-archive', 'leave']);
-  await page.locator('.nav-agent-menu [data-action="leave-archive"]').click();
+  await page.locator('.popover:not([inert]) .nav-agent-menu [data-action="leave-archive"]').click();
   await page.waitForFunction(() => document.querySelector('.nav-agent-row.is-archived[data-agent-id="beta"]'));
   // Main Chat was kept, and the menu says so.
   await page.waitForFunction(() => /Main Chat/.test(document.querySelector('.nav-agent-menu-status')?.textContent || ''));
@@ -273,12 +273,12 @@ test('a long press opens the agent menu on a phone', async () => {
   const box = await row(page, 'gamma').locator('.nav-label').boundingBox();
   const point = { pointerType: 'touch', clientX: box.x + 5, clientY: box.y + 5, bubbles: true };
   await row(page, 'gamma').locator('.nav-label').dispatchEvent('pointerdown', point);
-  await page.waitForSelector('.nav-agent-menu');
-  assert.deepEqual(await page.$$eval('.nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action)), ['open', 'leave-archive', 'leave']);
+  await page.waitForSelector('.popover:not([inert]) .nav-agent-menu');
+  assert.deepEqual(await page.$$eval('.popover:not([inert]) .nav-agent-menu [role="menuitem"]', (nodes) => nodes.map((node) => node.dataset.action)), ['open', 'leave-archive', 'leave']);
   // The long press must not select the row's text.
   assert.equal(await row(page, 'gamma').evaluate((node) => getComputedStyle(node).userSelect), 'none');
-  assert.equal(await page.locator('.nav-agent-menu [role="menuitem"]').first().evaluate((node) => getComputedStyle(node).userSelect), 'none');
-  const menu = await page.locator('.nav-agent-menu').boundingBox();
+  assert.equal(await page.locator('.popover:not([inert]) .nav-agent-menu [role="menuitem"]').first().evaluate((node) => getComputedStyle(node).userSelect), 'none');
+  const menu = await page.locator('.popover:not([inert]) .nav-agent-menu').boundingBox();
   assert.ok(menu.x >= 0 && menu.x + menu.width <= 390, `menu inside the screen: ${menu.x}+${menu.width}`);
 
   // A simulated keyboard shrinks the visible area to 300px; the delete name box must stay above it.
@@ -286,8 +286,8 @@ test('a long press opens the agent menu on a phone', async () => {
   const kbRow = row(page, 'alpha').locator('.nav-label');
   const kbAt = await kbRow.boundingBox();
   await kbRow.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: kbAt.x + 5, clientY: kbAt.y + 5, bubbles: true });
-  await page.waitForSelector('.nav-agent-menu [data-action="delete"]');
-  await page.locator('.nav-agent-menu [data-action="delete"]').click();
+  await page.waitForSelector('.popover:not([inert]) .nav-agent-menu [data-action="delete"]');
+  await page.locator('.popover:not([inert]) .nav-agent-menu [data-action="delete"]').click();
   await page.waitForSelector('.nav-agent-menu-input');
   await page.evaluate(() => {
     Object.defineProperty(window.visualViewport, 'height', { configurable: true, get: () => 300 });
@@ -303,8 +303,8 @@ test('a long press opens the agent menu on a phone', async () => {
   const alpha = row(page, 'alpha').locator('.nav-label');
   const at = await alpha.boundingBox();
   await alpha.dispatchEvent('pointerdown', { pointerType: 'touch', clientX: at.x + 5, clientY: at.y + 5, bubbles: true });
-  await page.waitForSelector('.nav-agent-menu [data-action="rename"]');
-  await page.locator('.nav-agent-menu [data-action="rename"]').click();
+  await page.waitForSelector('.popover:not([inert]) .nav-agent-menu [data-action="rename"]');
+  await page.locator('.popover:not([inert]) .nav-agent-menu [data-action="rename"]').click();
   await page.waitForSelector('.nav-agent-rename');
   const gap = await page.evaluate(() => {
     const field = document.querySelector('.nav-agent-rename').closest('.nav-agent-row');

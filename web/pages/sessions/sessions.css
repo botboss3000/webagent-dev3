@@ -278,7 +278,7 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
    it stays in the left cluster and the slack falls to its right. Scoped to
    .sessions-footer so the chat session dropdown — which shares this chrome —
    keeps its own centred search field. */
-.sessions-footer .session-manage-search { flex: 0 0 auto; }
+.sessions-footer .session-manage-filters { flex: 0 0 auto; }
 .sessions-footer .session-manage-actions { margin-left: 0; }
 
 /* Footer actions reuse the chat dropdown's controls; these rules only provide
@@ -995,64 +995,7 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
 }
 
 /* ── Search input (toolbar) ── */
-.sessions-search-wrap {
-  position: relative;
-  display: flex;
-  align-items: center;
-  margin-left: 6px;
-}
-.sessions-search-icon {
-  position: absolute;
-  left: 10px;
-  color: var(--fg-4);
-  pointer-events: none;
-}
-.sessions-search-input {
-  width: 170px;
-  height: 28px;
-  padding: 0 26px 0 30px;   /* right padding leaves room for the clear (×) button */
-  border: var(--border-width) solid var(--border);
-  border-radius: 7px;
-  background: rgba(var(--ink-rgb), 0.04);
-  color: var(--fg-1);
-  font-size: 12px;
-  font-weight: 500;
-  outline: none;
-  transition: border-color .12s ease, background .12s ease, width .15s ease;
-}
-.sessions-search-input::placeholder {
-  color: var(--fg-4);
-}
-.sessions-search-input:focus {
-  border-color: var(--accent);
-  background: var(--bg-elev);
-  width: 220px;
-}
-body.light-mode .sessions-search-input {
-  color: var(--fg-2);
-  border-color: rgba(var(--ink-rgb), 0.18);
-}
-/* Clear (×) button — sits inside the field, shown by JS once there's a query. */
-.sessions-search-clear {
-  position: absolute;
-  right: 5px;
-  display: none;             /* toggled to inline-flex by JS when text is present */
-  align-items: center;
-  justify-content: center;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: none;
-  border-radius: 50%;
-  background: transparent;
-  color: var(--fg-4);
-  cursor: pointer;
-  flex-shrink: 0;
-}
-.sessions-search-clear:hover {
-  color: var(--fg-1);
-  background: rgba(var(--ink-rgb), 0.08);
-}
+.sessions-search-wrap { --search-h: 30px; width: 220px; margin-left: 6px; }
 /* "Searching messages…" spinner inside the search field while an advanced
    message scan is in flight (reuses the global lucide-spin keyframes). */
 .sessions-msg-scanning {
@@ -1314,12 +1257,6 @@ body.light-mode .sess-agent-badge {
     min-width: 48px;
     padding: 0 12px;
   }
-  body.mobile-mode .sessions-search-input {
-    font-size: 16px;
-    height: 36px;
-    width: 200px;
-  }
-  body.mobile-mode .sessions-search-input:focus { width: 240px; }
   body.mobile-mode .sessions-empty-text { font-size: 18px; }
   body.mobile-mode .sessions-empty-hint { font-size: 14px; }
   body.mobile-mode .sessions-loading { font-size: 15px; }
@@ -1683,11 +1620,10 @@ body.light-mode .sess-agent-badge {
 #tab-agents.page-mount > #sessions-table-wrap { flex:1 1 0; }
 #sessions-footer, #sessions-footer-dock { background:var(--bg-1); }
 #sessions-section .v3-pending { color:var(--fg-3); font-size:11px; }
-#sessions-section button:disabled, .session-row-actions button:disabled { opacity:.5; cursor:not-allowed; }
+#sessions-section button:disabled { opacity:.5; cursor:not-allowed; }
 #sessions-section .sessions-check-cell { cursor:pointer; }
 #sessions-section .sessions-check-cell:focus-visible { outline:2px solid var(--accent); }
 #sessions-section .sessions-search-wrap { min-width:100px; }
-#sessions-section #sessions-search-input { width:100%; }
 @media (max-width:600px) { #sessions-toolbar { flex-wrap:wrap; } #sessions-header-actions { flex-wrap:wrap; width:100%; } #sessions-search-panel { flex:1; min-width:120px; } }
 
 #sessions-region #sessions-section { display:flex; }
