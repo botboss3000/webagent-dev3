@@ -3685,7 +3685,12 @@ impl<
                             "Composer model preference could not be applied"
                         );
                         run["status"] = json!("paused");
-                        run["error"]=json!("Selected model unavailable; choose a permitted connected model and resume");
+                        let refused =
+                            webagent_models::catalog_switch::CatalogBlocked::in_error(error);
+                        run["error"] = json!(refused.map_or(
+                            "Selected model unavailable; choose a permitted connected model and resume",
+                            |refused| refused.text(),
+                        ));
                         app.save(&mut run).await?;
                         return Ok(());
                     }
@@ -6036,19 +6041,12 @@ impl<
                     return Err(error);
                 }
                 app.save(&mut run).await?;
-                // Effort precedence: the conversation's choice for the chosen entry, then the
-                // agent's default for the candidate in use.
                 // Levels the provider file no longer lists fall back to the provider default.
                 let index = run["failover_state"]["candidate_index"]
                     .as_u64()
                     .unwrap_or(0) as usize;
                 let candidate = &run["selection_plan"]["candidates"][index];
-                let requested = (if index == 0 {
-                    run["chat_effort"].as_str()
-                } else {
-                    None
-                })
-                .or_else(|| candidate["default_effort"].as_str());
+                let requested = requested_effort(&run, index);
                 let core_effort = webagent_models::providers::supported(
                     selection.provider,
                     &selection.model,
@@ -7702,6 +7700,19 @@ fn limit_status(run: &Value) -> &'static str {
     }
 }
 
+/// The effort asked of the plan's candidate `index`: the conversation's choice while the model
+/// it was chosen for answers, else the agent's default for the candidate. A stand-in for a
+/// chosen entry the owner's catalog switch refuses uses its own default, as a backup does.
+fn requested_effort(run: &Value, index: usize) -> Option<&str> {
+    let plan = &run["selection_plan"];
+    let candidate = &plan["candidates"][index];
+    let chosen = &plan["custom_entry_id"];
+    let own = index == 0 && (chosen.is_null() || *chosen == candidate["entry_id"]);
+    own.then(|| run["chat_effort"].as_str())
+        .flatten()
+        .or_else(|| candidate["default_effort"].as_str())
+}
+
 /// Whether ability `id` is on for the agent (its Abilities page toggle): its saved visibility
 /// is not `off`; an unsaved one is `unsaved`, as the catalog's own default for that ability.
 fn ability_on(visibility: &Value, id: &str, unsaved: bool) -> bool {
@@ -7817,6 +7828,29 @@ fn blocker_holds(flag: &str, failures: u64) -> bool {
     }
 }
 
+#[cfg(test)]
+mod requested_effort_tests {
+    use super::*;
+
+    #[test]
+    fn a_chosen_effort_stays_with_the_model_it_was_chosen_for() {
+        let run = |custom: Value| {
+            json!({"chat_effort":"high","selection_plan":{"custom_entry_id":custom,
+                "candidates":[{"entry_id":"mine","default_effort":"low"},
+                    {"entry_id":"spare","default_effort":"medium"}]}})
+        };
+        for (custom, index, effort) in [
+            (json!("mine"), 0, "high"),
+            // The mode's own model: the composer shows its efforts as "Mode default".
+            (Value::Null, 0, "high"),
+            // "mine" answers for the refused "cloud".
+            (json!("cloud"), 0, "low"),
+            (json!("mine"), 1, "medium"),
+        ] {
+            assert_eq!(requested_effort(&run(custom), index), Some(effort));
+        }
+    }
+}
 #[cfg(test)]
 mod own_admin_turn_tests {
     use super::own_admin_turn;

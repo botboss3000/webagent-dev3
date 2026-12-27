@@ -296,8 +296,11 @@ async fn the_billing_service_grants_switches_and_reads_only_what_the_protocol_al
     let switch = |allowed: bool, reference: &str| json!({"type":"set_catalog_access","user":payer,"allowed":allowed,"reference":reference});
     let live = app.store.live_access(&payer, &agent).await.unwrap();
     assert!(live.owner_catalog_models && live.owner_tier_allows_model("deepseek-flash", "admin"));
+    let rights = live.revision;
     assert_eq!(fake.ask(switch(false, "cap:1")).await["allowed"], false);
     let live = app.store.live_access(&payer, &agent).await.unwrap();
+    // Only new catalog model calls are refused: running work keeps its rights.
+    assert_eq!(live.revision, rights);
     assert!(!live.owner_catalog_models);
     assert!(!live.owner_tier_allows_model("deepseek-flash", "admin"));
     assert!(live.owner_tier_allows_model("my-own-model", &payer));

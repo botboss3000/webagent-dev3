@@ -991,7 +991,20 @@ pub(crate) async fn reader_messages(
     if !agent_operator && !installation_admin {
         drop_notice_details(messages);
     }
+    if rights.is_some_and(|rights| rights["owner_id"] == reader) {
+        owner_refusals(messages);
+    }
     Ok(agent_operator)
+}
+/// Puts the text for the agent's owner, who can act on it, on notices of runs the owner's
+/// catalog switch stopped; they are stored with the text everyone else reads.
+fn owner_refusals(messages: &mut [Value]) {
+    use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
+    for item in messages.iter_mut().filter(|item| item["role"] == "notice") {
+        if item["content"]["error"] == READER_TEXT {
+            item["content"]["error"] = json!(OWNER_TEXT);
+        }
+    }
 }
 /// Removes each notice's operator-only full cause (`content.detail`). Every reader of chat
 /// rows that does not check the reader's authority, such as state inspection (which also

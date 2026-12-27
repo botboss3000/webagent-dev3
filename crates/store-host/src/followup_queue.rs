@@ -778,6 +778,12 @@ impl FollowupQueueStoreExt for Store {
             &e["content"],
         )
         .await?;
+        // Stored without a run, but the chat's next run reads it.
+        if let Some(id) = e["id"].as_str().filter(|_| e["read_later"] == true) {
+            let item = json!({"role":"user","content":e["context_content"]});
+            self.insert_interaction(&mut t, s, id, "user", &item)
+                .await?;
+        }
         // A notice in a direct chat (docs/outside-agents.md) waits for the outside agent's next
         // answer.
         if let Some(id) = e["id"].as_str().filter(|_| e["to_outside_agent"] == true) {

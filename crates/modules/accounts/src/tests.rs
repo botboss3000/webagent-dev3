@@ -2409,6 +2409,64 @@ async fn every_identity_change_raises_auth_epoch_and_a_missing_account_has_none(
     assert_eq!(r.auth_epoch("nobody").await.unwrap(), None);
 }
 
+/// The catalog switch decides over new model calls only: alone it leaves the access revision,
+/// which running tools and open approvals are bound to, but cached identities still notice it.
+#[tokio::test]
+async fn the_catalog_switch_alone_keeps_the_access_revision() {
+    let f = Fixture::new().await;
+    let r = f.repo();
+    let a = f.active("payer").await;
+    let mut revision = 0;
+    let mut epoch = 0;
+    for (step, status, allowed, raised) in [
+        ("first save", AccountStatus::Active, true, true),
+        ("switch off", AccountStatus::Active, false, false),
+        ("switch on", AccountStatus::Active, true, false),
+        (
+            "off with a status change",
+            AccountStatus::Disabled,
+            false,
+            true,
+        ),
+    ] {
+        let mut tx = r.begin().await.unwrap();
+        let before = r.lock_account_in(&mut tx, &a).await.unwrap().unwrap();
+        let before = before["access_revision"].as_u64().unwrap();
+        r.apply_access_in(
+            &mut tx,
+            &a,
+            AccessMutation {
+                expected_revision: before,
+                status,
+                role: "user",
+                tier_id: "free",
+                tier_until: None,
+                sources: Some(TierSources {
+                    granted_tier: None,
+                    paid: None,
+                    catalog_models: Some(allowed),
+                }),
+                profile_is_admin: false,
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        let saved = r.account_by_id(&a).await.unwrap().unwrap();
+        assert_eq!(saved["catalog_models"], allowed, "{step}");
+        let after = saved["access_revision"].as_u64().unwrap();
+        // The first save may also normalise the other stored fields.
+        if step != "first save" {
+            assert_eq!(after > before, raised, "{step}");
+        }
+        assert!(after >= revision, "{step}");
+        revision = after;
+        let now = r.auth_epoch(&a).await.unwrap().unwrap();
+        assert!(now > epoch, "{step}");
+        epoch = now;
+    }
+}
+
 #[tokio::test]
 async fn admin_assignment_raises_auth_epoch_and_old_databases_gain_the_column() {
     let f = Fixture::new().await;

@@ -253,7 +253,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         .map(Some)
     }
     /// Set the owner's "catalog models allowed" value (`None`: the tier's default). Never on
-    /// an administrator, who is not limited.
+    /// an administrator, who is not limited. The access revision stays: only new model calls
+    /// read the value, and tools already running or awaiting approval go on.
     pub async fn set_catalog_models(
         &self,
         id: &str,
@@ -359,7 +360,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 &json!({"user_id":id,
             "status":status,"role":role,"tier_id":tier_id,"tier_until":sources.admin_until,
             "granted_tier":granted,"paid_until":sources.paid.as_ref().map(|paid| paid.until),
-            "catalog_models":sources.catalog_models,"access_revision":revision+1}),
+            "catalog_models":sources.catalog_models,"access_revision":written["access_revision"]}),
             )
             .await?;
         tx.commit().await?;

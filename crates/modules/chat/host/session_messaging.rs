@@ -12,6 +12,8 @@ use webagent_chat_host_storage::SharedChatStore;
 
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
+use webagent_models::catalog_switch::{refusal_text, READER_TEXT};
+
 use webagent_chat::messaging::{
     authority_changed, checked_text, stable_id, AuthorityChanged, MessageArgs, StartArgs,
 };
@@ -1349,8 +1351,9 @@ async fn deliver_conversation(
     }
     Ok(())
 }
-/// Structured rows let the chat show each notice as a compact activity row.
-fn notice_rows(notices: &[Value]) -> Vec<Value> {
+/// Structured rows let the chat show each notice as a compact activity row; `refused` is the reason
+/// of one that has none of its own.
+fn notice_rows(notices: &[Value], refused: Option<&str>) -> Vec<Value> {
     notices
         .iter()
         .map(|n| {
@@ -1361,7 +1364,7 @@ fn notice_rows(notices: &[Value]) -> Vec<Value> {
             });
             json!({"source":source,"spawn":source == "sub_agent",
             "title":n["title"].as_str().or(n["child_title"].as_str()),
-            "session_id":n["child_session_id"],"status":n["status"],"reason":n["reason"],
+            "session_id":n["child_session_id"],"status":n["status"],"reason":n["reason"].as_str().or(refused),
             "attachments":n["attachments"].as_array().map(|files| files.iter().take(4).cloned().collect::<Vec<_>>()).unwrap_or_default(),
             "reply":n["reply"].as_str().map(|r| r.chars().take(8000).collect::<String>())})
         })
@@ -1382,7 +1385,9 @@ async fn deliver_together(
     let answered = notices
         .iter()
         .any(|n| answers_request && n["status"] == "answered");
-    let starts_a_run = !matches!(tie, Tie::Over | Tie::Direct);
+    let mut tie = tie;
+    let mut starts_a_run = !matches!(tie, Tie::Over | Tie::Direct);
+    let mut refused = None;
     let keys: Vec<&str> = notices.iter().filter_map(|n| n["key"].as_str()).collect();
     let mut target = app.clone();
     target.store = stage
@@ -1413,6 +1418,19 @@ async fn deliver_together(
             .await
         {
             Ok(prepared) => prepared,
+            // The agent owner's catalog switch leaves no model, which lasts until the owner acts:
+            // the chat shows the text and says that no reply comes, and the next run reads it.
+            // While a run of the chat can still go on it stays staged for that run: stored now,
+            // it would part a tool call from its result.
+            Err(error) if refusal_text(&error.1).is_some() => {
+                if !target.store.active_runs_for(parent).await?.is_empty() {
+                    return Ok(());
+                }
+                refused = Some(READER_TEXT);
+                tie = &Tie::Over;
+                starts_a_run = false;
+                stored_only(&text)
+            }
             Err(error) => {
                 tracing::warn!("Background notice deferred: {}", error.1);
                 return Ok(());
@@ -1452,7 +1470,8 @@ async fn deliver_together(
         })
         .collect();
     let request = body["client_message_id"].as_str().unwrap_or("").to_owned();
-    let platform_notice = json!({"label":"Background update","notices":notice_rows(notices)});
+    let platform_notice =
+        json!({"label":"Background update","notices":notice_rows(notices, refused)});
     // Another person's run waits its turn among everyone's messages, with their own rights.
     if let Tie::Person(person) = tie {
         prepared.message["platform_notice"] = platform_notice;
@@ -1489,6 +1508,9 @@ async fn deliver_together(
         entry["session_id"] = json!(parent);
         entry["agent_id"] = session["agent_id"].clone();
         entry["status"] = json!("delivered");
+    }
+    if refused.is_some() {
+        entry["read_later"] = json!(true);
     }
     if matches!(tie, Tie::Direct) {
         entry["to_outside_agent"] = json!(true);

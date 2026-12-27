@@ -1,6 +1,8 @@
 //! Models call admission, credential refresh and subscription authorization using existing shared handles.
 use crate::{
-    account_catalog, model_selection, provider,
+    account_catalog,
+    catalog_switch::CatalogBlocked,
+    model_selection, provider,
     storage::{Repository, RuntimeStorage},
 };
 use anyhow::{anyhow, Result};
@@ -112,6 +114,13 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
                     run["agent_id"].as_str().unwrap_or(""),
                 )
                 .await?;
+            // CATALOG-SWITCH: asked here, right before a new call's credential, and not in
+            // `run_candidate`, which also authorizes the tools of an answer already received.
+            if candidate.as_ref().is_some_and(|c| c.catalog_model()) {
+                if let Some(blocked) = CatalogBlocked::of(&access) {
+                    return Err(blocked.error());
+                }
+            }
             let mut tokens = self
                 .store
                 .platform_tokens_with_access(requester, pin, &access)
@@ -271,6 +280,12 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         }
         Ok(Some(candidate))
     }
+    /// Pins `plan` for a new use of its models: live catalog entries, the caller's access and
+    /// the backup policy. While the agent owner's catalog switch is off, catalog models are left
+    /// out: the next allowed backup comes first, then the plan's stand-ins
+    /// (`SelectionPlan::stand_ins`), and the saved order does not change. An own model without a
+    /// saved key or sign-in does not answer for a refused one. With no model left the error is
+    /// [`CatalogBlocked`].
     pub async fn pin_model_plan<A: SessionAuthority>(
         &self,
         plan: &mut model_selection::SelectionPlan,
@@ -278,7 +293,84 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         session: Option<&str>,
         authority: &A,
     ) -> Result<()> {
-        let capability = match plan.role {
+        let access = match session {
+            Some(session) => authority.live_access(actor, session, &plan.agent_id).await,
+            None => self.store.live_access(actor, &plan.agent_id).await,
+        }?;
+        let blocked = CatalogBlocked::of(&access);
+        let candidates = std::mem::take(&mut plan.candidates);
+        let refused = blocked.is_some() && candidates.first().is_some_and(|c| c.catalog_model());
+        let mut kept = Vec::with_capacity(candidates.len());
+        for (index, candidate) in candidates.into_iter().enumerate() {
+            if blocked.is_some() && candidate.catalog_model() {
+                continue;
+            }
+            // Whoever answers for the refused model has to be able to.
+            if refused && !self.credential_saved(&candidate).await? {
+                continue;
+            }
+            // A backup removed from (or changed in) the published catalog is dropped, as
+            // selection drops unusable aliases; only a gone primary fails the plan.
+            if let Some(candidate) = self
+                .pin_candidate(candidate, plan.role, actor, &access, index > 0)
+                .await?
+            {
+                kept.push(candidate);
+            }
+        }
+        let stand_ins = std::mem::take(&mut plan.stand_ins);
+        if let Some(blocked) = blocked.filter(|_| kept.is_empty()) {
+            for candidate in stand_ins.into_iter().filter(|c| !c.catalog_model()) {
+                if !self.credential_saved(&candidate).await? {
+                    continue;
+                }
+                // One that cannot be used either is passed over: the switch is the reason.
+                if let Ok(Some(candidate)) = self
+                    .pin_candidate(candidate, plan.role, actor, &access, true)
+                    .await
+                {
+                    kept.push(candidate);
+                }
+            }
+            if kept.is_empty() {
+                return Err(blocked.error());
+            }
+            kept.truncate(model_selection::MAX_CANDIDATES);
+        }
+        plan.candidates = kept;
+        // The caller's capability level may set its own retry rules (Runtime settings).
+        let level = access.capability_level.runtime.model_backup.as_ref();
+        plan.backup_policy = Some(self.backup_policy_for(&plan.agent_id, level).await);
+        Ok(())
+    }
+    /// Whether an own model's key or sign-in is saved. A catalog entry's is not kept with it.
+    async fn credential_saved(&self, candidate: &model_selection::Candidate) -> Result<bool> {
+        if candidate.platform.is_some() {
+            return Ok(true);
+        }
+        let models = self
+            .store
+            .user_models(&candidate.connection_owner_id)
+            .await?;
+        Ok(models.get(&candidate.credential_ref).await?.is_some())
+    }
+    /// One candidate of a plan pinned to its live catalog entry; `None` for an `optional` one
+    /// that is gone from the published catalog.
+    async fn pin_candidate(
+        &self,
+        mut candidate: model_selection::Candidate,
+        role: model_selection::ModelRole,
+        actor: &str,
+        access: &webagent_access::authority::LiveAccess,
+        optional: bool,
+    ) -> Result<Option<model_selection::Candidate>> {
+        let Some(previous) = candidate.platform.take() else {
+            if !access.model_allowed(&candidate.upstream_model, &candidate.connection_owner_id) {
+                return Err(anyhow!("BYO model outside tier"));
+            }
+            return Ok(Some(candidate));
+        };
+        let capability = match role {
             model_selection::ModelRole::Image => "image",
             model_selection::ModelRole::Voice => "voice",
             model_selection::ModelRole::Decision
@@ -288,64 +380,32 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
             model_selection::ModelRole::Dictation => "transcription",
             _ => "text",
         };
-        let mut kept = Vec::with_capacity(plan.candidates.len());
-        for (index, mut candidate) in std::mem::take(&mut plan.candidates).into_iter().enumerate() {
-            if let Some(previous) = candidate.platform.clone() {
-                let source = account_catalog::Source {
-                    origin: account_catalog::Origin::Platform,
-                    entry_id: account_catalog::platform_id(&previous.entry.id),
-                };
-                let pin = match self.store.pin_platform_source(actor, &source).await {
-                    Ok(pin)
-                        if pin.entry.transport == candidate.transport
-                            && pin.entry.capabilities.contains(capability) =>
-                    {
-                        pin
-                    }
-                    // A backup removed from (or changed in) the published catalog is dropped,
-                    // as selection drops unusable aliases; only a gone primary fails the plan.
-                    _ if index > 0 => continue,
-                    _ => {
-                        return Err(anyhow!(
-                            "Model \"{}\" is no longer available in the Model Catalog",
-                            previous.entry.display_name
-                        ))
-                    }
-                };
-                candidate.upstream_model = pin.entry.upstream_model.clone();
-                // The Model Catalog's effort when the agent sets none for this model.
-                if candidate.default_effort.is_none() {
-                    candidate.default_effort = pin.entry.effort.clone();
-                }
-                candidate.platform = Some(pin);
-            } else if !match session {
-                Some(session) => {
-                    authority
-                        .live_access(actor, session, &plan.agent_id)
-                        .await?
-                }
-                None => self.store.live_access(actor, &plan.agent_id).await?,
-            }
-            .model_allowed(&candidate.upstream_model, &candidate.connection_owner_id)
-            {
-                return Err(anyhow!("BYO model outside tier"));
-            }
-            kept.push(candidate);
-        }
-        plan.candidates = kept;
-        // The caller's capability level may set its own retry rules (Runtime settings).
-        let access = match session {
-            Some(session) => authority
-                .live_access(actor, session, &plan.agent_id)
-                .await
-                .ok(),
-            None => self.store.live_access(actor, &plan.agent_id).await.ok(),
+        let source = account_catalog::Source {
+            origin: account_catalog::Origin::Platform,
+            entry_id: account_catalog::platform_id(&previous.entry.id),
         };
-        let level = access
-            .as_ref()
-            .and_then(|a| a.capability_level.runtime.model_backup.clone());
-        plan.backup_policy = Some(self.backup_policy_for(&plan.agent_id, level.as_ref()).await);
-        Ok(())
+        let pin = match self.store.pin_platform_source(actor, &source).await {
+            Ok(pin)
+                if pin.entry.transport == candidate.transport
+                    && pin.entry.capabilities.contains(capability) =>
+            {
+                pin
+            }
+            _ if optional => return Ok(None),
+            _ => {
+                return Err(anyhow!(
+                    "Model \"{}\" is no longer available in the Model Catalog",
+                    previous.entry.display_name
+                ))
+            }
+        };
+        candidate.upstream_model = pin.entry.upstream_model.clone();
+        // The Model Catalog's effort when the agent sets none for this model.
+        if candidate.default_effort.is_none() {
+            candidate.default_effort = pin.entry.effort.clone();
+        }
+        candidate.platform = Some(pin);
+        Ok(Some(candidate))
     }
     /// The agent's effective backup policy: the app policy with its valid overlay, if any.
     /// An unreadable overlay never blocks a run; the app policy applies.

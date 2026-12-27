@@ -1180,11 +1180,14 @@ fn separate_automation_message(
     }
 }
 /// What became of one due occurrence.
-enum Admitted {
+pub(crate) enum Admitted {
     /// Its run was admitted.
     Run(Value),
-    /// The outside agent behind it cannot have it done now; `ended`: never again.
-    OutsideRefused { ended: bool, reason: String },
+    /// It cannot be done now, for a reason its owner has to settle first: the outside agent
+    /// behind it may not have it done (`ended`: never again), or the agent owner's catalog
+    /// switch refuses its model. The occurrence ends with the reason and is not tried again;
+    /// the automation keeps its later times and "Run now".
+    Refused { ended: bool, reason: String },
 }
 /// The mark of the run an occurrence starts (`run.outside`): null for the person's own
 /// automation, an error text when the outside agent behind it cannot have it done now.
@@ -1201,7 +1204,7 @@ async fn occurrence_outside(
     let name = webagent_engine::runtime::outside::client_name(&json!({"outside":origin}));
     let refused = |ended, state: &str| {
         let reason = format!("The outside agent {name} that made this {state}.");
-        Ok(Err(Admitted::OutsideRefused { ended, reason }))
+        Ok(Err(Admitted::Refused { ended, reason }))
     };
     match carried {
         Carried::On(connection) => Ok(Ok(webagent_outside_agents::child_of(&connection))),
@@ -1209,6 +1212,17 @@ async fn occurrence_outside(
         Carried::Expired => refused(false, "has to be connected again"),
         Carried::Ended => refused(true, "is no longer connected"),
     }
+}
+/// What becomes of an occurrence whose message was refused: the owner's catalog switch ends it
+/// with the reason, since asking again every tick changes nothing until the owner acts. Any
+/// other refusal is an error, and the occurrence is tried again.
+fn refused_message(error: &ApiError) -> Result<Admitted> {
+    webagent_models::catalog_switch::refusal_text(&error.1)
+        .map(|text| Admitted::Refused {
+            ended: false,
+            reason: text.into(),
+        })
+        .ok_or_else(|| anyhow!("Message admission rejected"))
 }
 // Admission uses the ordinary preparation path; occurrence receipts commit with
 // the new message/run/review. A crashed package never grants executable authority.
@@ -1257,6 +1271,21 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Admi
     if generation(id)? != gen {
         return Err(anyhow!("Module generation changed"));
     }
+    admit_current(app, id, gen, admission, definition, receipt, outside).await
+}
+/// [`admit`] for an occurrence that is still due, of the current package: its message goes
+/// through the ordinary admission, for `outside` when an outside agent is behind it.
+pub(crate) async fn admit_current(
+    app: &App,
+    id: &str,
+    gen: &str,
+    admission: &Value,
+    definition: &Value,
+    receipt: String,
+    outside: Value,
+) -> Result<Admitted> {
+    let (oid, attempt) = (&admission["occurrence_id"], admission["attempt"].as_u64());
+    let attempt = attempt.unwrap_or(0);
     let prompt = admission["prompt"]
         .as_str()
         .filter(|v| !v.trim().is_empty() && v.len() <= 65536)
@@ -1352,10 +1381,12 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Admi
     if !new_session && app.store.participation_state(sid).await?["active"] != true {
         return Err(anyhow!("Destination agent inactive"));
     }
-    let mut prepared =
-        crate::api::chat::prepare_message(&scoped, sid, &body, session.as_ref().map(|s| &s.value))
-            .await
-            .map_err(|_| anyhow!("Message admission rejected"))?;
+    let supplied = session.as_ref().map(|s| &s.value);
+    let mut prepared = match crate::api::chat::prepare_message(&scoped, sid, &body, supplied).await
+    {
+        Ok(prepared) => prepared,
+        Err(error) => return refused_message(&error),
+    };
     if prepared.kind == "human_message" {
         return Err(anyhow!("Destination agent inactive"));
     }
@@ -1900,7 +1931,7 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
     let proposals = envelope["pending"].as_array().cloned().unwrap_or_default();
     for admission in proposals.iter().take(256) {
         match admit(app, id, &gen, admission).await {
-            Ok(Admitted::OutsideRefused { ended, reason }) => refused.push(
+            Ok(Admitted::Refused { ended, reason }) => refused.push(
                 json!({"occurrence_id":admission["occurrence_id"],"ended":ended,"reason":reason}),
             ),
             Ok(Admitted::Run(result)) => {
@@ -2354,7 +2385,7 @@ mod tests {
         assert!(matches!(asked(mark.clone()).await, Ok(given) if given == mark));
         switches(&app, Way::McpTools, false, true).await;
         let refused = asked(mark.clone()).await;
-        let Err(Admitted::OutsideRefused { ended, reason }) = refused else {
+        let Err(Admitted::Refused { ended, reason }) = refused else {
             panic!("allowed with the switch off");
         };
         assert!(!ended && reason.contains("Claude"), "{reason}");
@@ -2366,8 +2397,21 @@ mod tests {
         let refused = asked(mark).await;
         assert!(matches!(
             refused,
-            Err(Admitted::OutsideRefused { ended: true, .. })
+            Err(Admitted::Refused { ended: true, .. })
         ));
+    }
+    /// An occurrence the owner's catalog switch refuses ends with the reason, so it is not tried
+    /// again every second; any other refusal still is.
+    #[test]
+    fn a_blocked_catalog_model_ends_the_occurrence_with_the_reason() {
+        use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
+        for text in [OWNER_TEXT, READER_TEXT] {
+            let Ok(Admitted::Refused { ended, reason }) = refused_message(&conflict(text)) else {
+                panic!("{text}");
+            };
+            assert_eq!((ended, reason.as_str()), (false, text));
+        }
+        assert!(refused_message(&conflict("Global shutoff is active")).is_err());
     }
     #[tokio::test]
     async fn a_deleted_or_refused_agent_does_not_stop_the_persons_other_automations() {

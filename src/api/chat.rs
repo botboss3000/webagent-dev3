@@ -774,21 +774,38 @@ async fn run_command(
                 run["session_id"].as_str().unwrap_or_default(),
                 run["agent_id"].as_str().unwrap_or("shared_default"),
             )
-            .await?;
-            run["selection_plan"] = plans["selection_plan"].clone();
-            run["system_selection_plan"] = plans["system_selection_plan"].clone();
-            run["compaction_selection_plan"] = plans["compaction_selection_plan"].clone();
-            run["provider_selection"] = plans["provider_selection"].clone();
-            run["model_catalog_revision"] = plans["model_catalog_revision"].clone();
-            run["chat_model_mode"] = plans["chat_model_mode"].clone();
-            run["chat_model_revision"] = plans["chat_model_revision"].clone();
-            run["chat_effort"] = plans["chat_effort"].clone();
-            // The fresh plans also reset every retry budget this run had spent.
-            let fresh = serde_json::to_value(model_selection::FailoverState::default())
-                .map_err(anyhow::Error::from)?;
-            run["failover_state"] = fresh.clone();
-            run["system_failover_state"] = fresh.clone();
-            run["compaction_failover_state"] = fresh;
+            .await;
+            let plans = match plans {
+                // The tools of an answer already received run whatever the owner's catalog
+                // switch says: the run keeps its plans, and its next model call is refused.
+                Err(error)
+                    if run["phase"] == "tools"
+                        && webagent_models::catalog_switch::refusal_text(&error.1).is_some() =>
+                {
+                    None
+                }
+                plans => Some(plans?),
+            };
+            if let Some(plans) = plans {
+                for field in [
+                    "selection_plan",
+                    "system_selection_plan",
+                    "compaction_selection_plan",
+                    "provider_selection",
+                    "model_catalog_revision",
+                    "chat_model_mode",
+                    "chat_model_revision",
+                    "chat_effort",
+                ] {
+                    run[field] = plans[field].clone();
+                }
+                // The fresh plans also reset every retry budget this run had spent.
+                let fresh = serde_json::to_value(model_selection::FailoverState::default())
+                    .map_err(anyhow::Error::from)?;
+                run["failover_state"] = fresh.clone();
+                run["system_failover_state"] = fresh.clone();
+                run["compaction_failover_state"] = fresh;
+            }
             run["offline_resumes"] = json!(0);
             run["auto_resumes"] = json!(0);
             // The resumed run starts on the session's current pick; the backup alias the last

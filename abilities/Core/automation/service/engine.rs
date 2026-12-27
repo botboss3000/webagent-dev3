@@ -973,8 +973,9 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
             }
             return Ok((json!(state.definitions[&id]), vec![], true));
         }
-        // Host only: the outside agent behind this occurrence cannot have it done now. When its
-        // connection is over for good, the automation stops too.
+        // Host only: this occurrence cannot be done now, because of the outside agent behind it or
+        // of the agent owner's plan. When that agent's connection is over for good, the automation
+        // stops too.
         "outside_refused" => {
             let id = string(a, "occurrence_id")?;
             let reason = string(a, "reason")?;
@@ -991,13 +992,17 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
             let d = state.definitions.get_mut(&automation).ok_or("not_found")?;
             d.last_error = Some(reason);
             // One run asked for by another agent leaves the automation on. A one-time automation
-            // has no later time to ask again.
-            if d.origin_outside.is_some()
-                && d.origin_outside == asked_by
-                && (a["ended"] == true || d.trigger["kind"] == "once")
-            {
-                d.status = "paused".into();
-                d.revision += 1;
+            // whose time is used up has no later one: it stops with that time, so resuming it
+            // runs it.
+            if d.origin_outside == asked_by {
+                let used_up = d.trigger["kind"] == "once" && d.next_ms.is_none();
+                if used_up {
+                    d.next_ms = d.trigger["at_ms"].as_i64();
+                }
+                if used_up || a["ended"] == true && asked_by.is_some() {
+                    d.status = "paused".into();
+                    d.revision += 1;
+                }
             }
             return Ok((json!(d), vec![], true));
         }
@@ -1020,7 +1025,13 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     return Ok((json!(o), vec![], false));
                 }
                 o.status = "admitted".into();
-                return Ok((json!(o), vec![], true));
+                let admitted = json!(o);
+                let automation = o.automation_id.clone();
+                // It works again, so an earlier refusal is no longer its state.
+                if let Some(d) = state.definitions.get_mut(&automation) {
+                    d.last_error = None;
+                }
+                return Ok((admitted, vec![], true));
             }
             // A previous attempt must not consume another retry before the next admission.
             if o.status == "retry_wait"
@@ -2309,6 +2320,54 @@ mod removal_and_retry_tests {
         assert_eq!(refuse(&asked(&mark, &other), true)["status"], "active");
         let once = scheduled(json!({"kind":"once","at_ms":99999}), &mark);
         assert_eq!(refuse(&once, false)["status"], "paused");
+    }
+    /// A one-time automation of the person whose time was refused is paused and runs once it is
+    /// resumed; one whose time is still to come stays on when only a "Run now" was refused.
+    #[test]
+    fn a_refused_one_time_automation_can_be_resumed() {
+        let refuse = |state: &Value| {
+            let tick = call_for(state, "tick", json!({}), &Value::Null);
+            let id = tick["admissions"][0]["occurrence_id"].clone();
+            assert!(id.is_string(), "{tick}");
+            let args = json!({"occurrence_id":id,"ended":false,"reason":"why"});
+            call_for(&tick["state"], "outside_refused", args, &Value::Null)["state"].clone()
+        };
+        let once = scheduled(json!({"kind":"once","at_ms":99999}), &Value::Null);
+        let refused = refuse(&once);
+        let job = &refused["definitions"]["job"];
+        assert_eq!(
+            (&job["status"], &job["last_error"]),
+            (&json!("paused"), &json!("why"))
+        );
+        let args = json!({"id":"job","expected_revision":job["revision"]});
+        let resumed = call_for(&refused, "resume_automation", args, &Value::Null);
+        assert_eq!(resumed["ok"], true, "{resumed}");
+        let again = call_for(&resumed["state"], "tick", json!({}), &Value::Null);
+        assert_eq!(again["admissions"].as_array().unwrap().len(), 1);
+
+        let later = scheduled(json!({"kind":"once","at_ms":200_000}), &Value::Null);
+        let args = json!({"id":"job","expected_revision":1,"request_id":"now"});
+        let now = call_for(&later, "run_automation_now", args, &Value::Null);
+        let job = refuse(&now["state"])["definitions"]["job"].clone();
+        assert_eq!(
+            (&job["status"], &job["next_ms"]),
+            (&json!("active"), &json!(200_000))
+        );
+    }
+    /// An event automation shows a refusal until one of its occurrences is admitted again.
+    #[test]
+    fn an_admitted_occurrence_clears_the_earlier_refusal() {
+        let trigger = json!({"kind":"cron","expression":"0 9 * * *","timezone":"UTC"});
+        let mut state = scheduled(trigger, &Value::Null);
+        state["definitions"]["job"]["last_error"] = json!("why");
+        let args = json!({"id":"job","expected_revision":1,"request_id":"now"});
+        let asked = call_for(&state, "run_automation_now", args, &Value::Null);
+        let tick = call_for(&asked["state"], "tick", json!({}), &Value::Null);
+        assert_eq!(tick["state"]["definitions"]["job"]["last_error"], "why");
+        let args = json!({"occurrence_id":tick["admissions"][0]["occurrence_id"],"attempt":0});
+        let admitted = call_for(&tick["state"], "admitted", args, &Value::Null);
+        assert_eq!(admitted["result"]["status"], "admitted");
+        assert!(admitted["state"]["definitions"]["job"]["last_error"].is_null());
     }
     #[test]
     fn stale_and_repeated_completion_cannot_consume_retry_attempts() {

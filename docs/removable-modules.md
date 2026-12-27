@@ -78,6 +78,11 @@ Missed recurring ticks during downtime are skipped. Overdue one-shots fire once
 unless expired. Work serializes per definition; distinct event occurrences use
 bounded queues. Retries default off and require reconciled prior effects.
 
+A due time whose message the agent owner's catalog switch refuses (docs/model-assignment.md) is
+cancelled with that text as the definition's last error instead of being tried again every tick;
+the definition stays active for its later times. A one-time definition has none: it is paused with its
+time kept, and Resume runs it. The next admitted occurrence clears the error.
+
 A tick acts only on active definitions its gates let through, checked fresh on every tick: the
 agent's access, its automation settings (recurring schedules, event subscriptions, approval), and
 for Main Notes definitions the agent's Main Notes being on in the same chat. The next deadline

@@ -1,6 +1,7 @@
 //! Caller-specific public views for one canonical shared conversation.
 use crate::{json, shared_chat, App, Result, Value};
 use webagent_accounts_host::AccountsStore;
+use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
 pub(crate) fn observer(app: &App) -> bool {
     app.chat_access
         .as_ref()
@@ -118,7 +119,7 @@ pub(crate) async fn runs_with(
     let mut owner_name: Option<String> = None;
     for (index, row) in rows.iter_mut().enumerate() {
         held.strip_run(row);
-        let Some(id) = row["id"].as_str() else {
+        let Some(id) = row["id"].as_str().map(str::to_owned) else {
             continue;
         };
         let read;
@@ -169,6 +170,15 @@ pub(crate) async fn runs_with(
         if !own {
             // Raw errors may describe private tool inputs.
             row["error"] = Value::Null;
+        } else if row["error"] == READER_TEXT {
+            // The run keeps the text for the person it answers; its public row has the
+            // neutral one, since others in the chat read it too.
+            let run = app.store.get(&format!("run:{id}")).await?;
+            if run.is_some_and(|run| {
+                run["error"] == OWNER_TEXT && run["requester_user_id"] == shared_chat::actor(app)
+            }) {
+                row["error"] = json!(OWNER_TEXT);
+            }
         }
         if !decides && !theirs {
             row["uncertain_calls"] = json!([]);

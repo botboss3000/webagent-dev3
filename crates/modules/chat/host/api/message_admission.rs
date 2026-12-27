@@ -20,6 +20,7 @@ use webagent_app_models::ModelsAppExt;
 use webagent_chat::controls::{Action, Viewer};
 use webagent_chat_host_storage::SharedChatStore;
 use webagent_engine::runtime::speakers;
+use webagent_models::catalog_switch::CatalogBlocked;
 use webagent_outside_agents::Connection;
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
@@ -473,6 +474,17 @@ pub(crate) async fn supersede_stopped_runs(
         if outside && own && status(&run) == "paused" {
             continue;
         }
+        // Cancelling is final, so not for a message the owner's catalog switch refuses: the run
+        // stays ready to resume.
+        if !superseded {
+            let agent = run["agent_id"].as_str().unwrap_or("shared_default");
+            let plans = webagent_boundary::future(resume_model_plans(app, sid, agent)).await;
+            if let Err(error) = plans {
+                if webagent_models::catalog_switch::refusal_text(&error.1).is_some() {
+                    return Err(error);
+                }
+            }
+        }
         run["status"] = json!("cancelled");
         run["component_pause"] = Value::Null;
         run["superseded_by_message"] = json!(true);
@@ -605,6 +617,34 @@ async fn chat_models(
         allowed,
     ))
 }
+/// Why a message cannot start on its model: the owner's catalog switch and a removed primary
+/// model are named; other pin failures keep the generic text.
+fn pin_refusal(error: &anyhow::Error) -> ApiError {
+    let message = error.to_string();
+    let named = CatalogBlocked::in_error(error).is_some() || message.starts_with("Model \"");
+    conflict(if named {
+        &message
+    } else {
+        "Assigned model is no longer entitled or configured"
+    })
+}
+
+/// The Message admission plan pinned for the run. While the owner's catalog switch leaves it no
+/// model the run goes without one: only system calls use it, never the reply.
+async fn pin_system_plan(
+    app: &App,
+    plan: Option<model_selection::SelectionPlan>,
+) -> std::result::Result<Option<model_selection::SelectionPlan>, ApiError> {
+    let Some(mut plan) = plan else {
+        return Ok(None);
+    };
+    match app.pin_model_plan(&mut plan).await {
+        Ok(()) => Ok(Some(plan)),
+        Err(error) if CatalogBlocked::in_error(&error).is_some() => Ok(None),
+        Err(error) => Err(pin_refusal(&error)),
+    }
+}
+
 /// The model the acting person chose in this chat; `None` when they chose nothing.
 async fn own_model_choice(app: &App, id: &str) -> anyhow::Result<Option<Value>> {
     let record = app
@@ -673,7 +713,7 @@ pub(crate) async fn resume_model_plans(
     .map_err(|_| conflict("Text model required, or selected model is unavailable"))?;
     // The Message admission slot (or the Default it inherits) answers system calls; a later
     // assignment applies at the next model call.
-    let mut system_plan = if catalog.agent_models.get(agent_id).is_some_and(|models| {
+    let system_plan = if catalog.agent_models.get(agent_id).is_some_and(|models| {
         models
             .roles
             .contains_key(&model_selection::ModelRole::Admission)
@@ -701,25 +741,10 @@ pub(crate) async fn resume_model_plans(
             return Err(ApiError(StatusCode::FORBIDDEN, "Model unavailable".into()));
         }
     }
-    // A removed primary model is named; other pin failures keep the generic text.
-    app.pin_model_plan(&mut plan).await.map_err(|error| {
-        let message = error.to_string();
-        conflict(if message.starts_with("Model \"") {
-            &message
-        } else {
-            "Assigned model is no longer entitled or configured"
-        })
-    })?;
-    for plan in system_plan.iter_mut() {
-        app.pin_model_plan(plan).await.map_err(|error| {
-            let message = error.to_string();
-            conflict(if message.starts_with("Model \"") {
-                &message
-            } else {
-                "Assigned model is no longer entitled or configured"
-            })
-        })?;
-    }
+    app.pin_model_plan(&mut plan)
+        .await
+        .map_err(|error| pin_refusal(&error))?;
+    let system_plan = pin_system_plan(app, system_plan).await?;
     // Compaction is pinned beside System; without a usable one the run pauses only when a
     // fold needs the Compaction model.
     // Run status is pinned the same way; without a usable one the closing status falls back.
@@ -994,10 +1019,11 @@ async fn prepare_message_inner_body(
     } else {
         crate::manager::prepare(&app, &agent_id)
             .await
-            .map_err(|_| {
-                conflict(
+            .map_err(|error| {
+                conflict(CatalogBlocked::in_error(&error).map_or(
                     "Incoming-message review requires valid criteria and an authorized System model",
-                )
+                    CatalogBlocked::text,
+                ))
             })?
     };
     let workflow_policy = current_workflow_policy(&app).await?;
@@ -1224,7 +1250,7 @@ async fn prepare_message_inner_body(
     );
     // Pin the Message admission slot (or the Default it inherits) for system calls now; a
     // later assignment applies at the next model call.
-    let mut system_plan = if catalog.agent_models.get(&agent_id).is_some_and(|models| {
+    let system_plan = if catalog.agent_models.get(&agent_id).is_some_and(|models| {
         models
             .roles
             .contains_key(&model_selection::ModelRole::Admission)
@@ -1253,17 +1279,12 @@ async fn prepare_message_inner_body(
             return Err(ApiError(StatusCode::FORBIDDEN, "Model unavailable".into()));
         }
     }
-    for plan in plan.iter_mut().chain(system_plan.iter_mut()) {
-        // A removed primary model is named; other pin failures keep the generic text.
-        app.pin_model_plan(plan).await.map_err(|error| {
-            let message = error.to_string();
-            conflict(if message.starts_with("Model \"") {
-                &message
-            } else {
-                "Assigned model is no longer entitled or configured"
-            })
-        })?;
+    if let Some(plan) = plan.as_mut() {
+        app.pin_model_plan(plan)
+            .await
+            .map_err(|error| pin_refusal(&error))?;
     }
+    let system_plan = pin_system_plan(app, system_plan).await?;
     // Compaction is pinned beside System, keeping only the models this caller may use. Without
     // a usable one the run still starts; it pauses only when a fold needs the Compaction model.
     // Run status is pinned the same way; without a usable one the closing status falls back.

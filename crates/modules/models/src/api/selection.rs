@@ -1,5 +1,6 @@
 //! Models endpoint policy and mutations. Root supplies authenticated identity and route extraction.
 use super::{Api, ApiError};
+use crate::catalog_switch::{covers, OWNER_TEXT};
 use crate::{model_selection::Catalog, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
@@ -65,16 +66,19 @@ pub async fn response<C: RuntimeStorage>(
             continue;
         }
         let allowed = if let Some(pin) = catalog.platform_sources.get(&entry.id) {
-            app.store
-                .resolve_account_model_source(
-                    &caller.user_id,
-                    &crate::account_catalog::Source {
-                        origin: crate::account_catalog::Origin::Platform,
-                        entry_id: crate::account_catalog::platform_id(&pin.entry.id),
-                    },
-                )
-                .await
-                .is_ok()
+            let switched_off = access.as_ref().is_some_and(|a| !a.owner_catalog_models);
+            !(switched_off && covers(&pin.entry.transport))
+                && app
+                    .store
+                    .resolve_account_model_source(
+                        &caller.user_id,
+                        &crate::account_catalog::Source {
+                            origin: crate::account_catalog::Origin::Platform,
+                            entry_id: crate::account_catalog::platform_id(&pin.entry.id),
+                        },
+                    )
+                    .await
+                    .is_ok()
         } else {
             access
                 .as_ref()
@@ -355,6 +359,30 @@ pub async fn save_catalog<C: RuntimeStorage>(
             {
                 new_uses.insert(&appointment.entry_id);
             }
+        }
+        // The owner's catalog switch also covers a model newly set for a mode or as a backup.
+        // What is already saved stays, and works again when the switch does.
+        let new_modes = models
+            .mode_models
+            .iter()
+            .filter(|(mode, id)| previous.and_then(|r| r.mode_models.get(*mode)) != Some(*id))
+            .map(|(_, id)| id);
+        let new_backups = models.aliases.iter().flat_map(|(model, backups)| {
+            let known = previous.and_then(|r| r.aliases.get(model));
+            backups
+                .iter()
+                .filter(move |id| known.is_none_or(|known| !known.contains(id)))
+        });
+        if !access.owner_catalog_models
+            && new_uses
+                .iter()
+                .copied()
+                .chain(new_modes)
+                .chain(new_backups)
+                .filter_map(|id| old.platform_sources.get(id))
+                .any(|pin| covers(&pin.entry.transport))
+        {
+            return Err(super::bad(OWNER_TEXT));
         }
         for id in new_uses {
             if let Some(pin) = old.platform_sources.get(id) {

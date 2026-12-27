@@ -12,6 +12,7 @@ pub fn valid_model(model: &str) -> bool {
 
 pub mod account_catalog;
 pub mod backup_policy;
+pub mod catalog_switch;
 pub mod compaction;
 pub mod decision;
 pub mod discovery;
@@ -28,6 +29,8 @@ pub mod api;
 pub mod runtime;
 pub mod settings;
 
+#[cfg(test)]
+mod catalog_switch_tests;
 #[cfg(test)]
 mod model_io_tests;
 

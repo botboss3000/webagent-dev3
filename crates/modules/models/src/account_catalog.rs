@@ -1,4 +1,5 @@
 //! Caller catalog projections and preferences. No connection or credential is client writable here.
+use crate::catalog_switch::{covers, CatalogBlocked, OWNER_TEXT};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -67,6 +68,11 @@ pub enum ResolvedSource {
 impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
     /// The live tier of an active account.
     async fn catalog_tier(&self, user: &str) -> Result<Tier> {
+        Ok(self.catalog_account(user).await?.0)
+    }
+    /// The live tier of an active account and whether its agents may use catalog models: the
+    /// same rule as `LiveAccess::owner_catalog_models`, for choices made before an agent is named.
+    async fn catalog_account(&self, user: &str) -> Result<(Tier, bool)> {
         let account = self
             .access()
             .account_by_id(user)
@@ -81,7 +87,12 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .entitlement_tier(&principal.tier_id)
             .await?
             .ok_or_else(|| anyhow::anyhow!("Tier unavailable"))?;
-        Ok(tier)
+        let catalog_models = webagent_access::authority::catalog_models_allowed(
+            &principal.tier_id,
+            account["catalog_models"].as_bool(),
+            Some(&tier),
+        );
+        Ok((tier, catalog_models))
     }
     /// Rehydrate an account choice from live authority. This is not an adoption
     /// grant: the caller must additionally check management authority and persist
@@ -157,8 +168,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         Ok(preferences)
     }
     /// Safe public metadata only; drafts and shared agent credentials cannot enter the BYO lane.
+    /// Catalog models are offered only while the account's agents may use them.
     pub async fn account_model_choices(&self, user: &str) -> Result<Value> {
-        let tier = self.catalog_tier(user).await?;
+        let (tier, catalog_models) = self.catalog_account(user).await?;
         let preferences = self.account_model_preferences(user).await?;
         let mut platform = Vec::new();
         if let Some(snapshot) = self
@@ -167,7 +179,11 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .as_ref()
             .and_then(|r| r.published())
         {
-            for entry in snapshot.entries.values() {
+            for entry in snapshot
+                .entries
+                .values()
+                .filter(|entry| catalog_models || !covers(&entry.transport))
+            {
                 platform.push(json!({"id":platform_id(&entry.id),"origin":"platform",
                     "display_name":entry.display_name,"transport":entry.transport,"capabilities":entry.capabilities,
                     "publication_revision":snapshot.revision,
@@ -205,12 +221,44 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         use sqlx::Row;
         input.validate()?;
         let choices = self.account_model_choices(user).await?;
-        let platform: BTreeSet<String> = choices["available_platform_models"]
+        let mut platform: BTreeSet<String> = choices["available_platform_models"]
             .as_array()
             .into_iter()
             .flatten()
             .filter_map(|v| v["id"].as_str().map(str::to_owned))
             .collect();
+        // Choices saved while this account's agents could use catalog models stay as they are;
+        // only a new one is refused.
+        let kept = self.account_model_preferences(user).await?;
+        let not_offered: BTreeSet<String> = self
+            .platform_roster()
+            .await?
+            .as_ref()
+            .and_then(|roster| roster.published())
+            .into_iter()
+            .flat_map(|published| published.entries.keys().map(|id| platform_id(id)))
+            .filter(|id| !platform.contains(id))
+            .collect();
+        let added = input
+            .selected_platform_ids
+            .difference(&kept.selected_platform_ids)
+            .chain(
+                input
+                    .aliases
+                    .keys()
+                    .filter(|id| !kept.aliases.contains_key(*id)),
+            )
+            .chain(
+                input
+                    .default_entry_id
+                    .iter()
+                    .filter(|id| kept.default_entry_id.as_ref() != Some(*id)),
+            )
+            .any(|id| not_offered.contains(id));
+        if added {
+            bail!(OWNER_TEXT);
+        }
+        platform.extend(not_offered);
         let byo: BTreeSet<String> = choices["entries"]
             .as_array()
             .into_iter()
@@ -431,6 +479,12 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             Err(_) => return Ok(false),
         };
         let name = match resolved {
+            // An owner without catalog models starts with no model, not with a refusal.
+            ResolvedSource::Platform { entry, .. }
+                if covers(&entry.transport) && !self.catalog_account(user).await?.1 =>
+            {
+                return Ok(false)
+            }
             ResolvedSource::Platform { entry, .. } => entry.display_name,
             ResolvedSource::Byo { entry, .. } => entry.display_name,
         };
@@ -481,7 +535,13 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let resolved = self
             .resolve_account_model_source(user, &input.source)
             .await?;
+        let catalog_models = self.catalog_account(user).await?.1;
         let platform_pin = match &resolved {
+            ResolvedSource::Platform { entry, .. }
+                if covers(&entry.transport) && !catalog_models =>
+            {
+                bail!(OWNER_TEXT)
+            }
             ResolvedSource::Platform { .. } => {
                 Some(self.pin_platform_source(user, &input.source).await?)
             }
@@ -510,6 +570,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                 else {
                     continue;
                 };
+                if covers(&entry.transport) && !catalog_models {
+                    continue;
+                }
                 let Ok(backup_pin) = self.pin_platform_source(user, &backup_source).await else {
                     continue;
                 };
@@ -756,12 +819,18 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         if !access.admitted() {
             bail!("Agent access revoked");
         }
+        if covers(&pin.entry.transport) {
+            if let Some(blocked) = CatalogBlocked::of(&access) {
+                return Err(blocked.error());
+            }
+        }
         self.platform_tokens_with_access(user, pin, &access).await
     }
     /// [`Self::platform_dispatch_tokens`] with the access the caller read just now for this
     /// call: a run reads it with its own chat (a hidden Designer chat lifts its owner), which the
     /// plain agent check cannot see. Refused unless it admits; the account entitlement and the
-    /// pin are checked here as well.
+    /// pin are checked here as well. Runs are recovered and their tools authorized through this
+    /// too, so the owner's catalog switch is asked by the callers that start a model call.
     pub(crate) async fn platform_tokens_with_access(
         &self,
         user: &str,

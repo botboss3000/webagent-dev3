@@ -1,6 +1,7 @@
 //! Models endpoint policy and mutations. Root supplies authenticated identity and route extraction.
 use super::Api;
 use crate::account_catalog::Preferences;
+use crate::catalog_switch::choice_refusal;
 use crate::{runtime::Runtime, storage::RuntimeStorage};
 use axum::Json;
 use serde_json::Value;
@@ -30,7 +31,12 @@ pub async fn save<C: RuntimeStorage>(
     app.store
         .save_account_model_preferences(user, &input)
         .await
-        .map_err(|_| super::bad("Model preferences invalid or no longer entitled"))?;
+        .map_err(|error| {
+            super::bad(choice_refusal(
+                &error,
+                "Model preferences invalid or no longer entitled",
+            ))
+        })?;
     Ok(Json(app.store.account_model_choices(user).await?))
 }
 pub async fn set_default<C: RuntimeStorage>(
@@ -50,7 +56,12 @@ pub async fn set_default<C: RuntimeStorage>(
     app.store
         .save_account_model_preferences(user, &preferences)
         .await
-        .map_err(|_| super::bad("Default model is no longer available"))?;
+        .map_err(|error| {
+            super::bad(choice_refusal(
+                &error,
+                "Default model is no longer available",
+            ))
+        })?;
     Ok(Json(app.store.account_model_choices(user).await?))
 }
 pub async fn delete_entry<C: RuntimeStorage>(
@@ -79,8 +90,11 @@ pub async fn adopt<C: RuntimeStorage>(
         app.store
             .adopt_byo_source(user, &agent, &input)
             .await
-            .map_err(|_| {
-                super::bad("Adoption rejected; verify source, authority and roster revision")
+            .map_err(|error| {
+                super::bad(choice_refusal(
+                    &error,
+                    "Adoption rejected; verify source, authority and roster revision",
+                ))
             })?,
     ))
 }

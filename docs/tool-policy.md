@@ -375,7 +375,9 @@ asked for this action and which of their messages did
   Jev; the request goes to `{base_url}/v1/systemone` from its provider file), then that
   model's aliases in order, which may be decision or text models, then the System default (else
   the Modes default) and that model's aliases. The next model is asked only when the one before
-  gave no answer; an answer, also "unclear", is final. A text model answers in one line
+  gave no answer; an answer, also "unclear", is final. A catalog model the agent
+  owner's plan excludes is passed over, and the models the run answers with come last
+  ([model-assignment.md](model-assignment.md#the-owners-catalog-switch)). A text model answers in one line
   (`requested u3`). Each model gets `guard.model_seconds`, all together
   `guard.total_seconds`. Every question carries an `instructions` text.
 - **Local models:** self-hosted decision models (Laya, Kev on the sidekick) are the `local`

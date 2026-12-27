@@ -1,0 +1,654 @@
+//! The agent owner's catalog switch at every new model call, pin, choice and saved roster:
+//! what it refuses, and the models and owners it leaves alone.
+use crate::{
+    account_catalog::{Adoption, Origin, PlatformPin, Preferences, Source},
+    catalog_switch::{CatalogBlocked, OWNER_TEXT, READER_TEXT},
+    model_selection::{
+        AgentModels, Catalog, FailoverState, FailureKind, ModelRole, RoleAssignment, SelectionPlan,
+        Transport,
+    },
+    platform_catalog::{Entry, Mutation},
+    provider::{Provider, ProviderFailure, ProviderSelection},
+    runtime::{Runtime, SessionAuthority},
+    storage::{
+        fixtures::{byo_catalog, Fixture, Storage},
+        RuntimeStorage,
+    },
+};
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
+use std::sync::Arc;
+use tokio::sync::{Mutex, RwLock};
+use tokio_util::sync::CancellationToken;
+
+const AGENT: &str = "alice-agent";
+const CLOUD: &str = "platform:cloud";
+const JUDGE: &str = "platform:judge";
+const LAYA: &str = "platform:laya";
+const OWN: &str = "model";
+
+struct Access<'a>(&'a Fixture);
+impl SessionAuthority for Access<'_> {
+    fn live_access<'a>(
+        &'a self,
+        user: &'a str,
+        _session: &'a str,
+        agent: &'a str,
+    ) -> impl Future<Output = Result<webagent_access::authority::LiveAccess>> + Send + 'a {
+        async move { self.0.repo().live_access(user, agent).await }
+    }
+}
+
+/// What a runtime borrows; building it again over the same storage is a restart.
+struct Process {
+    provider: Provider,
+    gate: Arc<webagent_gate::Gate>,
+    refresh: Arc<Mutex<()>>,
+    login: Arc<RwLock<Option<Value>>>,
+    stop: CancellationToken,
+}
+impl Process {
+    fn start() -> Self {
+        Self {
+            provider: Provider::new(),
+            gate: Arc::new(webagent_gate::Gate::new()),
+            refresh: Arc::new(Mutex::new(())),
+            login: Arc::new(RwLock::new(None)),
+            stop: CancellationToken::new(),
+        }
+    }
+    fn runtime<'a>(&'a self, f: &'a Fixture, user: &'a str) -> Runtime<'a, Storage> {
+        Runtime::new(
+            f.repo_as(user),
+            &self.provider,
+            &self.gate,
+            &self.refresh,
+            &self.login,
+            &self.stop,
+        )
+    }
+}
+
+fn entry(id: &str, transport: Transport, capability: &str) -> Entry {
+    Entry {
+        id: id.into(),
+        display_name: id.into(),
+        upstream_model: format!("{id}-model"),
+        transport,
+        capabilities: BTreeSet::from([capability.to_owned()]),
+        bridge_client: None,
+        bridge_route: None,
+        compaction: Default::default(),
+        effort: None,
+        backups: Vec::new(),
+        auto_resume_on_usage_reset: false,
+    }
+}
+
+fn source(id: &str) -> Source {
+    Source {
+        origin: Origin::Platform,
+        entry_id: id.into(),
+    }
+}
+
+async fn adopt(f: &Fixture, user: &str, agent: &str, id: &str) -> Result<Value> {
+    let repo = f.repo_as(user);
+    let revision = repo
+        .agent_model_catalog(agent)
+        .await?
+        .agent_models
+        .get(agent)
+        .map_or(0, |roster| roster.revision);
+    let input = Adoption {
+        client_request_id: format!("adopt-{id}-{revision}"),
+        expected_roster_revision: revision,
+        source: source(id),
+        alias: id.into(),
+    };
+    repo.adopt_byo_source(user, agent, &input).await
+}
+
+async fn switch(f: &Fixture, allowed: bool) {
+    f.repo()
+        .access()
+        .set_catalog_models("alice", Some(allowed))
+        .await
+        .unwrap();
+}
+
+/// Published models "cloud" (text), "judge" (decision) and the self-hosted "laya" (decision),
+/// and Alice's agent with all three and her own connected "model". Admin chats on it as a
+/// member.
+async fn fixture() -> Fixture {
+    let f = Fixture::new().await;
+    f.add_agent(AGENT, "alice").await;
+    let member = json!({"user_id":"admin","agent_id":AGENT,"relationship":"member",
+        "agent_administrator":false,"revision":1});
+    sqlx::query("INSERT INTO agent_memberships VALUES('admin',?,?)")
+        .bind(AGENT)
+        .bind(webagent_access::storage::RecordCodec::seal(&f.storage, &member).unwrap())
+        .execute(&f.storage.agent)
+        .await
+        .unwrap();
+    let repo = f.repo();
+    let entries = [
+        entry("cloud", Transport::Deepseek, "text"),
+        entry("judge", Transport::Typesafe, "decision"),
+        Entry {
+            upstream_model: "laya".into(),
+            ..entry("laya", Transport::Local, "decision")
+        },
+    ];
+    let entries: BTreeMap<String, Entry> = entries.map(|e| (e.id.clone(), e)).into();
+    repo.mutate_platform_roster(0, Mutation::Draft { entries }, "admin")
+        .await
+        .unwrap();
+    for (revision, id) in [(1, "cloud"), (2, "judge")] {
+        let key = concat!("synthetic-", "catalog-key");
+        repo.platform_credential_set(id, revision, Some(key), "admin")
+            .await
+            .unwrap();
+    }
+    repo.mutate_platform_roster(3, Mutation::Publish { rollback: None }, "admin")
+        .await
+        .unwrap();
+    let mut catalog = byo_catalog();
+    for connection in catalog.connections.values_mut() {
+        connection.allowed_agents.insert(AGENT.into());
+    }
+    for entry in catalog.entries.values_mut() {
+        entry.allowed_agents.insert(AGENT.into());
+    }
+    f.repo_as("alice")
+        .save_model_catalog(&catalog, 0)
+        .await
+        .unwrap();
+    f.storage
+        .user_models("alice")
+        .await
+        .unwrap()
+        .put(
+            "provider_credential:synthetic",
+            &json!({"api_key":concat!("synthetic-","own-key")}),
+        )
+        .await
+        .unwrap();
+    for id in [CLOUD, JUDGE, LAYA] {
+        adopt(&f, "alice", AGENT, id).await.unwrap();
+    }
+    roster(&f, |roster| {
+        roster.entry_ids.push(OWN.into());
+        roster
+            .roles
+            .insert(ModelRole::Standard, RoleAssignment::new(CLOUD));
+    })
+    .await;
+    f
+}
+
+async fn roster(f: &Fixture, change: impl FnOnce(&mut AgentModels)) -> Catalog {
+    let repo = f.repo_as("alice");
+    let mut catalog = repo.agent_model_catalog(AGENT).await.unwrap();
+    change(catalog.agent_models.get_mut(AGENT).unwrap());
+    repo.save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap()
+}
+
+/// `role`'s plan as saved, before the switch is asked, as a run holds it.
+fn run(catalog: &Catalog, entry: &str, role: ModelRole, user: &str) -> (ProviderSelection, Value) {
+    let mut plan = catalog.resolve_custom(AGENT, OWN).unwrap();
+    if role != ModelRole::Standard || entry != OWN {
+        let mut catalog = catalog.clone();
+        catalog
+            .agent_models
+            .get_mut(AGENT)
+            .unwrap()
+            .roles
+            .insert(role, RoleAssignment::new(entry));
+        plan = catalog.resolve_role(AGENT, role).unwrap();
+    }
+    let selection = ProviderSelection {
+        provider: plan.candidates[0].transport.provider_id(),
+        model: plan.candidates[0].upstream_model.clone(),
+    };
+    let run = json!({"agent_id":AGENT,"session_id":"chat","requester_user_id":user,
+        "selection_plan":plan,"failover_state":FailoverState::default()});
+    (selection, run)
+}
+
+fn entries(plan: &SelectionPlan) -> Vec<&str> {
+    plan.candidates
+        .iter()
+        .map(|c| c.entry_id.as_str())
+        .collect()
+}
+
+/// Turned off under a queued or running run, the switch refuses its next call with the text for
+/// who reads it, sends nothing, and still authorizes the run itself (its tools, approvals and
+/// recovery), before and after a restart. The owner's own model and a local one go on.
+#[tokio::test]
+async fn a_new_call_is_refused_while_the_run_stays_authorized() {
+    let f = fixture().await;
+    let access = Access(&f);
+    let catalog = f.repo().agent_model_catalog(AGENT).await.unwrap();
+    let (cloud, owners) = run(&catalog, CLOUD, ModelRole::Standard, "alice");
+    let (_, members) = run(&catalog, CLOUD, ModelRole::Standard, "admin");
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let served = runtime.tokens_for(&cloud, &owners, &access).await.unwrap();
+    assert_eq!(served["api_key"], concat!("synthetic-", "catalog-key"));
+
+    switch(&f, false).await;
+    for restarted in [false, true] {
+        let process = Process::start();
+        let runtime = process.runtime(&f, "alice");
+        for (run, owner, text) in [(&owners, true, OWNER_TEXT), (&members, false, READER_TEXT)] {
+            let run: Value = serde_json::from_str(&run.to_string()).unwrap();
+            let error = runtime.tokens_for(&cloud, &run, &access).await.unwrap_err();
+            assert_eq!(
+                CatalogBlocked::in_error(&error),
+                Some(CatalogBlocked { owner }),
+                "restarted: {restarted}"
+            );
+            assert_eq!(error.to_string(), text);
+            let failure = error.downcast_ref::<ProviderFailure>().unwrap();
+            assert_eq!(failure.kind, FailureKind::ModelUnavailable);
+            assert!(!failure.response_started && !failure.offline);
+            let candidate = runtime.run_candidate(&run, &access).await.unwrap().unwrap();
+            assert_eq!(candidate.entry_id, CLOUD);
+        }
+        let (own, run_on_own) = run(&catalog, OWN, ModelRole::Standard, "admin");
+        let tokens = runtime.tokens_for(&own, &run_on_own, &access).await;
+        assert_eq!(tokens.unwrap()["api_key"], concat!("synthetic-", "own-key"));
+        let (local, run_on_local) = run(&catalog, LAYA, ModelRole::Decision, "alice");
+        let tokens = runtime.tokens_for(&local, &run_on_local, &access).await;
+        assert_eq!(tokens.unwrap(), json!({}));
+        let (judge, run_on_judge) = run(&catalog, JUDGE, ModelRole::Decision, "alice");
+        let refused = runtime.tokens_for(&judge, &run_on_judge, &access).await;
+        assert!(CatalogBlocked::in_error(&refused.unwrap_err()).is_some());
+    }
+
+    switch(&f, true).await;
+    assert!(runtime.tokens_for(&cloud, &owners, &access).await.is_ok());
+}
+
+/// An administrator's own agent always runs on catalog models, for every caller.
+#[tokio::test]
+async fn an_administrators_agent_is_never_switched_off() {
+    let f = fixture().await;
+    let repo = f.repo();
+    let access = repo.access();
+    assert!(access
+        .set_catalog_models("admin", Some(false))
+        .await
+        .is_err());
+    adopt(&f, "admin", "shared_default", CLOUD).await.unwrap();
+    // The switch of the person chatting is not the owner's.
+    switch(&f, false).await;
+    let pin = pin(&f, "shared_default", CLOUD).await;
+    for user in ["admin", "alice"] {
+        assert!(f
+            .repo_as(user)
+            .platform_dispatch_tokens(user, "shared_default", &pin)
+            .await
+            .is_ok());
+    }
+}
+
+async fn pin(f: &Fixture, agent: &str, id: &str) -> PlatformPin {
+    let catalog = f.repo().agent_model_catalog(agent).await.unwrap();
+    catalog.platform_sources[id].clone()
+}
+
+/// The decision tool's own credential path asks the same switch.
+#[tokio::test]
+async fn the_decision_tool_path_is_refused_for_catalog_models_only() {
+    let f = fixture().await;
+    let (judge, laya) = (pin(&f, AGENT, JUDGE).await, pin(&f, AGENT, LAYA).await);
+    let repo = f.repo_as("alice");
+    assert!(repo
+        .platform_dispatch_tokens("alice", AGENT, &judge)
+        .await
+        .is_ok());
+    switch(&f, false).await;
+    let error = repo
+        .platform_dispatch_tokens("alice", AGENT, &judge)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), OWNER_TEXT);
+    let tokens = repo.platform_dispatch_tokens("alice", AGENT, &laya).await;
+    assert_eq!(tokens.unwrap(), json!({}));
+}
+
+/// A new plan leaves catalog models out: the next allowed backup, else the role's defaults, else
+/// any own model on the agent's list, else the refusal. The saved roster keeps its order.
+#[tokio::test]
+async fn a_new_plan_uses_the_next_allowed_model_and_keeps_the_saved_order() {
+    let f = fixture().await;
+    let access = Access(&f);
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let plan = |catalog: &Catalog, role| {
+        let mut plan = catalog.resolve_role(AGENT, role).unwrap();
+        let (runtime, access) = (&runtime, &access);
+        async move {
+            let pinned = runtime
+                .pin_model_plan(&mut plan, "alice", Some("chat"), access)
+                .await;
+            pinned.map(|()| plan)
+        }
+    };
+    let slots = [
+        ModelRole::Standard,
+        ModelRole::SessionNaming,
+        ModelRole::Helper,
+        ModelRole::Compaction,
+        ModelRole::Manager,
+    ];
+    // No own text model on the agent's list: refused, whichever text slot asks.
+    let catalog = roster(&f, |roster| roster.entry_ids.retain(|id| id != OWN)).await;
+    assert_eq!(
+        entries(&plan(&catalog, ModelRole::Standard).await.unwrap()),
+        [CLOUD]
+    );
+    switch(&f, false).await;
+    for role in slots {
+        let error = plan(&catalog, role).await.unwrap_err();
+        assert_eq!(error.to_string(), OWNER_TEXT, "{role:?}");
+    }
+    // Her own model on the list answers every text slot before she appoints it anywhere, and a
+    // chat that picked the catalog one.
+    let catalog = roster(&f, |roster| roster.entry_ids.push(OWN.into())).await;
+    for role in slots {
+        let pinned = plan(&catalog, role).await.unwrap();
+        assert_eq!((pinned.role, entries(&pinned)), (role, vec![OWN]));
+        // The job still has it for a message review waiting on it, until it leaves the list.
+        assert!(catalog.resolve_role(AGENT, role).unwrap().offers(OWN));
+    }
+    let mut without = catalog.clone();
+    let models = without.agent_models.get_mut(AGENT).unwrap();
+    models.entry_ids.retain(|id| id != OWN);
+    let left = without.resolve_role(AGENT, ModelRole::Manager).unwrap();
+    assert!(left.offers(CLOUD) && !left.offers(OWN));
+    let mut picked = catalog.resolve_custom(AGENT, CLOUD).unwrap();
+    runtime
+        .pin_model_plan(&mut picked, "alice", Some("chat"), &access)
+        .await
+        .unwrap();
+    assert_eq!(entries(&picked), [OWN]);
+    assert_eq!(picked.custom_entry_id.as_deref(), Some(CLOUD));
+    // Her own model behind the catalog one.
+    let catalog = roster(&f, |roster| {
+        roster.aliases.insert(CLOUD.into(), vec![OWN.into()]);
+        roster
+            .roles
+            .insert(ModelRole::Compaction, RoleAssignment::new(CLOUD));
+    })
+    .await;
+    assert_eq!(
+        entries(&catalog.resolve(AGENT).unwrap()),
+        [CLOUD, OWN],
+        "the saved order"
+    );
+    let pinned = plan(&catalog, ModelRole::Standard).await.unwrap();
+    assert_eq!(entries(&pinned), [OWN]);
+    let stored = f.repo().agent_model_catalog(AGENT).await.unwrap();
+    assert_eq!(entries(&stored.resolve(AGENT).unwrap()), [CLOUD, OWN]);
+    // A slot whose own model is refused takes its defaults: the System default for text, the
+    // local Decision default for decisions.
+    let catalog = roster(&f, |roster| {
+        roster.aliases.clear();
+        for (role, id) in [
+            (ModelRole::SystemDefault, OWN),
+            (ModelRole::Decision, JUDGE),
+            (ModelRole::DecisionDefault, LAYA),
+        ] {
+            roster.roles.insert(role, RoleAssignment::new(id));
+        }
+    })
+    .await;
+    for (role, id) in [
+        (ModelRole::Compaction, OWN),
+        (ModelRole::RunStatus, OWN),
+        (ModelRole::Decision, LAYA),
+    ] {
+        let pinned = plan(&catalog, role).await.unwrap();
+        assert_eq!((pinned.role, entries(&pinned)), (role, vec![id]));
+    }
+    assert_eq!(
+        entries(&plan(&catalog, ModelRole::Standard).await.unwrap()),
+        [OWN]
+    );
+    switch(&f, true).await;
+    assert_eq!(
+        entries(&plan(&catalog, ModelRole::Decision).await.unwrap()),
+        [JUDGE]
+    );
+}
+
+/// An own model whose key was deleted, or whose sign-in was never finished, is passed over for
+/// the next one, on the list and as a backup. With no other one the plan is refused.
+#[tokio::test]
+async fn an_own_model_without_a_saved_key_does_not_answer_for_a_refused_one() {
+    let f = fixture().await;
+    let access = Access(&f);
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let repo = f.repo_as("alice");
+    let mut catalog = repo.agent_model_catalog(AGENT).await.unwrap();
+    let mut entry = catalog.entries[OWN].clone();
+    let mut connection = catalog.connections[&entry.connection_id].clone();
+    connection.id = "keyless".into();
+    connection.credential_ref = "provider_credential:keyless".into();
+    entry.id = "keyless".into();
+    entry.connection_id = "keyless".into();
+    catalog.connections.insert("keyless".into(), connection);
+    catalog.entries.insert("keyless".into(), entry);
+    repo.save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    switch(&f, false).await;
+    let own = |ids: &[&str]| ids.iter().map(|id| (*id).to_owned()).collect::<Vec<_>>();
+    for (listed, backups, expected) in [
+        (own(&["keyless", OWN]), own(&[]), Some(OWN)),
+        (own(&["keyless", OWN]), own(&["keyless", OWN]), Some(OWN)),
+        (own(&["keyless"]), own(&["keyless"]), None),
+    ] {
+        let catalog = roster(&f, |roster| {
+            roster
+                .entry_ids
+                .retain(|id| ![OWN, "keyless"].contains(&id.as_str()));
+            roster.entry_ids.extend(listed);
+            roster.aliases.clear();
+            if !backups.is_empty() {
+                roster.aliases.insert(CLOUD.into(), backups);
+            }
+        })
+        .await;
+        let mut plan = catalog.resolve(AGENT).unwrap();
+        let pinned = runtime
+            .pin_model_plan(&mut plan, "alice", Some("chat"), &access)
+            .await;
+        match expected {
+            Some(id) => {
+                pinned.unwrap();
+                assert_eq!(entries(&plan), [id]);
+            }
+            None => assert_eq!(pinned.unwrap_err().to_string(), OWNER_TEXT),
+        }
+    }
+}
+
+/// A step that asks one model once pins only that one, and its backups stand in for it only
+/// while the switch refuses it.
+#[tokio::test]
+async fn a_single_model_step_reaches_its_backups_only_when_refused() {
+    let f = fixture().await;
+    let access = Access(&f);
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let catalog = roster(&f, |roster| {
+        roster.aliases.insert(JUDGE.into(), vec![LAYA.into()]);
+        roster
+            .roles
+            .insert(ModelRole::Decision, RoleAssignment::new(JUDGE));
+    })
+    .await;
+    for (allowed, expected) in [(true, JUDGE), (false, LAYA)] {
+        switch(&f, allowed).await;
+        let mut plan = catalog.resolve_role(AGENT, ModelRole::Decision).unwrap();
+        assert_eq!(entries(&plan), [JUDGE, LAYA]);
+        plan.keep_first();
+        assert_eq!(entries(&plan), [JUDGE], "nothing else is pinned");
+        runtime
+            .pin_model_plan(&mut plan, "alice", Some("chat"), &access)
+            .await
+            .unwrap();
+        assert_eq!(entries(&plan), [expected]);
+    }
+}
+
+/// With the switch off the critical tool guard still finds a model: the agent's own text model
+/// behind the refused Decision model and the refused System default.
+#[tokio::test]
+async fn the_guard_reaches_the_agents_own_text_model() {
+    let f = fixture().await;
+    let access = Access(&f);
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let catalog = roster(&f, |roster| {
+        roster.aliases.insert(CLOUD.into(), vec![OWN.into()]);
+        for (role, id) in [
+            (ModelRole::SystemDefault, CLOUD),
+            (ModelRole::Decision, JUDGE),
+        ] {
+            roster.roles.insert(role, RoleAssignment::new(id));
+        }
+    })
+    .await;
+    for (allowed, expected) in [(true, vec![JUDGE, CLOUD, OWN]), (false, vec![OWN])] {
+        switch(&f, allowed).await;
+        let mut asked = Vec::new();
+        for mut plan in catalog.resolve_guard(AGENT).unwrap() {
+            let pinned = runtime
+                .pin_model_plan(&mut plan, "alice", Some("chat"), &access)
+                .await;
+            match pinned {
+                Ok(()) => asked.push(plan.candidates[0].entry_id.clone()),
+                Err(error) => assert!(CatalogBlocked::in_error(&error).is_some()),
+            }
+        }
+        assert_eq!(asked, expected);
+    }
+}
+
+/// An account without catalog models is offered only the local ones; a new catalog choice is
+/// refused with the reason, and what was chosen before stays saved.
+#[tokio::test]
+async fn catalog_models_are_offered_and_chosen_only_with_the_switch_on() {
+    let f = fixture().await;
+    let repo = f.repo_as("alice");
+    let offered = || async {
+        let choices = repo.account_model_choices("alice").await.unwrap();
+        choices["available_platform_models"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|model| model["id"].as_str().unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(offered().await, [CLOUD, JUDGE, LAYA]);
+    let saved = repo.account_model_preferences("alice").await.unwrap();
+    assert!(saved.selected_platform_ids.contains(CLOUD));
+    switch(&f, false).await;
+    assert_eq!(offered().await, [LAYA]);
+    // Kept: an unrelated change to preferences that already hold catalog models.
+    let mut own_default = saved.clone();
+    own_default.default_entry_id = Some("byo:model".into());
+    let saved = repo
+        .save_account_model_preferences("alice", &own_default)
+        .await
+        .unwrap();
+    assert!(saved.selected_platform_ids.contains(CLOUD));
+    let cloud_default = Preferences {
+        default_entry_id: Some(CLOUD.into()),
+        ..saved.clone()
+    };
+    let error = repo
+        .save_account_model_preferences("alice", &cloud_default)
+        .await
+        .unwrap_err();
+    assert_eq!(error.to_string(), OWNER_TEXT);
+    // Adding one to another of her agents.
+    f.add_agent("second", "alice").await;
+    let error = adopt(&f, "alice", "second", CLOUD).await.unwrap_err();
+    assert_eq!(error.to_string(), OWNER_TEXT);
+    adopt(&f, "alice", "second", LAYA).await.unwrap();
+    // A new agent does not start on a catalog default chosen earlier.
+    switch(&f, true).await;
+    repo.save_account_model_preferences("alice", &cloud_default)
+        .await
+        .unwrap();
+    switch(&f, false).await;
+    f.add_agent("third", "alice").await;
+    assert!(!repo.seed_new_agent_default("alice", "third").await.unwrap());
+    switch(&f, true).await;
+    assert!(repo.seed_new_agent_default("alice", "third").await.unwrap());
+}
+
+/// The Model page: no blocked catalog model is available or newly appointed, while a save that
+/// leaves the old appointments alone goes through.
+#[tokio::test]
+async fn a_saved_roster_takes_no_new_catalog_model_while_the_switch_is_off() {
+    use crate::api::selection::{manager_view, response, save_catalog};
+    let f = fixture().await;
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let alice = json!({"_user_id":"alice"});
+    let available = || async {
+        let catalog = f.repo().agent_model_catalog(AGENT).await.unwrap();
+        let page = response(&runtime, &alice, AGENT, &catalog).await.unwrap();
+        page.0["available_entries"].clone()
+    };
+    assert_eq!(available().await, json!([OWN, CLOUD, JUDGE, LAYA]));
+    switch(&f, false).await;
+    assert_eq!(available().await, json!([OWN, LAYA]));
+    let appoint = |change: fn(&mut AgentModels)| {
+        let (runtime, alice) = (&runtime, &alice);
+        async move {
+            let mut view = manager_view(runtime, alice, AGENT).await.unwrap();
+            change(view.agent_models.get_mut(AGENT).unwrap());
+            save_catalog(runtime, alice, AGENT, view, &BTreeSet::new()).await
+        }
+    };
+    let refused: [fn(&mut AgentModels); 3] = [
+        |r| {
+            r.roles
+                .insert(ModelRole::Helper, RoleAssignment::new(CLOUD));
+        },
+        |r| {
+            r.mode_models.insert("plan".into(), CLOUD.into());
+        },
+        |r| {
+            r.aliases.insert(OWN.into(), vec![CLOUD.into()]);
+        },
+    ];
+    for change in refused {
+        let error = appoint(change).await.unwrap_err();
+        assert!(format!("{error:?}").contains(OWNER_TEXT), "{error:?}");
+    }
+    let saved = appoint(|r| {
+        r.roles.insert(ModelRole::Helper, RoleAssignment::new(OWN));
+        r.roles
+            .insert(ModelRole::Decision, RoleAssignment::new(LAYA));
+    })
+    .await
+    .unwrap();
+    let roles = &saved.agent_models[AGENT].roles;
+    assert_eq!(roles[&ModelRole::Standard].entry_id, CLOUD);
+    assert_eq!(roles[&ModelRole::Helper].entry_id, OWN);
+}

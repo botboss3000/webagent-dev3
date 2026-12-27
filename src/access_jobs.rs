@@ -2,6 +2,7 @@
 //! limited runs through the chat command handler and runs the guest and hidden-session expiry passes (root split AA1
 //! moved the rest of the access handlers into `webagent-app-access`).
 use crate::*;
+use webagent_models::catalog_switch::refusal_text;
 
 /// Return accounts whose tier has ended to Free, deliver owner alerts, resume limited runs and
 /// expire guests, every minute until the API stops. Each pass reads only the `account_due` rows
@@ -67,6 +68,17 @@ pub(crate) async fn resume_limited_runs(app: &App, now: u64) -> anyhow::Result<u
                     .await
                     {
                         Ok(_) => resumed += 1,
+                        // The agent owner's catalog switch: another try changes nothing until the
+                        // owner acts, so the run says why and waits for a person's Resume.
+                        Err(error) if refusal_text(&error.1).is_some() => {
+                            let mut run = run;
+                            run["status"] = json!("stopped");
+                            run["error"] = json!(error.1);
+                            if let Err(error) = scoped.save(&mut run).await {
+                                tracing::warn!(run = %id, %error, "Refused run not updated");
+                                next = Some(now.saturating_add(crate::phase3_api::TIER_END_RETRY));
+                            }
+                        }
                         Err(error) => {
                             tracing::warn!(run = %id, error = %error.1, "Limited run not resumed");
                             next = Some(now.saturating_add(crate::phase3_api::TIER_END_RETRY));

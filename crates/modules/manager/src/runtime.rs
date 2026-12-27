@@ -359,11 +359,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             .await?
             .resolve_role(agent, role)?;
         let asked = plan.candidates.get(state.candidate_index);
-        if asked.is_none_or(|asked| {
-            live.candidates
-                .iter()
-                .all(|now| now.entry_id != asked.entry_id)
-        }) {
+        if asked.is_none_or(|asked| !live.offers(&asked.entry_id)) {
             return Err(anyhow!("Manager model assignment changed"));
         }
         Ok(())

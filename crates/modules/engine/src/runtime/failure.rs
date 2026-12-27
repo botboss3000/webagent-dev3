@@ -4,6 +4,7 @@ use crate::{context_accounting, context_assembly, now, provider};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use webagent_models::backup_policy::BackupPolicy;
+use webagent_models::catalog_switch::{CatalogBlocked, OWNER_TEXT, READER_TEXT};
 use webagent_models::model_selection::{self, SelectionPlan};
 /// The run fields holding `role`'s admission-pinned plan and its own backup cursor.
 fn role_fields(role: model_selection::ModelRole) -> Result<(&'static str, &'static str)> {
@@ -119,6 +120,65 @@ pub fn database_stop(run: &mut Value, error: &anyhow::Error, status: &str) -> bo
     true
 }
 
+/// A call the agent owner's catalog switch refused ([`CatalogBlocked`]). Nothing was sent and no
+/// provider failed, so nothing is reported and no retry is used up: the run goes on with the
+/// next model of its plan the switch allows and that has not failed in this run. With none it
+/// stops with the reader's text, ready to resume, since the owner can connect a model or get
+/// catalog models back; resuming picks the models again. False (the run is untouched) otherwise.
+fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
+    let Some(blocked) = CatalogBlocked::in_error(error) else {
+        return false;
+    };
+    give_back_attempt(run);
+    run["provider_retry_at"] = Value::Null;
+    run["provider_recovery"] = Value::Null;
+    if let Some((plan, next)) = plan_of(run).and_then(|plan| {
+        let next = next_allowed(run, &plan)?;
+        Some((plan, next))
+    }) {
+        move_to(run, &plan, next, "model_unavailable");
+        run["provider_retry_at"] = json!(now());
+        run["status"] = json!("queued");
+        run["error"] = Value::Null;
+        return true;
+    }
+    run["status"] = json!("stopped");
+    run["error"] = json!(blocked.text());
+    // An uncertain tool effect is settled first, by its own rules.
+    if run["uncertain"] != true {
+        run["provider_recovery"] = json!({"version":1,"safe_to_resume":true});
+    }
+    let model = run["provider_selection"]["model"]
+        .as_str()
+        .unwrap_or("unknown");
+    let detail = format!(
+        "The agent owner's plan does not include catalog models, so {model} was not asked, and \
+         the agent has no own model to use instead."
+    );
+    set_operator_detail(run, Some(detail));
+    true
+}
+
+/// The candidate a run on a refused catalog model moves to: the next one in the plan's order
+/// that is not a catalog model, else an earlier one the run left without a failure (a chat
+/// kept on its backup).
+fn next_allowed(run: &Value, plan: &SelectionPlan) -> Option<usize> {
+    let state: model_selection::FailoverState =
+        serde_json::from_value(run["failover_state"].clone()).unwrap_or_default();
+    let count = plan.candidates.len();
+    let after = state.candidate_index.saturating_add(1).min(count)..count;
+    after
+        .chain(0..state.candidate_index.min(count))
+        .find(|index| {
+            let candidate = &plan.candidates[*index];
+            !candidate.catalog_model()
+                && !state
+                    .history
+                    .iter()
+                    .any(|event| event.from_entry_id == candidate.entry_id)
+        })
+}
+
 /// Why a model counted as unavailable, for the filed issue: one fixed phrase per cause, never the
 /// failure's own text, so different causes get separate entries (#498).
 fn unavailable_reason(failure: Option<&provider::ProviderFailure>) -> &'static str {
@@ -154,7 +214,7 @@ fn unavailable_reason(failure: Option<&provider::ProviderFailure>) -> &'static s
 pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     use model_selection::{FailoverState, FailureKind, NextAction};
     // Not the model's failure. Whether the call had been sent is unknown here, so no retry.
-    if database_stop(run, error, "failed") {
+    if database_stop(run, error, "failed") || catalog_stop(run, error) {
         return Ok(());
     }
     let failure = error.downcast_ref::<provider::ProviderFailure>();
@@ -565,7 +625,7 @@ pub fn refused_run(
 }
 
 /// Run errors a chat user can act on, or that name nothing internal, shown as written.
-const USER_ERRORS: [&str; 31] = [
+const USER_ERRORS: [&str; 32] = [
     MODEL_UNREACHABLE,
     DATABASE_BUSY,
     DATABASE_FAILED,
@@ -597,6 +657,7 @@ const USER_ERRORS: [&str; 31] = [
     "Context summary interrupted",
     "Daily usage limit reached",
     "This run reached its time limit",
+    READER_TEXT,
 ];
 
 const RETRY_SCHEDULED: &str = "The model did not answer; a retry is scheduled";
@@ -647,6 +708,10 @@ pub fn public_error(error: &str) -> &str {
     }
     if error.starts_with(USAGE_RESET) {
         return USAGE_RESUMES;
+    }
+    // Everyone in the chat reads this. The chat puts the owner's text back for the owner alone.
+    if error == OWNER_TEXT {
+        return READER_TEXT;
     }
     if USER_ERRORS.iter().any(|known| error.starts_with(known)) {
         error
@@ -972,14 +1037,23 @@ pub fn role_model_failure(
             .unwrap_or(MODEL_UNREACHABLE)
             .to_owned();
         run["status"] = json!("paused");
+        run["provider_recovery"] = Value::Null;
+        run["provider_retry_at"] = Value::Null;
+        run[state_field] = json!(model_selection::FailoverState::default());
+        let detail = dispatch["unreachable_detail"]
+            .as_str()
+            .or_else(|| operator_detail(&dispatch, &cause))
+            .map(str::to_owned);
+        // The switch's own text says what to do; no summary was tried.
+        if CatalogBlocked::in_error(error).is_some() {
+            run["error"] = json!(cause);
+            set_operator_detail(run, detail);
+            return Ok(());
+        }
         run["error"] = json!(format!(
             "{COMPACTION_FAILED}: the Compaction model and its backups could not summarize \
              this chat's history ({cause}). Resume to try again"
         ));
-        run["provider_recovery"] = Value::Null;
-        run["provider_retry_at"] = Value::Null;
-        run[state_field] = json!(model_selection::FailoverState::default());
-        let detail = dispatch["unreachable_detail"].as_str().map(str::to_owned);
         set_operator_detail(run, detail);
     }
     Ok(())
@@ -1062,6 +1136,7 @@ pub fn trusted_model_failure<S, D: ModelDiagnostics<S>>(
     let before = cursor(run).as_u64().unwrap_or(0);
     // The provider is not at fault, so it gets no failure report.
     let database = webagent_storage::fault::database(error);
+    let not_sent = CatalogBlocked::in_error(error).is_some();
     if database {
         tracing::error!("Model call stopped by the app's own database: {error:#}");
     }
@@ -1069,7 +1144,7 @@ pub fn trusted_model_failure<S, D: ModelDiagnostics<S>>(
         Some(role) => role_model_failure(run, role, error)?,
         None => model_failure(run, error)?,
     }
-    if database {
+    if database || not_sent {
         return Ok(());
     }
     let action = if cursor(run).as_u64().unwrap_or(0) > before {
@@ -1325,6 +1400,94 @@ mod tests {
         let missing = role_dispatch_run(&run, compaction).unwrap_err().to_string();
         assert_eq!(missing, COMPACTION_REQUIRED);
         assert_eq!(public_error(&missing), missing);
+    }
+
+    /// A running answer whose plan holds catalog models ("cloud", "spare") and own ones.
+    fn answering_run(entries: &[&str], index: usize) -> Value {
+        let candidate = |entry: &str| {
+            let mut one = json!({"entry_id":entry,"entry_revision":1,"connection_id":"c",
+                "connection_revision":1,"credential_ref":"cred","transport":"deepseek",
+                "upstream_model":entry});
+            if ["cloud", "spare"].contains(&entry) {
+                one["platform"] = json!({"publication_revision":1,"credential_generation":"one",
+                    "entry":{"id":entry,"display_name":entry,"upstream_model":entry,
+                        "transport":"deepseek","capabilities":["text"]}});
+            }
+            one
+        };
+        let candidates: Vec<Value> = entries.iter().map(|entry| candidate(entry)).collect();
+        let mut state = json!(model_selection::FailoverState::default());
+        state["candidate_index"] = json!(index);
+        json!({"id":"r","session_id":"s","agent_id":"a","status":"running","attempt":1,
+            "provider_selection":{"provider":"deepseek","model":entries[index]},
+            "selection_plan":{"version":2,"agent_id":"a","owner_id":"o","candidates":candidates},
+            "failover_state":state})
+    }
+
+    /// A catalog model the owner's switch refuses gives way to the next own model of the plan,
+    /// also an earlier one a chat left without a failure, and never to another catalog model.
+    #[test]
+    fn a_blocked_catalog_model_gives_way_to_an_own_one() {
+        let blocked = CatalogBlocked { owner: true }.error();
+        for (entries, index, next) in [
+            (vec!["cloud", "spare", "mine"], 0, 2),
+            (vec!["mine", "cloud"], 1, 0),
+        ] {
+            let mut run = answering_run(&entries, index);
+            let saved = run["selection_plan"].clone();
+            model_failure(&mut run, &blocked).unwrap();
+            assert_eq!(run["status"], "queued", "{entries:?}");
+            assert_eq!(run["failover_state"]["candidate_index"], next);
+            assert_eq!(run["selection_plan"], saved, "the plan's order stays");
+            assert_eq!(run["attempt"], 0, "no retry is used up");
+            assert!(run["error"].is_null());
+        }
+    }
+
+    /// With no own model left the run stops with the reader's text and can be resumed, unless a
+    /// tool's effect is uncertain and has to be settled first.
+    #[test]
+    fn a_blocked_catalog_model_without_a_backup_stops_ready_to_resume() {
+        for (owner, text) in [(true, OWNER_TEXT), (false, READER_TEXT)] {
+            let blocked = CatalogBlocked { owner }.error();
+            let mut run = answering_run(&["cloud", "spare"], 0);
+            model_failure(&mut run, &blocked).unwrap();
+            assert_eq!(run["status"], "stopped");
+            assert_eq!(run["error"], text);
+            // Whoever asked, everyone in the chat reads the neutral text.
+            assert_eq!(public_error(text), READER_TEXT);
+            assert_eq!(run["provider_recovery"]["safe_to_resume"], true);
+            assert!(operator_detail(&run, text).unwrap().contains("cloud"));
+        }
+        let mut unsettled = answering_run(&["cloud"], 0);
+        unsettled["uncertain"] = json!(true);
+        model_failure(&mut unsettled, &CatalogBlocked { owner: true }.error()).unwrap();
+        assert_eq!(unsettled["status"], "stopped");
+        assert!(unsettled["provider_recovery"].is_null());
+        // A provider that really is unavailable keeps the ordinary rules.
+        let mut other = answering_run(&["cloud", "mine"], 0);
+        let error = webagent_models::transport::typed_failure(
+            model_selection::FailureKind::ModelUnavailable,
+            false,
+            "unavailable",
+        );
+        assert!(!catalog_stop(&mut other, &error));
+        assert_eq!(other["status"], "running");
+    }
+
+    /// A compaction the switch refuses pauses with the clear text, not a failed-summary one.
+    #[test]
+    fn a_blocked_compaction_pauses_with_the_clear_text() {
+        let mut run = compaction_run();
+        let compaction = model_selection::ModelRole::Compaction;
+        // Both of its models are catalog models.
+        run["compaction_selection_plan"]["candidates"] =
+            answering_run(&["cloud", "spare"], 0)["selection_plan"]["candidates"].clone();
+        let blocked = CatalogBlocked { owner: false }.error();
+        role_model_failure(&mut run, compaction, &blocked).unwrap();
+        assert_eq!(run["status"], "paused");
+        assert_eq!(run["error"], READER_TEXT);
+        assert_eq!(run["compaction_failover_state"]["candidate_index"], 0);
     }
 
     /// A retried call that answers leaves no "retrying" error on a run that then completes

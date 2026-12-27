@@ -133,7 +133,8 @@ the app's standard text. No model writes this text.
 
 Only a change that takes the asked text model away from the job withdraws a review (a removed decision
 model leaves the message to the text model); other edits on the
-Models page do not.
+Models page do not. While the agent owner's catalog switch refuses the job's catalog
+models, an own model that stands in for them (docs/model-assignment.md) counts as one of the job's.
 
 A failed review does not count toward the sender's message limit, unless a model did answer and
 the answer was unsure, refused, unreadable or broken off (as at its output limit): a message can cause that itself, and could otherwise be sent without

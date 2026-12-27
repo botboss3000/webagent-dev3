@@ -31,6 +31,7 @@ mod abilities_tests;
 mod access_once_tests;
 mod account_lock_tests;
 mod approvals_tests;
+mod catalog_switch_tests;
 mod context_tests;
 mod gate_window_tests;
 mod handover_tests;

@@ -229,9 +229,10 @@ impl<
         role: ModelRole,
     ) -> Result<SelectionPlan> {
         let mut plan = catalog.resolve_role(agent, role)?;
-        plan.candidates.truncate(1);
+        plan.keep_first();
         // Pinned against the run's own chat (a hidden Designer chat lifts its owner).
         self.pin_model_plan_in(&mut plan, sid).await?;
+        plan.candidates.truncate(1);
         Ok(plan)
     }
 

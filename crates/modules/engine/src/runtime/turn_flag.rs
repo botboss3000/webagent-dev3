@@ -124,10 +124,11 @@ impl<
         let Ok(mut plan) = catalog.resolve_role(agent, ModelRole::DecisionDefault) else {
             return Ok(None);
         };
-        plan.candidates.truncate(1);
+        plan.keep_first();
         let ask = async {
             self.pin_model_plan_in(&mut plan, run["session_id"].as_str())
                 .await?;
+            plan.candidates.truncate(1);
             let lane = json!({
                 "agent_id": run["agent_id"],
                 "session_id": run["session_id"],

@@ -120,6 +120,17 @@ pub enum AccessBlock {
     OwnerNotActive,
 }
 
+/// Whether agents owned by an account on tier `tier_id` may run catalog models: always for an
+/// administrator, else the account's own `value` (billing service or administrator), else what
+/// its tier says. No tier allows none.
+#[must_use]
+pub fn catalog_models_allowed(tier_id: &str, value: Option<bool>, tier: Option<&Tier>) -> bool {
+    tier_id == crate::ADMINISTRATOR_TIER
+        || value.unwrap_or_else(|| {
+            tier.is_some_and(|tier| tier.owner_limits.catalog_models != Some(false))
+        })
+}
+
 /// Every tool a hidden Chat designer session may have: the Designer's own, the skill readers and
 /// picture making (docs/designer-agent.md). Its access decides no other tool, and the run loop
 /// refuses any other call as well; the agent's and level's settings still apply to these.
@@ -799,12 +810,8 @@ impl<C: RecordCodec> Repository<'_, C> {
                     .filter(|owner| owner.validate().is_ok()),
             )
         };
-        let owner_catalog_models = owner_tier_id == crate::ADMINISTRATOR_TIER
-            || owner_catalog_value.unwrap_or_else(|| {
-                owner_tier
-                    .as_ref()
-                    .is_some_and(|tier| tier.owner_limits.catalog_models != Some(false))
-            });
+        let owner_catalog_models =
+            catalog_models_allowed(&owner_tier_id, owner_catalog_value, owner_tier.as_ref());
         let member_access = crate::membership::MemberAccess::from_metadata(&metadata)?;
         // `agent_membership`'s checks: the identity (valid at the top) and the agent scope
         // (`agent_view`); the record is decrypted with the agent key as it was.

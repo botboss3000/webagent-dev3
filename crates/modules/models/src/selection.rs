@@ -251,7 +251,48 @@ impl Catalog {
                 })
             })
             .ok_or_else(|| anyhow::anyhow!("{} model required", role.label()))?;
-        self.resolve_roster(roster, role, &appointment.entry_id, None)
+        self.resolve_use(roster, role, &appointment.entry_id, None)
+    }
+
+    /// [`Self::resolve_roster`] with the stand-ins of a catalog model ([`Self::stand_ins`]).
+    fn resolve_use(
+        &self,
+        roster: &AgentModels,
+        role: ModelRole,
+        entry_id: &str,
+        custom_entry_id: Option<String>,
+    ) -> Result<SelectionPlan> {
+        let mut plan = self.resolve_roster(roster, role, entry_id, custom_entry_id)?;
+        if plan.candidates[0].catalog_model() {
+            plan.stand_ins = self.stand_ins(roster, role);
+        }
+        Ok(plan)
+    }
+
+    /// What answers for `role` while the owner's catalog switch refuses its model and backups:
+    /// the role's own appointment, then its defaults ([`ModelRole::defaults`]), each with its
+    /// backups, then any other model on the agent's list that can do the job, so a model the
+    /// owner just connected works before it is appointed. Never a catalog model.
+    fn stand_ins(&self, roster: &AgentModels, role: ModelRole) -> Vec<Candidate> {
+        let appointed = std::iter::once(&role)
+            .chain(role.defaults())
+            .filter_map(|role| roster.roles.get(role))
+            .map(|appointment| &appointment.entry_id);
+        let mut found: Vec<Candidate> = Vec::new();
+        for id in appointed.chain(&roster.entry_ids) {
+            let Ok(plan) = self.resolve_roster(roster, role, id, None) else {
+                continue;
+            };
+            for candidate in plan.candidates {
+                if !candidate.catalog_model()
+                    && !found.iter().any(|c| c.entry_id == candidate.entry_id)
+                {
+                    found.push(candidate);
+                }
+            }
+        }
+        found.truncate(MAX_CANDIDATES);
+        found
     }
 
     /// The critical tool guard's models in the order it tries them, each as a one-model plan:
@@ -336,7 +377,7 @@ impl Catalog {
         let roster = self.agent_models.get(agent_id);
         match mode.and_then(|mode| roster?.mode_models.get(mode)) {
             Some(entry_id) => {
-                self.resolve_roster(roster.unwrap(), ModelRole::Standard, entry_id, None)
+                self.resolve_use(roster.unwrap(), ModelRole::Standard, entry_id, None)
             }
             None => self.resolve_role(agent_id, ModelRole::Standard),
         }
@@ -348,7 +389,7 @@ impl Catalog {
             .agent_models
             .get(agent_id)
             .ok_or_else(|| anyhow::anyhow!("Agent model roster required"))?;
-        self.resolve_roster(roster, ModelRole::Standard, entry_id, Some(entry_id.into()))
+        self.resolve_use(roster, ModelRole::Standard, entry_id, Some(entry_id.into()))
     }
 
     /// The selected entry first, then its aliases in the roster's order. The selected entry must
@@ -408,6 +449,7 @@ impl Catalog {
             roster_revision: roster.revision,
             catalog_revision: self.revision,
             backup_policy: None,
+            stand_ins: Vec::new(),
         })
     }
 
@@ -1009,6 +1051,32 @@ pub struct SelectionPlan {
     /// follow the live app policy.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub backup_policy: Option<crate::backup_policy::BackupPolicy>,
+    /// What answers when the owner's catalog switch refuses every candidate
+    /// (`Runtime::pin_model_plan`). Known only between resolving and pinning, never saved.
+    #[serde(skip)]
+    pub stand_ins: Vec<Candidate>,
+}
+
+impl SelectionPlan {
+    /// Whether this freshly resolved plan still has `entry_id` for its job, as one of its models
+    /// or as a stand-in while the owner's catalog switch refuses them.
+    #[must_use]
+    pub fn offers(&self, entry_id: &str) -> bool {
+        self.candidates
+            .iter()
+            .chain(&self.stand_ins)
+            .any(|candidate| candidate.entry_id == entry_id)
+    }
+
+    /// Keeps the first model, for a call that has no use for backups: they only stand in for it
+    /// while the owner's catalog switch refuses it. Call it before pinning, so that no backup
+    /// is read or checked for nothing; the pinned plan may then hold more than one stand-in.
+    pub fn keep_first(&mut self) {
+        let backups = self.candidates.split_off(self.candidates.len().min(1));
+        self.stand_ins
+            .retain(|own| !backups.iter().any(|backup| backup.entry_id == own.entry_id));
+        self.stand_ins.splice(0..0, backups);
+    }
 }
 
 fn valid_id(id: &str) -> bool {

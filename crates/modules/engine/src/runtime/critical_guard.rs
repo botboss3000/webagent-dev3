@@ -14,10 +14,12 @@ use crate::tools::critical_guard::{self as rules, Message, Mode, Policy, Verdict
 use crate::tools::money_guard as money;
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use tokio_util::sync::CancellationToken;
-use webagent_models::model_selection::{FailoverState, ModelRole, SelectionPlan};
+use webagent_models::catalog_switch::refusal_text;
+use webagent_models::model_selection::{Candidate, FailoverState, ModelRole, SelectionPlan};
 use webagent_models::provider::ProviderId;
 
 /// Whether the guard runs for an agent that saved no mode. Runtime test fixtures switch it
@@ -49,6 +51,32 @@ fn lane_error(error: LaneError) -> anyhow::Error {
         LaneError::Rejected(_, message) => anyhow!(message),
         LaneError::Dispatch(error) | LaneError::Internal(error) => error,
     }
+}
+
+/// Why nothing judged a call while the owner's catalog switch refuses every model: said on the
+/// approval card, where the switch's own text would read as if approving were pointless.
+const NO_GUARD_MODEL: &str = "no model is available for the safety check";
+
+/// The models `run` answers with, each as a one-model plan: they judge its calls too while the
+/// owner's catalog switch refuses the guard's own models.
+fn answering_models(run: &Value) -> Vec<SelectionPlan> {
+    let Ok(plan) = serde_json::from_value::<SelectionPlan>(run["selection_plan"].clone()) else {
+        return Vec::new();
+    };
+    let one = |candidate: &Candidate| SelectionPlan {
+        candidates: vec![candidate.clone()],
+        ..plan.clone()
+    };
+    plan.candidates.iter().map(one).collect()
+}
+
+/// The public reason nothing judged a call.
+fn guard_error(error: &anyhow::Error) -> String {
+    let error = error.to_string();
+    if refusal_text(&error).is_some() {
+        return NO_GUARD_MODEL.to_owned();
+    }
+    error
 }
 
 /// What the guard shows a model for call `name(args)`: the state (rule, the newest messages,
@@ -249,7 +277,7 @@ impl<
                 let unchecked = rules::unchecked(&too_long, &messages, verdict.message.as_deref());
                 (Some(verdict), unchecked)
             }
-            Err(error) => (None, Some(error.to_string())),
+            Err(error) => (None, Some(guard_error(&error))),
         };
         let passed = verdict
             .as_ref()
@@ -450,32 +478,37 @@ impl<
         policy: &Policy,
     ) -> Result<Verdict> {
         let agent = run["agent_id"].as_str().unwrap_or("");
-        let plans = self
+        let mut plans: VecDeque<SelectionPlan> = self
             .models()
             .agent_model_catalog(agent)
             .await?
-            .resolve_guard(agent)?;
+            .resolve_guard(agent)?
+            .into();
         let started = Instant::now();
         let total = Duration::from_secs(policy.total_seconds);
         let mut last = anyhow!("No guard model answered");
-        for mut plan in plans {
+        let mut added = false;
+        while let Some(mut plan) = plans.pop_front() {
             let left = total.saturating_sub(started.elapsed());
             if left.is_zero() {
                 return Err(anyhow!("Guard timed out"));
             }
             let limit = left.min(Duration::from_secs(policy.model_seconds));
-            if let Err(error) = self
-                .pin_model_plan_in(&mut plan, run["session_id"].as_str())
-                .await
-            {
-                last = error;
-                continue;
-            }
-            let answer = tokio::time::timeout(limit, self.guard_ask(run, plan, state, messages));
-            match answer.await {
+            let ask = async {
+                self.pin_model_plan_in(&mut plan, run["session_id"].as_str())
+                    .await?;
+                self.guard_ask(run, plan, state, messages).await
+            };
+            last = match tokio::time::timeout(limit, ask).await {
                 Ok(Ok(verdict)) => return Ok(verdict),
-                Ok(Err(error)) => last = error,
-                Err(_) => last = anyhow!("Guard model timed out"),
+                Ok(Err(error)) => error,
+                Err(_) => anyhow!("Guard model timed out"),
+            };
+            // The agent owner's catalog switch refused this model: after the guard's other
+            // models the ones answering this chat judge the call, so the check still runs.
+            if !added && refusal_text(&last.to_string()).is_some() {
+                added = true;
+                plans.extend(answering_models(run));
             }
         }
         Err(last)
@@ -592,5 +625,40 @@ mod tests {
             key,
             GuardCall::key(&json!("c2"), "send", &json!({"to":"a"}))
         );
+    }
+
+    /// A member must not read on an approval card that the agent cannot reply: the approved tool
+    /// would run.
+    #[test]
+    fn a_guard_without_an_allowed_model_says_so_on_the_card() {
+        use webagent_models::catalog_switch::CatalogBlocked;
+        for owner in [true, false] {
+            let error = guard_error(&CatalogBlocked { owner }.error());
+            let record = rules::record(None, Some(&error), Mode::Enforce, false);
+            assert_eq!(
+                rules::approval_line(&record),
+                format!("Guard: could not check this call ({NO_GUARD_MODEL})")
+            );
+        }
+        assert_eq!(guard_error(&anyhow!("Guard timed out")), "Guard timed out");
+    }
+
+    #[test]
+    fn a_blocked_guard_model_leaves_the_judging_to_the_answering_models() {
+        let candidate = |entry: &str| {
+            json!({"entry_id":entry,"entry_revision":1,"connection_id":"c",
+                "connection_revision":1,"credential_ref":"cred","transport":"deepseek",
+                "upstream_model":entry})
+        };
+        let run = json!({"selection_plan":{"version":2,"agent_id":"a","owner_id":"o",
+            "candidates":[candidate("mine"),candidate("spare")]}});
+        let plans = answering_models(&run);
+        let models: Vec<_> = plans
+            .iter()
+            .map(|plan| (plan.candidates.len(), plan.candidates[0].entry_id.as_str()))
+            .collect();
+        assert_eq!(models, [(1, "mine"), (1, "spare")]);
+        // A run without a plan adds nothing, and the guard keeps its own refusal.
+        assert!(answering_models(&json!({})).is_empty());
     }
 }

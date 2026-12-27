@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/models/src/selection.rs, crates/modules/models/src/levels.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/engine/src/runtime/models.rs
+covers: crates/modules/models/src/selection.rs, crates/modules/models/src/catalog_switch.rs, crates/modules/models/src/levels.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/engine/src/runtime/models.rs
 summary: Which model serves each kind of call, backups, pinning, Claude API wire format
 ---
 
@@ -206,8 +206,9 @@ retried. Session naming does the same on its own pinned plan; only blank titles 
 
 ## Sources, access and pinning
 
-- Platform entries (`platform:<id>`) come from the published app catalog; every active
-  account may use them (`account_catalog.rs`). Bring-your-own entries must be inside the
+- Platform entries (`platform:<id>`) come from the published app catalog. An agent may use them
+  while its owner's plan includes catalog models; see
+  [The owner's catalog switch](#the-owners-catalog-switch). Bring-your-own entries must be inside the
   account's live tier when pinned ("BYO model outside tier").
 - Bridge entries carry `bridge_clients` and `bridge_route`; running a bridge outside its
   sandbox is limited to the link owner's own chat (`owner_chat`).
@@ -222,6 +223,61 @@ retried. Session naming does the same on its own pinned plan; only blank titles 
   blocks it.
 - Writes to rosters and appointments go through the models API `authority` check (agent
   owners and delegated administrators); others get 403.
+
+## The owner's catalog switch
+
+Whether an agent may use catalog models is its **owner's** property, whoever chats:
+`LiveAccess::owner_catalog_models` is always true for an administrator's agents, else the
+account's own `catalog_models` value, else the tier's `owner_limits.catalog_models`
+(`config/access/policy.json`; Free: false). `catalog_switch.rs` holds the rule and its texts.
+
+- **Covered:** every platform entry except the self-hosted ones (`Transport::Local`). The owner's
+  own connected models are never covered.
+- **Asked at every new model call,** where its credential is read: `Runtime::tokens_for` (replies,
+  summaries, run status, naming, guards, Scout, Helper, Manager, images, voice) and
+  `platform_dispatch_tokens` (`decide_with_jev`). Never where a run's right to go on is checked
+  (`run_candidate`): tools of an answer already received still run, approval cards can still be
+  answered and runs still recover. An answer that arrives after the switch went off is used.
+  Changing the switch alone does not raise the account's access revision, for the same reason.
+- **Picking models** (`pin_model_plan`): refused models are left out of the pinned plan, so the next
+  allowed backup answers. With none left the plan's `stand_ins` do (`selection.rs`): the job's own
+  appointment, its defaults, then any other own or self-hosted model on the agent's list that can
+  do the job, so a model the owner just connected answers before it is appointed, also in a chat
+  that had picked a catalog model and for its compactions. An own model without a saved key or
+  finished sign-in is passed over. The saved order and the chat's pick are not changed.
+  With none left a message is refused before it is saved or replaces a stopped run of its chat,
+  which stays ready to resume.
+- **Effort:** in a chat that picked the refused model, a stand-in uses its own default effort, not
+  the one chosen for that model. In a chat on "Mode default" the chosen effort belongs to the mode
+  and stays, as when the owner changes the mode's model; the composer shows it with the stand-in.
+- **`decide_with_jev`** asks only the appointed Decision model, never a backup or stand-in: while the
+  switch refuses that model the tool returns the refusal, also with an own TypeSafe model on the
+  agent's list. The owner appoints that one to use it.
+- **Automations:** a due time whose message is refused this way ends with the reason, shown as the
+  automation's last error until a later one starts, and is not tried again. The automation keeps its
+  later times and Run now; a one-time automation has none and is paused, and Resume runs it.
+  When the switch stops the run after it started, the ordinary rule for a stopped run holds: the
+  automation shows no error, and its later times wait until that run is resumed or cancelled.
+- **Background notices** (sub-agents, builds, background calls, answers to requests) are stored in
+  the chat with the second text below as their reason and start no run; the agent reads them in its
+  next run. While the chat has an unfinished run they wait, not shown yet, until the agent has a
+  model again or that run ends (docs/session-messaging.md).
+- **Runs paused at a daily limit** are not tried again every hour: the first refused automatic
+  Resume stops them with this reason.
+- **During a run** (`catalog_stop` in `failure.rs`): the run moves to the next own model of its plan.
+  With none it stops, ready to resume; a compaction pauses. No retry is used up and no provider
+  fault is reported. Resume picks the models again. A run stopped while tools of a received answer
+  are left resumes on the plan it had, runs them, and is refused only at its next model call.
+- **Guard:** a refused model gives way to the guard's next one (its backups, then the default text
+  model), then to the models the run answers with. With none, the call waits for the person's
+  approval, and its card says no model is available for the safety check.
+- **Offering and saving:** the composer's model list, a new agent's first model and adoption leave
+  out or refuse catalog models. A saved roster keeps the ones it has but takes no new ones.
+- **Texts:** the owner reads "Catalog models aren't included in your plan. Connect your own model
+  on the agent's Model page."; everybody else "This agent can't reply right now. Please try again
+  later." A stopped run is stored and announced (chat list, notifications) with the second text,
+  since everyone in a chat reads it; the chat shows the first to the agent's owner alone
+  (`reader_messages`, `shared_projection::runs_with`).
 
 ## Backups and failover
 
@@ -276,6 +332,7 @@ replayed into later calls.
 - `crates/modules/models/src/model_draft.rs`: `default_first_model`; `crates/modules/models/src/compaction.rs`: `publish_problems`
 - `crates/modules/models/src/providers.rs`: `merged`; `crates/modules/models/src/facts.rs`: `save_reported`, `save_public`
 - `crates/modules/models/src/runtime.rs`: `pin_model_plan`, `backup_policy_for`
+- `crates/modules/models/src/catalog_switch.rs`: `CatalogBlocked`, `covers`, `Candidate::catalog_model`
 - `crates/modules/models/src/backup_policy.rs`: `BackupPolicy`
 - `crates/modules/models/host/harness_bridge.rs`: `save_facts`
 - `crates/modules/models/src/transport/anthropic.rs`: the Claude API request

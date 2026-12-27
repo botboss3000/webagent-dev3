@@ -44,6 +44,11 @@ logged and kept as a `notice_deferral:{at}:{session}` record (see logging.md), s
 never holds the account's dispatcher. In a chat with other people a notice belongs to the person whose
 run it came from and starts a run of theirs, or none once they are gone
 ([shared-conversations.md](shared-conversations.md)). A parent that is archived or deleted drops its notices.
+While the agent owner's catalog switch leaves the agent no model (docs/model-assignment.md), a
+notice is stored without a run instead: the chat shows its text with the reason, and the next run
+reads it. While the chat has an unfinished run (stopped, paused or waiting for an approval), the
+notice stays staged instead and the chat does not show it yet: every dispatcher pass tries again,
+and it is delivered as usual once the agent has a model, or stored once that run has ended.
 Archiving a session archives its
 sub agents; deleting it deletes them and cancels automations delivering into it.
 

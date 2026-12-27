@@ -66,6 +66,10 @@ async fn choices(app: &App, sid: &str) -> Result<Value, ApiError> {
         let Some(first) = plan.candidates.first() else {
             continue;
         };
+        // An entry the owner's catalog switch refuses is not offered under its stand-in's name.
+        if id.is_some_and(|id| first.entry_id != id) {
+            continue;
+        }
         let connected = first.platform.is_some()
             || app
                 .store

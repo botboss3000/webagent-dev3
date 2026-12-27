@@ -223,6 +223,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 crate::TEST_ACCOUNT_FIXED
             );
         }
+        let before = account.clone();
         account["status"] = json!(update.status);
         account["role"] = json!(update.role);
         account["tier_id"] = json!(update.tier_id);
@@ -262,9 +263,14 @@ impl<C: RecordCodec> Repository<'_, C> {
                 None => record.remove("catalog_models"),
             };
         }
-        account["access_revision"] = json!(revision
-            .checked_add(1)
-            .ok_or_else(|| anyhow!("Account revision overflow"))?);
+        // The catalog switch alone changes no right of the account: every new model call reads it
+        // again. The revision then stays, or a tool already running or waiting for approval
+        // would be refused because the plan changed.
+        if !only_catalog_switch_changed(&before, &account) {
+            account["access_revision"] = json!(revision
+                .checked_add(1)
+                .ok_or_else(|| anyhow!("Account revision overflow"))?);
+        }
         // Role and tier apply from the next request through the access revision; only a
         // deactivation ends the account's sign-ins.
         if update.status != AccountStatus::Active {
@@ -339,6 +345,19 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         Ok(true)
     }
+}
+
+/// Whether `after` differs from `before` only in the account's own "catalog models allowed"
+/// value ([`TierSources::catalog_models`]).
+fn only_catalog_switch_changed(before: &Value, after: &Value) -> bool {
+    let without = |account: &Value| {
+        let mut account = account.clone();
+        account
+            .as_object_mut()
+            .and_then(|record| record.remove("catalog_models"));
+        account
+    };
+    before["catalog_models"] != after["catalog_models"] && without(before) == without(after)
 }
 
 #[derive(Clone, Copy)]

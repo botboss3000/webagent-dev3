@@ -17,6 +17,7 @@ use webagent_access_host_storage::CapabilityStore;
 use webagent_accounts_host::AccountsStore;
 use webagent_agents_host_storage::{AgentStorageStoreExt, Recheck};
 use webagent_app_models::ModelsAppExt;
+use webagent_models::catalog_switch::CatalogBlocked;
 #[path = "bridge.rs"]
 mod super_bridge;
 async fn principal(app: &App, identity: &Value) -> Result<Principal, ApiError> {
@@ -718,10 +719,12 @@ async fn identity_put(
                         "Assign an authorized Message review text model before enabling incoming-message review",
                     )
                 })?;
-            scoped
-                .pin_model_plan(&mut plan)
-                .await
-                .map_err(|_| crate::bad("System model is unavailable"))?;
+            scoped.pin_model_plan(&mut plan).await.map_err(|error| {
+                crate::bad(
+                    CatalogBlocked::in_error(&error)
+                        .map_or("System model is unavailable", CatalogBlocked::text),
+                )
+            })?;
         }
         // The settings are per agent and stay in its encrypted record.
         let next = json!(settings);

@@ -12,6 +12,7 @@ use std::collections::BTreeSet;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 use tokio::sync::mpsc;
+use webagent_models::catalog_switch::CatalogBlocked;
 use webagent_models::model_selection::{
     FailoverState, FailureKind, ModelRole, NextAction, SelectionPlan,
 };
@@ -41,6 +42,13 @@ impl From<anyhow::Error> for LaneError {
     fn from(error: anyhow::Error) -> Self {
         Self::Internal(error)
     }
+}
+
+/// A model that cannot be used now, with `general` as its public message unless the agent
+/// owner's catalog switch refused it, which has its own text for the reader.
+fn refused(error: &anyhow::Error, general: &'static str) -> LaneError {
+    let text = CatalogBlocked::in_error(error).map_or(general, CatalogBlocked::text);
+    LaneError::Rejected(LaneStatus::Conflict, text)
 }
 
 const SESSION_NOT_FOUND: &str = "Session not found";
@@ -133,9 +141,7 @@ impl<
             })?;
         self.pin_model_plan_in(&mut plan, Some(sid))
             .await
-            .map_err(|_| {
-                LaneError::Rejected(LaneStatus::Conflict, "Required model is unavailable")
-            })?;
+            .map_err(|error| refused(&error, "Required model is unavailable"))?;
         Ok(json!({
             "agent_id": agent,
             "session_id": sid,
@@ -145,12 +151,10 @@ impl<
         }))
     }
 
-    /// Rechecks session/agent identity and the pinned epoch, then resolves the current
-    /// candidate and its authorized credentials.
-    pub async fn lane_selection(
-        &self,
-        run: &Value,
-    ) -> Result<(ProviderSelection, Value), LaneError> {
+    /// Rechecks session/agent identity and the pinned epoch, then the current candidate. Asks
+    /// nothing that decides only over a new call (the owner's catalog switch), so it is the
+    /// check for an answer already received.
+    async fn lane_candidate(&self, run: &Value) -> Result<ProviderSelection, LaneError> {
         let sid = run["session_id"].as_str().unwrap_or("");
         self.chat.agent_id(self.store.records(), sid).await?;
         if let Some(epoch) = run["session_execution_epoch"].as_u64() {
@@ -167,13 +171,22 @@ impl<
                 LaneStatus::Conflict,
                 "Model unavailable",
             ))?;
-        let selection = ProviderSelection {
+        Ok(ProviderSelection {
             provider: candidate.transport.provider_id(),
             model: candidate.upstream_model,
-        };
-        let tokens = self.tokens_for(&selection, run).await.map_err(|_| {
-            LaneError::Rejected(LaneStatus::Conflict, "Connect the required model provider")
-        })?;
+        })
+    }
+
+    /// [`Self::lane_candidate`] and its authorized credentials, for a new call.
+    pub async fn lane_selection(
+        &self,
+        run: &Value,
+    ) -> Result<(ProviderSelection, Value), LaneError> {
+        let selection = self.lane_candidate(run).await?;
+        let tokens = self
+            .tokens_for(&selection, run)
+            .await
+            .map_err(|error| refused(&error, "Connect the required model provider"))?;
         Ok((selection, tokens))
     }
 
@@ -330,7 +343,8 @@ impl<
                     )
                 })?
                 .map_err(LaneError::Dispatch)?;
-            self.lane_selection(run).await?;
+            // The answer is paid for: a catalog switch turned off meanwhile does not discard it.
+            self.lane_candidate(run).await?;
             let answer = result["output"]
                 .as_array()
                 .into_iter()
