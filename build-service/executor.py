@@ -273,7 +273,7 @@ AHEAD_KEEP=4
 # a broker, docs, Python-test or UI commit landing between an ahead compile and its release no longer voids the result
 # (12-21: release b5956cd3 missed ahead job 1da17544 over group E's build-service/host.py alone). ahead_store refuses
 # a result whose build read anything under them (ahead_unread_read), so a later include_str! there cannot slip past.
-AHEAD_UNREAD=("v3/build-service","v3/tests","v3/docs","v3/README.md","v3/ui","v3/web","v3/tools")
+AHEAD_UNREAD=("v3/build-service","v3/tests","v3/docs","v3/README.md","v3/ui","v3/web","v3/tools","v3/brand")
 # Everything outside the source, the image and the recipe argv that decides the generated code, exactly as both the
 # server's phases (_phase_workload) and the sidekick program (sidekick.py cmd_run) set it; tests hold all three
 # equal. Not listed because it cannot change the output: CARGO_BUILD_JOBS (parallelism; the codegen units are fixed by

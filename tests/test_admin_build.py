@@ -1573,8 +1573,9 @@ class BuildTests(unittest.TestCase):
             self.assertEqual(["ui/og-card.png"], host.inspect_source_patch(source, asset))
             host.source_git(source, ["apply", "--unidiff-zero", "--whitespace=error", "-"], asset.encode())
             self.assertEqual(data, (source / "ui/og-card.png").read_bytes())
-            for name in ("src/og-card.png", "ui/og-card.bin"):
-                with self.assertRaisesRegex(ValueError, "limited to ui/ and web/ image and font assets"):
+            self.assertEqual(["brand/icon.png"], host.inspect_source_patch(source, binary_patch("brand/icon.png")))
+            for name in ("src/og-card.png", "ui/og-card.bin", "brand/icon.bin"):
+                with self.assertRaisesRegex(ValueError, "limited to ui/, web/ and brand/ image and font assets"):
                     host.inspect_source_patch(source, binary_patch(name))
             # Deleting a binary file adds no bytes, so it is allowed outside ui/.
             (source / "src").mkdir()

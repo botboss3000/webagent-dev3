@@ -221,7 +221,7 @@ STABLE_FEATURE = "stable-abilities"  # root Cargo feature that links ability cra
 SOCKET = Path(CONFIG["runtime_root"])/"build.sock"
 CONTEXT = (
     "v3/Dockerfile", "v3/Cargo.toml", "v3/Cargo.lock", "v3/build.rs", "v3/.gitignore",
-    "v3/src", "v3/crates", "v3/services/system-monitoring", "v3/ui", "v3/web", "v3/tools", "v3/plugins/engine", "v3/abilities", "v3/plugins/gates",
+    "v3/src", "v3/crates", "v3/services/system-monitoring", "v3/ui", "v3/web", "v3/tools", "v3/brand", "v3/plugins/engine", "v3/abilities", "v3/plugins/gates",
     "v3/sandbox.py", "v3/live-files.json", "v3/rustfmt.toml", "v3/tests",
     "v3/README.md", "v3/docs", "v3/deploy.sh", "v3/config", "v3/build-service")
 UI_SOURCE_PREFIX = "v3/ui/"
@@ -231,6 +231,8 @@ UI_SOURCE_PREFIXES = (UI_SOURCE_PREFIX, WEB_SOURCE_PREFIX)
 # Downloadable tools the app serves from a route (the harness bridge client); they release on
 # the no-compile lane like web/, but are not UI: no fixture tests and not served as /web files.
 TOOLS_SOURCE_PREFIX = "v3/tools/"
+# The product's name, colours and logos (docs/branding.md). Page fixtures compare the copies in web/ with it.
+BRAND_SOURCE_PREFIX = "v3/brand/"
 # Folders only a signed-in administrator is served (compared lower-cased).
 ADMINISTRATOR_UI_PREFIXES = (UI_SOURCE_PREFIX + "main-panel/administrator/", WEB_SOURCE_PREFIX + "admin/")
 def checked_git_modes(patch):
@@ -254,7 +256,7 @@ def checked_git_modes(patch):
     return "".join(out)
 
 ABILITY_ROOTS=("v3/abilities/",)
-OPTIONAL_CONTEXT={"v3/abilities","v3/web","v3/tools"}
+OPTIONAL_CONTEXT={"v3/abilities","v3/web","v3/tools","v3/brand"}
 def ability_rest(path):
     """The ability root a path is under and the path below it, or (None, None)."""
     root=next((r for r in ABILITY_ROOTS if path.startswith(r)),None)
@@ -339,7 +341,7 @@ def release_decisions(value):
 # An in-app agent may not pass the same job of another session more than this many times (README "Manual queue order").
 QUEUE_PASS_LIMIT=3
 # Limit no-compile publication to UI assets and ability metadata paths.
-def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or path.startswith(TOOLS_SOURCE_PREFIX)or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
+def hot_source_path(path):return path.startswith(UI_SOURCE_PREFIXES)or path.startswith((TOOLS_SOURCE_PREFIX,BRAND_SOURCE_PREFIX))or ability_asset_path(path) or (path.startswith("v3/config/") and path.endswith(".json")) or path=="v3/src/engine/tools/administrator-schemas.json" or path=="v3/tests/test_codebase_plugin.py"
 
 ASSET_ROOT = STATE / "ui-assets"
 TARGETS = (CONFIG["api_container"], CONFIG["loop_container"])
@@ -1680,7 +1682,7 @@ def prepare_new_source_files(files):
 MAX_TEXT_EDITS = 20
 
 # The top-level folders and files of a task tree that source listing shows.
-SOURCE_LIST_DIRS = frozenset({"crates", "src", "abilities", "plugins", "tests", "ui", "web", "tools", "docs",
+SOURCE_LIST_DIRS = frozenset({"crates", "src", "abilities", "plugins", "tests", "ui", "web", "tools", "brand", "docs",
                               "config", "build-service"})
 SOURCE_LIST_FILES = frozenset({"Cargo.toml", "Cargo.lock", "build.rs", "Dockerfile", ".gitignore",
                                "README.md", "deploy.sh", "sandbox.py", "live-files.json",
@@ -1947,7 +1949,7 @@ def inspect_source_patch_corrected(root, patch):
     allowed_files = {"Cargo.toml", "Cargo.lock", "build.rs", "Dockerfile",
                      ".gitignore", "README.md", "deploy.sh",
                      "sandbox.py", "live-files.json", "rustfmt.toml"}
-    allowed_dirs = {"crates", "src", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service"}
+    allowed_dirs = {"crates", "src", "abilities", "plugins", "tests", "ui", "web", "tools", "brand", "docs", "config", "build-service"}
     for record in records:
         fields = record.split(b"\t", 2)
         binary = len(fields) == 3 and fields[:2] == [b"-", b"-"]
@@ -1975,8 +1977,8 @@ def inspect_source_patch_corrected(root, patch):
             # Name the refused path (escaped, bounded) and the allowed places so the caller can fix it.
             raise ValueError("source patch path denied: %s. Allowed: files under %s/, or the root files %s"
                              % (ascii(name)[:200], "/, ".join(sorted(allowed_dirs)), ", ".join(sorted(allowed_files))))
-        if binary and name not in deleted and not (parts[0] in ("ui", "web") and Path(name).suffix.lower() in BINARY_ASSET_SUFFIXES):
-            raise ValueError("binary source patch limited to ui/ and web/ image and font assets")
+        if binary and name not in deleted and not (parts[0] in ("ui", "web", "brand") and Path(name).suffix.lower() in BINARY_ASSET_SUFFIXES):
+            raise ValueError("binary source patch limited to ui/, web/ and brand/ image and font assets")
         cursor = root
         for index, part in enumerate(parts):
             cursor = cursor / part
@@ -2661,7 +2663,7 @@ def hung_test(text):
 # The gate's tests run on a tree without the app's own files (README "Broker test gate"), so a passed check still counts
 # after other releases changed only those: what is not in the tree, no test can have read. Kept: the few app files the
 # broker itself reads.
-GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/ui/","v3/docs/","v3/plugins/","v3/services/","v3/abilities/","v3/config/")
+GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/brand/","v3/ui/","v3/docs/","v3/plugins/","v3/services/","v3/abilities/","v3/config/")
 GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
 # These test files compare the broker with the app's own files: they run on the whole tree, again in every release.
 # A gate test that fails only without those files fails the gate until its file is listed here.
@@ -3754,12 +3756,12 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         # the stamped ones move on any web change (one release-wide version in every module import).
         plain=release.web_unstamper(root/"v3/web")
         for rel in sorted(paths):
-            if not rel.startswith(("v3/ui/","v3/web/","ui/"))or ".."in Path(rel).parts:return None
+            if not rel.startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))or ".."in Path(rel).parts:return None
             path=root/rel
             if any(part.is_symlink()for part in (path,*path.parents)if root in part.parents):return None
             files[rel]=hashlib.sha256(plain(rel[len("v3/web/"):],path.read_bytes())if rel.startswith("v3/web/")else path.read_bytes()).hexdigest()if path.is_file()else"folder"if path.is_dir()else"missing"
         for rel in sorted(folders):
-            if not rel.startswith(("v3/ui/","v3/web/","ui/"))or ".."in Path(rel).parts:return None
+            if not rel.startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))or ".."in Path(rel).parts:return None
             path=root/rel
             if path.is_symlink():return None
             names[rel]=sorted(os.listdir(path))if path.is_dir()else None
@@ -3878,7 +3880,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                 if not isinstance(row,dict)or row.get("unsafe")or not isinstance(row.get("test"),str):continue
                 rel=lambda value:value.removeprefix("/candidate/")
                 # Only the UI trees are mounted: any other /candidate path is absent in every run.
-                mounted=lambda value:isinstance(value,str)and rel(value).startswith(("v3/ui/","v3/web/","ui/"))
+                mounted=lambda value:isinstance(value,str)and rel(value).startswith(("v3/ui/","v3/web/","v3/brand/","ui/"))
                 files,folders=reads.setdefault(rel(row["test"]),(set(),set()))
                 files.update(rel(p)for p in row.get("touched",())if mounted(p))
                 folders.update(rel(p)for p in row.get("listed",())if mounted(p))
@@ -20115,7 +20117,7 @@ class Broker:
                 deadline = time.monotonic() + TASK_SEARCH_SECONDS
                 # A path narrows the walk to one file or folder; otherwise every source folder and searchable root file.
                 folders = (scope,) if scope else (
-                    "src", "crates", "abilities", "plugins", "tests", "ui", "web", "tools", "docs", "config", "build-service", "services",
+                    "src", "crates", "abilities", "plugins", "tests", "ui", "web", "tools", "brand", "docs", "config", "build-service", "services",
                     *(name for name in sorted(SOURCE_LIST_FILES) if Path(name).suffix.lower() in TASK_SEARCH_SUFFIXES))
                 for folder in folders:
                     top = source

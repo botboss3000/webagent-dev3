@@ -6,7 +6,7 @@ import posixpath
 import re
 
 VERSION = 4
-UI_TREES = ("v3/ui/", "v3/web/", "ui/")  # the only candidate trees mounted into the UI fixture container
+UI_TREES = ("v3/ui/", "v3/web/", "v3/brand/", "ui/")  # the only candidate trees mounted into the UI fixture container
 SERVED = ("v3/ui/", "v3/web/")  # trees the app serves: /ui/... and /web/...
 IMPORT = re.compile(r"(?:\bimport\s+(?:[^;]+?\s+from\s+)?|\bexport\s+[^;]+?\s+from\s+|\bimport\s*\()\s*['\"]([^'\"]+)['\"]")
 ASSET = re.compile(r"(?:src|href)\s*=\s*['\"]([^'\"]+)['\"]|(?:url\(|@import\s+)\s*['\"]?([^)'\"\s;]+)", re.I)

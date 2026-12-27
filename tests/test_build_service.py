@@ -4028,6 +4028,9 @@ class EngineModulePathTests(unittest.TestCase):
   # Downloadable tools under tools/ (the harness bridge client) publish the same way.
   self.assertTrue(fixtures.host.hot_source_path("v3/tools/harness-bridge/harness-bridge.py"))
   self.assertFalse(fixtures.host.hot_source_path("v3/toolset/a.py"))
+  # The product's name and logos (docs/branding.md) publish the same way.
+  self.assertTrue(fixtures.host.hot_source_path("v3/brand/logo.svg"))
+  self.assertFalse(fixtures.host.hot_source_path("v3/brands/logo.svg"))
 
 class ExternalDefaultRoutingTests(unittest.TestCase):
  """Real isolated finish classification requires installed compiler evidence for external defaults."""

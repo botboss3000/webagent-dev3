@@ -19,7 +19,8 @@ spec = importlib.util.spec_from_file_location("frozen_copy_release", ROOT / "bui
 release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 NONE = lambda _: None
-SOURCE = {"v3/web/index.html": '<script type="module" src="/web/shell/app.js?v=dev"></script>',
+SOURCE = {"v3/brand/brand.json": "{}\n",
+          "v3/web/index.html": '<script type="module" src="/web/shell/app.js?v=dev"></script>',
           "v3/web/shell/app.js": "import { v } from './version.js';\nimport { t } from '../tools/tool.js';\nexport const app = v + t;\n",
           "v3/web/shell/version.js": "export const WEB_ASSET_VERSION = 'dev';\nexport const v = 1;\n",
           "v3/web/tools/tool.js": "export const t = 2;\n",
@@ -97,6 +98,7 @@ class FrozenCopyTests(unittest.TestCase):
         mount = release.ui_test_mount(self.frozen, self.temp / "mounts", "// tracer\n")
         self.assertEqual((mount / "v3/web/shell/app.js").read_text(), SOURCE["v3/web/shell/app.js"])
         self.assertEqual((mount / "v3/ui/app.js").read_text(), SOURCE["v3/ui/app.js"])
+        self.assertEqual((mount / "v3/brand/brand.json").read_text(), SOURCE["v3/brand/brand.json"])
         self.assertTrue(all(stat.S_IMODE(p.stat().st_mode) == 0o755 for p in [mount, *mount.rglob("*")] if p.is_dir()))
         self.assertEqual(stat.S_IMODE((mount / ".ui-trace.cjs").stat().st_mode), 0o644)
         self.assertEqual(modes_and_bytes(self.frozen), self.before)

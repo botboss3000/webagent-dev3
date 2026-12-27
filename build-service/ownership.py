@@ -227,7 +227,7 @@ class Components:
             elif path.startswith("services/system-monitoring/"):output.add("module:service:system-monitoring")
             elif path.startswith(("ui/","web/")):
                 if not self.ui_file_reservations:output.add("module:"+parts[0]+":"+(parts[1]if len(parts)>1 else"shell"))
-            elif path.startswith(("docs/","tools/"))or(path.startswith("config/")and path.endswith(".json")):output.add("module:asset:"+path)
+            elif path.startswith(("docs/","tools/","brand/"))or(path.startswith("config/")and path.endswith(".json")):output.add("module:asset:"+path)
             # Shared build files and binaries cannot merge as text, so they fence only each other.
             elif path in WORKSPACE_FILES or path.lower().endswith(BINARY_SUFFIXES):output.add("module:workspace")
             # Every other text file (tests/, scripts, root docs, config, plugins, services) merges three-way at release.

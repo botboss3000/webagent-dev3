@@ -1478,7 +1478,7 @@ def install(args):
   # entered), and each top folder is first reached from / without following one. Left open: a folder on the way
   # swapped for a link between that check and setfacl's own path walk.
   os.close(open_folder(checkout));subprocess.run(["setfacl","-P","-m","u:"+account.pw_name+":rwx",str(checkout)],check=True)
-  for relative in ("src","ui","web","tools","build-service","abilities","plugins/gates","tests","docs","config"):
+  for relative in ("src","ui","web","tools","brand","build-service","abilities","plugins/gates","tests","docs","config"):
    path=checkout/relative
    if path.is_symlink():raise PermissionError("Source ACL path is a symlink")
    if not path.exists():continue

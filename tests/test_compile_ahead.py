@@ -526,7 +526,7 @@ class UnreadEntryTests(unittest.TestCase):
 
     TREE = {"v3/Cargo.toml": "[workspace]\n", "v3/Cargo.lock": "", "v3/Dockerfile": "FROM x\n", "v3/src/main.rs": "fn main() {}\n", "v3/crates/a/src/lib.rs": "pub fn a() {}\n",
             "v3/config/system/c.json": "{}\n", "v3/build-service/host.py": "x = 1\n", "v3/tests/test_a.py": "",
-            "v3/docs/a.md": "a\n", "v3/README.md": "r\n", "v3/ui/a.js": "a\n", "v3/web/a.js": "a\n", "v3/tools/a.py": "a\n"}
+            "v3/docs/a.md": "a\n", "v3/README.md": "r\n", "v3/ui/a.js": "a\n", "v3/web/a.js": "a\n", "v3/tools/a.py": "a\n", "v3/brand/a.json": "a\n"}
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()

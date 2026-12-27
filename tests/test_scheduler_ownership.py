@@ -399,6 +399,8 @@ class CargoModuleReservationTests(unittest.TestCase):
     def test_tools_files_reserve_only_their_own_asset(self):
         self.assertEqual(self.scopes('tools/harness-bridge/harness-bridge.py'),
             ['module:asset:tools/harness-bridge/harness-bridge.py','path:tools/harness-bridge/harness-bridge.py'])
+    def test_brand_files_reserve_only_their_own_asset(self):
+        self.assertEqual(self.scopes('brand/icon-192.png'),['module:asset:brand/icon-192.png','path:brand/icon-192.png'])
     def test_patch_exports_in_other_files_do_not_contaminate_claims(self):
         self.assertEqual(self.scopes('crates/modules/models/src/private.rs','+pub struct Elsewhere;\n'),
             ['module:backend:models','path:crates/modules/models/src/private.rs'])

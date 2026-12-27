@@ -892,8 +892,11 @@ publish it from the Model Catalog. Tests: `tests/test_local_models_relay.py`.
 
 ## Release-scope guards
 
+`brand/` (product name, colours and logos, `docs/branding.md`) releases like `tools/`: no compile, one
+claim per file, part of the production export.
+
 Checked source patches are text unified diffs, except that image and font assets
-under `ui/` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.woff`, `.woff2`)
+under `ui/`, `web/` and `brand/` (`.png`, `.jpg`, `.jpeg`, `.webp`, `.gif`, `.ico`, `.woff`, `.woff2`)
 may be added or replaced with Git binary hunks from `git diff --binary`. Binary
 hunks elsewhere, data-less `Binary files ... differ` diffs, renames and copies are
 refused. The 1 MiB operator patch bound applies to the encoded patch.
@@ -1796,10 +1799,10 @@ or `finish`: `buildctl ui-waive TASK --test "web/x.test.mjs::exact test name" --
 ## Cross-release UI fixture reuse
 
 A frontend fixture runs with no network, credentials or API, against a scratch
-copy of only the candidate's UI trees (`v3/ui/` and `ui/`), removed afterwards.
+copy of only the candidate's UI trees (`v3/ui/`, `v3/web/`, `v3/brand/` and `ui/`), removed afterwards.
 Its result therefore depends on those files, the pinned test image, the runner
 recipe and identity. A resolved fixture's input proof lists its import closure;
-an unresolved one (dynamic loads or file reads) covers every file in the two UI
+an unresolved one (dynamic loads or file reads) covers every file in the UI
 trees, never backend sources. Its pass is recorded under
 `build-jobs/ui-test-evidence/<reuse key>.json` and a later release with the
 same key reuses it, whatever runtime images it ships, so a backend-only

@@ -1168,7 +1168,7 @@ def unstamp_web_tree(web):
 
 
 def ui_test_mount(root, scratch, tracer):
-    """Copy a release's UI trees (v3/ui, v3/web, ui) from root into a fresh folder under scratch for
+    """Copy a release's UI trees (v3/ui, v3/web, v3/brand, ui) from root into a fresh folder under scratch for
     the fixture container, with the module import stamps undone and every folder 0755. root may be a
     frozen release copy (0444 files, 0555 folders): the copy keeps those file modes. A broker install
     trial (lifecycle.py trial) runs this same code from the candidate broker before it goes live."""
@@ -1178,7 +1178,7 @@ def ui_test_mount(root, scratch, tracer):
         raise ValueError("UI test mount directory symlink")
     mount = Path(tempfile.mkdtemp(dir=scratch))
     try:
-        for tree in ("v3/ui", "v3/web", "ui"):
+        for tree in ("v3/ui", "v3/web", "v3/brand", "ui"):
             if (root / tree).is_symlink():
                 raise ValueError("UI tree symlink")
             if (root / tree).is_dir():
