@@ -57,6 +57,9 @@ status is asked for again after publication. They are left
 out of the daily turn counts (`usage_daily`, `docs/person-limits.md`). Runs recorded before
 2026-12-22 keep their Run status calls under the run's model.
 
+The model calls of an incoming-message review are in none of these totals: a review is not a run,
+and its usage stays in its own record (docs/manager.md, "When models fail").
+
 ## Cost and limits
 
 Every request collects the caller's usage samples (every non-test user's, for the

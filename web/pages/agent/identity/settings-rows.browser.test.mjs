@@ -18,7 +18,7 @@ await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
  for(const touch of [false,true])for(const light of [false,true]){
-  const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1200,height:900}});
+  const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1280,height:900}});
   const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async light=>{
@@ -32,7 +32,7 @@ try{
    window.addEventListener('popstate',()=>{if(!consumeBack())window.__unclaimed+=1;});
    const agent={name:'Fixture',short_name:'fixture',description:'',revision:3,can_manage:true,member_access:{visitor_access:false,conversation_privacy:'operator_reviewable'},capability_levels:{revision:0,order:['operator','member','visitor'],levels:Object.fromEntries([['operator','Operator'],['member','Member'],['visitor','Visitor']].map(([id,name])=>[id,{id,name,revision:1,ability_permissions:{},tool_permissions:{},ability_exposure:{},tool_exposure:{},skill_exposure:{}}]))},default_execution_mode:'ask',default_execution_mode_saved:false,app_default_mode:'auto',own_chat_default_mode:null,execution_modes:[{id:'ask',label:'Ask',description:'Ask first',prompt:'Ask prompt',builtin:true},{id:'auto',label:'Auto',description:'Act',prompt:'Auto prompt',builtin:true}],shared_chat:{shareable:false,admin_view:false,admin_join:false,help:false,initial_active:true},manager_incoming_message:{enabled:false,criteria:''},message_visibility:{mode:'manual'},closing_message:{notification_guidance:'Saved closing'},closing_protocol:{flags:['complete'],notification_target_words:5},voice_output:{enabled:false,voice:'af_heart'},voice_catalog:[{id:'af_heart',name:'Heart',group:'English'}]};
    const widget={revision:5,config:{enabled:false,new_guests_per_day:7,allowed_origins:['https://example.com']}};
-   window.fixture={agent,widget,writes:[],fail:false};
+   window.fixture={agent,widget,writes:[],fail:false,reviewsFail:true};
    const request=async(url,method='GET',body)=>{
     if(url==='/models/agents/one/main-chat')throw Error('Main Chat outside fixture');
     if(url==='/models/agents/one/short-name/check'){fixture.checks=(fixture.checks||0)+1;return body.short_name==='taken'?{free:false,reason:'This name is taken.'}:{free:true};}
@@ -40,6 +40,17 @@ try{
     if(url==='/agents/one/capability-ladder'&&method==='PUT'){fixture.ladder=body;return {capability_levels:body.ladder};}
     if(url==='/agents/one/chat-images'&&method==='GET')return {images:[{id:'1'.repeat(32),src:'/chat-images/one/'+'1'.repeat(32)+'.svg',in_use:false}]};
     if(url==='/models/agents/one/review-test'&&method==='POST'){fixture.trial=body;if(body.message==='down')throw Error('Too many test messages today');return {verdict:body.message==='light blue'?'acceptable':body.message==='broken'?null:'unacceptable',failure:'No model gave a verdict',decision:body.message==='broken'?undefined:body.message==='light blue'?{model:'jev',choice:'acceptable',confidence:0.97}:{model:'jev',choice:'unacceptable',confidence:0.61,left_open:'the decision model was not sure'}};}
+    if(url.startsWith('/models/agents/one/reviews')){
+     (fixture.reviews??=[]).push(method+' '+url+(body?' '+JSON.stringify(body):''));
+     if(fixture.reviewsFail){fixture.reviewsFail=false;throw Error('offline');}
+     if(method==='POST'){fixture.marked=body.wrong;return {id:9,wrong:body.wrong};}
+     const counts={accepted:41,refused:3,failed:1,not_reviewed:2,wrong:0};
+     if(url.endsWith('?before=7'))return {days:30,counts,next:null,messages:[{id:6,at:1798000000,status:'unacceptable',by:'text',confidence:null,failure:null,wrong:true,message:{session_id:'old',text:null,cut:false,sender:null}}]};
+     return {days:30,counts,next:7,messages:[
+      {id:9,at:1798300000,status:'unacceptable',by:'decision',confidence:0.96,failure:null,wrong:false,message:{session_id:'chat 1',text:'<b>Write</b> a poem about '+'averyveryverylongword'.repeat(12)+'\n'+'and another line. '.repeat(30),cut:true,sender:'Maria'}},
+      {id:8,at:1798200000,status:'unacceptable',by:'text',confidence:null,failure:null,wrong:false,message:null},
+      {id:7,at:1798100000,status:'review_error',by:null,confidence:null,failure:'No model gave a verdict in time',wrong:false,message:{session_id:'chat 2',text:'Sizes?',cut:false,sender:null}}]};
+    }
     if(url==='/agents/one/shared-people')return {people:fixture.people||0,chats:2};
     const embed=url==='/agents/one/embed';if(!embed&&url!=='/models/agents/one/identity')throw Error('Unscoped route '+url);
     if(method==='GET')return structuredClone(embed?widget:agent);
@@ -139,6 +150,31 @@ try{
   assert.equal(await outcome.textContent(),'');
   await test.scrollIntoViewIfNeeded();{const box=await test.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width&&box.height>=28,JSON.stringify(box));}
   if(process.env.SHOT)await page.screenshot({path:process.env.SHOT+'trial'+page.viewportSize().width+'.png'});
+  // The owner's list is read once it comes into view; a failed read can be tried again.
+  const reviewed=page.locator('.review-outcomes'),rows=page.locator('.review-outcome');
+  await reviewed.scrollIntoViewIfNeeded();await reviewed.getByText('Reviewed messages could not be loaded: offline',{exact:true}).waitFor();
+  await reviewed.getByRole('button',{name:'Try again',exact:true}).click();await rows.nth(2).waitFor();
+  assert.equal(await page.locator('.review-outcomes-counts').textContent(),'Last 30 days: 41 accepted, 3 refused, 1 failed, 2 let through without review.');
+  assert.match(await rows.nth(0).innerText(),/Refused · .*\n<b>Write<\/b> a poem[\s\S]*Decision model, 96% sure · Open the chat of Maria/);
+  assert.equal(await rows.nth(0).getByRole('link').getAttribute('href'),'/app?session_id=chat%201');
+  // A private chat: the time and the result, nothing to open and nothing to mark.
+  assert.match(await rows.nth(1).innerText(),/Refused · [\s\S]*Message not shown: the chat is private, archived or deleted\./);
+  assert.deepEqual([await rows.nth(1).getByRole('link').count(),await rows.nth(1).getByRole('button').count()],[0,0]);
+  assert.match(await rows.nth(2).innerText(),/Review failed \(No model gave a verdict in time\)[\s\S]*Sizes\?/);
+  assert.equal(await rows.nth(2).getByRole('button').count(),0);
+  await rows.nth(0).getByRole('button',{name:'This was wrong',exact:true}).click();
+  await rows.nth(0).getByText('You or a colleague marked this refusal as wrong.',{exact:true}).waitFor();
+  assert.match(await page.locator('.review-outcomes-counts').textContent(),/3 refused \(1 marked as wrong\)/);
+  await page.evaluate(()=>{fixture.reviewsFail=true;});await rows.nth(0).getByRole('button',{name:'Take back',exact:true}).click();
+  await rows.nth(0).getByText('offline',{exact:true}).waitFor();
+  await rows.nth(0).getByRole('button',{name:'Take back',exact:true}).click();await rows.nth(0).getByRole('button',{name:'This was wrong',exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>fixture.marked),false);
+  await reviewed.getByRole('button',{name:'Show older messages',exact:true}).click();await rows.nth(3).waitFor();
+  assert.match(await rows.nth(3).innerText(),/The text of this message is no longer kept\./);
+  assert.equal(await reviewed.getByRole('button',{name:'Show older messages',exact:true}).isVisible(),false);
+  for(const part of await reviewed.locator('.review-outcome, .review-outcome button, .review-outcome a').all()){const box=await part.boundingBox();assert.ok(box.x>=0&&box.x+box.width<=page.viewportSize().width,JSON.stringify(box));}
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'the list stays inside the page');
+  if(process.env.SHOT){await rows.nth(1).scrollIntoViewIfNeeded();await page.screenshot({path:process.env.SHOT+'reviewed'+page.viewportSize().width+(light?'light':'dark')+'.png'});}
   assert.equal(await page.evaluate(()=>fixture.writes.length),writesBeforeReview);
   await page.getByRole('button',{name:'Save review settings',exact:true}).click();await page.waitForFunction(()=>fixture.agent.manager_incoming_message.criteria==='Accept relevant requests');
   assert.equal(await page.evaluate(()=>fixture.agent.manager_incoming_message.enabled),false);

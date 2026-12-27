@@ -203,7 +203,8 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     // gate result, and cancellation always wins over a late provider verdict.
     let current = app.store.followup_queue(&s).await?;
     if let Some(current) = entries(&current).iter().find(|x| x["id"] == id) {
-        app.store
+        let saved = app
+            .store
             .followup_review_cas(
                 &s,
                 id,
@@ -212,6 +213,9 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
                 Some(&r),
             )
             .await?;
+        if saved {
+            webagent_store_host::review_outcome::record(&app.store, &r).await;
+        }
     }
     app.store.reconcile_requester_slots().await?;
     Ok(())
@@ -270,7 +274,8 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
             let interrupted = anyhow!("Manager review was interrupted");
             r["failure"] = json!(webagent_manager::scheduler::note_failure(&r, &interrupted));
             uncount(app, &r).await;
-            app.store
+            let saved = app
+                .store
                 .followup_review_cas(
                     &s,
                     e["id"].as_str().unwrap(),
@@ -279,6 +284,9 @@ async fn tick_session(app: &App, s: &str) -> Result<()> {
                     Some(&r),
                 )
                 .await?;
+            if saved {
+                webagent_store_host::review_outcome::record(&app.store, &r).await;
+            }
         }
     }
     if app.shutoff().await? {

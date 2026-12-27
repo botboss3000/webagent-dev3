@@ -88,6 +88,45 @@ pub async fn uncount(store: &Store, record: &Value) -> Result<()> {
     Ok(())
 }
 
+/// Notes what became of the finished review `record` of a chat in this account, for the agent's
+/// owner (`webagent_storage_host::review_outcomes`). The verdict is already saved, so a failure
+/// here is only logged.
+pub async fn record(store: &Store, record: &Value) {
+    if let Err(error) = try_record(store, record).await {
+        tracing::warn!("A reviewed message is missing from the owner's list: {error}");
+    }
+}
+
+async fn try_record(store: &Store, record: &Value) -> Result<()> {
+    use webagent_storage_host::review_outcomes::{self, Outcome};
+    let text = |name: &str| {
+        record[name]
+            .as_str()
+            .ok_or_else(|| anyhow!("Review without {name}"))
+    };
+    let status = text("status")?;
+    // A verdict without `by` came from the text model: the job has no decision model.
+    let not_reviewed = record["not_reviewed"] == true;
+    let decided_by = (status != "review_error" && !not_reviewed)
+        .then(|| record["by"].as_str().unwrap_or("text"));
+    let outcome = Outcome {
+        review_id: text("id")?,
+        session_id: text("session_id")?,
+        owner_id: store.current_user_id(),
+        status,
+        decided_by,
+        confidence: (decided_by == Some("decision"))
+            .then(|| record["decision"]["confidence"].as_f64())
+            .flatten(),
+        failure: record["failure"].as_str(),
+        not_reviewed,
+    };
+    let agent = store.for_agent(text("agent_id")?).await?;
+    let keep_days = webagent_manager::decision_settings::Settings::live().keep_days;
+    let now = i64::try_from(webagent_host_core::now())?;
+    review_outcomes::record(&agent.agent_pool, &outcome, keep_days, now).await
+}
+
 /// The message `id` of review `record` never reaches the agent: gives back what it used up.
 pub async fn refused_in(
     store: &Store,

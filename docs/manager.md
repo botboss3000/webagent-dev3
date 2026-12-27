@@ -1,7 +1,7 @@
 ---
 status: spec
-summary: Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler
-covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, config/chat/message-review.json, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js
+summary: Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler, the owner's list of refused messages
+covers: crates/modules/manager/src/*, crates/modules/manager/host/*, crates/store-host/src/review_context.rs, crates/store-host/src/review_outcome.rs, crates/modules/storage/host/src/review_outcomes.rs, config/chat/message-review.json, config/chat/message-review.settings.json, crates/modules/chat/host/followup_queue.rs, web/pages/agent/identity/manager.js
 ---
 
 # V3 session manager — incoming-message gate
@@ -30,6 +30,35 @@ saved or not. The answer says which model decided, and what the decision model s
 was. Nothing is stored, no chat or run starts, and the agent does not get the message. Only
 those who may edit the agent can use it, 200 times a day each. Invented messages with the right
 verdicts are in `crates/modules/manager/tests/review_cases.json`.
+
+## What the owner sees
+
+Below the test, those who may edit the agent see what became of real messages in the last
+`keep_days` days (30, `config/chat/message-review.json`): how many were accepted, refused, failed
+or let through without a review, and the refused and failed ones, newest first, 20 at a time.
+
+Each finished review adds one row to `review_outcomes` in the agent's own database, after the
+verdict is saved and from both places that review messages, the scheduler and the chat's follow-up
+queue (`review_outcome::record`). A row that cannot be written is logged and changes no verdict; that message
+is then missing from the list. The row has the ids of the review, the chat and the account that
+holds the chat, the time, the result, which model decided and how sure the decision model was, and
+why a review failed. It never has text of the message. Each write deletes the agent's rows older
+than `keep_days`, and older rows are never shown. A message withdrawn by its sender during the review is not listed.
+
+The text is read from the chat each time the list is opened (`manager/host/outcomes.rs`), under the rule for opening
+that chat (`resolve` in `chat/access`): the chat's own privacy setting decides, not the agent's
+present one, because a chat keeps the setting it started with. For a chat the reader may not open
+(private, archived or deleted) the list has only the time and the result with its reason: no text, no link to the
+chat and no visitor name. An open chat shows at most 1000 characters of the message, the
+visitor's display name and a link. A message refused in the follow-up queue loses its text here
+once the queue has dropped it (it keeps its newest 32 finished entries).
+
+"This was wrong" marks a refusal, with who marked it and when, and can be taken back. It corrects
+the count only: the message stays refused, and no model learns from it.
+
+`GET /models/agents/{id}/reviews?before=` returns the counts and one page;
+`POST /models/agents/{id}/reviews/{row}` with `{"wrong": true}` or `false` sets the mark. Both ask
+for the right to edit the agent on every call.
 
 ## Lifecycle
 
@@ -117,7 +146,12 @@ When the text model gives no usable verdict (an outage, a limit, a time-out, an 
 asked once more if that can help soon, then the job's backup models from the Models page are asked,
 all within 38 seconds, the decision model's time included, and at most 17 seconds for a model that has a backup left (`Runtime::judge`).
 A provider that denies the account access to the model (HTTP 403) counts as such a failure. A content
-refusal by the provider ends the review. The usage of every answer is recorded.
+refusal by the provider ends the review.
+
+The usage of every text model answer is kept in the message's own review record and sent with its status to the
+chat. It is counted nowhere else: not in the Models page totals and chart, the usage feed that billing and the
+agent Dashboard read, or the daily usage limits, which all count runs, and a review is not a run
+(docs/model-usage.md).
 
 When no model of the job answered (an outage, a limit, a time-out, no access), the owner's choice
 decides (`allow_unreviewed`, "Let messages through when no review model answers", off by default).
@@ -162,7 +196,7 @@ model plans, proposed run, state, generation, deadline and verdict) and
 manager_pending:<session-id> (temporary queue pointer). Existing message retry
 receipts, attachments, chat and admitted runs stay in their current user plane.
 Saved settings with keys this version does not know load without them, so going back a version
-keeps review working. No new database file or runtime-data source snapshot is introduced.
+keeps review working. The agent's database owns `review_outcomes` ("What the owner sees"). No new database file or runtime-data source snapshot is introduced.
 
 Future publication and tool gates should get separate modules in the manager crate
 (`crates/modules/manager`) with explicit event, evidence and effect contracts.

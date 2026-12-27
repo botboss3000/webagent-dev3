@@ -512,6 +512,47 @@ async fn try_review(
         },
     ))
 }
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewsPage {
+    /// The last row of the page before (`next`).
+    before: Option<i64>,
+}
+/// The counts of the agent's reviewed messages and one page of the refused and failed ones.
+async fn reviews(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+    Query(page): Query<ReviewsPage>,
+) -> Api {
+    authority(&app, &identity, &id, true).await?;
+    let user = identity["_user_id"].as_str().unwrap_or_default();
+    Ok(Json(
+        crate::manager::outcomes::list(&app, user, &id, page.before).await?,
+    ))
+}
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReviewMark {
+    wrong: bool,
+}
+/// Marks a refusal as wrong, or takes the mark back. The message itself stays refused.
+async fn mark_review(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path((id, row)): Path<(String, i64)>,
+    Json(body): Json<ReviewMark>,
+) -> Api {
+    authority(&app, &identity, &id, true).await?;
+    let user = identity["_user_id"].as_str().unwrap_or_default();
+    if !crate::manager::outcomes::mark(&app, user, &id, row, body.wrong).await? {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "This refused message is no longer on the list. Load the list again.".into(),
+        ));
+    }
+    Ok(Json(json!({"id":row,"wrong":body.wrong})))
+}
 /// Whether `link` may be this agent's avatar: no picture, one kept with the agent, or the app's.
 fn avatar_link_ok(agent: &str, link: &str) -> bool {
     link.is_empty()
@@ -1179,6 +1220,8 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/unarchive", post(unarchive_agent))
         .route("/agents/{id}/identity", get(identity_get).put(identity_put))
         .route("/agents/{id}/review-test", post(try_review))
+        .route("/agents/{id}/reviews", get(reviews))
+        .route("/agents/{id}/reviews/{row}", post(mark_review))
         .route("/agents/{id}/short-name", put(set_short_name))
         .route("/agents/{id}/short-name/check", post(check_short_name))
         .route("/agents/{id}/findable", put(set_findable))
@@ -3320,6 +3363,53 @@ mod manager_identity_tests {
         }
         let refused = ask("admin", "Clothing", "blue").await.unwrap_err();
         assert_eq!(refused.0, StatusCode::TOO_MANY_REQUESTS);
+    }
+    /// Only those who may edit the agent see its reviewed messages and mark a refusal.
+    #[tokio::test]
+    async fn only_a_manager_of_the_agent_sees_and_marks_reviewed_messages() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = app
+            .store
+            .create_user_account("visitor", "long-hash-placeholder")
+            .await
+            .unwrap();
+        let outsider = account["user_id"].as_str().unwrap().to_owned();
+        let record = json!({"id":"refused","session_id":"s","agent_id":"shared_default",
+            "status":"unacceptable"});
+        webagent_store_host::review_outcome::record(&app.store, &record).await;
+        let list = |user: &str| {
+            reviews(
+                State(app.clone()),
+                Extension(json!({"_user_id":user})),
+                Path("shared_default".into()),
+                Query(ReviewsPage { before: None }),
+            )
+        };
+        let mark = |user: &str, row: i64, wrong: bool| {
+            mark_review(
+                State(app.clone()),
+                Extension(json!({"_user_id":user})),
+                Path(("shared_default".into(), row)),
+                Json(ReviewMark { wrong }),
+            )
+        };
+        assert_eq!(list(&outsider).await.unwrap_err().0, StatusCode::FORBIDDEN);
+        let seen = list("admin").await.unwrap().0;
+        let row = seen["messages"][0]["id"].as_i64().unwrap();
+        let refused = mark(&outsider, row, true).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::FORBIDDEN);
+        assert_eq!(list("admin").await.unwrap().0["counts"]["wrong"], 0);
+        for (wrong, count) in [(true, 1), (false, 0)] {
+            assert_eq!(
+                mark("admin", row, wrong).await.unwrap().0["wrong"],
+                json!(wrong)
+            );
+            let seen = list("admin").await.unwrap().0;
+            assert_eq!(seen["messages"][0]["wrong"], json!(wrong));
+            assert_eq!(seen["counts"]["wrong"], count);
+        }
+        let missing = mark("admin", row + 1, true).await.unwrap_err();
+        assert_eq!(missing.0, StatusCode::NOT_FOUND);
     }
     #[tokio::test]
     async fn manager_identity_is_off_by_default_scoped_and_revision_fenced() {

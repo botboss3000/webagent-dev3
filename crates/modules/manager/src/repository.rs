@@ -263,6 +263,7 @@ impl<E: RecordEffects> Repository<'_, E> {
             .execute(&mut *tx)
             .await?;
             tx.commit().await?;
+            crate::runtime::send_future(self.effects.review_recorded(&record)).await;
             if state == "review_error" {
                 if let Err(error) = self.effects.review_uncounted(observed).await {
                     tracing::warn!("Failed review stays counted as a message: {error}");

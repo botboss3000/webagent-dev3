@@ -59,6 +59,9 @@ pub trait RecordEffects: Sync {
         &'a self,
         record: &'a Value,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
+    /// The verdict of `record` is saved: notes the outcome for the agent's owner. Never fails the
+    /// review: what goes wrong here is logged.
+    fn review_recorded<'a>(&'a self, record: &'a Value) -> impl Future<Output = ()> + Send + 'a;
     /// The message of `record` never reaches the agent: gives back what sending it used up.
     fn review_refused_in<'a, 'c>(
         &'a self,

@@ -172,6 +172,7 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 | `started_programs`, `agent_stop_times` | App; programs that completed a start, and when and why each agent was last stopped | Operational; no content | Written by the start; a time outlives the agent's return |
 | `agent_names` | App; copy of each agent's last known name, for the page of a stopped agent | Private identity metadata | Written at start, creation, rename and return; deleted with the directory row |
 | `agents`, `agent_connections`, `agent_prompts` | Agent; canonical configuration | Private | Revisioned agent lifecycle; nondefault agents use separate validated files |
+| `review_outcomes` | Agent; one row per reviewed message for the owner's list ([manager.md](manager.md)) | Ids of the chat and its account, no message text | Written after the verdict; deleted after `keep_days` (`config/chat/message-review.json`) |
 | `prompt_slots` | Agent; legacy compatibility source | Private | Retain for rollback; active reads use `agent_prompts` |
 | `chat` | User; canonical accepted publication | Private content | Append once per accepted message |
 | `interactions` | User; canonical private execution history | Private content | Append by run step; retain for replay |

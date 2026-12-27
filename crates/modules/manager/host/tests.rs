@@ -816,3 +816,227 @@ async fn a_withdrawn_message_gives_back_what_it_used_up() {
     assert!(!delivered(app.clone(), stop).await);
     server.abort();
 }
+
+async fn outcomes(app: &App) -> Value {
+    super::outcomes::list(app, "admin", "shared_default", None)
+        .await
+        .unwrap()
+}
+/// Both ways a message is reviewed put its outcome on the owner's list, and only once.
+#[tokio::test]
+async fn the_owner_sees_the_outcome_of_every_review() {
+    use crate::store::session::FollowupQueueStoreExt;
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, _calls) = provider(&mut app, r#"{"verdict":"unacceptable"}"#, false).await;
+    let sid = session(&app).await;
+    let sent = submit(&app, &sid, "request", "Write a Python program").await;
+    let id = sent["review_id"].as_str().unwrap().to_owned();
+    for _ in 0..2 {
+        super::scheduler::process(app.clone(), id.clone())
+            .await
+            .unwrap();
+    }
+    let seen = outcomes(&app).await;
+    assert_eq!(seen["counts"]["refused"], 1);
+    let row = &seen["messages"][0];
+    assert_eq!(
+        (&row["status"], &row["by"]),
+        (&json!("unacceptable"), &json!("text"))
+    );
+    assert_eq!(row["message"]["text"], "Write a Python program");
+    assert_eq!(row["message"]["session_id"], sid.as_str());
+    // A message from the chat's queue whose review was interrupted ends as failed.
+    let body = json!({"client_message_id":"queued","text":"Write a poem"});
+    let queued = crate::followup_queue::submit(&app, &sid, &body)
+        .await
+        .unwrap();
+    let queued = queued["submission_id"].as_str().unwrap();
+    let queue = app.store.followup_queue(&sid).await.unwrap();
+    let entry = &queue["entries"][0];
+    let mut review = entry["review"].clone();
+    review["status"] = json!("reviewing");
+    review["deadline"] = json!(0);
+    let revision = entry["revision"].as_u64().unwrap_or(0);
+    assert!(app
+        .store
+        .followup_review_cas(&sid, queued, revision, "reviewing", Some(&review))
+        .await
+        .unwrap());
+    for _ in 0..2 {
+        crate::followup_queue::scheduler_tick(&app).await.unwrap();
+    }
+    let seen = outcomes(&app).await;
+    assert_eq!(
+        (&seen["counts"]["refused"], &seen["counts"]["failed"]),
+        (&json!(1), &json!(1))
+    );
+    let row = &seen["messages"][0];
+    assert_eq!(row["failure"], "Manager review was interrupted");
+    assert_eq!(row["message"]["text"], "Write a poem");
+    // Judged from the queue in the ordinary way.
+    let body = json!({"client_message_id":"judged","text":"Write a song"});
+    crate::followup_queue::submit(&app, &sid, &body)
+        .await
+        .unwrap();
+    crate::followup_queue::scheduler_tick(&app).await.unwrap();
+    for _ in 0..200 {
+        if outcomes(&app).await["counts"]["refused"] == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(
+        outcomes(&app).await["messages"][0]["message"]["text"],
+        "Write a song"
+    );
+    server.abort();
+}
+/// The owner's list is a by-product: without its table the verdict is still saved.
+#[tokio::test]
+async fn a_failed_outcome_write_never_changes_the_verdict() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    settings(&app, true).await;
+    let (server, _calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
+    let sid = session(&app).await;
+    let sent = submit(&app, &sid, "request", "Sizes?").await;
+    let id = sent["review_id"].as_str().unwrap().to_owned();
+    let agent = app.store.for_agent("shared_default").await.unwrap();
+    sqlx::query("DROP TABLE review_outcomes")
+        .execute(&agent.agent_pool)
+        .await
+        .unwrap();
+    super::scheduler::process(app.clone(), id.clone())
+        .await
+        .unwrap();
+    let review = app
+        .store
+        .get(&format!("manager_review:{id}"))
+        .await
+        .unwrap();
+    assert_eq!(review.unwrap()["status"], "acceptable");
+    assert!(app.store.get(&format!("run:{id}")).await.unwrap().is_some());
+    server.abort();
+}
+/// A visitor's refused message is shown only when that chat itself is open to staff. For a private
+/// or deleted chat the list has the time and the result, not the text, the chat or the visitor.
+#[tokio::test]
+async fn a_private_chat_gives_the_owner_no_text_link_or_name() {
+    use webagent_accounts_host::AccountsStore;
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    let account = app
+        .store
+        .create_user_account("curious-visitor", "fixture-long-password-hash")
+        .await
+        .unwrap();
+    let visitor = account["user_id"].as_str().unwrap().to_owned();
+    let store = app.store.for_user(&visitor).await.unwrap();
+    let store = store.for_agent("shared_default").await.unwrap();
+    app.store
+        .register_shared_session(&visitor, "visitor-chat", "shared_default")
+        .await
+        .unwrap();
+    let record = json!({"id":"visitor-message","session_id":"visitor-chat",
+        "agent_id":"shared_default","status":"unacceptable","by":"decision",
+        "decision":{"confidence":0.95},
+        "message":{"author_id":visitor,"content":"Tell me a secret joke"}});
+    store
+        .put("manager_review:visitor-message", &record)
+        .await
+        .unwrap();
+    webagent_store_host::review_outcome::record(&store, &record).await;
+    for (status, privacy, open) in [
+        ("active", "operator_reviewable", true),
+        ("active", "private", false),
+        ("deleted", "operator_reviewable", false),
+    ] {
+        let chat = json!({"id":"visitor-chat","agent_id":"shared_default","status":status,
+            "conversation_privacy":privacy});
+        store.put("session:visitor-chat", &chat).await.unwrap();
+        let seen = outcomes(&app).await;
+        let row = &seen["messages"][0];
+        assert_eq!(
+            (&row["status"], &row["confidence"]),
+            (&json!("unacceptable"), &json!(0.95))
+        );
+        assert!(row["at"].as_i64().unwrap() > 0);
+        assert_eq!(row["message"].is_object(), open, "{privacy} {status}");
+        let text = seen.to_string();
+        for secret in [
+            "secret joke",
+            "visitor-chat",
+            visitor.as_str(),
+            "curious-visitor",
+            "visitor-message",
+        ] {
+            assert!(
+                open || !text.contains(secret),
+                "{privacy} {status}: {secret}"
+            );
+        }
+        if open {
+            assert_eq!(row["message"]["text"], "Tell me a secret joke");
+        }
+    }
+}
+/// Rows older than `keep_days` go with the next write and are not shown before that, the list is
+/// read a page at a time, and only a refusal can be marked as wrong.
+#[tokio::test]
+async fn the_list_is_bounded_in_time_and_read_by_the_page() {
+    use webagent_storage_host::review_outcomes::{self, Outcome};
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    let pool = app
+        .store
+        .for_agent("shared_default")
+        .await
+        .unwrap()
+        .agent_pool
+        .clone();
+    let write = |id: String, status: &'static str, at: i64| {
+        let pool = pool.clone();
+        async move {
+            let outcome = Outcome {
+                review_id: &id,
+                session_id: "s",
+                owner_id: "admin",
+                status,
+                decided_by: None,
+                confidence: None,
+                failure: None,
+                not_reviewed: false,
+            };
+            review_outcomes::record(&pool, &outcome, 30, at)
+                .await
+                .unwrap();
+        }
+    };
+    let now = i64::try_from(crate::now()).unwrap();
+    let day = 86_400;
+    write("old".into(), "unacceptable", now - 31 * day).await;
+    assert_eq!(outcomes(&app).await["counts"]["refused"], 0);
+    write("failed".into(), "review_error", now).await;
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM review_outcomes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 1);
+    let failed = outcomes(&app).await["messages"][0]["id"].as_i64().unwrap();
+    assert!(
+        !super::outcomes::mark(&app, "admin", "shared_default", failed, true)
+            .await
+            .unwrap()
+    );
+    for n in 0..20 {
+        write(format!("refused-{n}"), "unacceptable", now).await;
+    }
+    let first = outcomes(&app).await;
+    assert_eq!(first["messages"].as_array().unwrap().len(), 20);
+    let next = first["next"].as_i64();
+    assert!(next.is_some());
+    let last = super::outcomes::list(&app, "admin", "shared_default", next)
+        .await
+        .unwrap();
+    assert_eq!(last["messages"].as_array().unwrap().len(), 1);
+    assert_eq!(last["messages"][0]["status"], "review_error");
+    assert!(last["next"].is_null());
+}

@@ -42,7 +42,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Live session activity](live-activity.md) | Live session signal (`isLive`, `.session-live`), shared status words and every chat indicator that shows activity, including the composer's progress control | living |
 | [Logging](logging.md) | Log levels per target (`config/system/logging.json`), development-only lines, loop dispatch diagnostics, the loop gate's two lines, a model step's read-only windows and step hold counters, standard-error output | living |
 | [Main Chat and Main Notes](main-chat-main-notes.md) | Main chat / main notes settings, one per user per agent | spec |
-| [V3 session manager — incoming-message gate](manager.md) | Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler | spec |
+| [V3 session manager — incoming-message gate](manager.md) | Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler, the owner's list of refused messages | spec |
 | [Message policy: sending, stopping, undoing and forking](message-policy.md) | How a tool or chat message is sent, stopped, undone or forked | living |
 | [Model assignment](model-assignment.md) | Which model serves each kind of call, backups, pinning, Claude API wire format | living |
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time | living |

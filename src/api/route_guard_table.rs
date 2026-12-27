@@ -168,6 +168,7 @@ GET /api/v3/models/agents/{id}/main-chat
 GET /api/v3/models/agents/{id}/main-notes
 GET /api/v3/models/agents/{id}/members
 GET /api/v3/models/agents/{id}/model-draft
+GET /api/v3/models/agents/{id}/reviews
 GET /api/v3/models/bridge/clients
 GET /api/v3/models/bridge/{provider}/clients
 GET /api/v3/models/catalog
@@ -337,6 +338,7 @@ POST /api/v3/models/agents/{id}/model-draft/discard
 POST /api/v3/models/agents/{id}/model-draft/publish
 POST /api/v3/models/agents/{id}/remove
 POST /api/v3/models/agents/{id}/review-test
+POST /api/v3/models/agents/{id}/reviews/{row}
 POST /api/v3/models/agents/{id}/short-name/check
 POST /api/v3/models/agents/{id}/unarchive
 POST /api/v3/models/bridge/pairing

@@ -552,6 +552,9 @@ mod tests {
             let refused = save(accept, refuse).unwrap_err().to_string();
             assert!(refused.contains("refuse_confidence at least accept_confidence"));
         }
+        let kept = |days: u32| validate("message_review", &json!({"keep_days": days}));
+        kept(30).unwrap();
+        assert!(kept(0).unwrap_err().to_string().contains("keep_days"));
     }
 
     /// STORAGE-SETTINGS-SAVE: the shipped storage settings file passes its administrator

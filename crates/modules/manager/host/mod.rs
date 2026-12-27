@@ -3,6 +3,7 @@ use crate::*;
 mod bridge;
 #[path = "configuration.rs"]
 pub mod config;
+pub(crate) mod outcomes;
 mod review;
 mod scheduler;
 #[cfg(test)]

@@ -1,4 +1,5 @@
-//! `config/chat/message-review.json`: when the review's decision model decides by itself.
+//! `config/chat/message-review.json`: when the review's decision model decides by itself, and how
+//! long the owner's list of reviewed messages goes back.
 use serde::Deserialize;
 
 /// The live settings file (app layer).
@@ -17,6 +18,8 @@ pub struct Settings {
     pub refuse_confidence: f64,
     /// Seconds for the decision model and its backups together.
     pub seconds: u64,
+    /// Days the owner's list of reviewed messages goes back; older entries are deleted.
+    pub keep_days: u32,
 }
 
 impl Default for Settings {
@@ -26,6 +29,7 @@ impl Default for Settings {
             accept_confidence: 0.8,
             refuse_confidence: 0.9,
             seconds: 5,
+            keep_days: 30,
         }
     }
 }
@@ -39,10 +43,11 @@ impl Settings {
             || !bar.contains(&settings.refuse_confidence)
             || settings.refuse_confidence < settings.accept_confidence
             || !(1..=15).contains(&settings.seconds)
+            || !(1..=365).contains(&settings.keep_days)
         {
             anyhow::bail!(
                 "Invalid {FILE}: schema_version {SCHEMA_VERSION}, confidences 0.5 to 1 with \
-                 refuse_confidence at least accept_confidence, seconds 1 to 15"
+                 refuse_confidence at least accept_confidence, seconds 1 to 15, keep_days 1 to 365"
             );
         }
         Ok(settings)
@@ -76,6 +81,8 @@ mod tests {
             r#"{"refuse_confidence":1.1}"#,
             r#"{"seconds":0}"#,
             r#"{"seconds":16}"#,
+            r#"{"keep_days":0}"#,
+            r#"{"keep_days":366}"#,
             r#"{"schema_version":2}"#,
             r#"{"other":1}"#,
         ] {

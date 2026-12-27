@@ -61,6 +61,26 @@
       "min": 1,
       "max": 15,
       "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.keep_days",
+      "description": "Days an agent's list of reviewed messages (Identity, Review incoming messages) goes back; older entries are deleted. The chats themselves are not affected.",
+      "type": "integer",
+      "pointer": "/keep_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep the list of refused messages for two weeks",
+        "show refused messages of the last 60 days"
+      ],
+      "areas": [
+        "message_review"
+      ],
+      "unit": "days",
+      "min": 1,
+      "max": 365,
+      "bounds": "validator"
     }
   ],
   "excluded": {

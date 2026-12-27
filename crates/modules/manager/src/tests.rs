@@ -162,6 +162,7 @@ impl RecordEffects for Fixture {
     async fn review_uncounted<'a>(&'a self, _: &'a Value) -> Result<()> {
         Ok(())
     }
+    async fn review_recorded<'a>(&'a self, _: &'a Value) {}
     async fn review_refused_in<'a, 'c>(
         &'a self,
         _: &'a mut Transaction<'c, Sqlite>,
@@ -554,6 +555,7 @@ mod independent_runtime_io {
         async fn review_uncounted<'a>(&'a self, _: &'a Value) -> Result<()> {
             Ok(())
         }
+        async fn review_recorded<'a>(&'a self, _: &'a Value) {}
         async fn review_refused_in<'a, 'c>(
             &'a self,
             _: &'a mut Transaction<'c, Sqlite>,

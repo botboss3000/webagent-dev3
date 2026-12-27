@@ -1558,6 +1558,9 @@ impl webagent_manager::storage::RecordEffects for Store {
     async fn review_uncounted<'a>(&'a self, record: &'a Value) -> Result<()> {
         crate::review_outcome::uncount(self, record).await
     }
+    async fn review_recorded<'a>(&'a self, record: &'a Value) {
+        crate::review_outcome::record(self, record).await
+    }
     async fn review_refused_in<'a, 'c>(
         &'a self,
         tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
