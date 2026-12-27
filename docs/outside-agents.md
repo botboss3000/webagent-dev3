@@ -201,7 +201,7 @@ pub async fn close_panel(tx, store, sid, request_id, outcome: Outcome, reply: &s
 - **Messages left.** The run that goes on belongs to the message that led to the request. So for these notices the message count is not checked (`enforce_turn_limits`, `CHAT/api/message_admission.rs:722`) and nothing is counted; access, plan and daily usage are still checked. Otherwise a person who used
   their last message would save a credential and nothing would happen, which C2 forbids. **So that this is no free loop** (ask, close, ask again), the new run starts with the step count of the run that asked: together they get the steps of one message (`run_limit_pause`, `ENG/workflow.rs:116`). The person can press Continue after that, as today.
 - Forms: an answer already starts the agent, as the person's own message. A dismissed form stages the notice instead of the note that waits for the next message. Dismissed choice buttons stay as today: they are suggestions the agent does not wait for.
-- Help requests: `shared_help_finish` stages the notice next to the person's notification.
+- Help requests: taking or ending one (`crates/modules/chat/host/storage/staff.rs`) stages the notice next to the person's notification.
 - Git and website: the grant is saved first, then the panel is closed. A crash between leaves the panel open; pressing again gives the same result. "Remove access" (`DELETE /git-hosts/grants/{id}`) does not close its panel today: the card sends its chat and request id along, and the route closes that panel when its grant is the one removed.
 - In a direct chat (H2) no notice is staged, because no model reads it: the outcome becomes the result of the waiting call.
 

@@ -57,10 +57,7 @@ async fn private_session(app: &App, sid: &str) -> Result<Value> {
         return Err(authority_changed("Private session unavailable"));
     }
     let agent = s["agent_id"].as_str().unwrap_or("shared_default");
-    let policy = shared_chat::policy(&app.store, agent).await?;
-    if policy.admin_view
-        || policy.admin_join
-        || chat_people::others_involved(&s)
+    if chat_people::others_involved(&s)
         || app
             .store
             .shared_participants(sid)
@@ -212,14 +209,6 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
             return Err(webagent_access::PublicRefusal(
                 "That agent is unavailable here; list_delegatable_agents shows the agents this chat can \
                  start chats with.",
-            )
-            .into());
-        }
-        let policy = shared_chat::policy(&app.store, &agent).await?;
-        if policy.admin_view || policy.admin_join {
-            return Err(webagent_access::PublicRefusal(
-                "That agent lets its staff read or join chats, so it cannot run a private chat for you; pick an \
-                 owner-private agent.",
             )
             .into());
         }
@@ -1195,8 +1184,7 @@ async fn person_tie(app: &App, sid: &str, person: Option<String>) -> Result<Tie>
         return Ok(Tie::Over);
     };
     match shared_chat::resolve(app, sid, &person).await {
-        Ok(access) if access.can_write() => Ok(Tie::Person(person)),
-        Ok(_) => Ok(Tie::Over),
+        Ok(_) => Ok(Tie::Person(person)),
         Err(error) if shared_chat::is_refusal(&error) => Ok(Tie::Over),
         Err(error) => Err(error),
     }

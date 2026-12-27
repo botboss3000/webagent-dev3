@@ -8,6 +8,8 @@
 //! Administrator alerts for security events are separate rows with their own live
 //! configuration ([`alerts`]). Account mail (verification links and the administrator's test
 //! mail) has its own durable outbox and SMTP sender ([`mail`]).
+//! Which staff members should see an open request for help is indexed here ([`help_alerts`]),
+//! and which chats of others they joined ([`staff_chats`]).
 //! Browser notifications on a person's own devices keep their device records here ([`push`]).
 //!
 //! This crate takes borrowed pools and transactions; the root `Store`, `App` and HTTP
@@ -19,10 +21,12 @@ pub mod callback_storage;
 pub mod callbacks;
 pub mod connections;
 pub mod cursor;
+pub mod help_alerts;
 pub mod mail;
 pub mod outbox;
 pub mod push;
 pub mod readers;
+pub mod staff_chats;
 pub mod staging;
 
 pub use outbox::{page, prune, relay, schema, stage, stage_run, Plane, Source, RETENTION_SECONDS};

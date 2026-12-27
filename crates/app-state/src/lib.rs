@@ -33,21 +33,12 @@ pub struct SessionAccess {
 }
 
 impl SessionAccess {
-    /// Owners and participants may write; observers may not.
-    pub fn can_write(&self) -> bool {
-        self.kind != AccessKind::Observer
-    }
-
     pub fn is_owner(&self) -> bool {
         self.kind == AccessKind::Owner
     }
 }
 
 impl webagent_engine::runtime::ports::SessionBinding for SessionAccess {
-    fn can_write(&self) -> bool {
-        SessionAccess::can_write(self)
-    }
-
     fn session_id(&self) -> &str {
         &self.session_id
     }

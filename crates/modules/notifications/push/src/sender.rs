@@ -4,7 +4,8 @@
 //! account, the sign-in, the server key, the person's access to the chat, whether the event is
 //! still true, whether they answered, dismissed or saw it, the switches and the hourly limit.
 //! Only then are the chat title and the first line read from the encrypted chat, encrypted
-//! for that one device and posted; the text is stored nowhere.
+//! for that one device and posted; the text is stored nowhere. A request for staff goes to people
+//! who are not in the chat, so it has checks of its own ([`help_step`]) and says nothing from it.
 //!
 //! Logs name the device, the service and the status only, never an address or a text.
 use crate::address::Subscription;
@@ -19,14 +20,15 @@ use std::time::Duration;
 use tokio::task::JoinSet;
 use webagent_access::Principal;
 use webagent_accounts_host::AccountsStore;
-use webagent_app_chat_access::AccessKind;
 use webagent_app_state::App;
+use webagent_chat_host_storage::help_alerts;
 use webagent_host_core::StoreCore;
 use webagent_notifications::push::decide::{self, Completed, Outcome, Started, Switch, Text, Wait};
 use webagent_notifications::push::events::{run_event, Kind};
+use webagent_notifications::push::help;
 use webagent_notifications::push::jobs::{self, Job};
 use webagent_notifications::push::store::{self, Device};
-use webagent_notifications::push::{presence, End, Settings};
+use webagent_notifications::push::{presence, Audience, End, Settings};
 use webagent_notifications_host_storage::UserNotices;
 use webagent_storage_host::StorageStore;
 
@@ -254,6 +256,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         person: &job.person,
         account: account.as_ref(),
         audience: Settings::live().audience,
+        for_staff: kind == Kind::Help,
         origin: crate::public_origin().is_some(),
         expires_at: job.expires_at,
         signed_in,
@@ -265,6 +268,14 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
             end_device(storage, &device, end, now).await?;
         }
         return Ok(Step::Drop(refusal.word));
+    }
+    if kind == Kind::Help {
+        // Outside the audience the page has no switches, only the device itself.
+        let staff_only = !account
+            .as_ref()
+            .and_then(|account| Principal::from_account(account).ok())
+            .is_some_and(|principal| facts.audience.admits(principal.administrator()));
+        return help_step(storage, job, &device, staff_only, now).await;
     }
     let (Some(chat), Some(owner)) = (job.session_id.clone(), job.owner_user.clone()) else {
         return Ok(Step::Drop("handled"));
@@ -330,7 +341,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
     // 12: the switch for the final kind.
     let switch = outcome.map_or(
         match kind {
-            Kind::Approval | Kind::Decision => Switch::NeedsYou,
+            Kind::Approval | Kind::Decision | Kind::Help => Switch::NeedsYou,
             Kind::Stopped | Kind::Limited => Switch::Stopped,
             Kind::Resumed => Switch::Resumed,
             Kind::Completed => Switch::Finished,
@@ -385,7 +396,10 @@ struct Gate<'a> {
     person: &'a str,
     /// The person's account record, `None` when it is gone.
     account: Option<&'a Value>,
-    audience: webagent_notifications::push::Audience,
+    audience: Audience,
+    /// A request for staff: whether the person is staff of that agent decides instead of the
+    /// audience ([`help_step`]); an audience of nobody stops it all the same.
+    for_staff: bool,
     /// Whether the app has a public address to open.
     origin: bool,
     expires_at: i64,
@@ -421,7 +435,11 @@ fn gate(facts: &Gate) -> Option<Refusal> {
         principal.active()
             && principal.role != webagent_access::Role::Guest
             && !principal.test_account
-            && facts.audience.admits(principal.administrator())
+            && if facts.for_staff {
+                facts.audience != Audience::Off
+            } else {
+                facts.audience.admits(principal.administrator())
+            }
     });
     if !admitted || !facts.origin {
         return refuse("audience");
@@ -451,13 +469,76 @@ fn gate(facts: &Gate) -> Option<Refusal> {
     None
 }
 
-/// Check 6 over the access read (its kind and the chat's owner): `Some(true)` when the person
-/// sees the chat as its owner or a participant and its owner is still `owner`; `Some(false)` for
-/// an observer, a chat that moved to another owner, or a refusal (access lost); `None` for an
-/// error that is no refusal (a busy database), which is looked at again.
-fn may_see(access: Result<(&AccessKind, &str), &anyhow::Error>, owner: &str) -> Option<bool> {
+/// The checks and the words of a notification about a request for staff, after checks 1 to 5. Who
+/// gets one did not join the chat, so it is not the chat's access that decides but whether the
+/// request still waits, staff may join, and the person is staff of the agent now.
+async fn help_step(
+    storage: &StorageStore,
+    job: &Job,
+    device: &Device,
+    staff_only: bool,
+    now: i64,
+) -> Result<Step> {
+    let (Some(chat), Some(owner)) = (job.session_id.as_deref(), job.owner_user.as_deref()) else {
+        return Ok(Step::Drop("handled"));
+    };
+    let Some(request) = help::request_of(owner, &job.event_id) else {
+        return Ok(Step::Drop("handled"));
+    };
+    let at = u64::try_from(now).unwrap_or(0);
+    let Some(waiting) = help_alerts::waiting(storage, owner, chat, request, at).await? else {
+        return Ok(Step::Drop("handled"));
+    };
+    if waiting.ran_out || !waiting.may_join {
+        return Ok(Step::Drop("handled"));
+    }
+    if !help_alerts::is_staff(storage, &job.person, &waiting.agent_id).await? {
+        return Ok(Step::Drop("no_access"));
+    }
+    // They have the question whether to join in front of them, or had.
+    let last_look = presence::last_look(&job.person, chat, now);
+    if last_look.is_some_and(|look| look >= job.event_at) {
+        return Ok(Step::Drop("seen"));
+    }
+    let wait = decide::wait(&decide::WaitFacts {
+        event_at: job.event_at,
+        now,
+        needs_you: true,
+        background: false,
+        limit: false,
+        last_look,
+        elsewhere: presence::active_elsewhere(&job.person, &job.device_id, now),
+        last_at_place: None,
+    });
+    if let Wait::Until(at) = wait {
+        return Ok(Step::Later(at));
+    }
+    if !staff_only && !device.switches.needs_you {
+        return Ok(Step::Drop("off"));
+    }
+    let (_, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
+    if needs >= NEEDS_PER_HOUR {
+        return Ok(Step::Drop("limit"));
+    }
+    Ok(Step::Send(Outgoing {
+        title: help_alerts::agent_name(storage, &waiting.agent_id).await?,
+        body: decide::body(Text::Help {
+            reminder: help::is_reminder(owner, &job.event_id),
+        }),
+        chat: job.session_id.clone(),
+        place: job.place.clone(),
+        silent: false,
+        group: Vec::new(),
+    }))
+}
+
+/// Check 6 over the access read (the chat's owner): `Some(true)` when the person is in the chat
+/// and its owner is still `owner`; `Some(false)` for a chat that moved to another owner, or a
+/// refusal (access lost, staff who did not join); `None` for an error that is no refusal (a busy
+/// database), which is looked at again.
+fn may_see(access: Result<&str, &anyhow::Error>, owner: &str) -> Option<bool> {
     match access {
-        Ok((kind, chat_owner)) => Some(*kind != AccessKind::Observer && chat_owner == owner),
+        Ok(chat_owner) => Some(chat_owner == owner),
         Err(error) if webagent_app_chat_access::is_refusal(error) => Some(false),
         Err(_) => None,
     }
@@ -513,10 +594,7 @@ struct ChatFacts {
 /// the chat as its owner or a participant, or it moved to another owner.
 async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Option<ChatFacts>> {
     let access = webagent_app_chat_access::resolve_store(&app.store, chat, &job.person).await;
-    match may_see(
-        access.as_ref().map(|a| (&a.kind, a.owner_id.as_str())),
-        owner,
-    ) {
+    match may_see(access.as_ref().map(|a| a.owner_id.as_str()), owner) {
         Some(true) => {}
         Some(false) => return Ok(None),
         // Not a refusal (a busy database): the job is looked at again.
@@ -584,11 +662,7 @@ async fn chat_facts(app: &App, job: &Job, chat: &str, owner: &str) -> Result<Opt
     let mut title = own_title.clone();
     if let Some(parent) = &parent {
         let reach = webagent_app_chat_access::resolve_store(&app.store, parent, &job.person).await;
-        if may_see(
-            reach.as_ref().map(|a| (&a.kind, a.owner_id.as_str())),
-            owner,
-        ) == Some(true)
-        {
+        if may_see(reach.as_ref().map(|a| a.owner_id.as_str()), owner) == Some(true) {
             if let Some(main) = storage.get(&format!("session:{parent}")).await? {
                 if !unlisted(&main) {
                     let main_title = match &reach {
@@ -918,6 +992,13 @@ pub(crate) async fn handled_places(
                     continue;
                 }
             },
+            (Some(owner), None) => match help_waits(storage, owner, &sent, now).await {
+                Ok(waits) => waits,
+                Err(_) => {
+                    open.push(sent.place);
+                    continue;
+                }
+            },
             _ => false,
         };
         if still {
@@ -927,6 +1008,24 @@ pub(crate) async fn handled_places(
         }
     }
     Ok((open, closed))
+}
+
+/// Whether the request for staff a sent notification is about still waits.
+async fn help_waits(
+    storage: &StorageStore,
+    owner: &str,
+    sent: &jobs::SentPlace,
+    now: i64,
+) -> Result<bool> {
+    let (Some(chat), Some(request)) = (
+        sent.session_id.as_deref(),
+        help::request_of(owner, &sent.event_id),
+    ) else {
+        return Ok(false);
+    };
+    let now = u64::try_from(now).unwrap_or(0);
+    let waiting = help_alerts::waiting(storage, owner, chat, request, now).await?;
+    Ok(waiting.is_some_and(|waiting| !waiting.ran_out))
 }
 
 /// The wait after a failed post: 1, 5, 15, 30 minutes, then hourly, never past the job's end.

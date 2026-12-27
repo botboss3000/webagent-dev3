@@ -229,14 +229,6 @@
   color: var(--fg-3);
 }
 
-.chat-shelf-actions {
-  padding: 0 var(--space-4) var(--space-2);
-}
-
-.chat-shelf-actions .chat-share-controls {
-  flex-wrap: wrap;
-}
-
 /* New session's agent choice: one row per agent this account can start a session with. */
 .chat-shelf-agents {
   display: flex;

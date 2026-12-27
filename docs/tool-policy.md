@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/engine/src/runtime/policy.rs, crates/modules/engine/src/runtime/critical_guard.rs, crates/modules/engine/src/tools/money_guard.rs, crates/modules/actions/src/**, crates/modules/storage/src/tool_use.rs, crates/modules/chat/host/api/tool_use_totals.rs
+covers: crates/modules/engine/src/runtime/policy.rs, crates/modules/engine/src/runtime/critical_guard.rs, crates/modules/engine/src/tools/money_guard.rs, crates/modules/actions/src/**, crates/modules/storage/src/tool_use.rs, crates/modules/chat/host/api/tool_use_totals.rs, crates/modules/access/src/authority.rs
 summary: Tool decisions, saved approvals, gates, history retention, tool guidance layers (intended design)
 ---
 
@@ -29,6 +29,7 @@ or a release or live edit that changes a tool definition.
 - In a run somebody other than the chat's owner asked for, the tools that reach what is the owner's are left
   out before any other rule, and a call to one is refused without a question
   ([shared-conversations.md](shared-conversations.md), "Tools that are not for joined people").
+  For staff in somebody else's chat the tools that change the agent (`AGENT_CHANGE_TOOLS`) are left out the same way.
 
 ## 2. May this caller use it?
 
@@ -49,6 +50,13 @@ Abilities page saves its availability (`tool_modes` or a level's `tool_exposure`
 instead, so the permission it keeps (Allow or Require approval) is inactive configuration
 that applies once the tool is turned back on. `deny` is read as the older name of the `off`
 permission; elsewhere "deny" means a person refusing a request (an approval decision).
+
+**Staff in somebody else's chat.** In a run that staff of the agent asked for in a chat they joined, a tool that changes something (its
+definition is no read, or `critical: true`; one without a definition counts as changing) becomes Ask where it would be Allow, and the
+chat's owner decides. Tools that write only what the chat shows (`CHAT_ONLY_TOOLS`: `task_list_write`, `offer_choices`, `set_app_view`)
+keep their permission. This is `LiveAccess::staff_in_chat` (`crates/modules/access/src/authority.rs`), set by the chat's `live_access`
+and also when it cannot be told whose chat a call belongs to; it only narrows. The approval covers that call and nothing an automation
+does later ([shared-conversations.md](shared-conversations.md), "What staff may do in somebody else's chat").
 
 ## 3. Execution mode and arguments
 

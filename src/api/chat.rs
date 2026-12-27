@@ -13,7 +13,6 @@ use crate::store::session::MainNotesStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access::chat_people::HistoryFrom;
 use webagent_accounts_host::AccountsStore;
-use webagent_chat_host_storage::SharedChatStore;
 pub(crate) async fn workflow_policy_get(State(app): State<App>) -> Api {
     let policy = current_workflow_policy(&app).await?;
     Ok(Json(json!({"policy":policy,"revision":policy.revision()?})))
@@ -203,9 +202,6 @@ pub(crate) async fn events(
         .chat_access
         .as_ref()
         .map_or(resolved.history, |access| access.history);
-    if !resolved.can_write() {
-        app.store.shared_observe_audit(&id, &user_id).await?;
-    }
     // What this chat painted when the stream opened, and how often a repaint may be paced. The
     // database is read once here, not on every tick.
     let look = crate::chat_config::look(&app.store, &agent_id).await.ok();
@@ -324,9 +320,7 @@ pub(crate) async fn events(
                             && access::Principal::from_account(account)
                                 .is_ok_and(|principal| principal.active())
                     }) && access.as_ref().is_some_and(|access| {
-                        (access.admitted()
-                            || app.chat_access.as_ref().is_some_and(|a| !a.can_write()))
-                            && access.revision == access_revision
+                        access.admitted() && access.revision == access_revision
                     });
                     if !valid {
                         return None;
@@ -388,6 +382,10 @@ pub(crate) async fn events(
                         };
                         json!({"revision":session["people"]["revision"],"last_seq":last})
                     };
+                    let help = webagent_chat::help::shown(
+                        &session,
+                        crate::shared_chat::actor(&app) == app.store.current_user_id(),
+                    );
                     // Messages taken back since: a page showing them marks them.
                     let withdrawn = session[webagent_chat::session::WITHDRAWN].clone();
                     let queue_state = super::chat_sessions::reader_queue(&app, &id).await.ok()?;
@@ -482,6 +480,7 @@ pub(crate) async fn events(
                         participation["revision"],
                         participation["generation"],
                         people,
+                        help,
                         withdrawn,
                         queue_state["queue_state"]["revision"],
                         notes_revision,
@@ -499,7 +498,7 @@ pub(crate) async fn events(
                         // Metadata events deliberately carry no SSE ID: event-log
                         // sequence numbers are not public chat sequence numbers.
                         let event = Event::default().event("session_updated")
-                            .data(json!({"component_revision":component_revision,"app_view_revision":app_view_revision,"session":summary,"participation":participation,"people":people,"withdrawn":withdrawn,"queue":queue_state["queue"],"queue_state":queue_state["queue_state"],"main_notes_revision":notes_revision,"activity_seq":activity_seq,"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id()}).to_string());
+                            .data(json!({"component_revision":component_revision,"app_view_revision":app_view_revision,"session":summary,"participation":participation,"people":people,"help":help,"withdrawn":withdrawn,"queue":queue_state["queue"],"queue_state":queue_state["queue_state"],"main_notes_revision":notes_revision,"activity_seq":activity_seq,"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id()}).to_string());
                         return Some((
                             Ok(event),
                             (
@@ -1249,7 +1248,7 @@ mod shared_command_projection_tests {
     }
 }
 
-// Shared observers must not learn even the existence or revision of private Main Notes.
+// Staff who did not join must not learn even the existence or revision of private Main Notes.
 async fn opening_main_owner(app: &App, sid: &str, user: &str) -> bool {
     user == app.store.current_user_id()
         && app

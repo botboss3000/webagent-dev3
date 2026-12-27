@@ -627,9 +627,25 @@ mod tests {
         assert!(exists(&app, &guest).await);
         assert_eq!(due_at(&app, &guest).await, Some(used + 30 * DAY));
 
+        let mut connection = app.store.app_pool.acquire().await.unwrap();
+        webagent_notifications::help_alerts::put(
+            &mut connection,
+            "chat",
+            "staff",
+            "request",
+            "shared_default",
+            &guest,
+            1,
+        )
+        .await
+        .unwrap();
+        drop(connection);
         let report = run(&app, used + 30 * DAY, false, false).await.unwrap();
         assert_eq!(report["accounts"], json!([guest.clone()]));
         assert!(!app.store.shared_is_participant(&sid, &guest).await.unwrap());
+        let alerts =
+            webagent_notifications::help_alerts::for_user(&app.store.app_pool, "staff", 1).await;
+        assert!(alerts.unwrap().is_empty());
         assert!(app.store.get(&key).await.unwrap().is_some());
     }
 

@@ -833,8 +833,9 @@ pub(crate) async fn tool_call(
     let run = app.run(rid).await?;
     // An automation that an outside agent's run makes or changes stays tied to its connection.
     scope["origin_outside"] = webagent_outside_agents::child(&run["outside"]);
-    scope["endorsed"] = json!(accepted_call(&run, pending_id));
-    scope["tools_approved"] = json!(approved_tools_call(&run, pending_id));
+    let theirs = approval_speaks_for_actor(app, sid, &agent).await?;
+    scope["endorsed"] = json!(theirs && accepted_call(&run, pending_id));
+    scope["tools_approved"] = json!(theirs && approved_tools_call(&run, pending_id));
     if name == "remember_automation_state" {
         if run["module_binding"]["id"] != "automation"
             || run["requester_user_id"] != shared_chat::actor(app)
@@ -917,6 +918,16 @@ fn approved_tools_call(run: &Value, pending_id: &str) -> bool {
             && call["saved_approval"].is_null()
             && call["automation_tools"].is_array()
     })
+}
+/// Whether an approval in chat `sid` also covers what the actor's automation does later. Not for
+/// staff in somebody else's chat: their automation runs with their own rights, and the chat's
+/// owner approved only the one call.
+pub(crate) async fn approval_speaks_for_actor(app: &App, sid: &str, agent: &str) -> Result<bool> {
+    let actor = shared_chat::actor(app);
+    Ok(actor == app.store.current_user_id()
+        || !shared_chat::live_access(&app.store, actor, sid, agent)
+            .await?
+            .staff_in_chat)
 }
 /// Whether the person accepted call `pending_id` of `run`: they approved it, or the critical
 /// tool guard matched it to a message of theirs. An automation saved by such a call speaks for

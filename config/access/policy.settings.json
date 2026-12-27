@@ -719,6 +719,28 @@
       "notes": "Messages to the agent have their own limit."
     },
     {
+      "id": "access.request_limits.per_user_per_minute.help",
+      "description": "Most times a minute one person may ask for help from the team behind an agent, over all their chats.",
+      "type": "integer",
+      "pointer": "/request_limits/per_user_per_minute/help",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let people ask for help 5 times a minute",
+        "slow down repeated help requests"
+      ],
+      "areas": [
+        "chat",
+        "limits"
+      ],
+      "unit": "requests a minute",
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator",
+      "notes": "Each chat also has a daily number of requests (config/chat/shared-chats.json)."
+    },
+    {
       "id": "access.request_limits.guests_per_address_per_day",
       "description": "Most new guests one client address group may create per day, over all agents and the app.",
       "type": "integer",

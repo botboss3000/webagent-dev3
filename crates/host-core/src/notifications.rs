@@ -71,6 +71,20 @@ impl StoreCore {
         outbox::stage_run(tx, &self.notification_source(), run, |raw| self.unseal(raw)).await
     }
 
+    /// Stage the alerts of a request for staff inside the transaction `tx` that makes it, one for
+    /// each of `recipients`; see `webagent_notifications::push::help::stage`.
+    pub async fn stage_help_push(
+        &self,
+        tx: &mut Transaction<'_, Sqlite>,
+        request: &webagent_notifications::push::help::Request<'_>,
+        recipients: &[String],
+    ) -> Result<()> {
+        if self.hidden_session(tx, request.session_id).await? {
+            return Ok(());
+        }
+        webagent_notifications::push::help::stage(tx, request, recipients).await
+    }
+
     /// Relay this handle's committed staging rows into the application outbox.
     pub async fn relay_notifications(&self) -> Result<usize> {
         outbox::relay(&self.app_pool, &self.pool, &self.user_id).await

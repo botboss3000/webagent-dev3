@@ -1,7 +1,8 @@
 //! Shared-session work that needs root-compiled storage (account planes, run publication and
-//! notifications). The directory, invites and help requests themselves are
-//! `webagent_chat_host_storage::SharedChatStore`.
+//! notifications). The directory and invites themselves are
+//! `webagent_chat_host_storage::SharedChatStore`; staff and their requests are in `staff.rs`.
 use super::people_messages;
+use super::staff;
 use super::*;
 use webagent_access::chat_people::{self, HistoryFrom, Person};
 use webagent_chat_host_storage::SharedChatStore;
@@ -136,7 +137,8 @@ pub(crate) trait SharedSessionStoreExt {
     /// with a line in the transcript and one in the People panel, in one transaction. Someone who
     /// comes in with the part from joining sees the chat from that line on. Someone who goes loses
     /// their messages still waiting in the queue. A repeat changes nothing and writes no line.
-    /// True when a line was written.
+    /// True when a line was written. Staff who come in take the chat's request for help; the
+    /// owner removing one of them sends all staff away and ends the request (`staff.rs`).
     async fn publish_shared_change(
         &self,
         sid: &str,
@@ -178,11 +180,14 @@ pub(crate) enum PersonChange {
         /// Their account is a guest's.
         guest: bool,
     },
+    /// Staff of the agent came in, if the chat is open to them at that moment.
+    StaffJoined,
     Left,
     Removed,
 }
 impl PersonChange {
-    /// Staff, or a member with a link to the whole chat, came in.
+    /// A member with a link to the whole chat came in.
+    #[cfg(test)]
     pub(crate) const JOINED_WHOLE: Self = Self::Joined {
         whole_history: true,
         guest: false,
@@ -191,7 +196,7 @@ impl PersonChange {
     /// The person's state in the chat's record, the kind of the transcript line and its text.
     fn describe(self, name: &str) -> (&'static str, &'static str, String) {
         match self {
-            Self::Joined { .. } => (
+            Self::Joined { .. } | Self::StaffJoined => (
                 chat_people::JOINED,
                 "participant_joined",
                 format!("{name} joined this chat"),
@@ -316,7 +321,7 @@ async fn backfill_shared_people(store: &Store) -> Result<()> {
 }
 
 /// The chat's record read under the transaction's write lock; `None` when there is none.
-async fn locked_session(
+pub(super) async fn locked_session(
     store: &Store,
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     key: &str,
@@ -331,6 +336,125 @@ async fn locked_session(
         .await?
         .map(|raw| store.unseal(&raw))
         .transpose()
+}
+/// A line about the chat's people or its request for staff: one in the transcript, which the agent
+/// never reads as a message, and one in the People panel.
+pub(super) struct Line<'a> {
+    pub(super) kind: &'a str,
+    /// Who it is about or whose doing it is.
+    pub(super) author: &'a str,
+    pub(super) name: Option<&'a str>,
+    pub(super) text: &'a str,
+    /// The body of its People row.
+    pub(super) panel: Value,
+}
+/// Where a line stands in the chat, when it was written, and the number of its People row.
+pub(super) struct Placed {
+    pub(super) seq: i64,
+    pub(super) at: i64,
+    pub(super) panel: i64,
+}
+/// Writes `line`. It changes the chat's record (its last activity): read that again afterwards.
+pub(super) async fn write_line(
+    store: &Store,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    sid: &str,
+    line: &Line<'_>,
+) -> Result<Placed> {
+    // A fresh id each time: someone who comes back is announced again.
+    let rid = format!("{}:{}", line.kind, uuid::Uuid::new_v4());
+    let id = format!("working:{rid}:notice");
+    store
+        .insert_working_message(tx, sid, &rid, &id, line.text)
+        .await?;
+    let meta = json!({"kind":line.kind,"author_id":line.author,"author_name":line.name,"context_eligible":false,"queued":false});
+    store
+        .write_document(tx, &format!("message_meta:{id}"), &meta)
+        .await?;
+    store
+        .write_document(tx, &format!("message_meta:{rid}"), &meta)
+        .await?;
+    let (seq, at): (i64, i64) = sqlx::query_as("SELECT seq,created_at FROM chat WHERE id=?")
+        .bind(&id)
+        .fetch_one(&mut **tx)
+        .await?;
+    let row = people_messages::NewRow {
+        id: &rid,
+        author: line.author,
+        kind: people_messages::LINE,
+        body: &line.panel,
+        created_at: at,
+    };
+    let panel = people_messages::insert_in(store, tx, sid, &row).await?;
+    Ok(Placed { seq, at, panel })
+}
+
+/// `person`, who is not in the chat as staff, joined, left or was removed: their record and the
+/// lines. `session` is the record as the transaction has it.
+async fn person_change_in(
+    store: &Store,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    sid: &str,
+    mut session: Value,
+    person: &Person<'_>,
+    owner_name: &str,
+    change: PersonChange,
+) -> Result<bool> {
+    let owner = store.current_user_id();
+    let key = format!("session:{sid}");
+    let user = person.id;
+    let (state, kind, text) = change.describe(&chat_people::shown_as(person.name, person.guest));
+    let member = &session["people"]["members"][user];
+    let joining = state == chat_people::JOINED;
+    let announced = if joining {
+        member["state"] != state
+    } else {
+        member.is_null() || member["state"] == chat_people::JOINED
+    };
+    let mut history = None;
+    if announced {
+        let line = Line {
+            kind,
+            author: user,
+            name: Some(person.name),
+            text: &text,
+            panel: json!({"name":person.name,"guest":person.guest,"event":state}),
+        };
+        let placed = write_line(store, tx, sid, &line).await?;
+        if let PersonChange::Joined { whole_history, .. } = change {
+            // What this person sees starts with the line that says they came in.
+            history = Some(if whole_history {
+                HistoryFrom::Whole
+            } else {
+                HistoryFrom::From {
+                    seq: placed.seq,
+                    at: u64::try_from(placed.at)?,
+                }
+            });
+            people_messages::mark_read_in(tx, sid, user, placed.panel).await?;
+        } else {
+            people_messages::forget_reads_in(tx, sid, user).await?;
+        }
+        // The line changed the chat's record (its last activity): go on from that one.
+        session = locked_session(store, tx, &key)
+            .await?
+            .ok_or_else(|| anyhow!("Session not found"))?;
+    }
+    let mut changed = (announced || joining)
+        && chat_people::set_person(&mut session, (owner, owner_name), person, state, history);
+    if !joining {
+        changed |= store
+            .drop_queued(tx, sid, &mut session, user, |item| {
+                item["message"]["author_id"] != user
+            })
+            .await?
+            > 0;
+    }
+    changed |= record_gone_guests(store, sid, &mut session, user, owner_name).await?;
+    if changed {
+        store.write_document(tx, &key, &session).await?;
+    }
+    Ok(announced)
 }
 impl SharedSessionStoreExt for Store {
     /// Register each account's older sessions in the shared directory, once per account (new
@@ -377,102 +501,39 @@ impl SharedSessionStoreExt for Store {
         owner_name: &str,
         change: PersonChange,
     ) -> Result<bool> {
-        let owner = self.current_user_id();
         let key = format!("session:{sid}");
+        let former = staff::former(self, sid).await?;
         let _context_guard = self.context_gate.write().await;
         let mut tx = self.pool.begin().await?;
-        let mut session = locked_session(self, &mut tx, &key)
+        let session = locked_session(self, &mut tx, &key)
             .await?
             .ok_or_else(|| anyhow!("Session not found"))?;
-        let member = &session["people"]["members"][user];
-        let joining = matches!(change, PersonChange::Joined { .. });
-        let guest = match change {
-            PersonChange::Joined { guest, .. } => guest,
-            _ => member["guest"] == true,
+        let as_staff = session["operator_joined"][user] == true;
+        let going = match change {
+            PersonChange::Left if as_staff => Some(staff::Going::Leaves),
+            PersonChange::Removed if as_staff => Some(staff::Going::SentAway),
+            _ => None,
         };
-        let (state, kind, text) = change.describe(&chat_people::shown_as(name, guest));
-        // Staff who joined before this record existed have no entry; they still leave.
-        let announced = if joining {
-            member["state"] != state
+        let who = (user, name);
+        let announced = if change == PersonChange::StaffJoined {
+            staff::join_in(self, &mut tx, sid, &session, who, owner_name).await?
+        } else if let Some(going) = going {
+            staff::go_in(self, &mut tx, sid, &session, who, owner_name, going).await?;
+            true
         } else {
-            session["operator_joined"][user] == true
-                || member.is_null()
-                || member["state"] == chat_people::JOINED
-        };
-        let person = Person {
-            id: user,
-            name,
-            role,
-            guest,
-        };
-        let mut history = None;
-        if announced {
-            // A fresh id each time: someone who comes back is announced again.
-            let rid = format!("{kind}:{}", uuid::Uuid::new_v4());
-            let id = format!("working:{rid}:notice");
-            self.insert_working_message(&mut tx, sid, &rid, &id, &text)
-                .await?;
-            let meta = json!({"kind":kind,"author_id":user,"author_name":name,"context_eligible":false,"queued":false});
-            self.write_document(&mut tx, &format!("message_meta:{id}"), &meta)
-                .await?;
-            self.write_document(&mut tx, &format!("message_meta:{rid}"), &meta)
-                .await?;
-            let (seq, at): (i64, i64) =
-                sqlx::query_as("SELECT seq,created_at FROM chat WHERE id=?")
-                    .bind(&id)
-                    .fetch_one(&mut *tx)
-                    .await?;
-            let line = people_messages::insert_in(
-                self,
-                &mut tx,
-                sid,
-                &people_messages::NewRow {
-                    id: &rid,
-                    author: user,
-                    kind: people_messages::LINE,
-                    body: &json!({"name":name,"guest":guest,"event":state}),
-                    created_at: at,
+            let person = Person {
+                id: user,
+                name,
+                role,
+                guest: match change {
+                    PersonChange::Joined { guest, .. } => guest,
+                    _ => session["people"]["members"][user]["guest"] == true,
                 },
-            )
-            .await?;
-            if let PersonChange::Joined { whole_history, .. } = change {
-                // What this person sees starts with the line that says they came in.
-                history = Some(if whole_history {
-                    HistoryFrom::Whole
-                } else {
-                    HistoryFrom::From {
-                        seq,
-                        at: u64::try_from(at)?,
-                    }
-                });
-                people_messages::mark_read_in(&mut tx, sid, user, line).await?;
-            } else {
-                people_messages::forget_reads_in(&mut tx, sid, user).await?;
-            }
-            // The line changed the chat's record (its last activity): go on from that one.
-            session = locked_session(self, &mut tx, &key)
-                .await?
-                .ok_or_else(|| anyhow!("Session not found"))?;
-        }
-        let mut changed = (announced || joining)
-            && chat_people::set_person(&mut session, (owner, owner_name), &person, state, history);
-        if !joining {
-            if let Some(staff) = session
-                .get_mut("operator_joined")
-                .and_then(Value::as_object_mut)
-            {
-                changed |= staff.remove(user).is_some();
-            }
-            changed |= self
-                .drop_queued(&mut tx, sid, &mut session, user, |item| {
-                    item["message"]["author_id"] != user
-                })
-                .await?
-                > 0;
-        }
-        changed |= record_gone_guests(self, sid, &mut session, user, owner_name).await?;
-        if changed {
-            self.write_document(&mut tx, &key, &session).await?;
+            };
+            person_change_in(self, &mut tx, sid, session, &person, owner_name, change).await?
+        };
+        if !former.is_empty() {
+            staff::forget_former_in(self, &mut tx, sid, owner_name, &former).await?;
         }
         tx.commit().await?;
         self.context_cache
@@ -586,86 +647,5 @@ mod retry_tests {
             .unwrap()
             .is_none());
         assert!(store.shared_invite_redeem(token, "bob").await.is_err());
-    }
-}
-
-/// Store methods of this file as a root-local extension trait (root split S1): the root's
-/// `Store` can become a plain alias of the storage handle once no inherent impl remains.
-pub(crate) trait SharedSessionAccessStoreExt {
-    async fn shared_help_finish(&self, sid: &str, status: &str, actor: &str) -> Result<Value>;
-}
-impl SharedSessionAccessStoreExt for Store {
-    async fn shared_help_finish(&self, sid: &str, status: &str, actor: &str) -> Result<Value> {
-        if !matches!(status, "resolved" | "cancelled") {
-            bail!("Invalid help state");
-        }
-        let key = format!("shared_help:{sid}");
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE docs SET key=key WHERE key=?")
-            .bind(format!("session:{sid}"))
-            .execute(&mut *tx)
-            .await?;
-        let raw = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-            .bind(&key)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let mut value = raw
-            .as_ref()
-            .map(|raw| self.unseal(raw))
-            .transpose()?
-            .unwrap_or(json!({"status":"none"}));
-        if value["status"] == "pending" {
-            value["status"] = json!(status);
-            value["resolved_by"] = json!(actor);
-            value["resolved_at"] = json!(webagent_host_core::now());
-            self.write_document(&mut tx, &key, &value).await?;
-            sqlx::query("INSERT INTO events(session_id,kind,payload) VALUES(?,'help_changed',?)")
-                .bind(sid)
-                .bind(self.encode_user_record(&value)?)
-                .execute(&mut *tx)
-                .await?;
-            let kind = if status == "resolved" {
-                "session.help_resolved"
-            } else {
-                "session.help_cancelled"
-            };
-            let event_key = format!(
-                "help:{}:{status}",
-                value["id"]
-                    .as_str()
-                    .ok_or_else(|| anyhow!("Help identity missing"))?
-            );
-            self.stage_notification(&mut tx, &event_key, kind, sid, None, Some(status))
-                .await?;
-            sqlx::query("UPDATE notification_stage SET actor=? WHERE event_id=?")
-                .bind(actor)
-                .bind(format!("{}:{event_key}", self.user_id))
-                .execute(&mut *tx)
-                .await?;
-            // A request the agent made ends like its other requests to a person.
-            if let Some(run) = value["asked_by_run"].as_str() {
-                use webagent_person_requests::requests;
-                let notice = webagent_person_requests::Notice {
-                    event: &format!("request:{event_key}"),
-                    run_id: Some(run),
-                    title: "Request: help from a person",
-                    status,
-                    reply: if status == "resolved" {
-                        "A team member joined this chat. Let them lead; add something only where it helps."
-                    } else {
-                        "The request for a team member was cancelled. Do not ask again unless the person brings it up."
-                    },
-                };
-                let row = requests::help_row(value["id"].as_str().unwrap_or_default());
-                let to = if status == "resolved" {
-                    requests::State::Completed
-                } else {
-                    requests::State::Dismissed
-                };
-                webagent_person_requests::end_request(&mut tx, self, sid, &row, to, notice).await?;
-            }
-        }
-        tx.commit().await?;
-        Ok(value)
     }
 }

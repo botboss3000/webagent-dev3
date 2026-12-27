@@ -280,7 +280,7 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
         lookChanged({version: look.look_version, scope: look.scope, live_update: state.liveUpdate});
       } catch { /* an unreadable frame is not a reason to drop the stream */ }
     });
-    source.addEventListener('session_updated', event => { if (valid(state)) {try {const summary=JSON.parse(event.data).session,activitySeq=JSON.parse(event.data).activity_seq;if(Number.isSafeInteger(activitySeq))announceActivity({session_id:state.id,seq:activitySeq});if((summary?.history_revision||0)>state.historyRevision)state.historyChanged=true;metadataChanged(summary,JSON.parse(event.data).people,JSON.parse(event.data).withdrawn);if((JSON.parse(event.data).app_view_revision||0)>state.appViewRevision||(JSON.parse(event.data).component_revision||0)>state.componentRevision)void recover(state);} catch {metadataChanged();}} });
+    source.addEventListener('session_updated', event => { if (valid(state)) {try {const summary=JSON.parse(event.data).session,activitySeq=JSON.parse(event.data).activity_seq;if(Number.isSafeInteger(activitySeq))announceActivity({session_id:state.id,seq:activitySeq});if((summary?.history_revision||0)>state.historyRevision)state.historyChanged=true;metadataChanged(summary,JSON.parse(event.data).people,JSON.parse(event.data).withdrawn,JSON.parse(event.data).help);if((JSON.parse(event.data).app_view_revision||0)>state.appViewRevision||(JSON.parse(event.data).component_revision||0)>state.componentRevision)void recover(state);} catch {metadataChanged();}} });
     // Validates each SSE payload; rendering/parse failures trigger snapshot recovery.
     source.onmessage = event => {
       if (!valid(state)||state.historyChanged) return;
@@ -368,10 +368,12 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     writePeople:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/people-messages','POST',body),
     /** Marks the people's messages up to `seq` as read. */
     readPeople:(id,seq)=>request('/sessions/'+encodeURIComponent(id)+'/people-messages/read','POST',{seq}),
-    /** Requests assistance for the selected session. */
+    /** Asks the agent's staff for help; `open: true` is the chat owner's yes to letting them in. */
     help:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/help','POST',body),
-    /** Cancels the caller outstanding assistance request. */
-    cancelHelp:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/help','DELETE',body),
+    /** The chat owner's yes or no to a request the agent suggested. */
+    answerHelp:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/help/answer','POST',body),
+    /** Cancels or closes the open request `request_id`. */
+    closeHelp:(id,body)=>request('/sessions/'+encodeURIComponent(id)+'/help','DELETE',body),
     /** Reads recorded usage totals for one session. */
     usage:id=>request("/sessions/"+encodeURIComponent(id)+"/usage"),
     /** Reads one run's log events after `after` (the activity group's source). */
@@ -431,8 +433,6 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     create: body => request('/sessions', 'POST', {...body, reuse_draft: true}),
     /** Submits one user message and its attachment IDs to a session. */
     send: (id, body) => request('/sessions/' + id + '/messages', 'POST', body),
-    /** Posts a joined staff member's reply into a shared chat; it starts no agent run. */
-    operatorReply: (id, body) => request('/sessions/' + id + '/operator-replies', 'POST', body),
     /** Lists background work that a conversation stop leaves running. */
     background: id => request('/sessions/' + encodeURIComponent(id) + '/background'),
     /** Total stop: also ends the conversation's background work. */

@@ -1,6 +1,6 @@
 {
   "name": "staff_message_send",
-  "description": "Leave a message for staff to follow up with the visitor's contact details and request.",
+  "description": "Leave a message for staff to follow up with the visitor's contact details and request. Nobody is alerted; staff see it when they next review messages.",
   "effect": "write",
   "task": "exempt",
   "default_policy": {

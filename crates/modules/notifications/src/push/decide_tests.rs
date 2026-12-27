@@ -261,6 +261,12 @@ fn texts_name_the_event_and_never_arguments() {
         }),
         "2 chats continued by themselves after the usage limit: A and B."
     );
+    for (reminder, text) in [
+        (false, "Someone in a chat asks for a person."),
+        (true, "Someone in a chat is still waiting for a person."),
+    ] {
+        assert_eq!(body(Text::Help { reminder }), text);
+    }
     assert_eq!(names(&titles[..3]), "A, B and C");
     assert_eq!(names(&titles[..1]), "A");
 }

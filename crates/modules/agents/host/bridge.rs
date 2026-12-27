@@ -244,11 +244,7 @@ impl webagent_agents::service::Effects for Bridge<'_> {
             .bind(agent)
             .execute(&mut *tx)
             .await?;
-        for table in [
-            "shared_participants",
-            "shared_invitations",
-            "shared_observation_audit",
-        ] {
+        for table in ["shared_participants", "shared_invitations"] {
             sqlx::query(&format!("DELETE FROM {table} WHERE session_id IN (SELECT session_id FROM shared_sessions WHERE agent_id=?)"))
                 .bind(agent)
                 .execute(&mut *tx)
@@ -258,6 +254,8 @@ impl webagent_agents::service::Effects for Bridge<'_> {
             .bind(agent)
             .execute(&mut *tx)
             .await?;
+        webagent_notifications::help_alerts::forget_agent(&mut tx, agent).await?;
+        webagent_notifications::staff_chats::forget_agent(&mut tx, agent).await?;
         tx.commit().await?;
         // The catalog reads every referenced roster from its agent database, so take the
         // agent's roster and grants out of it before the agent database goes.

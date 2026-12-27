@@ -1,4 +1,4 @@
-// "People": everyone with an entry on this agent, adding by username, and requests for help.
+// "People": everyone with an entry on this agent, and adding by username.
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {_fmtTime} from '../../sessions/js/adapter.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
@@ -63,26 +63,7 @@ export async function renderPeople(body,{agentId,agent,request,setState}) {
     // The state line counts the people shown, not removed or refused ones.
     show(data.members||[],data.next_offset!=null);
     if(data.next_offset!=null){const more=node('button','Load more members','btn');more.type='button';let offset=data.next_offset;more.onclick=async()=>{more.disabled=true;try{const next=await request(path+'?offset='+offset);if(body._load!==load)return;offset=next.next_offset;show(next.members||[],offset!=null);more.hidden=offset==null;}catch(error){statusText(error.message);}finally{more.disabled=false;}};body.append(more);}
-    // Requests for help (the agent's request_human or the chat's Request help), one row each.
-    const help=node('div','','members-section'),helpHeader=node('div','','members-section-header'),helpCount=node('span','0','members-section-count');
-    helpHeader.append(node('span','Help requests','members-section-title'),helpCount);help.append(helpHeader);body.append(help);
-    const helpWrap=node('div','','members-table-wrap'),helpTable=node('table','','members-table'),helpBody=node('tbody'),helpHead=node('tr');
-    for(const label of ['Conversation','Requested','Status',''])helpHead.append(node('th',label));
-    helpTable.append(node('thead'),helpBody);helpTable.tHead.append(helpHead);helpWrap.append(helpTable);help.append(helpWrap);
-    const helpEmpty=node('div','No pending help requests.','members-empty');help.append(helpEmpty);
-    try{
-      const shared=await request('/agents/'+encodeURIComponent(agentId)+'/shared-sessions');if(body._load!==load)return;
-      for(const item of (shared.sessions||[]).filter(session=>session.help_pending)){
-        const sid=encodeURIComponent(item.id),row=node('tr'),conversation=node('td'),status=node('td'),actions=node('td','','members-actions');
-        const link=node('a',item.title||item.id);link.href='/app?session_id='+sid;conversation.append(link);
-        status.append(node('span','Needs a human','members-status pending'));
-        if(item.can_join){const join=node('button','Join','btn btn-sm btn-primary');join.type='button';join.style.webkitTapHighlightColor='transparent';
-          join.onclick=async event=>{requestTouchVibration(event);join.disabled=true;try{await request('/sessions/'+sid+'/join','POST',{client_request_id:crypto.randomUUID()});location.href='/app?session_id='+sid;}catch(error){statusText('Join failed: '+error.message);join.disabled=false;}};actions.append(join);}
-        row.append(conversation,node('td',item.help_requested_at?new Date(item.help_requested_at*1000).toLocaleString():'—'),status,actions);helpBody.append(row);
-      }
-    }catch(error){helpEmpty.textContent='Help requests unavailable: '+error.message;}
-    helpCount.textContent=String(helpBody.rows.length);helpWrap.hidden=!helpBody.rows.length;helpEmpty.hidden=helpBody.rows.length>0;
-    const people=count.textContent,waiting=helpBody.rows.length;
-    setState(people+(people==='1'?' person':' people')+(waiting?', '+waiting+(waiting===1?' help request':' help requests'):''));
+    const people=count.textContent;
+    setState(people+(people==='1'?' person':' people'));
   }catch(error){skeleton.remove();statusText('People unavailable: '+error.message);setState('Unavailable');}
 }

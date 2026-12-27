@@ -40,6 +40,13 @@ test('paused and stopped runs stay quiet while observer and recovery notices ret
  for(const status of ['completed','running','queued','failed'])assert.equal(ui.showRun({run:{id:status,status}}),undefined);
  ui.clearRuns();assert.equal(host.children[2].children.length,0);ui.destroy();assert.equal(host.children.length,0);
 });
+test('a staff member\'s request names who asks; any other card does not',async()=>{
+ const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host);
+ const ui=api.mountChatActionPanel({root,guard:fn=>fn,request:async()=>({routes:[]}),note:()=>{}});
+ const show=(id,more)=>flat(ui.showTool({approval:{id,name:'file_write',arguments:{},...more},run:{id:'r-'+id},active:null,expanded:new Set(),decide:async()=>{},cancel:async()=>{}}));
+ assert.match(show('s1',{asked_by:'Sam (staff) asks to use file_write'}),/Sam \(staff\) asks to use file_write/);
+ assert.doesNotMatch(show('s2',{}),/asks to use/);
+});
 test('send failure card survives run refreshes; Retry and Dismiss clear it',async()=>{
  const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host);let retried=0;
  const ui=api.mountChatActionPanel({root,guard:fn=>fn,request:async()=>({routes:[]}),note:()=>{}});

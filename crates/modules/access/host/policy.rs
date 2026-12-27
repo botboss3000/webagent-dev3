@@ -131,6 +131,64 @@ mod tests {
         );
     }
 
+    /// Staff in somebody else's chat: a tool that changes anything asks where it would run at
+    /// once, whatever the mode; one that is Off or asks stays so, and reading goes on. The tools
+    /// that change the agent are Off. By the tools' own definitions, so a new tool is covered.
+    #[tokio::test]
+    async fn self_edit_tools_are_off_for_staff_in_other_chats() {
+        use crate::access::authority::{AGENT_CHANGE_TOOLS, CHAT_ONLY_TOOLS};
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        store
+            .create_admin_account("admin", "hash", "generation")
+            .await
+            .unwrap();
+        crate::runtime_tests::grant_fixture_levels(&store, "shared_default").await;
+        let open = store.live_access("admin", "shared_default").await.unwrap();
+        assert!(!open.staff_in_chat);
+        let mut staff = open.clone();
+        staff.staff_in_chat = true;
+        assert_ne!(open.context_fingerprint(), staff.context_fingerprint());
+        let auto = serde_json::json!({"execution_mode":"auto","shared":true});
+        let (mut asks, mut runs) = (0, 0);
+        let definitions = webagent_abilities::tool_definitions::definitions();
+        for (name, definition) in definitions {
+            let before = open.tool_decision(name, true, true);
+            let now = staff.tool_decision(name, true, true);
+            if AGENT_CHANGE_TOOLS.contains(&name.as_str()) {
+                assert_eq!(now.permission, Permission::Off, "{name}");
+                assert_eq!(now.reason, Reason::NotInThisChat, "{name}");
+            } else if !CHAT_ONLY_TOOLS.contains(&name.as_str())
+                && before.permission == Permission::Auto
+                && (definition.critical || !definition.is_read())
+            {
+                assert_eq!(now.permission, Permission::Ask, "{name}");
+                assert_eq!(now.reason, Reason::ApprovalRequired, "{name}");
+                assert_eq!(now.for_execution_mode(&auto), now, "{name}");
+                asks += 1;
+            } else {
+                assert_eq!(now, before, "{name}");
+                runs += usize::from(now.permission == Permission::Auto);
+            }
+        }
+        assert!(asks > 0 && runs > 0, "{asks} {runs}");
+        // A renamed tool must not leave its old name behind. The Administrator pack may be absent.
+        for name in CHAT_ONLY_TOOLS {
+            assert!(definitions.contains_key(*name), "{name}");
+        }
+        if cfg!(administrator_pack) {
+            for name in AGENT_CHANGE_TOOLS {
+                assert!(definitions.contains_key(*name), "{name}");
+            }
+        }
+        // Nobody knows what this one does.
+        let unknown = "no_such_tool";
+        if open.tool_decision(unknown, true, true).permission == Permission::Auto {
+            let decision = staff.tool_decision(unknown, true, true);
+            assert_eq!(decision.permission, Permission::Ask);
+        }
+    }
+
     /// A tool that is not in this chat for somebody who joined it is Off with its own reason
     /// before any other rule, also when the call names its abilities; the rest stays as it was.
     #[tokio::test]

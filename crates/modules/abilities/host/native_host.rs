@@ -17,7 +17,7 @@ use webagent_access::{authority::LiveAccess, Relationship, ToolDecision};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_app_models::ModelsAppExt;
 use webagent_assets_contracts as assets;
-use webagent_chat_host_storage::{ArtifactStore, SessionSearch, SharedChatStore, TaskListStore};
+use webagent_chat_host_storage::{ArtifactStore, SessionSearch, TaskListStore};
 use webagent_context_contracts::context_compaction::Config as CompactionConfig;
 use webagent_files::uploads::AttachmentLimits;
 use webagent_host_core::StoreCore;
@@ -641,12 +641,12 @@ impl NativeHost for Host<'_> {
         store: &'a StoreCore,
         call: Call<'a>,
         actor: &'a str,
+        reason: &'a str,
     ) -> Pending<'a, Result<Value>> {
         Box::pin(async move {
-            on(self.0, store)
-                .store
-                .shared_help_request(call.sid, actor, call.pending_id, Some(call.run_id))
-                .await
+            let app = on(self.0, store);
+            let (sid, id, run) = (call.sid, call.pending_id, call.run_id);
+            api::shared_staff::agent_asks(&app, sid, actor, id, run, reason).await
         })
     }
     fn chat_components<'a>(

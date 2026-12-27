@@ -274,10 +274,10 @@ pub fn access_sentence(privacy: &str, owner: bool) -> &'static str {
         (false, true) => "Administrators can't open this chat unless you allow it.",
         (false, false) => "Administrators can't open this chat unless the chat's owner allows it.",
         (true, true) => {
-            "The people who run this agent can already open this chat. Other administrators can't unless you allow it."
+            "The people who run this agent may be able to join this chat. Other administrators can't open it unless you allow it."
         }
         (true, false) => {
-            "The people who run this agent can already open this chat. Other administrators can't unless the chat's owner allows it."
+            "The people who run this agent may be able to join this chat. Other administrators can't open it unless the chat's owner allows it."
         }
     }
 }

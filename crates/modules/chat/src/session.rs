@@ -356,8 +356,10 @@ pub async fn prepare_session_document<C: RecordCodec>(
         for (field, revision) in [
             ("participation", "revision"),
             ("message_queue", "queue_revision"),
+            // How the chat's request for staff stands (`webagent_chat::help::show`).
+            (crate::help::SHOWN, "revision"),
         ] {
-            let older = if field == "participation" {
+            let older = if field != "message_queue" {
                 previous[field][revision].as_u64().unwrap_or(0)
                     > object
                         .get(field)
@@ -388,7 +390,7 @@ pub async fn prepare_session_document<C: RecordCodec>(
                 .and_then(|people| people["revision"].as_u64())
                 .unwrap_or(0)
         {
-            for field in ["people", "operator_joined"] {
+            for field in ["people", "operator_joined", "staff_closed"] {
                 match previous.get(field) {
                     Some(value) => object.insert(field.into(), value.clone()),
                     None => object.remove(field),

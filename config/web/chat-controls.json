@@ -127,6 +127,10 @@
         "title": "Share this chat",
         "fixed": true
       },
+      "request-help": {
+        "title": "Request help",
+        "fixed": true
+      },
       "people": {
         "title": "People in this chat",
         "fixed": true

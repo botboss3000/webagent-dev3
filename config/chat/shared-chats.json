@@ -1,6 +1,9 @@
 {
   "group_link_default": 10,
   "group_link_max": 50,
+  "help_open_days": 7,
+  "help_reminder_hours": 24,
+  "help_requests_per_chat_per_day": 5,
   "open_links_per_chat": 20,
   "people_message_characters": 4000,
   "people_messages_kept": 2000,

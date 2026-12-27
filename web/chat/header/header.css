@@ -98,6 +98,31 @@
   }
 }
 
+/* Request help carries its words, which change with the request; a narrow screen shows the icon alone,
+   so Share, Request help and People keep one row. */
+.chat-request-help {
+  gap: 6px;
+  width: auto;
+  padding: 0 12px;
+  font: inherit;
+  font-size: 13px;
+  white-space: nowrap;
+}
+
+.chat-request-help svg {
+  flex: none;
+}
+
+@media (max-width: 419px) {
+  .chat-request-help {
+    padding: 0;
+  }
+
+  .chat-request-help-label {
+    display: none;
+  }
+}
+
 /* The number of unread messages between people, on the People button's corner. It stays inside the
    button, which can sit against the card's clipped edge. */
 .chat-people-badge {

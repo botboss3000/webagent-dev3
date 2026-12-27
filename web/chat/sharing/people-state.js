@@ -1,5 +1,5 @@
 // Who is in the open chat, as the server tells this reader: the one place that reads
-// GET /sessions/{sid}/sharing for the header's Share and People buttons, their panels, the names on
+// GET /sessions/{sid}/sharing for the header's Share, Request help and People buttons, their panels, the names on
 // the messages and the composer's hint.
 // It decides only what is drawn; the server decides who may do what.
 
@@ -10,14 +10,17 @@ const REFRESH_MS = 15000;
 
 /**
  * What the header buttons show for a `sharing` answer. Anything missing or unreadable hides them.
- * An administrator who only looks at the chat is not in it, so gets People only once it was shared.
+ * `help` is '' (hidden), 'ask', 'asked' while staff are awaited, or 'joined'. A request the agent
+ * suggested (`asking`) is not asked yet: its owner still has to.
  */
 export function headerView(data) {
   const people = data?.people;
-  const joined = data?.access?.can_control === false && data.access.observer !== true;
+  const joined = data?.access?.can_control === false;
   const shown = Boolean(people) && typeof people === 'object' && (people.shown === true || joined);
+  const ask = data?.staff?.can_ask === true ? 'ask' : '';
   return {
     share: data?.access?.can_invite === true,
+    help: { asking: 'ask', pending: 'asked', taken: 'joined' }[data?.help?.status] || ask,
     people: shown,
     unread: shown && Number.isSafeInteger(people.unread) && people.unread > 0 ? people.unread : 0,
   };
@@ -31,14 +34,16 @@ export function showHeaderButtons(surface, data) {
 
 /**
  * The sharing state of one chat at a time. `open(id)` reads it, `refresh()` reads it again,
- * `noticed(people)` reads it when the stream's `{revision, last_seq}` differs from what is held,
- * and `subscribe(fn)` calls `fn(data)` now and on every change, `data` null while nothing is known.
+ * `noticed(people, help)` reads it when the stream's `{revision, last_seq}` or help request `{id, status}`
+ * differs from what is held, and `subscribe(fn)` calls `fn(data)` now and on every change, `data` null while nothing is known.
  * Only the newest read counts: an answer overtaken by another read or another chat is dropped.
  */
 export function createPeopleState({ client }) {
   let session = '';
   let data = null;
   let turn = 0;
+  // The help request the stream named last: one this reader is not told about is read for once.
+  let named = '';
   const listeners = new Set();
   const set = (next) => {
     data = next;
@@ -58,7 +63,9 @@ export function createPeopleState({ client }) {
       throw error;
     }
   }
+  const request = (help) => (help?.status && help.status !== 'none' ? `${help.id} ${help.status}` : '');
   function disconnect() {
+    named = '';
     turn += 1;
     session = '';
     set(null);
@@ -73,9 +80,11 @@ export function createPeopleState({ client }) {
       await refresh();
     },
     refresh,
-    noticed(people) {
-      if (!people || (people.revision === data?.people?.revision && people.last_seq === data?.people?.last_seq)) return;
-      refresh().catch(() => {});
+    noticed(people, help) {
+      const persons = people && (people.revision !== data?.people?.revision || people.last_seq !== data?.people?.last_seq);
+      const asked = help !== undefined && request(help) !== named && request(help) !== request(data?.help);
+      if (help !== undefined) named = request(help);
+      if (persons || asked) refresh().catch(() => {});
     },
     subscribe(listener) {
       listeners.add(listener);

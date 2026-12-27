@@ -1807,13 +1807,13 @@ async fn run_rows_project_alike_from_a_view_with_or_without_its_requester() {
         caller.chat_actor = Some(actor.into());
         caller
     };
-    let mut observer = as_actor("carol");
-    observer.chat_access = Some(crate::shared_chat::SessionAccess {
+    let mut staff = as_actor("carol");
+    staff.chat_access = Some(crate::shared_chat::SessionAccess {
         actor_id: "carol".into(),
         owner_id: owner.clone(),
         session_id: sid.clone(),
         agent_id: "shared_default".into(),
-        kind: crate::shared_chat::AccessKind::Observer,
+        kind: crate::shared_chat::AccessKind::Staff,
         viewer: webagent_chat::controls::Viewer::level("operator"),
         history: webagent_access::chat_people::HistoryFrom::Whole,
     });
@@ -1821,7 +1821,7 @@ async fn run_rows_project_alike_from_a_view_with_or_without_its_requester() {
         ("owner", app.clone()),
         ("alice", as_actor("alice")),
         ("bob", as_actor("bob")),
-        ("observer", observer),
+        ("staff", staff),
     ];
     let row = |rows: &[Value], id: &str| rows.iter().find(|r| r["id"] == id).unwrap().clone();
     for (name, caller) in &callers {
@@ -1847,10 +1847,7 @@ async fn run_rows_project_alike_from_a_view_with_or_without_its_requester() {
         let failure = row(&with, &failed);
         assert_eq!(failure["error"].is_null(), *name != "owner", "{name}");
         let files = row(&with, &attached);
-        assert_eq!(
-            files["attachments"].as_array().unwrap().is_empty(),
-            *name == "observer"
-        );
+        assert_eq!(files["attachments"].as_array().unwrap().len(), 1, "{name}");
     }
 }
 

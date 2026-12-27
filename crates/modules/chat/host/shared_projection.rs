@@ -3,11 +3,6 @@ use crate::{json, shared_chat, App, Result, Value};
 use webagent_access::chat_people;
 use webagent_accounts_host::AccountsStore;
 use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
-pub(crate) fn observer(app: &App) -> bool {
-    app.chat_access
-        .as_ref()
-        .is_some_and(|access| matches!(access.kind, shared_chat::AccessKind::Observer))
-}
 /// Whether this caller may keep what the critical tool guard was shown as a training example:
 /// only the chat's owner, signed in, since it holds the chat's messages.
 pub(crate) fn may_save_example(app: &App) -> bool {
@@ -18,11 +13,11 @@ pub(crate) fn may_save_example(app: &App) -> bool {
 }
 pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
     let owner = app.store.current_user_id();
-    // Read once, and only for a chat somebody joined.
+    // Read once, and only for a chat somebody joined, staff included.
     let mut others = app
         .chat_access
         .as_ref()
-        .is_some_and(|access| matches!(access.kind, shared_chat::AccessKind::Participant));
+        .is_some_and(|access| !access.is_owner());
     for row in rows.iter_mut() {
         let rid = row["run_id"].as_str().unwrap_or("");
         let message_id = row["id"].as_str().unwrap_or("");
@@ -56,7 +51,12 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
             }
             if matches!(
                 row["message_kind"].as_str(),
-                Some("participant_joined" | "participant_left" | "participant_removed")
+                Some(
+                    "participant_joined"
+                        | "participant_left"
+                        | "participant_removed"
+                        | "help_closed"
+                )
             ) {
                 row["role"] = json!("system");
             }
@@ -132,7 +132,7 @@ pub(crate) fn party(app: &App, run: &Value) -> Party {
 pub(crate) const OWNER_DECIDES: &str = "Only the owner of this chat can decide this";
 /// Only the chat's owner decides a waiting call, whoever asked for it.
 pub(crate) fn may_decide(app: &App) -> bool {
-    !observer(app) && shared_chat::actor(app) == app.store.current_user_id()
+    shared_chat::actor(app) == app.store.current_user_id()
 }
 /// [`runs_with`] for rows whose people are not known: each reads its full run.
 pub(crate) async fn runs(app: &App, rows: &mut [Value]) -> Result<()> {
@@ -144,7 +144,7 @@ fn waiting_call(app: &App, pending: &Value, party: &Party) -> Value {
     if decides && party.requester == app.store.current_user_id() {
         return pending.clone();
     }
-    let theirs = !observer(app) && shared_chat::actor(app) == party.requester;
+    let theirs = shared_chat::actor(app) == party.requester;
     // Another person's credential call names its tool only: its input is that person's.
     if !theirs && (!decides || party.credential.is_some()) {
         return json!({"id":pending["id"],"name":pending["name"],"state":pending["state"],
@@ -156,6 +156,19 @@ fn waiting_call(app: &App, pending: &Value, party: &Party) -> Value {
     }
     call["can_decide"] = json!(decides);
     call
+}
+/// "{name} (staff) asks to use {tool}" for a waiting call of somebody who is in chat `sid` as
+/// staff, `None` for everyone else's.
+async fn staff_ask(app: &App, sid: &str, requester: &str, tool: &Value) -> Result<Option<String>> {
+    let session = app.store.get(&format!("session:{sid}")).await?;
+    Ok(session
+        .as_ref()
+        .and_then(|session| chat_people::speaker(session, requester))
+        .filter(|(_, role)| *role == chat_people::STAFF)
+        .map(|(name, _)| {
+            let tool = tool.as_str().unwrap_or("a tool");
+            format!("{name} (staff) asks to use {tool}")
+        }))
 }
 /// Projects public run rows for this caller. `parties[i]` is row i's [`party`] when the
 /// caller already holds a record that carries it (a run view written in the run's own
@@ -186,12 +199,19 @@ pub(crate) async fn runs_with(
                 &read
             }
         };
-        let theirs = !observer(app) && whose.requester == actor;
+        let theirs = whose.requester == actor;
         // Their own run, or the credential its call uses: also who reads its raw error.
-        let own = !observer(app) && whose.credential.as_ref().unwrap_or(&whose.requester) == actor;
+        let own = whose.credential.as_ref().unwrap_or(&whose.requester) == actor;
         if row["status"] == "waiting_approval" {
             row["can_decide"] = json!(decides);
             row["pending"] = waiting_call(app, &row["pending"], whose);
+            if whose.requester != app.store.current_user_id() {
+                let sid = row["session_id"].as_str().unwrap_or_default();
+                let ask = staff_ask(app, sid, &whose.requester, &row["pending"]["name"]).await?;
+                if let Some(ask) = ask {
+                    row["pending"]["asked_by"] = json!(ask);
+                }
+            }
             // Someone else's request is never kept as a training example.
             if row["pending"]["guard"]["can_save"] == true
                 && (whose.requester != app.store.current_user_id() || !may_save_example(app))
@@ -239,9 +259,6 @@ pub(crate) async fn runs_with(
         }
         if !webagent_app_state::terminal(row["status"].as_str().unwrap_or_default()) {
             row["can_stop"] = json!(decides || theirs);
-        }
-        if observer(app) {
-            row["attachments"] = json!([]);
         }
     }
     Ok(())

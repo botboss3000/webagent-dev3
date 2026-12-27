@@ -94,7 +94,7 @@ try{
     if(url.endsWith('/identity'))return {revision:1,private:false,can_manage:true,member_access:{visitor_access:false,conversation_privacy:'private'},capability_levels:{order:['operator','member'],levels:{operator:{name:'Operator'},member:{name:'Member'}}}};
     if(url.endsWith('/members'))return {capability_levels:levels,owner_id:'owner',members:[{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'assigned',revision:4}]};
     if(url.endsWith('/embed'))return {revision:1,config:{enabled:false,allowed_origins:[]}};
-    return {sessions:[],actions:[]};
+    return {requests:[],chats:[],next:null,actions:[]};
    };
    await renderMembers(document.querySelector('#host'),request,{agentId:'one'});
   });

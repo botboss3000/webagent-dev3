@@ -60,7 +60,7 @@ Requests to the person (`crates/modules/chat/person_requests`): a credential, Gi
 removal) or a website waits in the chat's one panel slot (`core_ui:{sid}`). Answering or closing it
 stages a notice (source `request`, event `request:<request id>`) in the transaction that empties
 the slot, so the agent goes on by itself and nobody has to write. So do a dismissed form and the
-end of a `request_human` the agent made. The text says what the person decided, never a secret
+end of a `request_human` the agent made: somebody from staff joined, it was cancelled, or its time ran out. The text says what the person decided, never a secret
 value. A newer request replaces a waiting one, whose notice says so; `set_app_view` and the
 hand-over card of `delegate_to_agent` leave a waiting request in place. Such a notice is not counted
 as a message and is delivered, apart from other notices, when the person has none left (access, plan
@@ -116,8 +116,8 @@ message_main_chat behavior is implemented by these tools.
 ## Authority and approval
 
 Sender and recipient must belong to the authenticated storage owner. Reject self,
-foreign, deleted/archived sessions, inactive recipients, admin-view/admin-join agents
-and chats somebody else is or has written in (an agent that merely allows sharing keeps its unshared chats
+foreign, deleted/archived sessions, inactive recipients
+and chats somebody else is or has written in, staff included (an agent that merely allows sharing keeps its unshared chats
 usable, see [shared-conversations.md](shared-conversations.md)). Live access,
 mode, capability catalog and session lifecycle revisions bind the approval and
 remembered route. A changed binding invalidates approval; it does not silently

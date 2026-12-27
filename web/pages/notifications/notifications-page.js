@@ -1,13 +1,16 @@
 'use strict';
 // Notifications: every signed-in user's own notifications (changes to how the account signs
 // in, storage nearly full, what an automatic cleanup removed, a device turned on for
-// notifications), then, for administrators, the security alerts section from
+// notifications), above them the people asking for help in chats of an agent this person works
+// for, then, for administrators, the security alerts section from
 // web/admin/notifications/alerts.js (served only to signed-in administrators) and their
 // "Make a new notification key" button. An entry this browser caused (web/push/caused.js)
 // shows as read here only. News from chats is not kept here: it goes to people's devices
 // (docs/push-notifications.md).
 import { brand } from '../../shared-assets/brand/brand.js';
 import { causedHere } from '../../push/caused.js';
+import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
+import { openInChat } from '../../shell/open-chat.js';
 
 const NOTICE_LABELS = {
   storage_level: 'Storage',
@@ -40,6 +43,7 @@ export function start(mount) {
   let me = null;
   let timer = null;
   let keySection = null;
+  let help = { requests: [], count: 0 };
 
   function setUnread(count) {
     for (const badge of badges) {
@@ -138,6 +142,41 @@ export function start(mount) {
     return section;
   }
 
+  /** People waiting for someone from the team. An entry goes by itself when someone joins or the
+   *  request ends. */
+  function renderHelp() {
+    const section = el('section', 'alerts-help-requests');
+    section.append(el('h2', '', 'People asking for help (' + help.count + ')'));
+    const items = el('ul', 'alerts-list');
+    for (const item of help.requests) {
+      const row = el('li', 'alert-item');
+      row.dataset.severity = 'warning';
+      row.dataset.read = 'false';
+      const open = el('button', '', 'Open chat');
+      open.type = 'button';
+      open.onclick = async (event) => {
+        requestTouchVibration(event);
+        open.disabled = true;
+        try {
+          await openInChat(item.session_id);
+        } catch (error) {
+          status.textContent = error.message;
+        }
+        open.disabled = false;
+      };
+      const top = el('div', 'alert-top');
+      const status = el('span', 'alert-meta');
+      status.setAttribute('role', 'status');
+      top.append(el('span', 'alert-message', (item.person || 'Someone') + ' asks for help with ' + item.agent.name), open);
+      row.append(top);
+      if (item.reason) row.append(el('span', 'alert-reason', 'Reason: ' + item.reason));
+      row.append(el('span', 'alert-meta', when(item.requested_at)), status);
+      items.append(row);
+    }
+    section.append(items);
+    return section;
+  }
+
   function renderNotices(page) {
     const section = el('section');
     section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
@@ -167,16 +206,20 @@ export function start(mount) {
   }
 
   async function load() {
-    const [all, alerts, section] = await Promise.all([
+    const [all, waiting, alerts, section] = await Promise.all([
       read('/api/v3/notices'),
+      // The last known list stays when this read fails, so the notifications below still show.
+      read('/api/v3/staff-requests').catch(() => help),
       me.is_admin ? read('/api/v3/admin/alerts') : null,
       // Missing for any sign-in the server does not treat as an administrator's own.
       me.is_admin ? import('../../admin/notifications/alerts.js').catch(() => null) : null,
     ]);
     const notices = seenHere(all);
     const shown = section ? alerts : null;
-    setUnread(notices.unread + (shown ? shown.unread : 0));
+    help = waiting;
+    setUnread(help.count + notices.unread + (shown ? shown.unread : 0));
     const wrap = el('div', 'alerts-wrap');
+    if (help.count) wrap.append(renderHelp());
     wrap.append(renderNotices(notices));
     if (shown) wrap.append(...section.renderAlerts(shown, {el, header, list}));
     // Kept across the minute's refresh, so a confirmation on screen is not lost.
@@ -191,6 +234,7 @@ export function start(mount) {
     clearInterval(timer);
     timer = null;
     keySection = null;
+    help = { requests: [], count: 0 };
     setUnread(0);
     mount.replaceChildren();
     const response = await fetch('/api/v3/auth/me', {credentials: 'same-origin'});
@@ -198,9 +242,12 @@ export function start(mount) {
     if (!me?.csrf_token) return;
     const refresh = () => load().catch(error => { mount.textContent = error.message; });
     await refresh();
-    timer = setInterval(refresh, 60000);
+    timer = setInterval(() => { if (!document.hidden) void refresh(); }, 60000);
   }
   window.addEventListener('v3-identity-changed', () => { void syncIdentity(); });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && timer) load().catch(() => {});
+  });
   // web/push/caused.js found the entry this browser just caused.
   window.addEventListener('v3-notices-changed', () => {
     if (me?.csrf_token) load().catch(() => {});

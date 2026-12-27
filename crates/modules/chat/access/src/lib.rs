@@ -12,7 +12,9 @@ use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 /// Resolved conversation binding (with its Engine `SessionBinding` impl) in the app-state crate.
 pub use webagent_app_state::SessionAccess;
+use webagent_chat::help::{self, HelpRequest};
 pub use webagent_chat::shared::{AccessKind, SessionAuthorityDenied, SharedChatPolicy};
+use webagent_chat_host_storage::shared_chat::settings;
 use webagent_chat_host_storage::SharedChatStore;
 /// Which runs are an outside agent's, and which of them have no model.
 pub use webagent_engine::runtime::outside;
@@ -48,6 +50,45 @@ pub async fn policy(store: &Store, agent: &str) -> Result<SharedChatPolicy> {
 }
 pub async fn staff(store: &Store, user: &str, agent: &str) -> Result<bool> {
     Ok(store.agent_authority(user, agent).await?["can_manage"] == true)
+}
+/// Whether staff may be in chat `sid` now, from its record `session` and, for a private chat, from
+/// its request for help read here (`owner_store` is the chat owner's store).
+pub async fn open_to_staff(owner_store: &Store, sid: &str, session: &Value) -> Result<bool> {
+    let help = if session["conversation_privacy"] == "operator_reviewable" {
+        None
+    } else {
+        owner_store
+            .get(&key("shared_help", sid))
+            .await?
+            .as_ref()
+            .and_then(HelpRequest::read)
+    };
+    Ok(help::open_to_staff(
+        session,
+        help.as_ref(),
+        settings().help_open_days,
+        webagent_host_core::now(),
+    ))
+}
+/// How `user` is in a chat of `agent` that somebody else owns, `None` when not at all: staff who
+/// joined it while they are staff and the chat is open to staff, or somebody who joined it
+/// (`joined`) while the agent allows sharing chats. Staff who joined are only ever in it as staff:
+/// their mark shows them the whole chat, so without their right nothing is left.
+async fn place_in_chat(
+    owner_store: &Store,
+    session: &Value,
+    sid: &str,
+    user: &str,
+    agent: &str,
+    joined: bool,
+) -> Result<Option<AccessKind>> {
+    if session["operator_joined"][user] == true {
+        let staff = staff(owner_store, user, agent).await?
+            && open_to_staff(owner_store, sid, session).await?;
+        return Ok(staff.then_some(AccessKind::Staff));
+    }
+    let joined = joined && policy(owner_store, agent).await?.shareable;
+    Ok(joined.then_some(AccessKind::Participant))
 }
 pub async fn resolve(app: &App, sid: &str, user: &str) -> Result<SessionAccess> {
     resolve_internal(app, sid, user, false, false).await
@@ -101,12 +142,30 @@ pub async fn live_access(
         && (user != store.current_user_id()
             || access.relationship == webagent_access::Relationship::Revoked)
     {
-        if let Some((owner, chat_agent, joined)) = store.shared_standing(sid, user).await? {
+        let standing = store.shared_standing(sid, user).await?;
+        // Nobody knows whose chat this is, so nothing that changes anything runs unasked.
+        access.staff_in_chat = standing.is_none();
+        if let Some((owner, chat_agent, joined)) = standing {
             if owner != user {
-                in_someone_elses_chat(store, user, agent, &chat_agent, joined, &mut access).await?;
-                access.not_here = if joined
-                    && joined_history(store, &owner, sid, user).await? != HistoryFrom::Whole
-                {
+                if chat_agent != agent {
+                    bail!("Session agent conflict");
+                }
+                let owner_store = store.for_user(&owner).await?;
+                let session =
+                    webagent_host_core::StoreCore::get_shared(&owner_store, &key("session", sid))
+                        .await?;
+                let place = match session.as_deref() {
+                    Some(session) => {
+                        place_in_chat(&owner_store, session, sid, user, agent, joined).await?
+                    }
+                    None => None,
+                };
+                access.staff_in_chat = place == Some(AccessKind::Staff);
+                in_someone_elses_chat(store, user, agent, place, &mut access).await?;
+                let whole = session.is_some_and(|session| {
+                    chat_people::history_from(&session, user) == HistoryFrom::Whole
+                });
+                access.not_here = if joined && !whole {
                     webagent_access::authority::NOT_FROM_JOINING
                 } else {
                     webagent_access::authority::NOT_FOR_JOINED
@@ -114,24 +173,21 @@ pub async fn live_access(
             }
         }
     }
-    // Only the designer route writes the mark, and every session update keeps it as it was
-    // (crates/modules/chat/src/session.rs), so no person, fork or mode change sets or drops it.
-    if hidden_designer(store, sid).await? {
-        access.only_tools = Some(webagent_access::authority::DESIGNER_RUN_TOOLS);
+    if !sid.is_empty() {
+        // The kept copy the run's other reads use (#503): asked at every tool decision.
+        let session =
+            webagent_host_core::StoreCore::get_shared(store, &key("session", sid)).await?;
+        // Not a chat of this person's own store: it may be somebody else's.
+        if session.is_none() && user == store.current_user_id() {
+            access.staff_in_chat = true;
+        }
+        // Only the designer route writes the mark, and every session update keeps it as it was
+        // (crates/modules/chat/src/session.rs), so no person, fork or mode change sets or drops it.
+        if session.is_some_and(|session| session["designer_hidden"] == true) {
+            access.only_tools = Some(webagent_access::authority::DESIGNER_RUN_TOOLS);
+        }
     }
     Ok(access)
-}
-
-/// The part of `owner`'s chat a person who joined it sees, from the chat's own record.
-async fn joined_history(store: &Store, owner: &str, sid: &str, user: &str) -> Result<HistoryFrom> {
-    let owner = store.for_user(owner).await?;
-    Ok(
-        webagent_host_core::StoreCore::get_shared(&owner, &key("session", sid))
-            .await?
-            .map_or(HistoryFrom::Nothing, |session| {
-                chat_people::history_from(&session, user)
-            }),
-    )
 }
 
 /// Whether joining a shared chat of `agent` may let somebody with `role` in: a person with an
@@ -152,23 +208,19 @@ pub async fn guest_welcome(
         .visitor_access)
 }
 
-/// `access` of `user` to a chat owned by someone else: someone who joined it, while its agent
-/// allows sharing chats (and visitors, for a guest without a level of their own), or staff of the
-/// agent. Anyone else, a removed person or one whose agent
-/// stopped sharing included, is refused, whatever they may do with the agent itself, so their
-/// run stops at its next check in any process.
+/// `access` of `user` to a chat owned by someone else, by their `place` in it ([`place_in_chat`]);
+/// a guest without a level of their own needs an agent that takes visitors too. Anyone without a
+/// place, staff who did not join, a removed person or one whose agent stopped sharing included, is
+/// refused, whatever they may do with the agent itself, so their run stops at its next check in
+/// any process.
 async fn in_someone_elses_chat(
     store: &Store,
     user: &str,
     agent: &str,
-    chat_agent: &str,
-    joined: bool,
+    place: Option<AccessKind>,
     access: &mut webagent_access::authority::LiveAccess,
 ) -> Result<()> {
-    if chat_agent != agent {
-        bail!("Session agent conflict");
-    }
-    if joined && policy(store, agent).await?.shareable {
+    if place == Some(AccessKind::Participant) {
         if access.relationship == webagent_access::Relationship::Revoked
             && webagent_access::membership::invitation_admits(
                 store.agent_membership(user, agent).await?.as_ref(),
@@ -181,7 +233,7 @@ async fn in_someone_elses_chat(
                 access.refusal = None;
             }
         }
-    } else if !staff(store, user, agent).await? {
+    } else if place.is_none() {
         access.relationship = webagent_access::Relationship::Revoked;
         access.refusal = Some(webagent_access::authority::Refusal::AccessLost);
     }
@@ -383,21 +435,14 @@ async fn resolve_store_internal(
         .ok_or_else(|| anyhow!("Session not found"))?;
     let kind = if owner == user {
         AccessKind::Owner
-    } else if store.shared_is_participant(sid, user).await? && policy(store, agent).await?.shareable
-    {
-        AccessKind::Participant
-    } else if pinned["conversation_privacy"] == "operator_reviewable"
-        && staff(&store, user, agent).await?
-    {
-        AccessKind::Observer
     } else {
-        bail!("Session not found");
+        let joined = store.shared_is_participant(sid, user).await?;
+        place_in_chat(&storage, &pinned, sid, user, agent, joined)
+            .await?
+            .ok_or_else(|| anyhow!("Session not found"))?
     };
     let live = live_access(&store, user, sid, agent).await?;
-    if !live.principal.active()
-        || !live.agent_enabled
-        || (kind != AccessKind::Observer && !live.admitted())
-    {
+    if !live.admitted() {
         return Err(SessionAuthorityDenied.into());
     }
     // The session record read above, in this same call, decides its status too.
@@ -419,7 +464,7 @@ async fn resolve_store_internal(
         history: match kind {
             // Only somebody who joined can be limited to a part of the chat.
             AccessKind::Participant => chat_people::history_from(&session, user),
-            AccessKind::Owner | AccessKind::Observer => HistoryFrom::Whole,
+            AccessKind::Owner | AccessKind::Staff => HistoryFrom::Whole,
         },
         kind,
     })

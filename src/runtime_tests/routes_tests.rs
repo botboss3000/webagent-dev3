@@ -731,7 +731,7 @@ async fn session_tree_gives_the_owner_their_family_and_nobody_else_anything() {
         let id = row["id"].as_str().unwrap();
         assert_eq!(*row, app.store.session_read_summary(id).await.unwrap());
     }
-    // A participant, an observer and the embedded widget get no members.
+    // A participant, staff and the embedded widget get no members.
     let scoped = |kind| {
         let mut caller = app.clone();
         caller.chat_actor = Some("someone-else".into());
@@ -748,7 +748,7 @@ async fn session_tree_gives_the_owner_their_family_and_nobody_else_anything() {
     };
     for caller in [
         scoped(crate::shared_chat::AccessKind::Participant),
-        scoped(crate::shared_chat::AccessKind::Observer),
+        scoped(crate::shared_chat::AccessKind::Staff),
     ] {
         let Json(body) = session_tree_api(State(caller), Path(grandchild.clone()), false)
             .await
@@ -914,7 +914,7 @@ async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all()
         read_json(&app, &alone, Some(&cookie)).await.1["runs_delta"],
         false
     );
-    // A participant and an observer: each sent row equals that caller's own full-read row, and
+    // A participant and staff who joined: each sent row equals that caller's own full-read row, and
     // the other view's cursor is refused (their rows differ).
     let scoped = |kind| {
         let mut caller = app.clone();
@@ -948,7 +948,7 @@ async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all()
         };
     for (kind, view, other, at) in [
         (crate::shared_chat::AccessKind::Participant, ".j", ".p", 10),
-        (crate::shared_chat::AccessKind::Observer, ".o", ".j", 20),
+        (crate::shared_chat::AccessKind::Staff, ".j", ".p", 20),
     ] {
         let first = read(scoped(kind.clone()), None, None, None).await;
         let token = first["run_cursor"].as_str().unwrap().to_owned();
@@ -1132,7 +1132,7 @@ async fn tail_and_older_page_reads_send_part_of_the_history_under_the_full_read_
     for kind in [
         crate::shared_chat::AccessKind::Owner,
         crate::shared_chat::AccessKind::Participant,
-        crate::shared_chat::AccessKind::Observer,
+        crate::shared_chat::AccessKind::Staff,
     ] {
         let own = body(scoped(kind.clone()), json!({})).await;
         let rows = own["messages"].as_array().unwrap().clone();

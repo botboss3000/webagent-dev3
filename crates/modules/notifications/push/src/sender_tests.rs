@@ -222,6 +222,7 @@ fn test_account() -> Value {
 /// The facts of checks 1 to 5 that are not the device or the account.
 struct Knobs {
     audience: webagent_notifications::push::Audience,
+    for_staff: bool,
     origin: bool,
     expires_at: i64,
     signed_in: bool,
@@ -234,6 +235,7 @@ fn gate_with(change: impl FnOnce(&mut Device, &mut Value, &mut Knobs)) -> Option
     let mut account = test_account();
     let mut knobs = Knobs {
         audience: webagent_notifications::push::Audience::Administrators,
+        for_staff: false,
         origin: true,
         expires_at: 2_000,
         signed_in: true,
@@ -245,6 +247,7 @@ fn gate_with(change: impl FnOnce(&mut Device, &mut Value, &mut Knobs)) -> Option
         person: "p",
         account: Some(&account),
         audience: knobs.audience,
+        for_staff: knobs.for_staff,
         origin: knobs.origin,
         expires_at: knobs.expires_at,
         signed_in: knobs.signed_in,
@@ -275,6 +278,7 @@ fn a_device_that_is_off_or_anothers_is_refused() {
         person: "p",
         account: None,
         audience: webagent_notifications::push::Audience::Everyone,
+        for_staff: false,
         origin: true,
         expires_at: 2_000,
         signed_in: true,
@@ -320,6 +324,25 @@ fn a_guest_test_inactive_or_unadmitted_account_is_refused() {
 }
 
 #[test]
+fn a_request_for_staff_needs_no_audience_but_off_stops_it() {
+    let member = |audience| {
+        gate_with(|_, a, g| {
+            a["tier_id"] = json!("free");
+            g.for_staff = true;
+            g.audience = audience;
+        })
+    };
+    assert_eq!(member(Audience::Administrators), None);
+    assert_eq!(member(Audience::Everyone), None);
+    assert_eq!(member(Audience::Off), dropped("audience"));
+    let guest = gate_with(|_, a, g| {
+        a["tier_id"] = json!("anonymous");
+        g.for_staff = true;
+    });
+    assert_eq!(guest, dropped("audience"));
+}
+
+#[test]
 fn a_late_job_is_refused() {
     assert_eq!(gate_with(|_, _, g| g.expires_at = 1_000), dropped("late"));
 }
@@ -360,25 +383,10 @@ fn a_device_on_an_old_server_key_is_refused() {
 }
 
 #[test]
-fn only_an_owner_or_participant_of_the_same_owner_may_see_the_chat() {
-    assert_eq!(
-        may_see(Ok((&AccessKind::Owner, "owner")), "owner"),
-        Some(true)
-    );
-    assert_eq!(
-        may_see(Ok((&AccessKind::Participant, "owner")), "owner"),
-        Some(true)
-    );
-    // Observer refused.
-    assert_eq!(
-        may_see(Ok((&AccessKind::Observer, "owner")), "owner"),
-        Some(false)
-    );
+fn only_somebody_in_the_chat_of_the_same_owner_may_see_it() {
+    assert_eq!(may_see(Ok("owner"), "owner"), Some(true));
     // Owner changed.
-    assert_eq!(
-        may_see(Ok((&AccessKind::Participant, "other")), "owner"),
-        Some(false)
-    );
+    assert_eq!(may_see(Ok("other"), "owner"), Some(false));
     // Access lost: a refusal of the access read.
     let lost = anyhow::anyhow!("Session not found");
     assert_eq!(may_see(Err(&lost), "owner"), Some(false));
@@ -421,4 +429,115 @@ fn one_handler_per_group_at_a_time() {
     // When the group's handler ends, its next job is handled.
     drop(first);
     assert!(Slot::take(&busy, &limited).is_some());
+}
+
+/// The notification about request `h1` for `person`.
+fn help_job(person: &str, which: &str, event_at: i64) -> Job {
+    Job {
+        event_id: format!("ana:help:h1:push:{which}:{person}"),
+        urgent: true,
+        place: "needs:chat-1".into(),
+        person: person.into(),
+        owner_user: Some("ana".into()),
+        session_id: Some("chat-1".into()),
+        run_id: None,
+        event_at,
+        ..job("push.help")
+    }
+}
+
+/// `title: body`, or the word it was dropped with.
+async fn help_said(store: &StorageStore, job: &Job, device: &Device, now: i64) -> String {
+    help_said_to(store, job, device, false, now).await
+}
+
+async fn help_said_to(
+    store: &StorageStore,
+    job: &Job,
+    device: &Device,
+    staff_only: bool,
+    now: i64,
+) -> String {
+    match help_step(store, job, device, staff_only, now)
+        .await
+        .unwrap()
+    {
+        Step::Send(outgoing) => {
+            assert_eq!(outgoing.chat.as_deref(), Some("chat-1"));
+            assert!(!outgoing.silent);
+            format!("{}: {}", outgoing.title, outgoing.body)
+        }
+        Step::Drop(word) => format!("dropped {word}"),
+        Step::Later(at) => format!("later {}", at - now),
+    }
+}
+
+/// Who may get it is read at every send, and nothing from the chat is in it.
+#[tokio::test]
+async fn a_former_operator_gets_no_alert() {
+    let team = crate::staff_requests::tests::fixture::team().await;
+    let asked = webagent_host_core::now();
+    let now = i64::try_from(asked).unwrap();
+    team.ask("h1", asked).await;
+    let store = &team.store;
+    let on = a_device(true);
+    let said = "Helper: Someone in a chat asks for a person.";
+    for person in ["olga", "oscar"] {
+        assert_eq!(
+            help_said(store, &help_job(person, "ask", now), &on, now).await,
+            said
+        );
+    }
+    assert_eq!(
+        help_said(store, &help_job("olga", "remind", now), &on, now).await,
+        "Helper: Someone in a chat is still waiting for a person."
+    );
+    // An administrator who is neither owner nor Operator, and a plain member.
+    for person in ["admin", "vera"] {
+        assert_eq!(
+            help_said(store, &help_job(person, "ask", now), &on, now).await,
+            "dropped no_access"
+        );
+    }
+    let mut quiet = a_device(true);
+    quiet.switches.needs_you = false;
+    let oscar = help_job("oscar", "ask", now);
+    assert_eq!(help_said(store, &oscar, &quiet, now).await, "dropped off");
+    // Outside the audience the page shows no switch, so an old choice doesn't count.
+    assert_eq!(help_said_to(store, &oscar, &quiet, true, now).await, said);
+    // Oscar has the question to join in front of him.
+    presence::seen_at("oscar", "chat-1", None, now);
+    assert_eq!(help_said(store, &oscar, &on, now).await, "dropped seen");
+    team.member("oscar", "member", false).await;
+    assert_eq!(
+        help_said(store, &oscar, &on, now).await,
+        "dropped no_access"
+    );
+
+    let olga = help_job("olga", "ask", now);
+    team.help("h1", "taken", asked).await;
+    assert_eq!(help_said(store, &olga, &on, now).await, "dropped handled");
+    team.help("h2", "pending", asked).await;
+    assert_eq!(help_said(store, &olga, &on, now).await, "dropped handled");
+}
+
+/// A shown request is closed on the device once somebody took it or it ended.
+#[tokio::test]
+async fn a_shown_request_for_staff_closes_when_it_no_longer_waits() {
+    let team = crate::staff_requests::tests::fixture::team().await;
+    let asked = webagent_host_core::now();
+    let now = i64::try_from(asked).unwrap();
+    team.device("olga").await;
+    team.ask("h1", asked).await;
+    sqlx::query("UPDATE push_job SET state='sent',result='sent',done_at=?")
+        .bind(now)
+        .execute(&team.store.app_pool)
+        .await
+        .unwrap();
+    let place = vec!["needs:chat-1".to_owned()];
+    let (open, closed) = handled_places(&team.store, "d-olga", now).await.unwrap();
+    assert_eq!((open, closed), (place.clone(), Vec::new()));
+    team.help("h1", "taken", asked).await;
+    let (open, closed) = handled_places(&team.store, "d-olga", now).await.unwrap();
+    assert_eq!((open, closed), (Vec::new(), place));
 }

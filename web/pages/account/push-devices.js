@@ -4,7 +4,8 @@
 // devices. Hidden while the setting leaves this person out (GET /push: `available: false`); a
 // guest sees only that an account gets notifications, while every member does. The browser part (permission, service worker,
 // subscription, what this browser remembers) is web/push/device.js. The five switches belong to
-// the device: what it is told about.
+// the device: what it is told about. Someone who gets only the help requests of the agents they
+// work for (GET /push: `staff_only: true`) has no switches.
 import { brand } from '../../shared-assets/brand/brand.js';
 import { createConfigList, createToggleRow } from '../../components/config-rows/config-rows.js';
 import * as push from '../../push/device.js';
@@ -13,6 +14,7 @@ import { actions, button as plainButton, heading, help, item, node, rows, status
 
 const INTRO = 'Get a notification when a chat needs you or a long run ends. It shows the chat title and the first line, '
   + 'also on a locked screen, so turn it on only on a device of your own.';
+const STAFF_ONLY = 'You get a notification when someone in one of your agents\u2019 chats asks for a person.';
 const KEEPS = `It keeps working after your sign-in runs out, until someone opens ${brand.name} here without signing in as you.`;
 const SENT = 'You should have just received a notification. If not, allow notifications for this browser in your '
   + 'phone\u2019s or computer\u2019s settings.';
@@ -117,7 +119,7 @@ export function mountPushDevices(host, request, me) {
       if (turnedOn?.id === here.id) parts.push(help(turnedOn.again ? AGAIN : SENT));
       if (here.last_result) parts.push(node('p', FAILED, 'account-help'));
       const path = '/push/devices/' + encodeURIComponent(here.id);
-      parts.push(switchList(server, here, path));
+      if (!server.staff_only) parts.push(switchList(server, here, path));
       parts.push(actions(
         button('Send a test', false, () => request(path, 'PATCH', { test: true }).then(() => TESTED)),
         button('Turn off', false, () => push.turnOff(me, here.id, request).then(() => { turnedOn = null; return ''; }))));
@@ -195,7 +197,7 @@ export function mountPushDevices(host, request, me) {
     status.textContent = said;
     host.hidden = false;
     host.replaceChildren(
-      help(INTRO),
+      help(answer.staff_only ? STAFF_ONLY : INTRO),
       ...thisDevice(answer, here, subscribed),
       ...otherDevices(devices.filter((device) => device.id !== here?.id)),
       status, help(KEEPS));

@@ -1,9 +1,10 @@
-// Browser fixture: the People panel of a chat with others in it, on a phone and a computer: reading and writing between people, older pages, Remove, Leave chat, an administrator who
-// only looks, and somebody who lost their place.
+// Browser fixture: the People panel of a chat with others in it, on a phone and a computer: reading and writing between people, older pages, Remove, Leave chat, staff who
+// leave or are removed, and somebody who lost their place.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { OWNER, access, overflows, start, withChat } from './__fixtures__/shared-chat.mjs';
+import { OWNER, access, overflows, staff, start, withChat } from './__fixtures__/shared-chat.mjs';
 
+const TEAM = "The team behind Fixture can join this chat at any time. You'll see it when someone does.";
 const BO = { user_id: 'bo', display_name: 'Bo <b>Berg</b>', role: 'joined', guest: true, joined_at: 2, you: false };
 const EVE = { user_id: 'eve', display_name: 'Eve', role: 'staff', guest: false, joined_at: 3, you: false };
 const said = (seq, over = {}) => ({ seq, id: 'p' + seq, author_id: 'bo', author_name: BO.display_name, guest: true, kind: 'message', text: 'Message ' + seq, created_at: 1766740000 + seq * 60, ...over });
@@ -121,19 +122,53 @@ for (const phone of [false, true]) {
     });
   });
 
-  test(`${name}: an administrator who only looks sees the people, not their messages; one removed loses the chat`, async () => {
-    const participants = [{ ...OWNER, you: false }, BO];
-    await withChat({ phone, state: { user: 'boss', sharing: shared({ participants, access: access({ can_send: false, can_control: false, can_invite: false, can_remove: false, observer: true }) }) } }, async ({ page, server, calls, press }) => {
+  test(`${name}: staff who joined leave, private or not, and somebody removed loses the chat`, async () => {
+    const participants = [{ ...OWNER, you: false }, BO, { ...EVE, you: true }];
+    const joined = { can_control: false, can_invite: false, can_remove: false, can_leave: true };
+    await withChat({ phone, state: { user: 'eve', sharing: shared({ participants, access: access(joined), staff: staff({ can_ask: false }) }) } }, async ({ page, server, calls, press, shot }) => {
       await press(page.getByRole('button', { name: /^People/ }));
       const panel = page.getByRole('dialog', { name: 'People' });
-      await panel.getByText('In this chat (2)').waitFor();
-      assert.equal(await panel.locator('.people-talk').isVisible(), false);
-      assert.equal(calls.some((call) => call.path.endsWith('/people-messages')), false);
+      await panel.getByText('In this chat (3)').waitFor();
+      assert.equal(await panel.getByText(TEAM).isVisible(), false, 'staff know who they are');
+      const leave = panel.getByRole('button', { name: 'Leave chat' });
+      const ask = page.getByRole('dialog', { name: 'Leave this chat?' });
+      for (const [secret, text] of [[false, 'You can join again from the Members page.'], [true, 'If nobody else from the team is here, the help request closes and the chat becomes private again.']]) {
+        server.sharing.staff = staff({ can_ask: false, private: secret });
+        await leave.scrollIntoViewIfNeeded();
+        await press(leave);
+        await ask.getByText(text).waitFor();
+        await shot(`staff-leave-${secret ? 'private' : 'reviewable'}`);
+        await press(ask.getByRole('button', { name: 'Cancel' }));
+        await ask.waitFor({ state: 'detached' });
+      }
+      assert.equal(calls.some((call) => call.method === 'DELETE'), false);
       server.gone = true;
       await page.evaluate(() => document.querySelector('#chat-panel').chatPeople.refresh().catch(() => {}));
       await page.getByText('You’re no longer in this chat.').waitFor();
       await panel.waitFor({ state: 'detached' });
       await page.getByText('It ships on Monday.').waitFor({ state: 'detached' });
+      assert.equal(await page.locator('.staff-card').count(), 0);
+    });
+  });
+
+  test(`${name}: the owner removes staff, and the whole team is out`, async () => {
+    const people = [said(1, { kind: 'line', event: 'joined', text: 'Eve from the team joined.' })];
+    await withChat({ phone, state: { people, sharing: shared({ staff: staff() }) } }, async ({ page, server, press, shot }) => {
+      await press(page.getByRole('button', { name: /^People/ }));
+      const panel = page.getByRole('dialog', { name: 'People' });
+      await panel.locator('.people-line').getByText('Eve from the team joined.', { exact: true }).waitFor();
+      await panel.getByText(TEAM).waitFor();
+      const removal = panel.getByRole('button', { name: 'Remove Eve' });
+      await removal.scrollIntoViewIfNeeded();
+      await shot('people-staff');
+      await press(removal);
+      const ask = page.getByRole('dialog', { name: 'Remove Eve?' });
+      await ask.getByText('The whole team loses access to this chat. They can\'t come back unless you ask for help again.').waitFor();
+      await shot('people-remove-staff');
+      server.sharing.staff = staff({ closed: true });
+      await press(ask.getByRole('button', { name: 'Remove' }));
+      await panel.getByText('In this chat (2)').waitFor();
+      assert.equal(await panel.getByText(TEAM).isVisible(), false, 'no longer true');
     });
   });
 }

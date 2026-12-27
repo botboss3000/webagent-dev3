@@ -205,11 +205,11 @@ async function requestedSession(newest = false, only = '') {
     if (id) {
       // Only the row (title, agent): the history is read once, when the chat attaches.
       const data = await api('/sessions/' + encodeURIComponent(id) + '?view=summary').catch((error) => {
-        // A deleted chat, or another account's: say so rather than open the newest one.
+        // A deleted chat, or another account's: say so, or offer staff to join, rather than open the newest one.
         if (error.status === 403 || error.status === 404) return null;
         throw error;
       });
-      return data ? { ...(data.session || {}), id } : { unavailable: true };
+      return data ? { ...(data.session || {}), id } : { unavailable: true, id };
     }
   } catch (error) {
     console.warn('chat: the linked session could not open', error);
@@ -456,7 +456,6 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       agentId,
       current: host.dataset.session,
       trigger: event.target,
-      actions: host.shareControls,
       request: transport?.request,
       agents: startAgent ? () => request('/models/agents') : null,
       startAgent,
@@ -488,8 +487,9 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   if (opening) void attach(opening);
   else if (transport?.connect !== false && !skipOpenSession) void requestedSession(!transport, mountAgent === window.__webagentChatAgent ? mountAgent : '').then((session) => {
     if (session?.unavailable) {
-      void import('../shell/open-chat.js').then(({ showUnavailable }) => showUnavailable(host));
       announceColours();
+      void import('../shell/open-chat.js').then(({ openRefused }) => openRefused(host, session.id))
+        .catch((error) => console.warn('chat: the linked session could not open', error));
     } else if (session?.agent_id && session.agent_id !== agentId) {
       // Another agent's session: that agent's own name and avatar are read for its chat.
       void mountChat(host, mount, session.agent_id, transport, session);

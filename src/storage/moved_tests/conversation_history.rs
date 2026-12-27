@@ -763,7 +763,7 @@ mod tests {
         source["conversation_privacy"] = json!("private");
         store.put("session:s", &source).await.unwrap();
         let request = request(&store, "assistant:r1", "fork").await;
-        let child = json!({"id":"child","title":"Fork","agent_id":"shared_default","checkpoint_input":[],"checkpoint_through":0,"conversation_privacy":"operator_reviewable","operator_joined":{"operator":true}});
+        let child = json!({"id":"child","title":"Fork","agent_id":"shared_default","checkpoint_input":[],"checkpoint_through":0,"conversation_privacy":"operator_reviewable","operator_joined":{"operator":true},"staff_closed":true});
         let result = saved(
             store
                 .conversation_history(
@@ -778,6 +778,7 @@ mod tests {
         let forked = store.get("session:child").await.unwrap().unwrap();
         assert_eq!(forked["conversation_privacy"], "private");
         assert!(forked.get("operator_joined").is_none());
+        assert!(forked.get("staff_closed").is_none());
         assert_eq!(
             store.get("attachment_quota").await.unwrap().unwrap()["bytes"],
             38

@@ -132,6 +132,73 @@
       "min": 100,
       "max": 20000,
       "bounds": "validator"
+    },
+    {
+      "id": "chat.shared_chats.help_open_days",
+      "description": "Days a request for help from the team behind an agent stays open when nobody joins; also how long after the last message a chat opened for it becomes private again.",
+      "type": "integer",
+      "pointer": "/help_open_days",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "keep help requests open for 3 days",
+        "close unanswered help requests after two weeks"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "days",
+      "min": 1,
+      "max": 30,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.shared_chats.help_reminder_hours",
+      "description": "Hours after which staff are reminded once of a help request nobody took.",
+      "type": "integer",
+      "pointer": "/help_reminder_hours",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "remind staff of waiting people after 4 hours",
+        "no reminders for help requests"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "hours",
+      "min": 0,
+      "max": 719,
+      "bounds": "validator",
+      "notes": "0 sends no reminder. It must be less than the days a request stays open."
+    },
+    {
+      "id": "chat.shared_chats.help_requests_per_chat_per_day",
+      "description": "How many times a day (UTC) help may be asked for in one chat, by people and the agent together.",
+      "type": "integer",
+      "pointer": "/help_requests_per_chat_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow 10 help requests a day per chat",
+        "at most 2 help requests per chat and day"
+      ],
+      "areas": [
+        "chat",
+        "sharing",
+        "limits"
+      ],
+      "unit": "requests",
+      "min": 1,
+      "max": 50,
+      "bounds": "validator"
     }
   ],
   "excluded": {

@@ -1,5 +1,5 @@
-// A real chat mount against a stand-in server for one chat with others in it: the Share and People
-// panels and the names on messages are tested on it. `server` holds what the server knows and is
+// A real chat mount against a stand-in server for one chat with others in it: the Share, Request help
+// and People panels, what the chat says about staff and the names on messages are tested on it. `server` holds what the server knows and is
 // changed by the page's own requests; `fail[path end]` makes the next such request
 // answer that status, or `[status, body]`.
 import { createServer } from 'node:http';
@@ -13,12 +13,12 @@ const plain = { left: [], center: [], right: [] };
 const elev = { style: 'flat', fill: 'elev', border: 'hairline', elevation: 4 };
 const CONFIG = {
   'chat-shell': { surface: { style: 'plain' }, widths: {} },
-  'chat-header': { controls: { 'session-title': { surface: elev }, share: {}, people: {} }, rows: [{ ...plain, right: ['session-title'] }, { ...plain, right: ['share', 'people'] }, plain] },
+  'chat-header': { controls: { 'session-title': { surface: elev }, share: {}, 'request-help': {}, people: {} }, rows: [{ ...plain, right: ['session-title'] }, { ...plain, right: ['share', 'request-help', 'people'] }, plain] },
   'chat-footer': { surface: elev, controls: { input: { placeholder: 'Send a message', enter_behavior: 'auto' } }, idle: { rows: { 1: { left: [], center: ['input'], right: ['send'] } } } },
   'chat-messages': { padding_top_px: 110, padding_bottom_px: 16, user: { surface: { style: 'plain', fill: 'tint' }, tail: true }, agent: { surface: { style: 'plain' } }, kinds: {}, gutters: {} },
 };
 const SHEETS = ['shell/tokens', 'shell/shell', 'components/list/list', 'components/config-controls/config-controls', 'components/button/button', 'components/confirm-dialog/confirm-dialog', 'chat/chat',
-  'chat/header/header', 'chat/controls/session-title/session-title', 'components/shelf/shelf', 'chat/session/shelf', 'chat/controls/session-dropdown/row', 'chat/composer/composer', 'chat/controls/input/input', 'components/control-box/control-box'];
+  'chat/header/header', 'chat/controls/session-title/session-title', 'components/shelf/shelf', 'chat/session/shelf', 'chat/controls/session-dropdown/row', 'chat/composer/composer', 'chat/composer-above', 'chat/panels/panels', 'chat/controls/input/input', 'components/control-box/control-box'];
 const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 ${SHEETS.map((name) => `<link rel="stylesheet" href="/web/${name}.css">`).join('')}
 <body style="margin:0;background:var(--bg-0);color:var(--fg-1);font-family:sans-serif"><div id="chat-panel" style="position:fixed;inset:0;width:100%;display:flex;flex-direction:column"></div>
@@ -27,7 +27,9 @@ ${SHEETS.map((name) => `<link rel="stylesheet" href="/web/${name}.css">`).join('
 addEventListener('popstate', () => consumeBack()); answerBack(); window.mountChat = mountChat; window.ready = true;</script>`;
 
 export const OWNER = { user_id: 'ann', display_name: 'Ann', role: 'owner', guest: false, joined_at: 1, you: true };
-export const access = (over = {}) => ({ can_send: true, can_control: true, can_invite: true, can_leave: false, can_remove: true, can_give_whole_history: true, observer: false, ...over });
+export const access = (over = {}) => ({ can_send: true, can_control: true, can_invite: true, can_leave: false, can_remove: true, can_give_whole_history: true, ...over });
+/** What `/sharing` says about the agent's team; at first the owner can ask and staff may join. */
+export const staff = (over = {}) => ({ available: true, may_join: false, closed: false, private: false, can_ask: true, may_open: true, can_close: true, open_days: 7, ...over });
 
 /** What the stand-in server holds at first: Ann's chat, nobody else in it. */
 export const start = (over = {}) => ({
@@ -40,8 +42,8 @@ export const start = (over = {}) => ({
   ...over,
 });
 
-/** Runs `run({page, server, calls, fail, notify, shot, base, press})` on a phone (touch, 360x740) or a computer (1200x800). */
-export async function withChat({ phone, light = false, state = {}, share = false }, run) {
+/** Runs `run({page, server, calls, fail, notify, shot, base, press})` on a phone (touch, 360x740 or another `width`) or a computer (1200x800). */
+export async function withChat({ phone, width = 360, reducedMotion = 'no-preference', light = false, state = {}, share = false }, run) {
   const server = start(state);
   const calls = [];
   const fail = {};
@@ -53,6 +55,12 @@ export async function withChat({ phone, light = false, state = {}, share = false
     for (const [end, status] of Object.entries(fail)) if (`${method} ${at}`.endsWith(end)) { delete fail[end]; return Array.isArray(status) ? status : [status, { error: 'Refused' }]; }
     if (at === '/auth/me') return [200, { user_id: server.user, is_admin: false, csrf_token: 'x' }];
     if (at === '/models/agents') return [200, { agents: [{ id: 'a', name: 'Fixture' }] }];
+    // Another chat, closed to this reader until they join it: `server.other` is `{ id, offer, refuse }`.
+    const other = server.other && new RegExp(`^/sessions/${server.other.id}(/.*)?$`).exec(at);
+    if (other && other[1] === '/join' && method === 'POST' && server.other.refuse) return server.other.refuse;
+    if (other && other[1] === '/join' && server.other.offer) { if (method === 'POST') server.other.joined = true; return [200, method === 'POST' ? { joined: true, already: false } : server.other.offer]; }
+    if (other && !server.other.joined) return [404, { error: 'Session not found' }];
+    if (other) return [200, other[1] ? {} : { session: { id: server.other.id, agent_id: 'a', title: 'Refund', history_revision: 1 }, messages: [{ id: 'o1', seq: 1, role: 'user', content: 'Where is my refund?', created_at: 1766740000 }], first_seq: 1, last_seq: 1, history_revision: 1, runs: [], components: [] }];
     const tail = /^\/sessions\/s1(\/.*)?$/.exec(at)?.[1];
     if (tail === undefined && at !== '/sessions/s1') return [200, at.startsWith('/sessions') ? { sessions: [], flags: [], total: 0 } : {}];
     if (server.gone) return [404, { error: 'Session not found' }];
@@ -65,6 +73,18 @@ export async function withChat({ phone, light = false, state = {}, share = false
       return [200, { id: link.id, token: `made-${link.id}`, expires_at: link.expires_at, max_joins: link.max_joins, whole_history: link.whole_history }];
     }
     const invitation = /^\/invitations\/([^/]+)(\/link)?$/.exec(tail);
+    if (tail === '/help' && method === 'POST') {
+      if ((sharing.staff.private || sharing.staff.closed) && body.open !== true) return [409, { error: 'Refused', code: 'needs_consent' }];
+      sharing.staff = { ...sharing.staff, closed: false };
+      sharing.help = { id: 'h1', status: 'pending', requested_by: server.user, requested_at: 1766745000, opened_private: sharing.staff.private, taken_by: null, taken_at: null };
+      return [200, { help: sharing.help }];
+    }
+    if (tail === '/help/answer' || tail === '/help') {
+      if (body.request_id !== sharing.help.id) return [409, { error: 'Refused', code: 'changed' }];
+      const status = method === 'POST' ? (body.allow ? 'pending' : 'cancelled') : sharing.help.status === 'taken' ? 'closed' : 'cancelled';
+      sharing.help = { ...sharing.help, status, requested_at: 1766745000 };
+      return [200, { help: sharing.help }];
+    }
     if (invitation?.[2]) return [200, { token: `again-${invitation[1]}` }];
     if (invitation && method === 'DELETE') { sharing.invitations = sharing.invitations.map((link) => (link.id === invitation[1] ? { ...link, state: 'off' } : link)); return [200, {}]; }
     if (tail === '/people-invite') { sharing.people = { ...sharing.people, joined_can_invite: body.allowed, revision: sharing.people.revision + 1 }; return [200, { allowed: body.allowed, revision: sharing.people.revision }]; }
@@ -117,7 +137,7 @@ export async function withChat({ phone, light = false, state = {}, share = false
   try {
     const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
     browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
-    const context = await browser.newContext({ ...(phone ? { viewport: { width: 360, height: 740 }, hasTouch: true, isMobile: true } : { viewport: { width: 1200, height: 800 } }), permissions: ['clipboard-read', 'clipboard-write'] });
+    const context = await browser.newContext({ reducedMotion, ...(phone ? { viewport: { width, height: 740 }, hasTouch: true, isMobile: true } : { viewport: { width: 1200, height: 800 } }), permissions: ['clipboard-read', 'clipboard-write'] });
     const page = await context.newPage();
     page.setDefaultTimeout(8000);
     const errors = [];
@@ -138,7 +158,7 @@ export async function withChat({ phone, light = false, state = {}, share = false
     }, phone ? 'mobile' : 'desktop');
     await page.waitForFunction(() => document.querySelector('#chat-panel').chatPeople?.data);
     /** Tells the page over the stream that the chat's people or taken-back messages changed, as the server does. */
-    const notify = (withdrawn = null) => { count(); for (const stream of streams) stream.write(`event: session_updated\ndata: ${JSON.stringify({ session: { id: 's1', history_revision: 1 }, people: server.sharing.people, withdrawn })}\n\n`); };
+    const notify = (withdrawn = null) => { count(); for (const stream of streams) stream.write(`event: session_updated\ndata: ${JSON.stringify({ session: { id: 's1', history_revision: 1 }, people: server.sharing.people, withdrawn, help: { id: server.sharing.help.id, status: server.sharing.help.status } })}\n\n`); };
     /** Pictures in both themes when SHOTS names a folder, taken once the panel has slid in. */
     const shot = async (label) => {
       if (!process.env.SHOTS) return;

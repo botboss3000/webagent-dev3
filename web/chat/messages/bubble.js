@@ -77,10 +77,8 @@ export function createBubbleRow(message, { spec, how, paintSurface, host, people
   fillBubble(bubble, role, text);
   const surface = host.closest('[data-session]');
   appendAttachments(bubble, message.attachments, surface?.dataset.session, surface?.resolveAsset);
-  if (how.label !== false && (kind === 'agent_message' || kind === 'operator')) {
-    const name = kind === 'operator'
-      ? writerName(message, { ...people?.people?.[message.author_id], staff: true })
-      : message.author_name || 'Message from another agent';
+  if (how.label !== false && kind === 'agent_message') {
+    const name = message.author_name || 'Message from another agent';
     bubble.prepend(Object.assign(document.createElement('span'), { className: 'notice-label', textContent: name }));
   }
   // Above the bubble, where one's own message has nothing.

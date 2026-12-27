@@ -36,8 +36,7 @@ pub fn plane_for(key: &str) -> Plane {
         Plane::Models
     } else if key.starts_with("agent:") || key.starts_with("agent_abilities:") {
         Plane::Agent
-    } else if key == "migration:conversation_privacy_v1"
-        || key.starts_with("module_state:")
+    } else if key.starts_with("module_state:")
         || key.starts_with("core_source_control:")
         || key.starts_with("core_vault:")
         || key.starts_with("receipt:core_vault:")

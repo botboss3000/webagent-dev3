@@ -26,7 +26,6 @@ export function createAccess(composer, surface) {
     refresh() { applied = null; apply(); },
     canSend: () => can('can_send'),
     canControl: () => can('can_control'),
-    operatorReply: () => access?.operator_reply === true,
     canManageQueue: () => can('can_manage_queue') && can('can_control'),
   };
 }

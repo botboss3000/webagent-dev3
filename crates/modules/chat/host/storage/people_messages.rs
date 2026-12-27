@@ -17,8 +17,9 @@ pub(crate) struct NewRow<'a> {
     pub(crate) author: &'a str,
     /// `message` or `line`.
     pub(crate) kind: &'a str,
-    /// `{"name","text"}` of a message, `{"name","event"}` of a line, with `"guest": true` when a
-    /// guest wrote it or it is about one; always stored sealed.
+    /// `{"name","text"}` of a message, `{"name","event"}` of a line (with its `"text"` when it
+    /// is about staff), with `"guest": true` when a guest wrote it or it is about one; always
+    /// stored sealed.
     pub(crate) body: &'a Value,
     pub(crate) created_at: i64,
 }
@@ -194,6 +195,10 @@ fn shown_row(store: &Store, (seq, id, author, kind, body, at): &Stored) -> Resul
     });
     let field = if kind == LINE { "event" } else { "text" };
     row[field] = body[field].clone();
+    // A line about staff says it in its own words.
+    if kind == LINE && body["text"].is_string() {
+        row["text"] = body["text"].clone();
+    }
     Ok(row)
 }
 

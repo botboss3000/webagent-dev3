@@ -704,7 +704,6 @@ mod independent_runtime_io {
                 agent_id: AGENT.into(),
                 actor: requester.into(),
                 session: sid.into(),
-                can_write: value["writer"] == requester,
                 authority,
             })
         }

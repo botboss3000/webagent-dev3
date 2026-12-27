@@ -117,6 +117,8 @@ export function buildApprovalCard({approval,run,active,agentId,expanded=new Set(
   if(active?.id===run.id&&run.can_stop!==false)actions.push({label:'Cancel run',kind:'neutral',run:pending(cancel)});
   const named=input==null?' '+(approval.name||'a tool call'):'';
   node=card({title:plan?'Start this plan':toAuto?'Switch to Auto mode':Array.isArray(approval.automation_tools)?'Approve this automation':approval.messaging_binding?'Approve agent message':approval.repeat_of ? 'Run this again?' : approval.new_intent_confirmation ? 'Next action after '+approval.separate_from : approval.guard_hold ? 'Did you ask for this?' : 'Need approval:'+named,details:toAuto||input==null?undefined:{toggle,body:details},actions});
+  // A staff member's request in somebody else's chat names who asks (the server's text).
+  if(typeof approval.asked_by==='string'){const text=document.createElement('p');text.textContent=approval.asked_by;node.insertBefore(text,node.lastChild);}
   // The tool's repeat warning tells the user what approving may duplicate.
   if(approval.repeat_of&&typeof approval.repeat_warning==='string'){const text=document.createElement('p');text.textContent=approval.repeat_warning;node.insertBefore(text,node.lastChild);}
   // The agent's reason for repeating: required for high-risk repeats.

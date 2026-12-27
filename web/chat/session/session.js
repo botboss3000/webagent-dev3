@@ -16,7 +16,7 @@ import { mountDictation } from './dictation.js';
 import { createHistorySync } from '../transcript/history-sync.js';
 import { createKeys } from './keys.js';
 import { createAccess } from './access.js';
-import { sendWithRetry, postMessage, transient } from './send.js';
+import { sendWithRetry, transient } from './send.js';
 import { mountFollowups } from './followups.js';
 import { mountOutsideChat } from './outside-chat.js';
 import { mountServerNotices } from './server-notices.js';
@@ -28,7 +28,7 @@ import { createRunCache } from '../gutter/run-cache.js';
 import { mountIdlePause } from './idle.js';
 import { linkBrowserExtension } from './browser-link.js';
 import { loadSessionConfig } from './session-config.js';
-import { mountSharedChat } from '../sharing/sharing.js';
+import { mountStaffNotices } from '../sharing/staff-notices.js';
 import { createPeopleState, readersView, showHeaderButtons, watchComposerHint } from '../sharing/people-state.js';
 import { addSharingStyles } from '../sharing/panel-frame.js';
 import { forgetConversation } from '../core/conversation-cache.js';
@@ -93,6 +93,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const request = transport.request || api;
   // Focus at the start of opening: the composer takes focus afterwards only if it has not moved.
   const focusSource = document.activeElement;
+  // The same chat attached again (a look that changed, a woken tab) is not opened again.
+  const opened = Boolean(chosen?.id) && surface.chatOpened !== chosen.id;
+  surface.chatOpened = chosen?.id || '';
   const transcript = surface.querySelector('#chat-messages');
   const composer = surface.querySelector('#composer');
   if (!transcript?.showTranscript || !composer) return () => {};
@@ -189,20 +192,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     surface, band: progress.band, list: transcript.querySelector('#chat-messages-inner') || transcript,
     sessionId: session.id, client, request, refresh: () => progress.poll(), transcript,
   });
-  // Who is in the open session, for the header's Share and People buttons and their panels, Request
-  // help, the status line in the band, the names on the messages and the composer's hint.
+  // Who is in the open session, for the header's Share, Request help and People buttons and their
+  // panels, what is said about staff, the names on the messages and the composer's hint.
   addSharingStyles();
   // Sharing needs the signed-in browser; the embed widget has none of it.
   const people = transport.request ? null : createPeopleState({ client });
-  const sharing = !people ? { controls: {}, destroy() {} } : mountSharedChat({
-    statusHost: progress.band, client, people,
-    guard: (fn) => async (...args) => { try { return await fn(...args); } catch (error) { console.warn('chat:', error.message); } },
-  });
-  const shareSlot = document.createElement('span');
-  shareSlot.className = 'chat-share-controls';
-  shareSlot.append(...Object.values(sharing.controls));
-  // The shelf shows Request help for the open session.
-  surface.shareControls = shareSlot;
   surface.chatPeople = people;
   const hint = watchComposerHint(composer);
   let known = false;
@@ -216,6 +210,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     else if (known && people.session) losePlace();
   });
   void people?.open(session.id).catch(() => {});
+  const closeStaffNotices = people ? mountStaffNotices({ surface, band: progress.band, client, people, user: me.user_id || me.user || '', opened }) : () => {};
   const dictation = mountDictation({ composer, sessionId: session.id, client, note: (message) => progress.note(message), onActive: (on) => awake.hold(on) });
   const keys = createKeys();
   const note = (message) => progress.note(message);
@@ -234,7 +229,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   }
   // Declared before the awaits below: the details panel's sendText can use it at once.
   // Every message carries this browser's time zone for its run only (never stored on an account).
-  const post = (body) => postMessage(client, access, session.id,
+  const post = (body) => client.send(session.id,
     { ...body, time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone || undefined });
   const notices = mountServerNotices({ band: progress.band, request, getAgentId: () => session.agent_id || agentId });
   const appView = createAppView({ me, sessionId: session.id, panels, composer, note, signIn, navigate: !transport.request });
@@ -331,8 +326,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
       paintedLook(data);
     },
     (item) => { transcript.addMessage(item); followups.paint(); outside.paint(); progress.paint(); details.published(item); return true; },
-    (summary, inChat, withdrawn) => {
-      people?.noticed(inChat);
+    (summary, inChat, withdrawn, help) => {
+      people?.noticed(inChat, help);
       transcript.setWithdrawn?.(withdrawn);
       history.changed(summary);
       progress.statusSaved(summary);
@@ -393,11 +388,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     }
     if (!access.canSend()) { showRefused(Error('You can only read this conversation.')); return; }
     // "/compact [focus]" folds earlier context through its own endpoint; it is never sent to the agent.
-    // A joined staff member's reply (#431) is plain text: no commands, no page context, no run.
-    const operator = access.operatorReply();
-    // Refused here, before the composer clears: the text and files stay, and nothing is retried.
-    if (operator && attachments.count()) { showRefused(Error('Operator replies support text only')); return; }
-    const compact = !operator && /^\/compact(?:\s+(.*))?$/is.exec(typed);
+    const compact = /^\/compact(?:\s+(.*))?$/is.exec(typed);
     if (compact && !attachments.count()) {
       const focus = (compact[1] || '').trim();
       field.value = '';
@@ -423,9 +414,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     field.value = '';
     field.dispatchEvent(new Event('input', { bubbles: true }));
     try {
-      const sent = await deliver(typed, ids, operator);
+      const sent = await deliver(typed, ids);
       attachments.committed(ids);
-      if (operator) progress.note('');
       return sent;
     } catch (error) {
       // Nothing was sent: the text goes back so it is not lost, and the reason stays on screen.
@@ -448,9 +438,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // again reuses its id, so the server recognises it instead of posting it twice.
   let unanswered = null;
   // Sends one message to the session and shows it is on its way; throws when it was not sent.
-  async function deliver(typed, ids, operator = false) {
+  async function deliver(typed, ids) {
     // Page context the embedding website passed (setElementContext) rides along, marked untrusted.
-    const context = operator ? '' : surface.elementContext || '';
+    const context = surface.elementContext || '';
     const text = typed + (context ? '\n\n[Untrusted page context selected by user]\n' + context : '');
     // The next user row to arrive is this message: it flies in from the composer (transcript-anchor.js).
     transcript.armSend?.();
@@ -470,9 +460,9 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   }
 
   // Sends a clicked suggestion (the run-activity control) as it reads; the text and files waiting
-  // in the composer stay there. A joined staff member's reply starts no run, so it offers none.
+  // in the composer stay there.
   async function sendSuggestion(prompt) {
-    if (!access.canSend() || access.operatorReply()) return;
+    if (!access.canSend()) return;
     panels.clearSendError();
     try { await deliver(prompt, []); }
     catch (error) {
@@ -562,12 +552,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     dictation.destroy();
     attachments.destroy();
     people?.destroy();
-    sharing.destroy();
+    closeStaffNotices();
     hint.destroy();
     transcript.setPeople?.(null);
     surface.chatPeople = null;
-    shareSlot.remove();
-    if (surface.shareControls === shareSlot) surface.shareControls = null;
     awake.destroy();
     panels.destroy();
     progress.destroy();

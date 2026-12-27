@@ -3,6 +3,8 @@
 mod people_messages;
 #[path = "../../crates/modules/chat/host/api/shared_chat.rs"]
 pub(crate) mod shared_chat;
+#[path = "../../crates/modules/chat/host/api/shared_staff.rs"]
+pub(crate) mod shared_staff;
 use super::*;
 #[cfg(test)]
 mod access_route_tests;
@@ -699,6 +701,7 @@ pub(super) fn router(app: App) -> Router {
         .merge(agent_members::router())
         .merge(issues_admin::script_errors_router())
         .merge(self::shared_chat::router())
+        .merge(self::shared_staff::router())
         .merge(self::people_messages::router())
         .merge(admin_api)
         // Dependency scan card: administrators only, 404 to everyone else.

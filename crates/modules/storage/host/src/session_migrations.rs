@@ -1,11 +1,10 @@
 //! One-time session migrations each account plane runs when it is first opened (metadata
-//! version, archived status, pinned conversation privacy), plus the operator join that
-//! privacy allows. They need only the storage codec, so `StorageStore::for_user` runs them.
+//! version, archived status), and an agent's shared-chat policy. They need only the storage codec,
+//! so `StorageStore::for_user` runs them.
 use crate::StorageStore;
-use anyhow::{anyhow, Context, Result};
+use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sqlx::Row;
-use std::collections::HashMap;
 use webagent_chat::session::{with_session_metadata, MIGRATION_KEY};
 use webagent_chat::shared::SharedChatPolicy;
 
@@ -151,104 +150,6 @@ impl StorageStore {
             .bind(self.encode_user_record(&json!({"version":1}))?)
             .execute(&mut *tx)
             .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub async fn pin_conversation_privacy(&self) -> Result<()> {
-        if self
-            .get("migration:conversation_privacy_v1")
-            .await?
-            .is_some()
-        {
-            return Ok(());
-        }
-        let sessions = self.list("session:").await?;
-        let mut modes = HashMap::new();
-        for session in &sessions {
-            let agent = session["agent_id"].as_str().unwrap_or("shared_default");
-            if !modes.contains_key(agent) {
-                let registered: Option<String> =
-                    sqlx::query_scalar("SELECT id FROM agent_directory WHERE id=?")
-                        .bind(agent)
-                        .fetch_optional(&self.app_pool)
-                        .await?;
-                // A stopped agent's policy cannot be read: the stricter mode is kept for good.
-                let mode = if registered.is_some()
-                    && self
-                        .agent_stop(agent)
-                        .await
-                        .with_context(|| {
-                            format!("The stop mark of agent {agent} could not be read")
-                        })?
-                        .is_none()
-                {
-                    let policy = shared_chat_policy(self, agent)
-                        .await
-                        .with_context(|| format!("Agent {agent} could not be read"))?;
-                    if policy.admin_view || policy.admin_join {
-                        "operator_reviewable"
-                    } else {
-                        "private"
-                    }
-                } else {
-                    "private"
-                };
-                modes.insert(agent.to_owned(), mode);
-            }
-        }
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key='migration:conversation_privacy_v1'")
-            .execute(&mut *tx)
-            .await?;
-        for original in sessions {
-            let Some(sid) = original["id"].as_str() else {
-                continue;
-            };
-            let key = format!("session:{sid}");
-            let raw: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-                .bind(&key)
-                .fetch_optional(&mut *tx)
-                .await?;
-            let Some(raw) = raw else { continue };
-            let mut session = self.unseal(&raw)?;
-            if session.get("conversation_privacy").is_some() {
-                continue;
-            }
-            session["conversation_privacy"] =
-                json!(modes[session["agent_id"].as_str().unwrap_or("shared_default")]);
-            self.write_document(&mut tx, &key, &session).await?;
-        }
-        self.write_document(
-            &mut tx,
-            "migration:conversation_privacy_v1",
-            &json!({"version":1}),
-        )
-        .await?;
-        tx.commit().await?;
-        Ok(())
-    }
-    pub async fn operator_join(&self, sid: &str, user: &str) -> Result<()> {
-        let key = format!("session:{sid}");
-        let mut tx = self.pool.begin().await?;
-        sqlx::query("UPDATE docs SET value=value WHERE key=?")
-            .bind(&key)
-            .execute(&mut *tx)
-            .await?;
-        let raw: Vec<u8> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-            .bind(&key)
-            .fetch_one(&mut *tx)
-            .await?;
-        let mut session = self.unseal(&raw)?;
-        if session["conversation_privacy"] != "operator_reviewable" || session["status"] != "active"
-        {
-            return Err(anyhow!("Conversation is private or unavailable"));
-        }
-        if !session["operator_joined"].is_object() {
-            session["operator_joined"] = json!({});
-        }
-        session["operator_joined"][user] = json!(true);
-        self.write_document(&mut tx, &key, &session).await?;
         tx.commit().await?;
         Ok(())
     }

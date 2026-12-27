@@ -59,5 +59,8 @@ mod shared_context_tests;
 mod shared_modes_tests;
 mod shared_people_tests;
 mod shared_reader_tests;
+mod shared_staff_calls_tests;
+mod shared_staff_routes_tests;
+mod shared_staff_tests;
 mod shared_stops_tests;
 mod statement_reduction_tests;

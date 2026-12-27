@@ -215,6 +215,7 @@ GET /api/v3/sessions/{sid}/background-tasks/{task_id}
 GET /api/v3/sessions/{sid}/build-tasks
 GET /api/v3/sessions/{sid}/build-tasks/{task_id}
 GET /api/v3/sessions/{sid}/issues
+GET /api/v3/sessions/{sid}/join
 GET /api/v3/sessions/{sid}/people-messages
 GET /api/v3/sessions/{sid}/runs/{rid}/diagnostics
 GET /api/v3/sessions/{sid}/runs/{rid}/diagnostics/context/{attempt_id}
@@ -225,6 +226,7 @@ GET /api/v3/sessions/{sid}/tasks
 GET /api/v3/sessions/{sid}/tracker
 GET /api/v3/sessions/{sid}/ui-elements/{scope}/{name}
 GET /api/v3/sessions/{sid}/ui-elements/{scope}/{name}/frame
+GET /api/v3/staff-requests
 GET /api/v3/status
 GET /api/v3/storage
 GET /api/v3/storage/cleanup-policy
@@ -389,11 +391,11 @@ POST /api/v3/sessions/{sid}/build-tasks/{task_id}/cancel
 POST /api/v3/sessions/{sid}/build-tasks/{task_id}/clear
 POST /api/v3/sessions/{sid}/build-tasks/{task_id}/jobs/{job_id}/stop
 POST /api/v3/sessions/{sid}/help
+POST /api/v3/sessions/{sid}/help/answer
 POST /api/v3/sessions/{sid}/invitations
 POST /api/v3/sessions/{sid}/invitations/{id}/link
 POST /api/v3/sessions/{sid}/issue-reports/{id}
 POST /api/v3/sessions/{sid}/join
-POST /api/v3/sessions/{sid}/operator-replies
 POST /api/v3/sessions/{sid}/page-preview
 POST /api/v3/sessions/{sid}/people-messages
 POST /api/v3/sessions/{sid}/people-messages/read

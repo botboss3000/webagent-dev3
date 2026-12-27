@@ -51,6 +51,8 @@ pub(crate) use webagent_storage_host::scan::WriteMarks;
 pub(crate) mod people_messages;
 #[path = "../../crates/modules/chat/host/storage/shared_chat.rs"]
 pub(crate) mod shared_chat;
+#[path = "../../crates/modules/chat/host/storage/staff.rs"]
+pub(crate) mod staff;
 #[path = "../../crates/modules/files/host/storage/storage_limits.rs"]
 pub(crate) mod storage_limits;
 #[path = "../../crates/modules/notifications/host/user_notices.rs"]

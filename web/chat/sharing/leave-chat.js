@@ -5,11 +5,20 @@
 import { api } from '../../shell/api.js';
 import { backSettled } from '../../shell/history-back.js';
 import { confirmDialog } from '../../components/confirm-dialog/confirm-dialog.js';
+import { readerIsStaff } from './help.js';
 import { forgetConversation } from '../core/conversation-cache.js';
+
+/** What leaving means here: staff may come back by themselves, others need a link. */
+function warning(sharing) {
+  if (!readerIsStaff(sharing)) return 'You lose access and your unfinished requests stop. You need a link to come back.';
+  return sharing.staff?.private === true ? 'If nobody else from the team is here, the help request closes and the chat becomes private again.'
+    : 'You can join again from the Members page.';
+}
 
 /** Asks, then leaves the chat `id`; the question takes the look of `from`, where it was asked. Resolves false when the person stays; throws when it failed. */
 export async function leaveChat(id, from = null) {
-  if (!await confirmDialog({ title: 'Leave this chat?', text: 'You lose access and your unfinished requests stop. You need a link to come back.', approveLabel: 'Leave', danger: true, from })) return false;
+  const sharing = await api(`/sessions/${encodeURIComponent(id)}/sharing`).catch(() => null);
+  if (!await confirmDialog({ title: 'Leave this chat?', text: warning(sharing), approveLabel: 'Leave', danger: true, from })) return false;
   const me = await api('/auth/me');
   const user = me.user_id || me.user;
   await api(`/sessions/${encodeURIComponent(id)}/people/${encodeURIComponent(user)}`, 'DELETE');

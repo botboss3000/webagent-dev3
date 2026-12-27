@@ -1,7 +1,7 @@
 ---
 status: current
-summary: Browser notifications on a person's own devices (Web Push) - run events, the queue and its sender, devices, server key, encryption, routes, the browser part; releases 1 to 3 of 4 (the installed app planned)
-covers: crates/modules/notifications/src/push/*, crates/modules/notifications/push/src/*, crates/modules/notifications/src/outbox.rs, crates/modules/accounts/src/push_device_mail.rs, web/push/*.js, web/pages/account/push-devices.js, web/shell/open-chat.js, config/notifications/push.json, config/notifications/push.settings.json
+summary: Browser notifications on a person's own devices (Web Push) - run events, requests for staff, the queue and its sender, devices, server key, encryption, routes, the browser part; releases 1 to 3 of 4 (the installed app planned)
+covers: crates/modules/notifications/src/push/*, crates/modules/notifications/push/src/*, crates/modules/notifications/src/outbox.rs, crates/modules/chat/host-storage/src/help_alerts.rs, crates/modules/accounts/src/push_device_mail.rs, web/push/*.js, web/pages/account/push-devices.js, web/pages/notifications/notifications-page.js, web/shell/open-chat.js, config/notifications/push.json, config/notifications/push.settings.json
 ---
 
 # Push notifications on a person's own devices
@@ -40,7 +40,10 @@ descriptors in `push.settings.json`:
 | `audience` | `off`, `administrators`, `everyone` | `off` |
 | `finished_after_seconds` | 10 to 3600 | 60 when absent: a finished run started by the person notifies when it ran at least this long |
 
-With `off`, turning on, opening, switches and test notifications refuse (403) and `GET /push`
+Staff of any agent (its owner or an active Operator) may turn on, open, switch and test devices
+outside the audience as well, and then get only requests for staff ("When somebody asks for a
+person"). An administrator is not staff of an agent by being an administrator; the built-in agent
+belongs to the first one. With `off`, turning on, opening, switches and test notifications refuse (403) and `GET /push`
 answers `{"available": false}`; devices are kept. Whatever the audience, opening the app still
 ends another person's device in that browser, people can remove their own devices, an
 administrator can replace the server key, and the stop route answers. Like every live file,
@@ -55,11 +58,15 @@ the built-in default public address (`webagent_push::public_origin`).
 - `crates/modules/notifications/src/push/` (`webagent_notifications::push`): `settings.rs`;
   `store.rs`, the only writer of `push_device` (the accounts crate uses `end_sign_in`);
   `events.rs` (which saved run gives which event, pure); `stage.rs` (staging it with the run);
+  `help.rs` (requests for staff: staging, the relay's step, clearing, the reminder);
   `jobs.rs`, the only writer of `push_job` (queueing, taking, the last messages, the hourly
   clean-up, the wake signal); `presence.rs` (who looks at which chat, in memory);
   `decide.rs` (what a completed run means, the waiting rules and every text, pure).
 - `crates/modules/notifications/src/outbox.rs`: `stage_run` stages the push event first, and
   the relay's `commit` turns `push.*` rows into jobs instead of event-list rows.
+- `crates/modules/chat/host-storage/src/help_alerts.rs`: who is staff, whom a request alerts,
+  whether it still waits, and the hourly pass (started by `help_alerts_service` in
+  `src/access_jobs.rs`).
 - Engine (`crates/modules/engine/src/runtime`): `failure.rs` `begin_limit_wait` and
   `retry_answered` (the limit markers), `run.rs` (the daily limit's pause; `model_flag` in the
   closing status). Root `src/api/chat.rs` (a person's Resume clears `limit_wait`), the chat
@@ -70,7 +77,7 @@ the built-in default public address (`webagent_push::public_origin`).
   turn-on transaction (account and address key read first) and queued inside it.
 - `crates/modules/notifications/push` (crate `webagent-push`): `keys.rs` (server key and
   tokens), `crypto.rs` (message encryption), `address.rs` (push-address rules),
-  `send.rs` (the outgoing request), `routes.rs`, `device_name.rs`, `sender.rs` (one task per
+  `send.rs` (the outgoing request), `routes.rs`, `staff_requests.rs` (the list of waiting requests), `device_name.rs`, `sender.rs` (one task per
   push service and the hourly clean-up). It builds its own routers and starts its own tasks;
   the root only merges the routers (`src/api/mod.rs`) and calls `webagent_push::start` beside
   the mail service (`src/app.rs`), so the root compiles none of it.
@@ -106,7 +113,7 @@ clean-up).
 
 `push_job` in `db/app.db`: one waiting notification for one device. Plain columns only: the
 device, its service, the event id, the kind (`push.approval`, `push.decision`, `push.stopped`,
-`push.limited`, `push.resumed`, `push.completed`, or `ending` and `last_call` about the device
+`push.limited`, `push.resumed`, `push.completed`, `push.help`, or `ending` and `last_call` about the device
 itself), whether it is Needs you, the place, the person, the chat's owner, the chat and run
 ids, the event time, when it expires and is due, its attempts, its state (`waiting`, `sent`,
 `dropped`) and a fixed result word. Never a title or a line of text. Kept 2 days after it
@@ -120,7 +127,7 @@ device.
 
 **Title and first line are never stored by us**: read in memory during one send and encrypted
 for that one device. At the push service they wait at most until the job expires (Needs you a
-day, everything else 4 hours, continued half an hour).
+day, a request for staff until it runs out, everything else 4 hours, continued half an hour).
 
 ## Which runs notify
 
@@ -138,8 +145,8 @@ day, everything else 4 hours, continued half an hour).
 Nothing for `cancelled`, a stop by the person (`stopped_by` = `user`), `module_silent` and
 `compaction_only` runs, and a `component_pause`. An approval goes to the chat's owner, who alone
 decides it, whoever asked; everything else to the requester, else the chat's owner.
-**Known limit:** nobody outside the chat is told that an approval waits. Notices to an agent's
-owner and operators about requests from customers are planned: `docs/roadmap/staff-request-notices.md`.
+**Known limit:** nobody outside the chat is told that an approval waits. Refund requests and
+email for staff are planned: `docs/roadmap/staff-request-notices.md`.
 
 **Usage limits.** `limit_wait` names an open limit wait (`begin_limit_wait`: where a provider
 limit's resume is scheduled and where the daily limit pauses the run; `limit_waits` counts
@@ -156,6 +163,40 @@ an emitted key or any error skips the push; a push never fails the save. The sta
 of the person's devices that is on and whose switch may want it (a completed run while any of
 its possible switches is on), in the transaction that raises the account's watermark, and it
 never enters the event list. A row past its lifetime is not queued.
+
+## When somebody asks for a person
+
+A request for staff in a chat (`docs/shared-conversations.md`) alerts the agent's owner and its
+active Operators: not whoever asked, not the chat's owner, no guest, test or suspended account,
+nobody for a test account's chat, and nobody while the agent is stopped
+(`help_alerts::recipients`, worked out before the request's transaction). An administrator gets
+one only as owner or Operator of that agent.
+
+**Staging.** `help_alerts::stage` writes one `push.help` row for each of them in the transaction
+that makes the request, with ids and times only (`{owner}:help:{request}:push:ask:{person}`); a
+hidden designer chat stages none. Unlike a run's event it is written also with the audience `off`,
+and an error fails the request, because the in-app alert is made from the same row. The relay
+turns each row into the person's `help_alerts` row and a job for each of their devices with the
+Needs you switch on.
+
+**Clearing.** `session.help_taken`, `session.help_resolved` and `session.help_cancelled` remove
+everybody's alerts of that request and drop the jobs still waiting, in the relay's transaction.
+Their deduplication key is `help:{request}:{status}` (`push::help::end_key`), from which the relay
+reads the request. A notification already on the screen closes like an approval's: with the next
+message to that device, or when the app is opened there.
+
+**Sending.** Checks 1 to 5 and 13 below hold, but the audience only has to be something other
+than `off`. Instead of the chat's access the sender checks that the request still waits, that staff
+may join the chat, and that the person is staff of the agent now; then the look at the chat, the
+waiting rules and the Needs you switch. The title is the agent's name and the text "Someone in a
+chat asks for a person." or, for the reminder, "Someone in a chat is still waiting for a person.":
+no chat title, name or reason.
+
+**The hourly pass** (`help_alerts::pass`) looks at every alert and reads its request again. One
+whose time ran out (`help_open_days`) is ended as `expired` in the chat owner's database, which
+clears its alerts and tells the agent that asked; alerts whose request was taken, ended or is gone
+are removed, also those that came after their chat was deleted; a request still waiting after
+`help_reminder_hours` is reminded of once. A chat that cannot be read is left for the next pass.
 
 ## The sender
 
@@ -175,7 +216,7 @@ unless said otherwise):
 | 3 | The account generation equals the device's | the device ends `account_changed` |
 | 4 | The sign-in record exists, or simply ran out | the device ends `revoked` |
 | 5 | Subscribed with the current server key | `key` |
-| 6 | The person sees the chat as owner or participant (not observer), and its owner is unchanged | `no_access` |
+| 6 | The person sees the chat as its owner or somebody in it, staff who joined included, and its owner is unchanged | `no_access` |
 | — | The chat is not left out of the chat list (`designer_hidden`, UNLISTED) | `unlisted` |
 | 7 | The event is still true (the run gives the same key now; continued: still running, no new wait) | `handled` |
 | 8 | The person has not written in the chat since (not for Needs you) | `answered` |
@@ -210,7 +251,7 @@ that long after the person's own last message; otherwise `short`. "The model's f
 
 **Looking** (`decide::wait`, `presence`): the chat page sends `looking=<device id or 1>` with
 its refresh while it is visible, focused, on screen and touched within 3 minutes; deciding an
-approval counts too; observers never count. Looks are kept in the API's memory for 30
+approval counts too. Looks are kept in the API's memory for 30
 minutes, at most 8 devices per person (the oldest look is dropped first; the device id comes
 from the page) and 20,000 people and chats in all. A look at least 3 seconds after the event is "seen": the notification is dropped,
 except that an approval or decision still open gets one reminder 15 minutes after the event
@@ -262,15 +303,16 @@ Notifications page entry.
 All under `/api/v3`, body limit 16 KB. All but the stop route need a person's own sign-in
 (`CredentialKind::Person`, not a guest, not a test account; widgets, agent browsers and
 bearer tokens are refused) plus the normal request-token and origin checks; turning on,
-opening, switches and tests also need the audience to include the person and a public https
-address. Rows in `src/api/credential_routes.rs` and `src/api/route_guard_table.rs`. Each
+opening, switches and tests also need a public https address and the audience to include the
+person, or, unless it is `off`, the person to be staff of any agent. Rows in `src/api/credential_routes.rs` and `src/api/route_guard_table.rs`. Each
 handler reads its surroundings (settings, public address, mail settings, the push services)
 into one value and passes it on, so the route tests in `routes_tests.rs` run every rule with
 a fake push service.
 
 | Route | Does |
 |---|---|
-| `GET /push` | `{"available": false}`, or the server's public key and id, `finished_after_seconds` and the person's devices (name from the user-agent header, service, state, times, switches; never an address). A guest gets `{"available": false, "account": true}` while the audience is `everyone`, and 403 otherwise |
+| `GET /push` | `{"available": false}`, or the server's public key and id, `finished_after_seconds`, `staff_only` (true outside the audience: only requests for staff are sent) and the person's devices (name from the user-agent header, service, state, times, switches; never an address). A guest gets `{"available": false, "account": true}` while the audience is `everyone`, and 403 otherwise |
+| `GET /staff-requests` | The requests that wait for the caller as staff, whatever the audience: `{"requests": [{"session_id", "agent": {"id", "name"}, "person" (the chat owner's name or null), "requested_at", "reason"}], "count"}`, at most 100 rows. Each row is read from the request in the chat owner's database, and the caller's right to help there is checked now; one that no longer waits, cannot be joined or cannot be read is left out |
 | `POST /push/devices` | Turn on: `{"subscription": PushSubscription.toJSON(), "key_id"}`. Sends the first notification inside the request; if the push service refuses it, no device is kept. Then writes the device in one `BEGIN IMMEDIATE` transaction, only while the sign-in record exists (else 401); a refusal (sign-in gone, 10 devices) changes nothing. Another person's device at the same push address ends as `other_person`. Answers `{"state": "on", "id", "proof"}`: the browser keeps the proof value. A device new to this person, or one they removed or that ended with a revoked sign-in or an account change, is announced and dated anew: a mail to their verified address when mail is set up (`push_device_added`), queued in the same transaction as the device (a mail held back by a sending cap is logged), and an entry on their Notifications page, written by its own task once the device is on; the push to their other devices comes with release 3 |
 | `PUT /push/device` | The app was opened here: `{"id", "subscription" or null, "key_id", "proof"}`, in one `BEGIN IMMEDIATE` transaction. Refreshes the sign-in fields and `opened_at` and keeps the switches. Moving the device to a new push address needs the proof value; without it the answer is `stopped`, so the browser has to turn notifications on again, which announces and counts. A browser that holds the device's current address without a fitting proof is handed a new one. Answers `on`, `other` (another person's device holds this push address: it ends as `other_person`; a device id alone ends nothing of another person's), `resubscribe` (with the current key) or `stopped` (removed, unknown, no subscription, or a new address without proof; a device the person removed stays removed whatever id the browser names); `on` and `resubscribe` carry `proof` when a new one was handed out; `on` also carries `open` (the Needs you places sent there in the last day that are still open) and `newest` (the chat and time of the newest notification sent there). Outside the audience it only ends another person's device holding the subscription (`other`) and otherwise refuses |
 | `PATCH /push/devices/{id}` | `{"switches": {all five}}` (a missing `scheduled` stays on), or `{"test": true}` to send a test notification (`{"sent": true}`) |
@@ -423,14 +465,17 @@ in the installed iPhone app, an iPhone or iPad outside the Home Screen app, no s
 stopped (with **Turn on again**). Under "This device" are its five switches ("Needs your
 approval or an answer", "Failed or stopped", "Continued by itself after a usage limit",
 "Finished, for runs over 1 minute" with the configured length, "Reminders and scheduled
-tasks"); each change sends all five.
+tasks"); each change sends all five. Somebody outside the audience who is staff of an agent (`staff_only`)
+reads "You get a notification when someone in one of your agents' chats asks for a person." and has no switches.
 
 **Looking** (`web/push/looking.js`): the chat's refresh (`web/chat/session/progress.js`, through
 `client.poll`) adds `looking=<device id, or 1>` while the page is visible and focused, the chat
 is on screen and there was a touch, key, wheel or mouse movement within 3 minutes. It keeps its
 own listener, because the idle pause does not count mouse movement.
 
-**The Notifications page** says "News from your chats is not kept here. Chats that need you are
+**The Notifications page** starts with "People asking for help (count)" while somebody waits for the reader as staff
+(`GET /staff-requests`, read again every minute): the person, the agent, the agent's reason and **Open chat**, which asks whether to join. An entry
+goes by itself when somebody joins or the request ends; it has no "Mark read". Its count is part of the number on the menu entry. Below, the page says "News from your chats is not kept here. Chats that need you are
 marked in the chat list." with links to the chat list and to the Manage account section, and
 shows administrators **Make a new notification key** with what it does (devices get nothing
 until WebAgent is opened on them again; until then a stolen key stays usable against a

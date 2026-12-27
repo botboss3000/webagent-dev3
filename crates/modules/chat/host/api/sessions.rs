@@ -573,6 +573,14 @@ async fn prepare_session_for(
         "auto_naming":{"version":1,"stage":if supplied.is_some() {"locked"} else {"awaiting_message"}}});
     // An auditor chat records its builder chat and audit; the tree nests it and the rows route reads it.
     let mut value = value;
+    // A chat made on a website: its page cannot tell the visitor yet that staff may come in.
+    if app
+        .identity
+        .as_ref()
+        .is_some_and(|caller| caller.kind == webagent_access::identity::CredentialKind::Widget)
+    {
+        value["website"] = json!(true);
+    }
     for field in ["audit_builder_session_id", "audit_id"] {
         let text = body.get(field).and_then(Value::as_str).filter(|text| {
             !text.is_empty()
@@ -627,18 +635,16 @@ pub(crate) struct SnapshotArgs {
     pub line: Option<u8>,
     /// `looking=<device id, or 1>`: the page is visible, focused, shows this chat and was
     /// touched within three minutes. Push notifications wait or stay quiet for what the reader
-    /// sees ([`webagent_notifications::push::presence`]); an observer's look never counts.
+    /// sees ([`webagent_notifications::push::presence`]).
     pub looking: Option<String>,
 }
 /// The newest runs a snapshot carries; a cursor read sends only those written since.
 const SNAPSHOT_RUNS: usize = 100;
 /// The run projection a reader gets, the last part of a run cursor (it differs between them, and
-/// changes for the owner when someone joins): `o` a shared-chat observer, `j` someone who joined,
+/// changes for the owner when someone joins): `j` someone who joined, staff included,
 /// `s` the owner of a chat others are in, `p` the owner of any other chat.
 fn run_view(app: &App, session: &Value) -> &'static str {
-    if crate::shared_projection::observer(app) {
-        "o"
-    } else if crate::shared_chat::actor(app) != app.store.current_user_id() {
+    if crate::shared_chat::actor(app) != app.store.current_user_id() {
         "j"
     } else if chat_people::others_involved(session) {
         "s"
@@ -778,7 +784,7 @@ async fn open_panels(app: &App, id: &str, session: &Value) -> Api {
             && card["lifecycle"]["dismissed"] != true
     });
     let mut body = json!({"session":crate::shared_chat::session_row(app, id).await?,
-        "access":{"can_control":!crate::shared_projection::observer(app)},
+        "access":{"can_control":true},
         "runs":public_runs(app, waiting).await?,"components":components,
         "app_view":tools::core_app_control::projection(app, id).await?});
     if session["outside_agent"].is_object()
@@ -802,9 +808,9 @@ pub(crate) async fn snapshot_query(
     Path(id): Path<String>,
     Query(args): Query<SnapshotArgs>,
 ) -> Api {
-    // Shared mode (admission-lock R4): the snapshot only reads (plus an append-only observer
-    // audit row), so it runs alongside admissions and other snapshots; chat deletion, archive
-    // and every other exclusive writer still keep it out. No account stripe: a read needs none.
+    // Shared mode (admission-lock R4): the snapshot only reads, so it runs alongside
+    // admissions and other snapshots; chat deletion, archive and every other exclusive writer
+    // still keep it out. No account stripe: a read needs none.
     // The message cursor is read in the same read transaction as the rows it bounds.
     let _guard = app.gate.shared().await;
     let _session = app
@@ -812,16 +818,13 @@ pub(crate) async fn snapshot_query(
         .get(&key("session", &id))
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Session not found".into()))?;
-    if crate::shared_projection::observer(&app) {
-        app.store
-            .shared_observe_audit(&id, crate::shared_chat::actor(&app))
-            .await?;
-    } else if let Some(looking) = args.looking.as_deref().filter(|value| value.len() <= 64) {
+    let looking = args.looking.as_deref().filter(|value| value.len() <= 64);
+    if let Some(looking) = looking {
         let device = (looking != "1").then_some(looking);
         webagent_notifications::push::presence::seen(crate::shared_chat::actor(&app), &id, device);
     }
     // The same row the full snapshot carries as "session", after the same session lookup,
-    // access guard and observer audit, without reading the history.
+    // access guard, without reading the history.
     if args.view == SnapshotView::Summary {
         return Ok(Json(
             json!({"session":crate::shared_chat::session_row(&app, &id).await?}),
@@ -837,7 +840,7 @@ pub(crate) async fn snapshot_query(
     // Somebody who joined with the part from joining is sent nothing below it, on any read.
     let part = crate::shared_chat::sees_part(&app);
     let earliest = crate::shared_chat::earliest(&app);
-    // An older page: the same session lookup, gate and observer audit as above, and the same
+    // An older page: the same session lookup and gate as above, and the same
     // message projection as the full read below, over only the rows below `before`.
     if let Some(before) = args.before {
         if args.history_revision != Some(history_revision) {
@@ -944,8 +947,7 @@ pub(crate) async fn snapshot_query(
     // change (the push is the stream's `config_updated`).
     let agent_id = _session["agent_id"].as_str().unwrap_or("shared_default");
     let look = crate::chat_config::look(&app.store, agent_id).await?;
-    let mut body = json!({"access":{"observer":crate::shared_projection::observer(&app),"operator_reply":crate::shared_projection::observer(&app)&&_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true,
-        "can_send":!crate::shared_projection::observer(&app)||(_session["conversation_privacy"]=="operator_reviewable"&&_session["operator_joined"][crate::shared_chat::actor(&app)]==true),"can_control":!crate::shared_projection::observer(&app),"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":crate::shared_chat::session_row(&app, &id).await?,
+    let mut body = json!({"access":{"can_send":true,"can_control":true,"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id(),"agent_operator":agent_operator},"usage":usage,"session":crate::shared_chat::session_row(&app, &id).await?,
         "conversation_privacy":_session["conversation_privacy"],"messages":messages,"runs":runs,"runs_delta":runs_delta,"run_cursor":run_cursor,"run_window":run_window,"components":components,"artifacts":artifacts,"task_list":task_list,"component_revision":component_revision,"look_version":look["version"],"live_update":look["live_update"],"app_view":app_view,"last_seq":last_seq,"delta":delta.is_some(),"queue":queue["queue"],"queue_state":queue["queue_state"],"repeat_similarity":webagent_engine::gates::repeat_similarity()});
     // Only a hidden Designer session with a fresh proposal carries this key, so other snapshots stay as they were.
     if !designer_proposal.is_null() {
@@ -1098,19 +1100,12 @@ pub(crate) fn drop_notice_details(messages: &mut [Value]) {
 const FIRST_MESSAGE_PREVIEW: usize = 600;
 
 /// A session's first user message, trimmed for a preview: for a spawned sub-agent, the
-/// prompt it was started with. Only the session's own user reads it; shared-chat observers
-/// get no preview, since their transcript goes through the shared projection.
+/// prompt it was started with. Everybody in the chat reads it, from their own part of the chat.
 pub(crate) async fn first_message(State(app): State<App>, Path(id): Path<String>) -> Api {
     app.store
         .get(&key("session", &id))
         .await?
         .ok_or_else(|| ApiError(StatusCode::NOT_FOUND, "Session not found".into()))?;
-    if crate::shared_projection::observer(&app) {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "Not available in a shared chat".into(),
-        ));
-    }
     let first = app
         .store
         .first_user_message(&id, crate::shared_chat::earliest(&app))
@@ -1133,7 +1128,7 @@ pub(crate) const TREE_MAX_MEMBERS: usize = 100;
 /// The open session's sub-agent family for the More shelf, as public session rows: its root
 /// (the furthest active ancestor of the same agent) and the root's active descendants (see
 /// [`tree_members`]). Only the chat's owner gets rows, from the owner's own sessions; a
-/// participant, an observer or the embedded widget gets none. Relations come from the stored
+/// participant, staff or the embedded widget gets none. Relations come from the stored
 /// session facts, so only the rows returned are decrypted.
 pub(crate) async fn session_tree_api(
     State(app): State<App>,
@@ -1252,19 +1247,8 @@ pub(crate) struct SessionModeBody {
 }
 /// Opening a session in the app: an experimental keep-alive may ping it once before its
 /// cache times out. Recorded only for sessions keep-alive is following. The marker is a write
-/// to the owner's store, so only the chat's own people (owner, participants) may set it; an
-/// Observer (staff reviewing a visitor's chat) is refused like on every other write route.
+/// to the owner's store, so only somebody in the chat may set it.
 pub(crate) async fn session_visit(State(app): State<App>, Path(id): Path<String>) -> Api {
-    if app
-        .chat_access
-        .as_ref()
-        .is_some_and(|access| !access.can_write())
-    {
-        return Err(ApiError(
-            StatusCode::FORBIDDEN,
-            "Conversation access does not permit this action".into(),
-        ));
-    }
     if app.store.get(&key("session", &id)).await?.is_none() {
         return Err(ApiError(StatusCode::NOT_FOUND, "Session not found".into()));
     }
@@ -2583,17 +2567,6 @@ mod session_visit_tests {
             .unwrap()
     }
 
-    /// Staff reaching a visitor's chat as an Observer cannot visit-mark it; nothing is written.
-    #[tokio::test]
-    async fn an_observer_cannot_mark_a_visit() {
-        let (_root, app) = crate::runtime_tests::fixture().await;
-        let sid = followed_chat(&app).await;
-        let observer = as_access(&app, &sid, "staff-user", AccessKind::Observer);
-        let refused = session_visit(State(observer), Path(sid.clone())).await;
-        assert!(matches!(refused, Err(ApiError(StatusCode::FORBIDDEN, _))));
-        assert!(visit_marker(&app, &sid).await.is_none());
-    }
-
     /// The owner marks a visit.
     #[tokio::test]
     async fn the_owner_marks_a_visit() {
@@ -2608,16 +2581,21 @@ mod session_visit_tests {
         assert!(visit_marker(&app, &sid).await.is_some());
     }
 
-    /// A participant marks a visit.
+    /// Somebody who joined marks a visit, staff too.
     #[tokio::test]
-    async fn a_participant_marks_a_visit() {
+    async fn people_who_joined_mark_a_visit() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let sid = followed_chat(&app).await;
-        let scoped = as_access(&app, &sid, "participant-user", AccessKind::Participant);
-        let answer = session_visit(State(scoped), Path(sid.clone()))
-            .await
-            .unwrap();
-        assert_eq!(answer.0["recorded"], true);
-        assert!(visit_marker(&app, &sid).await.is_some());
+        for (user, kind) in [
+            ("participant-user", AccessKind::Participant),
+            ("staff-user", AccessKind::Staff),
+        ] {
+            let sid = followed_chat(&app).await;
+            let scoped = as_access(&app, &sid, user, kind);
+            let answer = session_visit(State(scoped), Path(sid.clone()))
+                .await
+                .unwrap();
+            assert_eq!(answer.0["recorded"], true);
+            assert!(visit_marker(&app, &sid).await.is_some());
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! request_human: ask the agent's staff to join this shared chat.
+//! request_human: ask the agent's staff to join this chat.
 use super::text;
 use crate::{Call, NativeHost};
 use anyhow::Result;
@@ -27,7 +27,34 @@ pub(super) async fn run(
     text(&help.reason, 300)?;
     let owner = host.shared_chat_owner(call.sid, actor).await?;
     let owner = host.user_store(&owner).await?;
-    let request = host.shared_help_request(&owner, call, actor).await?;
-    let output = json!({"help_request":request["status"],"note":"Staff were notified in the app. Tell the visitor a team member will join this chat; keep helping meanwhile. You are told when someone joins."});
+    let asked = host
+        .shared_help_request(&owner, call, actor, &help.reason)
+        .await?;
+    let outcome = asked["outcome"].as_str().unwrap_or_default();
+    let output = json!({"outcome":outcome,"help_request":asked["status"],"note":note(outcome)});
     Ok(json!({"status":"success","output":output}))
+}
+
+/// What the agent may truthfully tell the user after `outcome` of its request.
+fn note(outcome: &str) -> &'static str {
+    match outcome {
+        "alerted" => "Staff were alerted. Nobody has joined yet. Keep helping meanwhile, and do not promise a time.",
+        "waiting_for_user" => "Staff cannot open this chat yet. The user was asked whether staff may join, and nobody is alerted until they agree. Keep helping meanwhile.",
+        "joined" => "Staff already joined this chat for an earlier request. Nobody was alerted again.",
+        "too_many" => "Staff were not alerted: this chat has asked too many times today. Offer to leave staff a message instead.",
+        _ => "Nobody can be reached now, and nobody was alerted. Offer to leave staff a message instead.",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::note;
+
+    #[test]
+    fn only_a_sent_alert_is_reported_as_sent() {
+        assert!(note("alerted").starts_with("Staff were alerted."));
+        for outcome in ["waiting_for_user", "joined", "too_many", "no_staff", ""] {
+            assert!(!note(outcome).contains("Staff were alerted"), "{outcome}");
+        }
+    }
 }

@@ -1,5 +1,5 @@
 // The Members and access page: one row per group with its state, the two choices, the open link,
-// people and help requests, the member levels with the Visitor fields greyed under Registered, the
+// the help requests and chats staff may join, people, the member levels with the Visitor fields greyed under Registered, the
 // limits, and the built-in private agent. Phone and desktop.
 import http from 'node:http';
 import fs from 'node:fs/promises';
@@ -19,11 +19,12 @@ const server=http.createServer(async(req,res)=>{
  }catch{res.statusCode=404;res.end('missing');}
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
+CSS.push('shell/tokens.css');
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
  for(const touch of [false,true]){
   const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1200,height:900}});
-  const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
+  const page=await context.newPage();await page.clock.install();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async()=>{
    const {renderMembers}=await import('/web/pages/agent/members/page.js');
@@ -32,7 +33,7 @@ try{
     member_access:{visitor_access:false,share_link:false,conversation_privacy:'operator_reviewable'},
     capability_levels:{revision:1,order:['operator','member','visitor'],levels:{operator:level('operator','Operator'),member:level('member','Member'),visitor:level('visitor','Visitor',{daily_turns:50})}}};
    const embed={revision:5,config:{enabled:true,allowed_origins:['https://example.com'],new_guests_per_day:25}};
-   window.fixture={agent,embed,sent:[],joins:[],denied:false,sessions:[{id:'quiet',title:'Quiet chat',can_join:true,help_pending:false},{id:'help',title:'Needs staff',can_join:true,help_pending:true,help_requested_at:1793440000}]};
+   window.fixture={agent,embed,sent:[],joins:[],denied:false,list:{requests:[],chats:[],next:null},older:null,lists:[],joined:null};
    const refuse=()=>{throw Object.assign(Error('changed elsewhere'),{status:409});};
    const request=async(url,method='GET',sent)=>{
     const body=sent&&JSON.parse(JSON.stringify(sent)); // as on the wire: an emptied field is left out
@@ -44,9 +45,10 @@ try{
     if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==embed.revision)refuse();embed.config=structuredClone(body.config);embed.revision++;}return structuredClone(embed);}
     if(url==='/agents/one/capability-ladder'){if(body.expected_revision!==agent.capability_levels.revision)refuse();agent.capability_levels={...structuredClone(body.ladder),revision:body.expected_revision+1};agent.revision++;return {capability_levels:agent.capability_levels};}
     if(url==='/agents/one/members')return {capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[{user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'gone',username:'gone',capability_level_id:'visitor',relationship:'caller',access_origin:'none'}]};
-    if(url==='/agents/one/shared-sessions'){if(fixture.denied)throw Error('No access');return {sessions:fixture.sessions};}
+    if(url==='/agents/one/shared-sessions'){fixture.lists.push(url);if(fixture.denied)throw Error('No access');return structuredClone(fixture.list);}
+    if(url==='/agents/one/shared-sessions?before=c%2F1'){fixture.lists.push(url);return structuredClone(fixture.older);}
     if(url==='/agents/one/actions')return {actions:[{id:'a1',tool:'source_publish',state:'uncertain',attempt:1,critical:true,requester:'gone',session_id:'help',created_at:1793440000}]};
-    if(url==='/sessions/help/join'&&method==='POST'){fixture.joins.push(body);throw Error('fixture join stop');}
+    if(url.endsWith('/join')&&method==='POST'){fixture.joins.push(url);if(fixture.gone)throw Object.assign(Error('Not found'),{status:404});for(const row of [...fixture.list.requests,...fixture.list.chats])if(url==='/sessions/'+encodeURIComponent(row.session_id)+'/join')row.in_chat=true;return {joined:true,already:false};}
     throw Error('Unscoped route '+url);
    };
    window.remount=()=>renderMembers(document.querySelector('#host'),request,{agentId:'one'});await remount();
@@ -60,8 +62,8 @@ try{
   const detail=page.locator('.spl-detail');
 
   // Every group is a row, in this order, with its state.
-  assert.deepEqual(await page.locator('.spl-title').allTextContents(),['Who can use this agent','People','Member levels','Limits','Conversation privacy','Actions']);
-  await until('people','1 person, 1 help request');await until('actions','1 recorded');
+  assert.deepEqual(await page.locator('.spl-title').allTextContents(),['Who can use this agent','Help requests and chats','People','Member levels','Limits','Conversation privacy','Actions']);
+  await until('people','1 person');await until('actions','1 recorded');await until('chats','Nobody is waiting');
   assert.equal(await state('access').textContent(),'Registered: people with an account');
   assert.equal(await state('levels').textContent(),'Operator, Member, Visitor');
   assert.equal(await state('limits').textContent(),'Up to 50 people in 30 days, 3 at once');
@@ -142,25 +144,70 @@ try{
   await once.fill('');await once.blur();await page.waitForFunction(()=>!('max_users_at_once' in fixture.agent.member_access));
   await fits();await back();
 
-  await open('privacy');await page.getByLabel('Conversation privacy',{exact:true}).selectOption('private');
+  await open('privacy');assert.match(await detail.innerText(),/People see a short line about this when they open a chat\. While Request help is on, they can also read it there\./);
+  await page.getByLabel('Conversation privacy',{exact:true}).selectOption('private');
   await page.waitForFunction(()=>fixture.agent.member_access.conversation_privacy==='private');await back();
   assert.equal(await state('privacy').textContent(),'New conversations: private');
 
-  // People: removed entries stay hidden until asked for; help requests list only pending ones.
+  // People: removed entries stay hidden until asked for.
   await open('people');
-  const sections=page.locator('.members-section');
-  assert.deepEqual(await sections.locator('.members-section-title').allTextContents(),['All members','Help requests']);
-  assert.equal(await page.getByText('Access requests').count(),0);
-  assert.equal(await sections.first().locator('tbody tr:visible').count(),1);
-  await sections.first().getByRole('button',{name:'Show inactive (1)'}).click();
-  assert.equal(await sections.first().locator('tbody tr:visible').count(),2);
-  const help=sections.nth(1);
-  assert.equal(await help.locator('tbody tr').count(),1);
-  assert.equal(await help.locator('tbody tr a').getAttribute('href'),'/app?session_id=help');
-  await help.getByRole('button',{name:'Join'}).click();
-  await detail.getByText('Join failed: fixture join stop').waitFor();
-  assert.equal(await page.evaluate(()=>fixture.joins.length),1);
+  const sections=page.locator('.members-section:visible');
+  assert.deepEqual(await sections.locator('.members-section-title').allTextContents(),['All members']);
+  assert.equal(await sections.locator('tbody tr:visible').count(),1);
+  await sections.getByRole('button',{name:'Show inactive (1)'}).click();
+  assert.equal(await sections.locator('tbody tr:visible').count(),2);
   await fits();await back();
+
+  // Help requests and chats: the empty texts first.
+  await open('chats');
+  assert.deepEqual(await sections.locator('.members-section-title').allTextContents(),['Help requests','Chats']);
+  await detail.getByText('People waiting for someone from the team.').waitFor();await detail.getByText('Chats you can join. Everyone in a chat sees when you join.').waitFor();
+  await detail.getByText('Nobody is waiting.',{exact:true}).waitFor();
+  await detail.getByText('No chats you can join. Private chats appear here only while someone asks for help.').waitFor();
+  assert.equal(await detail.getByRole('button',{name:'Show more'}).count(),0);
+  // The minute's refresh, only while the page is on screen, brings a request and the first chats.
+  await page.evaluate(()=>{
+   const now=Math.floor(Date.now()/1000),chat=(session_id,person,days,more={})=>({session_id,person,started_at:now-days*86400,last_active_at:now-3600*days,in_chat:false,request:null,...more});
+   const asked={id:'r1',status:'pending',requested_at:now-300,reason:'<b>Refund</b> over the limit of 40 euros, the customer waits for an answer'};
+   fixture.chat=chat;
+   fixture.list={requests:[chat('help/1','Maria Holm',2,{request:asked})],chats:[chat('help/1','Maria Holm',2,{request:asked}),chat('c2','Tom',3,{in_chat:true}),chat('c3','',4)],next:'c/1'};
+   fixture.older={requests:[],chats:[chat('c4','Ines',9)],next:null};
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+  });
+  const reads=()=>page.evaluate(()=>fixture.lists.length),before=await reads();
+  await page.clock.runFor(61000);assert.equal(await reads(),before,'not read while hidden');
+  await page.evaluate(()=>{delete document.hidden;});await page.clock.runFor(61000);
+  const requests=sections.first().locator('.staff-chat'),chats=sections.nth(1).locator('.staff-chat');
+  await requests.first().waitFor();
+  assert.match(await requests.innerText(),/Maria Holm\s+asked \dm ago\s+Reason: <b>Refund<\/b> over the limit/);assert.equal(await detail.locator('.staff-chat b').count(),0);
+  assert.deepEqual(await chats.locator('strong').allTextContents(),['Maria Holm','Tom','Someone']);
+  assert.match(await chats.nth(1).innerText(),/started .+, last active \dh ago\s+You're in this chat\s+Open chat/);
+  assert.deepEqual(await chats.getByRole('button').allTextContents(),['Join chat','Open chat','Join chat']);
+  assert.equal(await sections.nth(1).locator('.members-empty').isHidden(),true);
+  // On a phone each row is a card with the button under the text; beside it on a computer.
+  const [words,button]=[await requests.locator('.staff-chat-text').boundingBox(),await requests.getByRole('button').boundingBox()];
+  if(touch){assert.ok(button.y>=words.y+words.height);assert.ok(button.height>=44);}else assert.ok(button.x>=words.x+words.width);
+  await fits();
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/members-'+(touch?'phone':'desktop')+'.png',fullPage:true});
+  // Show more adds the older chats once, and they stay at the next refresh; a closed one goes.
+  await detail.getByRole('button',{name:'Show more'}).click();await chats.nth(3).waitFor();
+  assert.equal(await detail.getByRole('button',{name:'Show more'}).count(),0);
+  await page.evaluate(()=>{fixture.list.chats=fixture.list.chats.filter(chat=>chat.session_id!=='c2');fixture.list.chats.unshift(fixture.chat('c0','New one',0));});
+  await page.clock.runFor(61000);await chats.getByText('New one').waitFor();
+  assert.deepEqual(await chats.locator('strong').allTextContents(),['New one','Maria Holm','Someone','Ines']);
+  // Join chat joins and opens it, with no second question; the row then offers to open it.
+  await requests.getByRole('button',{name:'Join chat with Maria Holm'}).click();
+  await page.waitForFunction(()=>window.__webagentOpenSession==='help/1');
+  assert.deepEqual(await page.evaluate(()=>[fixture.joins,fixture.sent.at(-1).body]),[['/sessions/help%2F1/join'],{}]);
+  await requests.getByRole('button',{name:'Open chat with Maria Holm'}).click();
+  assert.equal(await page.evaluate(()=>fixture.joins.length),1,'opening does not join again');
+  // A chat that closed meanwhile says so, and the list is read again.
+  await page.evaluate(()=>{fixture.gone=true;window.__webagentOpenSession=null;fixture.list={requests:[],chats:[],next:null};});
+  await chats.filter({hasText:'Someone'}).getByRole('button').click();
+  await detail.getByText('This chat can\'t be joined any more.').waitFor();
+  assert.equal(await chats.count(),0);assert.equal(await page.evaluate(()=>window.__webagentOpenSession),null);
+  await page.evaluate(()=>{location.hash='';});
+  await fits();await back();assert.equal(await state('chats').textContent(),'Nobody is waiting');
 
   // Operators read everyone's actions without being able to settle them.
   await open('actions');
@@ -170,12 +217,12 @@ try{
 
   // A plan without visitors through a link: the switch cannot be turned on, visitors stay possible.
   await page.evaluate(async()=>{fixture.denied=true;fixture.agent.owner_limits.public_visitors=false;fixture.agent.member_access.share_link=false;await remount();});
-  await until('people','1 person');
+  await until('people','1 person');await until('chats','Unavailable');
   await open('access');
   assert.equal(await detail.locator('input.conn-toggle').isDisabled(),true);
   assert.equal(await page.getByRole('radio',{name:/^Visitors/}).isDisabled(),false);
   assert.match(await detail.innerText(),/plan does not include visitors through a link/);await back();
-  await open('people');await detail.getByText('Help requests unavailable: No access').waitFor();await back();
+  await open('chats');await detail.getByText('Help requests and chats unavailable: No access').waitFor();await back();
 
   // Without manage rights everything is shown and nothing can be changed.
   await page.evaluate(async()=>{fixture.agent.can_manage=false;await remount();});

@@ -3760,6 +3760,22 @@ body.light-mode .members-policy-opt-label { color: var(--fg-1); }
 }
 .members-actions { text-align: right; white-space: nowrap; }
 
+/* Members and access, "Help requests and chats": one card per chat, the button under the text on a phone */
+.staff-chats { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.staff-chats-hint { margin: 0 0 8px; color: var(--fg-2); font-size: 13px; line-height: 1.45; }
+.staff-chats-status:empty { display: none; }
+.staff-chat { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 10px 12px; border: var(--border-width) solid var(--border); border-radius: 8px; background: var(--bg-elev); }
+.staff-chat-text { display: grid; gap: 2px; min-width: 0; color: var(--fg-2); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.staff-chat-text strong { color: var(--fg-1); font-size: 14px; }
+.staff-chat-reason { color: var(--fg-1); }
+.staff-chat-in { color: var(--success); }
+.staff-chat .btn, .staff-chats-more { flex-shrink: 0; min-height: 36px; -webkit-tap-highlight-color: transparent; }
+.staff-chats-more { margin-top: 10px; }
+@media (max-width: 700px) {
+  .staff-chat { flex-direction: column; align-items: stretch; }
+  .staff-chat .btn, .staff-chats-more { width: 100%; min-height: 44px; }
+}
+
 /* ── Mock agent card ──────────────────────────────────────────────────── */
 .agent-card-mock .agent-card-name {
   color: var(--brand);

@@ -129,18 +129,13 @@ pub async fn reach(host: &dyn NativeHost, sid: &str) -> Result<PersonalReach> {
     Ok(crate::personal_reach(host, sid).await?.0)
 }
 
-/// Whether `agent` is owner-private (its chats not viewable or joinable by administrators),
-/// admitted for the storage owner and within `reach`. An agent that allows sharing chats is:
-/// the chats that are shared are left out one by one ([`shared`]).
+/// Whether `agent` is admitted for the storage owner and within `reach`. The chats that are
+/// shared are left out one by one ([`shared`]).
 async fn private_admitted(
     host: &dyn NativeHost,
     reach: &PersonalReach,
     agent: &str,
 ) -> Result<bool> {
-    let policy = host.shared_chat_policy(agent).await?;
-    if policy.admin_view || policy.admin_join {
-        return Ok(false);
-    }
     let access = live_access(host, host.store().current_user_id(), agent).await?;
     Ok(access.admitted() && reach.admits(Some(&access.agent_owner_id)))
 }

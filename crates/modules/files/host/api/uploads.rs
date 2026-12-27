@@ -789,7 +789,7 @@ mod shared_upload_tests {
         );
         for (actor, kind) in [
             ("bob", crate::shared_chat::AccessKind::Participant),
-            ("staff", crate::shared_chat::AccessKind::Observer),
+            ("staff", crate::shared_chat::AccessKind::Staff),
         ] {
             let mut other = app.clone();
             other.chat_actor = Some(actor.into());

@@ -5,9 +5,11 @@ import {accessState,renderAccess} from './access.js';
 import {levelsState,renderLevels} from './levels.js';
 import {limitsState,renderLimits} from './limits.js';
 import {renderPeople} from './people.js';
+import {renderChats} from './chats.js';
 import {node} from './parts.js';
 
-const GROUPS=[['access','Who can use this agent','door-open'],['people','People','users'],['levels','Member levels','layers'],
+const GROUPS=[['access','Who can use this agent','door-open'],['chats','Help requests and chats','life-buoy'],
+  ['people','People','users'],['levels','Member levels','layers'],
   ['limits','Limits','gauge'],['privacy','Conversation privacy','lock'],['actions','Actions','history']];
 const PRIVACY=[['private','Private'],['operator_reviewable','Operator-reviewable']];
 
@@ -56,12 +58,13 @@ export async function renderMembers(host,request,{agentId}) {
   renderLevels(body.levels,context);
   renderLimits(body.limits,context);
   createSelectRow(createConfigList(body.privacy,{label:'Conversation privacy setting'}),{title:'Conversation privacy',value:agent.member_access.conversation_privacy,disabled:!agent.can_manage,options:PRIVACY,
-    hint:'For new conversations; existing ones keep theirs. Operators can read and join reviewable conversations, and the people in them are told so.',
+    hint:'For new conversations; existing ones keep theirs. Operators can join reviewable conversations at any time. They can open a private one only when its owner asks for help. People see a short line about this when they open a chat. While Request help is on, they can also read it there.',
     onSave:value=>saveAccess({conversation_privacy:value})});
   // Everyone's recorded actions, read-only: the chat's owner or an administrator settles them.
   const actions=node('div');
   body.actions.append(node('p','Recorded actions of everyone using this agent: publishing, pushing and other tool calls that must not happen twice. The chat\'s owner or an administrator marks an uncertain one done or failed.','members-notice'),actions);
   list.present();paint();window.lucide?.createIcons();
   void renderPeople(body.people,context);
+  void renderChats(body.chats,{agentId,request,visible:()=>host.offsetParent!==null,setState:text=>list.describe('chats',text)});
   void mountActions(actions,request,'/agents/'+id+'/actions',{showSession:true,showUser:true}).then(found=>list.describe('actions',found.length?found.length+' recorded':'None recorded'));
 }

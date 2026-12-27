@@ -78,7 +78,7 @@ function applyHeaderStyle(host, grid, profile, paintSurface) {
 const ROWS = 3;
 const CELLS = ['left', 'center', 'right'];
 // Not loaded in a website chat, which has nobody to share with yet.
-const APP_ONLY = ['share', 'people'];
+const APP_ONLY = ['share', 'request-help', 'people'];
 
 // The rows when chat-header.json cannot be read: the header keeps its session title.
 const BUILT_IN = { rows: [{ left: [], center: [], right: ['session-title'] }] };

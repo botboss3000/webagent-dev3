@@ -644,6 +644,18 @@ async fn the_grant_list_is_refused_in_a_shared_chat() {
     allow(&app, &p.bobs, "github", &["gh_access"]).await;
     let view = as_user(&app, &p.alice).await;
     let sid = chat_with(&view, &p.bobs).await;
+    // Bob, whose agent it is, joined Alice's chat as staff. Straight into the row: a save keeps
+    // the mark as it was.
+    let chat = format!("session:{sid}");
+    let mut session = view.store.get(&chat).await.unwrap().unwrap();
+    session["conversation_privacy"] = json!("operator_reviewable");
+    session["operator_joined"] = json!({p.bob.as_str(): true});
+    sqlx::query("UPDATE docs SET value=? WHERE key=?")
+        .bind(view.store.encode_user_record(&session).unwrap())
+        .bind(&chat)
+        .execute(&view.store.pool)
+        .await
+        .unwrap();
     let args = json!({"action":"list"});
     let (rid, pending) = approved_call(&view, &sid, &p.bobs, "github", "gh_access", &args).await;
     let mut shared = view.clone();
@@ -653,7 +665,7 @@ async fn the_grant_list_is_refused_in_a_shared_chat() {
         owner_id: p.alice.clone(),
         session_id: sid.clone(),
         agent_id: p.bobs.clone(),
-        kind: crate::shared_chat::AccessKind::Participant,
+        kind: crate::shared_chat::AccessKind::Staff,
         viewer: webagent_chat::controls::Viewer::level("operator"),
         history: webagent_access::chat_people::HistoryFrom::Whole,
     });

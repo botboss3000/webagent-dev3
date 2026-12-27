@@ -11,7 +11,6 @@ use sqlx::SqlitePool;
 use std::time::Duration;
 use webagent_access::{Principal, Role};
 use webagent_accounts::AccountStatus;
-use webagent_notifications::push::Audience;
 
 const ORIGIN: &str = "https://app.example";
 
@@ -71,9 +70,15 @@ async fn world() -> World {
     let root = tempfile::tempdir().unwrap();
     let core = webagent_host_core::test_support::store_core(root.path(), "alice").await;
     core.accounts_repository().initialize().await.unwrap();
+    let store = StorageStore { core };
+    store.ensure_default_agent_directory().await.unwrap();
+    world_of(root, store)
+}
+
+fn world_of(root: tempfile::TempDir, store: StorageStore) -> World {
     World {
         _root: root,
-        store: StorageStore { core },
+        store,
         attempts: LoginAttempts::default(),
         fake: Fake {
             status: Mutex::new(201),
@@ -364,6 +369,38 @@ async fn every_route_needs_a_persons_own_sign_in() {
     assert_eq!(w.fake.sent().len(), 1);
 }
 
+/// Outside the audience, whoever is staff of any agent turns on devices for requests for staff.
+#[tokio::test]
+async fn staff_of_an_agent_may_turn_on_outside_the_audience() {
+    let team = crate::staff_requests::tests::fixture::team().await;
+    let w = world_of(team.root, team.store);
+    let admins = w.push(Audience::Administrators);
+    let not_available = refusal(StatusCode::FORBIDDEN, NOT_AVAILABLE);
+    for (n, user) in [(1, "olga"), (2, "oscar")] {
+        let who = member(user);
+        w.signed_in(&who).await;
+        turned_on(&w, &admins, &who, &browser(n)).await;
+        let listed = answer(status_in(&admins, Some(&who)).await).unwrap();
+        assert_eq!(
+            (&listed["available"], &listed["staff_only"]),
+            (&json!(true), &json!(true))
+        );
+        // Off is off for them too.
+        let off = w.push(Audience::Off);
+        assert_eq!(turn_on_as(&w, &off, &who, &browser(n)).await, not_available);
+    }
+    // A member, a removed and a suspended Operator.
+    for user in ["vera", "rene", "susan"] {
+        let who = member(user);
+        w.signed_in(&who).await;
+        assert_eq!(
+            turn_on_as(&w, &admins, &who, &browser(3)).await,
+            not_available,
+            "{user}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn the_audience_and_the_public_address_decide_who_may_turn_on() {
     let w = world().await;
@@ -392,6 +429,7 @@ async fn the_audience_and_the_public_address_decide_who_may_turn_on() {
     turned_on(&w, &admins, &root, &browser(3)).await;
     let listed = answer(status_in(&admins, Some(&root)).await).unwrap();
     assert_eq!(listed["available"], true);
+    assert_eq!(listed["staff_only"], false);
     // Everyone: a member too.
     let everyone = w.push(Audience::Everyone);
     turned_on(&w, &everyone, &alice, &browser(4)).await;

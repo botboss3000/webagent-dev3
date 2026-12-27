@@ -1,13 +1,13 @@
 ---
 status: living
-covers: crates/modules/access/src/chat_people.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/identity/shared-chat.js
-summary: Chats with several people - links and joining, seeing the whole chat or only from joining, tools that are not for joined people, who may decide, stop and answer what, People messages, the people record, Auto, who is speaking, leaving and removal, limits
+covers: crates/modules/access/src/chat_people.rs, crates/modules/chat/src/help.rs, crates/modules/chat/host/api/shared_staff.rs, crates/modules/chat/host/storage/staff.rs, crates/modules/notifications/src/help_alerts.rs, crates/modules/notifications/src/staff_chats.rs, crates/modules/chat/src/shared.rs, crates/modules/chat/access/src/lib.rs, crates/modules/chat/host/api/shared_chat.rs, crates/modules/chat/host/shared_projection.rs, crates/modules/chat/host/api/panel_answer.rs, crates/modules/engine/src/runtime/speakers.rs, crates/modules/access/src/membership.rs, crates/modules/chat/host/api/people_messages.rs, crates/modules/chat/host/storage/people_messages.rs, crates/modules/chat/src/shared_settings.rs, config/chat/shared-chats.json, config/chat/shared-chats.settings.json, web/chat/sharing/*, web/chat/controls/share/share.js, web/chat/controls/people/people.js, web/chat/controls/request-help/request-help.js, web/pages/agent/members/chats.js, web/pages/join/*, web/shell/join-link.js, web/pages/agent/identity/shared-chat.js
+summary: Chats with several people - links and joining, staff of the agent joining and asking them for help, seeing the whole chat or only from joining, tools that are not for joined people, who may decide, stop and answer what, People messages, the people record, Auto, who is speaking, leaving and removal, limits
 ---
 
 # Shared conversations
 
 A chat belongs to one person, its owner. Others come in by a link ("Links and joining" below),
-or as staff of the agent (its operators), where the agent's sharing policy allows it. Work in the chat always runs on
+or as staff of the agent ("Staff in a chat"). Work in the chat always runs on
 the owner's conversation; the person who asked for a run is its requester, and the run has that
 person's access, mode, model and abilities.
 
@@ -28,13 +28,16 @@ A chat nobody else ever joined behaves as if none of this existed.
 | Set the mode, model and abilities | for their own requests | for their own requests | for their own requests |
 | Make links | yes | while the owner allows it, not staff | while the owner allows it, not staff |
 | Turn off a link or copy it again | any link | the links they made | the links they made |
-| Say whether joined people may make links, take someone out, compact the chat, see background work, stop everything | yes | no | no |
-| Write and read People messages | yes | yes | yes, not somebody who only looks in |
+| Say whether joined people may make links, let staff into a private chat, take someone out, compact the chat, see background work, stop everything | yes | no | no |
+| Write and read People messages | yes | yes | yes |
+| Ask for a person from the team | yes | - | joined people, where staff may join at any time; staff not |
+| End a request for help | any | their own while nobody took it | the staff member who took it |
 | Leave | no | yes | yes |
 
 There is no switch that turns the agent off in a chat: every message to the agent may start a run.
 
-Observers (an agent that lets its administrators read chats) see the chat without private details and change nothing.
+Staff of the agent see nothing of somebody else's chat until they join it, and then count as a joined person who sees the whole
+chat ("Staff in a chat" below).
 
 - **Approvals.** `POST /approvals/{id}/decision` refuses everyone but the owner (403). What a
   decision rechecks is about the requester: their level on the agent, their mode, their abilities
@@ -97,6 +100,129 @@ Then the person joins (`POST /chat-invitations/redeem`), signs in first, or cont
 - The open page asks regularly who is in the chat. Only a refusal ("not found") makes it leave the chat; a busy server answers 503 and
   the chat stays on screen.
 
+## Staff in a chat
+
+Staff are the agent's owner and its active Operators. An app administrator is staff only as one of these. The page calls them "the
+team behind" the agent.
+
+### Joining
+
+**Nobody from staff reads a chat without joining it.** Until then the chat, its stream, files, runs and People messages answer "not
+found" to them. Which chats they may join depends on the conversation privacy the chat was made with (agent, Members and access):
+
+- **Operator-reviewable:** at any time, also when nobody asked for help and while the agent does not allow sharing chats.
+- **Private:** only while a request for help its owner opened the chat for is open.
+- **After its owner sent staff away:** not at all, until help is asked for again.
+
+A chat opened from a notification, the Notifications page or an address asks first: "Join (name)'s chat with (agent)? Everyone in the chat
+will see that you joined." "Not now" changes nothing. In the list on Members and access, **Join chat** joins at once: the sentence above the
+list says that everyone sees it. A link from the Share panel also lets staff in as staff where they may join, and keeps its place for
+somebody else; where they may not, it lets them in like anybody else.
+
+Joining, the line "(name) from the team joined." in the chat and in the People panel, the entry in the people record and taking a waiting
+request are one transaction (`join_in` in `crates/modules/chat/host/storage/staff.rs`), so staff are never in silently. Somebody without
+a display name is "Someone from the team", never an account id. Staff who joined find the chat among their own, see all of it, and read a
+card once: the person sees everything they write and everything the agent answers them, and approves actions the agent takes for them.
+
+Being in is decided again at every access (`place_in_chat` in `crates/modules/chat/access/src/lib.rs`): they have to be staff now, and the
+chat has to be open to staff now. When one of these ends, their next request is refused and the open page's stream ends within a few
+seconds, also when they had come in by a link before. Somebody who is staff no more is recorded as gone at the next change of the people,
+without a line.
+
+### What the people in the chat are told
+
+Each time the owner or a joined person opens a chat staff may join at any time, a line over the messages says "The team behind (agent) can
+join this chat. You'll see it when someone does." It goes after 2 seconds, moves nothing and takes no clicks; reconnecting does not
+show it again. It is not shown to staff, nor when the agent has no staff besides the reader and the chat's owner.
+The same text stays readable in the Request help panel and in the People panel. The first needs "Enable Request help" or an open
+request, the second somebody else who is or was in the chat, or a People message. So with Request help off, an owner alone in the chat has only the 2-second line.
+
+### Asking for help
+
+The header's **Request help** button opens a panel that asks a person from the team to join. The button is there while "Enable
+Request help" (agent, Identity, Shared conversations; off by default) is on and somebody can be alerted, and as long as a request is open; it reads
+"Help asked" while staff are awaited and "Staff joined" once one came in. Staff themselves cannot ask.
+
+| Who asks | Operator-reviewable chat | Private chat, or one closed to staff |
+| --- | --- | --- |
+| The chat's owner | staff are alerted | the button says that asking also lets the team in; then they are alerted |
+| A joined person | staff are alerted | no: "Only (owner) can let the team into this chat." |
+| The agent (`request_human`) | staff are alerted | a card asks the chat's owner first, "Ask for help" or "Not now"; nobody is alerted before the yes |
+
+A chat has one request at a time; asking while one is open gives that one back. Its states (`crates/modules/chat/src/help.rs`):
+
+| State | Meaning | Goes on to |
+| --- | --- | --- |
+| `asking` | the agent asked, the chat's owner has not answered. Only the owner sees it | `pending`, `cancelled`, `expired` |
+| `pending` | staff are alerted and may join | `taken`, `cancelled`, `expired` |
+| `taken` | somebody from staff joined. More may still come | `closed` |
+| `closed`, `cancelled`, `expired` | at its end | a new request |
+
+- **Whom it alerts:** the agent's owner and its Operators, but not whoever asked nor the chat's owner; what they get and when it goes away is in
+  [push-notifications.md](push-notifications.md), "When somebody asks for a person". With nobody to alert, nothing is asked.
+- **What staff read before joining:** the person's name, the times, and the agent's reason (at most 300 characters); never the chat's title or text.
+- **Joining takes the request.** Everybody's alert goes. An agent that asked is told that somebody joined, or that the request was cancelled or ran out.
+- **The agent keeps answering** meanwhile and after staff joined. Its tool says what really happened: staff alerted, the user asked first, somebody already in,
+  nobody to reach, or too many requests today.
+
+### How a request ends
+
+- **By hand.** The chat's owner ends any request, whoever asked cancels their own while nobody took it, and the staff member who took it closes it. An
+  agent's suggestion only the chat's owner answers.
+- **By time.** One nobody took ends `help_open_days` after it was asked. A taken one closes when nobody wrote in the chat for that long.
+  Staff are reminded once, after `help_reminder_hours`. The hourly pass ends requests nobody took; a taken one, and
+  a suggestion the owner did not answer, end when somebody next opens the chat or asks again. An ended opening of a private chat lets nobody in from that moment, also before it is written down.
+- **With the last of the staff.** A taken request closes when the last staff member leaves, is sent away or stops being staff.
+
+A private chat opened for a request is private again when it ends: all staff go out in the same transaction, each with a line, and what they had running stops.
+In a reviewable chat staff stay until they leave. Every end of a request staff knew of writes a line in the chat.
+
+**Sending staff away.** When the chat's owner removes one staff member in the People panel, all of them go out, an open request ends and the chat is
+closed to staff (`staff_closed` in the chat's record): no list shows it and nobody of them can join, until help is asked for again; that opens it for good, also when the request is cancelled later. The
+agent's own request does not open it; it asks the owner. A staff member who leaves by themselves closes nothing.
+
+### What staff may do in somebody else's chat
+
+They write to the agent as the others do, labelled as staff, with their own mode, model and abilities, and everything in "Who may do what" holds. For the tools
+the agent uses for them (`staff_in_chat` in `crates/modules/access/src/authority.rs`):
+
+| Tools | For staff in somebody else's chat |
+| --- | --- |
+| Reading tools | as their level says; one set to Allow runs without a question |
+| Tools that change something (effect `write`, or `critical`) | the chat's owner is asked, also where the tool is set to Allow. The card says "(name) (staff) asks to use (tool)" |
+| Tools that write only what the chat itself shows (`CHAT_ONLY_TOOLS`: task list, reply buttons, the page shown) | as their level says; one set to Allow runs without a question |
+| Tools that change the agent: its prompt, skills, settings, tools and abilities (`AGENT_CHANGE_TOOLS`) | off |
+| Tools that are only for the chat's owner (`OWNER_ONLY_TOOLS`) | off |
+
+A tool that is off stays off. When it cannot be told whose chat a call belongs to, a changing tool asks as well. The approval waits for the chat's owner, who may be away. It covers that one
+call: an automation staff make there is not approved to use critical tools later. The agent's owner pays for the model, as for everybody.
+
+### Where staff find the chats
+
+Members and access of the agent has the row **Help requests and chats**: first the people waiting, then the
+chats staff may join, 25 at a time, both newest first. It shows the person's name, the times and the agent's reason, never a title. Left out are private chats without an open request, chats closed to
+staff, empty, archived and hidden ones, the reader's own, and test accounts' chats for ordinary accounts and the other way round. The page reads the list again every minute.
+
+Staff find and join a chat made on a website only while a request is open, because the website's page cannot tell its visitor yet that staff may come in.
+The Notifications page lists the waiting requests of all agents a person works for.
+
+### Routes
+
+All under `/api/v3`. "Not found" is the same answer for a chat that is not there, one that is not open to staff and a reader who is not staff.
+
+| Route | Who | Answer |
+| --- | --- | --- |
+| `GET /sessions/{sid}/join` | staff who may join | the agent, the person's name, the request (`id`, `status`, `requested_at`) or null, `in_chat`, `private`. Changes nothing |
+| `POST /sessions/{sid}/join` with `{}` | the same | `{"joined": true, "already"}`; 409 `chat_full` |
+| `POST /sessions/{sid}/help` `{client_request_id, open?}` | owner, joined people | `{"help"}`; `open: true` is the owner's yes to letting staff in. 409 `needs_consent` without it, 409 `no_staff`, 409 `help_off`, 403 `owner_only`, 429 `too_many_help_requests` |
+| `POST /sessions/{sid}/help/answer` `{request_id, allow}` | owner | answers the agent's suggestion: `{"help"}`; 409 `changed`, `no_staff` or `help_off` |
+| `DELETE /sessions/{sid}/help` `{request_id}` | whoever may end it | `{"help"}`; 409 `changed` when it is not the open one any more, 403 `owner_only` |
+| `GET /agents/{id}/shared-sessions?before=&limit=` | staff of the agent | `{"requests", "chats", "next"}`; `limit` 1 to 50, `next` goes back as `before`. `requests` (at most 100) only on the first page |
+| `GET /staff-requests` | anybody signed in | the requests waiting for them ([push-notifications.md](push-notifications.md), "Routes") |
+
+`GET /sessions/{sid}/sharing` holds `help` (the request without what the reader may not know; the reason only for the chat's owner and staff) and `staff`: `available`, `may_join`, `closed`,
+`private`, `can_ask`, `may_open`, `can_close`, `open_days`. The stream's `session_updated` carries `help: {id, status}`, so an open page follows at once.
+
 ## Seeing only from joining
 
 A person who joined "only from when they join" has a starting point in the chat: their own "joined" line
@@ -115,7 +241,7 @@ A person who joined "only from when they join" has a starting point in the chat:
 ## Tools that are not for joined people
 
 Some tools read or change what belongs to the owner: their files, the exact history behind a summary, other accounts. They are left out for everybody
-but the owner, staff who look in included. Those that reach the chat's earlier part (task list, background
+but the owner, staff in the chat included. Those that reach the chat's earlier part (task list, background
 calls, sandbox and workspace files, browser, terminal, scripts and others) are also left out for from-joining
 people. This comes before every other rule: the tool is not offered and no approval is asked; a call to one
 is refused with "This is not available to people who joined this chat." The two lists are
@@ -144,13 +270,18 @@ their own latest joining on. They are kept sealed in the owner's database (`peop
 ## Settings
 
 `config/chat/shared-chats.json` holds the limits: `group_link_default` (10) and `group_link_max` (50) joins of a group link,
-`open_links_per_chat` (20), `people_per_chat` (200), `people_message_characters` (4,000) and `people_messages_kept`
-(2,000). The file is read at each use; one that cannot be read means these defaults. The two request limits,
-`per_address_per_minute.invitation` (30) and `per_user_per_minute.people_send` (20), are in `request_limits` of
+`open_links_per_chat` (20), `people_per_chat` (200), `people_message_characters` (4,000), `people_messages_kept`
+(2,000), `help_open_days` (7), `help_reminder_hours` (24; 0 sends none, otherwise less than the open days) and
+`help_requests_per_chat_per_day` (5, by people and the agent together, per UTC day). The file is read at each use; one that cannot be read means these defaults. The request limits,
+`per_address_per_minute.invitation` (30), `per_user_per_minute.people_send` (20) and `per_user_per_minute.help` (3), are in `request_limits` of
 `config/access/policy.json`.
 
-**Going back to an older version:** a version from before these two keys refuses all of `request_limits` when it finds them and works
-with its built-in limits instead. Take both keys out of the file first.
+## Going back to an older version
+
+A version that does not know one of the three request limits above refuses all of `request_limits` when it finds it, and works with its built-in
+limits instead; the same holds for the `help_…` numbers in `shared-chats.json`. Take the keys that version does not know out of both files first:
+`help` and the three `help_…` numbers for one from before staff could join, `invitation` and `people_send` too for one from before links and People messages.
+A version from before staff could join also does not know that a chat is closed to staff, and there staff read reviewable chats without joining.
 
 ## The people record
 
@@ -162,6 +293,9 @@ exists only once someone other than the owner came in or wrote, or the owner let
 **shared** (`chat_people::others_involved`) while anyone else is in it, and stays so when someone who
 wrote has gone, because the agent still reads what they wrote. A record that cannot be read counts
 as shared. A fork keeps the owner and those who wrote, without starting points and without the permission to invite.
+
+Beside it the session record holds `operator_joined` (who is in as staff) and `staff_closed`; the chat's newest request is the document
+`shared_help:{sid}` in the same database. `app.db` has only two indexes made from them, `help_alerts` and `staff_chats` ([workflow-foundation.md](workflow-foundation.md)): ids and times, never what decides access.
 
 ## Each person's own mode, model and abilities
 
@@ -208,13 +342,13 @@ keep who said what. Messages from outside agents, automations and other chats ke
 `DELETE /sessions/{sid}/people/{user}`: the owner takes someone out, or a person leaves. Their access
 ends first; then their runs and the background calls these left going stop (a broker job goes on, without
 waking the agent), and their waiting messages and a message under review are
-withdrawn. A message sent at the same moment is checked again where it is admitted. Joining, leaving and removal each write one line in the chat. Removing someone also turns off every open
+withdrawn. A message sent at the same moment is checked again where it is admitted. Joining, leaving and removal each write one line in the chat. Taking out one of the staff takes out all of them ("How a request ends"). Removing someone also turns off every open
 link of the chat; somebody who leaves takes the links they made with them. A one-person link does not work again
 after its person left; a group link does while it is open. A guest whose account was deleted is recorded as gone at the next change of the
 people, without a line.
 
 People leave from the People panel, the chat's menu or All sessions, where the chats a person joined stand among
-their own.
+their own. Staff who left a reviewable chat can join it again.
 
 "Allow sharing chats" (agent, Identity, Shared conversations) is checked at every access: while it is off, people
 who joined cannot open the chat or go on working in it, and they can again when it is on. Before it goes off, the
@@ -231,10 +365,12 @@ only, staff only).
   summary does.
 - The task list, tracker issues, the chat's issues panel and its use are hidden completely from from-joining people,
   not only their earlier part.
+- With Request help off, an owner alone in a chat staff may join has no lasting place that says so, only the line when the chat opens.
+- A website's page shows neither a request for help nor the agent's question whether staff may join. In a private chat there the agent is
+  therefore told at once that nobody can be reached.
 - A picture attached by somebody who joined gets no text description; the file itself still goes with their message.
 
 ## Planned
 
-- **Release 3 (planned):** help requests that reach staff, a list of the chats staff may join, and the
-  user sending staff away.
-- **Release 4 (planned):** the same in the website widget.
+- **Release 4 (planned):** the same in the website widget: its buttons and panels, the line about staff, and sending staff away. Refund requests
+  and email for staff: [roadmap/staff-request-notices.md](roadmap/staff-request-notices.md).

@@ -32,7 +32,7 @@ pub enum HistoryFrom {
 
 /// The part of the chat `user` sees. Only somebody who joined with the part from joining is
 /// limited; a record that cannot be read, or that others have while this person is missing in it,
-/// shows nothing. The caller answers for the owner and for staff who only look in.
+/// shows nothing. The caller answers for the owner.
 pub fn history_from(session: &Value, user: &str) -> HistoryFrom {
     if session["operator_joined"][user] == true || session["people"].is_null() {
         return HistoryFrom::Whole;
@@ -44,10 +44,7 @@ pub fn history_from(session: &Value, user: &str) -> HistoryFrom {
     else {
         return HistoryFrom::Nothing;
     };
-    if member
-        .get("role")
-        .is_some_and(|role| role == OWNER || role == STAFF)
-    {
+    if member.get("role").is_some_and(|role| role == OWNER) {
         return HistoryFrom::Whole;
     }
     let Some(from) = member.get("history_from") else {
@@ -77,6 +74,31 @@ pub fn set_invite(session: &mut Value, on: bool) -> bool {
         people["invite"] = json!(true);
     } else if let Some(fields) = people.as_object_mut() {
         fields.remove("invite");
+    }
+    people["revision"] = json!(people["revision"].as_u64().unwrap_or(0) + 1);
+    true
+}
+
+/// Whether the owner sent the agent's staff away: nobody of them comes in until the owner asks for
+/// help again. Anything stored but `false` counts as closed.
+pub fn staff_closed(session: &Value) -> bool {
+    !matches!(session["staff_closed"], Value::Null | Value::Bool(false))
+}
+
+/// Closes the conversation to staff, or lets them in again. True and a new revision of the people
+/// record, which keeps the mark through a save of an older copy, only on a change.
+pub fn set_staff_closed(session: &mut Value, closed: bool) -> bool {
+    if staff_closed(session) == closed {
+        return false;
+    }
+    if closed {
+        session["staff_closed"] = json!(true);
+    } else if let Some(fields) = session.as_object_mut() {
+        fields.remove("staff_closed");
+    }
+    let people = &mut session["people"];
+    if !people.is_object() {
+        *people = json!({"members": {}});
     }
     people["revision"] = json!(people["revision"].as_u64().unwrap_or(0) + 1);
     true
@@ -440,6 +462,14 @@ mod tests {
         assert_eq!(history_from(&session, "ana"), HistoryFrom::Whole);
         session["operator_joined"] = json!({"sam":true});
         assert_eq!(history_from(&session, "sam"), HistoryFrom::Whole);
+        // Staff see the whole chat by their mark alone: without it their own cutoff counts again.
+        assert!(go(&mut session, "bob", LEFT));
+        assert!(enter(&mut session, "bob", later));
+        session["people"]["members"]["bob"]["role"] = json!(STAFF);
+        session["operator_joined"]["bob"] = json!(true);
+        assert_eq!(history_from(&session, "bob"), HistoryFrom::Whole);
+        session["operator_joined"] = json!({});
+        assert_eq!(history_from(&session, "bob"), later);
     }
 
     #[test]
@@ -516,6 +546,22 @@ mod tests {
         assert_eq!(shown_as("Gus", true), "Gus (guest)");
         assert_eq!(shown_as("Gus", false), "Gus");
         assert_eq!(session["people"]["revision"], 5);
+    }
+
+    #[test]
+    fn closing_to_staff_is_marked_once_and_raises_the_revision() {
+        let mut session = json!({"id":"s"});
+        assert!(!set_staff_closed(&mut session, false));
+        assert_eq!(session, json!({"id":"s"}));
+        assert!(join(&mut session, "bob", PARTICIPANT));
+        assert!(set_staff_closed(&mut session, true));
+        assert!(!set_staff_closed(&mut session, true));
+        assert!(staff_closed(&session) && is_joined(&session, "bob"));
+        assert_eq!(session["people"]["revision"], 2);
+        assert!(set_staff_closed(&mut session, false));
+        assert!(session.get("staff_closed").is_none());
+        assert_eq!(session["people"]["revision"], 3);
+        assert!(staff_closed(&json!({"staff_closed":"damaged"})));
     }
 
     #[test]

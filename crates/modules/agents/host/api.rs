@@ -657,11 +657,6 @@ async fn identity_put(
             serde_json::to_value(settings).map_err(anyhow::Error::from)?;
     }
     if let Some(settings) = body.shared_chat {
-        if settings.admin_view || settings.admin_join {
-            return Err(crate::bad(
-                "Use conversation privacy for new chats; legacy administrative access is disabled",
-            ));
-        }
         metadata["shared_chat"] = serde_json::to_value(settings).map_err(anyhow::Error::from)?;
     }
     if let Some(settings) = body.member_access {
@@ -3244,6 +3239,20 @@ mod tests {
                 .await
                 .unwrap();
         }
+        // An alert about a chat of the agent whose own row is gone already.
+        let mut connection = app.store.app_pool.acquire().await.unwrap();
+        webagent_notifications::help_alerts::put(
+            &mut connection,
+            "chat",
+            &member,
+            "request",
+            &id,
+            &visitor,
+            1,
+        )
+        .await
+        .unwrap();
+        drop(connection);
         // Allowed: the owner. The roster and its grants go; other agents' records stay.
         // Adding the member and the visitor moved the agent's revision.
         let Json(deleted) = delete_agent(
@@ -3257,6 +3266,10 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(deleted["deleted"], true);
+        let alerts = webagent_notifications::help_alerts::for_agent(&app.store.app_pool, &id, 1)
+            .await
+            .unwrap();
+        assert!(alerts.is_empty());
         assert!(!owner_store.has_guest_archive(&gone).await.unwrap());
         let folder = owner_store
             .root

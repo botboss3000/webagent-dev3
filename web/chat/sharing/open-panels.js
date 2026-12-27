@@ -1,4 +1,4 @@
-// Where the header's Share and People buttons open their panels. `trigger` is the pressed button.
+// Where the header's Share, Request help and People buttons open their panels. `trigger` is the pressed button.
 // A press on it while its panel is open closes it. One panel is open at a time.
 
 import { openPanel } from './panel-frame.js';
@@ -24,6 +24,11 @@ async function toggle(trigger, load) {
 /** Opens, or closes, the panel that makes and lists the chat's links. */
 export function openSharePanel(trigger) {
   void toggle(trigger, () => import('./share-panel.js')).catch((error) => console.warn('chat:', error.message));
+}
+
+/** Opens, or closes, the panel that asks staff for help and shows how the request stands. */
+export function openHelpPanel(trigger) {
+  void toggle(trigger, () => import('./help-panel.js')).catch((error) => console.warn('chat:', error.message));
 }
 
 /** Opens, or closes, the panel with the people in the chat. */

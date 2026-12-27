@@ -31,7 +31,6 @@ impl ReviewAuthority<crate::store::Store> for Authority {
         let owner_id = access.owner_id.clone();
         let agent_id = access.agent_id.clone();
         let session = access.session_id.clone();
-        let can_write = access.can_write();
         let actor = crate::shared_chat::actor(&scoped).to_owned();
         Ok(SessionScope {
             storage: scoped.store.clone(),
@@ -41,7 +40,6 @@ impl ReviewAuthority<crate::store::Store> for Authority {
             agent_id,
             actor,
             session,
-            can_write,
             authority: Authority(scoped),
         })
     }

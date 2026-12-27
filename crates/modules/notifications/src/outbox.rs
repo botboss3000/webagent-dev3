@@ -66,6 +66,8 @@ pub async fn schema(pool: &SqlitePool, plane: Plane) -> Result<()> {
             .execute(pool).await?;
         crate::alerts::schema(pool).await?;
         crate::callback_storage::schema(pool).await?;
+        crate::help_alerts::schema(pool).await?;
+        crate::staff_chats::schema(pool).await?;
         // The relay turns staged push rows into device jobs here.
         crate::push::store::schema(pool).await?;
     }
@@ -256,13 +258,30 @@ pub async fn commit(app_pool: &SqlitePool, batches: &[Batch]) -> Result<Vec<i64>
             let event_type: String = row.get("type");
             let session_id: String = row.get("session_id");
             let retained_at = now() as i64;
+            // Staff who joined or left a chat: a row of their list of chats, no event.
+            if crate::staff_chats::relay(&mut tx, &batch.user_id, &event_type, row).await? {
+                through = source_seq;
+                continue;
+            }
             // A push row becomes jobs for the person's devices instead of an event-list row.
             if let Some(kind) = crate::push::events::Kind::parse(&event_type) {
                 let payload: Value =
                     serde_json::from_str(&row.get::<String, _>("payload")).unwrap_or_default();
                 let event_id: String = row.get("event_id");
                 let run_id: Option<String> = row.get("run_id");
-                if let Some(person) = payload["person"].as_str() {
+                if kind == crate::push::events::Kind::Help {
+                    // Its in-app alert is made with the jobs, whatever the push settings say.
+                    let agent_id: String = row.get("agent_id");
+                    let alert = crate::push::help::Row {
+                        event_id: &event_id,
+                        owner: &batch.user_id,
+                        session_id: &session_id,
+                        agent_id: &agent_id,
+                        event_at: row.get("created_at"),
+                        payload: &payload,
+                    };
+                    pushed += crate::push::help::relay(&mut tx, alert, retained_at).await?;
+                } else if let Some(person) = payload["person"].as_str() {
                     let staged = crate::push::jobs::Staged {
                         event_id: &event_id,
                         kind,
@@ -271,17 +290,30 @@ pub async fn commit(app_pool: &SqlitePool, batches: &[Batch]) -> Result<Vec<i64>
                         session_id: &session_id,
                         run_id: run_id.as_deref(),
                         event_at: row.get::<i64, _>("created_at"),
+                        expires_at: None,
                     };
                     pushed += crate::push::jobs::enqueue(&mut tx, staged, retained_at).await?;
                 }
                 through = source_seq;
                 continue;
             }
+            let event_id: String = row.get("event_id");
+            if let Some(request) = crate::push::help::ended(&batch.user_id, &event_type, &event_id)
+            {
+                crate::push::help::clear(
+                    &mut tx,
+                    &batch.user_id,
+                    &session_id,
+                    request,
+                    retained_at,
+                )
+                .await?;
+            }
             let seq: i64 = sqlx::query_scalar(
                 "INSERT INTO notification_outbox(event_id,type,session_id,run_id,agent_id,actor,payload,created_at,source_user,source_seq,retained_at)
                     VALUES(?,?,?,?,?,?,?,?,?,?,?) RETURNING seq",
             )
-            .bind(row.get::<String, _>("event_id"))
+            .bind(&event_id)
             .bind(&event_type)
             .bind(&session_id)
             .bind(row.get::<Option<String>, _>("run_id"))

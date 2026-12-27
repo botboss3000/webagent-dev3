@@ -25,6 +25,12 @@ pub struct Settings {
     pub people_message_characters: u32,
     /// Newest People messages of a chat that are kept.
     pub people_messages_kept: u32,
+    /// Days a request for help stays open, and a taken one after the last message.
+    pub help_open_days: u32,
+    /// Hours after which staff are reminded once of a request nobody took; 0: never.
+    pub help_reminder_hours: u32,
+    /// Requests for help of one chat in one day (UTC), people's and the agent's together.
+    pub help_requests_per_chat_per_day: u32,
 }
 
 impl Default for Settings {
@@ -37,6 +43,9 @@ impl Default for Settings {
             people_per_chat: 200,
             people_message_characters: 4000,
             people_messages_kept: 2000,
+            help_open_days: 7,
+            help_reminder_hours: 24,
+            help_requests_per_chat_per_day: 5,
         }
     }
 }
@@ -73,6 +82,20 @@ impl Settings {
                 100,
                 20_000,
             ),
+            ("help_open_days", settings.help_open_days, 1, 30),
+            (
+                "help_requests_per_chat_per_day",
+                settings.help_requests_per_chat_per_day,
+                1,
+                50,
+            ),
+            // Before the request ends; checked after `help_open_days`, which bounds it.
+            (
+                "help_reminder_hours",
+                settings.help_reminder_hours,
+                0,
+                (settings.help_open_days.min(30) * 24).saturating_sub(1),
+            ),
         ];
         for (name, value, low, high) in ranges {
             anyhow::ensure!(
@@ -93,6 +116,9 @@ mod tests {
         assert_eq!(Settings::parse(b"{}").unwrap(), Settings::default());
         let set = Settings::parse(br#"{"group_link_max":100,"group_link_default":60}"#).unwrap();
         assert_eq!((set.group_link_max, set.group_link_default), (100, 60));
+        let set = Settings::parse(br#"{"help_open_days":1,"help_reminder_hours":23}"#).unwrap();
+        assert_eq!((set.help_open_days, set.help_reminder_hours), (1, 23));
+        assert!(Settings::parse(br#"{"help_reminder_hours":0}"#).is_ok());
         for (text, named) in [
             (r#"{"group_link_default":51}"#, "group_link_default"),
             (r#"{"group_link_max":0}"#, "group_link"),
@@ -103,6 +129,13 @@ mod tests {
                 "people_message_characters",
             ),
             (r#"{"people_messages_kept":99}"#, "people_messages_kept"),
+            (r#"{"help_open_days":0}"#, "help_open_days"),
+            (r#"{"help_open_days":31}"#, "help_open_days"),
+            (r#"{"help_reminder_hours":168}"#, "help_reminder_hours"),
+            (
+                r#"{"help_requests_per_chat_per_day":51}"#,
+                "help_requests_per_chat_per_day",
+            ),
             (r#"{"schema_version":2}"#, "schema_version"),
             (r#"{"other":1}"#, "other"),
             ("1", "Invalid"),

@@ -56,11 +56,12 @@ fn session_access_error(error: anyhow::Error) -> crate::ApiError {
         )
     }
 }
-fn guard_access(app: &App, write: bool, owner_only: bool) -> Result<(), crate::ApiError> {
+/// Refuses everybody but the chat's owner.
+fn guard_owner(app: &App) -> Result<(), crate::ApiError> {
     let Some(access) = app.chat_access.as_ref() else {
         return Ok(());
     };
-    if (write && !access.can_write()) || (owner_only && !access.is_owner()) {
+    if !access.is_owner() {
         return Err(crate::ApiError(
             axum::http::StatusCode::FORBIDDEN,
             "Conversation access does not permit this action".into(),
@@ -171,15 +172,10 @@ macro_rules! path_arg {
                     | "memory_list"
                     | "memory_delete"
             );
-            if let Err(error) = guard_access(
-                &app,
-                matches!(
-                    stringify!($inner),
-                    "memory_delete" | "upload_delete" | "upload_describe"
-                ),
-                private,
-            ) {
-                return error.into_response();
+            if private {
+                if let Err(error) = guard_owner(&app) {
+                    return error.into_response();
+                }
             }
             if let Err(error) = guard_control(&app, stringify!($inner)).await {
                 return error.into_response();
@@ -210,8 +206,10 @@ macro_rules! path_json {
                     | "undo_session_api"
                     | "fork_session_api"
             );
-            if let Err(error) = guard_access(&app, true, owner_only) {
-                return error.into_response();
+            if owner_only {
+                if let Err(error) = guard_owner(&app) {
+                    return error.into_response();
+                }
             }
             if let Err(error) = guard_control(&app, stringify!($inner)).await {
                 return error.into_response();
@@ -374,9 +372,6 @@ async fn snapshot(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, false, false) {
-        return error.into_response();
-    }
     crate::snapshot_query(State(app), Path(path), Query(args))
         .await
         .into_response()
@@ -392,9 +387,6 @@ async fn session_tree(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, false, false) {
-        return error.into_response();
-    }
     if let Err(error) = crate::chat_config::require(&app, Action::SubAgents).await {
         return error.into_response();
     }
@@ -416,9 +408,6 @@ async fn session_audit_launches(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, false, false) {
-        return error.into_response();
-    }
     let embedded = identity
         .as_ref()
         .is_some_and(|value| value.0["_embed_agent"].is_string());
@@ -454,7 +443,7 @@ async fn session_lifecycle(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     if unarchive {
@@ -493,7 +482,7 @@ async fn session_delete(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     crate::delete_session_api(State(app), Path(id), Json(body))
@@ -505,7 +494,9 @@ async fn session_delete(
 /// Administrator ability permissions).
 async fn chip_app(app: App, sid: &str, write: bool) -> Result<App, crate::ApiError> {
     let app = session_app(app, sid).await?;
-    guard_access(&app, write, write)?;
+    if write {
+        guard_owner(&app)?;
+    }
     Ok(app)
 }
 /// The chat's task panel: anyone who can view the session reads its task list; anyone who
@@ -515,9 +506,6 @@ async fn tasks_read(Extension(app): Extension<App>, Path(sid): Path<String>) -> 
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, false, false) {
-        return error.into_response();
-    }
     if let Err(error) = crate::chat_config::require(&app, Action::Tasks).await {
         return error.into_response();
     }
@@ -540,7 +528,6 @@ async fn issues_read(
     let result: Result<_, crate::ApiError> = async {
         crate::phase3_api::administrator(&app, &identity).await?;
         let app = session_app(app, &sid).await?;
-        guard_access(&app, false, false)?;
         let tracker = webagent_issue_reporting::Issues::open(&app.store.root).await?;
         let mut entries = tracker.session_entries(&sid).await?;
         // An entry does not say which run it is about: somebody who sees a part of the chat
@@ -566,7 +553,6 @@ async fn issue_report_answer(
 ) -> Response {
     let result: Result<Value, crate::ApiError> = async {
         let app = session_app(app, &sid).await?;
-        guard_access(&app, false, false)?;
         crate::api::issues_admin::consent_answer(&app, &identity, &sid, &id, &body).await
     }
     .await;
@@ -585,7 +571,6 @@ async fn run_report(
 ) -> Response {
     let result: Result<Value, crate::ApiError> = async {
         let app = session_app(app, &sid).await?;
-        guard_access(&app, false, false)?;
         crate::chat_config::require(&app, Action::Report).await?;
         require_seen_run(&app, &rid).await?;
         let note = body["note"].as_str();
@@ -602,9 +587,6 @@ async fn actions_read(Extension(app): Extension<App>, Path(sid): Path<String>) -
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, false, false) {
-        return error.into_response();
-    }
     if let Err(error) = crate::chat_config::require(&app, Action::Actions).await {
         return error.into_response();
     }
@@ -633,7 +615,7 @@ async fn actions_resolve(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     if let Err(error) = crate::chat_config::require(&app, Action::Actions).await {
@@ -724,9 +706,6 @@ async fn tasks_write(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, false) {
-        return error.into_response();
-    }
     if let Err(error) = crate::chat_config::require(&app, Action::Tasks).await {
         return error.into_response();
     }
@@ -759,7 +738,7 @@ async fn build_task_detail(
 ) -> Response {
     match chip_app(app, &sid, false).await {
         Ok(app) => {
-            let can_write = guard_access(&app, true, true).is_ok();
+            let can_write = guard_owner(&app).is_ok();
             crate::api::build_tasks::detail(&app, &sid, &task_id, can_write)
                 .await
                 .into_response()
@@ -906,9 +885,6 @@ async fn upload(
         Ok(body) => body,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, false) {
-        return error.into_response();
-    }
     crate::upload(State(app), Path(sid), Json(body))
         .await
         .into_response()
@@ -930,7 +906,7 @@ async fn state_inspect(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, false, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     crate::state_inspect_api(State(app), Path(id), Query(args))
@@ -957,7 +933,7 @@ async fn activity(
     let result: Result<_, crate::ApiError> = async {
         crate::phase3_api::administrator(&app, &identity).await?;
         let app = session_app(app, &id).await?;
-        guard_access(&app, false, true)?;
+        guard_owner(&app)?;
         let after = args.after.unwrap_or(0);
         if after < 0 {
             return Err(crate::bad("Invalid activity cursor"));
@@ -1003,7 +979,7 @@ async fn context_snapshot(
     let result: Result<_, crate::ApiError> = async {
         crate::phase3_api::administrator(&app, &identity).await?;
         let scoped = session_app(app.clone(), &sid).await?;
-        guard_access(&scoped, false, true)?;
+        guard_owner(&scoped)?;
         if scoped.store.current_user_id() != "admin" {
             return Err(crate::ApiError(
                 axum::http::StatusCode::FORBIDDEN,
@@ -1036,7 +1012,7 @@ async fn run_logs(
     let result: Result<_, crate::ApiError> = async {
         crate::phase3_api::administrator(&app, &identity).await?;
         let scoped = session_app(app.clone(), &sid).await?;
-        guard_access(&scoped, false, true)?;
+        guard_owner(&scoped)?;
         if args.after.unwrap_or(0) < 0 {
             return Err(crate::bad("Invalid activity cursor"));
         }
@@ -1091,7 +1067,7 @@ async fn followup_delivery(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     crate::api::followup_queue::delivery(State(app), Path((sid, mid)), Json(body))
@@ -1107,7 +1083,7 @@ async fn followup_resume(
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     crate::api::followup_queue::resume(State(app), Path(sid), Json(body))
@@ -1123,9 +1099,6 @@ async fn command(
         Ok(app) => app,
         // No run yet: a cancel may be for a message still held for review, whose run would take this id.
         Err(error) if action == "cancel" && error.0 == axum::http::StatusCode::NOT_FOUND => {
-            if let Err(error) = guard_access(&app, true, false) {
-                return error.into_response();
-            }
             match crate::manager::cancel_held(&app, &id).await {
                 Ok(Some(done)) => return Json(done).into_response(),
                 // Accepted meanwhile: its run exists now, so it is stopped like any other.
@@ -1138,9 +1111,6 @@ async fn command(
         }
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, false) {
-        return error.into_response();
-    }
     crate::command(State(app), Path((id, action)), Json(body))
         .await
         .into_response()
@@ -1196,9 +1166,6 @@ async fn approval(
                 Ok(app) => app,
                 Err(error) => return error.into_response(),
             };
-            if let Err(error) = guard_access(&scoped, true, false) {
-                return error.into_response();
-            }
             // The broker steward hears about decisions only in administrator builds.
             #[cfg(feature = "administrator")]
             let socket = scoped.build_socket.clone();
@@ -1490,9 +1457,6 @@ async fn session_background(Extension(app): Extension<App>, Path(sid): Path<Stri
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = guard_access(&app, false, false) {
-        return e.into_response();
-    }
     // What runs on the owner's behalf is the owner's to see.
     if crate::shared_chat::actor(&app) != app.store.current_user_id() {
         return Json(serde_json::json!({"count":0,"processes":[]})).into_response();
@@ -1511,7 +1475,7 @@ async fn session_stop(
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = guard_access(&app, true, true) {
+    if let Err(e) = guard_owner(&app) {
         return e.into_response();
     }
     crate::api::session_stop::stop(State(app), Path(sid), Json(body))
@@ -1532,9 +1496,6 @@ async fn component_dismiss(
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = guard_access(&app, true, false) {
-        return e.into_response();
-    }
     if !body["answer"].is_null() {
         return crate::ApiError(
             axum::http::StatusCode::BAD_REQUEST,
@@ -1586,9 +1547,6 @@ async fn component_answer(
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = guard_access(&app, true, false) {
-        return e.into_response();
-    }
     crate::api::panel_answer::answer(app, sid, cid, body)
         .await
         .into_response()
@@ -1622,7 +1580,7 @@ async fn session_compact(
         Err(e) => return e.into_response(),
     };
     // The owner's saved context is folded, so only the owner may ask for it.
-    if let Err(e) = guard_access(&app, true, true) {
+    if let Err(e) = guard_owner(&app) {
         return e.into_response();
     }
     if let Err(error) = crate::chat_config::require(&app, Action::Context).await {
@@ -1637,7 +1595,7 @@ async fn callback_read(Extension(app): Extension<App>, Path(id): Path<String>) -
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, false, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     crate::api::notifications::session_callbacks::get_session(app, id)
@@ -1649,7 +1607,7 @@ async fn callback_delete(Extension(app): Extension<App>, Path(id): Path<String>)
         Ok(app) => app,
         Err(error) => return error.into_response(),
     };
-    if let Err(error) = guard_access(&app, true, true) {
+    if let Err(error) = guard_owner(&app) {
         return error.into_response();
     }
     crate::api::notifications::session_callbacks::delete_session(app, id)
@@ -1661,7 +1619,7 @@ async fn messaging_routes(Extension(app): Extension<App>, Path(sid): Path<String
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = guard_access(&app, false, true) {
+    if let Err(e) = guard_owner(&app) {
         return e.into_response();
     }
     crate::api::session_messaging::list(State(app), Path(sid))
@@ -1677,7 +1635,7 @@ async fn messaging_route_revoke(
         Ok(app) => app,
         Err(e) => return e.into_response(),
     };
-    if let Err(e) = guard_access(&app, true, true) {
+    if let Err(e) = guard_owner(&app) {
         return e.into_response();
     }
     crate::api::session_messaging::revoke(State(app), Path((sid, target)), Json(body))
@@ -1938,19 +1896,18 @@ mod person_only_tests {
 }
 
 #[cfg(test)]
-mod shared_observer_mutation_tests {
+mod staff_outside_tests {
     use serde_json::json;
-    use sqlx::Row;
     use tower::ServiceExt;
     use webagent_access_host_storage::AccessRepositoryStore;
     use webagent_accounts_host::AccountsStore;
     use webagent_chat_host_storage::SharedChatStore;
     #[tokio::test]
-    async fn silent_observer_cannot_mutate_owner_resources() {
+    async fn staff_who_did_not_join_change_nothing() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let account = app
             .store
-            .create_user_account("observer-owned", "fixture-password-hash")
+            .create_user_account("staff-outside-owner", "fixture-password-hash")
             .await
             .unwrap();
         let owner = account["user_id"].as_str().unwrap();
@@ -1959,23 +1916,9 @@ mod shared_observer_mutation_tests {
             .await
             .unwrap();
         let storage = app.store.for_user(owner).await.unwrap();
-        storage.put("session:observer-guard",&json!({"id":"observer-guard","agent_id":"shared_default","status":"active","conversation_privacy":"operator_reviewable"})).await.unwrap();
+        storage.put("session:staff-outside",&json!({"id":"staff-outside","agent_id":"shared_default","status":"active","conversation_privacy":"operator_reviewable"})).await.unwrap();
         app.store
-            .register_shared_session(owner, "observer-guard", "shared_default")
-            .await
-            .unwrap();
-        let raw = sqlx::query("SELECT metadata FROM agents WHERE id='shared_default'")
-            .fetch_one(&app.store.agent_pool)
-            .await
-            .unwrap();
-        let mut meta = app
-            .store
-            .unseal(&raw.get::<Vec<u8>, _>("metadata"))
-            .unwrap();
-        meta["shared_chat"] = json!({"admin_view":true});
-        sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id='shared_default'")
-            .bind(app.store.seal_agent(&meta).unwrap())
-            .execute(&app.store.agent_pool)
+            .register_shared_session(owner, "staff-outside", "shared_default")
             .await
             .unwrap();
         let token = crate::uuid();
@@ -1988,7 +1931,7 @@ mod shared_observer_mutation_tests {
         ] {
             let request = axum::http::Request::builder()
                 .method(method)
-                .uri(format!("/api/v3/sessions/observer-guard/{suffix}"))
+                .uri(format!("/api/v3/sessions/staff-outside/{suffix}"))
                 .header("cookie", format!("v3_session={token}"))
                 .header("x-csrf-token", "fixture")
                 .header("content-type", "application/json")
@@ -1996,7 +1939,7 @@ mod shared_observer_mutation_tests {
                 .unwrap();
             assert_eq!(
                 router.clone().oneshot(request).await.unwrap().status(),
-                axum::http::StatusCode::FORBIDDEN,
+                axum::http::StatusCode::NOT_FOUND,
                 "{suffix}"
             );
         }

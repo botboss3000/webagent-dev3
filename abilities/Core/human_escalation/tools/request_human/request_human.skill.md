@@ -2,7 +2,7 @@
 
 ## Usage
 
-- Ask this agent's staff to take over the conversation, when the user asks for a person or needs something you cannot do.
-- Staff are notified in the app; tell the user someone will join.
+- Ask this agent's staff to join this chat, when the user asks for a person or needs something you cannot do. `reason` is one short sentence for staff.
+- Tell the user only what the result says happened. Staff being alerted does not mean somebody has joined, and in a private chat the user decides first.
 
-Notifies staff that this conversation needs a person. It is refused when the agent's help policy is off; then offer `staff_message_send` instead. Staff may join and pause you; while paused, visitor messages go to staff only.
+It is refused when help requests are off for this agent, and nobody may be reachable; then offer `staff_message_send` instead. Staff who join write in the chat like the user does; keep answering.

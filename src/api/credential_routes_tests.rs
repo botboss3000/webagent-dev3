@@ -104,6 +104,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
+        "crates/modules/chat/host/api/shared_staff.rs",
+        "pub(super) fn router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "crates/modules/access/app/src/phase3_api.rs",
         "pub fn router()",
         Some("/api/v3/admin/access"),

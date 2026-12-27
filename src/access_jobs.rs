@@ -31,6 +31,26 @@ pub(crate) async fn tier_end_service(app: App) {
     }
 }
 
+/// The hourly pass over requests for staff (docs/shared-conversations.md): one reminder, the end of
+/// those nobody took in time, and alerts whose request is gone.
+pub(crate) async fn help_alerts_service(app: App) {
+    use webagent_chat_host_storage::help_alerts;
+    loop {
+        tokio::select! {
+            () = app.stop.cancelled() => break,
+            () = tokio::time::sleep(std::time::Duration::from_secs(3600)) => {}
+        }
+        let app = &app;
+        let end = |ran_out: help_alerts::RanOut| async move {
+            let (owner, sid) = (&ran_out.owner_id, &ran_out.session_id);
+            crate::api::shared_staff::end_ran_out(app, owner, sid, &ran_out.request_id).await
+        };
+        if let Err(error) = help_alerts::pass(&app.store.0, crate::now(), end).await {
+            tracing::warn!(%error, "Help request pass failed");
+        }
+    }
+}
+
 /// Resume each due account's runs that paused at a daily limit, now that the day has turned,
 /// through the normal resume control (it checks the limits again). Only paused runs are read
 /// (plain run index), and only those the account itself requested.

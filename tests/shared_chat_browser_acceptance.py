@@ -2,8 +2,7 @@
 
 Requires a disposable existing session with sharing enabled and two active test
 accounts. Credentials come only from environment, never arguments or output:
-V3_CHAT_OWNER_USER/PASSWORD and V3_CHAT_JOIN_USER/PASSWORD. Optional observer
-V3_CHAT_OBSERVER_USER/PASSWORD verifies read-only access when configured.
+V3_CHAT_OWNER_USER/PASSWORD and V3_CHAT_JOIN_USER/PASSWORD.
 Run on the development server with Selenium/Chromium in its approved environment.
 No arbitrary browser JavaScript, token exports, provider calls, or production URLs.
 """
@@ -88,14 +87,6 @@ def run(session_id, output):
         control(owner, 'people')
         assert 'session_id=' + session_id in owner.current_url
         assert sentinel not in visible(owner, '#chat-messages').text, 'the agent chat holds no message between people'
-
-        if os.environ.get('V3_CHAT_OBSERVER_USER'):
-            observer = browser()
-            login(observer, 'V3_CHAT_OBSERVER', '/app?session_id=' + session_id)
-            control(observer, 'people').click()
-            visible(observer, '.people-list')
-            assert not observer.find_element(By.CSS_SELECTOR, '.people-talk').is_displayed()
-            assert not any(item.is_displayed() for item in observer.find_elements(By.CSS_SELECTOR, '[data-chat-control="share"]'))
 
         output.mkdir(parents=True, exist_ok=True)
         owner.save_screenshot(str(output / 'shared-chat-desktop.png'))

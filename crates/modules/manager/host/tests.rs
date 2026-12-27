@@ -882,10 +882,10 @@ async fn a_failed_outcome_write_never_changes_the_verdict() {
     assert!(app.store.get(&format!("run:{id}")).await.unwrap().is_some());
     server.abort();
 }
-/// A visitor's refused message is shown only when that chat itself is open to staff. For a private
-/// or deleted chat the list has the time and the result, not the text, the chat or the visitor.
+/// A visitor's refused message is shown only to staff who joined that chat. For a chat they did not
+/// join, a private or a deleted one the list has the time and the result, not the text, the chat or the visitor.
 #[tokio::test]
-async fn a_private_chat_gives_the_owner_no_text_link_or_name() {
+async fn a_chat_staff_are_not_in_gives_no_text_link_or_name() {
     use webagent_accounts_host::AccountsStore;
     let (_root, app) = crate::runtime_tests::fixture().await;
     let account = app
@@ -909,13 +909,14 @@ async fn a_private_chat_gives_the_owner_no_text_link_or_name() {
         .await
         .unwrap();
     webagent_store_host::review_outcome::record(&store, &record).await;
-    for (status, privacy, open) in [
-        ("active", "operator_reviewable", true),
-        ("active", "private", false),
-        ("deleted", "operator_reviewable", false),
+    for (status, privacy, joined, open) in [
+        ("active", "operator_reviewable", true, true),
+        ("active", "operator_reviewable", false, false),
+        ("active", "private", true, false),
+        ("deleted", "operator_reviewable", true, false),
     ] {
         let chat = json!({"id":"visitor-chat","agent_id":"shared_default","status":status,
-            "conversation_privacy":privacy});
+            "conversation_privacy":privacy,"operator_joined":{"admin":joined}});
         store.put("session:visitor-chat", &chat).await.unwrap();
         let seen = outcomes(&app).await;
         let row = &seen["messages"][0];
@@ -924,7 +925,11 @@ async fn a_private_chat_gives_the_owner_no_text_link_or_name() {
             (&json!("unacceptable"), &json!(0.95))
         );
         assert!(row["at"].as_i64().unwrap() > 0);
-        assert_eq!(row["message"].is_object(), open, "{privacy} {status}");
+        assert_eq!(
+            row["message"].is_object(),
+            open,
+            "{privacy} {status} {joined}"
+        );
         let text = seen.to_string();
         for secret in [
             "secret joke",
@@ -935,7 +940,7 @@ async fn a_private_chat_gives_the_owner_no_text_link_or_name() {
         ] {
             assert!(
                 open || !text.contains(secret),
-                "{privacy} {status}: {secret}"
+                "{privacy} {status} {joined}: {secret}"
             );
         }
         if open {

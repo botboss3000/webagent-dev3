@@ -181,6 +181,8 @@ pub struct UserLimits {
     pub messaging_api: u32,
     /// Messages to the other people of a shared chat.
     pub people_send: u32,
+    /// Requests for help from the agent's team in a chat.
+    pub help: u32,
 }
 impl Default for UserLimits {
     fn default() -> Self {
@@ -189,6 +191,7 @@ impl Default for UserLimits {
             upload: 30,
             messaging_api: 60,
             people_send: 20,
+            help: 3,
         }
     }
 }
@@ -288,6 +291,7 @@ impl RequestLimits {
             ("per_user_per_minute.upload", u.upload),
             ("per_user_per_minute.messaging_api", u.messaging_api),
             ("per_user_per_minute.people_send", u.people_send),
+            ("per_user_per_minute.help", u.help),
             (
                 "pairing_failures_per_minute",
                 limits.pairing_failures_per_minute,
@@ -1300,6 +1304,7 @@ mod tests {
         let defaults = RequestLimits::from_policy(&serde_json::json!({})).unwrap();
         assert_eq!(defaults.per_user_per_minute.chat_send, 20);
         assert_eq!(defaults.per_user_per_minute.people_send, 20);
+        assert_eq!(defaults.per_user_per_minute.help, 3);
         assert_eq!(defaults.per_address_per_minute.invitation, 30);
         assert_eq!(defaults.new_accounts_per_day, 50);
         assert_eq!(defaults.guests_per_address_per_day, 20);
@@ -1334,6 +1339,7 @@ mod tests {
             serde_json::json!([]),
             serde_json::json!({"per_user_per_minute":{"chat_send":0}}),
             serde_json::json!({"per_user_per_minute":{"people_send":0}}),
+            serde_json::json!({"per_user_per_minute":{"help":0}}),
             serde_json::json!({"per_address_per_minute":{"invitation":0}}),
             serde_json::json!({"new_accounts_per_day":100001}),
             serde_json::json!({"guests_per_address_per_day":0}),

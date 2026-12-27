@@ -1,4 +1,4 @@
-// The frame of the Share and People panels: a shelf from the right (the whole width on a phone) with
+// The frame of the Share, Request help and People panels: a shelf from the right (the whole width on a phone) with
 // a heading and Close. Escape, the phone's back press, the backdrop and the button that opened it
 // close it, and focus goes back to that button.
 

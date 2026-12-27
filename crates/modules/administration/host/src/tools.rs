@@ -949,8 +949,7 @@ pub fn intent_record(
     let raw_messages: Vec<Value> = rows
         .iter()
         .filter(|row| row["role"] == "user")
-        // Operator steering, other agents' messages and background notices, and text after a
-        // Stop are stored as role user with a message_kind; only the user's own words count.
+        // Other agents' messages, background notices and text after a Stop are stored as role user with a message_kind; only the user's own words count.
         .filter(|row| {
             row["message_kind"]
                 .as_str()
@@ -1038,10 +1037,9 @@ mod tests {
     }
 
     #[test]
-    fn intent_record_leaves_out_operator_agent_notice_and_page_event_messages() {
+    fn intent_record_leaves_out_agent_notice_and_page_event_messages() {
         let rows = vec![
             json!({"role":"user","content":"Fix the docs"}),
-            json!({"role":"user","message_kind":"operator","content":"Operator: keep going"}),
             json!({"role":"user","message_kind":"agent_message","content":"Broker check ended"}),
             json!({"role":"user","message_kind":"after_stop","content":"late text"}),
             json!({"role":"user","content":"[Page event] clicked buy"}),

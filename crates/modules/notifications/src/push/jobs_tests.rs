@@ -56,6 +56,7 @@ fn staged(kind: Kind, event_at: i64) -> Staged<'static> {
         session_id: "chat",
         run_id: Some("r"),
         event_at,
+        expires_at: None,
     }
 }
 

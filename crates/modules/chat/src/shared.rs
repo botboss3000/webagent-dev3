@@ -1,4 +1,4 @@
-//! Shared conversation policy, access kinds, observer projection and app-plane directory/invitation repository.
+//! Shared conversation policy, access kinds and app-plane directory/invitation repository.
 use crate::RecordCodec;
 use anyhow::{anyhow, bail, Result};
 use rand::RngCore;
@@ -8,24 +8,11 @@ use sha2::{Digest, Sha256};
 use sqlx::{Row, Sqlite, SqliteConnection, SqlitePool, Transaction};
 use webagent_platform::secret::SecretBytes;
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default)]
 pub struct SharedChatPolicy {
     pub shareable: bool,
-    pub admin_view: bool,
-    pub admin_join: bool,
     pub help: bool,
-}
-
-impl Default for SharedChatPolicy {
-    fn default() -> Self {
-        Self {
-            shareable: false,
-            admin_view: false,
-            admin_join: false,
-            help: false,
-        }
-    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -33,7 +20,8 @@ impl Default for SharedChatPolicy {
 pub enum AccessKind {
     Owner,
     Participant,
-    Observer,
+    /// Staff of the agent who joined somebody else's chat, with the whole of it.
+    Staff,
 }
 
 #[derive(Debug)]
@@ -44,24 +32,6 @@ impl std::fmt::Display for SessionAuthorityDenied {
     }
 }
 impl std::error::Error for SessionAuthorityDenied {}
-
-pub fn observer_projection(value: &mut Value) {
-    if let Some(map) = value.as_object_mut() {
-        for field in [
-            "checkpoint",
-            "input",
-            "diagnostics",
-            "pending",
-            "approval",
-            "approvals",
-            "tool_calls",
-            "context",
-            "recovery",
-        ] {
-            map.remove(field);
-        }
-    }
-}
 
 /// The generation that fences this chat's runs.
 pub fn participation_state(session: &Value) -> Value {
@@ -251,7 +221,7 @@ fn link_token(
     Ok(hex::encode(result.finalize()))
 }
 
-/// App-plane shared session directory, participants, invitations and observation audit.
+/// App-plane shared session directory, participants and invitations.
 pub struct DirectoryRepository<'a, C: RecordCodec> {
     app_pool: &'a SqlitePool,
     codec: &'a C,
@@ -278,10 +248,10 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         }
         sqlx::raw_sql(
             "CREATE TABLE IF NOT EXISTS shared_sessions(session_id TEXT PRIMARY KEY,owner_id TEXT NOT NULL,agent_id TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS shared_sessions_agent ON shared_sessions(agent_id);
  CREATE TABLE IF NOT EXISTS shared_participants(session_id TEXT NOT NULL,user_id TEXT NOT NULL,joined_at INTEGER NOT NULL,PRIMARY KEY(session_id,user_id));
  CREATE TABLE IF NOT EXISTS shared_invitations(id TEXT PRIMARY KEY,session_id TEXT NOT NULL,token_hash TEXT NOT NULL UNIQUE,issuer_id TEXT NOT NULL,request_id TEXT NOT NULL,expires_at INTEGER NOT NULL,requested_ttl INTEGER NOT NULL,redeemed_by TEXT,revoked INTEGER NOT NULL DEFAULT 0,max_joins INTEGER NOT NULL DEFAULT 1,whole_history INTEGER NOT NULL DEFAULT 1,created_at INTEGER NOT NULL DEFAULT 0,UNIQUE(session_id,issuer_id,request_id));
- CREATE TABLE IF NOT EXISTS shared_invitation_uses(invitation_id TEXT NOT NULL,user_id TEXT NOT NULL,used_at INTEGER NOT NULL,PRIMARY KEY(invitation_id,user_id));
- CREATE TABLE IF NOT EXISTS shared_observation_audit(session_id TEXT NOT NULL,actor_id TEXT NOT NULL,observed_at INTEGER NOT NULL);",
+ CREATE TABLE IF NOT EXISTS shared_invitation_uses(invitation_id TEXT NOT NULL,user_id TEXT NOT NULL,used_at INTEGER NOT NULL,PRIMARY KEY(invitation_id,user_id));",
         )
         .execute(self.app_pool)
         .await?;
@@ -453,22 +423,23 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             .collect())
     }
 
-    pub async fn all_sessions(&self) -> Result<Vec<Value>> {
+    /// (cursor, chat, its owner) of the newest `limit` chats of `agent` whose cursor is below
+    /// `before`: chats in the order they were made, newest first.
+    pub async fn agent_page(
+        &self,
+        agent: &str,
+        before: i64,
+        limit: i64,
+    ) -> Result<Vec<(i64, String, String)>> {
         self.schema().await?;
-        Ok(sqlx::query(
-            "SELECT session_id,owner_id,agent_id FROM shared_sessions ORDER BY session_id LIMIT 1000",
+        Ok(sqlx::query_as(
+            "SELECT rowid,session_id,owner_id FROM shared_sessions WHERE agent_id=? AND rowid<? ORDER BY rowid DESC LIMIT ?",
         )
+        .bind(agent)
+        .bind(before)
+        .bind(limit)
         .fetch_all(self.app_pool)
-        .await?
-        .into_iter()
-        .map(|r| {
-            json!({
-                "session_id": r.get::<String, _>("session_id"),
-                "owner_id": r.get::<String, _>("owner_id"),
-                "agent_id": r.get::<String, _>("agent_id")
-            })
-        })
-        .collect())
+        .await?)
     }
 
     pub async fn participants(&self, sid: &str) -> Result<Vec<Value>> {
@@ -809,8 +780,8 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         Ok(())
     }
 
-    /// Deletes who was in a deleted chat, its links and its audit rows; repeating it changes
-    /// nothing. The directory row stays: the delete receipt and other modules' triggers use it.
+    /// Deletes who was in a deleted chat and its links; repeating it changes nothing. The
+    /// directory row stays: the delete receipt and other modules' triggers use it.
     pub async fn forget_chat(&self, sid: &str) -> Result<()> {
         self.schema().await?;
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
@@ -818,7 +789,6 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
             "DELETE FROM shared_invitation_uses WHERE invitation_id IN (SELECT id FROM shared_invitations WHERE session_id=?)",
             "DELETE FROM shared_invitations WHERE session_id=?",
             "DELETE FROM shared_participants WHERE session_id=?",
-            "DELETE FROM shared_observation_audit WHERE session_id=?",
         ] {
             sqlx::query(sql).bind(sid).execute(&mut *tx).await?;
         }
@@ -848,23 +818,6 @@ impl<'a, C: RecordCodec> DirectoryRepository<'a, C> {
         ] {
             sqlx::query(sql).bind(user).execute(&mut *tx).await?;
         }
-        tx.commit().await?;
-        Ok(())
-    }
-
-    pub async fn observe_audit(&self, sid: &str, user: &str, now: u64) -> Result<()> {
-        self.schema().await?;
-        let mut tx = self.app_pool.begin().await?;
-        sqlx::query("INSERT INTO shared_observation_audit VALUES(?,?,?)")
-            .bind(sid)
-            .bind(user)
-            .bind(now as i64)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("DELETE FROM shared_observation_audit WHERE observed_at<? OR rowid NOT IN (SELECT rowid FROM shared_observation_audit ORDER BY observed_at DESC,rowid DESC LIMIT 100000)")
-            .bind(now.saturating_sub(30 * 86400) as i64)
-            .execute(&mut *tx)
-            .await?;
         tx.commit().await?;
         Ok(())
     }

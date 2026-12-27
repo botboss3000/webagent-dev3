@@ -465,13 +465,14 @@ pub trait NativeHost: Sync {
     ) -> Pending<'a, Result<Value>>;
     /// The storage owner of session `sid` as `user` may reach it.
     fn shared_chat_owner<'a>(&'a self, sid: &'a str, user: &'a str) -> Pending<'a, Result<String>>;
-    /// Record the human-help request `call` makes for `actor` on its shared session in owner
-    /// store `store`.
+    /// `call` asks for a person from the agent's staff, for `actor` and with `reason`, in its
+    /// session in owner store `store`: `{outcome, status}` of the chat's request.
     fn shared_help_request<'a>(
         &'a self,
         store: &'a StoreCore,
         call: Call<'a>,
         actor: &'a str,
+        reason: &'a str,
     ) -> Pending<'a, Result<Value>>;
     /// The chat components of session `sid` in `store`.
     fn chat_components<'a>(

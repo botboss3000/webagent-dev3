@@ -199,7 +199,7 @@ pub async fn sync_run_in(tx, codec, run: &Value) -> Result<()>;            // ap
 | git_access | `git_hosts.rs` about `:718`, `open_panel` | `src/api/git_hosts.rs` `clear_panel` becomes `close_panel` |
 | site | `browser.rs:1711` onward, `open_panel` | `decide_site`: `close_panel` (since F1 in place of the message in the person's name) |
 | form | `base_write_artifact` (kind `component`, a form that needs an answer, `run.outside` set) | answer: in the two transactions that store the answered form, `atomic_admission_body` (`store.rs:1062`) and `followup_submit`; dismissal: `base_component_settle` (`base_task.rs:309`) |
-| human | the help request transaction, `crates/modules/chat/host-storage/src/shared_chat.rs` about `:255-310` | `shared_help_finish` (`crates/modules/chat/host/storage/shared_chat.rs`) |
+| human | the help request transaction, `ask` in `crates/modules/chat/host/storage/staff.rs` | `tell_agent` in the same file, when staff join or the request ends |
 | continue | `session_stop.rs` `stop` in an outside chat | section 9 |
 
 - `sync_run_in` returns at once when `run["outside"]` is null, so ordinary runs pay one JSON lookup and no statement.

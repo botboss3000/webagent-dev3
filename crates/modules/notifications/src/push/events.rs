@@ -4,7 +4,8 @@
 //! for the run's whole life.
 use serde_json::Value;
 
-/// The kinds of push event. Each saved run gives at most one.
+/// The kinds of push event. Each saved run gives at most one; a request for staff gives one to
+/// each staff member.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// An approval card is open (one per card).
@@ -20,16 +21,19 @@ pub enum Kind {
     /// The run completed: the sender decides whether it is a question, a failure to do it,
     /// a finished run or a reminder, or nothing.
     Completed,
+    /// Somebody in a chat asks for a person of the agent's team; no run gives it.
+    Help,
 }
 
 /// Every kind, in the order of [`Kind::as_str`].
-pub const KINDS: [Kind; 6] = [
+pub const KINDS: [Kind; 7] = [
     Kind::Approval,
     Kind::Decision,
     Kind::Stopped,
     Kind::Limited,
     Kind::Resumed,
     Kind::Completed,
+    Kind::Help,
 ];
 
 impl Kind {
@@ -43,6 +47,7 @@ impl Kind {
             Self::Limited => "push.limited",
             Self::Resumed => "push.resumed",
             Self::Completed => "push.completed",
+            Self::Help => "push.help",
         }
     }
 
@@ -52,19 +57,21 @@ impl Kind {
         KINDS.into_iter().find(|kind| kind.as_str() == text)
     }
 
-    /// Approvals and decisions: "Needs you".
+    /// Approvals, decisions and requests for staff: "Needs you".
     #[must_use]
     pub fn needs_you(self) -> bool {
-        matches!(self, Self::Approval | Self::Decision)
+        matches!(self, Self::Approval | Self::Decision | Self::Help)
     }
 
     /// Seconds a job of this kind may wait for its device: Needs you a day, continued half an
-    /// hour, everything else four hours.
+    /// hour, a request for staff as long as it is open (at most the 28 days push services keep a
+    /// message), everything else four hours.
     #[must_use]
     pub fn lifetime(self) -> i64 {
         match self {
             Self::Approval | Self::Decision => 24 * 3600,
             Self::Resumed => 30 * 60,
+            Self::Help => 28 * 86_400,
             Self::Stopped | Self::Limited | Self::Completed => 4 * 3600,
         }
     }
@@ -230,6 +237,7 @@ mod tests {
         }
         assert_eq!(Kind::parse("run.completed"), None);
         assert!(Kind::Approval.needs_you() && !Kind::Completed.needs_you());
+        assert!(Kind::Help.needs_you());
         assert_eq!(Kind::Approval.lifetime(), 86_400);
         assert_eq!(Kind::Resumed.lifetime(), 1800);
     }

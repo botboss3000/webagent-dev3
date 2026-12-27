@@ -198,7 +198,13 @@ impl ConversationHistoryStoreExt for Store {
                 Some("operator_reviewable") => json!("operator_reviewable"),
                 _ => json!("private"),
             };
-            child.as_object_mut().unwrap().remove("operator_joined");
+            for field in [
+                "operator_joined",
+                "staff_closed",
+                webagent_chat::help::SHOWN,
+            ] {
+                child.as_object_mut().unwrap().remove(field);
+            }
             // Nobody else is in the copy; whoever wrote what it copies stays named in it.
             webagent_access::chat_people::forked(&mut child);
             let admitted_batches: HashSet<String> = items

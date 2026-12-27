@@ -177,7 +177,9 @@ Encrypted content and sensitive metadata follow the sensitivity noted above.
 | `prompt_slots` | Agent; legacy compatibility source | Private | Retain for rollback; active reads use `agent_prompts` |
 | `chat` | User; canonical accepted publication | Private content | Append once per accepted message |
 | `people_messages`, `people_reads` | User (the chat's owner); canonical messages between the people of a shared chat, and how far each has read | Private content, sealed; never read by the agent | The newest `people_messages_kept` per chat; a read mark goes when its person leaves; both go with the chat ([shared-conversations.md](shared-conversations.md)) |
-| `shared_sessions`, `shared_participants`, `shared_invitations`, `shared_invitation_uses`, `shared_observation_audit` | App; index of chats, who joined, links and their uses, and who looked in | Private; a link's token only as a hash | People, links, uses and looks go with the chat; a link also goes 30 days after its end, when the next one is made |
+| `shared_sessions`, `shared_participants`, `shared_invitations`, `shared_invitation_uses` | App; index of chats, who joined, links and their uses | Private; a link's token only as a hash | People, links and uses go with the chat; a link also goes 30 days after its end, when the next one is made |
+| `help_alerts` | App; index of the staff members to alert about an open request for help, written only by `webagent_notifications::help_alerts`; the request itself is `shared_help:` in the chat owner's database | Ids and times only; never a name, reason or chat text | Gone when somebody joins or the request ends; deleted with the chat, the agent and either account |
+| `staff_chats` | App; list of the chats of others that staff joined, so that a person's chat lists find them; written only by `webagent_notifications::staff_chats` through the relay. Who may be in a chat is decided by the chat's record alone | Ids and the joining time | Gone when they leave or are sent away; deleted with the chat, the agent and either account |
 | `interactions` | User; canonical private execution history | Private content | Append by run step; retain for replay |
 | `outside_calls` | User; one row per direct tool call of an outside agent (`docs/outside-agents/direct-tools.md` 4.2) | Ids and a digest of the call, no arguments or results | Written with its run in one transaction; deleted after 48 hours (not the newest of a chat, nor of unfinished runs) and with the chat |
 | `outside_chat:{digest}` | User; one document per conversation label of an outside agent (`docs/outside-agents/protocols.md` 5) | The id of the chat that holds its direct calls; the label only as a digest | Written with the chat in one transaction; erased with it |
@@ -456,7 +458,7 @@ outputs remain untrusted evidence rather than instructions.
 Who may do what in such a chat is in [shared-conversations.md](shared-conversations.md).
 
 The application plane owns shared session directory, participants, hashed
-invitations with who used them, invitation signing secret, bounded observation audit and requester run
+invitations with who used them, invitation signing secret, alerts about requests for help, the list of chats staff joined and requester run
 reservations. The people of a chat with their names, and whether they wrote, are kept in the owner's
 session record. Reservations atomically enforce account run ceilings across canonical
 owners, reconcile legacy active work, and release only after a durable terminal
@@ -471,7 +473,7 @@ Shared access never changes authentication identity. Actor, storage owner, run r
 and credential owner are separate values. A session invitation only supplies a scoped
 visitor relationship when general agent membership is absent or only records an earlier sign-in; explicit revocation,
 account ceilings, agent restrictions and tool denials remain authoritative.
-Administrative viewing and joining are independent agent Identity policies.
+Staff of the agent read a chat only after joining it, where its conversation privacy or a request its owner agreed to allows it.
 
 Queue withdrawals are public human transcript only: they are never added to interactions,
 compaction or recall input. Participation generations fence claims, model/tool results, publication,
@@ -480,12 +482,12 @@ background completion and recovery; nothing raises a generation today.
 Restricted tool credentials use app/secrets-plane tool_credential:<owner>:<kind>
 documents, bound to the authenticated requester. Authorization records bind account,
 credential version, arguments and current execution restrictions. No invitation,
-observer role, agent mode, or model-selected user ID delegates that authority.
+staff role, agent mode, or model-selected user ID delegates that authority.
 Tool results remain internal execution records and are not automatically published
 as chat messages. The chat's owner decides every approval. Approval projections show a call's input to
 its requester and the owner only, and another person's credential call to the owner by tool name only.
 
-Help request/cancel/resolution transitions and retry receipts commit with staged
+Help request, taking and ending transitions and retry receipts commit with staged
 metadata-only outbound events in the canonical user database. The existing outbox
 relay exports no conversation text, credentials, tool arguments or approval contents.
 

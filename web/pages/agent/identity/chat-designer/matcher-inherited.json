@@ -337,6 +337,7 @@
      },
      "session-shelf": {},
      "share": {},
+     "request-help": {},
      "people": {},
      "new-session": {},
      "window-grip": {},
@@ -389,6 +390,7 @@
       "center": [],
       "right": [
        "share",
+       "request-help",
        "people"
       ]
      },
@@ -442,6 +444,7 @@
       "center": [],
       "right": [
        "share",
+       "request-help",
        "people"
       ]
      },

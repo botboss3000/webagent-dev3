@@ -167,7 +167,6 @@ impl StorageStore {
         if !migrated.load(std::sync::atomic::Ordering::Acquire) {
             handle.migrate_session_metadata().await?;
             handle.migrate_archived_status().await?;
-            handle.pin_conversation_privacy().await?;
             migrated.store(true, std::sync::atomic::Ordering::Release);
             let path = self
                 .root

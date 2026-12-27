@@ -302,7 +302,7 @@ async fn forward_later_messages(admin: &App, app: &App, open: &Value) -> anyhow:
         return Ok(());
     };
     let (mut rows, _) = builder.store.chat_snapshot(&sid).await?;
-    // message_kind (operator, agent_message, after_stop) lives in message metadata.
+    // message_kind (agent_message, after_stop) lives in message metadata.
     crate::shared_projection::messages(&builder, &mut rows).await?;
     let request = later_messages_request(audit_id, &rows);
     if request["messages"].as_array().is_none_or(Vec::is_empty) {
@@ -314,7 +314,7 @@ async fn forward_later_messages(admin: &App, app: &App, open: &Value) -> anyhow:
     Ok(())
 }
 
-/// The broker request carrying a builder chat's 20 newest user messages; operator, agent,
+/// The broker request carrying a builder chat's 20 newest user messages; agent,
 /// notice and page-event messages are left out as they are for the frozen intent.
 fn later_messages_request(audit_id: &str, rows: &[Value]) -> Value {
     let record = webagent_administration_host::tools::intent_record(
@@ -1339,7 +1339,7 @@ mod tests {
                 |n| json!({"role":"user","content":format!("m{n}"),"created_at":1_700_000_000 + n}),
             )
             .collect();
-        rows.push(json!({"role":"user","message_kind":"operator","content":"steer","created_at":1_800_000_000}));
+        rows.push(json!({"role":"user","message_kind":"agent_message","content":"steer","created_at":1_800_000_000}));
         rows.push(json!({"role":"assistant","content":"reply","created_at":1_800_000_001}));
         let request = later_messages_request("aud-1", &rows);
         assert_eq!(request["action"], "later_messages");

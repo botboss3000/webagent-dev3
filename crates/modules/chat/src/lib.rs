@@ -6,6 +6,7 @@ pub mod agent_config;
 pub mod configuration;
 pub mod controls;
 pub mod followup;
+pub mod help;
 pub mod history;
 pub mod main_chat;
 pub mod messaging;

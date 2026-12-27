@@ -52,11 +52,12 @@ fn texts(page: &Value) -> Vec<&str> {
 /// search, a fork or an export never may be added.
 #[test]
 fn people_messages_are_named_only_where_allowed() {
-    const ALLOWED: [&str; 10] = [
+    const ALLOWED: [&str; 11] = [
         "crates/modules/chat/host/api/people_messages.rs",
         "crates/modules/chat/host/api/shared_chat.rs",
         "crates/modules/chat/host/storage/people_messages.rs",
         "crates/modules/chat/host/storage/shared_chat.rs",
+        "crates/modules/chat/host/storage/staff.rs",
         "crates/modules/chat/src/shared_settings.rs",
         "crates/modules/storage/src/pool.rs",
         "crates/store-host/src/session.rs",
@@ -246,9 +247,9 @@ async fn people_messages_are_only_for_people_in_the_chat() {
     assert_eq!(texts(&left), ["hello\nyou", "again"]);
 }
 
-/// Staff who only look in have no part in the panel; staff who joined do.
+/// Staff who did not join have no part in the panel; staff who joined do.
 #[tokio::test]
-async fn staff_who_only_look_in_do_not_see_the_panel() {
+async fn staff_see_the_panel_only_once_they_joined() {
     let (_root, app) = fixture().await;
     let alice = person(&app, "panel-owner", true).await;
     let store = app.store.for_user(&alice).await.unwrap();
@@ -276,7 +277,10 @@ async fn staff_who_only_look_in_do_not_see_the_panel() {
         StatusCode::OK
     );
     let alice = sign_in(&app, &alice).await;
-    assert_eq!(texts(&panel(&app, &alice, sid, "").await), ["I can help"]);
+    assert_eq!(
+        texts(&panel(&app, &alice, sid, "").await),
+        ["admin from the team joined.", "I can help"]
+    );
 }
 
 /// Somebody who came in with the part from joining never gets an earlier People message, nor its

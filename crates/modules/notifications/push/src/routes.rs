@@ -3,7 +3,9 @@
 //! never a guest, a test account, a widget, an agent's browser or a bearer token. Turning on,
 //! opening, switches and tests also need the audience in `config/notifications/push.json` to
 //! include the person and this installation's public https address; otherwise they answer 403
-//! (`GET /push`: `available: false`). Whatever the audience, opening the app still ends another
+//! (`GET /push`: `available: false`). Outside that audience the owner and the active Operators of
+//! any agent may use them too, unless it is `off`: they get only requests for staff
+//! (`GET /push`: `staff_only: true`), checked again at every send. Whatever the audience, opening the app still ends another
 //! person's device in that browser, people can remove their own devices, and an administrator
 //! can replace the server key. The stop route needs no sign-in: knowing a push address is the
 //! proof, and it can only silence that device.
@@ -30,12 +32,13 @@ use webagent_access::identity::{CredentialKind, Identity};
 use webagent_accounts::LoginAttempts;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::{App, State};
+use webagent_chat_host_storage::help_alerts;
 use webagent_host_core::{bad, now, uuid, Api, ApiError, StoreCore};
 use webagent_notifications::mail;
 use webagent_notifications::push::store::{
     self, Address, Device, Opened, Proof, SignIn, Switches, TurnOn,
 };
-use webagent_notifications::push::{End, Settings};
+use webagent_notifications::push::{Audience, End, Settings};
 use webagent_notifications_host_storage::UserNotices;
 use webagent_storage_host::StorageStore;
 
@@ -80,6 +83,14 @@ struct Push<'a, S> {
     sender: &'a S,
 }
 
+/// The right to turn on devices here.
+struct Admitted<'a> {
+    /// The public address notifications open.
+    origin: &'a str,
+    /// Only requests for staff are sent.
+    staff_only: bool,
+}
+
 impl<'a> Push<'a, Network> {
     /// The live surroundings of a request.
     fn live(app: &'a App) -> Self {
@@ -101,25 +112,34 @@ impl<S: Sender> Push<'_, S> {
         &self.store.core
     }
 
-    /// The public address notifications open, when the audience includes `identity`.
-    fn admitted(&self, identity: &Identity) -> Option<&str> {
-        self.settings
-            .audience
-            .admits(identity.admin_power())
-            .then_some(self.origin.as_deref())
-            .flatten()
+    /// What `identity` may turn on here: everything when the audience includes them; outside it,
+    /// unless it is off, requests for staff for somebody who is staff of any agent.
+    async fn admitted(&self, identity: &Identity) -> Result<Option<Admitted<'_>>, ApiError> {
+        let Some(origin) = self.origin.as_deref() else {
+            return Ok(None);
+        };
+        let audience = self.settings.audience;
+        let staff_only = !audience.admits(identity.admin_power());
+        if staff_only
+            && (audience == Audience::Off
+                || !help_alerts::is_staff_of_any_agent(self.store, identity.user_id()).await?)
+        {
+            return Ok(None);
+        }
+        Ok(Some(Admitted { origin, staff_only }))
     }
 
     /// The caller and the public address, or the refusal of the routes that need both.
-    fn caller<'i>(
+    async fn caller<'i>(
         &self,
         identity: Option<&'i Identity>,
     ) -> Result<(&'i Identity, String), ApiError> {
         let identity = person(identity)?;
-        let origin = self
+        let admitted = self
             .admitted(identity)
+            .await?
             .ok_or_else(|| refused(StatusCode::FORBIDDEN, NOT_AVAILABLE))?;
-        Ok((identity, origin.to_owned()))
+        Ok((identity, admitted.origin.to_owned()))
     }
 }
 
@@ -349,21 +369,19 @@ async fn status_in<S: Sender>(push: &Push<'_, S>, identity: Option<&Identity>) -
         identity.kind == CredentialKind::Person
             && identity.principal.role == webagent_access::Role::Guest
     });
-    if guest
-        && push.settings.audience == webagent_notifications::push::Audience::Everyone
-        && push.origin.is_some()
-    {
+    if guest && push.settings.audience == Audience::Everyone && push.origin.is_some() {
         return Ok(Json(json!({"available": false, "account": true})));
     }
     let identity = person(identity)?;
-    if push.admitted(identity).is_none() {
+    let Some(admitted) = push.admitted(identity).await? else {
         return Ok(Json(json!({"available": false})));
-    }
+    };
     let core = push.core();
     let key = keys::current(&core.app_pool, core).await?;
     let devices = store::list(&core.app_pool, identity.user_id()).await?;
     Ok(Json(json!({
         "available": true,
+        "staff_only": admitted.staff_only,
         "key": key.public(),
         "key_id": key.id(),
         "max_devices": store::MAX_DEVICES,
@@ -395,7 +413,7 @@ async fn turn_on_in<S: Sender>(
     headers: &HeaderMap,
     body: &Value,
 ) -> Api {
-    let (identity, origin) = push.caller(identity)?;
+    let (identity, origin) = push.caller(identity).await?;
     let user = identity.user_id();
     let at = now();
     if !push
@@ -540,7 +558,7 @@ async fn opened_in<S: Sender>(
         .as_ref()
         .map(|subscription| address::digest(&subscription.endpoint));
     let written_at = stamp(now());
-    if push.admitted(identity).is_none() {
+    if push.admitted(identity).await?.is_none() {
         // Outside the audience, another person's device in this browser still ends.
         if let Some(digest) = &digest {
             let mut tx = write(core).await?;
@@ -644,7 +662,7 @@ async fn change_in<S: Sender>(
     id: &str,
     body: &Value,
 ) -> Api {
-    let (identity, origin) = push.caller(identity)?;
+    let (identity, origin) = push.caller(identity).await?;
     let user = identity.user_id();
     let core = push.core();
     if !body["switches"].is_null() {
@@ -775,6 +793,7 @@ pub fn router() -> Router<App> {
         .route("/push/devices", post(turn_on))
         .route("/push/device", put(opened))
         .route("/push/devices/{id}", patch(change).delete(remove))
+        .route("/staff-requests", get(crate::staff_requests::list))
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }
 

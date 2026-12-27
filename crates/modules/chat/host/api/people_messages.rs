@@ -1,9 +1,9 @@
 //! The People panel of a chat: messages between the people in it, which the agent never reads
-//! (docs/shared-conversations.md). Everybody who is in the chat reads and writes them; staff who
-//! only look in do not. A message starts no run, no notification and no activity of the chat.
-use super::shared_chat::{access, no_access, record};
+//! (docs/shared-conversations.md). Everybody who is in the chat reads and writes them, staff who
+//! joined included. A message starts no run, no notification and no activity of the chat.
+use super::shared_chat::{access, record};
 use super::*;
-use crate::shared_chat::{AccessKind, SessionAccess};
+use crate::shared_chat::SessionAccess;
 use crate::store::people_messages::{self, Rows};
 use crate::store::shared_chat::shown_name;
 use axum::Extension;
@@ -43,9 +43,6 @@ async fn inside(app: &App, sid: &str) -> Result<Inside, ApiError> {
     let rights = access(app, sid).await?;
     let store = app.store.for_user(&rights.owner_id).await?;
     let session = record(&store, sid).await?;
-    if rights.kind == AccessKind::Observer && session["operator_joined"][&rights.actor_id] != true {
-        return Err(no_access());
-    }
     Ok(Inside {
         store,
         session,

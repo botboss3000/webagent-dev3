@@ -74,9 +74,9 @@ than `keep_days`, and older rows are never shown. A message withdrawn by its sen
 
 The text is read from the chat each time the list is opened (`manager/host/outcomes.rs`), under the rule for opening
 that chat (`resolve` in `chat/access`): the chat's own privacy setting decides, not the agent's
-present one, because a chat keeps the setting it started with. For a chat the reader may not open
-(private, archived or deleted) the list has only the time and the result with its reason: no text, no link to the
-chat and no visitor name. An open chat shows at most 1000 characters of the message, the
+present one, because a chat keeps the setting it started with. For a chat the reader is not in (staff who did not
+join it, a private, archived or deleted chat) the list has only the time and the result with its reason: no text, no link to the
+chat and no visitor name. A chat they are in shows at most 1000 characters of the message, the
 visitor's display name and a link. A message refused in the follow-up queue loses its text here
 once the queue has dropped it (it keeps its newest 32 finished entries).
 

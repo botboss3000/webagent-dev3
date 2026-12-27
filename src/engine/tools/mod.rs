@@ -87,6 +87,19 @@ pub(crate) fn install_tool_defaults() {
         webagent_abilities::ability_access::ability_role_allows,
         tool_roles,
     );
+    webagent_access::install_tool_changes(tool_changes);
+}
+
+/// Whether a tool changes anything; one nobody knows does. Live checkout edits apply at once.
+fn tool_changes(name: &str) -> bool {
+    let current = crate::ability_drift::current();
+    current
+        .definition(name)
+        .or_else(|| webagent_abilities::tool_definitions::get(name))
+        .map_or_else(
+            || !webagent_native_catalog::is_read(name),
+            |definition| definition.critical || !definition.is_read(),
+        )
 }
 
 /// A tool's own `owner_tier` for an owner holding `owner_tiers` (the owner's tier and every

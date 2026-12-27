@@ -45,6 +45,8 @@ export async function api(path, method = 'GET', body) {
   if (!response.ok) {
     const error = Error(data.error || data.message || 'Request failed (' + response.status + ')');
     error.status = response.status;
+    // A refusal the page answers in its own words names itself.
+    error.code = data.code;
     throw error;
   }
   return data;

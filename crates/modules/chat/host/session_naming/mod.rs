@@ -350,9 +350,6 @@ async fn work(app: App, sid: String, recovery: bool) -> Result<()> {
         .to_owned();
     app.chat_actor = Some(requester.clone());
     let access = crate::shared_chat::resolve(&app, &sid, &requester).await?;
-    if !access.can_write() {
-        return Err(anyhow!("Naming requester unavailable"));
-    }
     app.chat_access = Some(access);
     let claim = session["auto_naming"]["claim"]
         .as_str()

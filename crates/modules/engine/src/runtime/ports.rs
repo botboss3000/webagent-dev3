@@ -109,7 +109,6 @@ pub trait RunObservation: Sync {
 
 /// A resolved Chat binding keeps its original concrete owner type; no JSON conversion or cached live grant.
 pub trait SessionBinding: Clone + Send + Sync + 'static {
-    fn can_write(&self) -> bool;
     fn session_id(&self) -> &str;
 }
 pub trait ChatAuthority<S>: Clone + Send + Sync + 'static {

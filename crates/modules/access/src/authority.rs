@@ -214,6 +214,28 @@ pub const EARLIER_PART_TOOLS: &[&str] = &[
     "workspace_seed",
 ];
 
+/// Tools that change an agent: its prompt, skills, settings, tools and abilities. Staff in
+/// somebody else's chat have none of them ([`LiveAccess::staff_in_chat`]): what a customer
+/// writes there, or approves, must not change the agent with a staff member's rights.
+pub const AGENT_CHANGE_TOOLS: &[&str] = &[
+    "change_agent_setting",
+    "edit_agent_prompt",
+    "edit_own_prompt",
+    "manage_agent_chat_config",
+    "manage_agent_skills",
+    "manage_widget_triggers",
+    "prompt_slot_write",
+    "remove_own_skill",
+    "save_own_skill",
+    "set_agent_ability",
+    "set_agent_tool",
+    "update_agent",
+];
+
+/// Tools that write only what the chat itself shows: its task list, reply buttons and the page the
+/// caller is on. They run for staff in somebody else's chat without a question to its owner.
+pub const CHAT_ONLY_TOOLS: &[&str] = &["offer_choices", "set_app_view", "task_list_write"];
+
 /// [`LiveAccess::not_here`] of a person who joined a chat and sees all of it.
 pub const NOT_FOR_JOINED: &[&[&str]] = &[OWNER_ONLY_TOOLS];
 /// [`LiveAccess::not_here`] of a person who sees a chat only from joining it.
@@ -274,6 +296,11 @@ pub struct LiveAccess {
     /// Tools the caller does not have in this chat, because it is somebody else's: set by the
     /// chat's `live_access` ([`NOT_FOR_JOINED`], [`NOT_FROM_JOINING`]). Off before any other rule.
     pub not_here: &'static [&'static [&'static str]],
+    /// The caller is staff in somebody else's chat, or the chat could not be found: a tool that
+    /// changes anything but the chat itself ([`CHAT_ONLY_TOOLS`]) asks the chat's owner where it
+    /// would run without asking, and
+    /// [`AGENT_CHANGE_TOOLS`] are Off. Set by the chat's `live_access`; it only narrows.
+    pub staff_in_chat: bool,
     tool_permissions: Value,
     ability_permissions: Value,
     tool_callers: Value,
@@ -308,7 +335,8 @@ impl LiveAccess {
             self.tool_callers,
             self.blocked,
             self.only_tools,
-            self.not_here
+            self.not_here,
+            self.staff_in_chat
         ])
     }
 
@@ -605,9 +633,12 @@ impl LiveAccess {
         !self.not_here.contains(&EARLIER_PART_TOOLS)
     }
 
-    /// Off for a tool in [`Self::not_here`] or outside [`Self::only_tools`], when that is set.
+    /// Off for a tool in [`Self::not_here`], for one that changes the agent while
+    /// [`Self::staff_in_chat`], or outside [`Self::only_tools`], when that is set.
     fn off_in_this_chat(&self, name: &str) -> Option<ToolDecision> {
-        if self.not_here.iter().any(|tools| tools.contains(&name)) {
+        if self.not_here.iter().any(|tools| tools.contains(&name))
+            || (self.staff_in_chat && AGENT_CHANGE_TOOLS.contains(&name))
+        {
             return Some(ToolDecision {
                 permission: Permission::Off,
                 reason: access::Reason::NotInThisChat,
@@ -746,7 +777,7 @@ impl LiveAccess {
                 reason: access::Reason::CapabilityDenied,
             };
         }
-        ToolFactors {
+        let decision = ToolFactors {
             tier: self.tier_tool_permission(name),
             agent: self.agent_tool_permission(name).meet(level),
             ability,
@@ -756,7 +787,18 @@ impl LiveAccess {
             available,
             visible,
         }
-        .resolve()
+        .resolve();
+        if self.staff_in_chat
+            && decision.permission == Permission::Auto
+            && !CHAT_ONLY_TOOLS.contains(&name)
+            && access::tool_changes(name)
+        {
+            return ToolDecision {
+                permission: Permission::Ask,
+                reason: access::Reason::ApprovalRequired,
+            };
+        }
+        decision
     }
 }
 
@@ -1154,6 +1196,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             outside_visitor,
             only_tools: None,
             not_here: &[],
+            staff_in_chat: false,
             tool_permissions,
             ability_permissions,
             tool_callers,

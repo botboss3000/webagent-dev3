@@ -166,7 +166,7 @@ does not make note content an execution authorization.
 | `crates/modules/engine/src/tools/dispatch.rs` call_inner | Dispatch Notes through the native adapter after existing tool authorization. |
 | `crates/modules/abilities/catalog/src/lib.rs` is_read, `schemas.rs` native_schemas | Classify the bounded read and register both native tool schemas. |
 | `src/api/auth.rs` auth | Apply the existing chat-page permission boundary to Main Chat and Notes routes. |
-| `src/api/chat.rs` events / opening_main_owner | Refresh the private widget without transcript messages or revealing Notes revisions to shared observers. |
+| `src/api/chat.rs` events / opening_main_owner | Refresh the private widget without transcript messages or revealing Notes revisions to anybody but its owner. |
 | `src/api/user.rs` router | Register the agent's Main Chat settings, open, contribution and proposal-decision endpoints. |
 | tool.json `default_policy` | `main_notes_read`: operator allow, member and visitor require approval; `main_notes_write`: operator allow. |
 | `crates/modules/extensions/host/modules.rs` tool_call | Restrict note-bound schedules to Main Chat and stamp current host-derived intent and destination. |

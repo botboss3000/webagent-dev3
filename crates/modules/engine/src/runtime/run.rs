@@ -3599,9 +3599,6 @@ impl<
             .chat
             .resolve(app.store.records(), sid, &requester)
             .await?;
-        if !access.can_write() {
-            anyhow::bail!("Observer cannot execute an agent run");
-        }
         app.chat_actor = Some(requester);
         app.chat_access = Some(access);
         let mut context_accounting = context_accounting::ContextAccounting::default();

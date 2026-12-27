@@ -372,7 +372,6 @@ impl StoreExt for Store {
             .await
             .with_context(|| format!("Agent {agent} could not be opened at start"))?;
         }
-        store.pin_conversation_privacy().await?;
         webagent_engine::due::schema(&store.app_pool).await?;
         // Website widget resume tokens: a plain index (key, owner, expiry) so expired tokens and a
         // removed account's tokens are found without decrypting every record.

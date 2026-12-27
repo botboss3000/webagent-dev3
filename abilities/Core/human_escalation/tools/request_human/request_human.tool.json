@@ -1,6 +1,6 @@
 {
   "name": "request_human",
-  "description": "Ask this agent's staff to take over the conversation.",
+  "description": "Ask this agent's staff to join this chat.",
   "effect": "write",
   "task": "exempt",
   "default_policy": {

@@ -34,7 +34,7 @@ try{
    const {renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
    const layers=v=>Object.fromEntries(['common','desktop','mobile','widget'].map(l=>[l,structuredClone(v)]));
    const base={'bubble.user':{user:{surface:{fill:'tint_strong',radius_px:18}}},composer:{surface:{style:'flat'},idle:{rows:{'2':{left:['chat-options'],center:['input'],right:['send']}}}},
-    header:{rows:[{left:[],center:[],right:['session-title']},{left:[],center:[],right:['share','people']},{left:[],center:[],right:[]}]}};
+    header:{rows:[{left:[],center:[],right:['session-title']},{left:[],center:[],right:['share','request-help','people']},{left:[],center:[],right:[]}]}};
    const merge=(t,p)=>{if(p===undefined)return t;if(p===null||typeof p!=='object'||Array.isArray(p))return p;const out={...(t&&typeof t==='object'&&!Array.isArray(t)?t:{})};for(const [k,v] of Object.entries(p)){if(v===null)delete out[k];else out[k]=merge(out[k],v);}return out;};
    const state={web:{revision:2,overlay:{}},calls:[]};
    window.stub=state;
@@ -355,10 +355,10 @@ try{
   assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-name'],right:['session-title']});
   await openPart('Header');
   await content('.cd-host .chat-panel-head');
-  // Share and People can be moved but not taken out.
-  assert.deepEqual(await chips('bar:2:right'),['share','people']);
+  // Share, Request help and People can be moved but not taken out.
+  assert.deepEqual(await chips('bar:2:right'),['share','request-help','people']);
   await board.locator('.cd-cell[data-cell="bar:2:right"] .cd-add').click();
-  for(const id of ['share','people'])assert.equal(await pop.locator(`.cd-placed-row[data-control="${id}"]`).getByRole('button',{name:/^Remove /}).isDisabled(),true,id+' cannot be removed');
+  for(const id of ['share','request-help','people'])assert.equal(await pop.locator(`.cd-placed-row[data-control="${id}"]`).getByRole('button',{name:/^Remove /}).isDisabled(),true,id+' cannot be removed');
   if(process.env.SHOTS)await page.screenshot({path:`${process.env.SHOTS}/designer-${touch?'mobile':'desktop'}.png`});
   // Press, hold and drag moves a control: here the title, from the right to the left of row 1.
   const dragTo=async(id,key,before)=>{await board.locator(`.cd-chip[data-control="${id}"]`).scrollIntoViewIfNeeded();const from=await still(board.locator(`.cd-chip[data-control="${id}"]`));

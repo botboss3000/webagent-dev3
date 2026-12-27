@@ -1,7 +1,7 @@
-// Browser fixture: the header's Share and People buttons in a real chat mount against a stand-in
+// Browser fixture: the header's Share, Request help and People buttons in a real chat mount against a stand-in
 // server, at phone and desktop width. It proves that they sit in the second row on the right, show
 // only for what GET /sessions/{sid}/sharing says and take no space otherwise, carry the unread count,
-// open their panel, that Request help stays in the session shelf, and that a website chat loads neither.
+// open their panel, that the three keep one row, and that a website chat loads none of them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -15,8 +15,8 @@ const SHOTS = process.env.SHOTS || '';
 // The app's files as far as this fixture needs them (the UI-test container has no config/).
 const plain = { left: [], center: [], right: [] };
 const elev = { style: 'flat', fill: 'elev', border: 'hairline', elevation: 4 };
-const header = (left) => ({ controls: { ...(left.length ? { default: { space_px: 16, space_px_coarse: 11 } } : {}), sidebar: { surface: elev }, 'session-title': { surface: elev }, share: {}, people: {} },
-  rows: [{ ...plain, left, right: ['session-title'] }, { ...plain, right: ['share', 'people'] }, plain] });
+const header = (left) => ({ controls: { ...(left.length ? { default: { space_px: 16, space_px_coarse: 11 } } : {}), sidebar: { surface: elev }, 'session-title': { surface: elev }, share: {}, 'request-help': {}, people: {} },
+  rows: [{ ...plain, left, right: ['session-title'] }, { ...plain, right: ['share', 'request-help', 'people'] }, plain] });
 const CONFIG = {
   'chat-shell': () => ({ surface: { style: 'plain' }, widths: {} }),
   'chat-header': (profile) => header(profile === 'mobile' ? ['sidebar'] : []),
@@ -29,7 +29,7 @@ ${['shell/tokens', 'components/button/button', 'chat/chat', 'chat/header/header'
   .map((name) => `<link rel="stylesheet" href="/web/${name}.css">`).join('')}
 <body style="margin:0;background:var(--bg-0);color:var(--fg-1);font-family:sans-serif"><div id="chat-panel" style="height:100vh;display:flex;flex-direction:column;position:relative"></div>
 <script type="module">import { mountChat } from '/web/chat/chat.js'; window.mountChat = mountChat; window.ready = true;</script>`;
-const OWNER = { can_send: true, can_control: true, can_invite: true, observer: false };
+const OWNER = { can_send: true, can_control: true, can_invite: true };
 
 async function withPage(phone, run) {
   const sharing = {};
@@ -95,6 +95,7 @@ for (const [name, phone] of [['desktop', false], ['mobile', true]]) {
     await withPage(phone, async ({ page, sharing, requests }) => {
       const share = page.getByRole('button', { name: 'Share this chat' });
       const people = page.getByRole('button', { name: /^People in this chat/ });
+      const help = page.locator('[data-chat-control="request-help"]');
       const row = page.locator('[data-chat-head-row="1"]');
       const height = async () => (await page.locator('.chat-head-grid').boundingBox()).height;
       const read = async () => page.evaluate(() => document.querySelector('#chat-panel').chatPeople.refresh());
@@ -156,13 +157,27 @@ for (const [name, phone] of [['desktop', false], ['mobile', true]]) {
       assert.equal(await people.evaluate((button) => document.activeElement === button), true);
       await others.waitFor({ state: 'detached' });
 
-      // Request help alone is left in the session shelf.
-      await page.locator('.chat-session-title').click();
-      await page.locator('.chat-shelf-actions .chat-shared-control').first().waitFor();
-      assert.deepEqual(await page.locator('.chat-shelf-actions button').allTextContents(), ['Request help']);
-      await shot('shelf');
-      await page.locator('.chat-shelf-btn[aria-label="Close"]').click();
-      await page.locator('.chat-shelf-actions').waitFor({ state: 'detached' });
+      // Request help between them, in the same row at every width: icon alone on a phone, with its
+      // words on a wide screen, and the words follow the request.
+      assert.equal(await help.isVisible(), false, 'nobody to ask');
+      for (const [status, can_ask, words] of [['none', true, 'Request help'], ['pending', false, 'Help asked'], ['taken', false, 'Staff joined']]) {
+        sharing.s1 = { ...sharing.s1, staff: { can_ask }, help: { status } };
+        await read();
+        await help.waitFor();
+        assert.equal(await help.getAttribute('aria-label'), words);
+        assert.equal(await help.locator('.chat-request-help-label').isVisible(), !phone);
+        for (const width of phone ? [360, 390] : [1200]) {
+          await page.setViewportSize({ width, height: 800 });
+          const boxes = await Promise.all([share, help, people].map((button) => button.boundingBox()));
+          assert.equal(new Set(boxes.map((item) => item.y + item.height / 2)).size, 1, `one row at ${width}`);
+          assert.ok(boxes[0].x + boxes[0].width <= boxes[1].x && boxes[1].x + boxes[1].width <= boxes[2].x && boxes[2].x + boxes[2].width <= width, `in order at ${width}`);
+          for (const item of boxes) assert.ok(item.width >= (phone ? 44 : 34) && item.height >= (phone ? 44 : 34));
+        }
+        await shot(`help-${status}`);
+      }
+      sharing.s1.help = { status: 'closed' };
+      await read();
+      assert.equal(await help.isVisible(), false);
 
       // Another chat, joined by a link: People without Share. Then its access ends.
       sharing.s2 = { access: { ...OWNER, can_control: false, can_invite: false }, policy: {}, people: { revision: 1, last_seq: 0, unread: 0, shown: false } };
@@ -171,20 +186,20 @@ for (const [name, phone] of [['desktop', false], ['mobile', true]]) {
       assert.equal(await share.isVisible(), false);
       sharing.s2 = {};
       await read();
-      assert.equal(await row.isVisible(), false, 'missing fields hide both');
+      assert.equal(await row.isVisible(), false, 'missing fields hide all three');
       assert.ok(requests.some((item) => item.endsWith('/controls/share/share.js')));
     });
   });
 
-  test(`${name}: a website chat loads neither button`, async () => {
+  test(`${name}: a website chat loads none of the buttons`, async () => {
     await withPage(phone, async ({ page, requests }) => {
       await page.evaluate(async (profile) => {
         await window.mountChat(document.querySelector('#chat-panel'), profile, 'a',
           { connect: false, request: async () => ({}), createStream: () => ({ close() {} }), me: {} });
       }, name);
       assert.equal(await page.locator('.chat-session-title').count(), 1);
-      assert.equal(await page.locator('[data-chat-control="share"], [data-chat-control="people"]').count(), 0);
-      assert.equal(requests.some((item) => /controls\/(share|people)\//.test(item)), false);
+      assert.equal(await page.locator('[data-chat-control="share"], [data-chat-control="request-help"], [data-chat-control="people"]').count(), 0);
+      assert.equal(requests.some((item) => /controls\/(share|request-help|people)\//.test(item)), false);
     });
   });
 }

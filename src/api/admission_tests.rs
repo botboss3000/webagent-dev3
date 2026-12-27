@@ -690,39 +690,6 @@ async fn a_snapshot_shares_the_gate_and_an_exclusive_holder_keeps_it_out() {
     );
 }
 
-/// Observer audit rows of chat `sid`.
-async fn audit_rows(app: &App, sid: &str) -> i64 {
-    sqlx::query_scalar("SELECT COUNT(*) FROM shared_observation_audit WHERE session_id=?")
-        .bind(sid)
-        .fetch_one(&app.store.app_pool)
-        .await
-        .unwrap_or(0)
-}
-
-/// R4: an observer's snapshot still records exactly one audit row, also when two run at once.
-#[tokio::test]
-async fn an_observers_snapshot_is_audited_once_under_the_shared_gate() {
-    let (_root, app) = fixture().await;
-    let sid = session(&app).await;
-    let mut observer = app.clone();
-    observer.chat_access = Some(crate::shared_chat::SessionAccess {
-        actor_id: "admin".into(),
-        owner_id: app.store.current_user_id().into(),
-        session_id: sid.clone(),
-        agent_id: "shared_default".into(),
-        kind: crate::shared_chat::AccessKind::Observer,
-        viewer: webagent_chat::controls::Viewer::level("operator"),
-        history: webagent_access::chat_people::HistoryFrom::Whole,
-    });
-    let take = || snapshot(State(observer.clone()), Path(sid.clone()));
-    let _ = take().await.unwrap();
-    assert_eq!(audit_rows(&app, &sid).await, 1);
-    let (first, second) = tokio::join!(take(), take());
-    let _ = first.unwrap();
-    let _ = second.unwrap();
-    assert_eq!(audit_rows(&app, &sid).await, 3);
-}
-
 /// R4: with a since-cursor, a message admitted while a snapshot runs is never skipped: it is in
 /// that snapshot, or in the next poll from the cursor that snapshot returned (the cursor is
 /// read in the same read transaction as the rows).

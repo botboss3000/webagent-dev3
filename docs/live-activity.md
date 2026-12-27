@@ -104,8 +104,7 @@ the session's last started run: its `states` setting maps `running`, `completed`
 are up to three next prompts as chips: the ones the Run status model wrote after a completed run
 (`docs/context-assembly.md`), read as soon as the run's status is saved, or the fixed
 `failed_prompts` after a failed or stopped one. A click sends the chip's text at once and leaves
-the composer's own text and files alone; a reader who cannot send, or a joined
-staff member (whose reply starts no run), sees none. A stage that places
+the composer's own text and files alone; a reader who cannot send sees none. A stage that places
 neither control shows no progress. While an approval card or server notice shows in
 the composer's notices strip (`.chat-footer-notices`), the above band is hidden and the card takes
 its place; staged files sit inside the composer bar and leave the band shown.

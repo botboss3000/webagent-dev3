@@ -135,6 +135,18 @@ pub fn install_role_access(ability: AbilityRoles, tool: ToolRoles) {
     let _ = ABILITY_ROLES.set(ability);
     let _ = TOOL_ROLES.set(tool);
 }
+/// Whether a tool changes anything (name): its definition's effect is `write`, or it is critical.
+pub type ToolChanges = fn(&str) -> bool;
+static TOOL_CHANGES: std::sync::OnceLock<ToolChanges> = std::sync::OnceLock::new();
+/// The app installs this from the tool definitions, once per process.
+pub fn install_tool_changes(changes: ToolChanges) {
+    let _ = TOOL_CHANGES.set(changes);
+}
+/// Fails closed: without installed definitions every tool counts as changing something.
+#[must_use]
+pub fn tool_changes(name: &str) -> bool {
+    TOOL_CHANGES.get().is_none_or(|changes| changes(name))
+}
 /// Without installed manifests no role limit applies; tiers still fail closed.
 #[must_use]
 pub fn ability_role_allowed(id: &str, rungs: &[String]) -> bool {

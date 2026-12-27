@@ -5,6 +5,7 @@
 import { confirmDialog } from '../../components/confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 import { enterSubmits } from '../core/composer-enter.js';
+import { agentName, staffMayCome, teamLine } from './help.js';
 import { leaveChat } from './leave-chat.js';
 import { button, dayTime, node } from './panel-frame.js';
 
@@ -22,7 +23,7 @@ const ROLES = { owner: 'Owner', staff: 'Staff' };
 /** What a person's row says beside the name. */
 const tags = (person) => [ROLES[person.role] || (person.guest ? 'Guest' : ''), person.you ? 'you' : ''].filter(Boolean);
 
-export function fill({ body, close, people, client }) {
+export function fill({ body, close, people, surface, client }) {
   const session = people.session;
   const me = () => people.data?.participants?.find((person) => person.you);
   body.classList.add('has-messages');
@@ -44,7 +45,7 @@ export function fill({ body, close, people, client }) {
   let last = 0;
   let oldest = true;
   function rowOf(message) {
-    if (message.kind === 'line') return node('p', 'people-line', `${message.author_name} ${LINES[message.event] || ''}`.trim());
+    if (message.kind === 'line') return node('p', 'people-line', message.text || `${message.author_name} ${LINES[message.event] || ''}`.trim());
     const mine = message.author_id === me()?.user_id;
     const row = node('div', 'people-message' + (mine ? ' is-mine' : ''));
     const head = node('p', 'people-message-head');
@@ -157,7 +158,9 @@ export function fill({ body, close, people, client }) {
     try { await work(); } catch { actionError.textContent = 'That didn\'t work. Try again.'; } finally { from.disabled = false; }
   };
   const leave = button('Leave chat', (event) => { requestTouchVibration(event); void act(leave, () => leaveChat(session, leave)); }, 'btn btn-danger people-leave');
-  inside.append(count, persons, leave, actionError);
+  // The lasting copy of the line shown when the chat is opened (staff-notices.js).
+  const team = node('p', 'share-hint', teamLine(agentName(surface)));
+  inside.append(count, persons, team, leave, actionError);
   const drawn = new Map();
   function personRow(person) {
     const row = node('div', 'people-person');
@@ -167,7 +170,8 @@ export function fill({ body, close, people, client }) {
       const remove = button('Remove', async (event) => {
         requestTouchVibration(event);
         if (!await confirmDialog({ title: `Remove ${person.display_name}?`, approveLabel: 'Remove', danger: true, from: remove,
-          text: `They lose access to this chat and their unfinished requests stop. All open links are turned off, so ${person.display_name} needs a new one.` })) return;
+          text: person.role === 'staff' ? 'The whole team loses access to this chat. They can\'t come back unless you ask for help again.'
+            : `They lose access to this chat and their unfinished requests stop. All open links are turned off, so ${person.display_name} needs a new one.` })) return;
         void act(remove, async () => { await client.removePerson(session, person.user_id); await people.refresh().catch(() => {}); });
       }, 'btn btn-sm');
       remove.setAttribute('aria-label', `Remove ${person.display_name}`);
@@ -190,6 +194,7 @@ export function fill({ body, close, people, client }) {
       }
       if (persons.children[index] !== held.row) persons.insertBefore(held.row, persons.children[index] || null);
     });
+    team.hidden = !staffMayCome(data);
     leave.hidden = data.access?.can_leave !== true;
   }
 
@@ -202,10 +207,8 @@ export function fill({ body, close, people, client }) {
     // Another chat, or no longer in this one (session.js says so in the chat).
     if (!data || people.session !== session) { setTimeout(close); return; }
     later.hidden = data.history_from !== true;
-    // An administrator who only looks has no part in the people's messages.
-    talk.hidden = intro.hidden = !me();
     paintPeople(data);
-    if (me() && (!asked || (data.people?.last_seq || 0) > last)) void read();
+    if (!asked || (data.people?.last_seq || 0) > last) void read();
   });
   return () => { open = false; stop(); document.removeEventListener('visibilitychange', onVisible); };
 }

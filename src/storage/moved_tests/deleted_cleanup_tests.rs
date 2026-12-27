@@ -129,6 +129,19 @@ async fn deleting_a_chat_takes_its_people_and_links() {
         .shared_invite_redeem(link["token"].as_str().unwrap(), "bob")
         .await
         .unwrap();
+    let mut connection = store.app_pool.acquire().await.unwrap();
+    webagent_notifications::help_alerts::put(
+        &mut connection,
+        "shared",
+        "sam",
+        "request",
+        "shared_default",
+        "admin",
+        1,
+    )
+    .await
+    .unwrap();
+    drop(connection);
     let rows = |pool: sqlx::SqlitePool, table: &'static str| async move {
         let statement = format!("SELECT COUNT(*) FROM {table}");
         let count: i64 = sqlx::query_scalar(&statement)
@@ -142,6 +155,7 @@ async fn deleting_a_chat_takes_its_people_and_links() {
         "shared_participants",
         "shared_invitations",
         "shared_invitation_uses",
+        "help_alerts",
     ];
     for expected in [1, 0] {
         for table in owners {

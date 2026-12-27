@@ -6,6 +6,7 @@ use webagent_accounts_host::AccountsStore;
 use webagent_chat::shared::{Invitation, NewLink};
 use webagent_chat::shared_settings::{Settings, FILE};
 use webagent_host_core::StoreCore;
+use webagent_notifications::{help_alerts, staff_chats};
 use webagent_storage_host::StorageStore;
 
 /// App-plane directory repository owned by Chat; the handle's core supplies the pool and codec.
@@ -30,7 +31,7 @@ pub fn settings() -> Settings {
     )
 }
 
-/// The app-plane shared-session directory, invites and help requests. Methods on the storage handle; import the trait to call them on `Store`.
+/// The app-plane shared-session directory and invites. Methods on the storage handle; import the trait to call them on `Store`.
 pub trait SharedChatStore {
     fn shared_schema<'a>(&'a self) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
     fn register_shared_session<'a>(
@@ -72,13 +73,20 @@ pub trait SharedChatStore {
         &'a self,
         agent: &'a str,
     ) -> impl std::future::Future<Output = Result<(i64, i64)>> + Send + 'a;
+    /// The chats `user` has: their own, those they joined, and those they joined as staff. A list
+    /// to look at; each chat's record says whether they are in it now.
     fn shared_sessions_for<'a>(
         &'a self,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a;
-    fn shared_all_sessions<'a>(
+    /// (cursor, chat, its owner) of the newest chats of `agent` before `before`; see
+    /// `DirectoryRepository::agent_page`.
+    fn shared_agent_page<'a>(
         &'a self,
-    ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a;
+        agent: &'a str,
+        before: i64,
+        limit: i64,
+    ) -> impl std::future::Future<Output = Result<Vec<(i64, String, String)>>> + Send + 'a;
     fn shared_participants<'a>(
         &'a self,
         sid: &'a str,
@@ -132,7 +140,7 @@ pub trait SharedChatStore {
         sid: &'a str,
         owner: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
-    /// Deletes a deleted chat's people, links and audit rows; repeatable.
+    /// Deletes a deleted chat's people, links, help alerts and staff; repeatable.
     fn shared_forget_chat<'a>(
         &'a self,
         sid: &'a str,
@@ -142,24 +150,11 @@ pub trait SharedChatStore {
         &'a self,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<(String, String, String, i64)>>> + Send + 'a;
-    /// Takes a deleted account out of every chat it joined; repeatable.
+    /// Takes a deleted account out of every chat it joined, with its help alerts; repeatable.
     fn shared_forget_person<'a>(
         &'a self,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
-    fn shared_observe_audit<'a>(
-        &'a self,
-        sid: &'a str,
-        user: &'a str,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
-
-    fn shared_help_request<'a>(
-        &'a self,
-        sid: &'a str,
-        actor: &'a str,
-        request: &'a str,
-        asked_by_run: Option<&'a str>,
-    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
 
     /// The link `user` (empty: somebody not signed in) may use; see
     /// `DirectoryRepository::invite_session_for`. No place is taken.
@@ -243,14 +238,32 @@ impl SharedChatStore for StorageStore {
         &'a self,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        webagent_boundary::future(
-            async move { directory_repository(self).sessions_for(user).await },
-        )
+        webagent_boundary::future(async move {
+            let mut chats = directory_repository(self).sessions_for(user).await?;
+            let known: std::collections::HashSet<String> = chats
+                .iter()
+                .filter_map(|chat| chat["session_id"].as_str().map(str::to_owned))
+                .collect();
+            for (session, owner, agent) in staff_chats::for_user(&self.app_pool, user).await? {
+                if !known.contains(&session) {
+                    chats.push(json!({"session_id":session,"owner_id":owner,"agent_id":agent}));
+                }
+            }
+            chats.sort_by(|a, b| a["session_id"].as_str().cmp(&b["session_id"].as_str()));
+            Ok(chats)
+        })
     }
-    fn shared_all_sessions<'a>(
+    fn shared_agent_page<'a>(
         &'a self,
-    ) -> impl std::future::Future<Output = Result<Vec<Value>>> + Send + 'a {
-        webagent_boundary::future(async move { directory_repository(self).all_sessions().await })
+        agent: &'a str,
+        before: i64,
+        limit: i64,
+    ) -> impl std::future::Future<Output = Result<Vec<(i64, String, String)>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            directory_repository(self)
+                .agent_page(agent, before, limit)
+                .await
+        })
     }
     fn shared_participants<'a>(
         &'a self,
@@ -383,7 +396,12 @@ impl SharedChatStore for StorageStore {
         &'a self,
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        webagent_boundary::future(async move { directory_repository(self).forget_chat(sid).await })
+        webagent_boundary::future(async move {
+            directory_repository(self).forget_chat(sid).await?;
+            let mut connection = self.app_pool.acquire().await?;
+            help_alerts::forget_chat(&mut connection, sid).await?;
+            staff_chats::forget_chat(&mut connection, sid).await
+        })
     }
     fn shared_joined_by<'a>(
         &'a self,
@@ -396,100 +414,11 @@ impl SharedChatStore for StorageStore {
         &'a self,
         user: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        webagent_boundary::future(
-            async move { directory_repository(self).forget_person(user).await },
-        )
-    }
-    fn shared_observe_audit<'a>(
-        &'a self,
-        sid: &'a str,
-        user: &'a str,
-    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         webagent_boundary::future(async move {
-            directory_repository(self)
-                .observe_audit(sid, user, webagent_host_core::now())
-                .await
-        })
-    }
-    fn shared_help_request<'a>(
-        &'a self,
-        sid: &'a str,
-        actor: &'a str,
-        request: &'a str,
-        asked_by_run: Option<&'a str>,
-    ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
-        webagent_boundary::future(async move {
-            let key = format!("shared_help:{sid}");
-            let receipt = format!("receipt:session:{sid}:help:{actor}:{request}");
-            let mut tx = self.pool.begin().await?;
-            sqlx::query("UPDATE docs SET key=key WHERE key=?")
-                .bind(format!("session:{sid}"))
-                .execute(&mut *tx)
-                .await?;
-            if let Some(raw) =
-                sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-                    .bind(&receipt)
-                    .fetch_optional(&mut *tx)
-                    .await?
-            {
-                tx.commit().await?;
-                return self.unseal(&raw);
-            }
-            let current = sqlx::query_scalar::<_, Vec<u8>>("SELECT value FROM docs WHERE key=?")
-                .bind(&key)
-                .fetch_optional(&mut *tx)
-                .await?
-                .map(|raw| self.unseal(&raw))
-                .transpose()?;
-            let value = if let Some(mut current) = current.filter(|v| v["status"] == "pending") {
-                // The agent joins a request the person made: it is told the outcome as well.
-                if current["asked_by_run"].is_null() && asked_by_run.is_some() {
-                    current["asked_by_run"] = json!(asked_by_run);
-                    self.write_document(&mut tx, &key, &current).await?;
-                }
-                current
-            } else {
-                let value = json!({"id":uuid::Uuid::new_v4().to_string(),"status":"pending","requested_by":actor,"requested_at":webagent_host_core::now(),
-                    "asked_by_run":asked_by_run});
-                self.write_document(&mut tx, &key, &value).await?;
-                sqlx::query(
-                    "INSERT INTO events(session_id,kind,payload) VALUES(?,'help_changed',?)",
-                )
-                .bind(sid)
-                .bind(self.encode_user_record(&value)?)
-                .execute(&mut *tx)
-                .await?;
-                let event_key = format!(
-                    "help:{}",
-                    value["id"]
-                        .as_str()
-                        .expect("the help request was built with its id")
-                );
-                self.stage_notification(
-                    &mut tx,
-                    &event_key,
-                    "session.help_requested",
-                    sid,
-                    None,
-                    Some("pending"),
-                )
-                .await?;
-                sqlx::query("UPDATE notification_stage SET actor=? WHERE event_id=?")
-                    .bind(actor)
-                    .bind(format!("{}:{event_key}", self.user_id))
-                    .execute(&mut *tx)
-                    .await?;
-                value
-            };
-            if let (Some(run), Some(help)) = (asked_by_run, value["id"].as_str()) {
-                webagent_person_requests::requests::help_asked_in(
-                    &mut tx, self, sid, run, request, help,
-                )
-                .await?;
-            }
-            self.write_document(&mut tx, &receipt, &value).await?;
-            tx.commit().await?;
-            Ok(value)
+            directory_repository(self).forget_person(user).await?;
+            let mut connection = self.app_pool.acquire().await?;
+            help_alerts::forget_person(&mut connection, user).await?;
+            staff_chats::forget_person(&mut connection, user).await
         })
     }
     fn shared_invite_session_for<'a>(

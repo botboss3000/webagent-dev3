@@ -54,7 +54,7 @@ test('places take only what they can draw, and what the chat needs stays', () =>
   assert.deepEqual(draft, {});
 });
 
-test('Share and People move within the header but never leave it', () => {
+test('Share, Request help and People move within the header but never leave it', () => {
   const draft = {};
   assert.deepEqual(where(draft, 'chat', 'share'), ['header/bar:2:right']);
   assert.equal(move(draft, state(draft), at, 'share', 'chat', null), false);
@@ -62,14 +62,17 @@ test('Share and People move within the header but never leave it', () => {
   assert.equal(move(draft, state(draft), at, 'share', 'chat', 'options'), false);
   assert.equal(move(draft, state(draft), at, 'share', 'chat', 'header/bar:1:left'), true);
   assert.deepEqual([where(draft, 'chat', 'share'), where(draft, 'chat', 'people')], [['header/bar:1:left'], ['header/bar:2:right']]);
-  // Rows saved before the buttons existed show them where the server puts them back; a website has none.
+  assert.equal(move(draft, state(draft), at, 'request-help', 'chat', null), false);
+  assert.equal(move(draft, state(draft), at, 'request-help', 'chat', 'header/bar:3:center'), true);
+  assert.deepEqual(where(draft, 'chat', 'request-help'), ['header/bar:3:center']);
+  // Rows that leave the buttons out show them where the server puts them back; a website has none.
   const old = {header: {common: {rows: [{left: ['agent-name'], center: [], right: []}]}}};
   const all = view => places(state(old).effective, view, 'idle');
-  assert.deepEqual(all('desktop').find(place => place.key === 'header/bar:2:right').ids, ['share', 'people']);
+  assert.deepEqual(all('desktop').find(place => place.key === 'header/bar:2:right').ids, ['share', 'request-help', 'people']);
   assert.ok(!all('widget').some(place => place.ids.includes('share')));
-  for (const view of ['desktop', 'widget']) assert.ok(!warehouse(all(view), catalogue, 'chat').some(id => id === 'share' || id === 'people'));
+  for (const view of ['desktop', 'widget']) assert.ok(!warehouse(all(view), catalogue, 'chat').some(id => ['share', 'request-help', 'people'].includes(id)));
   assert.equal(move(old, state(old), at, 'people', 'chat', 'header/bar:1:left', 0), true);
-  assert.deepEqual(old.header.common.rows.map(row => [row.left, row.right]), [[['people', 'agent-name'], []], [[], ['share']], [[], []]]);
+  assert.deepEqual(old.header.common.rows.map(row => [row.left, row.right]), [[['people', 'agent-name'], []], [[], ['share', 'request-help']], [[], []]]);
 });
 
 test('order changes stay in their list', () => {

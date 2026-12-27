@@ -1,23 +1,25 @@
 // The Notifications page (web/pages/notifications/notifications-page.js): device entries get
 // their label, and the entry this browser caused (turning notifications on here, kept by
-// web/push/caused.js) shows as read and does not count as unread here, only here.
+// web/push/caused.js) shows as read and does not count as unread here, only here. People asking
+// for help come first and count in the menu number until their request is gone.
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const FIXTURE='<!doctype html><html><head><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/pages/notifications/notifications.css"></head><body><button id="tab-button-notifications">Notifications</button><main id="mount"></main></body></html>';
+const FIXTURE='<!doctype html><html><head><link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/pages/notifications/notifications.css"></head><body><meta name="viewport" content="width=device-width,initial-scale=1"><button id="tab-button-notifications">Notifications</button><main id="tab-notifications"><div id="mount"></div></main></body></html>';
 const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.url,'http://localhost').pathname;if(pathname==='/fixture'){res.setHeader('content-type','text/html');res.end(FIXTURE);return;}const file=path.resolve(root,'.'+pathname);if(!file.startsWith(root+'/'))throw Error('bad');const data=await fs.readFile(file);res.setHeader('content-type',file.endsWith('.js')?'text/javascript':file.endsWith('.css')?'text/css':'text/html');res.end(data);}catch{res.statusCode=404;res.end('Not found');}});
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 
 // The page part: the server's answers, what this browser keeps, then the page. `caused` is
 // stored for `causedBy` (the person whose browser this is).
-async function setup({caused,causedBy='u1',notices}){
+async function setup({caused,causedBy='u1',notices,help={requests:[],count:0}}){
  localStorage.clear();
  if(caused)localStorage.setItem('webagent.push.caused.'+causedBy,JSON.stringify(caused));
  const list=notices.map(n=>({severity:'info',created_at:1766400000,read_at:null,...n}));
- window.fixture={reads:0,list};
+ window.fixture={reads:0,list,help};
  window.fetch=async(url,options={})=>{
   if(url==='/api/v3/auth/me')return new Response(JSON.stringify({user_id:'u1',csrf_token:'c',is_admin:false,role:'user'}));
   if(url==='/api/v3/notices'){fixture.reads+=1;return new Response(JSON.stringify({notices:list,unread:list.filter(n=>n.read_at===null).length}));}
+  if(url==='/api/v3/staff-requests')return fixture.help?new Response(JSON.stringify(fixture.help)):new Response('{}',{status:503});
   throw Error('Unexpected '+(options.method||'GET')+' '+url);
  };
  const {start}=await import('/web/pages/notifications/notifications-page.js');
@@ -38,11 +40,12 @@ const read=page=>page.evaluate(()=>({
 const DEVICE={id:40,kind:'device',message:'Notifications were turned on for Chrome on Linux.'};
 const STORAGE={id:39,kind:'storage_level',message:'Storage is nearly full.'};
 let browser;const errors=[];
-async function open(options){
- const page=await browser.newPage({viewport:{width:1000,height:700}});
+async function open(options,viewport={width:1000,height:700},isMobile=false){
+ const page=await browser.newPage({viewport,isMobile,hasTouch:isMobile});
+ if(options.help)await page.clock.install();
  page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
  await page.goto('http://127.0.0.1:'+server.address().port+'/fixture');
- await page.evaluate(setup,options);
+ const ready=page.evaluate(setup,options);if(options.help)await page.clock.runFor(400);await ready;
  return page;
 }
 try{
@@ -82,6 +85,35 @@ try{
  // The new-key button is for administrators only.
  assert.equal(seen.key,false);
  await page.close();
+
+ // People asking for help: first on the page, counted in the menu number, text shown as text.
+ const requests=[{session_id:'chat 1',agent:{id:'a1',name:'Basil'},person:'Maria Holm',requested_at:1766400000,reason:'<b>Refund</b> over the limit'},
+  {session_id:'chat 2',agent:{id:'a1',name:'Basil'},person:'Tom',requested_at:1766300000,reason:null}];
+ for(const mobile of [false,true]){
+  page=await open({notices:[STORAGE],help:{requests,count:2}},mobile?{width:390,height:844}:{width:1200,height:800},mobile);
+  const titles=()=>page.locator('#mount h2').allTextContents(),badge=page.locator('#tab-button-notifications .alerts-badge');
+  assert.deepEqual(await titles(),['People asking for help (2)','Your notifications (1 unread)']);assert.equal(await badge.textContent(),'3');
+  const rows=page.locator('.alerts-help-requests .alert-item');
+  assert.deepEqual(await rows.locator('.alert-message').allTextContents(),['Maria Holm asks for help with Basil','Tom asks for help with Basil']);
+  assert.equal(await rows.first().locator('.alert-reason').textContent(),'Reason: <b>Refund</b> over the limit');assert.equal(await rows.locator('b').count(),0);
+  assert.equal(await rows.nth(1).locator('.alert-reason').count(),0);
+  assert.equal(await rows.getByRole('button',{name:'Mark read'}).count(),0);
+  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'nothing spills sideways');
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/notifications-'+(mobile?'phone':'desktop')+'.png',fullPage:true});
+  // The ordinary opening of a chat; the join question belongs to it.
+  await rows.first().getByRole('button',{name:'Open chat'}).click();
+  assert.equal(await page.evaluate(()=>window.__webagentOpenSession),'chat 1');
+  // Hidden: nothing is read. Back on screen: read at once. A failed read keeps what is known.
+  const hide=hidden=>page.evaluate(hidden=>{Object.defineProperty(document,'hidden',{configurable:true,value:hidden});document.dispatchEvent(new Event('visibilitychange'));},hidden);
+  const reads=()=>page.evaluate(()=>fixture.reads);
+  await hide(true);const count=await reads();await page.clock.runFor(61000);assert.equal(await reads(),count);
+  await page.evaluate(()=>{fixture.help=null;});await hide(false);await page.waitForFunction(n=>fixture.reads===n+1,count);
+  assert.deepEqual(await titles(),['People asking for help (2)','Your notifications (1 unread)']);
+  // Someone joined: gone at the next minute, section and number.
+  await page.evaluate(()=>{fixture.help={requests:[],count:0};});await page.clock.runFor(61000);
+  await page.waitForFunction(()=>!document.querySelector('.alerts-help-requests'));assert.equal(await badge.textContent(),'1');
+  await page.close();
+ }
  assert.deepEqual(errors,[]);
  console.log('notifications page fixture: all scenarios passed');
 }finally{await browser?.close();server.close();}

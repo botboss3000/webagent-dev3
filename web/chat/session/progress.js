@@ -81,9 +81,8 @@ export function mountProgress(surface, sessionId, me, client, onSnapshot = () =>
     box.dataset.state = state;
     let failed = null;
     try { failed = JSON.parse(box.dataset.failedPrompts || 'null'); } catch { /* the default prompts */ }
-    // A reader who cannot send, or a joined staff member (whose reply starts no run), is offered none.
-    const { can_send: canSend, operator_reply: operator } = surface.chatAccess || {};
-    const list = canSend === false || operator === true ? [] : promptsFor(state, latest, failed || undefined);
+    // A reader who cannot send is offered none.
+    const list = surface.chatAccess?.can_send === false ? [] : promptsFor(state, latest, failed || undefined);
     const key = list.join('\n');
     if (key === shown) return;
     shown = key;

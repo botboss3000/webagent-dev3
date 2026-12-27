@@ -11,7 +11,7 @@ const server=http.createServer(async(req,res)=>{try{const pathname=new URL(req.u
 await new Promise(r=>server.listen(0,'127.0.0.1',r));
 
 // The page part: fakes for the browser and the server, then the section. `options`: guest,
-// available, refuseStatus (GET /push), permission, asked (the answer to the question), iphone,
+// available, staffOnly, refuseStatus (GET /push), permission, asked (the answer to the question), iphone,
 // installed, remembered (what this browser keeps), subscribed, devices.
 async function setup(options){
  const now=Math.floor(Date.now()/1000),day=86400;
@@ -42,7 +42,7 @@ async function setup(options){
   if(path==='/push'){
    if(options.refuseStatus)throw Object.assign(Error('Notifications on your devices need your own sign-in'),{status:options.refuseStatus});
    if(options.account)return {available:false,account:true};
-   return options.available===false?{available:false}:{available:true,key:'AQID',key_id:'k1',finished_after_seconds:120,devices:JSON.parse(JSON.stringify(f.devices))};
+   return options.available===false?{available:false}:{available:true,key:'AQID',key_id:'k1',finished_after_seconds:120,staff_only:Boolean(options.staffOnly),devices:JSON.parse(JSON.stringify(f.devices))};
   }
   if(path==='/notices')return {notices:JSON.parse(JSON.stringify(f.notices)),unread:f.notices.filter(n=>n.read_at===null).length};
   if(path==='/push/devices'&&method==='POST'){
@@ -186,6 +186,22 @@ try{
  await page.evaluate(()=>document.body.classList.add('light-mode'));await page.waitForTimeout(300);
  await fits(page,'phone, light, on');
  await page.close();
+
+ // Outside the audience, but owner or Operator of an agent: only its help requests, no switches.
+ for(const viewport of [{width:390,height:844},{width:1200,height:850}]){
+  const what='staff only, '+viewport.width+' px';
+  page=await open({permission:'default',staffOnly:true,devices:[]},viewport);
+  s=await section(page);
+  assert.ok(s.text.startsWith('You get a notification when someone in one of your agents\u2019 chats asks for a person.'),s.text);
+  assert.ok(!s.text.includes('a long run ends'),s.text);assert.deepEqual(s.buttons,['Turn on for this device']);
+  await tap(page,'Turn on for this device');
+  s=await section(page);
+  assert.deepEqual(s.buttons,['Send a test','Turn off']);
+  assert.equal(await page.locator('#account-push input[type=checkbox]').count(),0,'no choices for other kinds');
+  await fits(page,what);
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/push-staff-'+viewport.width+'.png'});
+  await page.close();
+ }
 
  // Stopped here: Turn on again brings the same device back with its proof, without a new
  // device or a new Notifications page entry.

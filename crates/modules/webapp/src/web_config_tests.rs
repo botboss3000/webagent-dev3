@@ -665,11 +665,11 @@ fn kept_header_controls_return_to_the_second_row() {
             .clone()
     };
     let common = |rows: Value| json!({"header": {"common": {"rows": rows}}});
-    // One row without them, as agents saved before the buttons existed: a second row is added.
+    // One row without them: a second row is added.
     let old = common(json!([{"left": ["agent-name"], "center": [], "right": []}]));
     let returned = json!([
         {"left": ["agent-name"], "center": [], "right": []},
-        {"left": [], "center": [], "right": ["share", "people"]}
+        {"left": [], "center": [], "right": ["share", "request-help", "people"]}
     ]);
     assert_eq!(rows(old.clone(), "desktop"), returned);
     assert_eq!(rows(old.clone(), "mobile"), returned);
@@ -677,18 +677,18 @@ fn kept_header_controls_return_to_the_second_row() {
     let moved = common(json!([
         {"left": ["share"], "center": [], "right": []},
         {"left": [], "center": [], "right": ["new-session"]},
-        {"left": [], "center": [], "right": []}
+        {"left": [], "center": ["request-help"], "right": []}
     ]));
     assert_eq!(
         rows(moved, "desktop"),
         json!([
             {"left": ["share"], "center": [], "right": []},
             {"left": [], "center": [], "right": ["new-session", "people"]},
-            {"left": [], "center": [], "right": []}
+            {"left": [], "center": ["request-help"], "right": []}
         ])
     );
     // No change when both are present, wherever they are, and none on a website.
-    let present = json!([{"left": ["people"], "center": ["share"], "right": []}]);
+    let present = json!([{"left": ["people"], "center": ["share"], "right": ["request-help"]}]);
     assert_eq!(rows(common(present.clone()), "desktop"), present);
     assert_eq!(
         rows(old, "widget"),

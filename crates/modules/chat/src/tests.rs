@@ -444,6 +444,29 @@ mod shared {
     }
 
     #[tokio::test]
+    async fn an_agents_chats_are_read_newest_first_page_by_page() {
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(dir.path()).await;
+        let repo = DirectoryRepository::new(&pool, &TaggedCodec);
+        for (sid, agent) in [("a", "one"), ("b", "two"), ("c", "one"), ("d", "one")] {
+            repo.register_session("ana", sid, agent).await.unwrap();
+        }
+        let first = repo.agent_page("one", i64::MAX, 2).await.unwrap();
+        let chats = |page: &[(i64, String, String)]| -> Vec<String> {
+            page.iter().map(|(_, sid, _)| sid.clone()).collect()
+        };
+        assert_eq!(chats(&first), ["d", "c"]);
+        assert_eq!(first[0].2, "ana");
+        let rest = repo.agent_page("one", first[1].0, 2).await.unwrap();
+        assert_eq!(chats(&rest), ["a"]);
+        assert!(repo
+            .agent_page("one", rest[0].0, 2)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
     async fn revoked_and_expired_invitations_fail_and_read_markers_are_monotonic() {
         let dir = tempfile::tempdir().unwrap();
         let pool = pool(dir.path()).await;
@@ -705,7 +728,6 @@ mod shared {
             assert!(enters(&repo, &token, user).await);
         }
         repo.join("chat-two", "ann", 1001).await.unwrap();
-        repo.observe_audit(CHAT, "sam", 1001).await.unwrap();
         repo.forget_person("ann").await.unwrap();
         assert!(repo.sessions_for("ann").await.unwrap().is_empty());
         assert!(repo.is_participant(CHAT, "bob").await.unwrap());
@@ -716,7 +738,6 @@ mod shared {
             "shared_participants",
             "shared_invitations",
             "shared_invitation_uses",
-            "shared_observation_audit",
         ] {
             let left: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {table}"))
                 .fetch_one(&pool)
@@ -762,9 +783,6 @@ mod shared {
         .await
         .is_err());
         assert_eq!(participation_state(&json!({}))["generation"], 0);
-        let mut observed = json!({"input":1,"approval":2,"content":"kept"});
-        observer_projection(&mut observed);
-        assert_eq!(observed, json!({"content":"kept"}));
     }
 }
 
@@ -930,6 +948,26 @@ mod session {
                 .unwrap();
             assert_eq!(merged["people"]["revision"], revision);
             assert_eq!(merged["people"]["members"]["bob"]["state"], state);
+        }
+        // The same holds for the mark that the chat's owner sent staff away.
+        let marked = |revision: u64, closed: bool| {
+            let mut session = people(revision, "left");
+            if closed {
+                session["staff_closed"] = json!(true);
+            }
+            session
+        };
+        for closed in [true, false] {
+            sqlx::query("UPDATE docs SET value=? WHERE key='session:p'")
+                .bind(TaggedCodec.seal(&marked(5, closed)).unwrap())
+                .execute(&mut *tx)
+                .await
+                .unwrap();
+            let stale = marked(4, !closed);
+            let merged = prepare_session_document(&TaggedCodec, &mut tx, "session:p", &stale, 50)
+                .await
+                .unwrap();
+            assert_eq!(merged["staff_closed"] == true, closed);
         }
         let fresh = prepare_session_document(
             &TaggedCodec,

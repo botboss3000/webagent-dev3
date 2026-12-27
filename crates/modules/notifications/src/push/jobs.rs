@@ -84,6 +84,8 @@ pub struct Staged<'a> {
     pub session_id: &'a str,
     pub run_id: Option<&'a str>,
     pub event_at: i64,
+    /// When it ends if that is before the kind's own lifetime does.
+    pub expires_at: Option<i64>,
 }
 
 /// The place (the browser's `tag`) a kind is shown in at first. The sender may move a completed
@@ -91,7 +93,7 @@ pub struct Staged<'a> {
 #[must_use]
 pub fn place(kind: Kind, chat: &str) -> String {
     match kind {
-        Kind::Approval | Kind::Decision => format!("needs:{chat}"),
+        Kind::Approval | Kind::Decision | Kind::Help => format!("needs:{chat}"),
         Kind::Limited | Kind::Resumed => "limit".to_owned(),
         Kind::Stopped | Kind::Completed => format!("chat:{chat}"),
     }
@@ -102,6 +104,8 @@ pub fn place(kind: Kind, chat: &str) -> String {
 fn switch(kind: Kind) -> &'static str {
     match kind {
         Kind::Approval | Kind::Decision => "needs_you=1",
+        // Only the sender knows whether the person has switches at all.
+        Kind::Help => "1=1",
         Kind::Stopped | Kind::Limited => "stopped=1",
         Kind::Resumed => "resumed=1",
         Kind::Completed => "(needs_you=1 OR stopped=1 OR finished=1 OR scheduled=1)",
@@ -112,7 +116,8 @@ fn switch(kind: Kind) -> &'static str {
 /// inside the relay's transaction. A row already past its lifetime is not queued. Returns how
 /// many jobs were queued.
 pub async fn enqueue(conn: &mut SqliteConnection, staged: Staged<'_>, now: i64) -> Result<u64> {
-    let expires = staged.event_at.saturating_add(staged.kind.lifetime());
+    let lifetime = staged.event_at.saturating_add(staged.kind.lifetime());
+    let expires = staged.expires_at.map_or(lifetime, |at| at.min(lifetime));
     if expires <= now {
         return Ok(0);
     }
@@ -139,6 +144,30 @@ pub async fn enqueue(conn: &mut SqliteConnection, staged: Staged<'_>, now: i64) 
         .execute(conn)
         .await?
         .rows_affected())
+}
+
+/// Drop the waiting notifications about help request `request` of a chat of `owner`: a staff
+/// member joined, or the request ended.
+pub async fn drop_help(
+    conn: &mut SqliteConnection,
+    owner: &str,
+    session: &str,
+    request: &str,
+    now: i64,
+) -> Result<()> {
+    let prefix = super::help::event_prefix(owner, request);
+    sqlx::query(
+        "UPDATE push_job SET state='dropped',result='handled',done_at=? WHERE state='waiting' \
+         AND kind=? AND session_id=? AND substr(event_id,1,length(?))=?",
+    )
+    .bind(now)
+    .bind(Kind::Help.as_str())
+    .bind(session)
+    .bind(&prefix)
+    .bind(&prefix)
+    .execute(conn)
+    .await?;
+    Ok(())
 }
 
 /// One waiting job.
@@ -396,6 +425,7 @@ pub async fn later_in_series(pool: &SqlitePool, job: &Job) -> Result<bool> {
 pub struct SentPlace {
     pub place: String,
     pub owner_user: Option<String>,
+    pub session_id: Option<String>,
     pub run_id: Option<String>,
     pub event_id: String,
 }
@@ -403,7 +433,7 @@ pub struct SentPlace {
 /// Up to ten Needs you places sent to `device` in the day before `now`, newest first.
 pub async fn recent_needs(pool: &SqlitePool, device: &str, now: i64) -> Result<Vec<SentPlace>> {
     Ok(sqlx::query(
-        "SELECT place,owner_user,run_id,event_id,MAX(done_at) AS at FROM push_job \
+        "SELECT place,owner_user,session_id,run_id,event_id,MAX(done_at) AS at FROM push_job \
          WHERE device_id=? AND state='sent' AND urgent=1 AND done_at>? GROUP BY place \
          ORDER BY at DESC LIMIT ?",
     )
@@ -416,6 +446,7 @@ pub async fn recent_needs(pool: &SqlitePool, device: &str, now: i64) -> Result<V
     .map(|row| SentPlace {
         place: row.get("place"),
         owner_user: row.get("owner_user"),
+        session_id: row.get("session_id"),
         run_id: row.get("run_id"),
         event_id: row.get("event_id"),
     })

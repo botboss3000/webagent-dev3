@@ -4,7 +4,7 @@ use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 
 /// Every event type a module may stage.
-pub const KINDS: [&str; 13] = [
+pub const KINDS: [&str; 14] = [
     "session.created",
     "webhook.received",
     "main_notes.updated",
@@ -16,6 +16,7 @@ pub const KINDS: [&str; 13] = [
     "run.stopped",
     "run.waiting_approval",
     "session.help_requested",
+    "session.help_taken",
     "session.help_cancelled",
     "session.help_resolved",
 ];
@@ -133,6 +134,7 @@ mod tests {
     fn kinds_actor_identity_and_payload() {
         assert!(supported("run.waiting_approval"));
         assert!(supported("main_notes.updated"));
+        assert!(supported("session.help_taken"));
         assert!(!supported("checkpoint"));
         assert!(!supported(""));
         assert_eq!(event_id("admin", "created:s"), "admin:created:s");

@@ -106,7 +106,7 @@ export function closeShelf() {
  * that agent directly. `container` (the corner chat's window panel) holds the shelf inside that
  * window instead of over the whole page.
  */
-export function openShelf({ agentId, current, select, trigger, actions, request = api, agents = null, startAgent = null, agentMeta = null, container = null }) {
+export function openShelf({ agentId, current, select, trigger, request = api, agents = null, startAgent = null, agentMeta = null, container = null }) {
   if (open) return;
   addShelfStyles();
   const supportsFilter = typeof agents === 'function';
@@ -175,10 +175,6 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
   status.textContent = 'Loading sessions…';
   list.append(status);
   shelf.append(head);
-  // The open session's own action (Request help) sits under the heading.
-  const actionRow = document.createElement('div');
-  actionRow.className = 'chat-shelf-actions';
-  if (actions) { actionRow.append(actions); shelf.append(actionRow); }
   shelf.append(list);
   const shelfSlide = createShelf({
     side: 'right',
@@ -211,7 +207,7 @@ export function openShelf({ agentId, current, select, trigger, actions, request 
     moreObserver.disconnect();
     document.removeEventListener('keydown', onKey);
     trigger?.setAttribute('aria-expanded', 'false');
-    shelfSlide.close({ after: () => { if (actions && shelf.contains(actions)) actions.remove(); } });
+    shelfSlide.close();
     trigger?.focus();
   }
   open = done;

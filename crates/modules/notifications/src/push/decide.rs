@@ -347,9 +347,15 @@ pub enum Text<'a> {
     Resumed {
         titles: &'a [String],
     },
+    /// Somebody asks for a person of the agent's team. Who and why stay out: staff read a chat
+    /// only after joining it.
+    Help {
+        reminder: bool,
+    },
 }
 
-/// The text of a notification (the title is the chat title); the sender clips it to 160
+/// The text of a notification (the title is the chat title, or the agent's name when somebody asks
+/// for help); the sender clips it to 160
 /// characters.
 #[must_use]
 pub fn body(text: Text<'_>) -> String {
@@ -404,6 +410,10 @@ pub fn body(text: Text<'_>) -> String {
                 parts.push(format!("{chats}: {}.", names(by_hand)));
             }
             parts.join(" ")
+        }
+        Text::Help { reminder: false } => "Someone in a chat asks for a person.".to_owned(),
+        Text::Help { reminder: true } => {
+            "Someone in a chat is still waiting for a person.".to_owned()
         }
         Text::Resumed { titles } => {
             let chats = if titles.len() == 1 {

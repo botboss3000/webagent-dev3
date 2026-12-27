@@ -240,7 +240,7 @@ export async function mountMessages(host, profile = 'desktop', agent = '') {
     for (const row of [...list.querySelectorAll(':scope > .bubble-row')]) {
       const drawn = drawnAs.get(row);
       const message = drawn && JSON.parse(drawn);
-      if (!message || (kindOf(message) !== 'user' && kindOf(message) !== 'operator')) continue;
+      if (!message || kindOf(message) !== 'user') continue;
       const fresh = createRow(message);
       if (!fresh || (fresh.className === row.className && writerOf(fresh) === writerOf(row))) continue;
       drawnAs.set(fresh, drawn);

@@ -1046,6 +1046,7 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
         api::loop_stall::service(app.clone()),
     ));
     tokio::spawn(crate::access_jobs::tier_end_service(app.clone()));
+    tokio::spawn(crate::access_jobs::help_alerts_service(app.clone()));
     tokio::spawn(webagent_outside_agents_host::service(app.clone()));
     tokio::spawn(webagent_outside_protocols::service(
         app.clone(),

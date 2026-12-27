@@ -86,7 +86,6 @@ pub struct SessionScope<C, A> {
     pub agent_id: String,
     pub actor: String,
     pub session: String,
-    pub can_write: bool,
     pub authority: A,
 }
 /// Existing Chat/Modules owner operations only; no Manager or Models decisions live here.
@@ -218,8 +217,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             .authority
             .session_scope(sid, self.requester(record))
             .await?;
-        if !access.can_write
-            || access.agent_id != record["agent_id"].as_str().unwrap_or("")
+        if access.agent_id != record["agent_id"].as_str().unwrap_or("")
             || access.owner_id != self.owner
         {
             return Err(anyhow!("Review authority changed"));

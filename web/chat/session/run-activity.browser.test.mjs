@@ -110,8 +110,6 @@ test('a failed run offers the fixed prompts, a reader who cannot send none', asy
     assert.deepEqual(await chips(page), ['Retry', 'Continue']);
     await openWith(page, { runs, access: { can_send: false } });
     assert.deepEqual(await chips(page), []);
-    await openWith(page, { runs, access: { can_send: true, operator_reply: true } });
-    assert.deepEqual(await chips(page), [], 'a joined staff member replies without starting a run');
   });
 });
 

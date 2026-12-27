@@ -6,6 +6,7 @@
 //! which the accounts and host-core crates do not compile; see `docs/push-notifications.md`.
 pub mod decide;
 pub mod events;
+pub mod help;
 pub mod jobs;
 pub mod presence;
 pub mod settings;
