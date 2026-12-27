@@ -41,9 +41,11 @@ const server=http.createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
- for(const touch of [true,false]){
+ // The third pass is a member while the Designer is off: GET /designer says matcher but not available.
+ for(const [touch,matcherOnly] of [[true,false],[false,false],[true,true]]){
   const context=await browser.newContext({hasTouch:touch,isMobile:touch,viewport:touch?{width:390,height:844}:{width:1280,height:900}});
   const page=await context.newPage();page.setDefaultTimeout(30000);const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
+  if(matcherOnly)await page.addInitScript(()=>{window.MATCHER_ONLY=true;});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async()=>{
    const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
@@ -72,7 +74,7 @@ try{
     return view();
    };
    const register=createSubpageList(document.querySelector('#host'),{label:'Identity settings',categories:[{id:'chat-designer',hint:'Chat designer',icon:''}]});
-   renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,designer:new Promise(done=>{window.giveDesigner=()=>done({available:true,unlock_seconds:5});})});
+   renderChatDesigner(register.stage,request,{agentId:'one',canManage:true,designer:window.MATCHER_ONLY?Promise.resolve({available:false,matcher:true,unlock_seconds:5}):new Promise(done=>{window.giveDesigner=()=>done({available:true,unlock_seconds:5});})});
    register.present();register.open('chat-designer');
   });
   const until=async(check,message)=>{const end=Date.now()+30000;let last;
@@ -90,6 +92,15 @@ try{
   const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
   const block=id=>pop.locator(`[data-option="${id}"]`);
   await page.waitForSelector('.cd-host .bubble-agent',{timeout:20000});
+  if(matcherOnly){
+   // Upload but no "Make with AI" (it could only end in "not available yet"), while the Ask tab shows.
+   await openPart('Widget launcher');const pictures=block('widget.launcher:launcher.image.src');
+   await pop.locator('.cd-ask-tabs').waitFor();
+   await pictures.locator('.cd-image-tile').click();await pictures.locator('.cd-image-upload').waitFor();
+   assert.equal(await pictures.getByRole('button',{name:'Make with AI',exact:true}).count(),0,'no Make with AI without a Designer');
+   assert.equal(await pop.locator('.cd-ask-tabs').isVisible(),true,'the Ask tab still shows');
+   assert.deepEqual(errors,[]);await context.close();continue;
+  }
 
   // A background image: uploaded for the agent's messages alone, shown at once, saved as a link.
   await openPart('Agent messages');

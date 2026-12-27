@@ -446,7 +446,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     return imagePicker({library, value: row.value, name, choose, themes: true, onPick: value => commit(value || nothing),
       used: src => JSON.stringify(draft).includes(src),
       // The picture it makes joins the agent's images, so they are read again when next opened.
-      make: () => (askInfo ? () => { library.images = null; popover.showAsk('For “' + (name === 'Image' ? 'Background image' : name) + '”: ', {picture: true}); } : null)});
+      make: () => (askInfo?.available === true ? () => { library.images = null; popover.showAsk('For “' + (name === 'Image' ? 'Background image' : name) + '”: ', {picture: true}); } : null)});
   }
 
   // ---- the pictures the widget's button is drawn from, the first at the back: each with its picture, its
