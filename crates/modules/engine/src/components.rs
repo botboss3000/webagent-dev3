@@ -608,6 +608,15 @@ fn note_failure(id: &str, error: &anyhow::Error) {
         .lock()
         .unwrap_or_else(|e| e.into_inner()) = Some((id.into(), cause));
 }
+/// The refusal of a request larger than the component accepts.
+const REQUEST_LIMIT: &str = "Engine request limit";
+/// The run's own request was too large. The component is healthy and the same step fails again,
+/// so such a run ends instead of waiting for the component to be restored (#782).
+pub fn request_too_large(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.to_string() == REQUEST_LIMIT)
+}
 /// The most recently failed component and its bounded cause, if any.
 pub fn last_failure() -> Option<(String, String)> {
     LAST_FAILURE
@@ -659,6 +668,9 @@ enum Availability {
 /// pause for it.
 fn record_context_failure(error: &anyhow::Error) {
     note_failure(CONTEXT, error);
+    if request_too_large(error) {
+        return; // One run's oversized request must not hold back every other run.
+    }
     *FAILURE_UNTIL
         .get_or_init(|| StdMutex::new(None))
         .lock()
@@ -1603,7 +1615,8 @@ async fn context_smoke_body(policy: PathBuf) -> Result<Value> {
             tool: "file_read".into(),
             inputs: json!({"path":"public.rs"}),
             scope: json!({"session":"offline"}),
-            output: body.clone(),
+            output_sha256: duplicate::fingerprint(&body),
+            output_bytes: body.len() + 2,
             success: true,
             included: true,
         })
@@ -1832,7 +1845,7 @@ impl Service {
             let payload =
                 serde_json::to_vec(&json!({"version":1,"id":id,"run_key":run_key,"input":input}))?;
             if payload.len() + 1 > self.limits.max_request_bytes {
-                anyhow::bail!("Engine request limit");
+                anyhow::bail!(REQUEST_LIMIT);
             }
             let mut connection = tokio::select! {_=cancel.cancelled()=>return Err(anyhow!("Engine call cancelled")),guard=tokio::time::timeout_at(deadline,self.connection.lock())=>guard.map_err(|_|anyhow!("Engine queue timeout"))?};
             let runtime_alive = self
@@ -1952,7 +1965,7 @@ impl Service {
 /// cancellation repeat, so they are not retried.
 fn transient_call_error(error: &anyhow::Error) -> bool {
     const FIXED: [&str; 3] = [
-        "Engine request limit",
+        REQUEST_LIMIT,
         "Engine response limit",
         "Engine call cancelled",
     ];
@@ -2026,7 +2039,9 @@ async fn pure_call<T: serde::Serialize, R: serde::de::DeserializeOwned>(
         *service.connection.lock().await = None;
         if !cancel.is_cancelled() {
             note_failure(id, error);
-            record_pure_failure(root, id);
+            if !request_too_large(error) {
+                record_pure_failure(root, id);
+            }
         }
     }
     let result = result?;
@@ -2885,6 +2900,14 @@ mod tests {
         ] {
             assert!(!transient_call_error(&anyhow!("{fixed}")), "{fixed}");
         }
+    }
+    /// #782: one run's oversized request is told apart from a component that is down.
+    #[test]
+    fn only_the_request_limit_counts_as_too_large() {
+        let refused = anyhow!(REQUEST_LIMIT);
+        assert!(request_too_large(&refused));
+        assert!(request_too_large(&refused.context("result projection")));
+        assert!(!request_too_large(&anyhow!("Engine call timeout")));
     }
     /// A retained explicit component identity survives another component's disable.
 

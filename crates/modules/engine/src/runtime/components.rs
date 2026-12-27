@@ -65,6 +65,18 @@ impl<
             + super::native::NativeDispatch<S, C, B, H::Binding>,
     > Runtime<S, C, B, A, H, M, X>
 {
+    /// End a run whose own request is larger than an engine component accepts; false for any other
+    /// error. Pausing it as a component outage resumed and failed it again without end (#782).
+    pub async fn end_too_large(&self, run: &mut Value, error: &anyhow::Error) -> Result<bool> {
+        if !crate::components::request_too_large(error) {
+            return Ok(false);
+        }
+        run["status"] = json!("failed");
+        run["component_pause"] = Value::Null;
+        run["error"] = json!("This run holds more data than one step can process, so it ended. Start a new chat for the rest of the work.");
+        self.save(run).await?;
+        Ok(true)
+    }
     pub async fn component_pause(&self, run: &mut Value) -> Result<()> {
         let app = self;
         let component = run["component_pause"]["component"]

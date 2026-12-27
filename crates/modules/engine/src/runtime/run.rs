@@ -2245,6 +2245,9 @@ impl<
                 "Context preparation at {stage} discarded after cancellation");
             return Ok(());
         }
+        if app.end_too_large(run, error).await? {
+            return Ok(());
+        }
         if !crate::components::available(crate::ports::AgentMetadata::root(app.store.records())) {
             eprintln!(
                 "Context preparation at {stage} paused run {} for an unavailable engine component: {error:#}",
@@ -5139,6 +5142,9 @@ impl<
                             run["latest_context_assembly"] = report;
                         }
                         if error.downcast_ref::<context_assembly::Failure>().is_none() {
+                            if app.end_too_large(&mut run, &error).await? {
+                                return Ok(());
+                            }
                             app.component_pause(&mut run).await?;
                             return Ok(());
                         }

@@ -1363,7 +1363,8 @@ pub async fn dedup_prepare(
             inputs: call_arguments(call),
             scope,
             success: successful_output(&json!(raw)),
-            output: raw.clone(),
+            output_sha256: sha.clone(),
+            output_bytes: contract::json_bytes(&raw)?,
             // A full replay is kept for duplicate references; large outputs take the preview.
             included: dedup_included(&settings, name)
                 && !old_preview
@@ -1391,6 +1392,14 @@ pub async fn dedup_prepare(
         .tool_results_plan(root, run, &request, cancel)
         .await?;
     contract::validate_plan(&request, &plan)?;
+    // The plan matched fingerprints; the full texts are here, so their equality is checked here.
+    for id in plan.replacements.keys() {
+        let primary = plan.state.assignments.get(id).map(|entry| &entry.primary);
+        let original = originals.get(id);
+        if original.is_none() || original != primary.and_then(|primary| originals.get(primary)) {
+            bail!("Projection referenced unequal or hidden output");
+        }
+    }
     // Duplicate placeholders point at these primaries, so they stay full whatever their size.
     let referenced: HashSet<&str> = plan
         .state
@@ -2225,7 +2234,7 @@ mod tests {
                                 item.call_id.clone(),
                                 contract::Assignment {
                                     key: contract::key(item).unwrap(),
-                                    output_sha256: contract::fingerprint(&item.output),
+                                    output_sha256: item.output_sha256.clone(),
                                     sequence: item.call_id.clone(),
                                     primary: item.call_id.clone(),
                                     placeholder: None,

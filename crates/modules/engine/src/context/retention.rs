@@ -95,6 +95,9 @@ impl<
     }
     pub async fn pause_dedup(&self, run: &mut Value, error: &anyhow::Error) -> Result<()> {
         let app = self;
+        if app.end_too_large(run, error).await? {
+            return Ok(());
+        }
         if !crate::components::available(crate::ports::AgentMetadata::root(app.store.records())) {
             return app.component_pause(run).await;
         }

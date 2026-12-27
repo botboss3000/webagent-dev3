@@ -389,7 +389,9 @@ authenticated engine-component controls fence runtime and catalog revisions.
 Deliberate withdrawal pauses accepted work at the relevant component boundary,
 without a linked fallback. Restoration rechecks authorization and resumes only
 eligible host-marked component pauses. Manual pause, cancellation and uncertainty
-remain stopped.
+remain stopped. A run whose own request is larger than the component accepts
+(`max_request_bytes`) is no outage: it ends as failed at once (`end_too_large`), and the
+component stays available to other runs.
 
 ## Exact duplicate tool results
 
@@ -399,7 +401,9 @@ host-resolved session/agent/requester/workspace scope, then compare complete
 original result text exactly. Object keys are canonicalized for input identity;
 result timestamps, array ordering, domain IDs and embedded result metadata are
 not normalized. Interaction-row metadata and transport correlation are separate.
-Hashes aid lookup; exact equality and host validation remain mandatory.
+The component receives each result's fingerprint and size, never its text, so its request
+does not grow with the size of the results (#782); the host holds the texts and checks that a
+replaced result and its reference are exactly equal.
 
 Unrelated calls never evict earlier results. Changed results and errors reset
 only their matching sequence; errors stay full. The first full result remains

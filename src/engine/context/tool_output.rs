@@ -438,6 +438,26 @@ mod dedup_tests {
         assert_eq!(run["component_pause"]["component"], "context-assembly");
     }
 
+    /// #782: an oversized request ended as a component pause, was resumed and failed again,
+    /// without end. It ends the run, also while the component is unavailable.
+    #[tokio::test]
+    async fn an_oversized_request_ends_the_run_instead_of_pausing_it() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let rid = crate::runtime_tests::queued(&app, &sid).await;
+        let mut run = app.run(&rid).await.unwrap();
+        let mut controls = crate::engine_components::controls(&app.store.root).unwrap();
+        controls.disabled.push("context-assembly".into());
+        crate::engine_components::save_controls(&app.store.root, &controls).unwrap();
+        pause_dedup(&app, &mut run, &anyhow::anyhow!("Engine request limit"))
+            .await
+            .unwrap();
+        let stored = app.run(&rid).await.unwrap();
+        assert_eq!(stored["status"], "failed");
+        assert!(!crate::engine_components::retained_pause(&stored));
+        assert!(stored["error"].as_str().unwrap().contains("more data"));
+    }
+
     #[tokio::test]
     async fn parallel_result_completion_uses_recorded_call_order() {
         let (_root, app) = crate::runtime_tests::fixture().await;
