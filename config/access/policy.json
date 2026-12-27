@@ -54,6 +54,7 @@
     },
     "per_user_per_minute": {
       "chat_send": 20,
+      "help": 3,
       "messaging_api": 60,
       "people_send": 20,
       "upload": 30
