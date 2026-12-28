@@ -1,6 +1,6 @@
 {
   "name": "browser_read",
-  "description": "Look at web pages in a private server browser: allowed_sites, navigate, read text, wait_for, delay, scroll, screenshot, close. Page testing (sizes, measuring, colours, previews) is browser_test.",
+  "description": "Look at web pages in the chat's browser (the private server browser, or the person's own browser when the agent's Browser setting is Own or Both; browser_status says which): allowed_sites, navigate, read text, wait_for, delay, scroll, screenshot, close. Page testing (sizes, measuring, colours, previews) is browser_test.",
   "effect": "read",
   "retention": {
     "output": "log",

@@ -90,7 +90,7 @@ async fn an_approval_counts_only_in_its_browser() {
         .unwrap();
     let mode = engine.session_mode(&sid).await.unwrap();
     let (_, visibility, state) = engine.ability_controls(&sid).await.unwrap();
-    let args = json!({"action":"click","ref":"e1"});
+    let args = json!({"action":"click","ref":"1"});
     let offer = |visibility: Value| {
         let (engine, owner, run, mode, state, args) = (&engine, &owner, &run, &mode, &state, &args);
         async move {

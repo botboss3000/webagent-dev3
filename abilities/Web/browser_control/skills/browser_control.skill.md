@@ -2,7 +2,7 @@
 
 Looks at and acts on web pages, in one of two browsers. Which one is the agent owner's choice (the Browser setting):
 
-- **Server** (the default): a private Chromium browser on the app's server. Everything below this section describes it, except the site policy (allowed and blocked sites), which holds for the own browser too.
+- **Server** (the default): a private Chromium browser on the app's server. Everything below this section describes it. Until the Browser Extension ability merges into this one, the own browser opens only the sites on that ability's site list (a refusal names it), not this ability's allow and block lists.
 - **Own**: the browser of the person asking in this chat, through the browser extension they installed. It shows them what you do. Only `browser_read` and `browser_input` work there for now; signing in, saved sign-ins, the app sign-in, screenshots, scripts, previews, `browser_test` and `browser_record` are server browser only. It is never used by automations, outside agents or visitors without an account. In a chat with several people it is always the browser of whoever sent the message being answered, never of the person who chose it.
 - **Both**: each chat starts with no browser. Call `browser_status` `use` with `browser` and a one-sentence `reason` the person sees; the person can switch in Chat options, and their choice wins until they let you choose again.
 

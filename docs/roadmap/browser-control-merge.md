@@ -95,7 +95,7 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   (named). It runs only while the chat still uses exactly that browser (`live_tool_allowed`, and again in the
   browser host just before it runs); a record that is not exactly `server` or `own` never runs.
 - In the own browser the call becomes an extension action (`crates/modules/browser/src/own.rs`): browser_read
-  tabs, open, navigate, read, scroll, close and browser_input click, type, press, by `ref`; anything else, CSS
+  tabs, open, navigate, read, scroll, close and browser_input click, type, press, by `ref`, sent as the read's number (`24`, `"24"` and `"[24]"` are all sent as 24, anything else is refused: the extension matches refs as numbers); anything else, CSS
   selectors and vault entries are refused before anything is sent. It needs extension 0.10.0; not linked, closed or
   older is reported with the next step, never replaced by the server browser. The site list and consent are the
   Browser Extension ability's, as for its own action tool, until part 2 moves them. A switch while the action waits

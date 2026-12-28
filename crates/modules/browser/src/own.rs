@@ -67,7 +67,18 @@ pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
             ))
         }
     };
-    if matches!(action, "click" | "type") && args["ref"].as_str().is_none_or(str::is_empty) {
+    // The extension keys a read's refs by number (the extension's contract, core.js), so a
+    // string ref such as "24" or "[24]" is sent as 24 and anything else is refused.
+    // An empty ref is no ref, as models fill in empty fields (`server_args` does the same).
+    let reference = match &args["ref"] {
+        Value::Null => None,
+        Value::String(text) if text.trim().is_empty() => None,
+        value => Some(own_ref(value).ok_or_else(|| {
+            "In the person's own browser, ref is the number from the last read, such as 24."
+                .to_owned()
+        })?),
+    };
+    if matches!(action, "click" | "type") && reference.is_none() {
         return Err(format!(
             "{action} in the person's own browser needs ref, from the last browser_read read."
         ));
@@ -77,12 +88,33 @@ pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
     }
     let mut call = Map::new();
     call.insert("action".into(), json!(action));
-    for key in keep.iter().chain(&["tab"]) {
+    // ref is added below as the parsed number, or left out when absent.
+    for key in keep.iter().chain(&["tab"]).filter(|key| **key != "ref") {
         if let Some(value) = args.get(*key).filter(|value| !value.is_null()) {
             call.insert((*key).into(), value.clone());
         }
     }
+    if let (Some(number), true) = (reference, keep.contains(&"ref")) {
+        call.insert("ref".into(), json!(number));
+    }
     Ok(Value::Object(call))
+}
+
+/// A ref the model gave for the own browser as the extension's number: a whole number, or a
+/// string of one, with or without the read's brackets.
+fn own_ref(value: &Value) -> Option<u64> {
+    match value {
+        Value::Number(number) => number.as_u64(),
+        Value::String(text) => {
+            let text = text.trim();
+            let inner = text
+                .strip_prefix('[')
+                .and_then(|rest| rest.strip_suffix(']'))
+                .unwrap_or(text);
+            inner.parse().ok()
+        }
+        _ => None,
+    }
 }
 
 /// Why the server browser refuses a call that only the own browser can run: listing or opening
@@ -148,10 +180,33 @@ mod tests {
         assert_eq!(
             extension_call(
                 "browser_input",
-                &json!({"action":"type","ref":"e4","text":"hi","submit":true})
+                &json!({"action":"type","ref":"4","text":"hi","submit":true})
             ),
-            Ok(json!({"action":"type","ref":"e4","text":"hi","submit":true}))
+            Ok(json!({"action":"type","ref":4,"text":"hi","submit":true}))
         );
+        for given in [json!(24), json!("24"), json!("[24]"), json!(" 24 ")] {
+            assert_eq!(
+                extension_call(
+                    "browser_input",
+                    &json!({"action":"click","ref":given,"tab":7})
+                ),
+                Ok(json!({"action":"click","ref":24,"tab":7})),
+                "{given}"
+            );
+        }
+        assert_eq!(
+            extension_call(
+                "browser_input",
+                &json!({"action":"press","key":"Enter","ref":""})
+            ),
+            Ok(json!({"action":"press","key":"Enter"}))
+        );
+        for given in [json!("e4"), json!("2.5"), json!(-1), json!(""), json!(true)] {
+            assert!(
+                extension_call("browser_input", &json!({"action":"click","ref":given})).is_err(),
+                "{given}"
+            );
+        }
         assert_eq!(
             extension_call("browser_read", &json!({"action":"tabs"})),
             Ok(json!({"action":"tabs"}))
