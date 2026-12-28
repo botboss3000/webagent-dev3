@@ -777,6 +777,40 @@ mod tests {
         assert_eq!(load(&app, "shared_default").await.unwrap().revision, 0);
     }
     #[tokio::test]
+    async fn operators_manage_connections_and_plain_members_cannot() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let account = app
+            .store
+            .create_user_account("mcp_operator", "fixture-password-hash")
+            .await
+            .unwrap();
+        let uid = account["user_id"].as_str().unwrap();
+        app.store
+            .update_account_access(uid, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        let caller = json!({ "_user_id": uid });
+        for (operator, revision) in [(false, 0), (true, 1)] {
+            app.store
+                .assign_agent_membership(
+                    "admin",
+                    uid,
+                    "shared_default",
+                    crate::access::Relationship::Member,
+                    operator,
+                    revision,
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                authority(&app, &caller, "shared_default", true)
+                    .await
+                    .is_ok(),
+                operator
+            );
+        }
+    }
+    #[tokio::test]
     async fn stale_updates_and_other_callers_cannot_remove_connections() {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let agent = "shared_default";

@@ -25,7 +25,7 @@ const httpsEndpoint = value => {
   } catch { return false; }
 };
 
-export function buildMcpControls({ ability, request, scope, canManage, levelId, status }) {
+export function buildMcpControls({ ability, request, scope, canManage, status }) {
   if (ability.id !== 'mcp') return null;
   const panel = node('section', 'list v3-mcp-settings');
   const notice = node('p', 'ac-hint', 'Loading MCP connections…');
@@ -35,7 +35,8 @@ export function buildMcpControls({ ability, request, scope, canManage, levelId, 
   const discovery = node('div', 'list');
   const reload = button('Reload MCP connections');
   panel.append(node('h4', '', 'MCP connections'), notice, list, discovery, editor, reload);
-  const editable = canManage === true && !levelId;
+  // Connections belong to the agent, not to a level: any level view edits them for its managers.
+  const editable = canManage === true;
   const base = scope + '/mcp';
   let revision = null, generation = 0, busy = false, available = false;
   const current = token => panel.isConnected && token === generation;
@@ -88,6 +89,8 @@ export function buildMcpControls({ ability, request, scope, canManage, levelId, 
             if (await confirmDialog({title: 'Remove the MCP connection “' + connection.name + '”?', text: 'Its stored credential is removed too.', approveLabel: 'Remove', danger: true})) mutate(connection.id, 'DELETE', {});
           };
           row.append(edit, toggle, remove);
+        } else if (editable && available) {
+          row.append(node('p', 'ac-hint', 'Only the person who added this connection can change it.'));
         }
         list.append(row);
       }
