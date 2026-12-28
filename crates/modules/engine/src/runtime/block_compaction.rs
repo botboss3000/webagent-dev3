@@ -12,9 +12,11 @@ use anyhow::{anyhow, Result};
 use context_compaction::blocks::{self, Block};
 use futures_util::StreamExt;
 use serde_json::{json, Value};
+use sqlx::SqlitePool;
 use std::collections::HashSet;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
+use webagent_models::catalog_switch::CatalogBlocked;
 
 /// Block summaries in flight at once for one fold.
 const CONCURRENT_BLOCKS: usize = 4;
@@ -34,6 +36,8 @@ pub(super) struct BlockAttempt {
     pub model: String,
     pub entry_id: String,
     pub connection_owner_id: String,
+    /// The model is a catalog model (`usage_ledger::catalog_entry`).
+    pub catalog: bool,
     /// Position fields for the chat's row: `block`/`blocks`, or `merge`.
     pub label: Value,
     pub input_bytes: usize,
@@ -41,6 +45,41 @@ pub(super) struct BlockAttempt {
     pub summary: Option<String>,
     /// Set when the app's own database failed the call: no model is to blame.
     pub database: Option<anyhow::Error>,
+    /// Set when the payer's catalog switch refused the call: nothing was sent.
+    pub blocked: Option<CatalogBlocked>,
+}
+
+/// The refusal a failed summary ends with when the catalog switch refused every call of it that
+/// failed; earlier blocks may have been answered.
+fn all_blocked(attempts: &[BlockAttempt]) -> Option<&CatalogBlocked> {
+    let mut failed = attempts.iter().filter(|attempt| attempt.response.is_err());
+    let first = failed.next()?.blocked.as_ref()?;
+    failed
+        .all(|attempt| attempt.blocked.is_some())
+        .then_some(first)
+}
+
+/// Makes `run`, whose blocked summary failed, wait for its payer's catalog models when their
+/// switch alone stopped it ([`all_blocked`]), instead of naming models that were never asked.
+pub(super) async fn wait_if_blocked(
+    pool: &SqlitePool,
+    account: &str,
+    run: &mut Value,
+    attempts: &[BlockAttempt],
+) -> Result<()> {
+    if let Some(blocked) = all_blocked(attempts) {
+        crate::balance_wait::wait_for(pool, account, run, &blocked.clone().error()).await?;
+    }
+    Ok(())
+}
+
+/// Whether the answered calls of a blocked fold, which count as one, are left out of the
+/// requester's daily calls: charged catalog models wrote them all.
+pub(super) fn all_paid(attempts: &[BlockAttempt], charged: bool) -> bool {
+    charged
+        && attempts
+            .iter()
+            .all(|attempt| attempt.response.is_err() || attempt.catalog)
 }
 
 /// What the fold needs to size and render its blocks.
@@ -364,6 +403,8 @@ impl<
                 .and_then(background_compaction::summary_text)
                 .filter(|text| !text.trim().is_empty());
             let mut database = None;
+            let refusal = response.as_ref().err().and_then(CatalogBlocked::in_error);
+            let blocked = refusal.cloned();
             let response = match (response, &summary) {
                 (Err(error), _) if webagent_storage::fault::database(&error) => {
                     let text = error.to_string();
@@ -381,11 +422,13 @@ impl<
                     &model.run,
                     &model.entry_id,
                 ),
+                catalog: crate::usage_ledger::catalog_entry(&model.run, &model.entry_id),
                 label: label.clone(),
                 input_bytes: prompt.len(),
                 response,
                 summary: summary.clone(),
                 database,
+                blocked,
             });
             // Another model would meet the same database.
             if summary.is_some() || attempts.last().is_some_and(|a| a.database.is_some()) {
@@ -514,5 +557,74 @@ mod tests {
         assert_eq!(join_pieces(pieces(), ok), Some(vec!["all".into()]));
         let failed = vec![(0, vec![Some("x".to_owned()), None])];
         assert_eq!(join_pieces(pieces(), failed), None);
+    }
+
+    use webagent_models::catalog_switch::CatalogReason;
+
+    fn attempt(response: Result<Value, String>, catalog: bool, blocked: bool) -> BlockAttempt {
+        BlockAttempt {
+            model: "m".into(),
+            entry_id: "m".into(),
+            connection_owner_id: "owner".into(),
+            catalog,
+            label: Value::Null,
+            input_bytes: 1,
+            response,
+            summary: None,
+            database: None,
+            blocked: blocked.then(|| CatalogBlocked {
+                owner: true,
+                reason: CatalogReason::UsedUp,
+                payer: "owner".into(),
+                above_free: false,
+            }),
+        }
+    }
+
+    /// A fold the switch stopped waits, also when some blocks were answered before it went off or
+    /// only the merge was refused; one a provider failed keeps its own pause.
+    #[tokio::test]
+    async fn a_fold_waits_when_every_failed_call_was_refused() {
+        let pool = SqlitePool::connect("sqlite::memory:").await.unwrap();
+        crate::balance_wait::schema(&pool).await.unwrap();
+        let ok = || attempt(Ok(json!({})), true, false);
+        let blocked = || attempt(Err("refused".into()), true, true);
+        let failed = || attempt(Err("timeout".into()), true, false);
+        for (id, attempts, waits) in [
+            ("answered", vec![ok(), blocked(), blocked()], true),
+            ("all", vec![blocked(), blocked()], true),
+            ("mixed", vec![blocked(), failed()], false),
+            ("failed", vec![ok(), failed()], false),
+            ("none", vec![], false),
+        ] {
+            let mut run = json!({"id":id,"agent_id":"a","status":"paused","error":"Fold failed"});
+            wait_if_blocked(&pool, "chatter", &mut run, &attempts)
+                .await
+                .unwrap();
+            assert_eq!(run["status"], "paused", "{id}");
+            assert_eq!(crate::balance_wait::waiting(&run).is_some(), waits, "{id}");
+            assert_eq!(run["error"] == "Fold failed", !waits, "{id}");
+            let rows: i64 = sqlx::query_scalar("SELECT count(*) FROM balance_waits WHERE run_id=?")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+            assert_eq!(rows == 1, waits, "{id}");
+        }
+    }
+
+    /// Only the answered calls decide whether the fold is one of the requester's daily calls.
+    #[test]
+    fn a_fold_is_left_out_of_the_daily_calls_by_its_answered_calls() {
+        let ok = |catalog| attempt(Ok(json!({})), catalog, false);
+        let refused = attempt(Err("refused".into()), false, true);
+        let mut attempts = vec![ok(true), refused];
+        assert!(all_paid(&attempts, true));
+        assert!(!all_paid(&attempts, false), "nobody is charged");
+        attempts.push(ok(false));
+        assert!(
+            !all_paid(&attempts, true),
+            "the owner's own model wrote one"
+        );
     }
 }

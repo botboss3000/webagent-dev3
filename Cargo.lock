@@ -3929,6 +3929,7 @@ dependencies = [
  "webagent-chat-host-storage",
  "webagent-configuration",
  "webagent-host-core",
+ "webagent-models",
  "webagent-notifications",
  "webagent-notifications-host-storage",
  "webagent-platform",

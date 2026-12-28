@@ -666,9 +666,15 @@ mod tests {
     /// would run.
     #[test]
     fn a_guard_without_an_allowed_model_says_so_on_the_card() {
-        use webagent_models::catalog_switch::CatalogBlocked;
+        use webagent_models::catalog_switch::{CatalogBlocked, CatalogReason};
         for owner in [true, false] {
-            let error = guard_error(&CatalogBlocked { owner }.error());
+            let blocked = CatalogBlocked {
+                owner,
+                reason: CatalogReason::UsedUp,
+                payer: "owner".into(),
+                above_free: false,
+            };
+            let error = guard_error(&blocked.error());
             let record = rules::record(None, Some(&error), Mode::Enforce, false);
             assert_eq!(
                 rules::approval_line(&record),

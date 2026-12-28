@@ -20,7 +20,7 @@ use webagent_app_models::ModelsAppExt;
 use webagent_chat::controls::{Action, Viewer};
 use webagent_chat_host_storage::SharedChatStore;
 use webagent_engine::runtime::speakers;
-use webagent_models::catalog_switch::CatalogBlocked;
+use webagent_models::catalog_switch::refused_text;
 use webagent_outside_agents::Connection;
 
 /// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
@@ -44,6 +44,23 @@ pub(crate) async fn send(
     match send_message(app.clone(), id.clone(), body).await {
         Err(error) => Err(explain_blocked(&app, &id, error).await),
         sent => sent,
+    }
+}
+
+/// [`send`] as the chat page's route: a refusal that tells its reader to add credit names the
+/// page's button for it (`action`), since an error carries only its text.
+pub(crate) async fn send_route(
+    state: State<App>,
+    path: Path<String>,
+    body: Json<Value>,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    match send(state, path, body).await {
+        Err(ApiError(code, error)) if webagent_models::catalog_switch::offers_credit(&error) => {
+            let refusal = json!({"error":error,"action":"add_credit"});
+            (code, Json(refusal)).into_response()
+        }
+        answer => answer.into_response(),
     }
 }
 
@@ -275,7 +292,9 @@ pub(super) async fn send_message_from(
                 return busy();
             }
         }
-        supersede_stopped_runs(&app, &id, request_id, outside.is_some()).await?;
+        let model = body.get("model_entry_id");
+        limits_beside_wait(&app, &id, &agent_id, model).await?;
+        supersede_stopped_runs(&app, &id, request_id, outside.is_some(), model).await?;
     }
     if legacy && crate::followup_queue::should_queue(&app, &id).await? {
         if outside.is_some() {
@@ -413,10 +432,7 @@ async fn typed_stop(
             run["session_id"] == sid
                 // Someone who joined stops only what they asked for; otherwise it is a message.
                 && (own || run["requester_user_id"] == actor)
-                && matches!(
-                    status(run),
-                    "queued" | "running" | "waiting_approval" | "waiting_gate" | "waiting_external"
-                )
+                && super::session_stop::active(run)
         });
     let Some(run_id) = running.as_ref().and_then(|run| run["id"].as_str()) else {
         // `send_message` holds the outside agent of the chat, if it has one.
@@ -441,15 +457,65 @@ async fn typed_stop(
         .await?;
     Ok(Some(result))
 }
+/// The message and daily limits, asked before a new message cancels a run that waits for its
+/// payer's balance: a message they refuse leaves that run waiting.
+async fn limits_beside_wait(
+    app: &App,
+    sid: &str,
+    agent: &str,
+    model: Option<&Value>,
+) -> std::result::Result<(), ApiError> {
+    let active = app.store.active_runs_for(sid).await?;
+    if !active.iter().any(|run| {
+        run["session_id"] == sid && webagent_engine::balance_wait::waiting_since(run).is_some()
+    }) {
+        return Ok(());
+    }
+    let actor = crate::shared_chat::actor(app);
+    let access = crate::shared_chat::live_access(&app.store, actor, sid, agent).await?;
+    message_limits(app, agent, &access).await?;
+    let mut paid = false;
+    if access.owner_catalog.charged {
+        // A model that cannot be used is refused, with its own text, where the runs are cancelled.
+        let plans = webagent_boundary::future(resume_model_plans(app, sid, agent, model));
+        let Ok(plans) = plans.await else {
+            return Ok(());
+        };
+        paid = webagent_engine::usage_ledger::paid_step(&plans, &access);
+    }
+    if !paid {
+        within_daily_calls(app, &access).await?;
+    }
+    Ok(())
+}
+/// The message limits of the writer's level with this agent.
+async fn message_limits(
+    app: &App,
+    agent: &str,
+    access: &webagent_access::authority::LiveAccess,
+) -> std::result::Result<(), ApiError> {
+    crate::api::agent_members::enforce_turn_limits(
+        app,
+        crate::shared_chat::actor(app),
+        agent,
+        &access.agent_owner_id,
+        &access.capability_level,
+        &access.owner_totals(),
+        access.owner_catalog.paying,
+    )
+    .await
+}
 /// A new message replaces paused or stopped work in its conversation, and is the user's
 /// resume for a held queue once no work remains, so the message (and the queue behind
 /// it) is delivered instead of waiting. Uncertain work still needs explicit recovery, and an
 /// ask of an outside agent (`outside`) leaves paused work of the person's own as it is.
+/// `model` is the message's own model choice, if it has one.
 pub(crate) async fn supersede_stopped_runs(
     app: &App,
     sid: &str,
     request_id: &str,
     outside: bool,
+    model: Option<&Value>,
 ) -> std::result::Result<(), ApiError> {
     let active = app.store.active_runs_for(sid).await?;
     let mut superseded = false;
@@ -475,7 +541,8 @@ pub(crate) async fn supersede_stopped_runs(
         // stays ready to resume.
         if !superseded {
             let agent = run["agent_id"].as_str().unwrap_or("shared_default");
-            let plans = webagent_boundary::future(resume_model_plans(app, sid, agent)).await;
+            let plans = resume_model_plans(app, sid, agent, model);
+            let plans = webagent_boundary::future(plans).await;
             if let Err(error) = plans {
                 if webagent_models::catalog_switch::refusal_text(&error.1).is_some() {
                     return Err(error);
@@ -484,6 +551,7 @@ pub(crate) async fn supersede_stopped_runs(
         }
         run["status"] = json!("cancelled");
         run["component_pause"] = Value::Null;
+        webagent_engine::balance_wait::clear(&mut run);
         run["superseded_by_message"] = json!(true);
         let result = public_run(&run);
         app.store
@@ -616,10 +684,12 @@ async fn chat_models(
 }
 /// Why a message cannot start on its model: the owner's catalog switch and a removed primary
 /// model are named; other pin failures keep the generic text.
-fn pin_refusal(error: &anyhow::Error) -> ApiError {
+async fn pin_refusal(app: &App, error: &anyhow::Error) -> ApiError {
+    if let Some(sentence) = refused_text(&app.store.access_repository(), error).await {
+        return conflict(sentence);
+    }
     let message = error.to_string();
-    let named = CatalogBlocked::in_error(error).is_some() || message.starts_with("Model \"");
-    conflict(if named {
+    conflict(if message.starts_with("Model \"") {
         &message
     } else {
         "Assigned model is no longer entitled or configured"
@@ -644,11 +714,13 @@ async fn own_model_choice(app: &App, id: &str) -> anyhow::Result<Option<Value>> 
 /// entry (`session_chat_controls`), else the chat's execution mode — resolved, entitled and
 /// pinned exactly as a new message's admission pins it, so a model or effort change made
 /// while the run was stopped applies when the user resumes. Nothing is written to the chat
-/// or the model's context: the run just re-runs its message on the current models.
+/// or the model's context: the run just re-runs its message on the current models. `picked` is
+/// asked about instead of the saved entry, for a message that names its own.
 pub(crate) async fn resume_model_plans(
     app: &App,
     id: &str,
     agent_id: &str,
+    picked: Option<&Value>,
 ) -> std::result::Result<Value, ApiError> {
     let access =
         crate::shared_chat::live_access(&app.store, crate::shared_chat::actor(app), id, agent_id)
@@ -677,9 +749,8 @@ pub(crate) async fn resume_model_plans(
     let persons = super::chat_sessions::persons_chat(&session);
     let (chat_catalog, _) =
         chat_models(app, agent_id, &access, &catalog, persons, &mut saved_model).await?;
-    let selected = saved_model
-        .as_ref()
-        .and_then(|saved| saved.get("entry_id"))
+    let selected = picked
+        .or_else(|| saved_model.as_ref().and_then(|saved| saved.get("entry_id")))
         .filter(|entry| !entry.is_null());
     // Without a composer pick, the chat's execution mode chooses the text model.
     let mode = match app.engine().session_mode(id).await {
@@ -700,9 +771,13 @@ pub(crate) async fn resume_model_plans(
             return Err(ApiError(StatusCode::FORBIDDEN, "Model unavailable".into()));
         }
     }
-    app.pin_model_plan(&mut plan)
-        .await
-        .map_err(|error| pin_refusal(&error))?;
+    // By this chat's own access, which the background passes are not scoped to: a hidden Designer
+    // chat admits its person where the agent itself does not.
+    let engine = app.engine();
+    let pinned = engine.pin_model_plan_in(&mut plan, Some(id));
+    if let Err(error) = webagent_boundary::future(pinned).await {
+        return Err(pin_refusal(app, &error).await);
+    }
     // Compaction is pinned beside the chat's plan; without a usable one the run pauses only when a
     // fold needs the Compaction model.
     // Run status is pinned the same way; without a usable one the closing status falls back.
@@ -758,6 +833,17 @@ pub(crate) async fn resume_model_plans(
             .map(|v| v["effort"].clone())
             .unwrap_or(Value::Null),
     }))
+}
+/// C5: refuses a message over the daily usage limits of the account level and of the agent, from
+/// the usage ledger (the same check runs before each model turn).
+async fn within_daily_calls(
+    app: &App,
+    access: &webagent_access::authority::LiveAccess,
+) -> std::result::Result<(), ApiError> {
+    match webagent_engine::usage_ledger::refusal(&app.store.app_pool, access).await? {
+        Some(reason) => Err(ApiError(StatusCode::TOO_MANY_REQUESTS, reason)),
+        None => Ok(()),
+    }
 }
 fn prepare_message_inner<'a>(
     app: &'a App,
@@ -845,22 +931,7 @@ async fn prepare_message_inner_body(
     }
     let persons = super::chat_sessions::persons_chat(&session);
     if limited {
-        crate::api::agent_members::enforce_turn_limits(
-            app,
-            crate::shared_chat::actor(app),
-            &agent_id,
-            &access.agent_owner_id,
-            &access.capability_level,
-            &access.owner_totals(),
-        )
-        .await?;
-    }
-    // C5: daily usage limits of the account level and of the agent, from the usage ledger
-    // (the same check runs before each model turn).
-    if let Some(reason) =
-        webagent_engine::usage_ledger::refusal(&app.store.app_pool, &access).await?
-    {
-        return Err(ApiError(StatusCode::TOO_MANY_REQUESTS, reason));
+        message_limits(app, &agent_id, &access).await?;
     }
     let participation = app.store.participation_state(id).await.or_else(|error| {
         if let Some(session) = supplied_session {
@@ -875,6 +946,10 @@ async fn prepare_message_inner_body(
         && webagent_person_requests::messages::direct(&session);
     if direct && body["compaction_only"] == true {
         return Err(bad("This chat has nothing to compact"));
+    }
+    // Where the agent's payer is charged for catalog models, the model decides: checked again below.
+    if direct || !access.owner_catalog.charged {
+        within_daily_calls(app, &access).await?;
     }
     if direct {
         let run_id = message_run_id(app, id, body);
@@ -1207,9 +1282,13 @@ async fn prepare_message_inner_body(
         }
     }
     if let Some(plan) = plan.as_mut() {
-        app.pin_model_plan(plan)
-            .await
-            .map_err(|error| pin_refusal(&error))?;
+        if let Err(error) = app.pin_model_plan(plan).await {
+            return Err(pin_refusal(app, &error).await);
+        }
+    }
+    let paid = |c| webagent_engine::usage_ledger::paid(c, &access);
+    if access.owner_catalog.charged && !plan.iter().flat_map(|p| p.candidates.first()).any(paid) {
+        within_daily_calls(app, &access).await?;
     }
     // Compaction is pinned beside the chat's plan, keeping only the models this caller may use. Without
     // a usable one the run still starts; it pauses only when a fold needs the Compaction model.

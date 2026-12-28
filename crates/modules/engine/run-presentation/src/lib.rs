@@ -81,9 +81,13 @@ pub fn public_run(run: &Value) -> Value {
     let status = run["status"].as_str().unwrap_or("");
     view["resumes"] = json!(match status {
         "completed" | "failed" | "cancelled" | "stopped" | "interrupted" => false,
-        // A paused run waits by itself only for a component; an app update earlier in the run
+        // A paused run waits by itself only for a component, or up to a day for its payer's
+        // balance; an app update earlier in the run
         // leaves `restart_interruption` behind, which never resumes a pause that needs a person.
-        "paused" => !view["component_pause"].is_null(),
+        "paused" => {
+            !view["component_pause"].is_null()
+                || webagent_engine::balance_wait::continues(run, webagent_engine::now())
+        }
         "queued" => run["provider_retry_at"].is_number() || run["restart_interruption"].is_object(),
         _ => run["restart_interruption"].is_object(),
     });

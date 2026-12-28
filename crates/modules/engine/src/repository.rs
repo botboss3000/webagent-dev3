@@ -331,6 +331,8 @@ impl<
             let view = serde_json::json!({"requester_user_id":run["requester_user_id"],"usage":new_usage,"compaction_usage":crate::output::public_compaction_usage(run),"status_usage":crate::output::public_status_usage(run),"model":crate::output::public_run_model(run),"attachments":run["attachments"],"run_revision":run["run_revision"],"context_assembly_report":run["context_assembly_report"],"context_controls":run["context_controls"],"compactions":run["compactions"],"dispatch_mode":run["dispatch_mode"],"chat_model_revision":run["chat_model_revision"],"id":run["id"],"session_id":run["session_id"],"status":run["status"],"error":run["error"],
             "public_error":run["error"].as_str().map(crate::runtime::failure::public_error),
             "provider_retry_at":run["provider_retry_at"],
+            // The time only: many readers of a view check nothing, and the reason is the payer's.
+            "balance_since":crate::balance_wait::waiting(run).map(|mark| mark.since),
             "pending":run["pending"],"uncertain":run["uncertain"],"turns":run["turns"],"phase":run["phase"],"created_at":run["created_at"],"updated_at":run["updated_at"],"parked":run["parked"],
             "run_health":run["run_health"],"compaction_only":run["compaction_only"],
             "closing_pending":closing_left_pending(run),

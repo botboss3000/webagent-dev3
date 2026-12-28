@@ -50,7 +50,7 @@ function finishedTitle(seconds) {
 const SWITCHES = [
   ['needs_you', () => 'Needs your approval or an answer'],
   ['stopped', () => 'Failed or stopped'],
-  ['resumed', () => 'Continued by itself after a usage limit'],
+  ['resumed', () => 'Continued by itself after a limit or missing credit'],
   ['finished', (server) => finishedTitle(server.finished_after_seconds)],
   ['scheduled', () => 'Reminders and scheduled tasks'],
 ];

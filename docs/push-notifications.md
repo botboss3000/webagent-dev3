@@ -10,7 +10,7 @@ A person can turn on notifications from their chats on their own phones and comp
 browser's own push (Web Push), switched on per device, with no outside notification company.
 A notification shows the chat title, the event and the first line of the reply or question.
 Five switches per device: needs your approval or an answer; failed or stopped; continued by
-itself after a usage limit; finished, for runs over a set length; reminders and scheduled tasks.
+itself after a limit or missing credit; finished, for runs over a set length; reminders and scheduled tasks.
 
 Built in four releases. Release 1 is the server part: device records, settings, the server
 key, encryption, address rules, the seven routes and the first and test notifications. Release 2
@@ -69,7 +69,8 @@ the built-in default public address (`webagent_push::public_origin`).
   `src/access_jobs.rs`).
 - Engine (`crates/modules/engine/src/runtime`): `failure.rs` `begin_limit_wait` and
   `retry_answered` (the limit markers), `run.rs` (the daily limit's pause; `model_flag` in the
-  closing status). Root `src/api/chat.rs` (a person's Resume clears `limit_wait`), the chat
+  closing status), `balance_wait.rs` (the mark of a run that waits for its payer's balance). Root
+  `src/api/chat.rs` (a person's Resume clears `limit_wait` and the balance mark), the chat
   snapshot (`looking`) and the approval route (a decision counts as a look) in
   `crates/modules/chat/host/api/`; automation admission copies `reminder` into the run's
   `module_binding` (`crates/modules/extensions/host/modules.rs`).
@@ -139,7 +140,8 @@ day, a request for staff until it runs out, everything else 4 hours, continued h
 | `recovery` (an action may or may not have run) | `push.decision` | `run:{id}:push:decision:{lease epoch}` | Needs you |
 | `failed`, `stopped`, `paused` | `push.stopped` | `run:{id}:push:{status}:{lease epoch}` | Failed or stopped |
 | `paused` by the daily usage limit, or waiting for a provider's limit, with `limit_wait` | `push.limited` (grouped) | `run:{id}:push:limited:{limit_wait}` | Failed or stopped |
-| `running` with `push_resumed` | `push.resumed` (grouped) | `run:{id}:push:resumed:{push_resumed}` | Continued by itself |
+| `paused` with an open `balance_wait` | `push.limited` (grouped apart) | `run:{id}:push:balance-owner:{number}` for the person who pays, `run:{id}:push:balance:{number}` for anybody else | Failed or stopped |
+| `running` with `push_resumed` | `push.resumed` (grouped) | `run:{id}:push:resumed:{push_resumed}`; after a balance wait `resumed-balance-owner:` or `resumed-balance:` with the number | Continued by itself |
 | `completed` | `push.completed` | `run:{id}:push:completed:{lease epoch}` | decided at sending |
 
 Nothing for `cancelled`, a stop by the person (`stopped_by` = `user`), `module_silent` and
@@ -156,6 +158,13 @@ again (`retry_answered`), `limit_wait` becomes `push_resumed`, which the next an
 A person's Resume clears `limit_wait` (no "continued" notification); the automatic resume at
 the day's turn (`limit-resume-…`) keeps it. The error text and `usage_resume` are not used:
 other steps clear or reuse them.
+
+**Balance waits.** A run whose catalog models are refused waits (`docs/model-assignment.md`, "A run that
+waits"). Its number comes from the same counter as `limit_waits`, so one number gives one notification.
+From the moment it is continued until a model answers it gives no event, so nobody is told "paused"
+about a chat that is going again. The kinds are the limit kinds, because the sender of an older release
+takes an unknown kind for a message about the device; that release finds no event with these keys and
+drops the job.
 
 **Staging.** `stage_run` calls `push::stage::stage` first, inside the run's own save
 transaction: no event (a JSON check, no SQL), the audience `off`, 9,000 or more staged rows,
@@ -271,6 +280,13 @@ A participant's run in someone else's shared chat paused by the daily limit is n
 the day's turn (`resume_limited_runs` resumes only runs the chat's owner asked for), so it is
 named apart: "1 chat waits until you continue it: B." (`sender::continues`). A provider's limit
 is retried by the engine whoever asked.
+
+Balance waits go out apart from usage limits and in two groups, `balance-owner` and `balance`
+(`events::limit_group`), so one notification never names an own agent's chat and one on somebody else's
+agent under the same sentence. To the payer: "A: " with the sentence of the reason, or "2 chats are
+paused: A, B." with it when all have the same one, else "Open them to see why." To anybody else always
+"This agent can't reply right now. Please try again later." Later: "1 chat continued by itself: A.",
+which replaces the one about the wait. The agent's owner is not told about each visitor's chat.
 
 **Texts** (`decide::body`; the title is the chat title, "Main chat › helper chat" for a helper,
 at most 80 characters; the text at most 160): "Needs your approval: Send email. *the newest
@@ -464,7 +480,7 @@ an ended one says "Stopped. Open WebAgent there to start again." Each situation 
 has its own text: the question closed or not answered, notifications blocked in the browser or
 in the installed iPhone app, an iPhone or iPad outside the Home Screen app, no support, and
 stopped (with **Turn on again**). Under "This device" are its five switches ("Needs your
-approval or an answer", "Failed or stopped", "Continued by itself after a usage limit",
+approval or an answer", "Failed or stopped", "Continued by itself after a limit or missing credit",
 "Finished, for runs over 1 minute" with the configured length, "Reminders and scheduled
 tasks"); each change sends all five. Somebody outside the audience who is staff of an agent (`staff_only`)
 reads "You get a notification when someone in one of your agents' chats asks for a person." and has no switches.

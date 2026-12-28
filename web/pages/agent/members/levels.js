@@ -14,7 +14,8 @@ export const levelsState=levels=>levels.order.map(id=>levels.levels[id].name).jo
 /** `save(change, extra)` runs `change` on a copy of the saved levels and stores it. */
 export function renderLevels(body,{agentId,agent,saveLevels}) {
   const redraw=()=>renderLevels(body,{agentId,agent,saveLevels});
-  const {capability_levels:levels,can_manage:manage}=agent();
+  const {capability_levels:levels,can_manage:manage,visitor_messages:messages,owner_limits:plan}=agent();
+  const start=messages?.paying?plan?.visitor_daily_turns:null;
   body.replaceChildren(node('p','Highest to lowest. No level gets more than the level above it. Message limits count each person\'s messages to this agent; the owner\'s plan also limits runs at once. What a level may do is set on the Abilities page.','ac-hint'));
   const structural=async(change,extra)=>{await saveLevels(change,extra);redraw();};
   for(const [index,id] of levels.order.entries()){
@@ -29,8 +30,13 @@ export function renderLevels(body,{agentId,agent,saveLevels}) {
     if(custom)createTextRow(list,{title:'Name',value:level.name,maxLength:100,disabled:!manage,onSave:async text=>{
       const name=text.trim();if(!name)throw Error('A level needs a name.');
       await structural(next=>{next.levels[id].name=name;});}});
-    for(const [key,title] of LIMITS)createLimitRow(list,{title,label:level.name+' '+title.toLowerCase(),value:level[key],placeholder:'No limit',empty:'no limit',disabled:!manage||!!greyed,
+    for(const [key,title] of LIMITS){
+      // A paying owner's plan gives this one number a starting value; for anyone else it is a cap (Limits says so).
+      const starts=id==='visitor'&&key==='daily_turns'&&start!=null;
+      createLimitRow(list,{title,label:level.name+' '+title.toLowerCase(),value:level[key],placeholder:starts?String(start):'No limit',empty:starts?start+' a day':'no limit',disabled:!manage||!!greyed,
+      ...(starts?{hint:'Starts at '+start+' with your plan. You can raise it.'}:{}),
       save:value=>saveLevels(next=>{if(value)next.levels[id][key]=value;else delete next.levels[id][key];})});
+    }
     if(!custom||!manage)continue;
     const move=(label,step)=>({label,onClick:async()=>{
       const swap=next=>{const at=next.order.indexOf(id);[next.order[at],next.order[at+step]]=[next.order[at+step],next.order[at]];};

@@ -20,6 +20,9 @@ pub const HUMAN: &str = "human";
 /// How long a panel, form or help request waits, in seconds: as long as an approval does by
 /// default (`tools.approval_expiry_seconds`).
 const WAITS: u64 = 86_400;
+/// How long a run waits for its payer's balance before only a person continues it, in seconds
+/// (`webagent_engine::balance_wait::EXPIRY`).
+const BALANCE_WAIT: u64 = 86_400;
 /// How a request ended that its outside agent took back.
 const CANCELLED: &str = "It was cancelled before the person answered.";
 /// Runs one piece of work is followed over at most.
@@ -794,11 +797,17 @@ pub async fn followed(store: &StoreCore, run_id: &str) -> Result<(String, Option
 }
 
 /// Whether `run` was stopped or paused without a time or a cause after which it goes on by
-/// itself (a usage limit that resets, an engine part that comes back).
+/// itself (a usage limit that resets, an engine part that comes back, a payer's balance within
+/// its 24 hours).
 fn halted(run: &Value) -> bool {
     match run["status"].as_str() {
         Some("stopped") => true,
-        Some("paused") => run["limit_wait"].is_null() && run["component_pause"].is_null(),
+        Some("paused") => {
+            let mark = &run["balance_wait"];
+            let since = mark["since"].as_u64().filter(|_| mark["resumed"] != true);
+            let balance = since.is_some_and(|since| now().saturating_sub(since) < BALANCE_WAIT);
+            run["limit_wait"].is_null() && run["component_pause"].is_null() && !balance
+        }
         _ => false,
     }
 }

@@ -329,6 +329,7 @@ stopped runs never hide one that needs taking back (`recovery.rs`, broker task
 | Running a write | Queued; the outcome comes from the tool worker or is settled as unknown (section 4) |
 | Waiting for a build (`waiting_external`) | Follows its build job again |
 | Paused because the restart interrupted context preparation (within 24 h) | Queued again, "Recovered after interruption" |
+| Paused because the payer's plan or balance refuses catalog models | Still waits: the first pass after the start continues it once they may run again, within 24 hours of the pause ([model-assignment.md](model-assignment.md#a-run-that-waits)) |
 | Waiting for approval | Stays waiting. An approval past `tools.approval_expiry_seconds` = 86400 counts as denied; a changed authorization stops the run; in Auto mode a plain approval is queued |
 | Stopped, paused, failed, completed, cancelled | Unchanged |
 
@@ -448,7 +449,7 @@ counts down to it ("Retrying connection in 1:42", "Waiting for a paired client i
 run in 2:58") instead of only saying the run waits; the matching activity row states the wait and
 the attempt ("attempt 2 of 3 · retrying in 2 min").
 
-**The Resume button.** A stopped run's notice (and a failure marked safe to resume) carries
+**The Resume button.** A stopped or waiting run's notice (and a failure marked safe to resume) carries
 `resumable`; the notice card shows a Resume control at its bottom right. It calls the same resume
 endpoint a reconciled recovery uses (`POST /runs/{id}/resume`): the run re-runs its own message
 with the session's current model and effort — a model or effort changed while the run was stopped

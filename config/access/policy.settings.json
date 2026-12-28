@@ -477,7 +477,7 @@
     },
     {
       "id": "access.tier.owner_limits.visitor_daily_turns",
-      "description": "Most messages one signed-out visitor (website widget guests included) may send one agent owned by an account at this level in 24 hours; an agent's own lower setting wins. Absent means no ceiling.",
+      "description": "Most messages one signed-out visitor (website widget guests included) may send one agent owned by an account at this level in 24 hours; an agent's own lower setting wins, and an owner who pays for catalog models may also set a higher one. Absent means no ceiling.",
       "type": "integer",
       "pointer": "/tiers/{tier}/owner_limits/visitor_daily_turns",
       "layers": [
@@ -1250,7 +1250,7 @@
     },
     {
       "id": "access.tier.daily_turns",
-      "description": "Model turns one account at this account level may use per day (UTC). Absent means no limit; administrators are never limited. Over it new messages are refused and running work pauses until the next day.",
+      "description": "Model turns one account at this account level may use per day (UTC). Calls to catalog models that are charged to the agent's owner are not counted. Absent means no limit; administrators are never limited. Over it new messages are refused and running work pauses until the next day.",
       "type": "integer",
       "pointer": "/tiers/{tier}/daily_turns",
       "layers": [

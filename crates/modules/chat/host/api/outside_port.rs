@@ -9,6 +9,7 @@ use crate::store::session::ChatSessionStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_chat::session::outside_agent_label;
+use webagent_models::catalog_switch::neutral;
 use webagent_outside_agents::Connection;
 use webagent_outside_agents_host_storage::move_label;
 use webagent_outside_protocols::{Admitted, ChatPort, OutsideFile, OutsideMessage};
@@ -94,7 +95,11 @@ impl ChatPort for Chats {
         }
         match send_message_from(app.clone(), chat.to_owned(), body, Some(from)).await {
             Ok((_, Json(result))) => admitted(&result),
-            Err(error) => Err(explain_blocked(&app, chat, error).await),
+            Err(error) => {
+                let error = explain_blocked(&app, chat, error).await;
+                // Never why the switch refused, also when the person it acts for pays.
+                Err(ApiError(error.0, neutral(&error.1).into()))
+            }
         }
     }
 

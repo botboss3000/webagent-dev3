@@ -1,5 +1,5 @@
 //! Caller catalog projections and preferences. No connection or credential is client writable here.
-use crate::catalog_switch::{covers, CatalogBlocked, OWNER_TEXT};
+use crate::catalog_switch::{covers, payer_reader, text, CatalogBlocked, CatalogReason, Stage};
 use anyhow::{bail, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -89,6 +89,14 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
         let tier = self.catalog_tier(user).await?;
         let catalog = self.access().owner_catalog(user).await?;
         Ok((tier, catalog.included))
+    }
+    /// Why `user`, who pays, cannot choose a catalog model now, in the switch's own words.
+    async fn choice_refused(&self, user: &str) -> Result<anyhow::Error> {
+        let access = self.access();
+        let reason = access.owner_catalog(user).await?.reason;
+        let reader = payer_reader(&access, user).await?;
+        let reason = reason.unwrap_or(CatalogReason::NotIncluded);
+        Ok(anyhow::Error::msg(text(reason, Stage::Refused, reader)))
     }
     /// Rehydrate an account choice from live authority. This is not an adoption
     /// grant: the caller must additionally check management authority and persist
@@ -252,7 +260,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             )
             .any(|id| not_offered.contains(id));
         if added {
-            bail!(OWNER_TEXT);
+            return Err(self.choice_refused(user).await?);
         }
         platform.extend(not_offered);
         let byo: BTreeSet<String> = choices["entries"]
@@ -536,7 +544,7 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             ResolvedSource::Platform { entry, .. }
                 if covers(&entry.transport) && !catalog_models =>
             {
-                bail!(OWNER_TEXT)
+                return Err(self.choice_refused(user).await?)
             }
             ResolvedSource::Platform { .. } => {
                 Some(self.pin_platform_source(user, &input.source).await?)

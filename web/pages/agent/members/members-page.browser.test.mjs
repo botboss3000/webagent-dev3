@@ -33,14 +33,16 @@ try{
     member_access:{visitor_access:false,share_link:false,conversation_privacy:'operator_reviewable'},
     capability_levels:{revision:1,order:['operator','member','visitor'],levels:{operator:level('operator','Operator'),member:level('member','Member'),visitor:level('visitor','Visitor',{daily_turns:50})}}};
    const embed={revision:5,config:{enabled:true,allowed_origins:['https://example.com'],new_guests_per_day:25}};
-   window.fixture={agent,embed,sent:[],joins:[],denied:false,list:{requests:[],chats:[],next:null},older:null,lists:[],joined:null};
+   window.fixture={agent,embed,paying:false,sent:[],joins:[],denied:false,list:{requests:[],chats:[],next:null},older:null,lists:[],joined:null};
    const refuse=()=>{throw Object.assign(Error('changed elsewhere'),{status:409});};
    const request=async(url,method='GET',sent)=>{
     const body=sent&&JSON.parse(JSON.stringify(sent)); // as on the wire: an emptied field is left out
     if(method!=='GET')fixture.sent.push({url,body:structuredClone(body)});
     if(url==='/models/agents/one/identity'){
      if(method==='PUT'){if(body.revision!==agent.revision)refuse();if('app_login_members' in body.member_access)throw Error('retired switch');agent.member_access=structuredClone(body.member_access);agent.revision++;}
-     return {...structuredClone(agent),new_guests:agent.member_access.visitor_access?{per_day:Math.min(10,embed.config.new_guests_per_day??10),plan_limit:10,own_limit:embed.config.new_guests_per_day??null,last_24_hours:4,retention_days:365,archive_days:365}:null};
+     // The server's number: a paying owner's own one counts, anyone else's is capped by the plan.
+     const own=agent.capability_levels.levels.visitor.daily_turns,plan=agent.owner_limits.visitor_daily_turns;
+     return {...structuredClone(agent),visitor_messages:'messages' in fixture?fixture.messages:{paying:fixture.paying,now:fixture.paying?own??plan:Math.min(own??plan,plan)},new_guests:agent.member_access.visitor_access?{per_day:Math.min(10,embed.config.new_guests_per_day??10),plan_limit:10,own_limit:embed.config.new_guests_per_day??null,last_24_hours:4,retention_days:365,archive_days:365}:null};
     }
     if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==embed.revision)refuse();embed.config=structuredClone(body.config);embed.revision++;}return structuredClone(embed);}
     if(url==='/agents/one/capability-ladder'){if(body.expected_revision!==agent.capability_levels.revision)refuse();agent.capability_levels={...structuredClone(body.ladder),revision:body.expected_revision+1};agent.revision++;return {capability_levels:agent.capability_levels};}
@@ -136,6 +138,30 @@ try{
   assert.match(text,/Guest chats are kept 365 days after their last use \(the owner's plan\), then kept for the owner 365 more days in the Guest archive, then deleted\./);
   assert.match(text,/This agent is busy, try later/);
   assert.equal(await page.getByLabel('People at once',{exact:true}).getAttribute('placeholder'),'Plan limit: 3');
+  // An owner who pays: the plan's number is a start they may raise, and the page says so.
+  await page.evaluate(async()=>{fixture.paying=true;await remount();});
+  if(await page.locator('.spl-back').isVisible())await back();
+  await open('levels');
+  const raised=page.getByLabel('Visitor messages per 24 hours',{exact:true});
+  assert.equal(await detail.getByText('Starts at 30 with your plan. You can raise it.').count(),1);
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/levels-'+(touch?'phone':'desktop')+'.png',fullPage:true});
+  await fits();await raised.fill('200');await raised.blur();
+  await page.waitForFunction(()=>fixture.agent.capability_levels.levels.visitor.daily_turns===200);
+  await back();await open('limits');
+  await detail.getByText(/Messages per visitor per 24 hours: 200 \(set on the Visitor level; the owner's plan starts it at 30\)\./).waitFor();
+  if(process.env.SHOTS)await page.screenshot({path:process.env.SHOTS+'/limits-'+(touch?'phone':'desktop')+'.png',fullPage:true});
+  // Numbers that are missing: the plan has none, the reader may not know who pays, or nothing could be read.
+  for(const [messages,shown,noPlan] of [[{paying:true,now:200},'200 (set on the Visitor level).',true],[{paying:false,now:50},'50 (the Visitor level).',true],
+   [{now:200},"200 (the Visitor level and the owner's plan)."],[{now:null},'no limit from this agent (set one on the Visitor level).'],[null,'unknown.']]){
+   await page.evaluate(async([messages,noPlan])=>{const plan=fixture.agent.owner_limits,kept=plan.visitor_daily_turns;if(noPlan)delete plan.visitor_daily_turns;fixture.messages=messages;await remount();plan.visitor_daily_turns=kept;},[messages,noPlan]);
+   if(await page.locator('.spl-back').isVisible())await back();
+   await open('limits');
+   await detail.getByText('Messages per visitor per 24 hours: '+shown,{exact:true}).waitFor();
+   assert.doesNotMatch(await detail.innerText(),/null|undefined/);
+  }
+  await page.evaluate(async()=>{delete fixture.messages;fixture.paying=false;delete fixture.agent.capability_levels.levels.visitor.daily_turns;await remount();});
+  if(await page.locator('.spl-back').isVisible())await back();
+  await open('limits');
   const guests=page.getByLabel('New guests per day',{exact:true});
   await guests.fill('6');await guests.blur();await detail.getByText(/New guests allowed now: 6 per day/).waitFor();
   assert.deepEqual(await page.evaluate(()=>fixture.embed.config),{enabled:true,allowed_origins:['https://example.com'],new_guests_per_day:6});

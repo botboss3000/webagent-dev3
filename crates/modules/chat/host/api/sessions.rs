@@ -1065,20 +1065,51 @@ pub(crate) async fn reader_messages(
             item.remove("not_reviewed");
         }
     }
-    if rights.is_some_and(|rights| rights["owner_id"] == reader) {
-        owner_refusals(messages);
-    }
+    let owner = rights
+        .as_ref()
+        .and_then(|rights| rights["owner_id"].as_str());
+    refusals(app, reader, agent, owner, messages).await?;
     Ok(agent_operator)
 }
-/// Puts the text for the agent's owner, who can act on it, on notices of runs the owner's
-/// catalog switch stopped; they are stored with the text everyone else reads.
-fn owner_refusals(messages: &mut [Value]) {
-    use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
+/// Finishes the notices of runs the owner's catalog switch refused, which are stored with the
+/// neutral text: `waits` while the run continues by itself, for every reader, with `can_stop` for
+/// the chat's owner and whoever asked for the run (as the cancel route allows), and for the one
+/// who pays for the run the sentence that says why, with `add_credit` when it offers that.
+async fn refusals(
+    app: &App,
+    reader: &str,
+    agent: &str,
+    owner: Option<&str>,
+    messages: &mut [Value],
+) -> anyhow::Result<()> {
+    use webagent_models::catalog_switch::{offers_credit, READER_TEXT};
     for item in messages.iter_mut().filter(|item| item["role"] == "notice") {
-        if item["content"]["error"] == READER_TEXT {
-            item["content"]["error"] = json!(OWNER_TEXT);
+        if item["content"]["error"] != READER_TEXT {
+            continue;
+        }
+        let id = item["run_id"].as_str().unwrap_or_default();
+        let Some(run) = app.store.get(&key("run", id)).await? else {
+            continue;
+        };
+        if webagent_engine::balance_wait::continues(&run, now()) {
+            item["content"]["waits"] = json!(true);
+            let own = app.store.current_user_id();
+            if reader == own || run["requester_user_id"] == reader {
+                item["content"]["can_stop"] = json!(true);
+            }
+        }
+        let agent = run["agent_id"].as_str().unwrap_or(agent);
+        let requester = run["requester_user_id"].as_str();
+        let payer = webagent_access::billing_link::payer(agent, owner.unwrap_or(""), requester);
+        if payer == Some(reader) {
+            let text = crate::shared_projection::payer_sentence(app, &run, reader).await?;
+            item["content"]["error"] = json!(text);
+            if offers_credit(text) {
+                item["content"]["add_credit"] = json!(true);
+            }
         }
     }
+    Ok(())
 }
 /// Removes each notice's operator-only full cause (`content.detail`). Every reader of chat
 /// rows that does not check the reader's authority, such as state inspection (which also

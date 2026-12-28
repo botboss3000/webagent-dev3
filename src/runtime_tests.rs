@@ -21,10 +21,11 @@ pub(crate) use fixtures_tests::{
     live_context_default_stack_journey, live_context_fixture_skill, mode_entry,
     native_ability_frames, native_call_suffix, native_catalog, queued, request_tools, running,
     selection_fixture, set_member_access, set_sharing, set_task_gate, set_tool_permission,
-    share_chats, shrink_to_base, standard_compaction_row, synthetic_codebase_admin, test_rpc_reply,
-    visibility_fixture_ability_access, visibility_fixture_base_access, visibility_native_call,
-    warm_failure, warm_stub, without_mode_entries, BackgroundJourneyRequest,
-    BACKGROUND_JOURNEY_STAGE, COMPONENT_FAILURE_FENCE, TEST_TIMEOUT, WARM_ITEMS,
+    share_chats, share_chats_of, shrink_to_base, standard_compaction_row, synthetic_codebase_admin,
+    test_rpc_reply, visibility_fixture_ability_access, visibility_fixture_base_access,
+    visibility_native_call, warm_failure, warm_stub, without_mode_entries,
+    BackgroundJourneyRequest, BACKGROUND_JOURNEY_STAGE, COMPONENT_FAILURE_FENCE, TEST_TIMEOUT,
+    WARM_ITEMS,
 };
 
 mod abilities_tests;

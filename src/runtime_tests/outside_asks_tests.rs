@@ -431,9 +431,9 @@ async fn an_ask_never_ends_paused_work_of_the_person() {
 
     // Also when it was paused only after the ask had looked; the person's message replaces it.
     use crate::api::message_admission::supersede_stopped_runs;
-    let replaced = supersede_stopped_runs(&app, &chat, "ask", true).await;
+    let replaced = supersede_stopped_runs(&app, &chat, "ask", true, None).await;
     assert!(replaced.is_ok() && still_paused().await);
-    let replaced = supersede_stopped_runs(&app, &chat, "message", false).await;
+    let replaced = supersede_stopped_runs(&app, &chat, "message", false, None).await;
     assert!(replaced.is_ok());
     assert_eq!(app.run(&own).await.unwrap()["status"], "cancelled");
 }

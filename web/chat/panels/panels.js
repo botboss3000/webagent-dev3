@@ -283,8 +283,9 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
   function site(detail, session) { actions.showSite(detail, session); }
   /* Issue reports waiting for this person's Send, or null to clear them. */
   function reports(detail, session) { actions.showReports(detail, session, refresh); }
-  /* Why a message was not sent, until the next send or Dismiss; `retry`, when given, adds a Retry button. */
-  function sendError(message, retry) { actions.showSendError({ message, retry }); }
+  /* Why a message was not sent, until the next send or Dismiss; `retry`, when given, adds a Retry
+     button; `addCredit` one that opens the Plan row of Settings. */
+  function sendError(message, retry, addCredit) { actions.showSendError({ message, retry, addCredit }); }
   return { runs, components, credential, access, site, reports, sendError, clearSendError: actions.clearSendError, destroy() { clearTimeout(announceTimer); actions.destroy(); host.remove(); } };
 }
 

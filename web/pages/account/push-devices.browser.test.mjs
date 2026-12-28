@@ -141,7 +141,7 @@ try{
  await fits(page,'computer, dark, on');
  // The five switches of this device; one change sends all five.
  const switches=await page.evaluate(()=>[...document.querySelectorAll('#account-push input[type=checkbox]')].map(i=>[i.getAttribute('aria-label'),i.checked]));
- assert.deepEqual(switches,[['Needs your approval or an answer',true],['Failed or stopped',true],['Continued by itself after a usage limit',true],['Finished, for runs over 2 minutes',true],['Reminders and scheduled tasks',true]]);
+ assert.deepEqual(switches,[['Needs your approval or an answer',true],['Failed or stopped',true],['Continued by itself after a limit or missing credit',true],['Finished, for runs over 2 minutes',true],['Reminders and scheduled tasks',true]]);
  const toggle=await page.evaluate(()=>{const i=[...document.querySelectorAll('#account-push input[type=checkbox]')][3];const t=i.closest('label');t.scrollIntoView({block:'center'});const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
  await page.mouse.click(toggle.x,toggle.y);await page.waitForTimeout(400);
  assert.deepEqual((await calls(page)).at(-1),{path:'/push/devices/d-here',method:'PATCH',body:{switches:{needs_you:true,stopped:true,resumed:true,finished:false,scheduled:true}}});

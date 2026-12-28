@@ -416,6 +416,7 @@ async fn allowance(
         for (limit, span, label) in webagent_access::run_limits::turn_windows(
             &access.capability_level,
             &access.owner_totals(),
+            access.owner_catalog.paying,
         ) {
             let Some(limit) = limit else { continue };
             let used = turns_since(&view, &id, unix_now() - span).await?;
@@ -481,13 +482,13 @@ mod reassignment_tests {
             visitor_daily_turns: Some(100),
             ..Default::default()
         };
-        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &plan)
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &plan, false)
             .await
             .unwrap_err();
         assert!(error.1.contains("2 messages per 24 hours"), "{}", error.1);
         level.daily_turns = Some(50);
         assert!(
-            enforce_turn_limits(&app, &user, agent, "admin", &level, &plan)
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &plan, false)
                 .await
                 .is_err()
         );
@@ -498,37 +499,37 @@ mod reassignment_tests {
         };
         level.daily_turns = None;
         assert!(
-            enforce_turn_limits(&app, &user, agent, "admin", &level, &visitors_only)
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &visitors_only, false)
                 .await
                 .is_ok()
         );
         // The 7-day window counts the two recent turns, not the old one.
         level.weekly_turns = Some(2);
-        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none, false)
             .await
             .unwrap_err();
         assert!(error.1.contains("2 messages per 7 days"), "{}", error.1);
         level.weekly_turns = Some(3);
         level.monthly_turns = Some(3);
         assert!(
-            enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &none, false)
                 .await
                 .is_ok()
         );
         level.daily_turns = Some(2);
-        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none, false)
             .await
             .unwrap_err();
         assert_eq!(error.0, StatusCode::FORBIDDEN);
         assert!(error.1.contains("2 messages per 24 hours"));
         level.daily_turns = Some(1);
-        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+        let error = enforce_turn_limits(&app, &user, agent, "admin", &level, &none, false)
             .await
             .unwrap_err();
         assert!(error.1.contains("allows 1 message per 24 hours"));
         level.id = "operator".into();
         assert!(
-            enforce_turn_limits(&app, &user, agent, "admin", &level, &none)
+            enforce_turn_limits(&app, &user, agent, "admin", &level, &none, false)
                 .await
                 .is_ok()
         );

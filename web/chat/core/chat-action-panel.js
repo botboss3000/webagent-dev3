@@ -3,7 +3,10 @@
 // Mount composer confirmation slots; decisions remain caller-owned guarded callbacks.
 // All chat notices use these card and action primitives, including notices owned by other controllers.
 import {createChatActionButton,createCodeBlock,createChatAction,buildApprovalCard} from './approval-card.js';
-export {createChatActionButton,createCodeBlock,createChatAction};
+export {createChatActionButton,createCodeBlock,createChatAction,ADD_CREDIT};
+// Opens Settings, where the Plan row sells credit. Shown only when the server names it (`add_credit`), and never
+// in a chat on somebody's website.
+const ADD_CREDIT={label:'Add credit',kind:'approve',run:()=>location.assign('/app?tab=account')};
 // Shared notices for any page: shown above the chat composer while it is on screen,
 // otherwise in a floating stack. A key replaces its earlier notice; actions close
 // the notice when they succeed and show their error otherwise. A notice with actions stays until it
@@ -106,8 +109,8 @@ export function mountChatActionPanel({root,guard,request,note}) {
   const runSlot=document.createElement('div');host.append(runSlot);
   // A send that was refused or exhausted its automatic retries (no `retry`: sending the same again cannot work); kept apart from run cards, which refresh constantly.
   const sendSlot=document.createElement('div');host.append(sendSlot);
-  function showSendError({message,retry}){
-    const node=card({title:'Message not sent',message,actions:[...(retry?[{label:'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}}]:[]),{label:'Dismiss',kind:'neutral',run:clearSendError}]});
+  function showSendError({message,retry,addCredit}){
+    const node=card({title:'Message not sent',message,actions:[...(addCredit?[ADD_CREDIT]:[]),...(retry?[{label:'Retry',kind:'approve',run:async()=>{clearSendError();await retry();}}]:[]),{label:'Dismiss',kind:'neutral',run:clearSendError}]});
     node.setAttribute('role','alert');sendSlot.replaceChildren(node);
   }
   function clearSendError(){sendSlot.replaceChildren();}

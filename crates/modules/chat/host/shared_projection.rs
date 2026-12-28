@@ -2,7 +2,8 @@
 use crate::{json, shared_chat, App, Result, Value};
 use webagent_access::chat_people;
 use webagent_accounts_host::AccountsStore;
-use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
+use webagent_engine::balance_wait;
+use webagent_models::catalog_switch::{self, CatalogReason, Stage, OWNER_TEXT, READER_TEXT};
 /// Whether this caller may keep what the critical tool guard was shown as a training example:
 /// only the chat's owner, signed in, since it holds the chat's messages.
 pub(crate) fn may_save_example(app: &App) -> bool {
@@ -139,6 +140,22 @@ pub(crate) const OWNER_DECIDES: &str = "Only the owner of this chat can decide t
 pub(crate) fn may_decide(app: &App) -> bool {
     shared_chat::actor(app) == app.store.current_user_id()
 }
+/// The sentence the payer `reader` gets for `run`, which the owner's catalog switch refused; its
+/// record keeps only the neutral one. Made at every read, so it follows how long the run has
+/// waited and whether credit is for sale now.
+pub(crate) async fn payer_sentence(app: &App, run: &Value, reader: &str) -> Result<&'static str> {
+    let (reason, stage) = if run["balance_wait"].is_object() {
+        let mark = balance_wait::waiting(run);
+        let stage = mark.map_or(Stage::Refused, |mark| mark.stage(crate::now()));
+        (&run["balance_wait"]["reason"], stage)
+    } else {
+        (&run["catalog_refusal"]["reason"], Stage::Refused)
+    };
+    // A run refused before reasons were kept: the plan was the only one.
+    let reason = catalog_switch::stored_reason(reason).unwrap_or(CatalogReason::NotIncluded);
+    let reader = catalog_switch::payer_reader(&app.store.access_repository(), reader).await?;
+    Ok(catalog_switch::text(reason, stage, reader))
+}
 /// [`runs_with`] for rows whose people are not known: each reads its full run.
 pub(crate) async fn runs(app: &App, rows: &mut [Value]) -> Result<()> {
     runs_with(app, rows, &[]).await
@@ -251,13 +268,18 @@ pub(crate) async fn runs_with(
             // Raw errors may describe private tool inputs.
             row["error"] = Value::Null;
         } else if row["error"] == READER_TEXT {
-            // The run keeps the text for the person it answers; its public row has the
-            // neutral one, since others in the chat read it too.
-            let run = app.store.get(&format!("run:{id}")).await?;
-            if run.is_some_and(|run| {
-                run["error"] == OWNER_TEXT && run["requester_user_id"] == shared_chat::actor(app)
-            }) {
-                row["error"] = json!(OWNER_TEXT);
+            // Others in the chat read the row too, so it holds the neutral text; the person
+            // the run is for reads why when they are also the one who pays.
+            let run = app
+                .store
+                .get(&format!("run:{id}"))
+                .await?
+                .unwrap_or_default();
+            let pays = run["error"] == OWNER_TEXT
+                || run["balance_wait"]["owner"] == true
+                || run["catalog_refusal"]["owner"] == true;
+            if pays && run["requester_user_id"] == actor {
+                row["error"] = json!(payer_sentence(app, &run, actor).await?);
             }
         }
         if !decides && !theirs {

@@ -94,8 +94,9 @@ pub async fn forget_old_turns(view: &Store, agent: &str) -> anyhow::Result<()> {
     Ok(())
 }
 /// Refuses a new user message once the user's level cap for this agent (within the owner's
-/// plan `ceilings`) is reached over the last 24 hours, 7 days or 30 days (`run_limits::turn_windows`), and alerts the agent's
-/// `owner` (once a day, no names). Operators are never limited.
+/// plan `ceilings`, which a `paying` owner's visitor number replaces) is reached over the last
+/// 24 hours, 7 days or 30 days (`run_limits::turn_windows`), and alerts the agent's `owner`
+/// (once a day, no names). Operators are never limited.
 pub async fn enforce_turn_limits(
     app: &App,
     user: &str,
@@ -103,8 +104,9 @@ pub async fn enforce_turn_limits(
     owner: &str,
     level: &crate::access::capabilities::CapabilityLevel,
     ceilings: &crate::access::OwnerLimits,
+    paying: bool,
 ) -> Result<(), ApiError> {
-    let windows = webagent_access::run_limits::turn_windows(level, ceilings);
+    let windows = webagent_access::run_limits::turn_windows(level, ceilings, paying);
     if level.id == "operator" || windows.iter().all(|(limit, _, _)| limit.is_none()) {
         return Ok(());
     }

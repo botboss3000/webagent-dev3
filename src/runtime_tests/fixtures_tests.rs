@@ -356,24 +356,37 @@ pub(crate) async fn set_tool_permission(app: &App, name: &str, permission: acces
 
 /// Switch whether the default agent allows sharing chats.
 pub(crate) async fn share_chats(app: &App, on: bool) {
+    share_chats_of(app, "shared_default", on).await;
+}
+
+/// [`share_chats`] for any agent.
+pub(crate) async fn share_chats_of(app: &App, agent: &str, on: bool) {
     let policy = crate::shared_chat::SharedChatPolicy {
         shareable: on,
         ..Default::default()
     };
-    set_sharing(app, policy).await;
+    set_sharing_of(app, agent, policy).await;
 }
 
 /// Set what the default agent's chats may do with other people.
 pub(crate) async fn set_sharing(app: &App, policy: crate::shared_chat::SharedChatPolicy) {
-    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
-        .fetch_one(&app.store.agent_pool)
+    set_sharing_of(app, "shared_default", policy).await;
+}
+
+/// [`set_sharing`] for any agent.
+async fn set_sharing_of(app: &App, agent: &str, policy: crate::shared_chat::SharedChatPolicy) {
+    let view = app.store.for_agent(agent).await.unwrap();
+    let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id=?")
+        .bind(agent)
+        .fetch_one(&view.agent_pool)
         .await
         .unwrap();
-    let mut metadata = app.store.unseal(&raw).unwrap();
+    let mut metadata = view.unseal_agent(&raw).unwrap();
     metadata["shared_chat"] = serde_json::to_value(policy).unwrap();
-    sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id='shared_default'")
-        .bind(app.store.seal_agent(&metadata).unwrap())
-        .execute(&app.store.agent_pool)
+    sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id=?")
+        .bind(view.seal_agent(&metadata).unwrap())
+        .bind(agent)
+        .execute(&view.agent_pool)
         .await
         .unwrap();
 }

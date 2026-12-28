@@ -2,12 +2,19 @@
 //! limited runs through the chat command handler and runs the guest and hidden-session expiry passes (root split AA1
 //! moved the rest of the access handlers into `webagent-app-access`).
 use crate::*;
-use webagent_models::catalog_switch::refusal_text;
+use anyhow::Context;
+use webagent_access::authority::Refusal;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_engine::balance_wait::{self, Retries, Row, Step};
+use webagent_manager::storage::RecordEffects;
+use webagent_models::catalog_switch::{neutral, refusal_text, CatalogBlocked};
 
 /// Return accounts whose tier has ended to Free, deliver owner alerts, resume limited runs and
-/// expire guests, every minute until the API stops. Each pass reads only the `account_due` rows
-/// that are due, never every account.
+/// those that waited for their payer's balance, and expire guests, every minute until the API
+/// stops. Each pass reads only the `account_due` rows (or `balance_waits` rows) that are due,
+/// never every account.
 pub(crate) async fn tier_end_service(app: App) {
+    let mut retries = Retries::default();
     loop {
         tokio::select! {
             () = app.stop.cancelled() => break,
@@ -21,6 +28,9 @@ pub(crate) async fn tier_end_service(app: App) {
         }
         if let Err(error) = resume_limited_runs(&app, crate::now()).await {
             tracing::warn!(%error, "Limit resume pass failed");
+        }
+        if let Err(error) = resume_waiting_runs(&app, &mut retries, crate::now()).await {
+            tracing::warn!(%error, "Balance resume pass failed");
         }
         if let Err(error) = crate::guest_retention::pass(&app, crate::now()).await {
             tracing::warn!(%error, "Guest expiry pass failed");
@@ -88,13 +98,10 @@ pub(crate) async fn resume_limited_runs(app: &App, now: u64) -> anyhow::Result<u
                     .await
                     {
                         Ok(_) => resumed += 1,
-                        // The agent owner's catalog switch: another try changes nothing until the
-                        // owner acts, so the run says why and waits for a person's Resume.
+                        // The payer's catalog switch: another try changes nothing before their
+                        // balance does, so the run waits for that instead.
                         Err(error) if refusal_text(&error.1).is_some() => {
-                            let mut run = run;
-                            run["status"] = json!("stopped");
-                            run["error"] = json!(error.1);
-                            if let Err(error) = scoped.save(&mut run).await {
+                            if let Err(error) = wait_for_balance(&scoped, &user, run).await {
                                 tracing::warn!(run = %id, %error, "Refused run not updated");
                                 next = Some(now.saturating_add(crate::phase3_api::TIER_END_RETRY));
                             }
@@ -114,4 +121,89 @@ pub(crate) async fn resume_limited_runs(app: &App, now: u64) -> anyhow::Result<u
         webagent_engine::due::set(pool, &user, webagent_engine::due::LIMIT_RESUME, next).await?;
     }
     Ok(resumed)
+}
+
+/// Turns a daily-limit pause of `user`'s own `run`, whose agent has no model now, into a wait for
+/// the payer's balance. One whose model stays closed whatever they pay stops
+/// ([`balance_wait::wait_for`]).
+async fn wait_for_balance(app: &App, user: &str, mut run: Value) -> anyhow::Result<()> {
+    let sid = run["session_id"].as_str().unwrap_or_default();
+    let agent = run["agent_id"].as_str().unwrap_or("shared_default");
+    let access = crate::shared_chat::live_access(&app.store, user, sid, agent).await?;
+    let blocked = CatalogBlocked::of_choice(&access).context("Catalog models may run again")?;
+    let pool = &app.store.app_pool;
+    balance_wait::wait_for(pool, user, &mut run, &blocked.error()).await?;
+    app.save(&mut run).await
+}
+
+/// Continues the runs whose payer's catalog models may run again, each once, through the normal
+/// Resume (it picks the models again) and as the person who asked. Returns how many went on.
+pub(crate) async fn resume_waiting_runs(
+    app: &App,
+    retries: &mut Retries,
+    now: u64,
+) -> anyhow::Result<usize> {
+    let pool = &app.store.app_pool;
+    let mut ready = Vec::new();
+    for payer in balance_wait::payers(pool, now).await? {
+        match app.store.access_repository().owner_catalog(&payer).await {
+            Ok(catalog) if catalog.allowed => ready.push(payer),
+            Ok(_) => {}
+            Err(error) => tracing::warn!(%error, "Catalog switch of a payer not read"),
+        }
+    }
+    let mut resumed = 0;
+    for row in retries.next_rows(pool, &ready, now).await? {
+        // Every hop into an account's own chat is one boundary future.
+        match webagent_boundary::future(resume_waiting_run(app, &row, now)).await {
+            Ok(Step::Resume) => {
+                resumed += 1;
+                balance_wait::remove(pool, &row).await?;
+            }
+            Ok(Step::Remove) => balance_wait::remove(pool, &row).await?,
+            Ok(Step::Keep) => {}
+            Err(error) => {
+                tracing::warn!(run = %row.run_id, %error, "Waiting run not resumed; trying again");
+                retries.later(&row, now);
+            }
+        }
+    }
+    Ok(resumed)
+}
+
+/// Continues the run of `row` if it still waits for that and its person may still use the agent.
+/// The run and the rights are read here first: a failed read is an error, which keeps the row,
+/// while the Resume command answers it like a run that is gone.
+async fn resume_waiting_run(app: &App, row: &Row, now: u64) -> anyhow::Result<Step> {
+    let mut scoped = app.clone();
+    scoped.store = app.store.for_user(&row.account).await?;
+    scoped.chat_access = None;
+    let run = scoped.store.get(&key("run", &row.run_id)).await?;
+    let step = balance_wait::step(row, run.as_ref(), now);
+    let Some(run) = run.filter(|_| step == Step::Resume) else {
+        return Ok(step);
+    };
+    let requester = run["requester_user_id"].as_str().unwrap_or(&row.account);
+    let sid = run["session_id"].as_str().unwrap_or_default();
+    let access =
+        crate::shared_chat::live_access(&scoped.store, requester, sid, &row.agent_id).await?;
+    let lost = matches!(
+        access.refusal,
+        Some(Refusal::AccessLost | Refusal::AgentGone)
+    );
+    if lost || !scoped.store.participation_allows_run(&run).await? {
+        return Ok(Step::Remove);
+    }
+    scoped.chat_actor = (requester != row.account).then(|| requester.to_owned());
+    let request = balance_wait::request_id(u64::try_from(row.wait)?);
+    let command = crate::command(
+        State(scoped),
+        Path((row.run_id.clone(), "resume".to_owned())),
+        Json(json!({"client_request_id":request})),
+    );
+    match command.await {
+        Ok(_) => Ok(Step::Resume),
+        // Refused after all, or anything else: tried again after a pause, not every minute.
+        Err(error) => Err(anyhow::anyhow!("{}", neutral(&error.1))),
+    }
 }

@@ -61,8 +61,25 @@ The agent owner's tier may cap what any level allows in 24 hours
 - `member_daily_turns`: Member and every custom level.
 
 The effective 24-hour limit is the lower of the level's own and the ceiling; a level with no limit
-of its own gets the ceiling. Absent means no ceiling. A tier's value is capped by every tier ranked
+of its own gets the ceiling. **The Visitor level of a paying owner's agent** is the exception: there
+`visitor_daily_turns` is only where it starts, and the level's own number counts, higher or lower
+(`run_limits::turn_windows`; paying is `owner_catalog.paying`, `docs/billing.md`). A higher number stays
+saved when the owner stops paying and is capped again. No owner is paying until the billing connection is
+released (planned). `visitor_messages` in `GET /models/agents/{id}/identity` holds the
+number that counts `now` and, for the owner and app administrators only, `paying`. Absent means no ceiling. A tier's value is capped by every tier ranked
 above it, like the other owner limits. Administrator-owned agents have no owner ceilings.
+
+## Model calls a day
+
+The tier's `daily_turns` counts the model calls a person causes per UTC day, on every agent
+(`crates/modules/engine/src/usage_ledger.rs`). Over it a message is refused and a run pauses until the next day.
+
+**Charged calls are left out** (`paid_call`): a call to a catalog model that is charged to the agent's
+owner is neither refused nor counted, whoever caused it. Each call is judged by its own model, so a run
+that moves to an own model is checked and counted again. With a charged chat model, a summary that an
+uncharged model writes is counted but not refused at the limit. Admission looks at the run's first model, after
+it was chosen. Calls to own and Local models, calls on administrators' agents, and every call while
+billing charges nobody count as before; so does every call until the billing connection is released (planned).
 
 ## People at once: a queue, not a refusal (2026-12-14)
 
@@ -142,7 +159,7 @@ level has none):
 | Setting | Free | Plus | Meaning |
 | --- | --- | --- | --- |
 | `new_guests_per_agent_per_day` (0–1,000,000) | 10 | 200 | New guests one of the owner's agents admits per day; the owner may set a lower number per agent. Enforced. |
-| `visitor_daily_turns` | 30 | 100 | Enforced (above). |
+| `visitor_daily_turns` | 30 | 100 | Enforced (above); a start a paying owner may raise, a ceiling for everyone else. |
 | `guest_retention_days` (1–3650) | 30 | 365 | Days a guest's chats with the owner's agents are kept after last use, and how long the guest stays signed in (renewed with use). Enforced. |
 | `auto_plus` (true/false) | unset | unset | Whether the owner's agents may move chats up to Auto-plus (`docs/auto-plus.md`). Read since Auto-plus Release A; no shipped plan sets it yet, so only administrators' agents count (an administrator needs no key). `false` on a tier excludes the tiers below; `true` grants only its own tier. Planned: `true` on Plus with Auto-plus B2. |
 
@@ -157,7 +174,7 @@ limits, never addresses or browser ids) see under Agents → Members and access 
 guests", while visitors can use the agent: the agent's cap with where it comes from (`plan_limit`, the tier ceiling, null on an
 administrator's agent; `own_limit`, the agent's own number), the guests it admitted in the last 24
 hours (`last_24_hours`, from the guest creation log, so restarts and deploys keep it), messages per
-visitor per 24 hours (the Visitor level's `daily_turns` capped by `visitor_daily_turns`), the days
+visitor per 24 hours (`visitor_messages.now`, "Ceilings from the owner's plan" above), the days
 its guest chats are kept (`retention_days`, see "Retention" in `docs/guest-accounts.md`) and that
 busy message. Visitors themselves are allowed or refused by "Who can use this agent" on the same page.
 

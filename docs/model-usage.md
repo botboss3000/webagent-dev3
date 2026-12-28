@@ -46,6 +46,12 @@ plan or job made before it was kept, a record with no model entry), the call sta
 run's own model and class, so an owner is never charged for their own model by a guess.
 Compaction calls recorded before `compaction_feed` existed (2026-12-22) stay there too.
 
+Calls to catalog models that are charged to the agent's owner do not count toward the daily calls of
+the person who caused them (`usage_daily`, scope requester; `paid_call` in `usage_ledger.rs`,
+[person-limits.md](person-limits.md#model-calls-a-day)): they add tokens and cost there but no turn.
+The agent's own count includes them. The blocks of one long summary count as one call, left out only
+when charged models wrote all of them. Nothing is charged until the billing connection is released (planned).
+
 Run status calls are normally made after the run is saved as `completed` and are added to it by a
 second save, so a reader right at the run's end may briefly see a total without them. Every call
 the model answered is counted once, also when the step then times out (60 s) or fails; a call

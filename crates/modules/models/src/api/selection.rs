@@ -1,6 +1,6 @@
 //! Models endpoint policy and mutations. Root supplies authenticated identity and route extraction.
 use super::{Api, ApiError};
-use crate::catalog_switch::{covers, OWNER_TEXT};
+use crate::catalog_switch::{covers, refused_text, CatalogBlocked, READER_TEXT};
 use crate::{model_selection::Catalog, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
@@ -382,7 +382,12 @@ pub async fn save_catalog<C: RuntimeStorage>(
                 .filter_map(|id| old.platform_sources.get(id))
                 .any(|pin| covers(&pin.entry.transport))
         {
-            return Err(super::bad(OWNER_TEXT));
+            let blocked = CatalogBlocked::of(&access).map(CatalogBlocked::error);
+            let sentence = match &blocked {
+                Some(error) => refused_text(&app.store.access(), error).await,
+                None => None,
+            };
+            return Err(super::bad(sentence.unwrap_or(READER_TEXT)));
         }
         for id in new_uses {
             if let Some(pin) = old.platform_sources.get(id) {

@@ -10,6 +10,7 @@
 //! browsers are refused (the credential table refuses the last two before this code runs).
 //! Both take the request's `App` extension, whose store the authentication middleware scoped
 //! to the caller's own database (the router state's store is not the caller's).
+use crate::access::run_limits;
 use crate::{Api, ApiError, App};
 use axum::{extract::Path, http::StatusCode, routing::get, Extension, Json, Router};
 use serde_json::{json, Value};
@@ -162,11 +163,8 @@ async fn dashboard(
     // The agent's people limits as `live_access` sets them for a member or visitor.
     let (users_limit, at_once_limit) = match tier {
         Some(tier) => (
-            crate::access::run_limits::lower(
-                tier.owner_limits.agent_users,
-                member_access.max_users,
-            ),
-            crate::access::run_limits::lower(
+            run_limits::lower(tier.owner_limits.agent_users, member_access.max_users),
+            run_limits::lower(
                 tier.owner_limits.agent_users_at_once,
                 member_access.max_users_at_once,
             ),
@@ -189,7 +187,7 @@ async fn dashboard(
             });
             json!({"id":level.id,"name":level.name,"users":users,
                 "operator":level.id == "operator","runs_at_once":runs,
-                "daily_turns":level.daily_turns,"weekly_turns":level.weekly_turns,"monthly_turns":level.monthly_turns})
+                "daily_turns":run_limits::turn_windows(level, &totals, access.owner_catalog.paying)[0].0,"weekly_turns":level.weekly_turns,"monthly_turns":level.monthly_turns})
         })
         .collect();
     let users_30_days: i64 = per_level.iter().map(|(_, count)| count).sum();

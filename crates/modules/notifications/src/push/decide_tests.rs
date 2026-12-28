@@ -257,10 +257,34 @@ fn texts_name_the_event_and_never_arguments() {
     );
     assert_eq!(
         body(Text::Resumed {
-            titles: &titles[..2]
+            titles: &titles[..2],
+            limit: true,
         }),
         "2 chats continued by themselves after the usage limit: A and B."
     );
+    assert_eq!(
+        body(Text::Resumed {
+            titles: &titles[..1],
+            limit: false,
+        }),
+        "1 chat continued by itself: A."
+    );
+    for (count, sentence, text) in [
+        (1, Some("Add credit."), "A: Add credit."),
+        (
+            2,
+            Some("Add credit."),
+            "2 chats are paused: A and B. Add credit.",
+        ),
+        (
+            2,
+            None,
+            "2 chats are paused: A and B. Open them to see why.",
+        ),
+    ] {
+        let titles = &titles[..count];
+        assert_eq!(body(Text::Waiting { titles, sentence }), text);
+    }
     for (reminder, text) in [
         (false, "Someone in a chat asks for a person."),
         (true, "Someone in a chat is still waiting for a person."),

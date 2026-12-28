@@ -267,19 +267,22 @@ pub fn lower_to_ceiling(policy: &mut Value, ceiling: usize) -> Vec<Above> {
 /// A level's 24-hour, 7-day and 30-day message limits with one agent, as
 /// `(limit, window seconds, label)`. The 24-hour one is capped by the agent owner's plan
 /// (`ceilings`): its visitor ceiling for the Visitor level (widget guests included), its member
-/// ceiling for every other level. Operators are never limited (callers skip them).
+/// ceiling for every other level. For an owner who is `paying` (`OwnerCatalog::paying`) the
+/// visitor ceiling is only where the Visitor level starts: the agent's own number, higher or
+/// lower, replaces it. Operators are never limited (callers skip them).
 #[must_use]
 pub fn turn_windows(
     level: &crate::capabilities::CapabilityLevel,
     ceilings: &crate::OwnerLimits,
+    paying: bool,
 ) -> [(Option<u32>, i64, &'static str); 3] {
-    let ceiling = if level.id == "visitor" {
-        ceilings.visitor_daily_turns
-    } else {
-        ceilings.member_daily_turns
+    let daily = match (level.id == "visitor", paying) {
+        (true, true) => level.daily_turns.or(ceilings.visitor_daily_turns),
+        (true, false) => lower(level.daily_turns, ceilings.visitor_daily_turns),
+        (false, _) => lower(level.daily_turns, ceilings.member_daily_turns),
     };
     [
-        (lower(level.daily_turns, ceiling), 86_400, "24 hours"),
+        (daily, 86_400, "24 hours"),
         (level.weekly_turns, 7 * 86_400, "7 days"),
         (level.monthly_turns, 30 * 86_400, "30 days"),
     ]
@@ -324,7 +327,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            turn_windows(&level, &ceilings),
+            turn_windows(&level, &ceilings, true),
             [
                 (Some(20), 86_400, "24 hours"),
                 (Some(90), 604_800, "7 days"),
@@ -333,6 +336,33 @@ mod tests {
         );
         level.weekly_turns = Some(0);
         assert!(level.validate().is_err(), "a zero weekly limit is refused");
+    }
+
+    #[test]
+    fn a_paying_owners_own_visitor_number_replaces_the_plans() {
+        let ceilings = crate::OwnerLimits {
+            member_daily_turns: Some(20),
+            visitor_daily_turns: Some(100),
+            ..Default::default()
+        };
+        let daily = |id: &str, own, paying| {
+            let mut level = crate::capabilities::CapabilityLevel::refused();
+            level.id = id.into();
+            level.daily_turns = own;
+            turn_windows(&level, &ceilings, paying)[0].0
+        };
+        assert_eq!(daily("visitor", Some(200), true), Some(200), "raised");
+        assert_eq!(daily("visitor", Some(40), true), Some(40), "lowered");
+        assert_eq!(daily("visitor", None, true), Some(100), "never unlimited");
+        // Saved while paying, not deleted: it only stops counting.
+        assert_eq!(daily("visitor", Some(200), false), Some(100));
+        assert_eq!(daily("visitor", Some(40), false), Some(40));
+        assert_eq!(daily("visitor", None, false), Some(100));
+        assert_eq!(
+            daily("member", Some(200), true),
+            Some(20),
+            "members as before"
+        );
     }
 
     #[test]

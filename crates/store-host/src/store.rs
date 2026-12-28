@@ -373,6 +373,7 @@ impl StoreExt for Store {
             .with_context(|| format!("Agent {agent} could not be opened at start"))?;
         }
         webagent_engine::due::schema(&store.app_pool).await?;
+        webagent_engine::balance_wait::schema(&store.app_pool).await?;
         // Website widget resume tokens: a plain index (key, owner, expiry) so expired tokens and a
         // removed account's tokens are found without decrypting every record.
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS embed_resume(key TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at INTEGER NOT NULL);

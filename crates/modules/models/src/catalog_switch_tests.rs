@@ -2,7 +2,10 @@
 //! what it refuses, and the models and owners it leaves alone.
 use crate::{
     account_catalog::{Adoption, Origin, PlatformPin, Preferences, Source},
-    catalog_switch::{CatalogBlocked, OWNER_TEXT, READER_TEXT},
+    catalog_switch::{
+        offers_credit, payer_reader, refusal_text, refused_text, text, CatalogBlocked,
+        CatalogReason, Reader, Stage, OWNER_TEXT, READER_TEXT,
+    },
     model_selection::{
         AgentModels, Catalog, FailoverState, FailureKind, ModelRole, RoleAssignment, SelectionPlan,
         Transport,
@@ -251,10 +254,17 @@ async fn a_new_call_is_refused_while_the_run_stays_authorized() {
             let error = runtime.tokens_for(&cloud, &run, &access).await.unwrap_err();
             assert_eq!(
                 CatalogBlocked::in_error(&error),
-                Some(CatalogBlocked { owner }),
+                Some(&CatalogBlocked {
+                    owner,
+                    reason: CatalogReason::NotIncluded,
+                    payer: "alice".into(),
+                    above_free: !owner,
+                }),
                 "restarted: {restarted}"
             );
-            assert_eq!(error.to_string(), text);
+            assert_eq!(error.to_string(), READER_TEXT);
+            let repo = f.repo();
+            assert_eq!(refused_text(&repo.access(), &error).await, Some(text));
             let failure = error.downcast_ref::<ProviderFailure>().unwrap();
             assert_eq!(failure.kind, FailureKind::ModelUnavailable);
             assert!(!failure.response_started && !failure.offline);
@@ -319,7 +329,7 @@ async fn the_decision_tool_path_is_refused_for_catalog_models_only() {
         .platform_dispatch_tokens("alice", AGENT, &judge)
         .await
         .unwrap_err();
-    assert_eq!(error.to_string(), OWNER_TEXT);
+    assert_eq!(error.to_string(), READER_TEXT);
     let tokens = repo.platform_dispatch_tokens("alice", AGENT, &laya).await;
     assert_eq!(tokens.unwrap(), json!({}));
 }
@@ -358,7 +368,11 @@ async fn a_new_plan_uses_the_next_allowed_model_and_keeps_the_saved_order() {
     switch(&f, false).await;
     for role in slots {
         let error = plan(&catalog, role).await.unwrap_err();
-        assert_eq!(error.to_string(), OWNER_TEXT, "{role:?}");
+        assert_eq!(
+            CatalogBlocked::in_error(&error).unwrap().text(),
+            OWNER_TEXT,
+            "{role:?}"
+        );
     }
     // Her own model on the list answers every text slot before she appoints it anywhere, and a
     // chat that picked the catalog one.
@@ -478,7 +492,7 @@ async fn an_own_model_without_a_saved_key_does_not_answer_for_a_refused_one() {
                 pinned.unwrap();
                 assert_eq!(entries(&plan), [id]);
             }
-            None => assert_eq!(pinned.unwrap_err().to_string(), OWNER_TEXT),
+            None => assert_eq!(pinned.unwrap_err().to_string(), READER_TEXT),
         }
     }
 }
@@ -756,9 +770,11 @@ async fn a_member_never_reaches_the_designer_owners_own_model_once_billing_charg
     assert_eq!(entries(&pinned(CLOUD, "alice").await.unwrap()), [CLOUD]);
     assert!(call(&before, 0, "alice").await.is_ok());
     let error = call(&before, 1, "alice").await.unwrap_err();
+    // She pays, and no credit opens a model its owner connected, so nothing waits for one.
+    let blocked = CatalogBlocked::in_error(&error).unwrap();
     assert_eq!(
-        CatalogBlocked::in_error(&error),
-        Some(CatalogBlocked { owner: false })
+        (blocked.owner, blocked.reason, blocked.payer.as_str()),
+        (true, CatalogReason::AdminsOnly, "alice")
     );
     assert!(call(&own_before, 0, "alice").await.is_err());
     // An administrator keeps both.
@@ -775,7 +791,11 @@ async fn a_member_never_reaches_the_designer_owners_own_model_once_billing_charg
         .unwrap();
     assert!(call(&before, 0, "alice").await.is_err());
     let error = pinned(CLOUD, "alice").await.unwrap_err();
-    assert_eq!(error.to_string(), READER_TEXT);
+    let blocked = CatalogBlocked::in_error(&error).unwrap();
+    assert_eq!(
+        (blocked.owner, blocked.reason),
+        (true, CatalogReason::UsedUp)
+    );
     assert!(call(&before, 0, "admin").await.is_ok());
 }
 
@@ -811,4 +831,168 @@ async fn a_pause_refuses_calls_and_keeps_choices() {
         .await
         .unwrap();
     assert!(runtime.tokens_for(&cloud, &owners, &access).await.is_ok());
+}
+
+const REASONS: [CatalogReason; 5] = [
+    CatalogReason::NotIncluded,
+    CatalogReason::NoBalance,
+    CatalogReason::UsedUp,
+    CatalogReason::BillingAway,
+    CatalogReason::AdminsOnly,
+];
+const STAGES: [Stage; 3] = [Stage::Paused, Stage::Expired, Stage::Refused];
+
+/// Every sentence: credit is named only to a payer who can buy some, a payer always learns the
+/// reason, and everybody else reads the one neutral sentence. All of them are recognised.
+#[test]
+fn each_reader_gets_the_sentence_for_the_reason_and_the_stage() {
+    let payer = |can_buy, given_plus| Reader::Payer {
+        can_buy,
+        given_plus,
+    };
+    for reason in REASONS {
+        for stage in STAGES {
+            assert_eq!(text(reason, stage, Reader::Other), READER_TEXT);
+            for given_plus in [false, true] {
+                for can_buy in [false, true] {
+                    let sentence = text(reason, stage, payer(can_buy, given_plus));
+                    assert_ne!(sentence, READER_TEXT);
+                    assert_eq!(refusal_text(sentence), Some(sentence));
+                    let sold = matches!(reason, CatalogReason::NoBalance | CatalogReason::UsedUp);
+                    assert_eq!(offers_credit(sentence), can_buy && sold, "{sentence}");
+                }
+            }
+        }
+    }
+    let used_up = |stage, can_buy| text(CatalogReason::UsedUp, stage, payer(can_buy, false));
+    assert_eq!(
+        used_up(Stage::Paused, true),
+        "Your included usage and credit are used up. Add credit and this chat continues by itself."
+    );
+    assert_eq!(
+        used_up(Stage::Paused, false),
+        "Your included usage and credit are used up. This chat continues by itself when you have \
+         usage again."
+    );
+    assert_eq!(
+        used_up(Stage::Expired, true),
+        "Your included usage and credit are used up. Add credit, then press Resume."
+    );
+    assert_eq!(
+        used_up(Stage::Refused, true),
+        "Your included usage and credit are used up. Add credit, then send your message again."
+    );
+    for stage in [Stage::Expired, Stage::Refused] {
+        assert_eq!(
+            used_up(stage, false),
+            "Your included usage and credit are used up."
+        );
+    }
+    let no_balance = |given_plus, can_buy| {
+        text(
+            CatalogReason::NoBalance,
+            Stage::Paused,
+            payer(can_buy, given_plus),
+        )
+    };
+    assert_eq!(
+        no_balance(false, true),
+        "Catalog models need Plus or credit. Add credit, upgrade, or connect your own model."
+    );
+    assert_eq!(
+        no_balance(false, false),
+        "Catalog models need Plus or credit. Connect your own model."
+    );
+    assert_eq!(
+        no_balance(true, true),
+        "Catalog models need credit. Add credit, or connect your own model."
+    );
+    assert_eq!(
+        no_balance(true, false),
+        "Catalog models need credit. Connect your own model."
+    );
+    let away = |stage| text(CatalogReason::BillingAway, stage, payer(true, true));
+    assert_eq!(
+        STAGES.map(away),
+        [
+            "Catalog models are temporarily unavailable. This chat continues by itself.",
+            "Catalog models are temporarily unavailable. Press Resume to try again.",
+            "Catalog models are temporarily unavailable. Please try again later.",
+        ]
+    );
+    assert_eq!(refusal_text("Agent unavailable"), None);
+}
+
+/// Billing's own answers reach the refusal with their reason and the payer, and the sentence
+/// offers credit only while some is for sale to that person. An administrator's agent is never
+/// refused, whatever billing says.
+#[tokio::test]
+async fn billing_reasons_reach_the_refusal_and_never_an_administrators_agent() {
+    let f = fixture().await;
+    let access = Access(&f);
+    let catalog = f.repo().agent_model_catalog(AGENT).await.unwrap();
+    let process = Process::start();
+    let runtime = process.runtime(&f, "alice");
+    let (cloud, owners) = run(&catalog, CLOUD, ModelRole::Standard, "alice");
+    let (_, members) = run(&catalog, CLOUD, ModelRole::Standard, "admin");
+    sqlx::query("UPDATE billing_link SET switched_on=1,first_connected_at=1,state='charging'")
+        .execute(&f.storage.app)
+        .await
+        .unwrap();
+    let repo = f.repo();
+    let accounts = repo.access();
+    for (stored, reason) in [
+        ("used_up", CatalogReason::UsedUp),
+        ("no_balance", CatalogReason::NoBalance),
+    ] {
+        sqlx::query("INSERT OR REPLACE INTO billing_catalog_access VALUES('alice',0,?,1)")
+            .bind(stored)
+            .execute(&f.storage.app)
+            .await
+            .unwrap();
+        for (run, owner) in [(&owners, true), (&members, false)] {
+            let error = runtime.tokens_for(&cloud, run, &access).await.unwrap_err();
+            let blocked = CatalogBlocked::in_error(&error).unwrap();
+            assert_eq!(
+                (blocked.owner, blocked.reason, blocked.payer.as_str()),
+                (owner, reason, "alice")
+            );
+            assert_eq!(error.to_string(), READER_TEXT);
+        }
+        let error = runtime
+            .tokens_for(&cloud, &owners, &access)
+            .await
+            .unwrap_err();
+        let sentence = refused_text(&accounts, &error).await.unwrap();
+        assert!(!offers_credit(sentence), "{sentence}");
+        for (buyers, sold) in [("[\"alice\"]", true), ("[\"admin\"]", false)] {
+            sqlx::query("UPDATE billing_link SET offers=?")
+                .bind(format!("{{\"offers\":[{{}}],\"buyers\":{buyers}}}"))
+                .execute(&f.storage.app)
+                .await
+                .unwrap();
+            let sentence = refused_text(&accounts, &error).await.unwrap();
+            assert_eq!(offers_credit(sentence), sold, "{sentence}");
+            let reader = payer_reader(&accounts, "alice").await.unwrap();
+            assert_eq!(text(reason, Stage::Refused, reader), sentence);
+        }
+        sqlx::query("UPDATE billing_link SET offers=NULL")
+            .execute(&f.storage.app)
+            .await
+            .unwrap();
+    }
+    sqlx::query("UPDATE billing_link SET lost_at=1")
+        .execute(&f.storage.app)
+        .await
+        .unwrap();
+    f.add_agent("admins", "admin").await;
+    for allowed in [0, 1] {
+        sqlx::query("INSERT OR REPLACE INTO billing_catalog_access VALUES('admin',?,'used_up',1)")
+            .bind(allowed)
+            .execute(&f.storage.app)
+            .await
+            .unwrap();
+        let live = access.live_access("admin", "chat", "admins").await.unwrap();
+        assert_eq!(CatalogBlocked::of(&live), None);
+    }
 }

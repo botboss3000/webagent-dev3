@@ -94,6 +94,29 @@ fn text<'a>(run: &'a Value, field: &str) -> Option<&'a str> {
     run[field].as_str().filter(|value| !value.is_empty())
 }
 
+/// The word before the number in the key of a wait for the payer's balance: the person who pays
+/// reads another sentence than anybody else, in a notification of its own.
+fn balance_word(payer: bool) -> &'static str {
+    if payer {
+        "balance-owner"
+    } else {
+        "balance"
+    }
+}
+
+/// Which limit notification an event belongs to, from its id: `balance-owner`, `balance`, or
+/// `limit` for a usage limit. One notification never mixes them.
+#[must_use]
+pub fn limit_group(event_id: &str) -> &'static str {
+    let word = event_id.rsplit(':').nth(1).unwrap_or("");
+    let word = word.strip_prefix("resumed-").unwrap_or(word);
+    [true, false]
+        .map(balance_word)
+        .into_iter()
+        .find(|known| *known == word)
+        .unwrap_or("limit")
+}
+
 /// The push event a saved `run` gives, or `None`. `owner` is the chat's owner (the account whose
 /// database holds the run). A run's own fields only: this costs no SQL.
 #[must_use]
@@ -124,15 +147,28 @@ pub fn run_event(run: &Value, owner: &str) -> Option<Event> {
         "failed" | "stopped" => event(Kind::Stopped, format!("{status}:{epoch}"), requester),
         "paused" if !run["component_pause"].is_null() => None,
         "paused" => match limit_wait {
+            // Going by the mark, never by the words. A run a pass continued keeps its mark until
+            // a model answers; paused for something else by then, it does not wait.
+            _ if run["balance_wait"]["wait"].is_u64() && run["balance_wait"]["resumed"] != true => {
+                let mark = &run["balance_wait"];
+                let word = balance_word(mark["owner"] == true);
+                event(Kind::Limited, format!("{word}:{}", mark["wait"]), requester)
+            }
             Some(wait) if text(run, "error").is_some_and(|e| e.starts_with(DAILY_LIMIT)) => {
                 event(Kind::Limited, format!("limited:{wait}"), requester)
             }
             _ => event(Kind::Stopped, format!("paused:{epoch}"), requester),
         },
+        // Going on after a wait for balance, but no model answered yet.
+        "running" | "queued" if run["balance_wait"]["wait"].is_u64() => None,
         "running" | "queued" => match (limit_wait, run["push_resumed"].as_u64()) {
             (Some(wait), _) => event(Kind::Limited, format!("limited:{wait}"), requester),
             (None, Some(resumed)) if status == "running" => {
-                event(Kind::Resumed, format!("resumed:{resumed}"), requester)
+                let word = match run["push_resumed_payer"].as_bool() {
+                    Some(payer) => format!("resumed-{}", balance_word(payer)),
+                    None => "resumed".to_owned(),
+                };
+                event(Kind::Resumed, format!("{word}:{resumed}"), requester)
             }
             _ => None,
         },
@@ -225,6 +261,48 @@ mod tests {
         assert_eq!(
             kind_key(&json!({"id":"r","status":"queued","push_resumed":2})),
             None
+        );
+    }
+
+    #[test]
+    fn a_wait_for_balance_gives_one_event_and_nothing_until_a_model_answers() {
+        let wait = |status: &str, payer: bool| {
+            json!({"id":"r","status":status,"lease_epoch":4,"error":"Neutral.",
+                "balance_wait":{"wait":3,"since":1,"reason":"UsedUp","owner":payer}})
+        };
+        for (payer, word) in [(true, "balance-owner"), (false, "balance")] {
+            let (kind, key, _) = kind_key(&wait("paused", payer)).unwrap();
+            assert_eq!(
+                (kind, key.as_str()),
+                (Kind::Limited, &*format!("run:r:push:{word}:3"))
+            );
+            assert_eq!(limit_group(&format!("owner:{key}")), word);
+            // Continued: nobody is told "paused" about a chat that is going again.
+            for status in ["queued", "running"] {
+                assert_eq!(kind_key(&wait(status, payer)), None);
+            }
+            let answered = json!({"id":"r","status":"running","push_resumed":3,
+                "push_resumed_payer":payer});
+            let (kind, key, _) = kind_key(&answered).unwrap();
+            assert_eq!(kind, Kind::Resumed);
+            assert_eq!(
+                limit_group(&key),
+                word,
+                "it replaces the one about the wait"
+            );
+        }
+        let mut other = wait("paused", true);
+        other["balance_wait"]["resumed"] = json!(true);
+        assert_eq!(kind_key(&other).unwrap().0, Kind::Stopped);
+        assert_eq!(limit_group("owner:run:r:push:limited:2"), "limit");
+        assert_eq!(limit_group("owner:run:r:push:resumed:2"), "limit");
+        // The release before this one read a waiting run as a plain pause (its rule: only the
+        // daily limit's words make a limit event), so after a rollback it finds no event with a
+        // balance key and drops the job.
+        let before = |run: &Value| format!("run:r:push:paused:{}", run["lease_epoch"]);
+        assert_ne!(
+            kind_key(&wait("paused", true)).unwrap().1,
+            before(&wait("paused", true))
         );
     }
 

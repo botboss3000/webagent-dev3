@@ -11,8 +11,9 @@ const ACTIVE: [&str; 5] = [
     "waiting_external",
 ];
 
-fn active(run: &Value) -> bool {
-    ACTIVE.contains(&status(run))
+/// Work a stop ends: also a run that waits for its payer's balance, which would go on by itself.
+pub(super) fn active(run: &Value) -> bool {
+    ACTIVE.contains(&status(run)) || webagent_engine::balance_wait::waiting_since(run).is_some()
 }
 
 /// Active runs in sub-agent conversations that `sid` spawned.

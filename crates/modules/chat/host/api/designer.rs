@@ -212,6 +212,7 @@ async fn create_with(
         &access.agent_owner_id,
         &access.capability_level,
         &access.owner_totals(),
+        access.owner_catalog.paying,
     )
     .await?;
     let now = crate::now() as i64;
@@ -2321,6 +2322,55 @@ pub(crate) mod tests {
         assert_eq!(sent.err().map(|e| e.0), Some(StatusCode::FORBIDDEN));
         assert_eq!(expire_due(&other, crate::now() + 86_401).await.unwrap(), 1);
         assert!(hidden_ids(&other).await.is_empty(), "erased while off");
+    }
+
+    /// A run of the Designer that a daily limit paused and that has only the owner's own model the
+    /// next day ends: no balance opens that model, so nothing tries it again.
+    #[tokio::test]
+    async fn a_limited_designer_run_without_a_catalog_model_ends() {
+        use crate::agent_storage::AgentStorageStoreExt;
+        use webagent_configuration::designer::{audience_for_test, switched_for_test};
+        use webagent_configuration::designer::{Audience, AGENT};
+        use webagent_engine::due::{passed, set, LIMIT_RESUME};
+        let _everyone = audience_for_test(Audience::Everyone);
+        let _on = switched_for_test(true);
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.ensure_designer_agent().await.unwrap();
+        offer_test_model(&app).await;
+        let (other, identity, mine) = member_with_agent(&app, "designerlimited").await;
+        let user = identity["_user_id"].as_str().unwrap();
+        let made = create_with(&other, &identity, AGENT, &body(&mine)).await;
+        let sid = made.unwrap().0["id"].as_str().unwrap().to_owned();
+        let scoped = crate::shared_chat::scope(other.clone(), &sid).await;
+        let id = crate::runtime_tests::queued(&scoped.unwrap(), &sid).await;
+        let mut run = other.run(&id).await.unwrap();
+        run["status"] = json!("paused");
+        run["error"] = json!("Daily usage limit reached: it resets at 00:00 UTC.");
+        other.save_override(&mut run).await.unwrap();
+        // From now on the person is charged, and their catalog models may run.
+        let pool = &app.store.app_pool;
+        sqlx::query("UPDATE billing_link SET switched_on=1,first_connected_at=1,state='charging'")
+            .execute(pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO billing_catalog_access VALUES(?,1,'none',1)")
+            .bind(user)
+            .execute(pool)
+            .await
+            .unwrap();
+        let at = crate::now();
+        set(pool, user, LIMIT_RESUME, Some(at)).await.unwrap();
+        let resumed = crate::access_jobs::resume_limited_runs(&app, at).await;
+        assert_eq!(resumed.unwrap(), 0);
+        let run = other.run(&id).await.unwrap();
+        assert!(
+            matches!(run["status"].as_str(), Some("failed" | "stopped")),
+            "{run}"
+        );
+        assert_eq!(run["catalog_refusal"]["reason"], "AdminsOnly");
+        assert!(run["balance_wait"].is_null());
+        let due = passed(pool, LIMIT_RESUME, u64::MAX / 2).await.unwrap();
+        assert!(due.is_empty(), "nothing tries it again");
     }
 
     /// Every hidden Designer chat's run and message review name the person who writes, for a member

@@ -111,15 +111,19 @@ impl std::fmt::Debug for Record {
 }
 
 impl Record {
-    /// The (scope, id, day) daily counts this record adds one turn to.
+    /// The (scope, id, day) daily counts this record adds one turn to: not the requester's for a
+    /// call its agent's payer is charged for.
     fn counts(&self) -> Vec<(&'static str, String, i64)> {
         match self {
             Self::Turn {
                 requester,
                 agent,
                 day,
+                turn,
                 ..
-            } => std::iter::once((usage_ledger::REQUESTER, requester.clone(), *day))
+            } => (!turn.paid)
+                .then(|| (usage_ledger::REQUESTER, requester.clone(), *day))
+                .into_iter()
                 .chain(
                     agent
                         .iter()
@@ -745,6 +749,7 @@ mod tests {
                 input_tokens: 10,
                 output_tokens: 2,
                 cost_micros: 0,
+                paid: false,
             },
             flush: None,
             at: day * 86_400,
@@ -790,6 +795,29 @@ mod tests {
         assert_eq!(stats.written, 3);
         // Stopped: records go back to the caller to write directly.
         assert!(submit(&pool, turn("u1", None, 300)).await.is_err());
+    }
+
+    /// A queued call the payer is charged for never counts for the requester's day.
+    #[tokio::test]
+    async fn queued_paid_turns_leave_the_requesters_day_alone() {
+        let mut record = turn("u1", Some("a1"), 300);
+        if let Record::Turn { turn, .. } = &mut record {
+            turn.paid = true;
+        }
+        let agent = (usage_ledger::AGENT, "a1".to_owned(), 300);
+        assert_eq!(record.counts(), [agent]);
+        let dir = tempfile::tempdir().unwrap();
+        let pool = pool(&dir).await;
+        let started = start(&pool, Settings::default()).unwrap();
+        for _ in 0..3 {
+            submit(&pool, record.clone()).await.unwrap();
+        }
+        assert_eq!(pending(&pool, REQUESTER, "u1", 300), 0);
+        settled(started.writer()).await;
+        assert_eq!(used(&pool, REQUESTER, "u1", 300).await.unwrap(), 0);
+        let agent = used(&pool, usage_ledger::AGENT, "a1", 300).await.unwrap();
+        assert_eq!(agent, 3);
+        started.stop(STOP_DEADLINE).await;
     }
 
     /// `app.db` locked by another writer for longer than the busy timeout: callers keep

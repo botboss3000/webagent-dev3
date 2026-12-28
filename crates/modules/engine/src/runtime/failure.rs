@@ -4,7 +4,7 @@ use crate::{context_accounting, context_assembly, now, provider};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use webagent_models::backup_policy::BackupPolicy;
-use webagent_models::catalog_switch::{CatalogBlocked, OWNER_TEXT, READER_TEXT};
+use webagent_models::catalog_switch::{CatalogBlocked, CatalogReason, OWNER_TEXT, READER_TEXT};
 use webagent_models::model_selection::{self, SelectionPlan};
 /// The run fields holding `role`'s admission-pinned plan and its own backup cursor.
 fn role_fields(role: model_selection::ModelRole) -> Result<(&'static str, &'static str)> {
@@ -42,6 +42,7 @@ pub fn role_dispatch_run(run: &Value, role: model_selection::ModelRole) -> Resul
     Ok(
         json!({"id":run["id"],"session_id":run["session_id"],"requester_user_id":run["requester_user_id"],"agent_id":run["agent_id"],"selection_plan":plan,"failover_state":state,
         "uncertain":run["uncertain"],"auto_resumes":run["auto_resumes"],"usage_resets":run["usage_resets"],"retry_rows":run["retry_rows"],
+        "limit_waits":run["limit_waits"],"designer_hidden":run["designer_hidden"],"outside":run["outside"],
         "phase":run["phase"],"_activity_items":run["_activity_items"],"provider_selection":provider::ProviderSelection {
             provider:candidate.transport.provider_id(),model:candidate.upstream_model.clone()}.value()}),
     )
@@ -111,11 +112,10 @@ pub fn database_stop(run: &mut Value, error: &anyhow::Error, status: &str) -> bo
     true
 }
 
-/// A call the agent owner's catalog switch refused ([`CatalogBlocked`]). Nothing was sent and no
+/// A call the payer's catalog switch refused ([`CatalogBlocked`]). Nothing was sent and no
 /// provider failed, so nothing is reported and no retry is used up: the run goes on with the
 /// next model of its plan the switch allows and that has not failed in this run. With none it
-/// stops with the reader's text, ready to resume, since the owner can connect a model or get
-/// catalog models back; resuming picks the models again. False (the run is untouched) otherwise.
+/// ends by [`end_refused`]. False (the run is untouched) for any other error.
 fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
     let Some(blocked) = CatalogBlocked::in_error(error) else {
         return false;
@@ -145,28 +145,59 @@ fn catalog_stop(run: &mut Value, error: &anyhow::Error) -> bool {
         run["error"] = Value::Null;
         return true;
     }
-    run["status"] = json!("stopped");
-    run["error"] = json!(blocked.text());
+    let own = own_refused.is_some();
+    end_refused(run, blocked, own);
+    true
+}
+
+/// End the step of a run the catalog switch leaves without a model. It waits (`paused`) until its
+/// payer's catalog models may run again and then continues by itself (`balance_wait`), unless no
+/// balance helps (a model for administrators only), a tool's effect is still uncertain, or it is
+/// one tool call of an outside agent, which nobody can resume: those stop. A hidden Chat designer
+/// run ends, since nobody can continue it and its page waits for an end. The run itself holds
+/// only the neutral sentence; the reason is in its mark. `own` says that the refused model was
+/// connected by the agent's owner, as one closed to all but administrators always is.
+pub fn end_refused(run: &mut Value, blocked: &CatalogBlocked, own: bool) {
+    let hidden = run["designer_hidden"] == true;
     // An uncertain tool effect is settled first, by its own rules.
-    if run["uncertain"] != true {
-        run["provider_recovery"] = json!({"version":1,"safe_to_resume":true});
+    let settled = run["uncertain"] != true;
+    let waits = settled
+        && !hidden
+        && blocked.reason != CatalogReason::AdminsOnly
+        && !crate::runtime::outside::call(run);
+    run["provider_retry_at"] = Value::Null;
+    run["provider_recovery"] = if settled && !hidden {
+        json!({"version":1,"safe_to_resume":true})
+    } else {
+        Value::Null
+    };
+    run["error"] = json!(READER_TEXT);
+    if waits {
+        run["status"] = json!("paused");
+        crate::balance_wait::begin(run, blocked, now());
+    } else {
+        run["status"] = json!(if hidden { "failed" } else { "stopped" });
+        crate::balance_wait::clear(run);
+        run["catalog_refusal"] = json!({"reason":blocked.reason,"owner":blocked.owner});
     }
-    let model = run["provider_selection"]["model"]
-        .as_str()
-        .unwrap_or("unknown");
-    let detail = if own_refused.is_some() {
+    let detail = if own || blocked.reason == CatalogReason::AdminsOnly {
+        let model = run["provider_selection"]["model"]
+            .as_str()
+            .unwrap_or("unknown");
         format!(
             "{model} is connected by the agent's owner and would run at the owner's cost, so it \
              was not asked, and the run has no catalog model to use instead."
         )
+    } else if run["agent_id"] == webagent_configuration::designer::AGENT {
+        "The plan or balance of the person using this agent does not allow catalog models now. \
+         They pay for its calls, not the agent's owner, so no model was asked."
+            .to_owned()
     } else {
-        format!(
-            "The agent owner's plan does not include catalog models, so {model} was not asked, and \
-             the agent has no own model to use instead."
-        )
+        "The agent owner's plan or balance does not allow catalog models now, and the agent has \
+         no own model to use instead."
+            .to_owned()
     };
     set_operator_detail(run, Some(detail));
-    true
 }
 
 /// The entry id of the refused model when the agent's owner connected it, which only the built-in
@@ -534,6 +565,7 @@ fn usage_fallback_wait(waits: u64) -> u64 {
 /// notification is sent once (`docs/push-notifications.md`, "Continued by itself"). Not the
 /// error text or `usage_resume`, which other steps clear or reuse.
 pub fn begin_limit_wait(run: &mut Value) {
+    crate::balance_wait::clear(run);
     let waits = run["limit_waits"].as_u64().unwrap_or(0) + 1;
     run["limit_waits"] = json!(waits);
     run["limit_wait"] = json!(waits);
@@ -541,12 +573,25 @@ pub fn begin_limit_wait(run: &mut Value) {
 
 /// Clear a queued retry's error once the retried model call answers, so a run that goes on
 /// to complete does not still say it is retrying; the activity's retry row keeps the record.
-/// An open usage-limit wait ends here, whatever the error text says: it becomes
+/// An open wait, for a usage limit or for the payer's balance, ends here, whatever the error text
+/// says: it becomes
 /// `push_resumed` (one "continued by itself" notification); otherwise that marker goes.
 pub fn retry_answered(run: &mut Value) {
     if let Some(fields) = run.as_object_mut() {
         fields.remove("database_retries");
-        match fields.remove("limit_wait") {
+        fields.remove("catalog_refusal");
+        let limit = fields.remove("limit_wait");
+        let mark = fields.remove("balance_wait").unwrap_or_default();
+        fields.remove("push_resumed_payer");
+        // Its notification takes the place of the one that said it waits, which differs for the
+        // person who pays.
+        let wait = if mark["wait"].is_u64() {
+            fields.insert("push_resumed_payer".into(), json!(mark["owner"] == true));
+            Some(mark["wait"].clone())
+        } else {
+            limit
+        };
+        match wait {
             Some(wait) if wait.is_u64() => {
                 fields.insert("push_resumed".into(), wait);
             }
@@ -1050,6 +1095,15 @@ pub fn role_model_failure(
     run["provider_retry_at"] = dispatch["provider_retry_at"].clone();
     run["status"] = dispatch["status"].clone();
     run["error"] = dispatch["error"].clone();
+    // No summary was tried, so the run ends as any refused step does and its next one starts
+    // from the first model.
+    if CatalogBlocked::in_error(error).is_some() && dispatch["status"] != "queued" {
+        for field in ["balance_wait", "catalog_refusal", "error_detail"] {
+            run[field] = dispatch[field].clone();
+        }
+        run[state_field] = json!(model_selection::FailoverState::default());
+        return Ok(());
+    }
     if role == model_selection::ModelRole::Compaction
         && matches!(run["status"].as_str(), Some("failed" | "stopped"))
     {
@@ -1065,12 +1119,6 @@ pub fn role_model_failure(
             .as_str()
             .or_else(|| operator_detail(&dispatch, &cause))
             .map(str::to_owned);
-        // The switch's own text says what to do; no summary was tried.
-        if CatalogBlocked::in_error(error).is_some() {
-            run["error"] = json!(cause);
-            set_operator_detail(run, detail);
-            return Ok(());
-        }
         run["error"] = json!(format!(
             "{COMPACTION_FAILED}: the Compaction model and its backups could not summarize \
              this chat's history ({cause}). Resume to try again"
@@ -1109,18 +1157,38 @@ pub fn validate_system_summary_input(
     }
     Ok(())
 }
-impl<S, C: config::SchemaCatalog, B, A, H: ChatAuthority<S>, M, X: ModelDiagnostics<S>>
-    Runtime<S, C, B, A, H, M, X>
+impl<
+        S: ScopedStorage,
+        C: config::SchemaCatalog,
+        B: Send + Sync,
+        A: Send + Sync,
+        H: ChatAuthority<S>,
+        M: Send + Sync,
+        X: ModelDiagnostics<S>,
+    > Runtime<S, C, B, A, H, M, X>
 {
     /// Record a failed model call: on the chat's own plan (`role` `None`) or on a pinned
-    /// role's plan (System, Compaction).
-    pub fn trusted_model_failure(
+    /// role's plan (System, Compaction). A run that now waits for its payer's balance is listed
+    /// first ([`Self::hold_for_balance`]); the caller saves it.
+    pub async fn trusted_model_failure(
         &self,
         run: &mut Value,
         error: &anyhow::Error,
         role: Option<model_selection::ModelRole>,
     ) -> Result<()> {
-        trusted_model_failure(&self.native, self.store.records(), run, error, role)
+        trusted_model_failure(&self.native, self.store.records(), run, error, role)?;
+        self.hold_for_balance(run, error).await
+    }
+
+    /// Lists `run` among the runs that wait for balance when `error` made it one. Called before
+    /// the run is saved, so a crash between the two never leaves a waiting run nobody continues.
+    pub async fn hold_for_balance(&self, run: &Value, error: &anyhow::Error) -> Result<()> {
+        let Some(blocked) = CatalogBlocked::in_error(error) else {
+            return Ok(());
+        };
+        let store = self.store.records();
+        let account = crate::ports::Records::current_user_id(store);
+        crate::balance_wait::hold(store.application_pool(), account, run, blocked).await
     }
 }
 
@@ -1444,7 +1512,7 @@ mod tests {
     /// also an earlier one a chat left without a failure, and never to another catalog model.
     #[test]
     fn a_blocked_catalog_model_gives_way_to_an_own_one() {
-        let blocked = CatalogBlocked { owner: true }.error();
+        let blocked = blocked(true, CatalogReason::UsedUp).error();
         for (entries, index, next) in [
             (vec!["cloud", "spare", "mine"], 0, 2),
             (vec!["mine", "cloud"], 1, 0),
@@ -1464,7 +1532,7 @@ mod tests {
     /// catalog models: the run moves to one, passing over other own models.
     #[test]
     fn a_refused_own_model_gives_way_to_a_catalog_one() {
-        let blocked = CatalogBlocked { owner: false }.error();
+        let blocked = blocked(true, CatalogReason::AdminsOnly).error();
         for (entries, index, next) in [
             (vec!["mine", "other", "cloud"], 0, 2),
             (vec!["cloud", "mine"], 1, 0),
@@ -1492,26 +1560,70 @@ mod tests {
         assert!(detail.contains("mine is connected by the agent's owner"));
     }
 
-    /// With no own model left the run stops with the reader's text and can be resumed, unless a
-    /// tool's effect is uncertain and has to be settled first.
-    #[test]
-    fn a_blocked_catalog_model_without_a_backup_stops_ready_to_resume() {
-        for (owner, text) in [(true, OWNER_TEXT), (false, READER_TEXT)] {
-            let blocked = CatalogBlocked { owner }.error();
-            let mut run = answering_run(&["cloud", "spare"], 0);
-            model_failure(&mut run, &blocked).unwrap();
-            assert_eq!(run["status"], "stopped");
-            assert_eq!(run["error"], text);
-            // Whoever asked, everyone in the chat reads the neutral text.
-            assert_eq!(public_error(text), READER_TEXT);
-            assert_eq!(run["provider_recovery"]["safe_to_resume"], true);
-            assert!(operator_detail(&run, text).unwrap().contains("cloud"));
+    fn blocked(owner: bool, reason: CatalogReason) -> CatalogBlocked {
+        CatalogBlocked {
+            owner,
+            reason,
+            payer: "o".into(),
+            above_free: false,
         }
-        let mut unsettled = answering_run(&["cloud"], 0);
-        unsettled["uncertain"] = json!(true);
-        model_failure(&mut unsettled, &CatalogBlocked { owner: true }.error()).unwrap();
+    }
+
+    /// With no own model left the run waits with the neutral sentence, for whoever asked, and
+    /// only its mark holds the reason. What nobody could continue stops or ends instead: a model
+    /// for administrators only, a tool effect to settle first, one tool call of an outside agent
+    /// and a hidden Chat designer run.
+    #[test]
+    fn a_blocked_run_waits_unless_nothing_could_continue_it() {
+        for owner in [true, false] {
+            let mut run = answering_run(&["cloud", "spare"], 0);
+            run["limit_waits"] = json!(1);
+            run["limit_wait"] = json!(1);
+            model_failure(&mut run, &blocked(owner, CatalogReason::UsedUp).error()).unwrap();
+            assert_eq!(run["status"], "paused");
+            assert_eq!(run["error"], READER_TEXT);
+            assert_eq!(run["provider_recovery"]["safe_to_resume"], true);
+            assert_eq!(run["balance_wait"]["wait"], 2);
+            assert_eq!(run["balance_wait"]["reason"], "UsedUp");
+            assert_eq!(run["balance_wait"]["owner"], owner);
+            assert!(run.get("limit_wait").is_none(), "never both");
+            let detail = operator_detail(&run, READER_TEXT).unwrap();
+            assert!(detail.starts_with("The agent owner's plan or balance"));
+            retry_answered(&mut run);
+            assert!(run.get("balance_wait").is_none());
+            assert_eq!(run["push_resumed"], 2);
+            assert_eq!(run["push_resumed_payer"], owner);
+            retry_answered(&mut run);
+            assert!(run.get("push_resumed").is_none());
+            assert!(run.get("push_resumed_payer").is_none());
+        }
+        let ended = |change: Value, reason| {
+            let mut run = answering_run(&["cloud"], 0);
+            for (field, value) in change.as_object().unwrap() {
+                run[field] = value.clone();
+            }
+            model_failure(&mut run, &blocked(true, reason).error()).unwrap();
+            assert_eq!(run["error"], READER_TEXT);
+            assert!(run["balance_wait"].is_null(), "{change}");
+            assert_eq!(run["catalog_refusal"]["owner"], true);
+            run
+        };
+        let stopped = ended(json!({}), CatalogReason::AdminsOnly);
+        assert_eq!(stopped["status"], "stopped");
+        assert_eq!(stopped["provider_recovery"]["safe_to_resume"], true);
+        let unsettled = ended(json!({"uncertain":true}), CatalogReason::UsedUp);
         assert_eq!(unsettled["status"], "stopped");
         assert!(unsettled["provider_recovery"].is_null());
+        let call = ended(json!({"outside":{"kind":"call"}}), CatalogReason::UsedUp);
+        assert_eq!(call["status"], "stopped");
+        let hidden = ended(json!({"designer_hidden":true}), CatalogReason::NotIncluded);
+        assert_eq!(hidden["status"], "failed");
+        // The Designer's operator reads whose balance it is.
+        let mut designer = answering_run(&["cloud"], 0);
+        designer["agent_id"] = json!(webagent_configuration::designer::AGENT);
+        model_failure(&mut designer, &blocked(true, CatalogReason::UsedUp).error()).unwrap();
+        let detail = operator_detail(&designer, READER_TEXT).unwrap();
+        assert!(detail.contains("the person using this agent"), "{detail}");
         // A provider that really is unavailable keeps the ordinary rules.
         let mut other = answering_run(&["cloud", "mine"], 0);
         let error = webagent_models::transport::typed_failure(
@@ -1523,19 +1635,36 @@ mod tests {
         assert_eq!(other["status"], "running");
     }
 
-    /// A compaction the switch refuses pauses with the clear text, not a failed-summary one.
+    /// A compaction the switch refuses waits with the clear text, not a failed-summary one. The
+    /// numbers of its waits rise, also after a summary that failed for another reason.
     #[test]
-    fn a_blocked_compaction_pauses_with_the_clear_text() {
+    fn a_blocked_compaction_waits_with_the_clear_text_and_a_new_number() {
         let mut run = compaction_run();
         let compaction = model_selection::ModelRole::Compaction;
         // Both of its models are catalog models.
         run["compaction_selection_plan"]["candidates"] =
             answering_run(&["cloud", "spare"], 0)["selection_plan"]["candidates"].clone();
-        let blocked = CatalogBlocked { owner: false }.error();
-        role_model_failure(&mut run, compaction, &blocked).unwrap();
-        assert_eq!(run["status"], "paused");
-        assert_eq!(run["error"], READER_TEXT);
-        assert_eq!(run["compaction_failover_state"]["candidate_index"], 0);
+        let blocked = blocked(false, CatalogReason::UsedUp).error();
+        for wait in [1, 2] {
+            run["status"] = json!("running");
+            role_model_failure(&mut run, compaction, &blocked).unwrap();
+            assert_eq!(run["status"], "paused");
+            assert_eq!(run["error"], READER_TEXT);
+            assert_eq!(run["balance_wait"]["wait"], wait);
+            assert_eq!(run["provider_recovery"]["safe_to_resume"], true);
+            assert_eq!(run["compaction_failover_state"]["candidate_index"], 0);
+            assert!(operator_detail(&run, READER_TEXT).is_some());
+            let other = webagent_models::transport::typed_failure(
+                model_selection::FailureKind::ModelUnavailable,
+                false,
+                "unavailable",
+            );
+            role_model_failure(&mut run, compaction, &other).unwrap();
+            assert_eq!(run["limit_waits"], wait);
+        }
+        begin_limit_wait(&mut run);
+        assert_eq!(run["limit_wait"], 3);
+        assert!(run.get("balance_wait").is_none());
     }
 
     /// A retried call that answers leaves no "retrying" error on a run that then completes

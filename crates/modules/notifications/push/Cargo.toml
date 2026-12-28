@@ -25,6 +25,7 @@ webagent-app-state = { path = "../../../app-state" }
 webagent-chat-host-storage = { path = "../../chat/host-storage" }
 webagent-configuration = { path = "../../configuration" }
 webagent-host-core = { path = "../../../host-core" }
+webagent-models = { path = "../../models" }
 webagent-notifications = { path = "../" }
 webagent-notifications-host-storage = { path = "../host-storage" }
 webagent-platform = { path = "../../../platform" }

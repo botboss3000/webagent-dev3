@@ -432,6 +432,17 @@ async fn a_stopped_run_is_told_apart_from_one_that_goes_on_by_itself() {
         );
         assert_eq!(view == TaskView::Working, !stopped, "{status}");
     }
+    for (since, resumed, stopped) in [
+        (now() - BALANCE_WAIT + 60, false, false),
+        (now() - BALANCE_WAIT, false, true),
+        (now(), true, true),
+    ] {
+        let mut run = run("paused", Value::Null);
+        run["balance_wait"] = json!({"wait":1,"since":since,"resumed":resumed});
+        put_run(&store, &run).await;
+        let view = view(&store, "r").await;
+        assert_eq!(matches!(view, TaskView::Stopped { .. }), stopped, "{since}");
+    }
     let (last, view) = followed(&store, "unknown").await.unwrap();
     assert_eq!((last.as_str(), view), ("unknown", None));
 }

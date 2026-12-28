@@ -35,7 +35,7 @@ pub(crate) async fn current_workflow_policy(app: &App) -> Result<workflow::Polic
 pub(super) use super::message_admission::admission_error;
 pub(crate) use super::message_admission::{
     prepare_followup, prepare_message, prepare_notice, record_admitted_turn, send, send_message,
-    PreparedMessage,
+    send_route, PreparedMessage,
 };
 // Memory writes require a completed run in this same session. The API owns
 // the decision; neither model text nor a Python tool can save memory directly.
@@ -735,6 +735,7 @@ async fn run_command(
             if terminal(status(&run)) {
                 return Err(conflict("Run already finished"));
             }
+            webagent_engine::balance_wait::clear(&mut run);
             run["component_pause"] = Value::Null;
             if let Some(token) = app.active.lock().await.get(id) {
                 token.cancel();
@@ -779,10 +780,17 @@ async fn run_command(
             }
             // A person's Resume ends a usage-limit wait without a "continued by itself"
             // notification; the automatic resume at the day's turn (`limit-resume-…`) keeps it.
-            if !req.starts_with("limit-resume-") {
-                if let Some(fields) = run.as_object_mut() {
-                    fields.remove("limit_wait");
+            // So does the pass that continues runs waiting for their payer's balance
+            // (`balance-resume-…`), which names the wait it is for: one that is over, answered
+            // by a person or replaced by a newer one, is never continued.
+            if let Some(wait) = webagent_engine::balance_wait::requested(req) {
+                let open = webagent_engine::balance_wait::waiting(&run).map(|mark| mark.wait);
+                if wait.is_none() || open != wait {
+                    return Err(conflict("The run no longer waits for this"));
                 }
+                webagent_engine::balance_wait::resumed(&mut run);
+            } else if !req.starts_with("limit-resume-") {
+                webagent_engine::balance_wait::clear(&mut run);
             }
             if run["provider_recovery"]["version"] == 1
                 && run["provider_recovery"]["safe_to_resume"] == true
@@ -810,6 +818,7 @@ async fn run_command(
                 app,
                 run["session_id"].as_str().unwrap_or_default(),
                 run["agent_id"].as_str().unwrap_or("shared_default"),
+                None,
             )
             .await;
             let plans = match plans {

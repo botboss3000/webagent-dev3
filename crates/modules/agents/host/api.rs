@@ -302,7 +302,7 @@ async fn identity_get(
     let short_name = agent_short_names::ensure(&app.store.app_pool, &id, called).await?;
     // The default publishing guidance, which an agent's own guidance replaces.
     Ok(Json(
-        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"manager_limits":review_limits(),"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"short_name":short_name,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
+        json!({"member_access":store.access_repository().member_access(&id).await?,"owner_limits":owner_limits(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"visitor_messages":visitor_messages(&app,identity["_user_id"].as_str().unwrap_or(""),&id).await,"new_guests":guests,"capability_levels":store.capability_levels(&id).await?,"shared_chat":crate::shared_chat::policy(&store,&id).await?,"manager_incoming_message":manager,"manager_limits":review_limits(),"closing_message":closing,"voice_output":voice_output.to_value(),"voice_catalog":webagent_media::speech::voice_catalog(),"dictation_cleanup_default":webagent_media::settings::VoiceSettings::live().dictation.editor,"closing_protocol":{"flags":closing_protocol.agent_flags(),"notification_target_words":closing_protocol.notification.target_words},"message_visibility":{"mode":settings.mode},"execution_modes":config["execution_modes"],"default_execution_mode":config["default_execution_mode"],"default_execution_mode_saved":config["default_execution_mode_saved"],"app_default_mode":app_mode,"own_chat_default_mode":own_chat_mode,"id":id,"short_name":short_name,"name":owned["name"],"avatar_color":owned["avatar_color"],"avatar_image":owned["avatar_image"],
         "compaction_thresholds":{"trigger_percent":effective.trigger_percent,"agent_ceiling_tokens":effective.ceiling_tokens,"agent_output_tokens":effective.output_tokens,"tail_percent":effective.tail_percent,"tail_floor_tokens":effective.tail_floor_tokens,"summary_tokens":effective.summary_tokens,"max_summary_bytes":effective.max_summary_bytes,"summary_reserve_bytes":effective.summary_reserve_bytes,"merge_percent":effective.merge_percent,"merge_floor_tokens":effective.merge_floor_tokens,"min_fold_tokens":effective.min_fold_tokens,"keep_alive":effective.keep_alive},
         "compaction_defaults":{"trigger_tokens":defaults.trigger_tokens,"trigger_percent":webagent_models::compaction::DEFAULT_TRIGGER_PERCENT,"tail_percent":defaults.tail_percent,"tail_floor_tokens":defaults.tail_floor_tokens,"summary_tokens":defaults.summary_tokens,"max_summary_bytes":defaults.max_summary_bytes,"summary_reserve_bytes":defaults.summary_reserve_bytes,"merge_percent":defaults.merge_percent,"merge_floor_tokens":defaults.merge_floor_tokens,"min_fold_tokens":defaults.min_fold_tokens,"output_tokens":defaults.output_tokens,"ceiling_tokens":defaults.ceiling(),"summarizer":defaults.summarizer},
         "tool_result_deduplication":crate::tool_output::dedup_policy((&store),&id).await?,"tool_output_policy":tool_output_policy,"tool_output_defaults":tool_output_defaults,
@@ -399,6 +399,31 @@ async fn owner_limits(app: &App, caller: &str, agent: &str) -> Option<crate::acc
         .ok()?
         .owner_tier
         .map(|tier| tier.owner_limits)
+}
+/// The messages a visitor of `agent` may send in 24 hours (`now`; null: no limit), and, for the
+/// owner and administrators of the app alone, whether the owner is `paying`, whose own number
+/// then replaces the plan's. Null when unreadable.
+async fn visitor_messages(app: &App, caller: &str, agent: &str) -> Value {
+    let Ok(access) = app.store.live_access(caller, agent).await else {
+        return Value::Null;
+    };
+    let Ok(levels) = app.store.capability_levels(agent).await else {
+        return Value::Null;
+    };
+    let Some(level) = levels.levels.get("visitor") else {
+        return Value::Null;
+    };
+    let paying = access.owner_catalog.paying;
+    let told = caller == access.agent_owner_id || access.principal.administrator();
+    // The owner's plan, whoever looks: an administrator's own limits are none.
+    let plan = access.owner_tier.map(|tier| tier.owner_limits);
+    let now =
+        crate::access::run_limits::turn_windows(level, &plan.unwrap_or_default(), paying)[0].0;
+    let mut shown = json!({"now":now});
+    if told {
+        shown["paying"] = json!(paying);
+    }
+    shown
 }
 /// The identity view, as `GET /agents/{id}/identity` returns it.
 pub(crate) async fn identity(app: App, caller: Value, id: String) -> Api {
@@ -1477,6 +1502,16 @@ mod tests {
         assert!(first["member_access"].get("app_login_members").is_none());
         assert_eq!(first["private"], false);
         assert!(first["new_guests"].is_null());
+        assert_eq!(first["visitor_messages"]["paying"], false);
+        // Whether the owner pays is for the owner and the app's administrators, the number for all.
+        let shown = |caller: String| {
+            let (app, agent) = (app.clone(), agent.clone());
+            async move { visitor_messages(&app, &caller, &agent).await }
+        };
+        let (own, others) = (shown(owner.clone()).await, shown(other.clone()).await);
+        assert!(others.get("paying").is_none(), "{others}");
+        assert_eq!(others["now"], own["now"]);
+        assert_eq!(shown("admin".into()).await["paying"], false);
         assert_eq!(level(other.clone()).await.as_deref(), Some("member"));
         assert_eq!(level(guest.clone()).await, None);
         // The retired switch is refused, not silently read as something else.

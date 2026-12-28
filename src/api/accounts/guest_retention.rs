@@ -401,6 +401,7 @@ async fn visit(
         report.accounts.push(guest.to_owned());
         app.store.remove_account_files(guest).await?;
     }
+    webagent_engine::balance_wait::remove_account(pool, guest).await?;
     webagent_engine::due::remove_account(pool, guest).await
 }
 

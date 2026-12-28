@@ -1859,6 +1859,7 @@ impl<
         let mut job = json!({"state":"running","session_id":sid,"plan":plan,"step":step,"summarizer":summarizer,
             "fork":bridge_fork,"fork_failures":request.fork_failures,
             "reason":reason,"model":selection.model,"entry_id":entry_id,
+            "catalog":crate::usage_ledger::catalog_entry(&token_run, &entry_id),
             "connection_owner_id":crate::usage_ledger::connection_owner(&token_run, &entry_id)});
         app.store
             .put(&background_compaction::key(&fold_id), &job)
@@ -2053,6 +2054,7 @@ impl<
         let mut job = json!({"state":"running","session_id":sid,"plan":plan,"step":step,"summarizer":"compaction",
             "fork":false,"reason":reason,"model":running.selection.model,
             "entry_id":running.entry_id,
+            "catalog":crate::usage_ledger::catalog_entry(&running.run, &running.entry_id),
             "connection_owner_id":
                 crate::usage_ledger::connection_owner(&running.run, &running.entry_id)});
         app.store
@@ -3563,13 +3565,19 @@ impl<
 
     /// Advance one claimed run generation, rebuilding current context before model calls and retaining host authority over tool execution and publication.
     /// Count the model call `record_usage` just stored in the daily usage ledger (C5), with the
-    /// run's usage feed flush when one is due. A failed write is logged, not retried: the call
+    /// run's usage feed flush when one is due. `paid`: the agent's payer is charged for the model
+    /// that answered it (`usage_ledger::paid`). A failed write is logged, not retried: the call
     /// already happened and must not be repeated.
-    async fn ledger_turn(app: &Self, access: &webagent_access::authority::LiveAccess, run: &Value) {
+    async fn ledger_turn(
+        app: &Self,
+        access: &webagent_access::authority::LiveAccess,
+        run: &Value,
+        paid: bool,
+    ) {
         if let Err(error) = crate::usage_ledger::record(
             ScopedStorage::application_pool(app.store.records()),
             access,
-            crate::usage_ledger::Turn::latest(run),
+            crate::usage_ledger::Turn::latest(run, paid),
             run,
         )
         .await
@@ -3715,13 +3723,17 @@ impl<
                             stage=super::bounded_model_authorization_failure_stage(error),
                             "Composer model preference could not be applied"
                         );
-                        run["status"] = json!("paused");
-                        let refused =
-                            webagent_models::catalog_switch::CatalogBlocked::in_error(error);
-                        run["error"] = json!(refused.map_or(
-                            "Selected model unavailable; choose a permitted connected model and resume",
-                            |refused| refused.text(),
-                        ));
+                        let waits = crate::balance_wait::wait_for(
+                            ScopedStorage::application_pool(app.store.records()),
+                            crate::ports::Records::current_user_id(app.store.records()),
+                            &mut run,
+                            error,
+                        )
+                        .await?;
+                        if !waits {
+                            run["status"] = json!("paused");
+                            run["error"] = json!("Selected model unavailable; choose a permitted connected model and resume");
+                        }
                         app.save(&mut run).await?;
                         return Ok(());
                     }
@@ -4031,14 +4043,16 @@ impl<
                 }
                 let max_attempts = u64::from(runtime.attempts());
                 // C5: the daily usage limits of the requester's account level and of the agent
-                // (administrators are never limited). Over a limit the run pauses with the reason
-                // and gives its run slot back; the owner continues it once the day has turned.
-                if let Some(reason) = crate::usage_ledger::refusal(
-                    ScopedStorage::application_pool(app.store.records()),
-                    &access,
-                )
-                .await?
-                {
+                // (administrators are never limited, nor is a call the agent's payer is charged
+                // for). Over a limit the run pauses with the reason and gives its run slot back;
+                // the owner continues it once the day has turned.
+                let refused = if crate::usage_ledger::paid_step(&run, &access) {
+                    None
+                } else {
+                    let pool = ScopedStorage::application_pool(app.store.records());
+                    crate::usage_ledger::refusal(pool, &access).await?
+                };
+                if let Some(reason) = refused {
                     // The account's paused runs resume at the next UTC day through its
                     // `limit_resume` due row (due row first, then the run).
                     let pool = ScopedStorage::application_pool(app.store.records());
@@ -5033,7 +5047,8 @@ impl<
                             job["model"].as_str().unwrap_or_default(),
                             job["connection_owner_id"].as_str().unwrap_or_default(),
                         );
-                        Self::ledger_turn(&app, &access, &run).await;
+                        let paid = access.owner_catalog.charged && job["catalog"] == true;
+                        Self::ledger_turn(&app, &access, &run, paid).await;
                     }
                     job = json!({"state":"idle","compaction_next":same_model,
                         "fork_failures":failures});
@@ -5069,7 +5084,8 @@ impl<
                                 job["model"].as_str().unwrap_or_default(),
                                 job["connection_owner_id"].as_str().unwrap_or_default(),
                             );
-                            Self::ledger_turn(&app, &access, &run).await;
+                            let paid = access.owner_catalog.charged && job["catalog"] == true;
+                            Self::ledger_turn(&app, &access, &run, paid).await;
                             run["input"] = json!(compacted);
                             Self::mark_fold_cache_loss(&mut run, &selection);
                             run["tool_result_projection"]["rebase"] = json!(true);
@@ -5464,8 +5480,14 @@ impl<
                                 }
                             }
                         }
-                        if attempts.iter().any(|attempt| attempt.response.is_ok()) {
-                            Self::ledger_turn(&app, &access, &run).await;
+                        if attempts.iter().any(|a| a.response.is_ok()) {
+                            // The blocks count as one call, which is the requester's unless
+                            // charged models wrote them all.
+                            let paid = super::block_compaction::all_paid(
+                                &attempts,
+                                access.owner_catalog.charged,
+                            );
+                            Self::ledger_turn(&app, &access, &run, paid).await;
                         }
                         if summary.is_none() {
                             let cause = run["error"]
@@ -5483,6 +5505,14 @@ impl<
                             // The app's own database is named instead of the models.
                             if let Some(error) = &database {
                                 super::failure::database_stop(&mut run, error, "paused");
+                            } else {
+                                super::block_compaction::wait_if_blocked(
+                                    ScopedStorage::application_pool(app.store.records()),
+                                    crate::ports::Records::current_user_id(app.store.records()),
+                                    &mut run,
+                                    &attempts,
+                                )
+                                .await?;
                             }
                             app.save(&mut run).await?;
                             return Ok(());
@@ -5633,7 +5663,8 @@ impl<
                                         &mut run,
                                         &error,
                                         Some(ModelRole::Compaction),
-                                    )?;
+                                    )
+                                    .await?;
                                 }
                                 app.save(&mut run).await?;
                             }
@@ -5870,7 +5901,8 @@ impl<
                             &compaction_step,
                             json!({"error": error.to_string()}),
                         );
-                        app.trusted_model_failure(&mut run, error, Some(ModelRole::Compaction))?;
+                        app.trusted_model_failure(&mut run, error, Some(ModelRole::Compaction))
+                            .await?;
                         app.save(&mut run).await?;
                         return Ok(());
                     }
@@ -5885,7 +5917,12 @@ impl<
                                 &compaction_entry,
                             ),
                         );
-                        Self::ledger_turn(&app, &access, &run).await;
+                        let paid = crate::usage_ledger::paid_call(
+                            &compaction_run,
+                            &compaction_entry,
+                            &access,
+                        );
+                        Self::ledger_turn(&app, &access, &run, paid).await;
                     }
                     let summary = response.ok().and_then(|value| {
                         value["output"].as_array().map(|output| {
@@ -6479,7 +6516,7 @@ impl<
                         if run["generation"] == generation && status(&run) == "running" {
                             // Nothing was sent yet, so a busy database is waited out.
                             if !super::failure::retry_busy_database(&mut run, &error, true) {
-                                app.trusted_model_failure(&mut run, &error, None)?;
+                                app.trusted_model_failure(&mut run, &error, None).await?;
                             }
                             app.save(&mut run).await?;
                         }
@@ -6804,7 +6841,8 @@ impl<
                                 text = whole;
                             }
                             X::record_usage(&mut run, reply);
-                            Self::ledger_turn(&app, &access, &run).await;
+                            let paid = crate::usage_ledger::paid_step(&run, &access);
+                            Self::ledger_turn(&app, &access, &run, paid).await;
                         }
                         app.store.after_stop(&run, &text).await?;
                     }
@@ -6870,7 +6908,7 @@ impl<
                             drop(_guard);
                             continue;
                         } else {
-                            app.trusted_model_failure(&mut run, &error, None)?;
+                            app.trusted_model_failure(&mut run, &error, None).await?;
                         }
                         let payload = json!({"run_id":id,
                         "failover_state":run["failover_state"],"error":run["error"]});
@@ -6885,7 +6923,8 @@ impl<
                     }
                     Ok(response) => {
                         X::record_usage(&mut run, &response);
-                        Self::ledger_turn(&app, &access, &run).await;
+                        let paid = crate::usage_ledger::paid_step(&run, &access);
+                        Self::ledger_turn(&app, &access, &run, paid).await;
                         super::cache_estimate::log_call(&sid, &id, &run);
                         super::cache_estimate::reply_received(&sid);
                         // The chat's last model call, kept across restarts (D16).

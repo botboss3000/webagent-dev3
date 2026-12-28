@@ -12,7 +12,7 @@ use webagent_chat_host_storage::SharedChatStore;
 
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
-use webagent_models::catalog_switch::{refusal_text, READER_TEXT};
+use webagent_models::catalog_switch::{neutral, refusal_text, READER_TEXT};
 
 use webagent_chat::messaging::{
     authority_changed, checked_text, stable_id, AuthorityChanged, MessageArgs, StartArgs,
@@ -563,7 +563,7 @@ pub(crate) async fn execute(
         }
         api::chat::prepare_followup(&target_app, target, &body)
             .await
-            .map_err(|e| anyhow!(e.1))?
+            .map_err(|e| anyhow!("{}", neutral(&e.1)))?
     } else if starts(name) {
         let mut session_body = json!({"agent_id":b["target_agent_id"]});
         if b["title"].is_string() {
@@ -602,11 +602,11 @@ pub(crate) async fn execute(
 
         api::chat::prepare_message(&target_app, target, &body, Some(&s.value))
             .await
-            .map_err(|e| anyhow!(e.1))?
+            .map_err(|e| anyhow!("{}", neutral(&e.1)))?
     } else {
         api::chat::prepare_followup(&target_app, target, &body)
             .await
-            .map_err(|e| anyhow!(e.1))?
+            .map_err(|e| anyhow!("{}", neutral(&e.1)))?
     };
     stamp(&mut prepared, &b, &outside);
     let (entry, extra_docs) = crate::followup_queue::prepared_entry(prepared, "steer");
@@ -1519,9 +1519,9 @@ async fn deliver_together(
     // An answer the person gave after they stopped the work, or after it failed, takes it up
     // again, as their message would. Closing a request does not.
     if answered && starts_a_run {
-        api::message_admission::supersede_stopped_runs(&target, parent, &request, false)
+        api::message_admission::supersede_stopped_runs(&target, parent, &request, false, None)
             .await
-            .map_err(|error| anyhow!("{}", error.1))?;
+            .map_err(|error| anyhow!("{}", neutral(&error.1)))?;
         // Only the run that had ended by now: a Stop after this holds the answer as usual.
         let ended = target
             .store

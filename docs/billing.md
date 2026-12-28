@@ -31,7 +31,8 @@ administrator's billing routes.
 
 - **Billable:** on, and the state is `charging` or `check_needed`. The same for every owner.
 - **Charged:** billable, and the payer is not an administrator. Administrators' agents are never charged.
-- **Paying:** charged, and a paid plan is running or billing's switch for the payer is on.
+- **Paying:** charged, and a paid plan is running or billing's switch for the payer is on. A paying owner may
+  raise the Visitor level's daily messages above the plan's number ([person-limits.md](person-limits.md)).
 
 ## Who pays
 
@@ -67,7 +68,8 @@ person is refused (`review_scope`, `crates/modules/manager/src/runtime.rs`).
 - It is not part of what a run's context is compared by (`context_fingerprint`): a balance that ends
   takes no running skill or tool away.
 - Which calls are covered, what stands in for a refused model and what people read:
-  [model-assignment.md](model-assignment.md#the-owners-catalog-switch). The reason is kept, but no text uses it yet.
+  [model-assignment.md](model-assignment.md#the-owners-catalog-switch). The payer reads the reason; a run that
+  was refused waits and continues by itself.
 
 ## The pause
 

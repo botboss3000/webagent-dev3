@@ -344,6 +344,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // What the gutter under each message needs from this session (gutter/gutter.js).
   surface.chatRuns = runCache;
   surface.chatRequest = request;
+  // The page that sells credit is this app's own: an embedded chat never offers it.
+  surface.chatAddCredit = !transport.request;
   // Rows the window brings in repaint the activity groups once.
   transcript.onBatch = () => { progress.paint(); outside.paint(); };
   surface.chatRefreshMessage = async (item) => {
@@ -433,7 +435,8 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // the progress note is cleared by the next status read, and some layouts have no place for it.
   function showRefused(error, retry) {
     progress.note('');
-    panels.sendError(error?.message || 'The message could not be sent.', retry && (() => retry().catch(() => {})));
+    panels.sendError(error?.message || 'The message could not be sent.', retry && (() => retry().catch(() => {})),
+      error?.action === 'add_credit' && !transport.request);
   }
 
   // The last message whose fate is unknown (no answer came, though it may have arrived): sending the same

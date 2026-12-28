@@ -23,8 +23,11 @@ use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 use webagent_chat_host_storage::help_alerts;
 use webagent_host_core::StoreCore;
+use webagent_models::catalog_switch::{
+    self, payer_reader, stored_reason, CatalogReason, Reader, Stage,
+};
 use webagent_notifications::push::decide::{self, Completed, Outcome, Started, Switch, Text, Wait};
-use webagent_notifications::push::events::{run_event, Kind};
+use webagent_notifications::push::events::{limit_group, run_event, Kind};
 use webagent_notifications::push::help;
 use webagent_notifications::push::jobs::{self, Job};
 use webagent_notifications::push::store::{self, Device};
@@ -90,21 +93,22 @@ impl Health {
     }
 }
 
-/// The groups (device and kind of a grouped continued or limit job) being handled now.
-type Busy = Arc<Mutex<HashSet<(String, String)>>>;
+/// The groups (device, kind and place of a grouped continued or limit job) being handled now.
+type Busy = Arc<Mutex<HashSet<Group>>>;
+type Group = (String, String, String);
 
 /// One handler per group at a time: two handlers of one group would each take the other's
 /// job into their group and neither could claim its own.
 struct Slot {
     busy: Busy,
-    group: Option<(String, String)>,
+    group: Option<Group>,
 }
 
 impl Slot {
     /// A slot for `job`, or none while its group is being handled.
     fn take(busy: &Busy, job: &Job) -> Option<Self> {
         let grouped = matches!(job.event_kind(), Some(Kind::Limited | Kind::Resumed));
-        let group = grouped.then(|| (job.device_id.clone(), job.kind.clone()));
+        let group = grouped.then(|| (job.device_id.clone(), job.kind.clone(), job.place.clone()));
         if let Some(group) = &group {
             let mut held = busy
                 .lock()
@@ -696,11 +700,12 @@ fn title_of(session: &Value) -> String {
         .to_owned()
 }
 
-/// Check 7: the event is still true. Continued: the run still runs and no new limit wait began.
+/// Check 7: the event is still true. Continued: the run still runs and no new wait began.
 fn still_true(kind: Kind, run: &Value, owner: &str, event_id: &str) -> bool {
     if kind == Kind::Resumed {
         return matches!(run["status"].as_str(), Some("running" | "queued"))
-            && run["limit_wait"].is_null();
+            && run["limit_wait"].is_null()
+            && run["balance_wait"].is_null();
     }
     run_event(run, owner).is_some_and(|event| {
         webagent_notifications::staging::event_id(owner, &event.key) == event_id
@@ -816,14 +821,32 @@ fn single(
 /// How far back a grouped notice looks for chats it names again (a limit lasts at most a day).
 const GROUP_MEMORY: i64 = 24 * 3600;
 
-/// The grouped continued or limit notification: every waiting job of that kind for the device,
+/// What the person of a notification reads about a run that waits for its payer's balance.
+fn balance_sentence(run: &Value, reader: Reader) -> &'static str {
+    // Stored before the run said why: the plan is the only reason there was.
+    let reason = stored_reason(&run["balance_wait"]["reason"]);
+    let reason = reason.unwrap_or(CatalogReason::NotIncluded);
+    // Its jobs end long before such a wait does.
+    catalog_switch::text(reason, Stage::Paused, reader)
+}
+
+/// The grouped continued or limit notification: every waiting job of that group for the device,
 /// each checked, the chats the person sees now left out, one notification without sound.
 async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) -> Result<Outgoing> {
     let pool = &app.store.core.app_pool;
     // Chats that continue by themselves, and chats that wait until someone continues them.
     let mut titles = Vec::new();
     let mut by_hand = Vec::new();
+    // Chats that wait for their payer's balance are a group of their own, with their sentences.
+    let balance = limit_group(&job.event_id) != "limit";
+    let reader = if limit_group(&job.event_id) == "balance-owner" {
+        payer_reader(&app.store.access_repository(), &job.person).await?
+    } else {
+        Reader::Other
+    };
+    let mut sentences = Vec::new();
     let mut place = |title: String, run: &Value, owner: &str| {
+        sentences.push(balance_sentence(run, reader));
         if kind != Kind::Limited || continues(run, owner) {
             titles.push(title);
         } else {
@@ -883,14 +906,24 @@ async fn group(app: &App, job: &Job, kind: Kind, facts: &ChatFacts, now: i64) ->
     let daily = facts.run["error"]
         .as_str()
         .is_some_and(|error| error.starts_with("Daily usage limit reached"));
-    let body = if kind == Kind::Limited {
+    let body = if balance && kind == Kind::Limited {
+        titles.append(&mut by_hand);
+        let same = sentences.windows(2).all(|pair| pair[0] == pair[1]);
+        decide::body(Text::Waiting {
+            titles: &titles,
+            sentence: sentences.first().copied().filter(|_| same),
+        })
+    } else if kind == Kind::Limited {
         decide::body(Text::Limited {
             daily,
             titles: &titles,
             by_hand: &by_hand,
         })
     } else {
-        decide::body(Text::Resumed { titles: &titles })
+        decide::body(Text::Resumed {
+            titles: &titles,
+            limit: !balance,
+        })
     };
     // Jobs left out are dropped now; the others end with this one.
     let mut members = Vec::new();

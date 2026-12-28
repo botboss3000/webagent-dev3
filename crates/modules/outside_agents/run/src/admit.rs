@@ -452,6 +452,7 @@ async fn allowance_used(
             &access.agent_owner_id,
             &access.capability_level,
             &ceilings,
+            access.owner_catalog.paying,
         );
         match limits.await {
             Ok(()) => {}

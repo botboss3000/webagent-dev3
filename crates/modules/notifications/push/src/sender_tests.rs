@@ -68,8 +68,11 @@ fn an_event_is_still_true_only_with_the_same_key() {
     // Continued: still running, and no new limit wait began.
     let running = json!({"id":"r","status":"running","push_resumed":1});
     assert!(still_true(Kind::Resumed, &running, "owner", "x"));
-    let waiting = json!({"id":"r","status":"queued","limit_wait":2});
-    assert!(!still_true(Kind::Resumed, &waiting, "owner", "x"));
+    for mark in [json!({"limit_wait":2}), json!({"balance_wait":{"wait":2}})] {
+        let mut waiting = mark;
+        waiting["status"] = json!("queued");
+        assert!(!still_true(Kind::Resumed, &waiting, "owner", "x"));
+    }
     let done = json!({"id":"r","status":"completed"});
     assert!(!still_true(Kind::Resumed, &done, "owner", "x"));
 }
@@ -420,6 +423,10 @@ fn one_handler_per_group_at_a_time() {
     assert!(Slot::take(&busy, &job("push.limited")).is_none());
     // Other kinds, and the same kind on another device, go ahead.
     let resumed = Slot::take(&busy, &job("push.resumed")).unwrap();
+    // So does the notification about chats that wait for a balance.
+    let mut balance = job("push.limited");
+    balance.place = "balance-owner".into();
+    drop(Slot::take(&busy, &balance).unwrap());
     let mut other = job("push.limited");
     other.device_id = "d2".into();
     let elsewhere = Slot::take(&busy, &other).unwrap();

@@ -1225,13 +1225,15 @@ async fn occurrence_outside(
     }
 }
 /// What becomes of an occurrence whose message was refused: the owner's catalog switch ends it
-/// with the reason, since asking again every tick changes nothing until the owner acts. Any
-/// other refusal is an error, and the occurrence is tried again.
+/// with the neutral text (whoever may see the automation reads it), since asking again every tick
+/// changes nothing until the owner acts. Any other refusal is an error, and the occurrence is
+/// tried again.
 fn refused_message(error: &ApiError) -> Result<Admitted> {
-    webagent_models::catalog_switch::refusal_text(&error.1)
-        .map(|text| Admitted::Refused {
+    use webagent_models::catalog_switch::{refusal_text, READER_TEXT};
+    refusal_text(&error.1)
+        .map(|_| Admitted::Refused {
             ended: false,
-            reason: text.into(),
+            reason: READER_TEXT.into(),
         })
         .ok_or_else(|| anyhow!("Message admission rejected"))
 }
@@ -2410,16 +2412,16 @@ mod tests {
             Err(Admitted::Refused { ended: true, .. })
         ));
     }
-    /// An occurrence the owner's catalog switch refuses ends with the reason, so it is not tried
-    /// again every second; any other refusal still is.
+    /// An occurrence the owner's catalog switch refuses ends, so it is not tried again every
+    /// second, and never says why; any other refusal is tried again.
     #[test]
-    fn a_blocked_catalog_model_ends_the_occurrence_with_the_reason() {
+    fn a_blocked_catalog_model_ends_the_occurrence_without_the_reason() {
         use webagent_models::catalog_switch::{OWNER_TEXT, READER_TEXT};
         for text in [OWNER_TEXT, READER_TEXT] {
             let Ok(Admitted::Refused { ended, reason }) = refused_message(&conflict(text)) else {
                 panic!("{text}");
             };
-            assert_eq!((ended, reason.as_str()), (false, text));
+            assert_eq!((ended, reason.as_str()), (false, READER_TEXT));
         }
         assert!(refused_message(&conflict("Global shutoff is active")).is_err());
     }

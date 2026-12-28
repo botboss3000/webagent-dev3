@@ -6,7 +6,7 @@
 //! A sender takes a job by moving its `due_at` ahead ([`take`]) and claims the post itself with
 //! one more conditional statement on the value it set and the attempts it read ([`claim`]), so
 //! slow checks, a clock jump or a second API process cannot post twice.
-use super::events::Kind;
+use super::events::{limit_group, Kind};
 use anyhow::Result;
 use sqlx::sqlite::SqliteRow;
 use sqlx::{Row, SqliteConnection, SqlitePool};
@@ -88,13 +88,14 @@ pub struct Staged<'a> {
     pub expires_at: Option<i64>,
 }
 
-/// The place (the browser's `tag`) a kind is shown in at first. The sender may move a completed
-/// reminder to its task's own place.
+/// The place (the browser's `tag`) an event is shown in at first; events of one place are one
+/// group of limit notifications. The sender may move a completed reminder to its task's own
+/// place.
 #[must_use]
-pub fn place(kind: Kind, chat: &str) -> String {
+pub fn place(kind: Kind, chat: &str, event_id: &str) -> String {
     match kind {
         Kind::Approval | Kind::Decision | Kind::Help => format!("needs:{chat}"),
-        Kind::Limited | Kind::Resumed => "limit".to_owned(),
+        Kind::Limited | Kind::Resumed => limit_group(event_id).to_owned(),
         Kind::Stopped | Kind::Completed => format!("chat:{chat}"),
     }
 }
@@ -132,7 +133,7 @@ pub async fn enqueue(conn: &mut SqliteConnection, staged: Staged<'_>, now: i64) 
         .bind(staged.event_id)
         .bind(staged.kind.as_str())
         .bind(staged.kind.needs_you())
-        .bind(place(staged.kind, staged.session_id))
+        .bind(place(staged.kind, staged.session_id, staged.event_id))
         .bind(staged.person)
         .bind(staged.owner)
         .bind(staged.session_id)
@@ -247,18 +248,19 @@ pub async fn next_due(pool: &SqlitePool, service: &str) -> Result<Option<i64>> {
     )
 }
 
-/// The other waiting jobs of `kind` for the device of `job`, taken together with it (grouped
+/// The other waiting jobs of the kind and place of `job` for its device, taken together with it (grouped
 /// continued and limit notifications), whatever their own due time: a group is one notice for
 /// all of them. Each is leased like [`take`] and counts an attempt, so a sender that took one
 /// of them on its own can no longer claim it, and a member skipped again and again still ends.
 pub async fn take_group(pool: &SqlitePool, job: &Job, _now: i64) -> Result<Vec<Job>> {
     Ok(sqlx::query(
         "UPDATE push_job SET due_at=?,attempts=attempts+1 WHERE device_id=? AND kind=? \
-         AND state='waiting' AND id!=? AND attempts<? RETURNING *",
+         AND place=? AND state='waiting' AND id!=? AND attempts<? RETURNING *",
     )
     .bind(job.due_at)
     .bind(&job.device_id)
     .bind(&job.kind)
+    .bind(&job.place)
     .bind(job.id)
     .bind(MAX_ATTEMPTS)
     .fetch_all(pool)
@@ -268,15 +270,16 @@ pub async fn take_group(pool: &SqlitePool, job: &Job, _now: i64) -> Result<Vec<J
     .collect())
 }
 
-/// Jobs of `kind` sent to the device of `job` since `since`, oldest first: a grouped notice
+/// Jobs of the kind and place of `job` sent to its device since `since`, oldest first: a grouped notice
 /// replaces the one before it (same tag), so it names their chats again while still true.
 pub async fn sent_in_group(pool: &SqlitePool, job: &Job, since: i64) -> Result<Vec<Job>> {
     Ok(sqlx::query(
-        "SELECT * FROM push_job WHERE device_id=? AND kind=? AND state='sent' AND done_at>? \
+        "SELECT * FROM push_job WHERE device_id=? AND kind=? AND place=? AND state='sent' AND done_at>? \
          ORDER BY event_at,id",
     )
     .bind(&job.device_id)
     .bind(&job.kind)
+    .bind(&job.place)
     .bind(since)
     .fetch_all(pool)
     .await?

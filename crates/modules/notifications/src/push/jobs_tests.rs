@@ -316,6 +316,62 @@ async fn a_group_takes_every_waiting_job_of_its_kind_and_remembers_what_it_sent(
         .is_empty());
 }
 
+/// One person's chats on their own agent and on somebody else's wait in two notifications: only
+/// the first may offer credit. The one that says a chat went on takes the place of its own.
+#[tokio::test]
+async fn waits_for_a_balance_are_grouped_by_who_pays() {
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    for (event_id, chat) in [
+        ("p:run:a:push:balance-owner:1", "chat-a"),
+        ("p:run:b:push:balance-owner:1", "chat-b"),
+        ("p:run:c:push:balance:1", "chat-c"),
+        ("p:run:d:push:limited:1", "chat-d"),
+    ] {
+        let mut event = staged(Kind::Limited, 1_000);
+        event.event_id = event_id;
+        event.session_id = chat;
+        enqueue_now(&db, event, 1_000).await;
+        // The same number is never told twice.
+        let mut again = staged(Kind::Limited, 1_000);
+        again.event_id = event_id;
+        again.session_id = chat;
+        enqueue_now(&db, again, 1_000).await;
+    }
+    let mut sizes = Vec::new();
+    for _ in 0..3 {
+        let mut job = take(&db.pool, "google", 1_005).await.unwrap().unwrap();
+        let group = take_group(&db.pool, &job, 1_005).await.unwrap();
+        assert!(claim(&db.pool, &mut job, 1_006).await.unwrap());
+        settle(&db.pool, &job, true, "sent", 1_007).await.unwrap();
+        for mut member in group.clone() {
+            assert!(claim(&db.pool, &mut member, 1_006).await.unwrap());
+            settle(&db.pool, &member, true, "sent", 1_007)
+                .await
+                .unwrap();
+        }
+        assert_eq!(
+            sent_in_group(&db.pool, &job, 0).await.unwrap().len(),
+            group.len() + 1
+        );
+        sizes.push((job.place.clone(), group.len() + 1));
+    }
+    sizes.sort();
+    let expected = [("balance", 1), ("balance-owner", 2), ("limit", 1)];
+    assert_eq!(
+        sizes,
+        expected.map(|(place, count)| (place.to_owned(), count))
+    );
+    assert_eq!(
+        place(
+            Kind::Resumed,
+            "chat-a",
+            "p:run:a:push:resumed-balance-owner:1"
+        ),
+        "balance-owner"
+    );
+}
+
 #[tokio::test]
 async fn the_hourly_count_holds_ordinary_notices_and_questions_as_needs_you() {
     let db = db().await;

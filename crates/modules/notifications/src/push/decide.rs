@@ -344,8 +344,16 @@ pub enum Text<'a> {
         titles: &'a [String],
         by_hand: &'a [String],
     },
+    /// Chats that wait for their payer's balance, with the sentence their reader gets when it is
+    /// the same for all of them.
+    Waiting {
+        titles: &'a [String],
+        sentence: Option<&'a str>,
+    },
     Resumed {
         titles: &'a [String],
+        /// They waited for a usage limit, not for a balance.
+        limit: bool,
     },
     /// Somebody asks for a person of the agent's team. Who and why stay out: staff read a chat
     /// only after joining it.
@@ -415,13 +423,25 @@ pub fn body(text: Text<'_>) -> String {
         Text::Help { reminder: true } => {
             "Someone in a chat is still waiting for a person.".to_owned()
         }
-        Text::Resumed { titles } => {
+        Text::Waiting { titles, sentence } => {
+            let sentence = sentence.unwrap_or("Open them to see why.");
+            match titles {
+                [one] => format!("{one}: {sentence}"),
+                _ => format!(
+                    "{} chats are paused: {}. {sentence}",
+                    titles.len(),
+                    names(titles)
+                ),
+            }
+        }
+        Text::Resumed { titles, limit } => {
             let chats = if titles.len() == 1 {
                 "1 chat continued by itself".to_owned()
             } else {
                 format!("{} chats continued by themselves", titles.len())
             };
-            format!("{chats} after the usage limit: {}.", names(titles))
+            let after = if limit { " after the usage limit" } else { "" };
+            format!("{chats}{after}: {}.", names(titles))
         }
     }
 }

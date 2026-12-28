@@ -2,7 +2,7 @@ import { icon } from '../../components/icon/icon.js';
 import { kindOf, PAGE_EVENT } from './row-kinds.js';
 import { fillText } from './text.js';
 import { contextRemedyCard } from './context-remedy.js';
-import { createChatActionButton } from '../core/chat-action-panel.js';
+import { ADD_CREDIT, createChatActionButton } from '../core/chat-action-panel.js';
 
 const NOTICE_STATE = { completed: 'finished', waiting_approval: 'waiting for approval', slow: 'running slow', stalled: 'stalled', failed: 'failed', cancelled: 'failed', not_accepted: 'message not accepted', review_failed: 'message not reviewed' };
 const SAFE_ID = /^[-A-Za-z0-9_]{1,128}$/;
@@ -69,8 +69,10 @@ export function noticeRow(message, how, host = null) {
     const card = document.createElement('div');
     card.className = 'notice-card';
     const title = ({ failed: 'Run failed', paused: 'Paused', stalled: 'Stalled' }[notice.status] || 'Stopped') + (notice.error ? ` — ${notice.error}` : '');
-    card.append(Object.assign(document.createElement('strong'), { textContent: title }),
-      typeof notice.guidance === 'string' && notice.guidance ? notice.guidance : 'To continue, write a new message in the chat.');
+    // A run that waits and continues by itself: writing a message would replace it.
+    const next = typeof notice.guidance === 'string' && notice.guidance ? notice.guidance
+      : notice.waits ? '' : 'To continue, write a new message in the chat.';
+    card.append(Object.assign(document.createElement('strong'), { textContent: title }), next);
     // The server sends the full cause only to agent operators and installation administrators.
     if (typeof notice.detail === 'string' && notice.detail) card.append(Object.assign(document.createElement('p'), { textContent: `Administrator detail: ${notice.detail}` }));
     // Marks the row as a run notice so a run's live row is never mistaken for it (transcript/live-slot.js).
@@ -101,6 +103,24 @@ export function noticeRow(message, how, host = null) {
           }
         },
       });
+      if (notice.add_credit && surface.chatAddCredit) actions.append(createChatActionButton(ADD_CREDIT));
+      // Nothing is running, so the message box has no Stop for a run that would go on later.
+      if (notice.waits && notice.can_stop) {
+        actions.append(createChatActionButton({
+          label: 'Stop', kind: 'neutral',
+          run: async (event) => {
+            const button = event?.currentTarget || null;
+            if (button) button.disabled = true;
+            try {
+              await surface.chatClient.cancel(message.run_id, { client_request_id: crypto.randomUUID() });
+              note('Stopped');
+            } catch (error) {
+              if (button) button.disabled = false;
+              note(error.message || 'The run could not be stopped');
+            }
+          },
+        }));
+      }
       actions.append(resume);
       card.append(actions);
     }

@@ -47,6 +47,8 @@ export async function api(path, method = 'GET', body) {
     error.status = response.status;
     // A refusal the page answers in its own words names itself.
     error.code = data.code;
+    // What the page can offer against the refusal, when the server names it (a chat message: add_credit).
+    error.action = data.action;
     throw error;
   }
   return data;

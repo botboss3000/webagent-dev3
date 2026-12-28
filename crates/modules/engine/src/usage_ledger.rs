@@ -25,6 +25,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 use std::sync::atomic::{AtomicI64, Ordering};
 use webagent_access::authority::LiveAccess;
 use webagent_access::run_limits::daily_refusal;
+use webagent_models::model_selection::Candidate;
 
 /// Usage of one requester (the account that sent the run's message).
 pub const REQUESTER: &str = "requester";
@@ -44,12 +45,15 @@ pub struct Turn {
     pub output_tokens: u64,
     /// Known provider cost in millionths of a US dollar (0 when not reported).
     pub cost_micros: u64,
+    /// The agent's payer is charged for it ([`paid`]): it does not count toward the requester's
+    /// daily model calls.
+    pub paid: bool,
 }
 
 impl Turn {
     /// The call `webagent_usage::record` just stored as `run.usage.latest` (null: a turn only).
     #[must_use]
-    pub fn latest(run: &serde_json::Value) -> Self {
+    pub fn latest(run: &serde_json::Value, paid: bool) -> Self {
         let latest = &run["usage"]["latest"];
         Self {
             input_tokens: latest["input_tokens"].as_u64().unwrap_or(0),
@@ -58,8 +62,48 @@ impl Turn {
                 .as_f64()
                 .filter(|cost| cost.is_finite() && *cost >= 0.0)
                 .map_or(0, |cost| (cost * 1_000_000.0).round() as u64),
+            paid,
         }
     }
+}
+
+/// Whether a call to `candidate` under `access` is charged to the agent's payer: a catalog model
+/// while billing charges for them. Such a call is limited by the payer's balance, not by the
+/// daily model calls.
+#[must_use]
+pub fn paid(candidate: &Candidate, access: &LiveAccess) -> bool {
+    access.owner_catalog.charged && candidate.catalog_model()
+}
+
+/// [`paid`] for `entry_id` in the plan of `view`, the run view a call is made on.
+#[must_use]
+pub fn paid_call(view: &Value, entry_id: &str, access: &LiveAccess) -> bool {
+    access.owner_catalog.charged && catalog_entry(view, entry_id)
+}
+
+/// [`paid`] for the call `run` makes now.
+#[must_use]
+pub fn paid_step(run: &Value, access: &LiveAccess) -> bool {
+    let index = run["failover_state"]["candidate_index"]
+        .as_u64()
+        .and_then(|index| usize::try_from(index).ok())
+        .unwrap_or(0);
+    access.owner_catalog.charged && catalog_candidate(&run["selection_plan"]["candidates"][index])
+}
+
+/// Whether `entry_id` is a catalog model in the plan of `view`.
+#[must_use]
+pub fn catalog_entry(view: &Value, entry_id: &str) -> bool {
+    view["selection_plan"]["candidates"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|candidate| candidate["entry_id"] == entry_id && catalog_candidate(candidate))
+}
+
+fn catalog_candidate(candidate: &Value) -> bool {
+    serde_json::from_value::<Candidate>(candidate.clone())
+        .is_ok_and(|candidate| candidate.catalog_model())
 }
 
 /// The UTC day number of a Unix time.
@@ -157,7 +201,8 @@ async fn record_with(
 }
 
 /// One model call's daily counts inside `tx` (the ledger write of [`record_with`] and of the
-/// loop's shared-database writer, [`crate::usage_writer`]).
+/// loop's shared-database writer, [`crate::usage_writer`]). A paid call adds its tokens and cost
+/// to both, but no turn to the requester's, which the daily limit reads.
 pub(crate) async fn turn_in(
     tx: &mut Transaction<'_, Sqlite>,
     requester: &str,
@@ -165,12 +210,14 @@ pub(crate) async fn turn_in(
     day: i64,
     turn: Turn,
 ) -> Result<()> {
-    for (scope, id) in [(REQUESTER, Some(requester)), (AGENT, agent)] {
+    let mine = i64::from(!turn.paid);
+    for (scope, id, turns) in [(REQUESTER, Some(requester), mine), (AGENT, agent, 1)] {
         let Some(id) = id else { continue };
-        sqlx::query("INSERT INTO usage_daily(scope,id,day,turns,input_tokens,output_tokens,cost_micros) VALUES(?,?,?,1,?,?,?) ON CONFLICT(scope,id,day) DO UPDATE SET turns=turns+1,input_tokens=input_tokens+excluded.input_tokens,output_tokens=output_tokens+excluded.output_tokens,cost_micros=cost_micros+excluded.cost_micros")
+        sqlx::query("INSERT INTO usage_daily(scope,id,day,turns,input_tokens,output_tokens,cost_micros) VALUES(?,?,?,?,?,?,?) ON CONFLICT(scope,id,day) DO UPDATE SET turns=turns+excluded.turns,input_tokens=input_tokens+excluded.input_tokens,output_tokens=output_tokens+excluded.output_tokens,cost_micros=cost_micros+excluded.cost_micros")
             .bind(scope)
             .bind(id)
             .bind(day)
+            .bind(turns)
             .bind(i64::try_from(turn.input_tokens).unwrap_or(i64::MAX))
             .bind(i64::try_from(turn.output_tokens).unwrap_or(i64::MAX))
             .bind(i64::try_from(turn.cost_micros).unwrap_or(i64::MAX))
@@ -1389,6 +1436,7 @@ mod tests {
             input_tokens: 10,
             output_tokens: 2,
             cost_micros: 500,
+            paid: false,
         };
         record_on(&pool, "u1", Some("a1"), 100, turn).await.unwrap();
         record_on(&pool, "u1", Some("a1"), 100, turn).await.unwrap();
@@ -1474,14 +1522,46 @@ mod tests {
     fn latest_call_numbers_and_unknown_cost() {
         let run = serde_json::json!({"usage":{"latest":{"input_tokens":7,"output_tokens":3,"cost_usd":0.0125}}});
         assert_eq!(
-            Turn::latest(&run),
+            Turn::latest(&run, true),
             Turn {
                 input_tokens: 7,
                 output_tokens: 3,
-                cost_micros: 12_500
+                cost_micros: 12_500,
+                paid: true
             }
         );
-        assert_eq!(Turn::latest(&serde_json::json!({})), Turn::default());
+        assert_eq!(Turn::latest(&serde_json::json!({}), false), Turn::default());
+    }
+
+    /// 301 calls the payer is charged for leave the requester's day empty; their tokens and cost
+    /// and the agent's own count stay.
+    #[tokio::test]
+    async fn paid_calls_do_not_count_toward_the_daily_calls() {
+        let pool = pool().await;
+        let turn = |paid| Turn {
+            input_tokens: 10,
+            output_tokens: 2,
+            cost_micros: 500,
+            paid,
+        };
+        for _ in 0..301 {
+            record_on(&pool, "u1", Some("a1"), 100, turn(true))
+                .await
+                .unwrap();
+        }
+        assert_eq!(used(&pool, REQUESTER, "u1", 100).await.unwrap(), 0);
+        assert_eq!(used(&pool, AGENT, "a1", 100).await.unwrap(), 301);
+        record_on(&pool, "u1", Some("a1"), 100, turn(false))
+            .await
+            .unwrap();
+        assert_eq!(used(&pool, REQUESTER, "u1", 100).await.unwrap(), 1);
+        let tokens: i64 = sqlx::query_scalar(
+            "SELECT input_tokens FROM usage_daily WHERE scope='requester' AND id='u1' AND day=100",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(tokens, 3_020);
     }
 
     fn party(model: &str, catalog: bool) -> RunParty {
