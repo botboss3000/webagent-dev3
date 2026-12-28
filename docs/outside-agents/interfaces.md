@@ -23,7 +23,7 @@ Section 3 of the overview. `ENG` = `crates/modules/engine/src`, `CHAT` = `crates
 | `session.outside_agent` | `{connection_id, line_id, way, name}`, set by the server when the chat is made. `connection_id` moves to the connection of the newest ask or call in that chat; the rest never changes |
 | `session.outside_origin` | the same fields, on a chat that a run with `run.outside` opened (`start_session`, `start_spawn`). Server only, no label |
 | `run.outside` | `{kind, connection_id, line_id, way, client_name, client_host, journaled?, answers?}`, server only. `kind`: `ask`, `call` (one direct call), `child` (work such a run caused: sub-agents, opened chats, sent messages, automations, runs started by a notice in an ask chat). `way` is the way of the connection, also for `child` |
-| `Connection`, `Standing` | `access.md` 4.1, with `line_id`. `Caller` = `Connection` + chat id, built in one place |
+| `Connection`, `Standing` | `access-data.md` 4.1, with `line_id`. `Caller` = `Connection` + chat id, built in one place |
 
 Level field (`crates/modules/access/src/capabilities.rs`): `outside_access: {a2a, mcp_agent, mcp_tools}`, all false, not written while all are false.
 
@@ -50,7 +50,7 @@ A missing or unreadable section means off. Goes live without a release.
 
 | Table | Database | Release | Detail |
 | --- | --- | --- | --- |
-| `outside_connections`, `outside_tokens` | `app.db` | A3 | `access.md` 4.2 |
+| `outside_connections`, `outside_tokens` | `app.db` | A3 | `access-data.md` 4.2 |
 | `handover_links`, `handover_pages` | `app.db` | H3 | `handover.md` 3.3 |
 | `outside_ask` | `app.db` | P1 | `protocols.md` 10.2 |
 | `outside_task` / `outside_callback`, `outside_delivery` (exist) | `app.db` | P4 / P7 | same |

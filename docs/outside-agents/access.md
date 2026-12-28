@@ -1,18 +1,18 @@
 ---
-status: planned
-summary: Sign-in, connections, visitors, per-level switches (outside agents, part of the plan)
-covers: crates/modules/outside_agents/src/address.rs, crates/modules/outside_agents/host/src/find.rs, crates/modules/outside_agents/host/src/icon.rs, crates/modules/outside_agents/host/src/card.rs, crates/modules/storage/src/agent_short_names.rs, web/pages/agent/identity/short-name.js, crates/modules/outside_agents/src/client.rs, crates/modules/outside_agents/src/connection.rs, crates/modules/outside_agents/src/request.rs, crates/modules/outside_agents/host/src/clients.rs, crates/modules/outside_agents/host/src/connections.rs, crates/modules/outside_agents/host/src/consent.rs, crates/modules/outside_agents/host/src/routes.rs, crates/modules/outside_agents/host/src/tokens.rs, crates/modules/outside_agents/host/src/visitor.rs, crates/modules/access/src/outside_access.rs, web/connect/*, web/pages/agent/abilities/outside-access.js
+status: current
+summary: Connections of outside agents: the steps, the check on every request, visitors, switches, limits, cancel
+covers: crates/modules/outside_agents/host/src/find.rs, crates/modules/outside_agents/host/src/icon.rs, crates/modules/outside_agents/host/src/card.rs, crates/modules/storage/src/agent_short_names.rs, web/pages/agent/identity/short-name.js, crates/modules/outside_agents/host/src/connections.rs, crates/modules/outside_agents/host/src/tokens.rs, crates/modules/outside_agents/host/src/visitor.rs, crates/modules/access/src/outside_access.rs, web/pages/agent/abilities/outside-access.js
 ---
 
-# Design, part ACCESS: signing in, connections, visitors, the credential kind and the switches
+# Design, part ACCESS: connections, visitors and the switches
 
-> **Planned.** Nothing here is live until its release is marked done in the [overview](../outside-agents.md), which wins where the two differ.
+> **Built and live**; the switch for the whole app decides whether anybody can use it. Written as the design, so some sentences still say what will be built. The [overview](../outside-agents.md) wins where the two differ.
 > Read [security.md](security.md) before changing or building any part of this.
 
-C1 to C4 are the user's corrections, listed in section 2.1 of the overview.
+Section numbers are shared by the three pages of this part, so each number exists once: 1, 5, 7 to 11 and 13 in [access.md](access.md); 2, 3 and 6 in [access-sign-in.md](access-sign-in.md); 4 and 12 in [access-data.md](access-data.md).
 
-Checked read-only against server source `9deb54c6` on 2026-12-24. Paths are relative to `/home/ar/webagent-dev3/code`.
-Nothing here is built. "P" = provisional choice; its alternative is given in one line. Short names used below:
+C1 to C4 are the user's corrections, listed in section 2.1 of the overview. "P" = provisional choice; its alternative is given in one line.
+Paths are relative to the checkout. Short names used on the three pages:
 
 - **way**: one of the three ways in: `a2a` (A2A to the agent), `mcp_agent` (MCP, ask the agent), `mcp_tools` (MCP, act as the agent).
 - **connection**: one saved record "this person (or guest) let this client use this agent through this way until this date".
@@ -57,208 +57,6 @@ behind a vendor share its addresses, and each call would need another way to be 
   `token_endpoint_auth_methods_supported`, not only `token_endpoint_auth_method`. Its shared return address needs the `iss` answer parameter.
 - ChatGPT also reads `securitySchemes` on tools. With 401 on every request that is not needed; the protocols part may add it.
 
-## 2. Addresses and answers
-
-`<origin>` comes only from `V3_PUBLIC_ORIGIN` (https), with the rule of `webagent_push::public_origin` (`crates/modules/notifications/push/src/lib.rs:22`);
-never `pages::public_origin()`, which has a built-in default. No origin: the whole feature is unavailable.
-Agent ids are already safe path parts (`valid_agent_id`, `crates/modules/access/src/lib.rs:423`).
-
-| Address | Who may call | Purpose |
-| --- | --- | --- |
-| `/mcp`, `/a/{short name}/mcp` | connection of way `mcp_agent` or `mcp_tools` | handler: protocols part |
-| `/a/{short name}/a2a` | way `a2a` | handler: protocols part |
-| `GET /.well-known/oauth-protected-resource/{*path}` | anyone | resource document |
-| `GET /.well-known/oauth-authorization-server` | anyone | sign-in server document |
-| `GET /oauth/authorize` | anyone | the static consent page |
-| `POST /oauth/token`, `/oauth/revoke`, `/oauth/register` | anyone; each proves itself | below |
-| `POST /api/v3/oauth/consent/preview` | anyone, sign-in optional | what the page shows |
-| `POST /api/v3/oauth/consent/agents` | anyone, sign-in optional | the agents to choose from at `/mcp` |
-| `POST /api/v3/oauth/consent/icon` | anyone | the picture of the app that asks |
-| `POST /api/v3/oauth/consent/visitor` | anyone, same-origin | Continue as visitor, the earlier one or a new one |
-| `POST /api/v3/oauth/consent/approve` | a person's sign-in | Allow |
-| `GET /api/v3/outside-connections`, `DELETE .../{id}` | a person's sign-in | own list, cancel |
-| `/api/v3/outside-tokens...`, `/api/v3/outside-agents/agents/{agent}/connections...` | a person's sign-in | fixed tokens, the list of one agent: [tokens.md](tokens.md) |
-
-**Resource document** (identical in form for any well-formed short name; no database read, so it reveals neither existence nor name):
-```json
-{"resource":"<origin>/a/<short name>/mcp","authorization_servers":["<origin>"],"scopes_supported":["agent"],"bearer_methods_supported":["header"]}
-```
-Other paths: 404 `{"error":"Not found"}`.
-
-**While the app-wide switch is off**: both documents, `register` and `preview` answer 404 or a plain "not available here" on the page; `token` answers 503; every address of a way answers 404, with or without a token.
-Cancel, revoke and the person's list keep working.
-
-**Sign-in server document**
-```json
-{"issuer":"<origin>","authorization_endpoint":"<origin>/oauth/authorize","token_endpoint":"<origin>/oauth/token",
- "registration_endpoint":"<origin>/oauth/register","revocation_endpoint":"<origin>/oauth/revoke",
- "response_types_supported":["code"],"response_modes_supported":["query"],"grant_types_supported":["authorization_code","refresh_token"],
- "code_challenge_methods_supported":["S256"],"token_endpoint_auth_methods_supported":["none"],
- "revocation_endpoint_auth_methods_supported":["none"],"client_id_metadata_document_supported":true,
- "authorization_response_iss_parameter_supported":true,"scopes_supported":["agent","offline_access"]}
-```
-`offline_access` appears only here, never in the 401 or resource document (MCP rule). One scope, `agent`; the agent comes from `resource` or, at `/mcp`, from the person, and so does the choice between the two MCP ways.
-
-### 2.1 Authorize request (read by the page, checked by preview)
-
-Needed: `response_type=code`, `client_id`, `redirect_uri`, `code_challenge` (43 characters), `code_challenge_method=S256`, `resource`. Optional: `state`
-(≤ 2 KB, returned unchanged), `scope` (unknown values ignored). A repeated parameter is refused. `resource` must equal one of our three
-address forms (`/mcp`, `/a/{short name}/mcp`, `/a/{short name}/a2a`) exactly; only scheme and host compare without case.
-
-`POST preview` body `{"query":"<raw query>","agent":"<short name>","way":"mcp_agent|mcp_tools"}`; `agent` (used at `/mcp` only) and `way` are optional. Answer 200:
-```json
-{"state":"choose|sign_in|ready","common":true,"request":"<sealed>","client":{"name":"Claude","host":"claude.ai","return_host":"claude.ai","loopback":false,"checked":true},
- "agent":{"name":"…","short_name":"…","description":"…","avatar_color":"…","avatar_image":"…"},"way":"mcp_agent","ways":["mcp_agent","mcp_tools"],"account":{"username":"…"},"level":"Member","administrator":false,
- "guard_on":true,"ends_at":1766600000,"deny_url":"…error=access_denied&state=…&iss=…"}
-```
-- `choose`: the address names no agent and none is chosen yet; only `client`, `common`, `deny_url` and, signed in, `account` are given. `ways`: the MCP ways open to this person; the page offers the choice when there are two and asks again with the chosen one, which gives a new `request`. A `way` that is not open is not given.
-- Signed out: `account`, `level` and `agent` are absent. Where visitors may connect, the answer also has `visitor: true`, the agent, `guard_on`, `ends_at`, a `request` without a user and, with a valid return cookie, `earlier_visitors: [{line, last_used_at}]` (the last 5 used); everywhere else it is the same as for an unknown agent. P3 adds the number of tools. A guest's browser cookie counts as signed out.
-- `guard_on`: whether the level's Tool guard is on and the agent's guard mode enforces. `earlier_visitors`: only with a valid return cookie (section 7).
-- `checked` = client document (its host is proven); false = self-registered (name and host are only claims).
-- A bad client, return address or resource is **shown on the page and never redirected to**: 400 `{"error":"…"}`. Other faults
-  (`invalid_request`, `unsupported_response_type`, missing PKCE) carry `deny_url` with that error code.
-- No access, or level switch off: 403 `{"error":"Your access to this agent does not include outside agents through this way. Ask the agent's owner to switch it on."}`
-  An unknown agent gives the same sentence.
-
-`POST agents` body `{"search":"…"}`, answer `{"agents":[{name, short_name, description, avatar_color, avatar_image, yours}]}`, at most 8 (`crates/modules/outside_agents/host/src/find.rs`). Each is checked with the live rules, so only agents with an open MCP way appear. Signed in: the person's own agents, also without a search, then, once something is typed, the ones with **Can be found by name** on that the person may use. Signed out: only those, only while they take visitors, and only from two characters on. It is counted per caller address; too many answers 429.
-
-`POST icon` body `{"query":"…"}`, answer `{"icon":"data:image/…"}` or null (`icon.rs`). Only for a client document: the server reads the picture the document names (`logo_uri`; ChatGPT has only this one), else `/apple-touch-icon.png`, `/favicon.svg` or `/favicon.ico` on the document's host, through the same guarded request as the document (public addresses only, no redirect, 200 KB), accepts PNG, JPEG, ICO, WebP and SVG by their content, and keeps it for a day. The browser never asks the other host. An app with only a claimed name gets no picture.
-
-`request` is a sealed value (`StoreCore` codec, `seal_bytes` with associated data `outside-consent:v1`, `crates/modules/storage/src/codec.rs:138`)
-holding the checked parameters, the client facts shown, the shown user id (or none) and an end 10 minutes away. So what was shown is what is approved,
-with no table to fill. `POST approve {"request":"…"}` opens it, compares its user with the signed-in one, repeats all live checks and answers `{"redirect":"https://…?code=…&state=…&iss=…"}`.
-A different signed-in user: 409 `{"error":"You are signed in as someone else now. Reload this page."}` Older than 10 minutes: 410 `{"error":"This request is too old. Reload this page."}`
-
-### 2.2 Token, revoke, register
-
-`POST /oauth/token`, form-encoded (axum `Form`, default feature, `Cargo.toml:127`).
-- `authorization_code`: `code`, `client_id`, `redirect_uri`, `code_verifier`, `resource`.
-- `refresh_token`: `refresh_token`, `client_id`, optional `resource` (must match when sent).
-- 200: `{"access_token":"waa_…","token_type":"Bearer","expires_in":3600,"refresh_token":"war_…","scope":"agent"}`.
-- 400 `{"error":"invalid_grant|invalid_request|invalid_target|unsupported_grant_type","error_description":"…"}`; 401 `invalid_client`.
-- App-wide switch off, or a storage fault: **503** `{"error":"temporarily_unavailable"}` with `Retry-After`. Never `invalid_grant`, which makes Claude discard its refresh token.
-
-`POST /oauth/revoke` (`token`): always 200. A known refresh or access token ends its connection (reason `client`).
-
-`POST /oauth/register` (JSON): accepts `client_name` (≤ 80 characters), `redirect_uris` (up to 20, 3,072 bytes together); ignores the rest. Addresses that cannot be used (section 2.3) are left out, and the answer lists the kept ones; it is refused only when none is left. So an app such as Gemini may send the addresses of all its environments at once. A refusal says why in its answer and writes one warning to the log: the kind of fault and a number, never an address or a name. 201:
-`{"client_id":"dcr.<sealed>","client_name":…,"redirect_uris":[…],"token_endpoint_auth_method":"none","grant_types":[…],"response_types":["code"]}`.
-**Stateless**: the client id is itself the sealed registration (RFC 7591 appendix A.5.2), so there is no table, no clean-up and nothing to flood.
-
-### 2.3 Client identity rules (pure functions, `rules/client.rs`)
-
-- **Return address**: exact match with the client's list. `https` with a domain, no user info, no `#`; or `http` with host `localhost`, `127.0.0.1` or `[::1]`, port ignored.
-  App-specific schemes (`something://`) are refused in v1; which clients that excludes is in section 13.
-- **Client document**: `client_id` is an https URL, port 443, domain host, with a path, no user info, `#`, `.` or `..` parts. Fetched once per preview:
-  no redirects, no proxy, address looked up once and every result public (`egress::public`, `crates/platform/src/egress.rs:90`), connection pinned to it, 5 s, 8 KB,
-  JSON whose `client_id` equals the URL. It must allow `none`. No cache: consent is rare. The page shows the URL's host.
-- The fetch (`https::read` in `/host`) shares its pinned client with `https::post`, which sends all call-backs.
-
-## 3. The consent page
-
-Files `web/connect/connect.html`, `connect.js`, `connect.css`, served by `webagent_webapp::pages::web_page` as the widget page is (`src/api/embed.rs:668`).
-It works with the present cookie and policy without loosening either:
-- **SameSite=Strict**: arriving from claude.ai sends no cookie, but the page is static; its own `fetch` is same-origin and does carry it.
-- **form-action 'self'** (`src/api/mod.rs:813`): no form is posted across; Allow is a `fetch`, then `location.assign(redirect)`.
-- `frame-ancestors 'none'` already prevents framing; no-store and `referrer-policy: same-origin` already apply.
-- **Shape**: the app's icon, a dashed arrow, the agent's picture with "by WebAgent" below it (the WebAgent logo while no agent is known), the title, then what the state needs. The page is `web/connect/view.js`; `connect.js` holds only its requests. Components page, "Connecting outside agents", runs the same view with sample agents and sends nothing (`web/admin/gallery/connect-demo.js`).
-- **Sign-in** happens on the page itself, with the form the sidebar and the chat use (`createAccountSignIn`, `web/components/account-sign-in/account-sign-in.js`). Once signed in, the same page asks the server again
-  and shows what that account may allow; it does not reload. Second step, account creation and "Forgot password?" are that form's. A signed-out person is told who asks, but not the agent's name, unless visitors may connect.
-- **After Allow** (and "Continue as visitor") the page says "You are connected as <username>" (or "as a visitor") and "Returning to <host>…", with a **Return now** button, and goes back by itself after 1.5 seconds.
-- **Choosing an agent** (`/mcp`): a search above the form. Signed in, "Your agents" are listed at once; "Continue as visitor" waits until an agent is chosen.
-- **Open registration**: the shell's `gate()` lets signed-out people through; this page does not use `gate()`.
-
-**Confirm it is you** (decided: yes): an administrator allowing any of the three ways must have shown who they are within the last 10 minutes, in this sign-in (`confirmed_recently`, `crates/modules/accounts/src/sign_in_changes.rs`). Signing in counts
-(user, 2026-12-26: no second password right after the first): the sign-in record holds `authenticated_at`, written only when somebody signs in, not when the app issues a sign-in again after a changed factor or makes one for a test or an agent's browser.
-An older sign-in needs `POST /auth/reauth` (`reauth_fresh`). Without either, `approve` answers 403 `{"error":"Confirm it is you first","reauth":true}` and the page asks for the password or a passkey. This counts only here: changes to the account itself still need `reauth`.
-
-Wording (Allow never has a remembered answer; the page never skips):
-- Title: "Connect **claude.ai** to **<agent name>**", with the proven address of the client document; the name that document claims is not shown here. "to **WebAgent**" while no agent is known or may be named.
-- Self-registered: title "Connect an app to **<agent name>**", a question mark as its icon, and the warning "We could not verify this app. It says its name is “<name>”. Continue only if you started this yourself." The lists and the chat label show name and address, with "(not checked)" for such an app.
-- Signed in, below the title: "Signed in as <username>".
-- `a2a`, `mcp_agent`: "It can send messages to this agent as you (<level>). They count toward your message allowance." "The agent runs tools for it."
-- `mcp_tools`: "It can use all the tools your level (<level>) has with this agent, as you." "It can read this agent's instructions if your level can, and your other chats with this agent."
-- Both, by the live setting: "This agent's approval mode decides what asks you first." and "Critical tools always ask you." or "The Tool guard is off for your level, so in Auto mode nothing asks you first."
-- Administrator, warning style. `mcp_tools`: "You are an administrator. This includes administrator tools." `a2a`, `mcp_agent`: "You are an administrator. By asking this agent, it can make it use administrator tools." Shown to every administrator.
-- Closing line: "You will return to <host>. It ends on <date>, and you can cancel it any time under Manage account, Connected agents. Continue only if you just started this yourself." Loopback: "to a program on this computer". Buttons **Cancel**, **Allow**.
-- Signed out, where visitors may connect: under the sign-in form and "or", **Continue as visitor**, and below it: "No account needed. <host> can send messages to this agent, within the limits for visitors, and it can open the approval links it gets for you." (`mcp_tools`: "can use the tools a visitor has with this agent"), the approval mode and Tool guard sentences, and the closing line without Manage account, which a visitor does not have.
-  In a browser that was a visitor before: **Continue as the visitor you were (last used <date>)** and **Start as a new visitor**. After a press all buttons wait for the answer.
-
-One column at phone width, 44 px controls, existing button and tap-highlight components.
-
-## 4. Data
-
-### 4.1 Types (`crates/modules/outside_agents/src`)
-```rust
-pub enum Way { A2a, McpAgent, McpTools }                        // "a2a" | "mcp_agent" | "mcp_tools"
-pub enum EndReason { Person, Client, AccountChanged, LevelRaised, TokenReuse, Expired, GuestRemoved, AddressChanged, Unused, Manager }
-pub struct Connection { id, line_id, user_id, agent_id, way, created_at, expires_at, last_used_at, unused_after, ended_at, end_reason, client: ClientFacts }
-pub struct ClientFacts { client_id, name, host, return_host, checked: bool }   // sealed
-pub enum Standing { Open(Connection), Paused(Pause), Ended(EndReason) }
-pub enum Pause { AppOff, LevelOff, NoAccess }
-```
-
-### 4.2 Tables (application database, `app.store.app_pool`; `CREATE … IF NOT EXISTS` at start, as `account_tokens`)
-```sql
-CREATE TABLE outside_connections(
-  id TEXT PRIMARY KEY, line_id TEXT NOT NULL,
-  user_id TEXT NOT NULL, agent_id TEXT NOT NULL, way TEXT NOT NULL,
-  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,      -- created_at + 30 days (a fixed token: as chosen), never updated
-  last_used_at INTEGER, ended_at INTEGER, end_reason TEXT,
-  unused_after INTEGER,                                           -- ends after this many seconds without use; added to older tables at start
-  stopped_at INTEGER,                                             -- work of an ended connection is confirmed stopped
-  client_key BLOB NOT NULL,                                       -- digest: client document address, or claimed name + return address without port
-  visitor_proof BLOB,                                             -- digest of the browser's return cookie; visitors only
-  value BLOB NOT NULL);                                           -- sealed: the address the tokens are for, ClientFacts, account generation, level id and administrator yes/no as shown on the consent page
-CREATE INDEX outside_connections_line  ON outside_connections(user_id, agent_id, way, client_key);
-CREATE INDEX outside_connections_proof ON outside_connections(visitor_proof) WHERE visitor_proof IS NOT NULL;
-CREATE INDEX outside_connections_user  ON outside_connections(user_id, ended_at, expires_at);
-CREATE INDEX outside_connections_stop  ON outside_connections(ended_at) WHERE ended_at IS NOT NULL AND stopped_at IS NULL;
-CREATE INDEX outside_connections_end   ON outside_connections(expires_at) WHERE ended_at IS NULL;
-CREATE TABLE outside_tokens(
-  token_hash BLOB PRIMARY KEY, kind TEXT NOT NULL,                -- 'code' | 'access' | 'refresh'
-  connection_id TEXT, user_id TEXT NOT NULL,                      -- connection_id is empty on an unused code
-  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, used_at INTEGER,
-  parent_hash BLOB,                                               -- the refresh token this pair came from
-  superseded_at INTEGER,                                          -- a sibling pair was used instead
-  value BLOB NOT NULL);                                           -- sealed; a code holds the whole approved request
-CREATE INDEX outside_tokens_connection ON outside_tokens(connection_id);
-CREATE INDEX outside_tokens_parent     ON outside_tokens(parent_hash) WHERE parent_hash IS NOT NULL;
-CREATE INDEX outside_tokens_user       ON outside_tokens(user_id);
-CREATE INDEX outside_tokens_end        ON outside_tokens(expires_at);
-```
-Tokens are 32 system-random bytes as hex with a prefix (`wac_` code, `waa_` access, `war_` refresh, `wat_` fixed, stored as kind `access`); only SHA-256 is stored, as in
-`crates/modules/accounts/src/account_tokens.rs:62`. At 68 characters they can never be taken for a 72-character widget token (`src/api/auth.rs:95`).
-
-Built (A3, moved in R3): `crates/modules/outside_agents/host-storage/src`: `store.rs` (tables, `end`, `pass`), `standing.rs` (`check`, `still_open`, `carried_on`),
-`work.rs` (`allowed`); and `crates/modules/outside_agents/host/src/tokens.rs` (`issue_code`, `exchange`, `refresh`, `revoke`). They take the storage handle and the time, not the whole `App`. `service` runs `schema` once and `pass` every minute.
-An ended connection's row is deleted only after `stopped_at` is set.
-
-### 4.3 State changes
-
-| From | Event | To, in one `BEGIN IMMEDIATE` transaction |
-| --- | --- | --- |
-| nothing | Allow, or Continue as visitor | code row (60 s) |
-| code unused | valid exchange | code `used_at` + `connection_id`; connection row; access and refresh rows; audit event |
-| code used | same code again | connection ended `token_reuse`; answer `invalid_grant` |
-| refresh unused | refresh | that row `used_at`; new access (≤ 1 h, ≤ connection end) and refresh (= connection end) |
-| refresh used ≤ 60 s ago, none of its new pairs refreshed yet | refresh again (lost answer) | a second new pair with the same `parent_hash`; no alarm |
-| refresh unused, a sibling with the same `parent_hash` exists | refresh | as usual, and the sibling pair gets `superseded_at`: its access token still works until its own end, at most an hour |
-| refresh with `superseded_at` | refresh | connection ended `token_reuse`; `invalid_grant`. Two holders were using one connection |
-| refresh used > 60 s ago, or one of its new pairs was refreshed since | refresh again | connection ended `token_reuse`; `invalid_grant` |
-| open | cancel, client revoke, account changed, level raised, guest removed | `ended_at`, `end_reason`; its token rows deleted (used refresh rows too: any later use is simply `invalid_grant`) |
-| open | `expires_at` passed, or unused for `unused_after` seconds | refused by time at once; the minute pass writes `expired` or `unused` |
-| nothing, or a fixed token replaced | Create a token, Replace | connection row and one access row with the connection's own end; a replaced one ends in the same transaction |
-| open | cancel by a person who manages the agent | as cancel, with the reason `manager` |
-| ended | stop confirmed | `stopped_at` |
-
-Exchange and refresh repeat steps 2-4 of section 5 first. A failed step 2 ends the connection. A paused connection may still refresh, so it survives the pause.
-The PKCE check, client id, return address and resource are compared before the transaction and the code is spent only by `UPDATE … WHERE used_at IS NULL RETURNING`.
-**Line.** The exchange looks for the newest row, ended or not, with the same `user_id`, `agent_id`, `way` and `client_key` and takes over its `line_id`; none found: a new one. For a person with an account the sign-in is the proof, so two
-computers with the same client share one line and can use each other's chats, which are that person's own. A visitor reaches the same `user_id` only through section 7.
-Ended rows are deleted 30 days after ending (a visitor's row: when its guest is deleted, so the way back stays), tokens 7 days after use or expiry, at most 500 rows a pass.
-A person may hold at most `connections_per_person` open connections, counted inside the exchange transaction ("Cancel one under Manage account, Connected agents.").
-Several connections of one client are allowed: two computers with Claude Code share one client id.
-
 ## 5. The check on every request
 
 Built with P2 as `caller(app, origin, parts, address)` (`crates/modules/outside_agents/protocols/src/caller.rs`; other places call it `outside::bearer`). Each protocol's handler calls it before it reads the body and writes the refusal in its own form. The `Origin` check of `protocols.md` section 2 is in it too. It calls one function:
@@ -293,43 +91,6 @@ the **run's dispatch before each tool call and model call** (through `outside_al
 `last_used_at` is written at most every 5 minutes per connection.
 The app's Designer agent (`docs/designer-agent.md`) is never open to an outside agent: `rights` answers as for an agent the person may not use, so nobody can allow a connection to it and an existing one pauses.
 Hidden chats (`designer_hidden`, `module_silent`) stay out of every session tool (R5): `in_scope` and `session_in_reach` in `abilities/Core/agent_management/tools/shared/orchestration.rs` answer as for an unknown id, for the app's own agents too (except the chat itself, and the sub agent of a silent chat that answers its parent), and `module_events` passes on no event of a `designer_hidden` chat, so no watch or automation follows one. Still to do with each protocol part that lists or reads chats (P1-P5).
-
-## 6. The credential kind `OutsideAgent`
-
-Added in `crates/modules/access/src/identity.rs:10`; name `outside_agent`; `Identity.agent_id` = the agent, `credential_key` = the connection id, `auth_epoch` = none.
-
-| Question | Answer | Where |
-| --- | --- | --- |
-| Accepted by any existing `/api/v3` route | no | `auth` reads cookies and 72-character widget tokens only; nothing changes |
-| Accepted on the address it was made at (`/mcp` or `/a/{short name}/…`) | yes | `outside::bearer` |
-| `restricted()`, `restricted_document()` | yes | identity.rs:44, 56 |
-| `admin_power()` (administrator HTTP routes) | no, even for an administrator | :107 |
-| Administrator **tools** in a run | yes, from the run's `live_access` principal | run part; never from this kind |
-| `may_change_settings()` | no | :119 |
-| `effective_role()` | the account's role, but administrator becomes user | :124 |
-| Test accounts | never | `kind_matches_account` :115 |
-| Guests | yes, only their own connection | step 4 above |
-| Approve, deny or stop an approval | no | `src/api/user.rs:1067`, new refusal |
-| Enter a credential | no | `crates/modules/abilities/host/vault.rs:15` |
-| Save a Git token | no | `src/api/git_hosts.rs:595`, `:629` |
-| Allow a browser site | no | `crates/modules/browser/host/browser.rs:625` |
-| Answer or dismiss a form over the app's own route | no; what its person fills in inside the outside agent comes over MCP (`protocols.md` 6.2) | `crates/modules/chat/host/api/panel_answer.rs:114` |
-| Make, list or cancel connections; create handover links for another request | no | not mounted for it |
-| Upload, download, notifications stream, billing, account | no | no route |
-
-The five handlers refuse through one line, `identity::refuse_outside(&app)?` (reads `app.identity`), answering 403
-`{"error":"Only the person can do this in the app"}`. It is a second barrier: the kind cannot reach them.
-Adding an enum value makes the compiler list every `match`; the places that compare kinds without a `match` were read (`src/api/embed.rs:1550`,
-`notifications/host/callbacks.rs:73`, `accounts/src/email.rs:34` which demands `person`) and need no change.
-
-### Route table and mounting
-
-`src/api/credential_routes.rs` gets one row for each new route: `public(...)` for `/mcp`, `/a/*`, `/oauth/*`, `/.well-known/*`, `preview`, `visitor`; `none(...)` for the rest,
-so widgets and agent browsers cannot use them. `credential_routes_tests.rs` `MOUNTS` (:11) gets the new router functions, and `route_guard_table.rs` is regenerated.
-Root `src/api/mod.rs` only merges: `outside::router()` inside `auth`;
-`outside::optional_router()` with `optional_auth::optional` as `/panel` has (:717); `outside::public_router(app)` in the outer router.
-`robots()` (`crates/modules/webapp/src/pages.rs:264`) also disallows `/a/` and `/oauth/`.
-There are no CORS headers: browser pages on other sites cannot call these addresses. `visitor` checks `Origin` itself; `approve` has the cookie, CSRF token and Origin check of `auth`.
 
 ## 7. Visitors
 
@@ -397,7 +158,7 @@ Its data is `outside_access: {addresses}` in `GET /agents/{id}/access-summary`: 
 
 ### 8.3 App-wide switch and plan rule
 `outside_agents.enabled` in `config/access/policy.json`, false at first; an administrator changes it in All Settings (`access.outside_agents.enabled`). The limits of the section are read from the same file and are not offered there;
-keys and starting values are in section 3.2 of the overview. Read by `Settings::live`; a missing or unreadable section means **off**.
+keys and starting values are in section 3 of [access-sign-in.md](access-sign-in.md).2 of the overview. Read by `Settings::live`; a missing or unreadable section means **off**.
 **Plan rule: every plan.** The card says so, and that this use counts toward the level's limits and the owner's plan.
 
 ### 8.4 Switch off
@@ -461,52 +222,6 @@ A write in progress goes to `recovery` as it does today, and is never repeated. 
 | Rollback, one release | The old release has no such addresses (404) and ignores the tables, the policy section and tokens. Forward again: connections work. A cancel is not possible meanwhile, but nothing answers either |
 | Rollback past release A1 with a switch saved on | **Unsafe**: `CapabilityLevel` refuses unknown fields, so that agent's levels would not load. Hence A1 ships alone and early, and the rollback note says: switch all ways off first |
 | Restoring an old backup | removed connections, tokens, links and pages return: the statements in `docs/restore-development.md` end them all before the start, as if the person had cancelled them, so nothing they began goes on. The minute pass stops the runs the backup held |
-
-## 12. Security rules, files and releases
-
-### 12.1 Rules and tests
-
-| Rule (docs/security-spec.md) | Upheld by | Test |
-| --- | --- | --- |
-| AUTH-1 identity only from middleware | `outside::bearer` builds it from the connection row | a request naming another user, agent or way in its body changes nothing |
-| AUTH-3 | `approve` inside `auth`; `visitor` Origin check | foreign or missing Origin and CSRF refused |
-| AUTH-7 bearer digests, capped, limited | tables, section 9 | no token text in the database file, logs or errors |
-| AUTH-8 no bearer gives administrator power | kind table | administrator's token gets 401 on every administrator route |
-| AUTH-10, ANON-6 | the outside cap per agent; shared caps | the cap refuses; app and widget caps are unchanged by outside guests; existing connection works while setups are flooded |
-| A visitor's chats never reach a stranger (C4) | `v3_outside` digest, client and guest all match | other browser, other client, other agent, deleted or upgraded guest: no earlier visitor offered, and a forged `line` is refused; one connection from three addresses is one guest |
-| AUTH-16 | connect notice | entry and mail queued once per connection |
-| ANON-1 | public route rows and inventory | `every_route_is_classified` |
-| new AUTH-19: an outside connection reaches one agent, one way, for 30 days or as long as the maker of a fixed token chose, is rechecked at each call, and can approve nothing | sections 5, 6 | below |
-
-Named tests: every kind against every route row; wrong audience for all agent and way pairs; PKCE missing, `plain`, wrong; code replay ends the connection; refresh race, 60 s and older, and both chains used afterwards; level raised, lowered and removed, account made administrator; end date never moves; each step of section 5 failing alone, on a request, a stream and `still_open`;
-unknown and real agent give byte-equal 401, resource document and preview refusal; return-address cases (port, path, user info, `#`, look-alike hosts); client document: private and mixed addresses, redirect, oversize, slow, wrong `client_id`, ChatGPT's shape with `none` only in the list;
-page tests at phone and desktop width: signed out, signed in, guest cookie, second step, self-registered, loopback, administrator, visitor, cancel. Tests set policy values themselves and never assert a live value. No test calls a vendor or needs an idle app.
-
-### 12.2 Files and crates
-
-- New `crates/modules/outside_agents` (`webagent-outside-agents`: `rules/{client,request,consent}.rs`, `store.rs`, `settings.rs`) and `crates/modules/outside_agents/host` (routers, `bearer`, `check`, `still_open`, fetch, `start`). No OAuth library: `ring`, `sha2`, `rand`, `reqwest` are already in the lock file.
-- Changed: `crates/modules/access` (`identity.rs`, `capabilities.rs`, `configuration.rs`, `repository.rs`), `access/app/src/request_limits.rs`, `accounts/src/sign_in_changes.rs`, `crates/app-runs/src/lib.rs`, the five refusing handlers, `src/api/{mod,credential_routes,route_guard_table}.rs`, `src/api/agent_members.rs`, `src/api/accounts/guest_retention.rs`, one start line in `src/app.rs`, `webapp/src/pages.rs`, workspace `Cargo.toml` and lock.
-- Web: `web/connect/*`, `web/shell/sign-in/sign-in.js`, the pages in sections 8 and 10.
-- Docs: new `docs/outside-agents.md` (status "in progress" until the last release), `docs/security-spec.md`, `docs/restore-development.md`, `docs/guest-accounts.md`.
-
-### 12.3 Releases (all invisible until the app-wide switch is turned on)
-
-The order across all parts is in section 6.
-
-| # | Contents | Finished when |
-| --- | --- | --- |
-| A1 | `outside_access` in levels, forced off for new levels; policy section and descriptors. No reader, no page | levels saved before load byte-equal; a saved switch round-trips; missing or broken section reads as off. Rollback: safe while no switch is on |
-| A2 | Kind `OutsideAgent`, `refuse_outside` in the five handlers | the kind table above passes as a test; every existing sign-in test is unchanged |
-| A3 | New crates: rules, tables, token exchange, refresh, revoke, `end`, `check`, `still_open`, minute pass. Nothing mounted | store tests pass, including the two-at-once and restart cases |
-| A4 | Public documents, `/oauth/*`, client document fetch, limits, route rows | with the switch off, all answer 404 (documents) or 503 (token); in tests with it on, a scripted client gets both documents and a client id |
-| A5 | Consent page for signed-in people, `approve`, connect notice, `bearer` on a test-only address | scripted client completes connect, call, refresh, cancel; page checked at phone and desktop width |
-| A6 | Visitors and guest clean-up | a visitor connects; the outside cap refuses; reconnecting returns the same guest and chats, another browser does not; a removed guest's connection is dead |
-| A7 | The person's list, cancel, restore step | cancel stops a running test run of that connection and leaves the person's own run going |
-| A8 | Abilities card, address block, docs current | switches save, draft and show at both widths; a level without the way gets 403 |
-
-A3-A6 are needed before the protocols part can mount its addresses; A7 needs the run part's connection id on runs. A8 is last, after the run, handover and protocols parts.
-Turning the app-wide switch on for the development app is then a settings change, followed by one real connection from Claude and one from ChatGPT.
-**Undo at any time**: turn the app-wide switch off.
 
 ## 13. Not verified
 

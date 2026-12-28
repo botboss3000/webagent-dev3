@@ -6,7 +6,7 @@ covers: crates/modules/outside_agents/src/fixed.rs, crates/modules/outside_agent
 
 # Fixed tokens and the lists of connections
 
-Most apps (Claude, ChatGPT, Gemini) need only an address: they open the connect page, where the person signs in and presses Allow ([access.md](access.md)). Some apps, such as Freebuff, have only a field for a token. For those a signed-in person makes a **fixed token** with **Create a token**. Both work side by side, at the same agent address.
+Most apps (Claude, ChatGPT, Gemini) need only an address: they open the connect page, where the person signs in and presses Allow ([access-sign-in.md](access-sign-in.md)). Some apps, such as Freebuff, have only a field for a token. For those a signed-in person makes a **fixed token** with **Create a token**. Both work side by side, at the same agent address.
 
 ## 1. What a fixed token is
 

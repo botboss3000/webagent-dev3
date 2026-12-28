@@ -66,7 +66,7 @@ Changes in existing functions:
 | `send_message` (`CHAT/api/message_admission.rs`) | done: it calls `send_message_from(.., None)`; an ask passes its connection. Then the stop words are not read; where a message would enter the follow-up queue or a shared chat's queue the answer is `Busy` and nothing is stored, also while messages of the person are held there; an outside agent its person stopped gets `Held` with the id of the waiting `continue` request, read before the message replaces paused or stopped runs of the chat and again in the transaction that would store it; while a run of the person's own is paused there the answer is `Busy`; `run.outside` (kind `ask`) is set and the model is told that an outside agent wrote. The chat label's `connection_id` moves to the connection of the newest ask in the same transaction |
 | `command` (`src/api/chat.rs`), `prepare_session_id` (`sessions.rs`, with `handover.md`'s label), `upload` (`uploads.rs`) | called, not changed here |
 | `admit_shared_message` (`crates/store-host/src/participation.rs`) | done: `admit_shared_message_on` does the same in the caller's transaction |
-| `src/api/mod.rs` | done: one `.merge(...)` line; rows in the route table (`access.md` section 6) |
+| `src/api/mod.rs` | done: one `.merge(...)` line; rows in the route table (`access-sign-in.md` section 6) |
 | `src/app.rs` | done: one line starts `service` |
 | root `Cargo.toml` | crate in `members`, `default-members` and dependencies (reserves `module:workspace`) |
 
@@ -165,7 +165,7 @@ Callers: every read of an ask, so an answer never depends on a loop; `ListTasks`
 
 | Rule | Test (in the new crate unless stated) |
 | --- | --- |
-| Token audience, kinds, cookies | `access.md`; here one test that every POST route of this router sits behind `outside::bearer`, and that the card route takes no token |
+| Token audience, kinds, cookies | `access-sign-in.md`, `access-data.md`; here one test that every POST route of this router sits behind `outside::bearer`, and that the card route takes no token |
 | Two people never see each other's asks | two real accounts, two guests that use the same client product, and two clients of one account: get, list, check, cancel, subscribe, call-back methods all answer "unknown", in the same words as for a made-up id |
 | Conversations of one connection stay apart | same message twice without `chat_id` gives two asks and two chats; the same call under two `_conversation` labels gives two runs in two chats; a link of one never shows the other's history; `_conversation` never reaches the tool or the card |
 | One connection is one guest | calls from three addresses reach the same guest; two connections of the same product get two guests |

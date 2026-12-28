@@ -151,7 +151,9 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | Document | Summary | Status |
 | --- | --- | --- |
 | [Outside agents over A2A](outside-agents/a2a.md) | The A2A 1.0 endpoint of outside agents - card, messages, states, streaming, call-backs | current |
-| [Design, part ACCESS: signing in, connections, visitors, the credential kind and the switches](outside-agents/access.md) | Sign-in, connections, visitors, per-level switches (outside agents, part of the plan) | planned |
+| [Design, part ACCESS: data, rules and tests](outside-agents/access-data.md) | Outside-agent connections in the database: types, tables, state changes, rules and their tests | current |
+| [Design, part ACCESS: signing in and the connect page](outside-agents/access-sign-in.md) | Signing in an outside agent: addresses and answers, client identity, the connect page, the credential kind | current |
+| [Design, part ACCESS: connections, visitors and the switches](outside-agents/access.md) | Connections of outside agents: the steps, the check on every request, visitors, switches, limits, cancel | current |
 | [Design: direct tool use ("act as the agent"), the run part](outside-agents/direct-tools.md) | Running the agent's tools for an outside caller (outside agents, part of the plan) | planned |
 | [Outside agents: special situations of the handover](outside-agents/handover-cases.md) | Special situations, label, files, tests and releases of the handover to the person | current |
 | [Outside agents: the link, its page, messages and Stop](outside-agents/handover-page.md) | The page behind an outside agent's link, the person's messages and Stop, and why the agent cannot answer itself | current |

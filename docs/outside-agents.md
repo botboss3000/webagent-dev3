@@ -12,7 +12,8 @@ Clients that work: [releases.md](outside-agents/releases.md), section 7.1. State
 | Document | Holds |
 | --- | --- |
 | [security.md](outside-agents/security.md) | **Read first.** Every known security issue, how the plan handles it, the stronger method where that is not enough, and what must be settled before switching on |
-| [access.md](outside-agents/access.md) | sign-in, consent page, connections, visitors, switches per level |
+| [access.md](outside-agents/access.md) | connections: the check on every request, visitors, switches per level, limits, cancel |
+| [access-sign-in.md](outside-agents/access-sign-in.md), [access-data.md](outside-agents/access-data.md) | addresses and answers of the sign-in, client identity, connect page; tables, state changes, rules and tests |
 | [tokens.md](outside-agents/tokens.md) | fixed tokens for apps without a sign-in, and the lists of connections |
 | [direct-tools.md](outside-agents/direct-tools.md) | running the agent's tools for an outside caller, with the table of every writing tool |
 | [handover.md](outside-agents/handover.md) | requests to the person and how the work goes on |
@@ -120,7 +121,7 @@ Corrections by the user (they win over everything else):
 ## 4. The parts
 
 - **Requests to the person (F1).** Section 3.5. No design file.
-- **Access.** Sign-in, consent page, connections, visitors, switches, lists: `access.md` 1-10. A run's rights are read live at each step, so ending a connection or switching off works at once. For all three ways the consent page states whether the Tool guard is on, and warns an administrator: by asking the agent, a caller reaches the same tools as by calling them.
+- **Access.** Sign-in, consent page, connections, visitors, switches, lists: `access.md`, `access-sign-in.md` and `access-data.md`, 1-10. A run's rights are read live at each step, so ending a connection or switching off works at once. For all three ways the consent page states whether the Tool guard is on, and warns an administrator: by asking the agent, a caller reaches the same tools as by calling them.
   A new visitor's browser gets the `v3_outside` cookie (32 random bytes, HttpOnly, Secure, SameSite=Strict, only its digest stored). Later the page offers "Continue as the visitor you were". Another browser is another guest: **there is never one guest for all users of a product.**
 - **Run.** Direct calls: `direct-tools.md` 4-13. Each call is one short run that starts at the tool step and can never reach a model, with three barriers in the engine. An ask and the work it causes are ordinary model runs, with the ordinary checks plus the live check of their connection. Approvals, ledger, repeat guard, recovery and limits are the app's own. Section 14 there lists every
   administrator and writing tool with what it does in Auto.
@@ -134,7 +135,7 @@ Stop, pressed by any one of them on the handover page, holds the whole connectio
 
 ## 5. Security rules and how each is proven
 
-Each is a test in the build unless stated. Full lists: `access.md` 12.1, `direct-tools.md` 13, `handover.md` 11, `protocols.md` 12.
+Each is a test in the build unless stated. Full lists: `access-data.md` 12.1, `direct-tools.md` 13, `handover.md` 11, `protocols.md` 12.
 
 | Rule | Proof |
 | --- | --- |

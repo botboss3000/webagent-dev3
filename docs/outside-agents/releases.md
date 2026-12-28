@@ -116,7 +116,7 @@ Answered by the user on 2026-12-24, or decided by the planning session and shown
 | 7 | Waiting visitor asks fill the owner's runs at once, outside guests the 30-day people limit | Fixed. A waiting ask gives its slot back; outside guests take no people place: 2.2 row 12, H1, A6 |
 | 8 | One message buys up to 3,600 direct calls | Fixed. A burst also ends at the step limit: 3.2, question 6 |
 | 9 | The visitor link can be used to collect a stranger's credential | Fixed with a warning above the field; question 8, risk 10 |
-| 10 | A client document may call itself "Claude" without a warning | Fixed. The proven address leads, the sentence is on every page: risk 6, `access.md` 3 |
+| 10 | A client document may call itself "Claude" without a warning | Fixed. The proven address leads, the sentence is on every page: risk 6, `access-sign-in.md` 3 |
 | 11 | A stolen refresh token used within 60 seconds gives a second, unseen chain | Fixed. The other chain is retired and its use ends the connection: A3, risk 13 |
 | 12 | Waiting asks hold shared slots; the "runs at once - 1" rule limits a number that no longer exists | Fixed, rule dropped: `account_run_limit` serves test accounts only (`crates/modules/access/src/authority.rs:317`) |
 | 13 | No release implements the live check for asks | Fixed. New release R3, rules by kind |
