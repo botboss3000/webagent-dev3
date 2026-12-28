@@ -60,6 +60,13 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
   (shared helpers in `fixtures_tests.rs`), never appended to `src/runtime_tests.rs`.
 - Keep the top-level package thin and crates small (under about 10k non-test
   lines, independent of each other): `rust_quality` "Crate layout".
+- The product's name, addresses and logos live only in `brand/`, because the name will change
+  (`docs/branding.md`). In anything a person or a model reads, write "the app" or "this app" where
+  the name adds nothing; where it is needed, read it: `webagent_configuration::brand` on the server,
+  `shared-assets/brand/brand.js` on pages. Never put the name in a new file name, setting key,
+  database field, identifier or logo file; call the app's own parts `appcore` there. A release that
+  types the name or an address on a new line is refused, naming the line; a text that must keep it
+  goes into `brand/typed-names.json` with its reason.
 - Preserve other writers' changes and all runtime data.
 - Any change to access, identity, background work, storage, run limits or
   dependencies also follows `docs/build-protocol.md` (the unified plan's rules).

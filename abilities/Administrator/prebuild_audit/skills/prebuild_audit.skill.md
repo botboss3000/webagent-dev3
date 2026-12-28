@@ -89,6 +89,22 @@ A change to files under `web/` that adds or restyles something on screen is chec
 
 Report all component faults of one change in one finding.
 
+## Checking the brand
+
+The product's name, web addresses and logos live only in `brand/` (`docs/branding.md`), because the
+name will change. The broker already refuses a new line that types the name or an address; look for
+what it cannot see:
+
+- **Holds the release** (harm `broken behaviour`, `proven`): the change makes a shown name, address or
+  logo that came from `brand/` a fixed copy, or adds an exception to `brand/typed-names.json` for a
+  text that could read `brand/` instead. Name the added line and what it should read.
+- **A follow-up** (harm `none`): the name in a new file name, setting key, database field or
+  identifier; the name split up or misspelled so the check misses it; a new logo outside `brand/`.
+- **No finding**: the existing internal `webagent` names of crates, containers, folders and packages,
+  also when the change moves or uses them; comments, tests and `docs/`.
+
+Report all brand faults of one change in one finding.
+
 ## Harm and confidence
 
 Each required change names its `harm`:
