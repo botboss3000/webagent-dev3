@@ -714,10 +714,12 @@ async function waitFor(tab, args, rules, overlay) {
   let dialogAtStart;
   for (;;) {
     await refuseIfTaken();
-    const here = await guard(tab.id, 'wait_for', rules);
+    await guard(tab.id, 'wait_for', rules);
     const doc = await driver.documentId(tab.id).catch(() => undefined);
     if (from !== undefined && doc !== undefined && doc !== from) {
-      return {...await page(tab.id, rules), met: false, navigated: here.url, waited_ms: Date.now() - start,
+      // Where it went is in the page fields (an address off the list shows only its host); the
+      // tab's address read before the change may still be the page left.
+      return {...await page(tab.id, rules), met: false, navigated: true, waited_ms: Date.now() - start,
         note: 'The tab moved to another page while waiting; read it to see where it is'};
     }
     const dialogs = await answeredDialogs(tab.id, rules);

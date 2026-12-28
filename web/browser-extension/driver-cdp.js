@@ -352,9 +352,30 @@ async function read(tabId, {peek = false} = {}) {
   const walkFrame = async (frameId, depth) => {
     const {nodes} = await cdp(tabId, 'Accessibility.getFullAXTree', frameId ? {frameId} : {});
     const byId = new Map(nodes.map(node => [node.nodeId, node]));
+    // Chrome leaves "uninteresting" elements (a bare <p> or <span>) out of this tree and keeps only
+    // their text, so a clickable or cover leaf drawn that way is found by its text nodes instead
+    // and listed once, in place of its first text (top document only, as marked() is).
+    const owners = new Map(), listed = new Set();
+    if (!frameId) {
+      const have = new Set(nodes.map(node => node.backendDOMNodeId));
+      for (const id of [...clickable.keys(), ...maybe.keys()]) {
+        if (have.has(id)) continue;
+        const {node: element} = await cdp(tabId, 'DOM.describeNode', {backendNodeId: id, depth: -1}).catch(() => ({}));
+        const texts = [];
+        const collect = item => { if (item.nodeType === 3) texts.push(item.backendNodeId); (item.children || []).forEach(collect); };
+        if (element) collect(element);
+        for (const text of texts) owners.set(text, id);
+      }
+    }
     const walk = async (node, depth) => {
       if (!node || depth > 200 || (overlayNode != null && node.backendDOMNodeId === overlayNode)) return;
       if (skip != null && node.backendDOMNodeId === skip) return;
+      const owner = owners.get(node.backendDOMNodeId);
+      if (owner != null) {
+        if (listed.has(owner)) return;
+        listed.add(owner);
+        node = {backendDOMNodeId: owner};
+      }
       if (maybe.has(node.backendDOMNodeId)) {
         const label = maybe.get(node.backendDOMNodeId);
         names.set(node.backendDOMNodeId, `may be clickable "${label}"`);

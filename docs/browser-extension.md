@@ -129,8 +129,12 @@ download's files; the install page and `build.mjs` pack the same bytes.
   a click on the outer one follows the inner-control rule of clicks (a free point of it, never one
   where the inner one would be pressed). Click handlers a page adds in its own script are invisible to
   the extension; the pointer cursor is the sign such pages give. Chrome fetches these elements with
-  `Runtime.evaluate` only (no new debugger command) and lets go of them after each read. A list of
-  options (`listbox`) lists its options as well.
+  `Runtime.evaluate` only (no new debugger command) and lets go of them after each read. Chrome leaves
+  "uninteresting" elements (a bare `<p>` or `<span>` whose handler a script added, such as a pop-up's
+  Close) out of its accessibility tree and keeps only their text; since 0.11.1 such a clickable or
+  cover leaf is found by its text nodes (`DOM.describeNode`) and listed once, with its ref, in place
+  of its text. This works in the top document only, as the clickables are found there; in a frame
+  such an element is still read as plain text. A list of options (`listbox`) lists its options as well.
 - While a modal dialog is open, a read lists only the dialog and ends with a line saying the rest of
   the page is hidden behind it until it closes (`modal()` in `probe.js`). A `<dialog>` opened with
   `showModal()` counts as is. An `aria-modal=true` element counts only when it is really on top:
@@ -229,7 +233,7 @@ extension reads, sends or keeps something new.
   control of the latest read does (`ref`); `gone: true` waits for it to go. Exactly
   one of `text` and `ref`; `timeout_ms` 5000 by default, 15000 at most, checked every 300 ms. Frames
   whose site is not allowed are left out as in a read, so their text never satisfies the wait. It
-  returns `met: true` with the tab; a navigation (`navigated`) or a page dialog (`dialogs`) ends it
+  returns `met: true` with the tab; a navigation (`navigated: true`, the result's tab fields showing where it went) or a page dialog (`dialogs`) ends it
   with `met: false` and that fact, and so does a modal dialog that opens over the page while waiting
   for something to go (`dialog_opened`: what is behind it only looks gone), unless the thing is
   still shown in the dialog; a take-over refuses it; running out of time is a refusal naming
