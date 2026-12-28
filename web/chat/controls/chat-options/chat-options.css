@@ -10,11 +10,12 @@
 
 .chat-options-panel {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   padding: 4px;
   -webkit-tap-highlight-color: transparent;
 }
 
-.chat-options-view { display: grid; gap: 2px; min-width: 0; }
+.chat-options-view { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px; min-width: 0; }
 
 .chat-options-row,
 .chat-options-back,
@@ -28,25 +29,27 @@
   -webkit-tap-highlight-color: transparent;
 }
 
-/* One panel row: icon, label, the current value and a chevron when it opens a list. */
+/* One panel row: icon, label, the current value and a chevron when it opens a list. Rows stay
+   inside the panel; long labels and values wrap instead of being clipped at the panel's edge. */
 .chat-options-row {
   display: flex;
   align-items: center;
   gap: 10px;
   width: 100%;
+  min-width: 0;
+  max-width: 100%;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 4px 10px;
   border-radius: var(--ap-radius-inner, 10px);
   text-align: left;
 }
 .chat-options-row-icon { display: grid; place-items: center; flex: none; width: 20px; color: var(--fg-2); }
-.chat-options-row-label { flex: 1; min-width: 0; font-weight: 500; }
+.chat-options-row-label { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; }
 .chat-options-row-value {
   min-width: 0;
   max-width: 55%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-align: right;
+  overflow-wrap: anywhere;
   color: var(--fg-3);
   font-size: 0.9em;
 }
@@ -154,7 +157,7 @@
 }
 .chat-options-sheet .chat-options-panel { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0 8px 8px; }
 .chat-options-sheet .chat-options-view { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 2px; }
-.chat-options-sheet .chat-options-row { min-height: 48px; padding: 0 12px; }
+.chat-options-sheet .chat-options-row { min-height: 48px; padding: 4px 12px; }
 .chat-options-sheet .chat-options-row-value { max-width: 50%; }
 
 /* Drilled in, the list and the panels use the sheet's height, not the popover's caps. */
