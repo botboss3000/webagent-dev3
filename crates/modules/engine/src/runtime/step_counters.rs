@@ -159,7 +159,7 @@ pub fn run_save_snapshot() -> Value {
 pub enum Part {
     /// Reading the run.
     RunRead,
-    /// Participation, catalog, steering, model preference, live access and model grant, agent
+    /// Chat, catalog, steering, model preference, live access and model grant, agent
     /// storage and shutoff.
     Checks,
     /// The step's access inputs (`call_context`) and the workflow policy.

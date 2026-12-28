@@ -51,7 +51,7 @@ other writer of these tables or a `DROP TRIGGER rev_*`):
 | agent | (`agent_instance`, `agent_epoch`) | agent database | triggers on `agents` (metadata: owner, levels, modes, abilities, permissions; status, model), `agent_memberships`, `agent_connections`, and the `main_chat` document |
 | session_mode | `session_revisions.mode` | account database | triggers on `docs` keys `session_mode:<sid>` |
 | session_abilities | `session_revisions.abilities` | account database | triggers on `docs` keys `session_ability_state:<sid>` |
-| header | the session's status, agent and participation, in plain values | account database `session_header`, kept beside `session_revisions.record` | re-read (one decryption) whenever `record` moved; `record` moves with every write of `session:<sid>` |
+| header | the session's status and agent, in plain values | account database `session_access`, kept beside `session_revisions.record` | re-read (one decryption) whenever `record` moved; `record` moves with every write of `session:<sid>` |
 | participant | whether a `shared_participants` row exists for (session, caller) | `app.db` | plain row read, no counter |
 | model_catalog | `plain_revisions` `model_catalog` | `app.db` | triggers on `docs` key `model_selection:catalog:v1` |
 | platform | `plain_revisions` `platform_catalog` | `app.db` | triggers on `docs` keys `platform_catalog:v1` and `platform_credential:v1:*` |
@@ -132,7 +132,7 @@ disagreements; counts since R1 on development, read 12-02 7:41AM): model_catalog
 Disagreements: 0 in every kind. Callers seen: administrator and member (one guest check).
 
 **Why three parts cannot be reached through the API.** Header: every writer of the session's
-status, agent or participation (archive, agent change) stops or cancels the
+status or agent (archive, agent change) stops or cancels the
 session's runs itself before any check sees the change. Participant: no writer was found that
 removes the running caller's own participant row without stopping its run. Platform:
 development has one platform catalog in ordinary use, and a publication there cannot be undone;
@@ -140,7 +140,7 @@ the tester has none, and a publication would leave the tester changed.
 
 **Proposed test hook** (`access-switch-r1.md` section 5.6, not built): an engine feature
 `shadow-test-hook`, compiled only into tests, adds a pause point at the start of each check's
-recomputation; a root test pauses a scripted run there, writes the header, participation or
+recomputation; a root test pauses a scripted run there, writes the header or
 participant row through a second store handle, and expects `Changed` with effect; a control with
 the part's trigger dropped expects a counted `Disagreement`.
 

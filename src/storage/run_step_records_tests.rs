@@ -15,11 +15,7 @@ async fn fixture() -> (tempfile::TempDir, Store, Store) {
     let loop_store = Store::open(root.path()).await.unwrap();
     let api_store = Store::open(root.path()).await.unwrap();
     loop_store
-        .put(
-            "session:s",
-            &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"revision":1,"generation":1}}),
-        )
+        .put("session:s", &json!({"id":"s","agent_id":"shared_default"}))
         .await
         .unwrap();
     (root, loop_store, api_store)
@@ -27,7 +23,7 @@ async fn fixture() -> (tempfile::TempDir, Store, Store) {
 
 fn queued_run(id: &str) -> Value {
     json!({"id":id,"session_id":"s","agent_id":"shared_default","status":"queued",
-        "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
+        "run_revision":0,"lease_epoch":0,"generation":"fixture",
         "updated_at":1000,
         "input":[{"type":"message","role":"user","content":"first"}]})
 }
@@ -300,8 +296,7 @@ async fn a_late_save_writes_no_list_for_a_deleted_chat() {
     for (key, value) in [
         (
             "session:s".to_owned(),
-            Some(json!({"id":"s","status":"deleted",
-                "participation":{"revision":1,"generation":1}})),
+            Some(json!({"id":"s","status":"deleted"})),
         ),
         (record_key("s"), None),
     ] {
@@ -323,10 +318,10 @@ async fn a_late_save_writes_no_list_for_a_deleted_chat() {
     assert!(store.get(&record_key("s")).await.unwrap().is_none());
 }
 
-/// T5: with the second session check gone, an archived session and a removed participant
-/// are still refused by the save, and an active participating session saves.
+/// T5: with the second session check gone, an archived session and one without a record
+/// are still refused by the save, and an active session saves.
 #[tokio::test]
-async fn the_single_session_check_still_refuses_archived_and_removed() {
+async fn the_single_session_check_still_refuses_archived_and_missing() {
     let (_root, store, api_store) = fixture().await;
     let mut run = queued_run("a");
     store
@@ -339,19 +334,19 @@ async fn the_single_session_check_still_refuses_archived_and_removed() {
         .await
         .unwrap();
 
-    // The other process takes the agent out of the conversation.
-    let mut session = api_store.get("session:s").await.unwrap().unwrap();
-    session["participation"] = json!({"revision":2,"generation":2});
-    api_store.put("session:s", &session).await.unwrap();
-    let mut removed = run.clone();
-    removed["phase"] = json!("after removal");
-    let refused = store.save_run(&mut removed, "run_status", &json!({})).await;
-    assert!(refused.is_err(), "removed participant refused");
+    // The conversation's record is gone.
+    let session = api_store.get("session:s").await.unwrap().unwrap();
+    sqlx::query("DELETE FROM docs WHERE key='session:s'")
+        .execute(&api_store.pool)
+        .await
+        .unwrap();
+    let mut late = run.clone();
+    late["phase"] = json!("after removal");
+    let refused = store.save_run(&mut late, "run_status", &json!({})).await;
+    assert!(refused.is_err(), "a run of a missing chat is refused");
 
-    // Taken back in (a new participation generation), the run that carries it saves.
-    session["participation"] = json!({"revision":3,"generation":3});
+    // With the record there again it saves.
     api_store.put("session:s", &session).await.unwrap();
-    run["participation_generation"] = json!(3);
     store
         .save_run(&mut run, "run_status", &json!({}))
         .await

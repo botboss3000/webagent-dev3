@@ -91,7 +91,7 @@ mod tests {
                 .unwrap();
             store.put("message_meta:user:r1",&json!({"author_id":"alice","author_name":"Alice","context_eligible":false,"queued":queued})).await.unwrap();
             let selected = request(&store, "assistant:r2", "fork-excluded").await;
-            let child = json!({"id":"excluded-child","agent_id":"shared_default","title":"Fork","participation":{"revision":0,"generation":0}});
+            let child = json!({"id":"excluded-child","agent_id":"shared_default","title":"Fork"});
             saved(
                 store
                     .conversation_history("s", &selected, Some((child, json!({}), 100)))

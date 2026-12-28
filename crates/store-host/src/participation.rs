@@ -32,7 +32,6 @@ pub fn note_admission_database_error(error: &anyhow::Error) {
     }
 }
 
-use webagent_chat::shared::participation_state as state;
 /// The first chat row `person` sees in `sid`: 0 for the whole chat, past every row when their
 /// record cannot be read. The owner sees all of it and costs no read.
 pub(crate) async fn first_seq(store: &Store, sid: &str, person: &str) -> Result<i64> {
@@ -113,7 +112,6 @@ pub trait ParticipationStoreExt {
         kind: &str,
         message: &Value,
         docs: Vec<(String, Value)>,
-        current: &Value,
     ) -> Result<()>;
     async fn queued_sessions(&self) -> Result<Vec<String>>;
     async fn dispatch_work_pending(&self) -> Result<bool>;
@@ -144,9 +142,9 @@ pub trait ParticipationStoreExt {
         person: &str,
     ) -> Result<Value>;
     async fn model_search_hit_allowed(&self, hit: &Value) -> Result<bool>;
-    async fn participation_state(&self, sid: &str) -> Result<Value>;
-    async fn participation_allows_run(&self, run: &Value) -> Result<bool>;
-    async fn require_participation(
+    /// Whether the chat of `run` still has a record.
+    async fn run_chat_exists(&self, run: &Value) -> Result<bool>;
+    async fn require_chat(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         run: &Value,
@@ -276,7 +274,6 @@ impl ParticipationStoreExt for Store {
             .fetch_one(&mut **tx)
             .await?;
         let mut session = self.unseal(&raw)?;
-        let current = state(&session);
         let rid = message["run_id"]
             .as_str()
             .ok_or_else(|| anyhow!("Message id missing"))?;
@@ -297,12 +294,6 @@ impl ParticipationStoreExt for Store {
                 }
                 return Ok(saved["result"].clone());
             }
-        }
-        if message["participation_generation"]
-            .as_u64()
-            .is_some_and(|generation| generation != current["generation"].as_u64().unwrap_or(0))
-        {
-            return Err(anyhow!("Participation revision changed"));
         }
         // PANEL ANSWER (admission-lock design G5): an answered panel written with this
         // message is checked again under this transaction's write lock. If anything changed it
@@ -432,14 +423,14 @@ impl ParticipationStoreExt for Store {
             if queue.len() >= 256 {
                 return Err(anyhow!("Message queue is full"));
             }
-            queue.push(json!({"docs":retained,"message":message,"kind":kind,"generation":current["generation"].as_u64().unwrap_or(0)}));
+            queue.push(json!({"docs":retained,"message":message,"kind":kind}));
             session["queue_revision"] = json!(session["queue_revision"].as_u64().unwrap_or(0) + 1);
             self.write_document(tx, &format!("session:{sid}"), &session)
                 .await?;
             self.write_document(tx, &format!("{QUEUED}{sid}"), &json!({}))
                 .await?;
         } else if eligible {
-            self.activate_message(tx, sid, kind, message, retained, &current)
+            self.activate_message(tx, sid, kind, message, retained)
                 .await?;
         }
         Ok(result)
@@ -451,7 +442,6 @@ impl ParticipationStoreExt for Store {
         kind: &str,
         message: &Value,
         docs: Vec<(String, Value)>,
-        current: &Value,
     ) -> Result<()> {
         if let Some((_, run)) = docs.iter().find(|(key, _)| key.starts_with("run:")) {
             self.reserve_requester_run(run).await?;
@@ -470,14 +460,10 @@ impl ParticipationStoreExt for Store {
             .ok_or_else(|| anyhow!("Message id missing"))?;
         for (key, mut value) in docs {
             if key.starts_with("run:") {
-                value["participation_generation"] = current["generation"].clone();
                 value["run_revision"] = json!(1);
                 self.write_document(tx, &key, &value).await?;
                 self.index_run(tx, &value).await?;
             } else {
-                if key.starts_with("manager_review:") {
-                    value["run"]["participation_generation"] = current["generation"].clone();
-                }
                 self.write_document(tx, &key, &value).await?;
             }
         }
@@ -719,31 +705,18 @@ impl ParticipationStoreExt for Store {
         self.model_message_allowed(sid, &rid, self.current_user_id())
             .await
     }
-    async fn participation_state(&self, sid: &str) -> Result<Value> {
-        Ok(state(
-            &self
-                .get(&format!("session:{sid}"))
-                .await?
-                .ok_or_else(|| anyhow!("Session not found"))?,
-        ))
+    async fn run_chat_exists(&self, run: &Value) -> Result<bool> {
+        let sid = run["session_id"]
+            .as_str()
+            .ok_or_else(|| anyhow!("Run session missing"))?;
+        Ok(self.get(&format!("session:{sid}")).await?.is_some())
     }
-    async fn participation_allows_run(&self, run: &Value) -> Result<bool> {
-        let current = self
-            .participation_state(
-                run["session_id"]
-                    .as_str()
-                    .ok_or_else(|| anyhow!("Run session missing"))?,
-            )
-            .await?;
-        Ok(current["generation"].as_u64().unwrap_or(0)
-            == run["participation_generation"].as_u64().unwrap_or(0))
-    }
-    async fn require_participation(
+    async fn require_chat(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         run: &Value,
     ) -> Result<()> {
-        webagent_chat::shared::require_participation_in(self, tx, run).await
+        webagent_chat::shared::require_chat_in(self, tx, run).await
     }
     /// Admit one message in the chat owner's account database. A database error from it is
     /// logged with that database kind and returned unchanged (long chat fault, 12-02: two
@@ -791,7 +764,6 @@ impl ParticipationStoreExt for Store {
                 tx.commit().await?;
                 continue;
             }
-            let current = state(&latest);
             let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM run_index WHERE session_id=? AND status NOT IN ('completed','cancelled','failed','parked')").bind(sid).fetch_one(&mut *tx).await?;
             let pending: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM docs WHERE key=?")
                 .bind(format!("manager_pending:{sid}"))
@@ -847,9 +819,7 @@ impl ParticipationStoreExt for Store {
                     .await?;
                 self.forget_task_request(&mut tx, sid, &format!("user:{rid}"))
                     .await?;
-            } else if item["generation"].as_u64().unwrap_or(0)
-                == current["generation"].as_u64().unwrap_or(0)
-            {
+            } else {
                 let docs: Vec<(String, Value)> = serde_json::from_value(item["docs"].clone())?;
                 let activation = self
                     .activate_message(
@@ -858,7 +828,6 @@ impl ParticipationStoreExt for Store {
                         item["kind"].as_str().unwrap_or("message"),
                         &item["message"],
                         docs,
-                        &current,
                     )
                     .await;
                 if activation

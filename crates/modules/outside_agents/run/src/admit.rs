@@ -403,11 +403,9 @@ async fn admitted(
     let Some(session) = store.get(&key("session", wish.chat)).await? else {
         return Ok(None);
     };
-    let participation = store.participation_state(wish.chat).await?;
     if session["status"] != "active" || webagent_storage::revisions::unlisted(&session) {
         return Ok(None);
     }
-    run["participation_generation"] = participation["generation"].clone();
     // The connection, both switches, the level, the agent and the label of the chat.
     if !allowed(store, &from.user_id, run, &session, time).await? {
         return Ok(None);

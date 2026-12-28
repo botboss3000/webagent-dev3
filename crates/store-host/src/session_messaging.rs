@@ -133,7 +133,7 @@ impl SessionMessagingStoreExt for Store {
         {
             bail!("Sender execution changed");
         }
-        self.require_participation(&mut tx, run).await?;
+        self.require_chat(&mut tx, run).await?;
         self.followup_lease_guard(&mut tx, run, &current).await?;
         let target = entry["session_id"].as_str().unwrap();
         if !created.is_null() {

@@ -157,7 +157,7 @@ pub trait ChatAuthority<S>: Clone + Send + Sync + 'static {
         std::future::ready(Ok(false))
     }
 
-    fn participation_allows_run<'a>(
+    fn run_chat_exists<'a>(
         &'a self,
         store: &'a S,
         run: &'a Value,

@@ -33,7 +33,7 @@ remembered state become bounded untrusted evidence, never approval authority.
 
 User-owned module_state documents are always sealed. Atomic occurrence receipts
 commit with ordinary message/run/manager admission. Module generation, effective
-access, policy, participation and quota fences apply to new and recovered work.
+access, policy, chat and quota fences apply to new and recovered work.
 Package lifetime leases protect in-flight dispatch from administrative removal.
 
 Disable and uninstall withdraw new work. Definitions and receipts are retained.

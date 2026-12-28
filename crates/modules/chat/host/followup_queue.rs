@@ -159,7 +159,7 @@ async fn review_entry(app: App, s: String, e: Value) -> Result<()> {
     {
         return Ok(());
     }
-    if !app.store.participation_allows_run(&e["template"]).await? {
+    if !app.store.run_chat_exists(&e["template"]).await? {
         return Ok(());
     }
     let mut quota = e["template"].clone();

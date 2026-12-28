@@ -51,6 +51,5 @@ mod participation_tests {
             saved["auto_naming"]["requester_user_id"],
             app.store.current_user_id()
         );
-        assert_eq!(saved["auto_naming"]["participation_generation"], 0);
     }
 }

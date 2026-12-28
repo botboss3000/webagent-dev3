@@ -208,7 +208,7 @@ impl ChatEffects for Fixture {
         }
         Ok(())
     }
-    async fn require_participation<'a, 'c>(
+    async fn require_chat<'a, 'c>(
         &'a self,
         _: &'a mut Transaction<'c, Sqlite>,
         _: &'a Value,

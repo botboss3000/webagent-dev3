@@ -87,10 +87,7 @@ mod tests {
             ),
             ("f-silent", json!({"module_silent":true})),
             ("g-child", json!({"parent_session_id":"d-named"})),
-            (
-                "h-shared",
-                json!({"participation":{"revision":1,"generation":2}}),
-            ),
+            ("h-plain", json!({})),
             ("i-other-agent", json!({"agent_id":"agent-b"})),
             ("j-to-archive", json!({})),
             ("k-to-delete", json!({})),
@@ -550,19 +547,16 @@ mod tests {
     }
 
     /// B6: a kept decrypted session record is never used after another process changed it:
-    /// the archive and a participation change made by a second store are noticed by the next
-    /// read, by the active-session check inside a write transaction and by the run's
-    /// participation check, exactly as without the copy.
+    /// a removed record and the archive made by a second store are noticed by the next read, by
+    /// the run's chat check and by the active-session check inside a write transaction, exactly
+    /// as without the copy.
     #[tokio::test]
-    async fn kept_session_records_notice_another_process_archive_and_share() {
+    async fn kept_session_records_notice_another_process_archive_and_removal() {
         let root = tempfile::tempdir().unwrap();
         let loop_store = Store::open(root.path()).await.unwrap();
         let api_store = Store::open(root.path()).await.unwrap();
         loop_store
-            .put(
-                "session:s",
-                &json!({"id":"s","participation":{"revision":1,"generation":1}}),
-            )
+            .put("session:s", &json!({"id":"s"}))
             .await
             .unwrap();
         // Read twice: the second read is answered from the kept copy.
@@ -572,28 +566,29 @@ mod tests {
                 "active"
             );
         }
-        let run = json!({"id":"r","session_id":"s","participation_generation":1});
+        let run = json!({"id":"r","session_id":"s"});
         let mut tx = loop_store.pool.begin().await.unwrap();
-        webagent_chat::shared::require_participation_in(&loop_store, &mut tx, &run)
+        webagent_chat::shared::require_chat_in(&loop_store, &mut tx, &run)
             .await
             .unwrap();
         tx.rollback().await.unwrap();
-        // The other process changes participation (a share takes the agent out).
-        api_store
-            .put(
-                "session:s",
-                &json!({"id":"s","participation":{"revision":2,"generation":2}}),
-            )
+        // The other process removes the record.
+        sqlx::query("DELETE FROM docs WHERE key='session:s'")
+            .execute(&api_store.pool)
             .await
             .unwrap();
         let mut tx = loop_store.pool.begin().await.unwrap();
         assert!(
-            webagent_chat::shared::require_participation_in(&loop_store, &mut tx, &run)
+            webagent_chat::shared::require_chat_in(&loop_store, &mut tx, &run)
                 .await
                 .is_err()
         );
         tx.rollback().await.unwrap();
-        // Then archives it.
+        // Then writes it again and archives it.
+        api_store
+            .put("session:s", &json!({"id":"s"}))
+            .await
+            .unwrap();
         api_store
             .lifecycle_session("s", &lifecycle("archive", 0), false)
             .await

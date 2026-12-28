@@ -159,7 +159,7 @@ revisioned grant. receipt:agent_message: binds sender run/call identity and exac
 arguments; receipt:messaging_route: binds revocation request identity and revision.
 
 messaging_commit serializes admission with a SQLite writer reservation, validates
-sender generation/revision/participation/lease, inserts any new session documents,
+sender generation/revision/chat/lease, inserts any new session documents,
 creation event and notification, recipient bubble, queue entry, optional route and
 receipt in one transaction. A failed initial message leaves no orphan new session.
 An identical successful retry returns the original receipt before capacity checks;

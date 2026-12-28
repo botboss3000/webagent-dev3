@@ -1,5 +1,5 @@
 //! Durable follow-up queue records, validation, projection and user-plane SQL helpers.
-use crate::{session::require_active_session, shared::require_participation_in, RecordCodec};
+use crate::{session::require_active_session, shared::require_chat_in, RecordCodec};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use sqlx::{Sqlite, Transaction};
@@ -160,12 +160,7 @@ pub async fn legacy_followup_fence<C: RecordCodec>(
     {
         return Err(anyhow!("Private followup session mismatch"));
     }
-    let mut fence = template.clone();
-    if !fence.is_object() {
-        fence = json!({});
-    }
-    fence["session_id"] = json!(sid);
-    require_participation_in(codec, t, &fence).await
+    require_chat_in(codec, t, &json!({"session_id":sid})).await
 }
 
 pub fn legacy_message_meta_doc(

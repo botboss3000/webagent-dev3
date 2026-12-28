@@ -181,16 +181,16 @@ impl<
             if requested.as_ref().is_some_and(|value| !value.is_string()) {
                 return Ok(json!({"status":"denied","output":"Invalid execution mode"}));
             }
-            // LONG-RUN S1: looked at only (participation), so the shared kept copy.
+            // LONG-RUN S1: looked at only (chat), so the shared kept copy.
             let run = crate::send_future(app.run_fields(&run_id))
                 .await
                 .context(failure::Step::RunRecord)?;
-            if !crate::send_future(app.chat.participation_allows_run(app.store.records(), &run))
+            if !crate::send_future(app.chat.run_chat_exists(app.store.records(), &run))
                 .await
                 .context(failure::Step::Authorization)?
             {
                 return Ok(
-                    json!({"status":"denied","output":"The chat changed since this run started"}),
+                    json!({"status":"denied","output":"The chat of this run no longer exists"}),
                 );
             }
             // A direct call of an outside agent answers with its result, never a start notice.
@@ -582,14 +582,10 @@ impl<
         let authorized = match background {
             Some(authorized) => authorized,
             None => {
-                // LONG-RUN S1: looked at only (participation, pending call, binding), so the
+                // LONG-RUN S1: looked at only (chat, pending call, binding), so the
                 // shared kept copy; the counter is read now as before.
                 let run = app.run_fields(run_id).await?;
-                if !app
-                    .chat
-                    .participation_allows_run(app.store.records(), &run)
-                    .await?
-                {
+                if !app.chat.run_chat_exists(app.store.records(), &run).await? {
                     return Ok(false);
                 }
                 if let Some(pending) = crate::runtime::batch::pending_call(&run, pending_id) {

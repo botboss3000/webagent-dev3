@@ -454,7 +454,7 @@ API and loop; current policy and renewable host leases govern execution.
 Interrupted workloads retain charged reservations and never replay. Profiling
 outputs remain untrusted evidence rather than instructions.
 
-## Shared conversations and participation
+## Shared conversations
 Who may do what in such a chat is in [shared-conversations.md](shared-conversations.md).
 
 The application plane owns shared session directory, participants, hashed
@@ -464,8 +464,8 @@ session record. Reservations atomically enforce account run ceilings across cano
 owners, reconcile legacy active work, and release only after a durable terminal
 outcome. Stable retry IDs retain uncertain admissions without freeing capacity
 merely because a canonical write is absent. Canonical chat,
-runs, attachments, shared help, per-message author/eligibility metadata, participation
-state, durable follow-up queue and mutation receipts remain in the original owner's
+runs, attachments, shared help, per-message author/eligibility metadata, durable
+follow-up queue and mutation receipts remain in the original owner's
 user database, and so do the messages between people, which no agent reads. Personal participant read markers remain inside that canonical session.
 Existing conversations are indexed additively through authenticated Store operations.
 
@@ -476,8 +476,8 @@ account ceilings, agent restrictions and tool denials remain authoritative.
 Staff of the agent read a chat only after joining it, where its conversation privacy or a request its owner agreed to allows it.
 
 Queue withdrawals are public human transcript only: they are never added to interactions,
-compaction or recall input. Participation generations fence claims, model/tool results, publication,
-background completion and recovery; nothing raises a generation today.
+compaction or recall input. Claims, tool results, publication, background completion and recovery
+are refused for a run whose chat no longer has a record.
 
 Restricted tool credentials use app/secrets-plane tool_credential:<owner>:<kind>
 documents, bound to the authenticated requester. Authorization records bind account,
@@ -550,7 +550,7 @@ never authorizes replay. Expired run ownership does not reclaim a consequential
 action. Late results are attempt-fenced. Action records survive compaction,
 Undo/Fork, and conversation deletion; no automatic expiry is introduced.
 Fork inherits no executable claims. Cross-plane reads and claims recheck live
-requester, resource, policy, participation and credential-owner authority.
+requester, resource, policy, chat and credential-owner authority.
 Bounded action statuses and saved-result lookup use action_ledger_read and
 call-scoped native guidance. Saved results remain untrusted evidence.
 

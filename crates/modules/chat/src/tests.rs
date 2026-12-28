@@ -363,8 +363,6 @@ mod naming {
         assert!(!naming_owned(&session, "other", 0));
         assert!(naming_due(&session, true, 100));
         assert!(!naming_due(&session, false, 100));
-        let moved = json!({"status":"active","participation":{"generation":2},"auto_naming":{"stage":"queued","participation_generation":1}});
-        assert!(!naming_due(&moved, true, 0));
     }
 }
 
@@ -758,31 +756,19 @@ mod shared {
     }
 
     #[tokio::test]
-    async fn participation_generation_fences_runs_in_the_callers_transaction() {
+    async fn a_run_of_a_chat_without_a_record_is_refused_in_the_callers_transaction() {
         let dir = tempfile::tempdir().unwrap();
         let pool = pool(dir.path()).await;
-        put(
-            &pool,
-            "session:s",
-            &json!({"participation":{"revision":1,"generation":2}}),
-        )
-        .await;
+        put(&pool, "session:s", &json!({"id":"s"})).await;
         let mut tx = pool.begin().await.unwrap();
-        require_participation_in(
-            &TaggedCodec,
-            &mut tx,
-            &json!({"session_id":"s","participation_generation":2}),
-        )
-        .await
-        .unwrap();
-        assert!(require_participation_in(
-            &TaggedCodec,
-            &mut tx,
-            &json!({"session_id":"s","participation_generation":1})
-        )
-        .await
-        .is_err());
-        assert_eq!(participation_state(&json!({}))["generation"], 0);
+        require_chat_in(&TaggedCodec, &mut tx, &json!({"session_id":"s"}))
+            .await
+            .unwrap();
+        assert!(
+            require_chat_in(&TaggedCodec, &mut tx, &json!({"session_id":"gone"}))
+                .await
+                .is_err()
+        );
     }
 }
 
@@ -915,16 +901,20 @@ mod session {
     async fn checkpoints_preserve_newer_metadata_and_tombstones_stay_archived() {
         let dir = tempfile::tempdir().unwrap();
         let pool = pool(dir.path()).await;
-        put(&pool, "session:s", &json!({"id":"s","title":"Renamed","metadata_revision":3,"status":"active",
-            "participation":{"revision":4,"generation":1},"main_chat":true,"parent_session_id":"p"})).await;
+        put(
+            &pool,
+            "session:s",
+            &json!({"id":"s","title":"Renamed","metadata_revision":3,"status":"active",
+            "main_chat":true,"parent_session_id":"p"}),
+        )
+        .await;
         let mut tx = pool.begin().await.unwrap();
         let stale = json!({"id":"s","title":"Old","metadata_revision":1,"status":"active",
-            "participation":{"revision":0,"generation":0},"checkpoint_through":7});
+            "checkpoint_through":7});
         let merged = prepare_session_document(&TaggedCodec, &mut tx, "session:s", &stale, 50)
             .await
             .unwrap();
         assert_eq!(merged["title"], "Renamed");
-        assert_eq!(merged["participation"]["revision"], 4);
         assert_eq!(merged["checkpoint_through"], 7);
         assert_eq!(merged["main_chat"], true);
         assert_eq!(merged["parent_session_id"], "p");

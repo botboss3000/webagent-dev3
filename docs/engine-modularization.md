@@ -53,7 +53,7 @@ The service receives no environment credentials or state paths. Private inherite
 ## Lifecycle and failure rules
 Compatible replacement pins admitted work to its descriptor and artifact. Later calls adopt the replacement; old generations drain. Invalid catalogs retain the last valid revision and fail adoption rather than partially switching. Deliberate removal is a valid empty component catalog, not an invalid update.
 
-Disable/removal pauses affected queued/running work at a component boundary, rechecks before both normal and System model dispatch, and preserves accepted messages. Restoration requeues only host-marked component pauses after fresh participation/model authorization and run-revision fencing. Manual pause, stop, uncertainty and external effects cannot be automatically resumed. Missing/unhealthy services never silently fall back to linked code; supervised retry is bounded.
+Disable/removal pauses affected queued/running work at a component boundary, rechecks before both normal and System model dispatch, and preserves accepted messages. Restoration requeues only host-marked component pauses after a fresh check of the chat and the model authorization and run-revision fencing. Manual pause, stop, uncertainty and external effects cannot be automatically resumed. Missing/unhealthy services never silently fall back to linked code; supervised retry is bounded.
 
 Runtime controls live under the data root in config/engine-components.json, independently of package metadata. Source defaults initialize only an absent control file. Administrator edits fence both runtime revision and catalog revision; package installation/removal remains broker-owned.
 

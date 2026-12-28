@@ -264,55 +264,25 @@ mod tests {
     async fn first_pass_marks_a_queue_written_before_markers() {
         let (_root, store) = fixture().await;
         let mut session = store.get("session:s").await.unwrap().unwrap();
-        session["message_queue"] =
-            json!([{"docs":[],"message":{},"kind":"message","generation":99}]);
+        let (docs, message) = envelope("waiting", "bob");
+        session["message_queue"] = json!([{"docs":[docs[0]],"message":message,"kind":"message"}]);
         store.put("session:s", &session).await.unwrap();
         store.drain_message_queues().await.unwrap();
-        // The stale item was dropped and the queue emptied, so no marker is left behind.
+        // Its run started and the queue emptied, so no marker is left behind.
+        assert_eq!(
+            store.get("run:waiting").await.unwrap().unwrap()["status"],
+            "queued"
+        );
         assert_eq!(
             store.get("session:s").await.unwrap().unwrap()["message_queue"],
             json!([])
         );
         assert!(store.get("message_queued:s").await.unwrap().is_none());
     }
-    /// A message prepared under an older generation is refused.
+    /// A message that is not for the agent stays out of its context.
     #[tokio::test]
-    async fn preparation_generation_fences_admission() {
+    async fn a_message_between_people_stays_out_of_the_context() {
         let (_root, store) = fixture().await;
-        let mut session = store.get("session:s").await.unwrap().unwrap();
-        session["participation"] = json!({"revision":2,"generation":2});
-        store.put("session:s", &session).await.unwrap();
-        for (id, author, kind) in [
-            ("prepared-inactive", "alice", "human_message"),
-            ("prepared-active", "bob", "message"),
-        ] {
-            let (docs, mut message) = envelope(id, author);
-            message["participation_generation"] = json!(1);
-            assert_eq!(
-                store
-                    .admit_shared_message(docs, "s", kind, &message)
-                    .await
-                    .unwrap_err()
-                    .to_string(),
-                "Participation revision changed"
-            );
-        }
-        assert!(store.chat_page("s", 0, 50).await.unwrap()["messages"]
-            .as_array()
-            .unwrap()
-            .is_empty());
-        assert!(store.context("s").await.unwrap().is_empty());
-        assert!(store
-            .get("receipt:message:s:alice:prepared-inactive")
-            .await
-            .unwrap()
-            .is_none());
-        assert!(store
-            .get("receipt:message:s:bob:prepared-active")
-            .await
-            .unwrap()
-            .is_none());
-        // A message that is not for the agent stays out of its context.
         let (docs, human) = envelope("legacy-human", "alice");
         assert!(store
             .admit_shared_message(docs, "s", "human_message", &human)

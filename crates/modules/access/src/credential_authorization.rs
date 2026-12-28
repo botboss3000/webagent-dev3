@@ -45,7 +45,6 @@ pub fn binding(
     Ok(
         json!({"kind":"credential_owner","owner_user_id":owner,"credential_ref":reference,"credential_version":version,
         "session_id":run["session_id"],"run_id":run["id"],"tool":name,"arguments_digest":webagent_configuration::digest(args),
-        "participation_generation":run["participation_generation"].as_u64().unwrap_or(0),
         "policy_version":run["pending"]["policy_version"],"mode_revision":run["pending"]["mode_revision"],
         "visibility_revision":run["pending"]["visibility_revision"],"ability_state_revision":run["pending"]["ability_state_revision"],
         "access_revision":run["pending"]["access_revision"]}),

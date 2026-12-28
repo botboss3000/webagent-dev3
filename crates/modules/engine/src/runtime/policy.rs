@@ -261,7 +261,7 @@ impl<
             || super::actions::dispatched_arguments::<S, A>(&pending["arguments"]) != *args
             || !self
                 .chat
-                .participation_allows_run(self.store.records(), &run)
+                .run_chat_exists(self.store.records(), &run)
                 .await?
         {
             return Err(recheck_refused("Core invocation is no longer authorized"));

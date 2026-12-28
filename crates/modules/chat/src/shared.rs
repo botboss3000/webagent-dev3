@@ -33,14 +33,9 @@ impl std::fmt::Display for SessionAuthorityDenied {
 }
 impl std::error::Error for SessionAuthorityDenied {}
 
-/// The generation that fences this chat's runs.
-pub fn participation_state(session: &Value) -> Value {
-    let stored = &session["participation"];
-    json!({"revision":stored["revision"].as_u64().unwrap_or(0),
-        "generation":stored["generation"].as_u64().unwrap_or(0)})
-}
-
-pub async fn require_participation_in<C: RecordCodec>(
+/// Refuse a write for a run whose chat has no record.
+/// [`crate::session::require_active_session`] lets such a chat through.
+pub async fn require_chat_in<C: RecordCodec>(
     codec: &C,
     tx: &mut Transaction<'_, Sqlite>,
     run: &Value,
@@ -48,16 +43,10 @@ pub async fn require_participation_in<C: RecordCodec>(
     let sid = run["session_id"]
         .as_str()
         .ok_or_else(|| anyhow!("Run session missing"))?;
-    let session = codec
+    codec
         .session_record_in(tx, sid)
         .await?
         .ok_or(sqlx::Error::RowNotFound)?;
-    let current = participation_state(&session);
-    if current["generation"].as_u64().unwrap_or(0)
-        != run["participation_generation"].as_u64().unwrap_or(0)
-    {
-        return Err(anyhow!("Agent participation changed"));
-    }
     Ok(())
 }
 

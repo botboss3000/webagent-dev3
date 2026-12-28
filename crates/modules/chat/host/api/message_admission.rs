@@ -604,9 +604,7 @@ fn mark_typed(prepared: &mut PreparedMessage) {
 }
 
 pub(super) fn admission_error(error: anyhow::Error) -> ApiError {
-    if error.to_string() == "Participation revision changed" {
-        conflict("Participation revision changed; resend against the current agent state")
-    } else if crate::store::limit_refusal(&error) {
+    if crate::store::limit_refusal(&error) {
         conflict(&error.to_string())
     } else if error.to_string() == "Session already has an active run" {
         conflict("Resolve the existing run first")
@@ -933,13 +931,6 @@ async fn prepare_message_inner_body(
     if limited {
         message_limits(app, &agent_id, &access).await?;
     }
-    let participation = app.store.participation_state(id).await.or_else(|error| {
-        if let Some(session) = supplied_session {
-            Ok(webagent_chat::shared::participation_state(session))
-        } else {
-            Err(error)
-        }
-    })?;
     // What the person types in a direct chat is for the outside agent: stored, no run, no model.
     let direct = !followup
         && supplied_session.is_none()
@@ -967,7 +958,7 @@ async fn prepare_message_inner_body(
         if text.trim().is_empty() && prepared.metadata.is_empty() {
             return Err(bad("Message text or attachments required"));
         }
-        let mut message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app),"participation_generation":participation["generation"].as_u64().unwrap_or(0)});
+        let mut message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app)});
         let mut docs = prepared.records;
         docs.push((
             format!("message_attachments:{run_id}"),
@@ -1070,7 +1061,7 @@ async fn prepare_message_inner_body(
         }
         crate::manager::admit_attachments(manager, &mut prepared).map_err(|text| bad(&text))?;
     }
-    let mut message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app),"participation_generation":participation["generation"].as_u64().unwrap_or(0)});
+    let mut message = json!({"role":"user","content":text,"run_id":run_id,"author_id":crate::shared_chat::actor(app)});
     if !prepared.metadata.is_empty() {
         message["context_content"] = json!(prepared.context_content(text)?);
     }
@@ -1402,7 +1393,6 @@ async fn prepare_message_inner_body(
     if body["compaction_only"] == true {
         run["compaction_only"] = json!(true);
     }
-    run["participation_generation"] = participation["generation"].clone();
     // The role cursors survive recovery without changing one another on failover.
     run["compaction_selection_plan"] = json!(compaction_plan);
     run["compaction_failover_state"] = json!(model_selection::FailoverState::default());

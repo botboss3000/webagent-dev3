@@ -48,7 +48,7 @@ pub(crate) async fn valid(store: &store::Store, run: &Value, pending: &Value) ->
     let Some(requirement) = declaration(name) else {
         return Ok(pending["authorization"].is_null());
     };
-    let selected = json!({"id":run["id"],"session_id":run["session_id"],"requester_user_id":run["requester_user_id"],"participation_generation":run["participation_generation"],"pending":pending});
+    let selected = json!({"id":run["id"],"session_id":run["session_id"],"requester_user_id":run["requester_user_id"],"pending":pending});
     Ok(
         binding(store, &selected, name, &pending["arguments"], &requirement)
             .await
@@ -254,7 +254,7 @@ mod tests {
             )
             .await
             .unwrap();
-        let run = json!({"id":"r","session_id":"s","requester_user_id":"alice","participation_generation":3});
+        let run = json!({"id":"r","session_id":"s","requester_user_id":"alice"});
         let requirement = json!({"kind":"credential_owner","credential_kind":"test"});
         let value = binding(
             &store,

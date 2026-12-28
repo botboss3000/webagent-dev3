@@ -850,7 +850,7 @@ pub fn retained_pause(run: &Value) -> bool {
                 || !item["pending"]["external_job"].is_null()
         })
 }
-/// Resume only host-marked component pauses, with current participation and model authority.
+/// Resume only host-marked component pauses, while the chat exists and with current model authority.
 
 /// Adoption attests the catalog held by the consumer, not an arbitrary filesystem pointer.
 pub fn adoption(root: &std::path::Path, role: &str) -> Result<()> {

@@ -104,7 +104,7 @@ impl RecordEffects for Fixture {
     async fn requester_claim_ready<'a>(&'a self, _: &'a Value) -> Result<bool> {
         Ok(true)
     }
-    async fn participation_allows_run<'a>(&'a self, _: &'a Value) -> Result<bool> {
+    async fn run_chat_exists<'a>(&'a self, _: &'a Value) -> Result<bool> {
         Ok(true)
     }
     async fn reconcile_requester_slots(&self) -> Result<()> {
@@ -505,10 +505,10 @@ mod independent_runtime_io {
                 && run["agent_id"] == AGENT
                 && run["session_id"] == SESSION)
         }
-        async fn participation_allows_run<'a>(&'a self, run: &'a Value) -> Result<bool> {
+        async fn run_chat_exists<'a>(&'a self, run: &'a Value) -> Result<bool> {
             // This post-scope owner operation must receive the actual returned Store view.
             assert_eq!(self.agent_scope, AGENT);
-            Ok(run["participation_generation"] == 1
+            Ok(run["session_id"] == SESSION
                 && self
                     .user_document(&format!("session:{SESSION}"))
                     .await?
@@ -1066,7 +1066,7 @@ mod independent_runtime_io {
                 .pin_model_plan(&mut plan, REQUESTER, Some(SESSION), &self.runtime.authority)
                 .await
                 .unwrap();
-            let run = json!({"id":REVIEW,"session_id":SESSION,"agent_id":AGENT,"requester_user_id":REQUESTER,"participation_generation":1,
+            let run = json!({"id":REVIEW,"session_id":SESSION,"agent_id":AGENT,"requester_user_id":REQUESTER,
                 "selection_plan":plan,"failover_state":FailoverState::default(),"status":"queued"});
             let record = json!({"id":REVIEW,"session_id":SESSION,"agent_id":AGENT,"status":"pending_review","run":run,
                 "message":{"role":"user","content":MESSAGE,"author_id":REQUESTER},"settings":prepared["settings"],"settings_revision":prepared["settings_revision"],

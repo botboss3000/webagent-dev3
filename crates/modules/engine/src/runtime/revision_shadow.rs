@@ -49,7 +49,7 @@ pub struct RevisionVector {
     /// The session's mode and ability-state counters (its `record` counter is not compared:
     /// the record is rewritten for reasons that are not access; `header` stands for it).
     pub session: Option<SessionRevisions>,
-    /// The session record's status, agent and participation, in plain values.
+    /// The session record's status and agent, in plain values.
     pub header: Option<SessionHeader>,
     /// Whether the caller is a shared participant of the session (`shared_participants`).
     pub participant: Option<bool>,

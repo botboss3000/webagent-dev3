@@ -395,33 +395,26 @@ async fn system_review_proxy_retains_trusted_requester_and_session() {
     let (_root, app) = crate::runtime_tests::fixture().await;
     let record = json!({"agent_id":"shared_default","session_id":"shared-session",
         "requester_user_id":"untrusted-top-level-owner",
-        "run":{"requester_user_id":"participant-A","participation_generation":9},
+        "run":{"requester_user_id":"participant-A"},
         "selection_plan":{"test":"plan"},"failover_state":{"candidate_index":0}});
     let proxy = super::system_proxy(&app, &record);
     assert_eq!(proxy["requester_user_id"], "participant-A");
     assert_eq!(proxy["session_id"], "shared-session");
-    assert_eq!(proxy["participation_generation"], 9);
     assert_eq!(proxy["selection_plan"], record["selection_plan"]);
 }
 
 #[tokio::test]
-async fn a_new_generation_cannot_revive_an_older_review() {
+async fn a_review_of_a_missing_chat_is_not_judged() {
     let (_root, mut app) = crate::runtime_tests::fixture().await;
     settings(&app, true).await;
     let (server, calls) = provider(&mut app, r#"{"verdict":"acceptable"}"#, false).await;
     let sid = session(&app).await;
-    let result = submit(&app, &sid, "old-review-generation", "What sizes?").await;
+    let result = submit(&app, &sid, "review-of-a-missing-chat", "What sizes?").await;
     let id = result["review_id"].as_str().unwrap();
     let mut record = app.store.claim_manager_review(id).await.unwrap().unwrap();
-    let mut session = app
-        .store
-        .get(&format!("session:{sid}"))
-        .await
-        .unwrap()
-        .unwrap();
-    session["participation"] = json!({"revision":1,"generation":1});
-    app.store
-        .put(&format!("session:{sid}"), &session)
+    sqlx::query("DELETE FROM docs WHERE key=?")
+        .bind(format!("session:{sid}"))
+        .execute(&app.store.pool)
         .await
         .unwrap();
     assert!(super::review::judge(&app, &mut record).await.is_err());

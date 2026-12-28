@@ -81,10 +81,7 @@ impl SessionNamingStoreExt for Store {
         let Some(mut session) = self.naming_session(tx, sid).await? else {
             return Ok(());
         };
-        if session["auto_naming"]["stage"] != "waiting_turn"
-            || !naming_participation(&session)
-            || session["designer_hidden"] == true
-        {
+        if session["auto_naming"]["stage"] != "waiting_turn" || session["designer_hidden"] == true {
             return Ok(());
         }
         // A later successful turn can trigger a failed first run's naming, but the source still
@@ -322,7 +319,6 @@ impl SessionNamingStoreExt for Store {
         };
         session["auto_naming"] = json!({"version":1,"stage":"waiting_turn","run_id":rid,
             "requester_user_id":message["author_id"].as_str().unwrap_or(self.current_user_id()),
-            "participation_generation":session["participation"]["generation"].as_u64().unwrap_or(0),
             "source":source.trim().chars().take(600).collect::<String>(),"attempts":0,"lease_until":0});
         self.naming_save(tx, sid, &mut session, true).await
     }
@@ -331,7 +327,6 @@ impl SessionNamingStoreExt for Store {
 fn naming_due(session: &Value, recovery: bool) -> bool {
     webagent_chat::naming::naming_due(session, recovery, webagent_host_core::now())
 }
-use webagent_chat::naming::naming_participation;
 fn naming_owned(session: &Value, claim: &str) -> bool {
     webagent_chat::naming::naming_owned(session, claim, webagent_host_core::now())
 }

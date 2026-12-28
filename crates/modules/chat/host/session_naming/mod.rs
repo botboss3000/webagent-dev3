@@ -31,7 +31,7 @@ fn dispatch(session: &Value, state: &model_selection::FailoverState) -> Result<V
     run["call_kind"] = json!("naming");
     Ok(run)
 }
-/// Recheck naming claim, participation, shared-chat access, model authorization and global shutdown before using a private title result.
+/// Recheck naming claim, chat, shared-chat access, model authorization and global shutdown before using a private title result.
 async fn permitted(app: &App, session: &Value, run: &Value) -> bool {
     !app.stop.is_cancelled()
         && app.shutoff().await.is_ok_and(|value| !value)
@@ -43,11 +43,7 @@ async fn permitted(app: &App, session: &Value, run: &Value) -> bool {
             )
             .await
             .unwrap_or(false)
-        && app
-            .store
-            .participation_allows_run(run)
-            .await
-            .unwrap_or(false)
+        && app.store.run_chat_exists(run).await.unwrap_or(false)
         && crate::shared_chat::live_access(
             &app.store,
             run["requester_user_id"]
@@ -907,9 +903,9 @@ mod acceptance_tests {
         );
     }
 
-    /// Legacy configuration loading observes participation/lease fences before retiring unavailable work.
+    /// Legacy configuration loading observes the lease fence before retiring unavailable work.
     #[tokio::test]
-    async fn legacy_naming_configuration_skip_preserves_participation_and_claim_fences() {
+    async fn legacy_naming_configuration_skip_preserves_the_claim_fence() {
         let (root, app) = fixture().await;
         for recovery in [false, true] {
             // Start with a valid job, then model its legacy unsnapshotted state.
@@ -926,29 +922,11 @@ mod acceptance_tests {
             let mut session = saved(&app, &sid).await;
             session["auto_naming"]["config"] = Value::Null;
             session["auto_naming"]["claim"] = json!("legacy-claim");
-            let generation = session["auto_naming"]["participation_generation"]
-                .as_u64()
-                .unwrap();
-            session["participation"]["generation"] = json!(generation + 1);
             app.store
                 .put(&format!("session:{sid}"), &session)
                 .await
                 .unwrap();
             write_invalid(root.path());
-            assert!(app
-                .store
-                .naming_claim(&sid, recovery)
-                .await
-                .unwrap()
-                .is_none());
-            assert_eq!(saved(&app, &sid).await, session);
-            assert!(app
-                .store
-                .get(&format!("session_naming:{sid}"))
-                .await
-                .unwrap()
-                .is_some());
-            session["participation"]["generation"] = json!(generation);
             if recovery {
                 session["auto_naming"]["stage"] = json!("generating");
                 session["auto_naming"]["lease_until"] = json!(now() + 300);

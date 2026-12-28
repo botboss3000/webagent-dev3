@@ -54,7 +54,7 @@ general rules live in the core Base skill.
 
 `src/storage/context_assets.rs` keeps encrypted conversation selections scoped by agent
 and requester in the conversation owner's user plane. Services compute plans from
-validated snapshots; only the host commits them, with run, lease, participation and
+validated snapshots; only the host commits them, with run, lease, chat and
 revision fences. Selections grant no permission. Automatic dependencies are resolved from
 current authority, not made permanent. The Base `context_assets` tool lists selectors and
 their revision; unload requires the exact selector, `expected_revision` and a stable

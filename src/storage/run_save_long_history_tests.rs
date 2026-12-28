@@ -106,18 +106,15 @@ async fn a_kept_claim_gives_way_to_another_write() {
     assert_eq!(seen, fresh(&root, "run:r").await);
 }
 
-/// A1: a claimed copy that names another participation generation than the stored run is not
+/// A1: a claimed copy that names another chat than the stored run is not
 /// written through the run-save path (whose checks covered only the stored run): it goes
 /// through `write_document`, which checks the claimed copy itself and refuses it, as before.
 #[tokio::test]
-async fn a_claimed_copy_with_another_participation_generation_is_still_checked() {
+async fn a_claimed_copy_with_another_chat_is_still_checked() {
     let (_root, store, _, mut run) = claim_fixture(4).await;
-    run["participation_generation"] = json!(7);
+    run["session_id"] = json!("gone");
     let refused = store.claim_run(&mut run, "loop-a", "gen-1").await;
-    assert!(
-        refused.is_err(),
-        "participation of the claimed copy refused"
-    );
+    assert!(refused.is_err(), "chat of the claimed copy refused");
     let stored = store.get("run:r").await.unwrap().unwrap();
     assert_eq!(stored["status"], "queued", "nothing written");
 }

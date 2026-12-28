@@ -369,7 +369,6 @@ pub(crate) async fn events(
                     metadata_checked = now();
                     let summary = crate::shared_chat::session_row(&app, &id).await.ok()?;
                     let session = app.store.get(&key("session", &id)).await.ok()??;
-                    let participation = webagent_chat::shared::participation_state(&session);
                     // Only a chat somebody joined has a People panel, and only its number goes out.
                     let people = if session["people"].is_null() {
                         Value::Null
@@ -477,8 +476,6 @@ pub(crate) async fn events(
                         summary["flag_run_id"],
                         summary["flag_dismissed"],
                         summary["notification"],
-                        participation["revision"],
-                        participation["generation"],
                         people,
                         help,
                         withdrawn,
@@ -498,7 +495,7 @@ pub(crate) async fn events(
                         // Metadata events deliberately carry no SSE ID: event-log
                         // sequence numbers are not public chat sequence numbers.
                         let event = Event::default().event("session_updated")
-                            .data(json!({"component_revision":component_revision,"app_view_revision":app_view_revision,"session":summary,"participation":participation,"people":people,"help":help,"withdrawn":withdrawn,"queue":queue_state["queue"],"queue_state":queue_state["queue_state"],"main_notes_revision":notes_revision,"activity_seq":activity_seq,"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id()}).to_string());
+                            .data(json!({"component_revision":component_revision,"app_view_revision":app_view_revision,"session":summary,"people":people,"help":help,"withdrawn":withdrawn,"queue":queue_state["queue"],"queue_state":queue_state["queue_state"],"main_notes_revision":notes_revision,"activity_seq":activity_seq,"can_manage_queue":crate::shared_chat::actor(&app)==app.store.current_user_id()}).to_string());
                         return Some((
                             Ok(event),
                             (
@@ -720,13 +717,10 @@ async fn run_command(
             return Err(conflict("Run changed; no control applied"));
         }
     }
-    let generation_live = app.store.participation_allows_run(&run).await?;
-    if !generation_live
-        && (action == "resume" || (action == "recovery" && body["decision"] == "retry"))
+    let chat_exists = app.store.run_chat_exists(&run).await?;
+    if !chat_exists && (action == "resume" || (action == "recovery" && body["decision"] == "retry"))
     {
-        return Err(conflict(
-            "Participation changed; send fresh instructions rather than restarting withdrawn work",
-        ));
+        return Err(conflict("The chat of this run no longer exists"));
     }
     match action {
         // doc: message-policy#stop
@@ -1003,8 +997,8 @@ async fn run_command(
         }
         _ => return Err(ApiError(StatusCode::NOT_FOUND, "Unknown run action".into())),
     }
-    if action == "recovery" && !generation_live && !terminal(status(&run)) {
-        // Reconciliation records known outcomes but never revives withdrawn work.
+    if action == "recovery" && !chat_exists && !terminal(status(&run)) {
+        // Reconciliation records known outcomes but never revives work of a chat that is gone.
         run["status"] = json!(if run["uncertain"] == true {
             "recovery"
         } else {
@@ -1047,22 +1041,12 @@ async fn run_command(
     };
     if let Err(error) = written {
         if action == "resume" {
-            // A failed run may no longer be resumable (its session or participation moved on).
+            // A failed run may no longer be resumable (its session moved on).
             // Name that instead of reporting an anonymous storage fault; the log keeps the cause.
             tracing::error!(run = %id, error = %format!("{error:#}"), "Run resume failed");
-            return Err(
-                if error
-                    .to_string()
-                    .to_ascii_lowercase()
-                    .contains("participation")
-                {
-                    conflict(
-                    "The conversation's participation changed; send a new message instead of resuming",
-                )
-                } else {
-                    conflict("The run could not be resumed; send a new message to continue")
-                },
-            );
+            return Err(conflict(
+                "The run could not be resumed; send a new message to continue",
+            ));
         }
         return Err(error.into());
     }

@@ -64,7 +64,7 @@ later: check_request(request_id) returns the result, also if the outside agent n
 
 ```json
 {"id":"<uuid>", "session_id":"<outside chat>", "agent_id":"...", "requester_user_id":"<the person>",
- "status":"queued", "phase":"tools", "parked":true, "generation":"", "participation_generation":<from participation_state>,
+ "status":"queued", "phase":"tools", "parked":true, "generation":"",
  "calls":[{"type":"function_call","call_id":"oa_<run id without dashes>","name":"file_read","arguments":"{...}"}],
  "call_index":0, "input":[<the same function_call item>], "pending":null, "batch":null, "model_turn":1, "turns":0, "attempt":0,
  "loaded_abilities":[], "ability_catalog_version":"...", "uncertain":false, "error":null, "retry_guard":{...} ,

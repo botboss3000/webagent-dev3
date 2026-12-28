@@ -165,7 +165,7 @@ impl<
         }
         if !app
             .chat
-            .participation_allows_run(app.store.records(), &origin)
+            .run_chat_exists(app.store.records(), &origin)
             .await?
         {
             return Ok(false);

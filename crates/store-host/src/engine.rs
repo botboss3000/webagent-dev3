@@ -124,7 +124,7 @@ impl ChatEffects for Store {
     {
         <Store as crate::session::ChatSessionStoreExt>::require_active_session(self, tx, sid)
     }
-    fn require_participation<'a, 'c>(
+    fn require_chat<'a, 'c>(
         &'a self,
         tx: &'a mut sqlx::Transaction<'c, sqlx::Sqlite>,
         run: &'a Value,
@@ -132,7 +132,7 @@ impl ChatEffects for Store {
     where
         'c: 'a,
     {
-        <Store as crate::participation::ParticipationStoreExt>::require_participation(self, tx, run)
+        <Store as crate::participation::ParticipationStoreExt>::require_chat(self, tx, run)
     }
     fn insert_interaction<'a, 'c>(
         &'a self,

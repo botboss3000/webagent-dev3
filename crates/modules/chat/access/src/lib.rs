@@ -760,12 +760,12 @@ impl webagent_engine::runtime::ports::ChatAuthority<Store> for EngineChat {
         outside_allowed(store, run)
     }
 
-    fn participation_allows_run<'a>(
+    fn run_chat_exists<'a>(
         &'a self,
         store: &'a Store,
         run: &'a Value,
     ) -> impl std::future::Future<Output = Result<bool>> + Send + 'a {
-        store.participation_allows_run(run)
+        store.run_chat_exists(run)
     }
 }
 

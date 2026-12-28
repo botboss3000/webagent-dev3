@@ -12,8 +12,8 @@
 //! - User database: `session_revisions` per session: `record` (every write of the session
 //!   record), `mode` (`session_mode:`), `abilities` (`session_ability_state:`). The session
 //!   record is rewritten for many reasons (activity time, flags, names), so access decisions
-//!   compare the plain `session_header` instead: its status, agent and participation, kept
-//!   beside the `record` counter it was read at (`session_header` below).
+//!   compare the plain `session_header` instead: its status and agent, kept
+//!   beside the `record` counter it was read at (`session_header` below, table `session_access`).
 //! - User database (stream B6): `run_revisions` per run: `record` moves with every write of the
 //!   `run:` document and of its split input rows (`recovery_input`), so a decoded run record,
 //!   input included, can be reused while it stands. `session_index`: plain session facts
@@ -133,8 +133,9 @@ fn user_script() -> String {
         "CREATE TABLE IF NOT EXISTS session_revisions(session_id TEXT PRIMARY KEY,
             record INTEGER NOT NULL DEFAULT 0, mode INTEGER NOT NULL DEFAULT 0,
             abilities INTEGER NOT NULL DEFAULT 0);
-        CREATE TABLE IF NOT EXISTS session_header(session_id TEXT PRIMARY KEY,
-            checked INTEGER NOT NULL, status TEXT, agent_id TEXT, participation TEXT NOT NULL);
+        DROP TABLE IF EXISTS session_header;
+        CREATE TABLE IF NOT EXISTS session_access(session_id TEXT PRIMARY KEY,
+            checked INTEGER NOT NULL, status TEXT, agent_id TEXT);
         CREATE TRIGGER IF NOT EXISTS rev_session_insert AFTER INSERT ON docs
             WHEN {new_matches} BEGIN {insert_bump} END;
         CREATE TRIGGER IF NOT EXISTS rev_session_update AFTER UPDATE ON docs
@@ -367,7 +368,7 @@ const USER_TRIGGERS: [&str; 20] = [
     "rev_session_insert",
     "rev_session_update",
     "rev_session_delete",
-    "session_header",
+    "session_access",
     "session_index",
     "run_revisions",
     "rev_run_insert",
@@ -552,22 +553,14 @@ pub fn counted(key: &str) -> Option<(&'static str, &str)> {
 pub struct SessionHeader {
     pub status: Option<String>,
     pub agent_id: Option<String>,
-    /// The session's participation state (revision, generation) as JSON text.
-    pub participation: String,
 }
 
 impl SessionHeader {
-    /// The header of a session record, with the participation default of
-    /// `webagent_chat::shared::participation_state`.
+    /// The header of a session record.
     pub fn of(session: &serde_json::Value) -> Self {
-        let participation = session
-            .get("participation")
-            .cloned()
-            .unwrap_or_else(|| serde_json::json!({"revision":0,"generation":0}));
         Self {
             status: session["status"].as_str().map(str::to_owned),
             agent_id: session["agent_id"].as_str().map(str::to_owned),
-            participation: participation.to_string(),
         }
     }
 }
@@ -589,19 +582,17 @@ pub async fn session_header(
         .fetch_optional(&mut *tx)
         .await
         .ok()??;
-    let stored = sqlx::query(
-        "SELECT checked,status,agent_id,participation FROM session_header WHERE session_id=?",
-    )
-    .bind(sid)
-    .fetch_optional(&mut *tx)
-    .await
-    .ok()?;
+    let stored =
+        sqlx::query("SELECT checked,status,agent_id FROM session_access WHERE session_id=?")
+            .bind(sid)
+            .fetch_optional(&mut *tx)
+            .await
+            .ok()?;
     if let Some(row) = stored {
         if row.try_get::<i64, _>("checked").ok()? == record {
             let header = SessionHeader {
                 status: row.try_get("status").ok()?,
                 agent_id: row.try_get("agent_id").ok()?,
-                participation: row.try_get("participation").ok()?,
             };
             tx.commit().await.ok()?;
             return Some(header);
@@ -616,16 +607,15 @@ pub async fn session_header(
     let header = SessionHeader::of(&unseal(&raw).ok()?);
     // Best effort: a failed write only means the next reader decrypts again.
     let _ = sqlx::query(
-        "INSERT INTO session_header(session_id,checked,status,agent_id,participation)
-        VALUES(?,?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET checked=excluded.checked,
-        status=excluded.status,agent_id=excluded.agent_id,participation=excluded.participation
-        WHERE excluded.checked>session_header.checked",
+        "INSERT INTO session_access(session_id,checked,status,agent_id)
+        VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET checked=excluded.checked,
+        status=excluded.status,agent_id=excluded.agent_id
+        WHERE excluded.checked>session_access.checked",
     )
     .bind(sid)
     .bind(record)
     .bind(&header.status)
     .bind(&header.agent_id)
-    .bind(&header.participation)
     .execute(pool)
     .await;
     Some(header)
@@ -1089,9 +1079,8 @@ pub async fn session_parts(
 ) -> (Option<SessionRevisions>, Option<SessionHeader>) {
     let read = sqlx::query(
         "SELECT r.record AS record, r.mode AS mode, r.abilities AS abilities,
-            h.checked AS checked, h.status AS status, h.agent_id AS agent_id,
-            h.participation AS participation
-        FROM session_revisions r LEFT JOIN session_header h ON h.session_id=r.session_id
+            h.checked AS checked, h.status AS status, h.agent_id AS agent_id
+        FROM session_revisions r LEFT JOIN session_access h ON h.session_id=r.session_id
         WHERE r.session_id=?",
     )
     .bind(sid)
@@ -1123,7 +1112,6 @@ pub async fn session_parts(
         Some(SessionHeader {
             status: row.try_get("status").ok()?,
             agent_id: row.try_get("agent_id").ok()?,
-            participation: row.try_get("participation").ok()?,
         })
     })();
     match checked {

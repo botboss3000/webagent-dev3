@@ -238,10 +238,10 @@ const FORBIDDEN: [&str; 51] = [
     "UPDATE account_instance",
     "DELETE FROM account_instance",
     "DROP TABLE account_instance",
-    "INTO session_header",
-    "UPDATE session_header",
-    "DELETE FROM session_header",
-    "DROP TABLE session_header",
+    "INTO session_access",
+    "UPDATE session_access",
+    "DELETE FROM session_access",
+    "DROP TABLE session_access",
     "INTO session_revisions",
     "UPDATE session_revisions",
     "DELETE FROM session_revisions",
@@ -412,7 +412,7 @@ fn the_guard_catches_a_write_that_skips_the_triggers() {
 }
 
 #[tokio::test]
-async fn the_session_header_moves_only_with_status_agent_or_participation() {
+async fn the_session_header_moves_only_with_status_or_agent() {
     let root = tempfile::tempdir().unwrap();
     let user = pool(root.path(), "user.db").await;
     install_user(&user).await.unwrap();
@@ -428,7 +428,7 @@ async fn the_session_header_moves_only_with_status_agent_or_participation() {
     assert_eq!(first.agent_id.as_deref(), Some("a"));
     // Stored at the current counter: a second read is answered from the header table.
     let stored: i64 =
-        sqlx::query_scalar("SELECT checked FROM session_header WHERE session_id='s1'")
+        sqlx::query_scalar("SELECT checked FROM session_access WHERE session_id='s1'")
             .fetch_one(&user)
             .await
             .unwrap();
@@ -443,7 +443,7 @@ async fn the_session_header_moves_only_with_status_agent_or_participation() {
         session_header(&user, "s1", unseal).await,
         Some(first.clone())
     );
-    // Status and participation changes move it.
+    // Status and agent changes move it.
     run(&user, &write(r#"{"status":"archived","agent_id":"a"}"#)).await;
     assert_eq!(
         session_header(&user, "s1", unseal)
@@ -453,19 +453,10 @@ async fn the_session_header_moves_only_with_status_agent_or_participation() {
             .as_deref(),
         Some("archived")
     );
-    run(
-        &user,
-        &write(
-            r#"{"status":"archived","agent_id":"a","participation":{"revision":1,"generation":1}}"#,
-        ),
-    )
-    .await;
+    run(&user, &write(r#"{"status":"archived","agent_id":"b"}"#)).await;
     assert_ne!(
-        session_header(&user, "s1", unseal)
-            .await
-            .unwrap()
-            .participation,
-        first.participation
+        session_header(&user, "s1", unseal).await.unwrap().agent_id,
+        first.agent_id
     );
     // An undecodable record reads as unknown.
     run(&user, "UPDATE docs SET value=x'00' WHERE key='session:s1'").await;
@@ -1055,20 +1046,14 @@ async fn the_session_parts_equal_the_separate_reads_and_a_checked_header_costs_o
     session(&counted, "s1").await;
     session_header(&counted, "s1", unseal).await;
     assert_eq!(taken(counter), 5);
-    // An activity write moves the counter, not the header; status and participation do.
+    // An activity write moves the counter, not the header; status and agent do.
     run(
         &user,
         &write(r#"{"status":"active","agent_id":"a","last_active_at":5}"#),
     )
     .await;
     assert_eq!(check(counted.clone()).await.1, first.1);
-    run(
-        &user,
-        &write(
-            r#"{"status":"archived","agent_id":"a","participation":{"revision":1,"generation":1}}"#,
-        ),
-    )
-    .await;
+    run(&user, &write(r#"{"status":"archived","agent_id":"b"}"#)).await;
     let changed = check(counted.clone()).await;
     assert_eq!(
         changed.1.as_ref().unwrap().status.as_deref(),

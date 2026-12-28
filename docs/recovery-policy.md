@@ -336,7 +336,7 @@ stopped runs never hide one that needs taking back (`recovery.rs`, broker task
 Any run that would be queued is stopped instead when automatic startup resume is off (the
 administrator setting `boot_orphan_resume`, on by default, stored in the database: "Automatic
 startup resume is disabled; explicit resume required"), the shutoff is on, the model is no longer
-authorized, or the run carries another participation generation than its chat.
+authorized, or its chat no longer exists.
 
 **A build finish with no broker reply.** When `build_work` `finish` fails in transport (the
 broker socket closed, or the broker was stopped or restarting, for example during a broker

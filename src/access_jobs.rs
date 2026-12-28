@@ -191,7 +191,7 @@ async fn resume_waiting_run(app: &App, row: &Row, now: u64) -> anyhow::Result<St
         access.refusal,
         Some(Refusal::AccessLost | Refusal::AgentGone)
     );
-    if lost || !scoped.store.participation_allows_run(&run).await? {
+    if lost || !scoped.store.run_chat_exists(&run).await? {
         return Ok(Step::Remove);
     }
     scoped.chat_actor = (requester != row.account).then(|| requester.to_owned());

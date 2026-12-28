@@ -190,10 +190,7 @@ impl<
                 Err(error) if super::access_unreadable(&error) => return Err(error),
                 controls => controls,
             };
-            let mut invalid = !app
-                .chat
-                .participation_allows_run(app.store.records(), &run)
-                .await?
+            let mut invalid = !app.chat.run_chat_exists(app.store.records(), &run).await?
                 || !app.run_model_grant(&run).await?
                 || access.as_ref().map_or(true, |access| !access.admitted());
             for pending in restricted {

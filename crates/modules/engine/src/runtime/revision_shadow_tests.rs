@@ -18,7 +18,6 @@ fn vector() -> RevisionVector {
         header: Some(SessionHeader {
             status: Some("active".into()),
             agent_id: Some("agent".into()),
-            participation: "{}".into(),
         }),
         participant: Some(false),
         model_catalog: Some(7),

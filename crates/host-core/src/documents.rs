@@ -105,7 +105,7 @@ impl StoreCore {
                 .ok_or_else(|| anyhow!("Run has no session"))?;
             webagent_chat::session::require_active_session(self, tx, sid).await?;
             if !matches!(value["status"].as_str(), Some("stopped" | "recovery")) {
-                webagent_chat::shared::require_participation_in(self, tx, value).await?;
+                webagent_chat::shared::require_chat_in(self, tx, value).await?;
             }
         }
         self.store_document(tx, key, value, None, None).await
@@ -113,7 +113,7 @@ impl StoreCore {
 
     /// The run save's write of `run:{id}` (RUN-STEP-RECORDS T3, T5, T6). The caller already
     /// checked, in this same transaction and before any write, that the session is active and
-    /// that the run still participates whenever [`Self::write_document`] would check them (the
+    /// that the chat of the run exists whenever [`Self::write_document`] would check them (the
     /// engine's `save_run_inner` checks a superset), so they are not read again here.
     /// `prior_input` is the stored run's `_recovery_input` reference, read and unsealed by the
     /// caller in this transaction under the run's writer lock (`None`: no stored run, or one

@@ -152,7 +152,7 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
     let source_agent = s["agent_id"].as_str().unwrap_or("shared_default");
     let mut notify = name == "start_spawn";
     let mut fork_message = Value::Null;
-    let (target, agent, delivery, mode, participation, text, title) = if starts(name) {
+    let (target, agent, delivery, mode, text, title) = if starts(name) {
         let a: StartArgs = serde_json::from_value(args.clone())?;
         checked_text(&a.text)?;
         if name == "delegate_to_agent" && a.agent_id.is_none() {
@@ -238,7 +238,6 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
             agent,
             "steer".to_owned(),
             mode,
-            prepared.value["participation"].clone(),
             a.text,
             a.title,
         )
@@ -266,15 +265,7 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
             .unwrap_or("shared_default")
             .to_owned();
         let mode = session_mode(app, &a.session_id).await?;
-        (
-            a.session_id,
-            agent,
-            a.delivery,
-            mode,
-            target["participation"].clone(),
-            a.text,
-            None,
-        )
+        (a.session_id, agent, a.delivery, mode, a.text, None)
     };
     let spawn_limits = if starts(name) {
         tools::native::orchestration::spawn_limits(&tools::native_host::Host(app), source, name)
@@ -313,7 +304,7 @@ pub(crate) async fn binding(app: &App, run: &Value, name: &str, args: &Value) ->
     Ok(
         json!({"spawn_limits":spawn_limits,"source_private":source_private,"source_access_revision":source_access.revision,"source_execution_epoch":s["execution_epoch"].as_u64().unwrap_or(0),"target_execution_epoch":if starts(name){0}else{app.store.get(&key("session",&target)).await?.and_then(|v|v["execution_epoch"].as_u64()).unwrap_or(0)},"source_session_id":source,"source_agent_id":source_agent,"source_title":s["title"],
   "target_title":if starts(name){title.as_deref().unwrap_or("New chat").to_owned()}else{app.store.get(&key("session",&target)).await?.and_then(|v|v["title"].as_str().map(str::to_owned)).unwrap_or_else(||"Conversation".into())},"target_session_id":target,"target_agent_id":agent,"delivery":delivery,"target_mode":mode,
-  "target_mode_raw":raw_mode,"participation":participation,"target_access_revision":access.revision,
+  "target_mode_raw":raw_mode,"target_access_revision":access.revision,
   "target_capabilities":recipient_capabilities(app,&target,&agent,&mode,starts(name)).await?,"text":text,"title":title,"notify":notify,"fork_message_id":fork_message,"source_kind":"agent_message","owner_user_id":app.store.current_user_id()}),
     )
 }
@@ -445,7 +436,7 @@ pub(crate) async fn execute(
         || pending["name"] != name
         || pending["state"] != "executing"
         || dispatched_arguments(&pending["arguments"]) != *args
-        || !app.store.participation_allows_run(&run).await?
+        || !app.store.run_chat_exists(&run).await?
     {
         return Err(tools::failure::before_effect(
             tools::failure::recheck_refused("Messaging execution authority unavailable"),

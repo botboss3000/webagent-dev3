@@ -83,7 +83,6 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("message_queued:")
         || key.starts_with("shared_help:")
         || key.starts_with("receipt:shared_help:")
-        || key.starts_with("receipt:participation:")
         || key.starts_with("session_mode:")
         // A chat's Auto-plus counts and moves (docs/auto-plus.md), beside its mode.
         || key.starts_with("auto_plus:")

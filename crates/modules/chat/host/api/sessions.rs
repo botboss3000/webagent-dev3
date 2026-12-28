@@ -581,7 +581,7 @@ async fn prepare_session_for(
     app.store
         .record_agent_visit(app.store.current_user_id(), agent_id)
         .await?;
-    let value = json!({"conversation_privacy":privacy,"participation":{"revision":0,"generation":0},"id":id,"agent_id":agent_id,"title":title,"checkpoint_input":[],"checkpoint_through":0,"created_at":now(),
+    let value = json!({"conversation_privacy":privacy,"id":id,"agent_id":agent_id,"title":title,"checkpoint_input":[],"checkpoint_through":0,"created_at":now(),
         "auto_naming":{"version":1,"stage":if supplied.is_some() {"locked"} else {"awaiting_message"}}});
     // An auditor chat records its builder chat and audit; the tree nests it and the rows route reads it.
     let mut value = value;

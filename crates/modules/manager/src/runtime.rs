@@ -243,13 +243,9 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             trial: self.trial.clone(),
         })
     }
-    pub(crate) async fn participation_authorized(&self, record: &Value) -> Result<()> {
-        if !self
-            .storage
-            .participation_allows_run(&record["run"])
-            .await?
-        {
-            return Err(anyhow!("Agent participation changed"));
+    pub(crate) async fn run_authorized(&self, record: &Value) -> Result<()> {
+        if !self.storage.run_chat_exists(&record["run"]).await? {
+            return Err(anyhow!("The chat of this message no longer exists"));
         }
         if !self.storage.requester_claim_ready(&record["run"]).await? {
             return Err(anyhow!("Requester run quota changed"));
@@ -261,7 +257,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
     pub fn system_proxy(&self, record: &Value) -> Value {
         let (_, plan, state) = asked_job(record);
         json!({"agent_id":record["agent_id"],"session_id":record["session_id"],
-  "requester_user_id":record["run"]["requester_user_id"].as_str().unwrap_or(&self.actor),"participation_generation":record["run"]["participation_generation"],"selection_plan":record[plan],"failover_state":record[state]})
+  "requester_user_id":record["run"]["requester_user_id"].as_str().unwrap_or(&self.actor),"selection_plan":record[plan],"failover_state":record[state]})
     }
     pub async fn prepare(&self, agent: &str) -> Result<Option<Value>> {
         let (settings, settings_revision) = settings::snapshot(&self.repository(), agent).await?;
@@ -339,7 +335,7 @@ impl<C: RuntimeStorage + RecordEffects, A: ReviewAuthority<C>, P: Engine> Runtim
             }
             return Ok(());
         }
-        self.participation_authorized(record).await?;
+        self.run_authorized(record).await?;
         let pinned = crate::configuration::IncomingMessage::stored(&record["settings"])?;
         let (current, revision) = settings::snapshot(
             &self.repository(),

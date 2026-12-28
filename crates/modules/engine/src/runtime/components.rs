@@ -140,10 +140,7 @@ impl<
             }
             return Ok(());
         }
-        if !app
-            .chat
-            .participation_allows_run(app.store.records(), &run)
-            .await?
+        if !app.chat.run_chat_exists(app.store.records(), &run).await?
             || !app.run_model_grant(&run).await?
         {
             run["status"] = json!("stopped");

@@ -27,7 +27,7 @@ pub trait RecordEffects: Sync {
         &'a self,
         run: &'a Value,
     ) -> impl Future<Output = Result<bool>> + Send + 'a;
-    fn participation_allows_run<'a>(
+    fn run_chat_exists<'a>(
         &'a self,
         run: &'a Value,
     ) -> impl Future<Output = Result<bool>> + Send + 'a;

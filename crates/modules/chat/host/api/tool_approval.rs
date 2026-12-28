@@ -126,8 +126,8 @@ pub(crate) async fn approval(
         app.save(&mut run).await?;
         return Err(conflict("Credential authorization changed"));
     }
-    if !app.store.participation_allows_run(&run).await? {
-        return Err(conflict("The chat changed since this run started"));
+    if !app.store.run_chat_exists(&run).await? {
+        return Err(conflict("The chat of this run no longer exists"));
     }
     if crate::session_messaging::owns(run["pending"]["name"].as_str().unwrap_or("")) {
         let name = run["pending"]["name"]

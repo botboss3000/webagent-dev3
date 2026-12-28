@@ -1084,7 +1084,7 @@ impl<
                             || !user_app.run_model_authorized(&run).await
                             || !user_app
                                 .chat
-                                .participation_allows_run(user_app.store.records(), &run)
+                                .run_chat_exists(user_app.store.records(), &run)
                                 .await?
                         {
                             continue;
@@ -1239,7 +1239,7 @@ impl<
                             && allowed
                             && user_app
                                 .chat
-                                .participation_allows_run(user_app.store.records(), &run)
+                                .run_chat_exists(user_app.store.records(), &run)
                                 .await?;
                         // The worker keeps the job's outcome: the run's next step asks it
                         // (W1 part B) instead of settling the call as unknown here, under the gate.
@@ -1274,7 +1274,7 @@ impl<
                                 && user_app.run_model_authorized(&run).await
                                 && user_app
                                     .chat
-                                    .participation_allows_run(user_app.store.records(), &run)
+                                    .run_chat_exists(user_app.store.records(), &run)
                                     .await?;
                             run["status"] = json!(if permitted { "queued" } else { "stopped" });
                             run["error"] = json!(

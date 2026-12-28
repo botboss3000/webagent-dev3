@@ -175,7 +175,7 @@ pub fn clean(raw: &str) -> String {
     title.trim().to_owned()
 }
 
-/// Build a private naming run from the pinned role plan and its independent failover cursor, preserving requester/participation identity.
+/// Build a private naming run from the pinned role plan and its independent failover cursor, preserving requester identity.
 pub fn dispatch_at(
     session: &Value,
     state: &FailoverState,
@@ -198,7 +198,6 @@ pub fn dispatch_at(
         "session_id": session["id"],
         "agent_id": session["agent_id"],
         "requester_user_id": session["auto_naming"]["requester_user_id"],
-        "participation_generation": session["auto_naming"]["participation_generation"].as_u64().unwrap_or(0),
         "selection_plan": plan,
         "failover_state": state,
         "provider_selection": webagent_models::provider::ProviderSelection {
@@ -209,7 +208,7 @@ pub fn dispatch_at(
 }
 
 pub fn naming_due(session: &Value, recovery: bool, now: u64) -> bool {
-    if session["status"] != "active" || !naming_participation(session) {
+    if session["status"] != "active" {
         return false;
     }
     let naming = &session["auto_naming"];
@@ -221,16 +220,8 @@ pub fn naming_due(session: &Value, recovery: bool, now: u64) -> bool {
     }
 }
 
-pub fn naming_participation(session: &Value) -> bool {
-    session["participation"]["generation"].as_u64().unwrap_or(0)
-        == session["auto_naming"]["participation_generation"]
-            .as_u64()
-            .unwrap_or(0)
-}
-
 pub fn naming_owned(session: &Value, claim: &str, now: u64) -> bool {
     session["status"] == "active"
-        && naming_participation(session)
         && session["auto_naming"]["stage"] == "generating"
         && session["auto_naming"]["claim"] == claim
         && session["auto_naming"]["lease_until"].as_u64().unwrap_or(0) > now

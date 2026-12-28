@@ -25,7 +25,7 @@ pub trait Records: webagent_access::storage::RecordCodec + Sync {
     where
         'c: 'a;
     /// The run save's write of `run:{id}`: the save already checked, in `tx` and before any
-    /// write, the active session and participation [`Self::write_document`] would check, and
+    /// write, the active session and chat [`Self::write_document`] would check, and
     /// passes the stored run's `_recovery_input` reference it read in `tx` (`prior_input`).
     /// Returns the run counter read in `tx` after the write; after commit the caller keeps the
     /// value it wrote under it ([`Self::keep_saved_document`]), since a fresh read of this write
@@ -71,7 +71,7 @@ pub trait ChatEffects: Sync {
     ) -> impl Future<Output = Result<()>> + Send + 'a
     where
         'c: 'a;
-    fn require_participation<'a, 'c>(
+    fn require_chat<'a, 'c>(
         &'a self,
         tx: &'a mut Transaction<'c, Sqlite>,
         run: &'a Value,

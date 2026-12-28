@@ -1005,7 +1005,7 @@ impl<
                     Some("cancelled" | "stopped" | "recovery" | "failed")
                 )
             {
-                crate::send_future(self.chat.require_participation(&mut tx, run)).await?;
+                crate::send_future(self.chat.require_chat(&mut tx, run)).await?;
             }
             let expected = run["run_revision"].as_u64().unwrap_or(0);
             let mut diagnostic_only = false;
@@ -1164,9 +1164,9 @@ impl<
                 }
             }
             persisted["run_revision"] = json!(expected + 1);
-            // RUN-STEP-RECORDS T5: the active-session and participation checks above ran in
+            // RUN-STEP-RECORDS T5: the active-session and chat checks above ran in
             // this transaction before any write and cover every case `write_document` checks
-            // (it checks non-finished runs; participation unless stopped or recovery), so the
+            // (it checks non-finished runs; the chat unless stopped or recovery), so the
             // run write does not read the session twice more. T3: it returns the stored run
             // with the counter read right after the write, kept below once COMMIT succeeds.
             let run_key = format!("run:{rid}");
@@ -1874,7 +1874,7 @@ impl<
                 ),
             )
             .await?;
-            if crate::send_future(self.chat.require_participation(&mut tx, &previous))
+            if crate::send_future(self.chat.require_chat(&mut tx, &previous))
                 .await
                 .is_err()
             {
@@ -1901,15 +1901,13 @@ impl<
                 .duration_since(std::time::UNIX_EPOCH)?
                 .as_secs() as i64
                 + Self::RUN_LEASE_SECONDS;
-            // RUN-SAVE A1: the active-session and participation checks `write_document` makes for
+            // RUN-SAVE A1: the active-session and chat checks `write_document` makes for
             // a running run already ran above, in this transaction and before any write (a failed
-            // participation check returns before this point). They checked `previous`; they hold
-            // for `claimed` only when it names the same session and participation generation, so
+            // chat check returns before this point). They checked `previous`; they hold
+            // for `claimed` only when it names the same session, so
             // the run-save write (which does not check again) is used exactly then. Otherwise the
             // claim writes through `write_document` as before, which checks `claimed` itself.
-            let same_checks = ["session_id", "participation_generation"]
-                .iter()
-                .all(|field| claimed[*field] == previous[*field]);
+            let same_checks = claimed["session_id"] == previous["session_id"];
             // LONG-CHATS stage 0: the claim's copy of the run under the loop's lock.
             let claim_write = RunTimer::start(RunTime::ClaimWrite);
             let saved = if same_checks {

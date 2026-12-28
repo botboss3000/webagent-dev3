@@ -176,7 +176,6 @@ async fn sharing(Extension(app): Extension<App>, Path(sid): Path<String>) -> Api
     let limits = settings();
     Ok(Json(json!({
         "policy": policy,
-        "participation": store.participation_state(&sid).await?,
         "help": shared_staff::shown_request(&app, &rights, request.as_ref()).await?,
         "staff": shared_staff::team(&app, &rights, &session, request.as_ref(), policy.help).await?,
         "access": {

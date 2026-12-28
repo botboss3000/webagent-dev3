@@ -1521,9 +1521,8 @@ impl webagent_manager::storage::RecordEffects for Store {
     async fn requester_claim_ready<'a>(&'a self, run: &'a Value) -> Result<bool> {
         StorageStore::requester_claim_ready(self, run).await
     }
-    async fn participation_allows_run<'a>(&'a self, run: &'a Value) -> Result<bool> {
-        <Store as crate::participation::ParticipationStoreExt>::participation_allows_run(self, run)
-            .await
+    async fn run_chat_exists<'a>(&'a self, run: &'a Value) -> Result<bool> {
+        <Store as crate::participation::ParticipationStoreExt>::run_chat_exists(self, run).await
     }
     async fn reconcile_requester_slots(&self) -> Result<()> {
         StorageStore::reconcile_requester_slots(self).await
@@ -1619,7 +1618,7 @@ impl webagent_manager::storage::RecordEffects for Store {
         'c: 'a,
     {
         self.require_active_session(tx, sid).await?;
-        self.require_participation(tx, run).await?;
+        self.require_chat(tx, run).await?;
         let count:i64=sqlx::query_scalar("SELECT COUNT(*) FROM run_index WHERE session_id=? AND status NOT IN ('completed','cancelled','failed','parked')")
                 .bind(sid).fetch_one(&mut **tx).await?;
         if count != 0 {

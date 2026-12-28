@@ -3699,11 +3699,7 @@ impl<
             if run["phase"] == "compacting" {
                 run["phase"] = json!("model");
             }
-            if !app
-                .chat
-                .participation_allows_run(app.store.records(), &run)
-                .await?
-            {
+            if !app.chat.run_chat_exists(app.store.records(), &run).await? {
                 return Ok(());
             }
             match catalog {

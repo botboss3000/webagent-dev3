@@ -352,9 +352,8 @@ pub async fn prepare_session_document<C: RecordCodec>(
                 };
             }
         }
-        // Participation and queue are independently revisioned authorities.
+        // The queue and the request for staff are independently revisioned authorities.
         for (field, revision) in [
-            ("participation", "revision"),
             ("message_queue", "queue_revision"),
             // How the chat's request for staff stands (`webagent_chat::help::show`).
             (crate::help::SHOWN, "revision"),

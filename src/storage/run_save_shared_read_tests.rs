@@ -15,13 +15,12 @@ async fn a_shared_read_is_the_kept_copy_and_follows_other_writes() {
     StoreRootExt::put(
         &store,
         "session:s",
-        &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"revision":1,"generation":1}}),
+        &json!({"id":"s","agent_id":"shared_default"}),
     )
     .await
     .unwrap();
     let mut run = json!({"id":"r","session_id":"s","agent_id":"shared_default","status":"queued",
-        "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
+        "run_revision":0,"lease_epoch":0,"generation":"fixture",
         "updated_at":1000,"input":[{"type":"message","role":"user","content":"first"}]});
     store
         .save_run(&mut run, "run_status", &json!({}))
@@ -99,13 +98,12 @@ async fn a_run_read_without_its_history_cannot_be_saved() {
     StoreRootExt::put(
         &store,
         "session:s",
-        &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"revision":1,"generation":1}}),
+        &json!({"id":"s","agent_id":"shared_default"}),
     )
     .await
     .unwrap();
     let mut run = json!({"id":"r","session_id":"s","agent_id":"shared_default","status":"queued",
-        "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
+        "run_revision":0,"lease_epoch":0,"generation":"fixture",
         "updated_at":1000,"input":[{"type":"message","role":"user","content":"first"},
             {"type":"message","role":"user","content":"second"}]});
     store
@@ -154,13 +152,12 @@ async fn get_shared_on_a_miss_still_returns_the_history() {
     StoreRootExt::put(
         &store,
         "session:s",
-        &json!({"id":"s","agent_id":"shared_default",
-                "participation":{"revision":1,"generation":1}}),
+        &json!({"id":"s","agent_id":"shared_default"}),
     )
     .await
     .unwrap();
     let mut run = json!({"id":"r","session_id":"s","agent_id":"shared_default","status":"queued",
-        "run_revision":0,"lease_epoch":0,"generation":"fixture","participation_generation":1,
+        "run_revision":0,"lease_epoch":0,"generation":"fixture",
         "updated_at":1000,"input":[{"type":"message","role":"user","content":"one"},
             {"type":"message","role":"user","content":"two"}]});
     store
