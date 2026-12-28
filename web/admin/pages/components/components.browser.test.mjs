@@ -201,6 +201,27 @@ test('the Components page opens each category as its own subpage', async () => {
       const controls = await page.$$eval('.spl-detail-body .gallery-card', (nodes) => nodes.map((node) => node.dataset.component));
       assert.ok(controls.includes('send') && controls.includes('typing-ellipsis'), 'the chat control cards are in their own subpage');
 
+      // The chat table is one of those parts: its sample draws with the chat's table frame and styles.
+      assert.ok(controls.includes('table'), 'the chat table card is in its own subpage');
+      await page.waitForFunction(() => {
+        const frame = document.querySelector('.spl-detail-body .gallery-card[data-component="table"] .md-table-frame');
+        return frame && getComputedStyle(frame).borderTopWidth === '1px';
+      });
+      const tableLook = await page.evaluate(() => {
+        const card = document.querySelector('.spl-detail-body .gallery-card[data-component="table"]');
+        const frame = card.querySelector('.md-table-frame');
+        const grid = frame.querySelector('table');
+        return {
+          radius: getComputedStyle(frame).borderTopLeftRadius,
+          fills: [getComputedStyle(frame).backgroundColor, getComputedStyle(grid).backgroundColor],
+          headers: grid.querySelectorAll('th').length,
+          rows: grid.querySelectorAll('tbody tr').length,
+        };
+      });
+      assert.equal(tableLook.radius, '16px', 'the table specimen takes the default chat panel corner');
+      assert.deepEqual(tableLook.fills, ['rgba(0, 0, 0, 0)', 'rgba(0, 0, 0, 0)'], 'the table specimen paints no fill of its own');
+      assert.deepEqual([tableLook.headers, tableLook.rows], [2, 2], 'the table specimen shows its header and rows');
+
       // The surface styles card comes first and lists every recipe beside the coded default row.
       await page.waitForSelector('.spl-detail:not([hidden]) .g-surface-stage');
       const surface = await page.evaluate(() => {

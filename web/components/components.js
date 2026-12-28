@@ -479,6 +479,7 @@ export const chatComponents = [
   { id: 'sidebar', title: 'Sidebar (chat control)', summary: 'The shared sidebar button, placeable by id in any header cell.', js: 'controls/sidebar/sidebar.js' },
   { id: 'session-title', title: 'Session title', summary: 'The header control that names the open session and opens the session shelf.', js: 'controls/session-title/session-title.js', css: 'controls/session-title/session-title.css' },
   { id: 'typing-ellipsis', title: 'Typing ellipsis', summary: 'The animated dots shown while the agent is replying.', js: 'elements/typing-ellipsis/index.js', css: 'elements/typing-ellipsis/style.css' },
+  { id: 'table', title: 'Table', summary: 'A Markdown table in an agent reply: scrolls sideways, pins its first columns, sits on the chat\'s own background and takes the chat panel\'s rounded corners.', js: 'messages/rich.js', css: 'messages/messages.css' },
 ];
 
 export function componentById(id) {

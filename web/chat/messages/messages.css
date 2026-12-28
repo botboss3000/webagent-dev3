@@ -41,13 +41,17 @@
 .bubble-md pre { overflow-x: auto; background: var(--bg-tint); border-radius: var(--r-2, 8px); padding: 10px 12px; }
 .bubble-md pre code { background: none; padding: 0; }
 .bubble-md a { color: var(--accent, var(--brand)); }
-/* Tables (rich.js fitTables): the scroller holds the table at the width its content asks for,
-   and scrolls it sideways when that is wider than the bubble. A cell's box caps its width (see
-   .md-cell), so short cells stay on one line and long ones wrap there. A table narrower than the
-   bubble keeps its own width. Words break only when a single word is wider than the cap
-   (break-word, unlike the bubble's anywhere, leaves the table's width alone). The scroller's
-   edges fade while there is more to scroll toward them. */
-.bubble-md :where(.md-table) { margin: 0 0 0.6em; }
+/* Tables (rich.js fitTables): the frame holds the table at the width its content asks for,
+   sits on the chat's own background and takes the chat panel's rounded corner (--ap-misc-radius,
+   set by components/appearance/chat-look.js; 16px is the action panel's default). Inside it the
+   scroller scrolls the table sideways when that is wider than the bubble. A cell's box caps its
+   width (see .md-cell), so short cells stay on one line and long ones wrap there. A table
+   narrower than the bubble keeps its own width. Words break only when a single word is wider than
+   the cap (break-word, unlike the bubble's anywhere, leaves the table's width alone). The
+   scroller's edges fade while there is more to scroll toward them. */
+.bubble-md :where(.md-table-frame) { margin: 0 0 0.6em; }
+.bubble-md .md-table-frame { box-sizing: border-box; width: fit-content; max-width: 100%;
+  border: var(--border-width) solid var(--border); border-radius: var(--ap-misc-radius, 16px); overflow: hidden; }
 .bubble-md .md-table { max-width: 100%; overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain;
   --md-fade: 24px; }
 .bubble-md .md-table > table { margin: 0; width: max-content; }
@@ -56,17 +60,14 @@
 .bubble-md .md-table.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--md-fade), #000 calc(100% - var(--md-fade)), transparent); }
 /* Separate borders, each cell drawing its own end and bottom edge, so a pinned cell keeps its
    borders as it holds still (collapsed borders belong to the table and would scroll away). The
-   first column (rich.js marks it .md-pin-start) draws the table's start edge. */
-.bubble-md table { border-collapse: separate; border-spacing: 0; border-block-start: 1px solid var(--border); }
-.bubble-md th, .bubble-md td { border: 0 solid var(--border); border-inline-end-width: 1px; border-block-end-width: 1px; padding: 4px 8px; vertical-align: top; text-align: start; }
-.bubble-md .md-pin-start { border-inline-start-width: 1px; }
+   frame draws the outer edges; the last column and last row keep none of their own. */
+.bubble-md table { border-collapse: separate; border-spacing: 0; }
+.bubble-md th, .bubble-md td { border: 0 solid var(--border); border-inline-end-width: var(--border-width); border-block-end-width: var(--border-width); padding: 4px 8px; vertical-align: top; text-align: start; }
+.bubble-md tr > :last-child { border-inline-end-width: 0; }
+.bubble-md :where(tbody:last-child, thead:last-child) tr:last-child > * { border-block-end-width: 0; }
 .bubble-md th { font-weight: 650; }
-/* The table takes the panels' fill (chat/panels/panels.css), so it reads as a block apart from the
-   page: a lighter grey in dark mode, a little darker than the page in light mode. Pinned cells copy
-   it (rich.js reads it from the table). */
-.bubble-md .md-table > table { background: color-mix(in oklab, var(--ap-misc-ink, var(--fg-1)) 6%, var(--ap-misc-fill, var(--bg-elev))); }
-body.light-mode .bubble-md .md-table > table:not(:where([data-theme-mode="dark"] *)),
-[data-theme-mode="light"] .bubble-md .md-table > table { background: color-mix(in oklab, var(--ap-misc-ink, var(--fg-1)) 6%, var(--ap-misc-fill, var(--bg-0))); }
+/* No fill of its own: the table sits directly on the chat's background, and pinned cells copy the
+   paint behind the frame (rich.js paintPinned). */
 /* The cap is 60% of the transcript's width, at least 16 and at most 45 characters: about 28
    characters on a phone, up to a comfortable reading line in a wide panel. --md-cell-max overrides it. */
 .bubble-md .md-cell { max-width: var(--md-cell-max, clamp(16ch, 60cqi, 45ch)); overflow-wrap: break-word; }
@@ -135,7 +136,12 @@ body.light-mode .bubble-md .md-table > table:not(:where([data-theme-mode="dark"]
 .bubble-md .md-pin[aria-pressed="true"] { color: var(--fg-1); }
 .bubble-md .md-pin[aria-pressed="true"] svg { fill: currentColor; }
 .bubble-md .md-pin::after { content: ''; position: absolute; inset: -8px; }
-.bubble-md .md-table .md-pinned { position: sticky; z-index: 1; background: var(--md-pin-fill, var(--bg-0)); }
+/* Pinned cells sit above a strip that repaints the chat background behind them (rich.js
+   paintPinned), so the cells stay transparent; the strip covers the cells that scroll under them. */
+.bubble-md .md-table .md-pin-backdrop { position: sticky; z-index: 0; display: block; inset-inline-start: 0; top: 0;
+  margin: 0; overflow: hidden; pointer-events: none; }
+.bubble-md .md-table .md-pin-layer { position: absolute; box-sizing: border-box; pointer-events: none; }
+.bubble-md .md-table .md-pinned { position: sticky; z-index: 1; }
 .bubble-md .md-table.has-more-left .md-pinned-last { box-shadow: 1px 0 0 var(--border-strong, var(--border)); }
 .bubble-md .md-table.is-pinned.has-more-left:not(.has-more-right) { -webkit-mask-image: none; mask-image: none; }
 .bubble-md .md-table.is-pinned.has-more-left.has-more-right { -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); mask-image: linear-gradient(to left, transparent, #000 var(--md-fade)); }

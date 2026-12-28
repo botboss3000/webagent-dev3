@@ -96,16 +96,21 @@ const pinDefault = () => {
 };
 const pinning = new WeakMap();
 
+/** Wraps each table in its rounded frame and sideways scroller, with capped cells and pinned columns. */
 export function fitTables(root) {
   for (const table of root.querySelectorAll('table')) {
     if (table.parentElement?.classList.contains('md-table')) continue;
+    // The frame draws the rounded outer edge; the scroller inside it holds the table sideways.
+    const frame = document.createElement('div');
+    frame.className = 'md-table-frame';
     const wrap = document.createElement('div');
     wrap.className = 'md-table';
     // The scroller takes focus so a keyboard can scroll it with the arrow keys.
     wrap.tabIndex = 0;
     wrap.setAttribute('role', 'region');
     wrap.setAttribute('aria-label', 'Table');
-    table.replaceWith(wrap);
+    table.replaceWith(frame);
+    frame.append(wrap);
     wrap.append(table);
     for (const cell of table.querySelectorAll('th, td')) {
       const box = document.createElement('div');
@@ -113,12 +118,35 @@ export function fitTables(root) {
       box.append(...cell.childNodes);
       cell.append(box);
     }
-    for (const row of table.rows) row.cells[0]?.classList.add('md-pin-start');
     addPins(wrap, table);
     wrap.addEventListener('scroll', () => edges(wrap), { passive: true });
     tableSizes?.observe(wrap);
     edges(wrap);
   }
+}
+
+/** A sample Markdown table, drawn by the chat's own table renderer, for the Components page. */
+export function create() {
+  const bubble = document.createElement('div');
+  bubble.className = 'bubble bubble-agent bubble-md';
+  const table = document.createElement('table');
+  const head = table.createTHead().insertRow();
+  for (const text of ['Element', 'Shows']) {
+    const cell = document.createElement('th');
+    cell.textContent = text;
+    head.append(cell);
+  }
+  const body = table.createTBody();
+  for (const [element, shows] of [['Bubble', 'A message'], ['Table', 'Rows of data in an agent reply']]) {
+    const row = body.insertRow();
+    for (const text of [element, shows]) {
+      const cell = row.insertCell();
+      cell.textContent = text;
+    }
+  }
+  bubble.append(table);
+  fitTables(bubble);
+  return bubble;
 }
 
 function addPins(wrap, table) {
@@ -175,7 +203,7 @@ function layoutPins(wrap) {
       }
       at += widths[column];
     }
-    if (held > 0) { paintPinned(wrap); watchTheme(); }
+    if (held > 0) { paintPinned(wrap); watchTheme(); } else clearPinBackdrop(wrap);
   }
   state.buttons.forEach((button, column) => {
     const name = state.heads[column].textContent.trim() || `column ${column + 1}`;
@@ -187,20 +215,117 @@ function layoutPins(wrap) {
   });
 }
 
-/* The pinned columns cover the cells that scroll under it, so it takes the paint behind the
-   table: every fill from the bubble outward, stacked, down to the first opaque one. */
+/* The pinned columns cover the cells that scroll under them, so a strip behind them (inside the
+   scroller, held at the start edge like the cells) repaints what is behind the table: every
+   ancestor's background colour and picture, from the table outward down to the first opaque
+   fill. Each layer takes its ancestor's box, so a picture keeps the size, position and repeat it
+   has there. A layer above the transcript's scroller stays on its ancestor's box while the
+   transcript scrolls (syncPinBackdrop); a layer inside it scrolls with the table. */
+const pinBackdrops = new WeakMap();
+
 function paintPinned(wrap) {
-  const layers = [];
+  const state = pinning.get(wrap);
+  const table = wrap.querySelector(':scope > table');
+  if (!state || !table || state.held <= 0) return;
+  let strip = wrap.querySelector(':scope > .md-pin-backdrop');
+  if (!strip) {
+    strip = document.createElement('div');
+    strip.className = 'md-pin-backdrop';
+    strip.setAttribute('aria-hidden', 'true');
+    wrap.append(strip);
+  }
+  let scroller = null;
+  for (let node = wrap.parentElement; node && node !== document.documentElement; node = node.parentElement) {
+    const overflow = getComputedStyle(node).overflowY;
+    if (overflow === 'auto' || overflow === 'scroll') { scroller = node; break; }
+  }
+  const sources = [];
   let base = 'var(--bg-0)';
   // From the table itself (it can carry its own fill), out through the scroller and its ancestors.
-  for (let node = wrap.querySelector(':scope > table') || wrap.parentElement; node; node = node.parentElement) {
-    const color = getComputedStyle(node).backgroundColor;
-    const alpha = colorAlpha(color);
-    if (!color || color === 'transparent' || alpha === 0) continue;
-    if (alpha >= 0.99) { base = color; break; }
-    layers.push(`linear-gradient(${color}, ${color})`);
+  for (let node = table; node; node = node.parentElement) {
+    const style = getComputedStyle(node);
+    const image = style.backgroundImage !== 'none';
+    const color = style.backgroundColor;
+    const alpha = color && color !== 'transparent' ? colorAlpha(color) : 0;
+    if (!image && alpha === 0) continue;
+    // A solid fill hides what is behind it, but its own picture still paints above that fill.
+    if (alpha >= 0.99) base = color;
+    sources.push({ node, style, stationary: Boolean(scroller && (node === scroller || node.contains(scroller))) });
+    if (alpha >= 0.99) break;
   }
-  wrap.style.setProperty('--md-pin-fill', [...layers, base].join(', '));
+  const pinnedWidth = state.heads.slice(0, state.held).reduce((sum, head) => sum + head.offsetWidth, 0);
+  strip.style.width = `${pinnedWidth}px`;
+  // The transcript zoom scales the table and the strip; CSS sizes and positions use local px.
+  const widthRect = strip.getBoundingClientRect();
+  const stripWidth = parseFloat(getComputedStyle(strip).width) || pinnedWidth;
+  const scale = stripWidth > 0 && widthRect.width > 0 ? widthRect.width / stripWidth : 1;
+  const tableHeight = table.getBoundingClientRect().height / scale;
+  strip.style.height = `${tableHeight}px`;
+  strip.style.marginBlockStart = `${-tableHeight}px`;
+  strip.style.backgroundColor = base;
+  const stripRect = strip.getBoundingClientRect();
+  const signature = [
+    Math.round(pinnedWidth * 10), Math.round(tableHeight * 10), scale.toFixed(3),
+    ...sources.map(({ node, style, stationary }) => {
+      const rect = node.getBoundingClientRect();
+      return [stationary ? 1 : 0, Math.round(rect.left * 10), Math.round(rect.top * 10),
+        Math.round(rect.width * 10), Math.round(rect.height * 10), style.backgroundColor, style.backgroundImage,
+        style.backgroundSize, style.backgroundPosition, style.backgroundRepeat, style.backgroundOrigin,
+        style.backgroundClip, style.borderRadius].join(';');
+    }),
+  ].join('|');
+  const cached = pinBackdrops.get(wrap);
+  if (cached && cached.signature === signature && strip.querySelector('.md-pin-layer')) {
+    syncPinBackdrop(wrap, strip, cached);
+    return;
+  }
+  strip.replaceChildren();
+  const stationary = [];
+  // Furthest ancestor first, so the nearest one paints on top, as it does behind the table.
+  for (const source of [...sources].reverse()) {
+    const layer = document.createElement('div');
+    layer.className = 'md-pin-layer';
+    const to = layer.style;
+    const from = source.style;
+    to.backgroundImage = from.backgroundImage;
+    to.backgroundSize = from.backgroundSize;
+    to.backgroundPosition = from.backgroundPosition;
+    to.backgroundRepeat = from.backgroundRepeat;
+    to.backgroundOrigin = from.backgroundOrigin;
+    to.backgroundClip = from.backgroundClip;
+    to.backgroundColor = from.backgroundColor;
+    to.borderRadius = from.borderRadius;
+    const rect = source.node.getBoundingClientRect();
+    to.left = `${(rect.left - stripRect.left) / scale}px`;
+    to.top = `${(rect.top - stripRect.top) / scale}px`;
+    to.width = `${rect.width / scale}px`;
+    to.height = `${rect.height / scale}px`;
+    if (source.stationary) stationary.push({ layer, node: source.node });
+    strip.append(layer);
+  }
+  pinBackdrops.set(wrap, { signature, stationary, scale });
+}
+
+/* Keeps the strip's layers whose ancestor stays put while the transcript scrolls on that box. */
+function syncPinBackdrop(wrap, strip, data) {
+  if (!data.stationary.length) return;
+  const stripRect = strip.getBoundingClientRect();
+  for (const { layer, node } of data.stationary) {
+    layer.style.top = `${(node.getBoundingClientRect().top - stripRect.top) / data.scale}px`;
+  }
+}
+
+function syncPinLayers() {
+  for (const wrap of document.querySelectorAll('.md-table.is-pinned')) {
+    const strip = wrap.querySelector(':scope > .md-pin-backdrop');
+    const data = pinBackdrops.get(wrap);
+    if (strip && data) syncPinBackdrop(wrap, strip, data);
+  }
+}
+
+function clearPinBackdrop(wrap) {
+  wrap.querySelector(':scope > .md-pin-backdrop')?.remove();
+  pinBackdrops.delete(wrap);
 }
 
 /* A computed colour's alpha (rgb(), rgba(), oklab(), color() and the like), 1 when it has none. */
@@ -224,6 +349,9 @@ function watchTheme() {
     if (node) themeWatch.observe(node, { attributes: true, attributeFilter: ['class', 'style', 'data-theme'] });
   }
   window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change', repaint);
+  // A scroller above a table (the transcript) moves the table against a fixed background layer.
+  window.addEventListener('scroll', syncPinLayers, { capture: true, passive: true });
+  window.addEventListener('resize', syncPinLayers);
 }
 
 const tableSizes = typeof ResizeObserver === 'function'
@@ -244,6 +372,7 @@ function edges(wrap) {
   layoutPins(wrap);
   // The theme may have changed since the columns were pinned.
   if (wrap.classList.contains('is-pinned')) paintPinned(wrap);
+  else clearPinBackdrop(wrap);
 }
 
 async function highlight(bubble, code, language) {
