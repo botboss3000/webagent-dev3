@@ -151,12 +151,19 @@ async fn both_generations_learn_the_same_three_tools() {
         found["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
         webagent_configuration::brand::name()
     );
+    let icons = json!([{"src":format!("{}/web/shared-assets/brand/icon-192.png",
+        webagent_configuration::brand::public_origin()),"mimeType":"image/png","sizes":["192x192"]}]);
+    assert_eq!(
+        found["_meta"]["io.modelcontextprotocol/serverInfo"]["icons"],
+        icons
+    );
 
     for (asked, served) in [("2025-06-18", "2025-06-18"), ("2024-11-05", "2025-11-25")] {
         let hello = json!({"protocolVersion":asked,"capabilities":{},
             "clientInfo":{"name":"test","version":"1"}});
         let (_, headers, answer) = respond(&app, message(&token, false, "initialize", hello)).await;
         assert_eq!(answer["result"]["protocolVersion"], served);
+        assert_eq!(answer["result"]["serverInfo"]["icons"], icons);
         assert!(!headers.contains_key("mcp-session-id"));
         assert_eq!(answer["result"]["instructions"], found["instructions"]);
     }

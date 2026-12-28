@@ -315,6 +315,11 @@ pub fn routes<S: Clone + Send + Sync + 'static>(web: &Path) -> Router<S> {
                 )
             }),
         )
+        // Where browsers and other apps look for a site's picture on their own.
+        .route_service(
+            "/favicon.ico",
+            ServeFile::new(web.join("shared-assets/brand/icon-192.png")),
+        )
         .route_service("/setup.html", ServeFile::new(web.join("setup/setup.html")))
         .route("/config/ui/{*path}", get(config_ui))
         .route("/config/web/{*path}", get(config_web))
@@ -640,6 +645,23 @@ mod tests {
             "<head><title>WebAgent</title></head><body>landing</body>",
         )
         .unwrap();
+        fs::create_dir_all(root.path().join("web/shared-assets/brand")).unwrap();
+        fs::write(
+            root.path().join("web/shared-assets/brand/icon-192.png"),
+            "picture",
+        )
+        .unwrap();
+        let icon = routes::<()>(&root.path().join("web"))
+            .oneshot(
+                Request::builder()
+                    .uri("/favicon.ico")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(icon.status(), StatusCode::OK);
+        assert_eq!(icon.headers()[header::CONTENT_TYPE], "image/png");
         for uri in ["/web/index.html", "/web/"] {
             let response = routes::<()>(&root.path().join("web"))
                 .oneshot(

@@ -29,6 +29,11 @@ test('a new name reaches every plain-text file, and names websites use stay', ()
   assert.deepEqual([short_name, theme_color, icons], ['Fresh', '#123456', JSON.parse(bytes('manifest.webmanifest')).icons]);
 });
 
+test('every page people open by its address has the tab icon', () => {
+  const pages = [...TEXT_FILES.filter(path => path.endsWith('.html')), 'browser-extension/privacy.html', 'connect/connect.html', 'handover/handover.html'];
+  for (const path of pages) assert.match(bytes(path).toString(), /<link rel="icon"[^>]*brand\/logo\.svg/, `web/${path}`);
+});
+
 test('a name is replaced only as a whole word', () => {
   const from = {name: 'A.B', tagline: 'old'}, to = {name: '$& C', tagline: 'new'};
   assert.equal(renamed('A.B, A.Bs, AxB, old', from, to), '$& C, A.Bs, AxB, new');

@@ -82,14 +82,14 @@ Methods served: `server/discover`, `tools/list`, `tools/call`, `tasks/get`, `tas
 {"resultType":"complete","supportedVersions":["2026-07-28"],
  "capabilities":{"tools":{},"extensions":{"io.modelcontextprotocol/tasks":{}}},
  "instructions":"<section 4 or 5>","ttlMs":0,"cacheScope":"private",
- "_meta":{"io.modelcontextprotocol/serverInfo":{"name":"<agent name>","version":"<release version>"}}}
+ "_meta":{"io.modelcontextprotocol/serverInfo":{"name":"<agent name>","version":"<release version>","icons":[...]}}}
 ```
-It lists only 2026-07-28: the older versions are reached through `initialize`, not by naming them in `_meta`. It reads no chat and must answer within a second (Claude falls back to `initialize` after one or two).
+`icons` holds one entry, the product's 192 × 192 PNG from `brand/` at this installation's address (docs/branding.md), also when one agent answers. A client decides itself whether it shows it. It lists only 2026-07-28: the older versions are reached through `initialize`, not by naming them in `_meta`. It reads no chat and must answer within a second (Claude falls back to `initialize` after one or two).
 
 `tools/list` result: `{"resultType":"complete","tools":[...],"ttlMs":0,"cacheScope":"private"}`, sorted by name, one page, no `nextCursor`. `ttlMs` 0 says that the list may change at any time: an owner can switch an ability on or off while a client is connected. claude.ai kept its own copy all the same (seen on 2026-12-27: new chats showed the old list more than 7 minutes after a change, also after the connector was removed and added), and the server cannot push a change without a stream. So the instructions of section 5 ask the model to refresh its list before it says that a tool is missing; Claude can do that by itself. ChatGPT keeps a copy too and cannot (seen on 2026-12-28), so they also tell the model to ask the person, who presses "Refresh tools" in ChatGPT's settings of the plugin; the refusal of an unknown tool says the same. The list is the same for every connection of that person, agent and way in.
 
 ### 3.3 Older form
-- `initialize` → `{"protocolVersion":V,"capabilities":{"tools":{}},"serverInfo":{"name","version"},"instructions"}`. V is the requested version if it is one of the three, else `2025-11-25`. Nothing is remembered.
+- `initialize` → `{"protocolVersion":V,"capabilities":{"tools":{}},"serverInfo":{"name","version","icons"},"instructions"}`. V is the requested version if it is one of the three, else `2025-11-25`. Nothing is remembered.
 - `notifications/initialized`, `notifications/cancelled` and other notifications → 202, empty. `ping` → `{}`.
 - `tools/list`, `tools/call` → the same results without `resultType`, `ttlMs`, `cacheScope`. Unknown method → 200 with `-32601`.
 - Never a task and never an elicitation. The client's capabilities were declared in `initialize`, which a stateless server does not remember, and Claude's documentation says not to rely on links at 2025-11-25 and earlier. The text form always works (section 6). The old `-32042` error is not used.

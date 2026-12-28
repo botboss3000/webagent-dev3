@@ -176,4 +176,5 @@ save). Both settings have descriptors in `config/webapp/app-settings.settings.js
 (`app_ui.search.landing.description`, `app_ui.search.app.description`), so the settings
 composer can change them.
 
-`/robots.txt` and `/sitemap.xml` are generated from the same public address.
+`/robots.txt` and `/sitemap.xml` are generated from the same public address. `/favicon.ico` answers with the brand's
+`icon-192.png` (docs/branding.md).

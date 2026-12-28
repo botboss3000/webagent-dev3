@@ -9,11 +9,11 @@ export const TEXT_FILES = [
 ];
 /** Folder under web/ holding nothing but copies made here (and their test). */
 export const SERVED = 'shared-assets/brand/';
-/** Logo copies, path under web/ -> file here. The last two are read by the server. */
+/** Logo copies, path under web/ -> file here. */
 export const COPIES = {
   ...Object.fromEntries(['logo.svg', 'mark.svg', 'icon.svg', 'icon-192.png', 'extension-icon-16.png', 'extension-icon-32.png',
     'extension-icon-48.png', 'extension-icon-128.png'].map(name => [SERVED + name, name])),
-  'app-icon.svg': 'icon.svg', 'og-card.png': 'social-card.png',
+  'app-icon.svg': 'icon.svg', 'og-card.png': 'social-card.png', 'push/badge-96.png': 'badge-96.png',
 };
 
 // The name lands in HTML, JSON and script strings unescaped, so it holds no character special there.

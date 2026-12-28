@@ -15,7 +15,8 @@ end up on public pages: no secrets.
 | `brand.json` | Name, short name (under a phone's Home Screen icon), tagline, web addresses, app colours |
 | `logo.svg` | The browser-tab icon |
 | `mark.svg` | The small mark beside the name in the sidebar; only its shape counts, it takes the text colour |
-| `icon.svg`, `icon-192.png` | The installed app's icon, also on notifications and the connect page |
+| `icon.svg`, `icon-192.png` | The installed app's icon, also on notifications and the connect page; the PNG is also `/favicon.ico` and the picture outside agents' apps get for our MCP server |
+| `badge-96.png` | The small symbol Android shows in the status bar for a notification: white on transparent, only its shape counts |
 | `extension-icon.svg`, `extension-icon-16/32/48/128.png` | The browser extension's icon and its exported sizes |
 | `social-card.png` | The 1200 × 630 picture shown when someone shares a link |
 | `typed-names.json` | Former names, and the texts allowed to keep a typed name (The release check) |

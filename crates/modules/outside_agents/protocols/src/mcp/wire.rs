@@ -256,13 +256,19 @@ fn decoded(value: &str) -> Option<String> {
 }
 
 impl Call {
-    /// Who answers: to a client, the agent is the server.
+    /// Who answers: to a client, the agent is the server. The picture is the product's, as
+    /// agents have none of their own.
     pub fn server_info(&self) -> Value {
         let name = self
             .agent
             .clone()
             .unwrap_or_else(webagent_configuration::brand::name);
-        json!({"name":name,"version":env!("CARGO_PKG_VERSION")})
+        let icon = format!(
+            "{}/web/shared-assets/brand/icon-192.png",
+            webagent_configuration::brand::public_origin()
+        );
+        json!({"name":name,"version":env!("CARGO_PKG_VERSION"),
+            "icons":[{"src":icon,"mimeType":"image/png","sizes":["192x192"]}]})
     }
 
     /// The answer `result`, with what this form adds to every one.

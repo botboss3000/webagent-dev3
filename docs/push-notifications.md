@@ -503,7 +503,7 @@ unread.
 
 **Icons**: `web/shared-assets/brand/icon-192.png` (the notification icon, a manifest icon, and the iPhone and
 iPad Home Screen icon through `apple-touch-icon`) and `web/push/badge-96.png` (the one-colour
-badge Android shows in the status bar).
+badge Android shows in the status bar). Both are copies of files in `brand/` (docs/branding.md).
 
 ## Opening the right chat
 
