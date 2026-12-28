@@ -25,6 +25,10 @@
 #   - Muse Bridge: no CLI. A Muse agent on this computer must answer handoff files: for each
 #     work/harness-bridge/sessions/<chat>/muse-inbox/<call>.request.json it writes the reply JSON
 #     to the handoff's reply_file within 25 minutes (Muse's queue watcher wakes the agent).
+#   - Freebuff Bridge: no CLI. The Freebuff Desktop app on this computer answers handoff files: a live
+#     Freebuff thread told to run `python3 <folder>/bin/harness-bridge.py freebuff-inbox --wait 300`
+#     prints each unanswered work/harness-bridge/sessions/<chat>/freebuff-inbox/<call>.request.json;
+#     the thread does the turn and writes the reply JSON to the handoff's reply_file within 25 minutes.
 #   - Outbound HTTPS to the server it was paired with.
 #
 # Install (one client per OS user per computer; every harness and agent uses the same place):
@@ -139,6 +143,8 @@ harness (HARNESSES below).
     remove-route ID | routes      delete one route | list them
     next  [--session ID]          wait for the next call; save it, print the delta
     reply CALL_ID FILE|-          post {"content": str, "tool_calls": [{"name", "arguments": {..}}]}
+    freebuff-inbox [--wait SECS]  print the next unanswered Freebuff handoff file (a live Freebuff
+                                  thread answers it by writing the handoff's reply JSON)
     auto  [--session ID]          answer every call with its provider's harness, resumed per WebAgent chat:
                                   claude_bridge: headless `claude -p` (needs `claude` signed in);
                                   bare: no CLAUDE.md, settings, hooks, memory, skills.
@@ -148,6 +154,10 @@ harness (HARNESSES below).
                                   and are hidden for paid ones.
                                   muse_bridge: hands each turn to a live Muse agent through files in the
                                   chat's muse-inbox/ (see answer_muse).
+                                  freebuff_bridge: hands each turn to a live Freebuff desktop agent
+                                  through files in the chat's freebuff-inbox/ (see answer_freebuff);
+                                  the live Freebuff thread runs `freebuff-inbox --wait SECS` to pick
+                                  up each handoff and writes its reply JSON.
                                   codex_bridge (prototype): `codex exec --json`, resumed per chat; own
                                   shell read-only; user config, rules and AGENTS.md ignored.
                                   antigravity_bridge (prototype): `agy --print`, resumed per chat with
@@ -165,7 +175,8 @@ Session forks (auto mode, Claude and OpenCode only): when the CLI can fork a ses
 context summary as a fork call: answered from a fork of the chat's session, so it reuses its cached
 prefix, without changing the session, state.json or the chat's tool files. After a fold the chat's
 next session starts from a checkpoint session holding the summary blocks it shares with the previous
-call, so a later fold forks that checkpoint instead of resending them. Muse never forks.
+call, so a later fold forks that checkpoint instead of resending them. Muse and Freebuff never
+fork.
 
 Files live in ../work/harness-bridge/ relative to this script's folder (below: work/harness-bridge/).
 Pairings: work/harness-bridge/client.json (mode 0600), {"pairings": [{url, client_id, secret, name, label}]},
@@ -307,7 +318,8 @@ MCP_PREFIX = "webagent_"
 # --personal-own-tools: then nothing is sandboxed, the harnesses keep their own tools as before, and
 # WebAgent (and this client) answer only the link owner's own chats.
 SANDBOXED = ("opencode_bridge", "codex_bridge", "antigravity_bridge", "grok_bridge", "copilot_bridge")
-HARNESS_NAMES = ("claude_bridge", "opencode_bridge", "muse_bridge", "codex_bridge", "antigravity_bridge",
+HARNESS_NAMES = ("claude_bridge", "opencode_bridge", "muse_bridge", "freebuff_bridge", "codex_bridge",
+                 "antigravity_bridge",
                  "gemini_bridge", "grok_bridge", "copilot_bridge")
 SANDBOX = None  # the bwrap path, once check_sandbox() proved it
 PERSONAL = False
@@ -1993,6 +2005,28 @@ def cmd_reply(call_id, source):
                                                 "message": parse_reply(raw, call["body"])}, pairing=pairing_of(call)))
 
 
+def cmd_freebuff_inbox(wait):
+    """Print the next unanswered Freebuff handoff file (across chats and routes) and its reply path,
+    waiting up to WAIT seconds for one (0: check once and exit 4 when none). A live Freebuff thread
+    runs this to pick up calls: it answers the printed handoff by writing the reply JSON to its
+    reply_file, then runs the command again."""
+    ensure_runtime()
+    deadline = time.time() + max(0.0, wait)
+    while True:
+        pending = []
+        for handoff in RUNTIME.rglob("freebuff-inbox/*.request.json"):
+            reply = handoff.with_name(handoff.name[:-len(".request.json")] + ".reply.json")
+            if not reply.exists():
+                pending.append(handoff)
+        if pending:
+            print(min(pending, key=lambda p: p.stat().st_mtime).read_text())
+            return
+        if time.time() >= deadline:
+            print("no unanswered freebuff-inbox handoff", file=sys.stderr)
+            sys.exit(4)
+        time.sleep(2)
+
+
 def prompt_for(call, delta, fresh, listed=True, prefix=""):
     """The text the headless session sees: everything on a fresh session, otherwise only what is new.
     A harness that serves WebAgent's tools over MCP already holds every schema; `listed=False` keeps
@@ -2558,7 +2592,7 @@ def answer(call):
         if not may_answer(call):
             raise RuntimeError(f"refused: this client runs {call.get('provider')} outside the bridge sandbox, "
                                "so it answers only the link owner's own chats")
-        folder, state, delta = remember(call, keep_copy=call.get("provider") == "muse_bridge")
+        folder, state, delta = remember(call, keep_copy=call.get("provider") in ("muse_bridge", "freebuff_bridge"))
         busy(call.get("session"), 1)
         try:
             harness(call, folder, state, delta)
@@ -2960,6 +2994,67 @@ def answer_muse(call, folder, state, delta):
     save_state(folder, state)
     print(f"{call['id']}: answered chat {tag(call.get('session'))} with {body.get('model')} "
           f"({'fresh' if fresh else 'resumed'} session {state['muse_session']})")
+
+
+# Freebuff Bridge harness. There is no Freebuff CLI: the harness is a live Freebuff Desktop agent on
+# this computer. answer_freebuff writes a handoff file into the chat's freebuff-inbox/; a live
+# Freebuff thread picks it up with `harness-bridge.py freebuff-inbox --wait SECS` (which prints the
+# next unanswered handoff), answers it by writing the reply JSON, and answer_freebuff validates and
+# posts that reply. The handoff names the saved full request, so a fresh agent turn can read the
+# whole conversation; state["freebuff_session"] is a stable per-chat id.
+FREEBUFF_PROMPT = ("You are the language model behind an agent of an app. Act exactly as that model: follow the "
+    "agent instructions and conversation in the prompt and decide the next assistant turn. You cannot run "
+    "the app's tools yourself; to use one of the listed app tools, return it in tool_calls with JSON "
+    "arguments matching its schema, and the app runs it and sends you the result. If your prompt shows only "
+    "what is new since the last turn and you need earlier context, read the full saved request named in the "
+    "handoff before answering. Images appear as [image: /absolute/path] lines; you may view those files. "
+    "Write only the reply JSON to the reply path named in the handoff: "
+    "{\"content\": str, \"tool_calls\": [{\"name\": str, \"arguments\": {...}}]}.")
+FREEBUFF_WAIT_SECS = 25 * 60  # The app fails an acknowledged call at 30 minutes; stop waiting at 25.
+
+
+def answer_freebuff(call, folder, state, delta):
+    body = call["body"]
+    fresh = (not state.get("freebuff_session") or delta["rewritten"] or delta["instructions"] is not None
+             or delta["tools_changed"])
+    prompt = prompt_for(call, delta, fresh)
+    inbox = folder / "freebuff-inbox"
+    inbox.mkdir(exist_ok=True)
+    reply_path = inbox / f"{call['id']}.reply.json"
+    reply_path.unlink(missing_ok=True)
+    saved = sorted((folder / "requests").glob(f"*-{call['id']}.json"))
+    handoff = {"call": call["id"], "session": call.get("session"), "model": body.get("model"),
+               "reasoning_effort": body.get("reasoning_effort"), "fresh": fresh,
+               "framing": FREEBUFF_PROMPT, "prompt": prompt,
+               "request_file": str(saved[-1]) if saved else None,
+               "reply_file": str(reply_path), "deadline": time.time() + FREEBUFF_WAIT_SECS}
+    (inbox / f"{call['id']}.request.json").write_text(json.dumps(handoff, indent=1))
+    started = time.time()
+    raw = None
+    while time.time() - started < FREEBUFF_WAIT_SECS:
+        if reply_path.exists():
+            raw = reply_path.read_text()
+            try:
+                json.loads(raw)
+                break
+            except ValueError:
+                raw = None  # still being written; read it again on the next poll
+        time.sleep(2)
+    ended = time.time()
+    if raw is None:
+        raise RuntimeError(f"freebuff harness did not answer within {FREEBUFF_WAIT_SECS // 60} minutes")
+    try:
+        message = parse_reply(raw, body)
+    except (SystemExit, ValueError, KeyError, TypeError):
+        raise RuntimeError("freebuff reply failed validation against the call's tools")
+    # A live Freebuff thread does not report its per-turn token counts, so usage is None
+    # (the reply endpoint accepts that) rather than invented numbers.
+    post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": None}, pairing=pairing_of(call))
+    record(call, state, delta, started, ended)
+    state["freebuff_session"] = state.get("freebuff_session") or f"freebuff-{call.get('session') or 'unknown'}"
+    save_state(folder, state)
+    print(f"{call['id']}: answered chat {tag(call.get('session'))} with {body.get('model')} "
+          f"({'fresh' if fresh else 'resumed'} session {state['freebuff_session']})")
 
 # ChatGPT Codex Bridge (prototype). `codex exec` answers each call headlessly, resumed per chat with
 # `codex exec resume <thread>`. WebAgent's tools come from this script's MCP stub, configured per run
@@ -3532,9 +3627,9 @@ def answer_copilot(call, folder, state, delta):
 
 # Bridge provider -> harness that answers its calls. Each takes (call, folder, state, delta).
 HARNESSES = {"claude_bridge": answer_claude, "opencode_bridge": answer_opencode, "muse_bridge": answer_muse,
-             "codex_bridge": answer_codex, "antigravity_bridge": answer_antigravity, "gemini_bridge": answer_gemini,
+             "freebuff_bridge": answer_freebuff, "codex_bridge": answer_codex, "antigravity_bridge": answer_antigravity, "gemini_bridge": answer_gemini,
              "grok_bridge": answer_grok, "copilot_bridge": answer_copilot}
-# Bridge provider -> fork harness. Each takes (call); Muse, Antigravity, Gemini, Grok and Copilot cannot fork.
+# Bridge provider -> fork harness. Each takes (call); Muse, Freebuff, Antigravity, Gemini, Grok and Copilot cannot fork.
 FORKERS = {"claude_bridge": fork_claude, "opencode_bridge": fork_opencode, "codex_bridge": fork_codex}
 
 
@@ -3818,6 +3913,16 @@ def selftest():
         answer({"id": "y", "session": "s", "provider": "claude_bridge", "fork": True, "body": body})
         # Someone else's chat on an unsandboxed harness is refused before anything runs.
         answer({"id": "z", "session": "s2", "provider": "muse_bridge", "owner_chat": False, "body": body})
+        # Freebuff: a live desktop agent answers the same way in freebuff-inbox/.
+        fb_reply = folder / "s" / "freebuff-inbox" / "f.reply.json"
+
+        def fb_agent():
+            while not (folder / "s" / "freebuff-inbox" / "f.request.json").exists():
+                time.sleep(0.1)
+            fb_reply.write_text('{"content": "fb"}')
+        threading.Thread(target=fb_agent, daemon=True).start()
+        answer({"id": "f", "session": "s", "provider": "freebuff_bridge", "body": body,
+                "fetched_at": time.time(), "owner_chat": True})
     finally:
         post = real_post
     # Each call heartbeats as it starts; the replies follow.
@@ -3828,6 +3933,7 @@ def selftest():
     assert posted[1][1] == {"id": "x", "error": "no harness for unknown_bridge on this client", "source": "harness"}
     assert posted[2][1] == {"id": "y", "error": "no session fork for claude_bridge on this client", "source": "harness"}
     assert posted[3][1]["id"] == "z" and posted[3][1]["error"].startswith("refused: this client runs muse_bridge")
+    assert posted[4][1]["id"] == "f" and posted[4][1]["message"]["content"] == "fb"
     assert not (folder / "s2").exists()
     # A usage limit leads the failure (WebAgent keeps 300 characters), from an error event, never the model's text.
     tail = '{"type":"result","exitCode":1,"sessionId":"' + "0" * 280 + '"}'
@@ -4565,6 +4671,9 @@ if __name__ == "__main__":
         cmd_next(session)
     elif args[:1] == ["reply"] and len(args) == 3:
         cmd_reply(args[1], args[2])
+    elif args[:1] == ["freebuff-inbox"]:
+        found = options(args[1:], ("--wait",))
+        cmd_freebuff_inbox(float(found.get("--wait", 0)))
     elif args[:1] == ["auto"] and args[1:] in ([], ["--personal-own-tools"]):
         PERSONAL = args[1:] == ["--personal-own-tools"]
         cmd_auto(session)

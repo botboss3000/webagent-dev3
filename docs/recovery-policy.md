@@ -132,12 +132,16 @@ Two consequences:
 - The Compaction and Run status models each keep their own separate backup state and
   do not stay on a backup between runs.
 
-## 2. Bridge models (Claude, OpenCode, Muse, Codex, Antigravity, Gemini, Grok and Copilot Bridges)
+## 2. Bridge models (Claude, OpenCode, Muse, Freebuff, Codex, Antigravity, Gemini, Grok and Copilot Bridges)
 
 A bridge model's calls are answered by `harness-bridge.py`, a script running on a paired computer
 that uses the matching local command-line tool (`claude`, `opencode`, `codex` and so on; no desktop app needed). WebAgent
 queues each call; the script fetches it, confirms it, sends a progress signal while it runs, and
 posts the reply. Code: `crates/modules/models/host/harness_bridge.rs`.
+
+Muse and Freebuff have no CLI: a live agent on the computer answers handoff files in the chat's
+`muse-inbox/` or `freebuff-inbox/` (`answer_muse`, `answer_freebuff`). A live Freebuff thread picks
+up each handoff with the client's `freebuff-inbox --wait SECS` command.
 
 **The client reports its harness health.** With each 5-second heartbeat the client sends what
 its harness is doing: `stage` (`starting`, `running`, `waiting`, `probing`), how long it has
@@ -160,7 +164,7 @@ which models it offers, without a model call: OpenCode `opencode models --standa
 `initialize` reply of `claude -p --input-format stream-json` (resolved model ids), Codex
 `codex debug models`, Gemini `gemini --list-models`, Grok `grok models` and Antigravity
 `agy models` (background, refreshed every 5 minutes; a failed run keeps the last good list).
-Copilot (no listing; its ACP session offers only "auto") and Muse keep the provider file's list.
+Copilot (no listing; its ACP session offers only "auto"), Muse and Freebuff keep the provider file's list.
 It reports up to 512 valid model ids with the route on its next poll. The server
 validates and stores them on the paired client record; `/models/discovery` replaces the bridge
 provider's provider-file listing with those live ids, keeping the provider file's name, vision
@@ -185,8 +189,9 @@ requester is not). Each client reports with every poll which providers it runs i
 to start without a working sandbox unless started with `--personal-own-tools`). Someone else's chat
 is offered only to a client that, within `client_online_seconds`, reported the sandbox for that
 provider or a route its owner added as running without one (`"sandbox": "off-acknowledged"`); with none online it fails at once as "model unavailable" (so it moves to
-the backup model). The link owner's own chats go to any client. Claude, Gemini and Muse clients
-never report a sandbox, so they answer only their owner's chats unless their route is acknowledged that way.
+the backup model). The link owner's own chats go to any client. Claude, Gemini, Muse and Freebuff
+clients never report a sandbox, so they answer only their owner's chats unless their route is
+acknowledged that way.
 Someone else's hidden Chat designer chat follows the same rules (the former Designer-only exception was
 removed on 2026-12-26).
 

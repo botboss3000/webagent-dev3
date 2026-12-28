@@ -26,6 +26,8 @@ pub enum ProviderId {
     OpencodeBridge,
     /// A linked Muse harness answers each call; no network endpoint.
     MuseBridge,
+    /// A linked Freebuff desktop agent answers each call; no network endpoint.
+    FreebuffBridge,
     /// A linked ChatGPT Codex CLI answers each call; no network endpoint.
     CodexBridge,
     /// A linked Antigravity CLI answers each call; no network endpoint.
@@ -52,6 +54,7 @@ impl ProviderId {
             Self::ClaudeBridge
                 | Self::OpencodeBridge
                 | Self::MuseBridge
+                | Self::FreebuffBridge
                 | Self::CodexBridge
                 | Self::AntigravityBridge
                 | Self::GeminiBridge
@@ -88,6 +91,7 @@ impl ProviderId {
             | Self::ClaudeBridge
             | Self::OpencodeBridge
             | Self::MuseBridge
+            | Self::FreebuffBridge
             | Self::CodexBridge
             | Self::AntigravityBridge
             | Self::GeminiBridge

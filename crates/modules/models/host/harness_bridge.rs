@@ -1124,13 +1124,13 @@ async fn admit(db: &Db, headers: &HeaderMap, input: &Value) -> Result<Caller, Ap
         .filter(|name| matches!(*name, "claude_bridge" | "opencode_bridge" | "codex_bridge"))
         .map(str::to_owned)
         .collect();
-    // Muse answers through a live agent outside any sandbox, so it is never confined.
+    // Muse and Freebuff answer through a live agent outside any sandbox, so they are never confined.
     let confined = input["confined"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(Value::as_str)
-        .filter(|name| *name != "muse_bridge" && bridge_provider(name))
+        .filter(|name| !matches!(*name, "muse_bridge" | "freebuff_bridge") && bridge_provider(name))
         .map(str::to_owned)
         .collect();
     let routes = parse_routes(input)?;

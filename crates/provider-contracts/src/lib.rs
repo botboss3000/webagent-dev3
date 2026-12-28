@@ -29,6 +29,7 @@ pub enum ProviderIdV1 {
     ClaudeBridge,
     OpencodeBridge,
     MuseBridge,
+    FreebuffBridge,
     CodexBridge,
     AntigravityBridge,
     GeminiBridge,
