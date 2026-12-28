@@ -36,11 +36,17 @@ const REPEATABLE = new Set(['readyState', 'loadState', 'scrollY', 'overlay', 're
 // A page that does not answer in this time is stuck, most likely on a dialog the extension
 // cannot close in Firefox (one shown before dialogs.js ran, or "leave this page?").
 const STUCK_MS = 10000;
+// Page methods that leave no effect (#810): the repeatable reads and the change watch.
+const NO_EFFECT = new Set([...REPEATABLE, 'watch']);
+let effect = () => {};
 
 // Run `method` of page.js in the tab's top document, injecting page.js and the overlay first
 // where the document does not have them yet (a new page). A document that is still being
 // replaced may refuse a call that changes nothing: try that again.
 async function inPage(tabId, method, ...args) {
+  // A method that may change the page marks the call started before it is sent (#810), so a reply
+  // lost with the page counts as started.
+  if (!NO_EFFECT.has(method)) effect();
   for (let attempt = 1; ; attempt += 1) {
     try {
       let timer;
@@ -158,7 +164,8 @@ const SHOT_HIDDEN = 'the window is minimised or hidden, so the page is not drawn
 
 export const driver = {
   name: 'Firefox',
-  init({showsOverlay, pageWorld, paused}) {
+  init({showsOverlay, pageWorld, paused, markEffect}) {
+    if (markEffect) effect = markEffect;
     mayRun = showsOverlay;
     isPaused = paused;
     pageWorldAllowed = pageWorld;
@@ -207,6 +214,7 @@ export const driver = {
   watch: tabId => inPage(tabId, 'watch'),
   changes: tabId => inPage(tabId, 'changes'),
   async navigate(tabId, url) {
+    effect();
     await chrome.tabs.update(tabId, {url});
     await sleep(300);
   },

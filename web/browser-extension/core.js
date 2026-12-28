@@ -9,7 +9,7 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {ACTIONS, consentRefusal, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+import {ACTIONS, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
   tabRefusal, blockedSites} from './guard.js';
 import {overlayLook} from './look.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
@@ -18,7 +18,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -43,6 +43,8 @@ const session = {
 // Every app site this build may link to: the agent acts on none of them, linked or not.
 const APP_HOSTS = chrome.runtime.getManifest().content_scripts.flatMap(script => script.matches)
   .map(match => new URL(match.replace('*', '')).hostname);
+// Whether the call under way may have changed something (#810, guard.js effectTracker).
+const effects = effectTracker();
 const failure = (message, started = false) => Object.assign(new Error(message), {started});
 
 let driver;
@@ -54,7 +56,8 @@ export function start(pageDriver) {
   // Files replaced on disk while the browser kept this code: reload once, before any work.
   updating = reloadForUpdate(VERSION, chrome.runtime.getManifest().version, local, () => chrome.runtime.reload(),
     async () => await session.get('paused') === true).catch(() => false);
-  driver.init({showsOverlay, pageWorld, userSignal, paused: async () => await session.get('paused') === true});
+  driver.init({showsOverlay, pageWorld, userSignal, paused: async () => await session.get('paused') === true,
+    markEffect: () => effects.mark()});
   chrome.tabs.onCreated.addListener(noteNewTab);
   chrome.tabs.onUpdated.addListener((tabId, change) => {
     if (!change.url || !candidates.has(tabId) || candidates.get(tabId).action === acting?.id) return;
@@ -276,6 +279,7 @@ async function run(link, call) {
   // The conversation the side panel opens on.
   if (call.session) await session.set('chat', {session: call.session, name: look.name});
   let body;
+  effects.begin(call.id);
   try {
     // The app's own hosts: those the server names, plus the one this browser is linked to.
     const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean)),
@@ -283,7 +287,10 @@ async function run(link, call) {
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
       look, confined: call.confined === true, chat: call.session || null})};
   } catch (error) {
-    body = {id: call.id, error: String(error.message || error), started: error.started === true};
+    // started=false only when proven (#810): nothing that can leave an effect was sent for this call.
+    body = {id: call.id, error: String(error.message || error), started: error.started === true || effects.started(call.id)};
+  } finally {
+    effects.end();
   }
   await api(link, '/result', body).catch(() => {});
 }
@@ -506,6 +513,8 @@ async function openTab(url, agent, confined = false) {
   const all = await agentTabs();
   const tabs = all.filter(t => !popups.includes(t.id));
   let tab;
+  // Opening a tab is an effect (#810), marked before it is asked for.
+  effects.mark();
   if (tabs.length || typeof chrome.windows?.create !== 'function') {
     tab = await chrome.tabs.create({...(tabs[0] && chrome.windows ? {windowId: tabs[0].windowId} : {}), url, active: true});
   } else {
@@ -903,6 +912,7 @@ async function actIn(args, rules) {
   const tab = await guard(current.id, action, rules);
   if (action === 'close') {
     await driver.detach(tab.id);
+    effects.mark();
     await chrome.tabs.remove(tab.id);
     return {closed: tab.id};
   }
@@ -988,7 +998,7 @@ async function actIn(args, rules) {
     try {
       await driver.click(tab.id, args.ref, target);
     } catch (error) {
-      throw failure(String(error.message || error), true);
+      throw failure(String(error.message || error), error.started === true);
     }
     await overlay('ripple', target.x, target.y).catch(() => {});
     return {...await afterAction(tab.id, rules, before, `click ${args.ref}`), clicked: label};
@@ -1012,7 +1022,7 @@ async function actIn(args, rules) {
       }
       if (args.submit) { await still(); await key(tab.id, 'Enter'); }
     } catch (error) {
-      throw failure(String(error.message || error), true);
+      throw failure(String(error.message || error), error.started === true);
     }
     await overlay('box', null);
     return {...await afterAction(tab.id, rules, before, `type ${args.ref} ${args.submit === true}`, true),
@@ -1027,7 +1037,7 @@ async function actIn(args, rules) {
     }
     await still();
     const before = await startWatch(tab.id, rules);
-    try { await key(tab.id, args.key); } catch (error) { throw failure(String(error.message || error), true); }
+    try { await key(tab.id, args.key); } catch (error) { throw failure(String(error.message || error), error.started === true); }
     return {...await afterAction(tab.id, rules, before, `press ${args.ref} ${args.key}`), pressed: args.key};
   }
   if (action === 'wait_for') return waitFor(tab, args, rules, overlay);
@@ -1068,7 +1078,7 @@ async function actIn(args, rules) {
           : action === 'pinch' ? await driver.pinch(tab.id, args.ref, target, Number(args.scale))
             : await driver.wheel(tab.id, args.ref, target, dx, dy);
     } catch (error) {
-      throw failure(String(error.message || error), true);
+      throw failure(String(error.message || error), error.started === true);
     }
     const result = {...await afterAction(tab.id, rules, before, `${action} ${args.ref}`)};
     if (action === 'touch') {

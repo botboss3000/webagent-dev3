@@ -1,7 +1,7 @@
 // Chrome's page driver: the agent's tab is read and acted on with the debugger (DevTools
 // Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
 // from the user's own mouse and keyboard.
-import {COMMANDS, addWindow, blockedSite, pinchReach, pinchWay, dialogAnswer, hostOf, overlayGate, frameInputIsPerson} from './guard.js';
+import {COMMANDS, NO_EFFECT_COMMANDS, addWindow, blockedSite, pinchReach, pinchWay, dialogAnswer, hostOf, overlayGate, frameInputIsPerson} from './guard.js';
 import {settleLoad} from './settle.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
@@ -30,6 +30,8 @@ const gated = new Map();
 
 async function cdp(tabId, method, params = {}) {
   if (!COMMANDS.has(method)) throw failure(`DevTools command ${method} is not allowed`);
+  // Marked before it is sent (#810): any command not known to leave no effect counts.
+  if (!NO_EFFECT_COMMANDS.has(method)) effect();
   return chrome.debugger.sendCommand({tabId}, method, params);
 }
 
@@ -175,6 +177,8 @@ export async function closedRefusal(tabId) {
 // The windows in which the agent announced its own input in each tab ('expect'), [from, until]: a
 // child frame's input report inside one is the agent's (frameInputIsPerson), any other the person's.
 const announced = new Map();
+// Marks the call under way as started (core.js effectTracker); set by init.
+let effect = () => {};
 
 // The bar makes way (overlay.js clear) before every hit test that decides where input lands
 // (frameAt, pointInFrame), so that test sees the page and not the bar. Right before the input it is
@@ -496,6 +500,8 @@ async function prepareType(tabId, ref, clear) {
   await focus(tabId, ref);
   // Resolved in the overlay's world, so page scripts cannot fake the password check.
   const {object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId: ref, executionContextId: await world(tabId)});
+  // It may select the field's text: an effect (#810).
+  effect();
   const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true,
     functionDeclaration: `function(clear){
       if (clear && typeof this.select === 'function') this.select();
@@ -511,6 +517,8 @@ async function insertText(tabId, text) {
   const select = choosing.get(tabId);
   if (!select) { await announce(tabId); await cdp(tabId, 'Input.insertText', {text}); return; }
   select.typed += text;
+  // It may change the drop-down's value: an effect (#810).
+  effect();
   const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: select.objectId, returnByValue: true,
     functionDeclaration: `function(typed){
       const want = typed.replace(/\\s+/g, ' ').trim().toLowerCase();
@@ -721,8 +729,9 @@ async function read(tabId, {peek = false, blocked = []} = {}) {
 
 export const driver = {
   name: 'Chrome',
-  init({userSignal, paused}) {
+  init({userSignal, paused, markEffect}) {
     isPaused = paused;
+    if (markEffect) effect = markEffect;
     chrome.debugger.onDetach.addListener(source => attached.delete(source.tabId));
     chrome.tabs.onRemoved.addListener(tabId => {
       attached.delete(tabId); readFrom.delete(tabId); waited.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);

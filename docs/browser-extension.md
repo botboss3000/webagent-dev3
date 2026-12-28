@@ -422,6 +422,27 @@ extension reads, sends or keeps something new.
   a click does, with `tapped` or `pinched` and `scale`. In progress: the server admits them once
   Browser Control's release adds them to its actions.
 
+## Whether a refused action started (0.15.0)
+
+A refusal reports `started: false` only when it is proven that nothing which can leave an effect was sent
+for that call; the app treats such an action as safe to repeat. The background keeps one tracker per call
+(`effectTracker` in guard.js, keyed to the call id): anything unknown, such as another call or none, counts as
+started. The mark is set before the command is sent, so a timeout, detach or crash during the send counts too.
+
+- Chrome: every DevTools command counts as an effect unless it is listed in `NO_EFFECT_COMMANDS` (reads, the
+  overlay world, aiming and the agent's bar). Today the effects are Input.* (pointer, keys, text, touch, pinch),
+  DOM.focus and Page.navigate. The two page-script calls that change a field mark themselves: selecting the text
+  before `clear` and choosing a drop-down's option. A test fails when a new command appears without a decision.
+- Firefox: every page.js method counts except the repeatable reads and the change watch, and navigating counts.
+  A reply lost because the page left still counts as started.
+- Opening and closing a tab count. Not counted: the bar moving away, the announcement, scrolling a control into
+  view to aim at it, showing the agent's tab, and the consent window.
+- So a covered control, a take-over before the first input, or a bar with no room gives `started: false`; a
+  take-over between a click's move and its press, or partway through typing, gives `started: true`.
+- Tested (0.15.0): node suites; on the sidekick in Chrome, a covered control (false), a click while taken over
+  (false), and a take-over between move and press (true). In Firefox, a covered control (false); the popup
+  cases cannot be driven there.
+
 ## Blocked sites (0.14.0)
 
 Each call may carry `blocked_sites`, the hosts the agent is blocked from (the `blocked_sites` field of the queued

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {ACTIONS, BLOCKED_MARK, COMMANDS, addWindow, agentWindow, pinchWay, blockedSite, blockedSites, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
+import {ACTIONS, BLOCKED_MARK, COMMANDS, NO_EFFECT_COMMANDS, effectTracker, addWindow, agentWindow, pinchWay, blockedSite, blockedSites, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
   overlayGate, siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
@@ -142,8 +142,8 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.14.0', browser);
-    // The version the server is told is this code's own, equal to both manifests (0.14.0).
+    assert.equal(manifest.version, '0.15.0', browser);
+    // The version the server is told is this code's own, equal to both manifests (0.15.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
   assert.doesNotMatch(source, /VERSION = chrome\.runtime\.getManifest/);
@@ -264,7 +264,7 @@ test('a page loading during the take-over is marked before dialogs.js goes in', 
   const inject = source.slice(source.indexOf('const injectAll'), source.indexOf('const attached'));
   assert.ok(inject.includes('await isPaused()'));
   before(inject, "overlay('user', [true])", "files: ['dialogs.js']");
-  assert.match(source, /init\(\{showsOverlay, pageWorld, paused\}\)/);
+  assert.match(source, /init\(\{showsOverlay, pageWorld, paused, markEffect\}\)/);
 });
 
 test('afterAction keeps the dialogs of both page reads', () => {
@@ -723,4 +723,59 @@ test('scroll is checked for a frame at the window middle, as a wheel without a r
   const scroll = core.slice(core.indexOf("if (action === 'scroll')"));
   assert.ok(scroll.indexOf("frameRefusal(await driver.frameAt(tab.id, null, at, 'wheel'), here.url, rules.sites, 'wheel', rules.blocked)") >= 0);
   assert.ok(scroll.indexOf('frameRefusal(') < scroll.indexOf('driver.scroll('));
+});
+
+test('started=false only when proven: nothing that can leave an effect was sent for this call (#810)', () => {
+  const t = effectTracker();
+  assert.equal(t.started('a'), true, 'no call under way: unknown, so started');
+  t.begin('a');
+  assert.equal(t.started('a'), false);
+  assert.equal(t.started('b'), true, 'another call: unknown');
+  t.mark();
+  assert.equal(t.started('a'), true);
+  t.end();
+  assert.equal(t.started('a'), true);
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(core, /started: error\.started === true \|\| effects\.started\(call\.id\)/);
+  before(core, 'effects.begin(call.id);', 'body = {id: call.id, output: await act(');
+  // Opening and closing a tab are marked before they are asked for.
+  const open = core.slice(core.indexOf('async function openTab('));
+  before(open, 'effects.mark();\n  if (tabs.length', 'chrome.tabs.create({');
+  before(core, 'effects.mark();\n    await chrome.tabs.remove(tab.id);', 'await chrome.tabs.remove(tab.id);');
+});
+
+test('every DevTools command the Chrome driver sends is either listed as leaving no effect or marks the call first', () => {
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  const sent = new Set([...cdp.matchAll(/cdp\(tabId, '([A-Za-z.]+)'/g)].map(m => m[1]));
+  const effects = [...sent].filter(m => !NO_EFFECT_COMMANDS.has(m)).sort();
+  assert.deepEqual(effects, ['DOM.focus', 'Input.dispatchKeyEvent', 'Input.dispatchMouseEvent', 'Input.dispatchTouchEvent',
+    'Input.insertText', 'Input.synthesizePinchGesture', 'Page.navigate']);
+  for (const m of NO_EFFECT_COMMANDS) assert.ok(COMMANDS.has(m), m);
+  // The mark comes before the send, inside the one helper every command goes through.
+  const helper = cdp.slice(cdp.indexOf('async function cdp('), cdp.indexOf('\n}\n', cdp.indexOf('async function cdp(')));
+  assert.ok(helper.indexOf('effect();') < helper.indexOf('chrome.debugger.sendCommand'));
+  // Runtime calls that change a field mark themselves.
+  const prepare = cdp.slice(cdp.indexOf('async function prepareType('));
+  assert.ok(prepare.indexOf('effect();') < prepare.indexOf("'Runtime.callFunctionOn'"));
+  const insert = cdp.slice(cdp.indexOf('async function insertText('));
+  assert.ok(insert.indexOf('select.typed += text;\n  // It may change') > 0 && insert.indexOf('effect();') < insert.indexOf("'Runtime.callFunctionOn'"));
+  const dom = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
+  assert.match(dom, /if \(!NO_EFFECT\.has\(method\)\) effect\(\);\s*for \(let attempt/);
+  assert.match(dom, /const NO_EFFECT = new Set\(\[\.\.\.REPEATABLE, 'watch'\]\);/);
+});
+
+test('no refusal in core.js forces started=true: the tracker alone decides (#810 round 1)', () => {
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.deepEqual(core.match(/failure\([^;]*,\s*true\)/g) || [], []);
+  // The four driver calls pass on only a started flag the driver itself set.
+  assert.equal(core.match(/throw failure\(String\(error\.message \|\| error\), error\.started === true\);/g).length, 4);
+});
+
+test('a bar with no room or a take-over at the announcement is refused before the first Input command (#810 round 1)', () => {
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  for (const name of ['click', 'hover', 'wheel', 'touch']) {
+    const body = cdp.slice(cdp.indexOf(`async function ${name}(`));
+    const input = body.indexOf("'Input.");
+    assert.ok(body.indexOf('await barStays(') < input && body.indexOf('await announce(') < input, name);
+  }
 });

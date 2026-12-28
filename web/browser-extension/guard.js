@@ -283,14 +283,14 @@ export function exclusive(fn) {
   return wrapped;
 }
 
-// How far each finger of a Chrome pinch moves from its anchor, straight up and down
-// (Input.synthesizePinchGesture with touch fingers, 0.13.0). Measured in Chrome 159 at 1280x800
-// and 390x844: 265 px at scale 0.25, 140 at 0.5, 155 at 2, 310 at 4; this is a little more.
 // The area a pinch's fingers cover (pinchPath), for the bar to make way for as a whole (0.14.0).
 export function pinchWay({x, y}, scale) {
   const reach = pinchReach(scale);
   return {x: x - 20, y: y - reach, width: 40, height: 2 * reach};
 }
+// How far each finger of a Chrome pinch moves from its anchor, straight up and down
+// (Input.synthesizePinchGesture with touch fingers, 0.13.0). Measured in Chrome 159 at 1280x800
+// and 390x844: 265 px at scale 0.25, 140 at 0.5, 155 at 2, 310 at 4; this is a little more.
 export function pinchReach(scale) {
   return Math.ceil(80 * Math.max(scale, 1 / scale)) + 10;
 }
@@ -303,3 +303,25 @@ export function pinchPath({x, y}, scale) {
   points.push({x, y: y + reach});
   return points;
 }
+
+// Whether an action may have changed something (#810, 0.15.0). started=false only when proven: the
+// call is the one under way and nothing that can leave an effect was sent for it yet. The mark is
+// set BEFORE the command goes out, so a timeout, detach or crash during the send counts as started.
+// Anything unknown (another call, no call) counts as started.
+export function effectTracker() {
+  let current = null, marked = true;
+  return {
+    begin(id) { current = id; marked = false; },
+    mark() { marked = true; },
+    started(id) { return id !== current || marked; },
+    end() { current = null; marked = true; },
+  };
+}
+// DevTools commands that leave no effect on the page or the tab (reads, the agent's own bar and
+// overlay world, aiming). Any other command counts as an effect (#810). Runtime calls that change a
+// field (prepareType's select, a drop-down's value) mark themselves before they are sent.
+export const NO_EFFECT_COMMANDS = new Set(['Accessibility.enable', 'Accessibility.getFullAXTree',
+  'DOM.describeNode', 'DOM.getBoxModel', 'DOM.getDocument', 'DOM.getFrameOwner', 'DOM.getNodeForLocation',
+  'DOM.resolveNode', 'DOM.scrollIntoViewIfNeeded', 'Page.addScriptToEvaluateOnNewDocument', 'Page.captureScreenshot',
+  'Page.createIsolatedWorld', 'Page.enable', 'Page.getFrameTree', 'Runtime.addBinding', 'Runtime.callFunctionOn',
+  'Runtime.enable', 'Runtime.evaluate']);
