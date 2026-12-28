@@ -1,7 +1,7 @@
 ---
 id: ui_design
 title: UI design and controls
-when_to_use: Use before building or changing any WebAgent UI to pick the topic skill that covers it.
+when_to_use: Use before building or changing any UI of this app to pick the topic skill that covers it.
 default_mode: on_request
 examples: add a button to the page; change the app's colours; build a list of options with toggles; fix the layout on mobile
 keywords: ui, button, theme, layout, toggle list, mobile, live updates

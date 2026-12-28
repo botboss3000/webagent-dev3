@@ -16,7 +16,7 @@ Readiness remains pending until registration, configuration and API acceptance.
 
 ## Remote GitHub and Cloudflare sites
 
-For website work, use source_remote_read and source_remote_commit against a saved remote site. Never clone, build, run Wrangler, or start a preview server in the WebAgent workspace. GitHub holds source; Cloudflare Builds installs the pinned Wrangler dependency and builds/previews/publishes remotely. GitHub Actions and local tunnels are unnecessary.
+For website work, use source_remote_read and source_remote_commit against a saved remote site. Never clone, build, run Wrangler, or start a preview server in this app's workspace. GitHub holds source; Cloudflare Builds installs the pinned Wrangler dependency and builds/previews/publishes remotely. GitHub Actions and local tunnels are unnecessary.
 
 Start with source_site_status without a site ID to list your connections. Set up a new site with source_site_create: configure, then the credential cards and setup links it returns, then create (or connect for an existing static site). Never ask for tokens in chat or put them in tool arguments. If Cloudflare reports several accounts or no build token, relay its message and links verbatim. Existing connections must use reviewed static configuration and manual build triggers; never silently change their deployment rules.
 

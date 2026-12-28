@@ -2,7 +2,7 @@
   "name": "Devices",
   "icon": "smartphone",
   "color": "#7aa2f7",
-  "desc": "Coordinate the user's WebAgent instances across multiple devices that share one database.",
+  "desc": "Coordinate the user's installations of this app across multiple devices that share one database.",
   "risk_class": "admin",
   "action_class": "external_action",
   "order": 80

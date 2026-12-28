@@ -8,7 +8,7 @@ keywords: security, authorization, input validation
 minimum_access: registered
 ---
 
-# WebAgent v3 security practices
+# Security practices
 
 These rules come from the 2026 security audit of v3. Apply them to every change. A new route or handler that breaks one is a defect, even if its tests pass.
 

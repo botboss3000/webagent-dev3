@@ -19,7 +19,7 @@ export async function start(mount){
  const notice=el('p');notice.className='module-notice';notice.setAttribute('role','status');root.append(notice);
  const form=el('form');root.append(form);let editing=null;let rows=[];const selected=new Set();
  const prompt=field(form,'Task','textarea');prompt.required=true;prompt.maxLength=16000;
- const agent=field(form,'Agent','text',[['shared_default','WebAgent']]);agent.required=true;
+ const agent=field(form,'Agent','text',[['shared_default','Default agent']]);agent.required=true;
  const kind=field(form,'Trigger','text',[['once','One-shot'],['cron','Recurring cron'],['event','Internal event']]);
  const when=field(form,'One-shot time','datetime-local');const expression=field(form,'Cron expression');expression.placeholder='0 9 * * 1-5';
  const source=field(form,'Event source','text',[['main_notes.updated','Main Notes updated'],['session_settled','Session settled'],['run.completed','Run completed'],['run.failed','Run failed'],['run.cancelled','Run cancelled']]);

@@ -1,7 +1,7 @@
 {
   "display_name": "P2P Mirror",
   "kind": "ability",
-  "description": "Peer-to-peer data mirroring between WebAgent instances with Ed25519 mutual auth. Agents can add peers and trigger on-demand syncs.",
+  "description": "Peer-to-peer data mirroring between installations of this app with Ed25519 mutual auth. Agents can add peers and trigger on-demand syncs.",
   "tools": [
     "add_peer",
     "remove_peer",

@@ -1,7 +1,7 @@
 ---
 id: ui_live_updates
 title: UI live updates
-when_to_use: Use before changing any live-updating WebAgent UI element (session lists, run progress, chips, counters, badges, panels) or when a list loses focus, scroll or an open editor on update.
+when_to_use: Use before changing any live-updating UI element of this app (session lists, run progress, chips, counters, badges, panels) or when a list loses focus, scroll or an open editor on update.
 default_mode: on_request
 examples: keep the session list updated; the dropdown loses focus when it refreshes; stop polling for run progress
 keywords: live updates, push, polling, patch, reconcile, focus, scroll

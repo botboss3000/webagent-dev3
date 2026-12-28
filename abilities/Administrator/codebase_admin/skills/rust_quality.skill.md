@@ -1,7 +1,7 @@
 ---
 id: rust_quality
 title: Rust quality and optimization
-when_to_use: Use when writing, reviewing, refactoring, debugging, or optimizing WebAgent v3 Rust code.
+when_to_use: Use when writing, reviewing, refactoring, debugging, or optimizing this app's Rust code.
 default_mode: on_request
 examples: write Rust code for this feature; refactor this Rust module; fix a borrow checker error
 keywords: rust, cargo, clippy

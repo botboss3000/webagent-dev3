@@ -1,7 +1,7 @@
 ---
 id: ui_layout
 title: UI layout, mobile and controls
-when_to_use: Use before changing WebAgent UI layout, buttons or controls, touch and focus behaviour, or when investigating how an element looks or lays out on phone or desktop.
+when_to_use: Use before changing this app's UI layout, buttons or controls, touch and focus behaviour, or when investigating how an element looks or lays out on phone or desktop.
 default_mode: on_request
 examples: add a button to the page; fix the layout on mobile; the keyboard hides when I touch the row below the composer; check the chat panel on phone width in the browser
 keywords: ui, button, layout, mobile, focus, tap, haptics, border, keyboard, composer

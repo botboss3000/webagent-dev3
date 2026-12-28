@@ -1,7 +1,7 @@
 {
   "display_name": "SSH Control",
   "kind": "ability",
-  "description": "Connect to named external devices over SSH, run commands, and manage process-lifetime remote jobs without granting access to this WebAgent host.",
+  "description": "Connect to named external devices over SSH, run commands, and manage process-lifetime remote jobs without granting access to this app's own host.",
   "tools": [
     "ssh_request_connection",
     "ssh_list_connections",

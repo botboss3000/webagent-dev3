@@ -1,7 +1,7 @@
 {
   "display_name": "Pre-build Audit",
   "kind": "ability",
-  "description": "Judge one WebAgent change from its requests, its diff and the code, with read-only checks only. Records the auditor's verdict with the build broker.",
+  "description": "Judge one change to this app from its requests, its diff and the code, with read-only checks only. Records the auditor's verdict with the build broker.",
   "icon": "shield-check",
   "color": "#e0af68",
   "order": 19,

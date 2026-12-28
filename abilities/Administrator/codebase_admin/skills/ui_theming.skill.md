@@ -1,7 +1,7 @@
 ---
 id: ui_theming
 title: UI theming and surfaces
-when_to_use: Use before changing WebAgent colours, the palette, dark or light mode, borders, edge fades, scroll corners, bottom-pinned bars or mobile keyboard reactions.
+when_to_use: Use before changing this app's colours, the palette, dark or light mode, borders, edge fades, scroll corners, bottom-pinned bars or mobile keyboard reactions.
 default_mode: on_request
 examples: change the app's colours; fix light mode; fade the edges of a scrolling row; hide the footer while the keyboard is open
 keywords: theme, palette, dark, light, border, mask, fade, keyboard, kb-open

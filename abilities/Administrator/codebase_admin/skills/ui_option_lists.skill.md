@@ -1,7 +1,7 @@
 ---
 id: ui_option_lists
 title: UI option lists and config pages
-when_to_use: Use before building or changing a WebAgent list of options (toggle rows, settings rows) or a config page.
+when_to_use: Use before building or changing a list of options in this app (toggle rows, settings rows) or a config page.
 default_mode: on_request
 examples: build a list of options with toggles; add a setting to App Settings; add a config page
 keywords: toggle list, option list, settings, config page, list, list-row, save status

@@ -63,7 +63,7 @@ https://github.com/modelcontextprotocol/registry/blob/main/docs/reference/api/op
 ## Standalone reviewed replacements
 
 The package has its own minimal pinned manifest and Cargo.lock; building it does
-not require compiling the WebAgent application. On the development server in an
+not require compiling the app. On the development server in an
 isolated reviewed source task and the pinned Rust 1.99 environment:
 
 ```sh
