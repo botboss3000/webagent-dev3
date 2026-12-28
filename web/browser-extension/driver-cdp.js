@@ -1,7 +1,7 @@
 // Chrome's page driver: the agent's tab is read and acted on with the debugger (DevTools
 // Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
 // from the user's own mouse and keyboard.
-import {COMMANDS, dialogAnswer, overlayGate} from './guard.js';
+import {COMMANDS, dialogAnswer, overlayGate, frameInputIsPerson} from './guard.js';
 import {settleLoad} from './settle.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
@@ -57,6 +57,23 @@ async function attach(tabId, blocked = []) {
   gated.set(tabId, `${overlayGate(blocked)}{\n${overlaySource}\n}`);
   await cdp(tabId, 'Page.addScriptToEvaluateOnNewDocument', {source: gated.get(tabId), worldName: WORLD});
   await inWorld(tabId, gated.get(tabId)).catch(() => {});
+  await watchLoadedFrames(tabId);
+}
+
+// Child frames already loaded when the tab is attached get their take-over watch now: the
+// new-document script reaches only documents loaded after it (the gate gives a frame the watch,
+// never the bar). Frames in another process are not in this tree's reach and stay without one.
+async function watchLoadedFrames(tabId) {
+  const {frameTree} = await cdp(tabId, 'Page.getFrameTree').catch(() => ({}));
+  const frames = [];
+  const walk = node => { for (const child of node?.childFrames || []) { frames.push(child.frame.id); walk(child); } };
+  walk(frameTree);
+  for (const frameId of frames) {
+    try {
+      const {executionContextId} = await cdp(tabId, 'Page.createIsolatedWorld', {frameId, worldName: WORLD});
+      await cdp(tabId, 'Runtime.evaluate', {expression: gated.get(tabId), contextId: executionContextId});
+    } catch { /* a frame that went away or lives in another process */ }
+  }
 }
 
 // The overlay world of the tab's current document (created once per document, then reused).
@@ -155,8 +172,17 @@ export async function closedRefusal(tabId) {
   return closed(root) ? 'part of the page is closed to the extension and holds a frame or a secret field it cannot cover' : null;
 }
 
+// Until when the agent's own input in each tab is announced ('expect'): a child frame's input
+// report inside that time is the agent's (frameInputIsPerson), anything later the person's.
+const announced = new Map();
+
+// Announced again right before real input: aiming into a frame takes many debugger calls after the
+// action's first 'expect', and a slow page could outlast it.
+const announce = tabId => overlay(tabId, 'expect', 800).catch(() => {});
+
 // The overlay script returns at once where it already runs, so a new world gets it here too.
 async function overlay(tabId, method, ...args) {
+  if (method === 'expect') announced.set(tabId, Date.now() + (args[0] ?? 800));
   await inWorld(tabId, `${gated.get(tabId) ?? ''}\nwindow.__webagentOverlay?.${method}(${args.map(a => JSON.stringify(a)).join(',')})`);
 }
 
@@ -212,6 +238,71 @@ async function sameDocument(tabId, ref) {
   if (readFrom.get(tabId) !== await documentOf(tabId)) throw failure(`ref ${ref} is no longer on the page; read again`);
 }
 
+const AIM = `function(){ this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+  return window.__webagentProbe.aim(this); }`;
+
+// A control in a child frame of this tab's process (0.13.0): aimed in that frame's own overlay
+// world (page scripts cannot reach it), its point moved by where the frame shows its document,
+// and taken only when Chrome's own hit test there lands in that same frame, so something in an
+// outer page drawn over the frame counts as covering it. Null when the control is in no such frame.
+async function pointInFrame(tabId, ref, frameTree) {
+  const frames = [];
+  const walk = tree => { for (const child of tree.childFrames || []) { frames.push(child.frame.id); walk(child); } };
+  walk(frameTree);
+  for (const frameId of frames) {
+    let contextId, object;
+    try {
+      ({executionContextId: contextId} = await cdp(tabId, 'Page.createIsolatedWorld', {frameId, worldName: WORLD}));
+      ({object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId: ref, executionContextId: contextId}));
+    } catch { continue; }
+    if (!object) continue;
+    await cdp(tabId, 'Runtime.evaluate', {expression: probeSource, contextId});
+    const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true, functionDeclaration: AIM});
+    const aimed = result?.value;
+    // A frame this tab reaches but where the control could not be aimed: refused, never the box centre.
+    if (!aimed) throw failure(`ref ${ref} could not be aimed at inside its frame; read the page again`);
+    // Where the frame element shows its document, in the tab's viewport (DOM.getBoxModel), as four
+    // corners clockwise from the top left. Taken only when it is drawn level, the right way round
+    // and at its own size in both directions (no scale, skew, rotation or mirroring).
+    const {backendNodeId: owner} = await cdp(tabId, 'DOM.getFrameOwner', {frameId});
+    const {model} = await cdp(tabId, 'DOM.getBoxModel', {backendNodeId: owner});
+    const q = model.content;
+    const {result: size} = await cdp(tabId, 'Runtime.evaluate', {expression: '[innerWidth, innerHeight]', contextId, returnByValue: true});
+    const [w, h] = size?.value || [0, 0];
+    const near = (a, b) => Math.abs(a - b) <= 1;
+    const shift = {x: q[0], y: q[1]};
+    const rect = aimed.rect && {...aimed.rect, x: aimed.rect.x + shift.x, y: aimed.rect.y + shift.y};
+    const level = near(q[1], q[3]) && near(q[5], q[7]) && near(q[0], q[6]) && near(q[2], q[4]);
+    if (!level || !near(q[2] - q[0], w) || !near(q[5] - q[1], h)) return {covered: 'a frame drawn at another size', rect};
+    if (aimed.x == null) return {...aimed, rect};
+    const at = {x: aimed.x + shift.x, y: aimed.y + shift.y, rect};
+    const {result: scrolled} = await inWorld(tabId, '[scrollX, scrollY]');
+    const [sx, sy] = scrolled?.value || [0, 0];
+    const hit = await cdp(tabId, 'DOM.getNodeForLocation', {x: Math.round(at.x + sx), y: Math.round(at.y + sy)});
+    const outer = async () => {
+      const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId: hit.backendNodeId}).catch(() => ({node: {}}));
+      return {covered: `a ${String(node.nodeName || 'element').toLowerCase()} element of an outer page`, rect};
+    };
+    if (hit.frameId !== frameId) return outer();
+    // The node there is the control, inside it, its label, or the inner control aim() chose.
+    let reached = false;
+    try {
+      const {object: there} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId: hit.backendNodeId, executionContextId: contextId});
+      const {result: same} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true,
+        arguments: [{objectId: there.objectId}],
+        functionDeclaration: `function(hit){ const chosen = window.__webagentProbe.chosen(this);
+          const ok = n => n === this || n === chosen || this.contains(n) || chosen.contains(n)
+            || [...(this.labels || [])].some(l => l === n || l.contains(n));
+          for (let n = hit; n; n = n.parentNode || n.host) if (ok(n)) return true;
+          return false; }`});
+      reached = same?.value === true;
+    } catch { /* not resolvable in this world: not taken */ }
+    if (!reached) return {covered: 'something else at the aimed point', rect};
+    return at;
+  }
+  return null;
+}
+
 async function point(tabId, ref) {
   await sameDocument(tabId, ref);
   await cdp(tabId, 'DOM.getDocument', {depth: 0});
@@ -220,15 +311,18 @@ async function point(tabId, ref) {
   try {
     await probe(tabId, 'changes()');
     ({object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId: ref, executionContextId: await world(tabId)}));
-  } catch { /* a control in a child frame lives in another world: aimed by its box below */ }
+  } catch { /* a control in a child frame lives in another world: aimed there below */ }
   if (object) {
-    const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true,
-      // Centred (clear of fixed headers and bottom bars) and instant, so aim() measures the final
-      // position on smooth-scrolling pages too; as page.js.
-      functionDeclaration: `function(){ this.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
-        return window.__webagentProbe.aim(this); }`});
+    // Centred (clear of fixed headers and bottom bars) and instant, so aim() measures the final
+    // position on smooth-scrolling pages too; as page.js.
+    const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true, functionDeclaration: AIM});
     if (result.value) return result.value;
+  } else {
+    const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+    const inFrame = await pointInFrame(tabId, ref, frameTree);
+    if (inFrame) return inFrame;
   }
+  // A control the overlay worlds do not reach (a frame in another process): aimed at its box.
   // DOM.scrollIntoViewIfNeeded follows the page's smooth scrolling, so it is used only here.
   await cdp(tabId, 'DOM.scrollIntoViewIfNeeded', {backendNodeId: ref}).catch(() => {});
   let model;
@@ -259,7 +353,8 @@ async function frameAt(tabId, ref, {x, y}, action = 'click') {
   const walk = tree => { urls.set(tree.frame.id, tree.frame.url); (tree.childFrames || []).forEach(walk); };
   walk(frameTree);
   const top = frameTree.frame;
-  const [noun, verb] = {hover: ['pointer', 'point'], wheel: ['wheel', 'scroll']}[action] || ['click', 'click'];
+  const [noun, verb] = {hover: ['pointer', 'point'], wheel: ['wheel', 'scroll'], touch: ['tap', 'tap'],
+    pinch: ['pinch', 'pinch']}[action] || ['click', 'click'];
   const unknown = `The ${noun} would land in a frame whose address cannot be read; the agent does not ${verb} there`;
   // DOM.getNodeForLocation takes document coordinates, the click viewport ones: add the scroll
   // offset (read in the overlay world, out of page scripts' reach).
@@ -283,12 +378,14 @@ async function frameAt(tabId, ref, {x, y}, action = 'click') {
 }
 
 async function click(tabId, ref, {x, y}) {
+  await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
 }
 
 async function hover(tabId, ref, {x, y}) {
+  await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   return {synthetic: false};
 }
@@ -302,7 +399,32 @@ async function middle(tabId) {
 // A wheel turn at the control's point, or the middle of the window without one.
 async function wheel(tabId, ref, target, dx, dy) {
   const {x, y} = target || await middle(tabId);
+  await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy});
+  await sleep(300);
+  return {synthetic: false};
+}
+
+// A tap at the control's point (0.13.0): real touch input, which pages also see as pointer and
+// mouse events and a click. A touch left down by a failed end is cancelled.
+async function touch(tabId, ref, {x, y}) {
+  await announce(tabId);
+  await cdp(tabId, 'Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
+  try {
+    await cdp(tabId, 'Input.dispatchTouchEvent', {type: 'touchEnd', touchPoints: []});
+  } catch (error) {
+    await cdp(tabId, 'Input.dispatchTouchEvent', {type: 'touchCancel', touchPoints: []}).catch(() => {});
+    throw error;
+  }
+  return {synthetic: false};
+}
+
+// Two fingers pinching at the control's point, or the middle of the window (0.13.0): the page
+// sees touch events; the browser's own zoom does not change.
+async function pinch(tabId, ref, target, scale) {
+  const {x, y} = target || await middle(tabId);
+  await announce(tabId);
+  await cdp(tabId, 'Input.synthesizePinchGesture', {x, y, scaleFactor: scale, gestureSourceType: 'touch'});
   await sleep(300);
   return {synthetic: false};
 }
@@ -334,7 +456,7 @@ async function prepareType(tabId, ref, clear) {
 
 async function insertText(tabId, text) {
   const select = choosing.get(tabId);
-  if (!select) { await cdp(tabId, 'Input.insertText', {text}); return; }
+  if (!select) { await announce(tabId); await cdp(tabId, 'Input.insertText', {text}); return; }
   select.typed += text;
   const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: select.objectId, returnByValue: true,
     functionDeclaration: `function(typed){
@@ -353,12 +475,14 @@ async function key(tabId, name) {
   const text = name === 'Enter' ? '\r' : name === 'Space' ? ' ' : undefined;
   const base = {key: name === 'Space' ? ' ' : name, code: name === 'Space' ? 'Space' : name,
     windowsVirtualKeyCode: code, nativeVirtualKeyCode: code};
+  await announce(tabId);
   await cdp(tabId, 'Input.dispatchKeyEvent', {type: text ? 'keyDown' : 'rawKeyDown', text, ...base});
   await cdp(tabId, 'Input.dispatchKeyEvent', {type: 'keyUp', ...base});
 }
 
 async function scroll(tabId, dy) {
   const {width, height} = await evaluate(tabId, '({width: innerWidth, height: innerHeight})');
+  await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseWheel', x: width / 2, y: height / 2, deltaX: 0, deltaY: dy});
   await sleep(300);
   return evaluate(tabId, 'scrollY');
@@ -553,6 +677,10 @@ export const driver = {
         return;
       }
       if (method !== 'Runtime.bindingCalled' || params.name !== '__webagentUser') return;
+      if (String(params.payload).startsWith('frame-input:')) {
+        if (frameInputIsPerson(params.payload, announced.get(source.tabId))) userSignal(source.tabId, 'took-over');
+        return;
+      }
       userSignal(source.tabId, params.payload);
     });
   },
@@ -565,6 +693,6 @@ export const driver = {
     return taken;
   },
   attached: tabId => attached.has(tabId),
-  attach, detach, overlay, settle, loadError, documentId, watch, changes, navigate, read, point, frameAt, click, hover, wheel, focus,
+  attach, detach, overlay, settle, loadError, documentId, watch, changes, navigate, read, point, frameAt, click, hover, wheel, touch, pinch, focus,
   scrollY: tabId => evaluate(tabId, 'scrollY'), middle, prepareType, insertText, key, scroll, shot,
 };

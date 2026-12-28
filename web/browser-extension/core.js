@@ -9,13 +9,16 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {consentRefusal, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+import {ACTIONS, consentRefusal, exclusive, pinchPath, pinchReach, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
   tabRefusal} from './guard.js';
 import {overlayLook} from './look.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
 
 const API = '/api/v3/browser';
-const VERSION = chrome.runtime.getManifest().version;
+// This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
+// server is told: a copy whose files were replaced without a reload still runs its old code while
+// the manifest already shows the new version, and the server picks the actions it sends by version.
+const VERSION = '0.13.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -43,9 +46,14 @@ const APP_HOSTS = chrome.runtime.getManifest().content_scripts.flatMap(script =>
 const failure = (message, started = false) => Object.assign(new Error(message), {started});
 
 let driver;
+// Whether this start reloads the extension instead of working (reloadForUpdate).
+let updating = Promise.resolve(false);
 
 export function start(pageDriver) {
   driver = pageDriver;
+  // Files replaced on disk while the browser kept this code: reload once, before any work.
+  updating = reloadForUpdate(VERSION, chrome.runtime.getManifest().version, local, () => chrome.runtime.reload(),
+    async () => await session.get('paused') === true).catch(() => false);
   driver.init({showsOverlay, pageWorld, userSignal, paused: async () => await session.get('paused') === true});
   chrome.tabs.onCreated.addListener(noteNewTab);
   chrome.tabs.onUpdated.addListener((tabId, change) => {
@@ -197,7 +205,7 @@ function onMessage(message, sender, respond) {
     if (message.type === 'link-state') {
       const link = await local.get('link');
       return {user_id: link?.user_id || null, username: link?.username || null, origin: link?.origin || null,
-        online: polling, paused: await session.get('paused') || false, outdated: await local.get('outdated') || null,
+        online: poll.running(), paused: await session.get('paused') || false, outdated: await local.get('outdated') || null,
         chat: await session.get('chat') || null};
     }
     const origin = originOf(sender);
@@ -223,10 +231,9 @@ function onMessage(message, sender, respond) {
 
 // ---- Polling ----------------------------------------------------------------------------
 
-let polling = false;
-async function poll() {
-  if (polling) return;
-  polling = true;
+// One polling loop at a time (exclusive), and none while this start reloads the extension.
+const poll = exclusive(async () => {
+  if (await updating) return;
   // An idle background is stopped after 30 s; an extension call every 20 s keeps it running
   // while it waits on the server, and the alarm restarts it if it was stopped anyway.
   const keepAlive = setInterval(() => chrome.runtime.getPlatformInfo(), 20000);
@@ -256,9 +263,8 @@ async function poll() {
     }
   } finally {
     clearInterval(keepAlive);
-    polling = false;
   }
-}
+});
 
 async function run(link, call) {
   const ack = await api(link, '/ack', {id: call.id});
@@ -564,22 +570,48 @@ async function page(tabId, rules) {
 
 // A click that would not reach the control is refused before any input. The names come from
 // probe.js as a role or tag only, no page text.
-async function refuseUnreachable(tabId, target) {
+// What the refusal says the agent did not do, per action.
+const NOT_DONE = {click: 'click it', hover: 'point at it', wheel: 'turn the wheel there', touch: 'tap it', pinch: 'pinch there'};
+async function refuseUnreachable(tabId, target, action = 'click') {
+  // probe.js and driver-cdp.js give this for a control in a frame drawn scaled or turned.
+  const scaled = target.covered === 'a frame drawn at another size';
   const why = target.hidden ? 'The control has no visible size'
-    : target.inner ? `The click would press ${target.inner} inside the control instead`
-      : target.covered ? `The control is covered by ${target.covered} at every visible point` : null;
+    : target.inner ? `The ${action === 'touch' ? 'tap' : 'click'} would press ${target.inner} inside the control instead`
+      : scaled ? 'The control is inside a frame the page draws at another size or turned, where its points cannot be aimed at'
+        : target.covered ? `The control is covered by ${target.covered} at every visible point` : null;
   if (!why) return;
   await sleep(400);
   await driver.overlay(tabId, 'box', null).catch(() => {});
-  throw failure(`${why}, so the agent did not click it; `
-    + (target.inner ? 'read the page and click that control or another one' : 'close or scroll away what covers it, then read the page again'));
+  throw failure(`${why}, so the agent did not ${NOT_DONE[action] || NOT_DONE.click}; `
+    + (target.inner ? 'read the page and choose that control or another one'
+      : scaled ? 'use another control, or open the frame\'s own address if it is on the list' : 'close or scroll away what covers it, then read the page again'));
+}
+
+async function refusePinchPath(tab, target, scale, rules) {
+  const refuse = async message => { await driver.overlay(tab.id, 'box', null).catch(() => {}); throw failure(message); };
+  const at = target || await driver.middle(tab.id);
+  const reach = pinchReach(scale);
+  const {x: midX, y: midY} = await driver.middle(tab.id);
+  if (at.y - reach < 0 || at.y + reach > midY * 2 || at.x < 0 || at.x > midX * 2) {
+    await refuse(`A pinch at scale ${scale} moves the fingers ${reach} px up and down, past the edge of the window; use a scale nearer 1, or scroll so there is room`);
+  }
+  const r = target?.rect;
+  if (r && (at.y - reach < r.y || at.y + reach > r.y + r.height)) {
+    await refuse(`A pinch at scale ${scale} moves the fingers ${reach} px up and down, outside the control (${Math.round(r.height)} px high); use a scale nearer 1, or pinch the page without a ref`);
+  }
+  const here = await ownTab(tab.id);
+  for (const point of pinchPath(at, scale)) {
+    const intoFrame = frameRefusal(await driver.frameAt(tab.id, null, point, 'pinch'), here.url, rules.sites, 'pinch');
+    if (intoFrame) await refuse(intoFrame);
+  }
 }
 
 async function pointAt(tabId, ref, caption, clicking = false) {
+  // `clicking`: true for a click, or the action's name for another input aimed as one.
   const target = await driver.point(tabId, ref);
   await driver.overlay(tabId, 'box', target.rect);
   // Only a click goes where it is aimed; typing and keys go to the focused control.
-  if (clicking) await refuseUnreachable(tabId, target);
+  if (clicking) await refuseUnreachable(tabId, target, clicking === true ? 'click' : clicking);
   await driver.overlay(tabId, 'caption', caption);
   // A target without a point (covered, hidden) still gets the pointer at its box's centre.
   const r = target.rect || {x: 0, y: 0, width: 0, height: 0};
@@ -824,8 +856,16 @@ async function refuseIfTaken() {
 }
 
 async function actIn(args, rules) {
-  await refuseIfTaken();
   const {action} = args;
+  // Refused before anything happens in a tab: an action this version does not know (a newer
+  // server's), and what this browser or these arguments cannot do.
+  if (!ACTIONS.has(action)) throw failure(`Unknown action ${action}: this extension (version ${VERSION}) does not know it; it needs updating`);
+  if (action === 'pinch' && !driver.pinch) throw failure(`${driver.name} gives extensions no two-finger gestures, so pinch is not available here`);
+  if (action === 'touch' && args.ref == null) throw failure('touch needs a ref from the latest read');
+  if (action === 'pinch' && !(Number(args.scale) >= 0.25 && Number(args.scale) <= 4)) {
+    throw failure('pinch needs scale between 0.25 (fingers together, zoom out) and 4 (apart, zoom in)');
+  }
+  await refuseIfTaken();
   if (action === 'tabs') {
     const current = await session.get('current');
     const ctx = await context(rules);
@@ -869,7 +909,7 @@ async function actIn(args, rules) {
   await driver.attach(tab.id, await overlayBlocked());
   await dress(tab.id, rules.look);
   // Real input to a tab in the background may hang or do nothing in Chrome.
-  if (['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot'].includes(action)) await showTab(tab);
+  if (['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot', 'touch', 'pinch'].includes(action)) await showTab(tab);
   // A take-over while the tab came to the front: the person's bar stays.
   await refuseIfTaken();
   // Navigate also leads away from a page the extension's scripts do not run on (about:blank),
@@ -986,38 +1026,54 @@ async function actIn(args, rules) {
     return {...await afterAction(tab.id, rules, before, `press ${args.ref} ${args.key}`), pressed: args.key};
   }
   if (action === 'wait_for') return waitFor(tab, args, rules, overlay);
-  if (action === 'hover' || action === 'wheel') {
+  if (['hover', 'wheel', 'touch', 'pinch'].includes(action)) {
     const dx = Number(args.dx) || 0, dy = Number(args.dy) || 0;
     if (action === 'hover' && args.ref == null) throw failure('hover needs a ref from the latest read');
     if (action === 'wheel' && !dx && !dy) throw failure('wheel needs dx or dy (pixels)');
     let target = null;
     if (args.ref != null) {
-      await pointAt(tab.id, args.ref, (action === 'hover' ? 'Pointing at ' : 'Scrolling ') + label, true);
+      await pointAt(tab.id, args.ref, {hover: 'Pointing at ', wheel: 'Scrolling ', touch: 'Tapping ', pinch: 'Pinching '}[action] + label, action);
       // Aimed again right before the input, and checked as a click is (D6).
       target = await driver.point(tab.id, args.ref);
-      await refuseUnreachable(tab.id, target);
+      await refuseUnreachable(tab.id, target, action);
       const here = await still();
       const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target, action), here.url, rules.sites, action);
       if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
     } else {
-      await overlay('caption', 'Scrolling');
+      await overlay('caption', action === 'pinch' ? 'Pinching' : 'Scrolling');
       const here = await still();
       // A real wheel at the middle of the window (Chrome) may land in another site's frame there.
       const at = await driver.middle(tab.id);
       const intoFrame = at && frameRefusal(await driver.frameAt(tab.id, null, at, action), here.url, rules.sites, action);
       if (intoFrame) throw failure(intoFrame);
     }
+    // A pinch's fingers move up and down from where it is aimed (pinchPath): the whole path stays in
+    // the window, inside the control when there is one, and in no other site's frame.
+    if (action === 'pinch') {
+      await refusePinchPath(tab, target, Number(args.scale), rules);
+      // The path check takes many calls: a take-over or a page that moved meanwhile stops the pinch.
+      await still();
+    }
     await overlay('expect', 800);
     const before = await startWatch(tab.id, rules);
     let done;
     try {
       done = action === 'hover' ? await driver.hover(tab.id, args.ref, target)
-        : await driver.wheel(tab.id, args.ref, target, dx, dy);
+        : action === 'touch' ? await driver.touch(tab.id, args.ref, target)
+          : action === 'pinch' ? await driver.pinch(tab.id, args.ref, target, Number(args.scale))
+            : await driver.wheel(tab.id, args.ref, target, dx, dy);
     } catch (error) {
       throw failure(String(error.message || error), true);
     }
     const result = {...await afterAction(tab.id, rules, before, `${action} ${args.ref}`)};
-    if (action === 'hover') {
+    if (action === 'touch') {
+      result.tapped = label;
+      if (done.handled) result.note = 'Firefox: the tap was page events, and the page handled the touch itself (it cancelled it), so no click followed';
+      else if (done.synthetic) result.note = 'Firefox: the tap was page events (touch pointer events, then a click); pages that need real touch input may not respond';
+    } else if (action === 'pinch') {
+      result.pinched = args.ref == null ? 'the page' : label;
+      result.scale = Number(args.scale);
+    } else if (action === 'hover') {
       result.hovered = label;
       if (done.synthetic) result.note = 'Firefox: the pointer was moved with page events; menus that open on mouse events open, but CSS :hover styles do not show';
     } else {

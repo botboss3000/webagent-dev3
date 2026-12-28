@@ -220,6 +220,9 @@ export const driver = {
   click: (tabId, ref) => inPage(tabId, 'click', ref),
   // Page events only (page.js): said so in the result.
   hover: async (tabId, ref) => { await inPage(tabId, 'hover', ref); return {synthetic: true}; },
+  // A tap as page events (page.js touch). Firefox has no pinch for extensions: core.js refuses it.
+  touch: async (tabId, ref) => ({synthetic: true, handled: (await inPage(tabId, 'touch', ref))?.handled === true}),
+  pinch: null,
   async wheel(tabId, ref, target, dx, dy) {
     const {cancelled} = await inPage(tabId, 'wheel', ref, dx, dy);
     await sleep(300);

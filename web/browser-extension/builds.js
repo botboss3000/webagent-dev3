@@ -13,6 +13,10 @@ const ICONS = Object.fromEntries([16, 32, 48, 128].map(size => [`icon-${size}.pn
 export const NAME = brand.name;
 export function packed(source, bytes, name = NAME, {app, site} = brand) {
   if (!/\.(js|json|html)$/.test(source)) return bytes;
+  // Without the brand file the addresses would be written as "undefined" (an extension the
+  // browser refuses to load): stop instead.
+  const missing = Object.entries({name, app, site}).filter(([, value]) => typeof value !== 'string' || !value).map(([key]) => key);
+  if (missing.length) throw new Error(`The brand values ${missing.join(', ')} are missing: the build needs ../shared-assets/brand/brand.js beside this folder`);
   const text = new TextDecoder().decode(bytes);
   const made = text.replace(/https:\/\/(dev\.)?webagent\.live/g, (_, dev) => dev ? app : site).replaceAll('WebAgent', () => name);
   return made === text ? bytes : new TextEncoder().encode(made);

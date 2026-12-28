@@ -44,7 +44,11 @@ test('the two manifests differ only where the browsers do', () => {
 test('both drivers offer the same operations to the shared core', () => {
   const keys = driver => Object.keys(driver).sort();
   assert.deepEqual(keys(chromeDriver), keys(firefoxDriver));
+  // Pinch only in Chrome: Firefox's driver says it has none, and core.js refuses it there first.
+  const chromeOnly = ['pinch'];
+  for (const method of chromeOnly) assert.equal(firefoxDriver[method], null, method);
   for (const method of new Set([...read('core.js').matchAll(/driver\.(\w+)\(/g)].map(m => m[1]))) {
+    if (chromeOnly.includes(method)) continue;
     assert.equal(typeof firefoxDriver[method], 'function', method);
   }
   // The shared core never calls the debugger itself.
@@ -111,4 +115,15 @@ test('every app site is linkable, off limits to the agent, and linked one at a t
   const {id} = JSON.parse(read('manifest.firefox.json')).browser_specific_settings.gecko;
   assert.match(id, /^\{[0-9a-f-]{36}\}$/);
   assert.deepEqual(Object.keys(JSON.parse(read('updates.json')).addons), [id]);
+});
+
+test('the build stops when the brand values are missing, instead of writing "undefined" addresses', () => {
+  const bytes = new TextEncoder().encode('{"matches": ["https://dev.webagent.live/*"]}');
+  assert.throws(() => packed('manifest.json', bytes, 'Name', {app: undefined, site: 'https://site.test'}), /brand values app are missing/);
+  assert.throws(() => packed('core.js', bytes, '', {app: 'https://app.test', site: 'https://site.test'}), /brand values name are missing/);
+  const made = new TextDecoder().decode(packed('manifest.json', bytes, 'Name', {app: 'https://app.test', site: 'https://site.test'}));
+  assert.equal(made, '{"matches": ["https://app.test/*"]}');
+  // Pictures are passed through untouched either way.
+  const png = new Uint8Array([137, 80, 78, 71]);
+  assert.equal(packed('icon-16.png', png, undefined, {}), png);
 });

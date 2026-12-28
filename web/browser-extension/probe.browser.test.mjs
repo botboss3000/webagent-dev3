@@ -277,6 +277,50 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
     });
     assert.deepEqual(counts, [0, 1]);
   });
+  // A control in a same-origin child frame (0.13.0): the point is in the top page's coordinates
+  // (the frame's border and padding counted), and something of the top page over the frame covers it.
+  const FRAME = 'style="position:absolute;left:20px;top:60px;width:300px;height:150px;border:7px solid;padding:5px"';
+  const INNER = '<button id=t style="position:absolute;left:30px;top:40px;width:120px;height:40px">Inner</button>';
+  const framed = async (extra = '', style = FRAME) => {
+    await load(`<iframe id=f ${style} srcdoc='${INNER}'></iframe>${extra}`);
+    await page.waitForFunction(() => document.getElementById('f').contentDocument?.getElementById('t'));
+    return page.evaluate(() => {
+      const el = document.getElementById('f').contentDocument.getElementById('t');
+      el.scrollIntoView({block: 'center', inline: 'center', behavior: 'instant'});
+      const r = window.__webagentProbe.aim(el);
+      const frame = document.getElementById('f').getBoundingClientRect();
+      // What the top page has at the point, and what the frame's own document has there.
+      const top = r.x == null ? null : document.elementFromPoint(r.x, r.y)?.id;
+      const inside = r.x == null ? null
+        : document.getElementById('f').contentDocument.elementFromPoint(r.x - frame.left - 12, r.y - frame.top - 12)?.id;
+      return {...r, top, inside};
+    });
+  };
+  await check(`${tag} control in a frame: aimed through the frame, border and padding counted`, async () => {
+    const r = await framed();
+    assert.ok(r.x != null && !r.covered, JSON.stringify(r)); assert.equal(r.top, 'f'); assert.equal(r.inside, 't');
+  });
+  await check(`${tag} control in a frame the top page covers: refused as covered`, async () => {
+    const r = await framed('<div id=cover style="position:absolute;left:0;top:40px;width:400px;height:220px;background:#c00a"></div>');
+    assert.equal(r.x, undefined); assert.equal(r.covered, 'a div element');
+  });
+  for (const [name, transform] of [['squashed', 'scaleY(.5)'], ['skewed', 'skewX(20deg)'], ['mirrored', 'scaleX(-1)'],
+    ['turned over', 'rotate(180deg)']]) {
+    await check(`${tag} control in a frame ${name} (${transform}): refused`, async () => {
+      const r = await framed('', `style="position:absolute;left:340px;top:60px;width:300px;height:150px;border:0;transform:${transform}"`);
+      assert.equal(r.x, undefined); assert.equal(r.covered, 'a frame drawn at another size');
+    });
+  }
+  await check(`${tag} control in a frame inside a mirrored wrapper: refused`, async () => {
+    await load(`<div style="transform:scaleX(-1);width:600px"><iframe id=f ${FRAME} srcdoc='${INNER}'></iframe></div>`);
+    await page.waitForFunction(() => document.getElementById('f').contentDocument?.getElementById('t'));
+    const r = await page.evaluate(() => window.__webagentProbe.aim(document.getElementById('f').contentDocument.getElementById('t')));
+    assert.equal(r.x, undefined); assert.equal(r.covered, 'a frame drawn at another size');
+  });
+  await check(`${tag} control in a frame drawn at another size: refused`, async () => {
+    const r = await framed('', 'style="position:absolute;left:20px;top:60px;width:300px;height:150px;border:0;transform:scale(.5);transform-origin:0 0"');
+    assert.equal(r.x, undefined); assert.equal(r.covered, 'a frame drawn at another size');
+  });
   await check(`${tag} changes: a new document has no watch`, async () => {
     await load(PAGES.free);
     await page.evaluate(() => window.__webagentProbe.watch());

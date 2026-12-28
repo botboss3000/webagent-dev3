@@ -19,7 +19,26 @@ download's files; the install page and `build.mjs` pack the same bytes.
   wherever its pages lead. Since 0.12.0 that script starts with a gate (`overlayGate` in `guard.js`,
   the same rule as `forbiddenHost` with the app's and the linked address's hosts) and stops before
   showing anything on a page that is not http(s) or is on a forbidden host, so the overlay never
-  appears there even before the next action lets go of the tab.
+  appears there even before the next action lets go of the tab. Since 0.13.0 the bar stays out of child
+  frames (Chrome runs a new-document script in every frame): a frame's own bar took the agent's real
+  click into that frame for the person's input and took over. A child frame on an allowed host gets
+  only a watch instead (`frameWatch` in guard.js): the person's trusted pointer, key and wheel input
+  there is reported with its time through the same `__webagentUser` signal. The background remembers
+  per tab until when the agent announced its input (every `expect`, `announced` in driver-cdp.js)
+  and drops a report from inside that time (`frameInputIsPerson`); any other report takes over as
+  the bar's own watch does, and the bar in the top page shows it. Every real input (click, hover,
+  wheel, scroll, tap, pinch, typed text, key) is announced again right before it is sent, as
+  aiming into a frame takes many debugger calls after the action's first announcement.
+
+  Frames already loaded when the extension attaches to the tab (the first page the agent opens)
+  get the watch at attach (`watchLoadedFrames`); later ones get it from the new-document script.
+
+  Known limit: these frames do not notice the person's input, as there is no watch in them: in
+  Chrome a frame drawn by another process (usually one from another site) and a frame without a web
+  address of its own (about:blank, srcdoc, data:, blob:, which the gate stops as not http(s)); in
+  Firefox every child frame (it puts the overlay into the top document only). The person takes over by clicking, typing or
+  turning the wheel anywhere in the page outside the frame (not on the bar, which only hands back).
+  A take-over button of its own, for pages a frame fills, is a follow-up.
 - Covered controls: before a click both drivers look for a point where the control itself is topmost
   (`elementFromPoint`, open shadow roots included). The hit counts when it is the control, inside it or
   inside its own label, with no other control in between (a link, button, field, drop-down, summary or
@@ -38,10 +57,19 @@ download's files; the install page and `build.mjs` pack the same bytes.
   results are not yet marked as page content): covered at every point, every point lands on another
   control inside it, or no visible size. Typing and keys are not hit-tested, since they go to the
   focused control.
-- Known limits (planned with A4): a control inside a child frame in Chrome is still aimed at its box
-  centre (its own world is not reached yet); in Firefox a control in a same-origin frame is hit-tested
-  inside its own document only, so something in the top page drawn over the frame is not noticed; a
-  padded tab with an icon beside its link is clicked on its padding (reported as no visible change).
+- Controls inside child frames (0.13.0): Firefox aims from the top document, and at each frame on
+  the way up the frame element itself must be topmost at the point (`probe.js` `above`), so something
+  in an outer page drawn over the frame counts as covering the control; the frame's border and
+  padding are counted. Chrome aims in the child frame's own overlay world (`pointInFrame`, for a
+  frame in the tab's process), moves the point by where the frame element shows its document
+  (`DOM.getFrameOwner`, `DOM.getBoxModel` content box) and takes it only when its own hit test there
+  (`DOM.getNodeForLocation`) lands in that same frame. A frame drawn at another size than it is laid
+  out, or turned, mirrored or skewed (a CSS transform, `scale`, `rotate` or zoom on it or around it), is
+  not aimed into: refused, saying so. Chrome also takes the point only when the node there is the
+  control, inside it, its label or the inner control it presses; a frame it reaches where the control
+  cannot be aimed is refused (read again), never clicked at its box centre. A frame in another process
+  (another site) is still aimed at by the control's box centre, as before. Known limit: a padded tab
+  with an icon beside its link is clicked on its padding (reported as no visible change).
 - Waiting (`settle.js`): after click, type and press, a document or tab still loading is waited for up
   to 15 s (`still_loading` after that). Once loaded: a first DOM change is waited for up to 1.5 s, then
   400 ms without changes, at most 3 s from the load. A navigation counts as a change; the new page is
@@ -175,6 +203,9 @@ name from there too. The store listings are edited separately. Each change needs
 
 Never change `browser_specific_settings.gecko.id`: Firefox would treat it as another extension.
 It is a random ID, so it survives a rename or a new domain. Chrome assigns its own permanent ID.
+
+The build needs the brand values: without `web/shared-assets/brand/brand.js` beside the extension
+folder `builds.js` stops with an error naming what is missing (0.13.0).
 
 ## Browser Control in the person's own browser (server side, B2b-2a)
 
@@ -330,4 +361,61 @@ extension reads, sends or keeps something new.
   attachment belongs to the chat: deleting the chat deletes it, and it counts against the chat
   owner's file quota (a quota refusal comes back as a failed action with the reason). In progress:
   the server admits `screenshot` once Browser Control's release adds it to its actions.
-- Planned: touch and pinch (0.13.0).
+- `touch` (0.13.0) taps a control of the latest read (`ref` required); `pinch` puts two fingers
+  together or apart by `scale` (0.25 to 4) at a control or, without `ref`, the middle of the window.
+  Both come to the front first and are aimed and checked as a click is (covered, a frame drawn at
+  another size, a frame from another site: the refusal names the tap or the pinch). Chrome's pinch
+  moves each finger straight up and down from where it is aimed, up to 80 px × the larger of scale and
+  1/scale, plus 10 (`pinchReach`; measured in Chrome 159: 265 px at 0.25, 140 at 0.5, 155 at 2, 310
+  at 4). That whole path must stay in the window, inside the control when a `ref` is given, and every
+  40 px of it passes the same frame check (`pinchPath`), so neither finger lands in another site's
+  frame; otherwise it is refused before any input, saying how far the fingers move, and the outline is
+  cleared. The take-over check runs again after the path check, right before the pinch. Chrome sends real
+  touch input (`Input.dispatchTouchEvent`, a touch left down is cancelled; `Input.synthesizePinchGesture`
+  with touch fingers), which pages see as touch, pointer and mouse events; no touch emulation is
+  switched on, so pages that test for a touch screen do not find one and nothing stays changed in the
+  tab, and the browser's own zoom does not change. Firefox gives extensions neither: a tap is page
+  events (touch pointer events, touch events where that Firefox makes them, then a click) and the
+  result's `note` says so; a page that cancels the tap's touch events has handled it itself, so no
+  mouse events or click follow (as in a browser) and the `note` says that; `pinch` is refused there
+  before anything happens. They return `changes` as
+  a click does, with `tapped` or `pinched` and `scale`. In progress: the server admits them once
+  Browser Control's release adds them to its actions.
+
+## Version, updates and unknown actions (0.13.0)
+
+- The version the extension tells the server (`x-webagent-extension`) is written in `core.js`
+  (`VERSION`), and `guard.test.mjs` keeps it equal to both manifests. Before 0.13.0 it was read from
+  the manifest on disk: Chrome keeps running an unpacked extension's old scripts until it is
+  reloaded, so a copy whose files were replaced without the reload arrow reported the new version
+  while running the old code, and the server, which picks the actions it sends by version
+  (`own::SHARED_MIN` and the later minimums), could send it an action it does not know.
+- At start, when the built-in version differs from the manifest on disk, the background reloads the
+  extension once (`chrome.runtime.reload()`, `reloadForUpdate` in `guard.js`), before it polls for
+  work. It is remembered per manifest version (`reloaded_for` in local storage), so it never loops; if
+  the two still differ, the built-in version is what the server sees, and it says the extension is
+  out of date. This only helps updates from 0.13.0 onward: older code has no such check, so the
+  install page's reload arrow stays the way to update to 0.13.0. It never reloads while the person
+  has taken over (a reload empties session storage, which would hand control back to the agent);
+  it waits for a later start then. Like the reload arrow, it closes the extension's open pages (the
+  side panel included) and empties session storage: the agent's tab group, its list of own tabs, the
+  current tab and the side panel's conversation are forgotten, so the agent's tabs stay open but are
+  no longer its own and its next action opens a new one. Chrome switches an unpacked extension off
+  at a reload when Developer mode is off (seen in a test profile). If that happens the extension
+  stays off until Developer mode is turned on in `chrome://extensions` and the extension is enabled
+  again there.
+- An action this version does not know is refused before anything happens in a tab: "Unknown action
+  <name>: this extension (version …) does not know it; it needs updating", with `started: false`.
+  So are a pinch in Firefox, a tap without `ref` and a pinch scale outside 0.25 to 4. One polling
+  loop runs at a time (`exclusive` in `guard.js`), however many start events come at once. Up to 0.12.0 an
+  unknown action was refused only after the extension had picked and checked the agent's tab,
+  attached and shown the overlay there; no input reached the page.
+- `builds.js` stops the build with an error naming the missing brand values (name, app, site)
+  instead of writing "undefined" addresses into the manifest, which the browser refuses to load.
+- Tested (0.13.0): node suites; Chrome and Firefox through the test harness on the sidekick (aiming
+  in a frame, a frame covered by the top page, a scaled frame and a nested frame; touch and pinch;
+  unknown actions); the one-time reload in Chrome with files replaced and the browser only
+  restarted (the new code runs; a version that still differs reloads once and never again).
+  Live check on dev not done in Firefox: its site access to the app's page needs a person's click,
+  which a test browser does not give (the extension never links there); Firefox is covered by the
+  harness runs.

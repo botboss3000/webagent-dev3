@@ -224,6 +224,36 @@
     el.click();
   }
 
+  // A tap on the control as page events (0.13.0): touch pointer events, touch events where this
+  // Firefox can make them, then, as a browser does after a tap the page did not cancel, the mouse
+  // events and click() for the browser's own activation. A page that cancels touchstart or
+  // touchend has handled the tap itself: nothing more is sent, so its action does not run twice.
+  function touch(ref) {
+    const {x, y, covered, inner, hidden} = point(ref);
+    const el = window.__webagentProbe.chosen(element(ref));
+    if (covered || inner || hidden) throw new Error('The control is covered or has moved; read the page again');
+    const view = el.ownerDocument.defaultView;
+    const pointer = type => el.dispatchEvent(new PointerEvent(type, {bubbles: true, cancelable: true, composed: true,
+      clientX: x, clientY: y, button: 0, buttons: type === 'pointerdown' ? 1 : 0, view, pointerId: 2,
+      pointerType: 'touch', isPrimary: true}));
+    let touches = null;
+    try {
+      touches = [new view.Touch({identifier: 2, target: el, clientX: x, clientY: y})];
+    } catch { /* this Firefox makes no touch events (desktop default) */ }
+    // True when the page cancelled it.
+    const touchEvent = (type, list) => !!touches && !el.dispatchEvent(new view.TouchEvent(type, {bubbles: true,
+      cancelable: true, composed: true, touches: list, targetTouches: list, changedTouches: touches, view}));
+    pointer('pointerover'); pointer('pointerdown');
+    let handled = touchEvent('touchstart', touches);
+    if (typeof el.focus === 'function') el.focus({preventScroll: true});
+    pointer('pointerup');
+    handled = touchEvent('touchend', []) || handled;
+    if (handled) return {handled: true};
+    for (const type of ['mouseover', 'mousedown', 'mouseup']) mouse(el, type, x, y);
+    el.click();
+    return {handled: false};
+  }
+
   // The pointer moved onto the control, as page events: Firefox gives extensions no real mouse,
   // so CSS :hover does not apply, while menus that open on mouse events do.
   function hover(ref) {
@@ -422,6 +452,6 @@
     },
     takeDialogs: () => { const taken = dialogs; dialogs = []; return taken; },
     takePopups: () => { const taken = popups; popups = 0; return taken; },
-    read, point, frameAt, click, hover, wheel, focus, prepareType, insertText, key, scroll,
+    read, point, frameAt, click, touch, hover, wheel, focus, prepareType, insertText, key, scroll,
   };
 })();

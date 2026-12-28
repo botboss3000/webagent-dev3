@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {COMMANDS, consentRefusal, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
+import {ACTIONS, COMMANDS, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
   overlayGate, siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
@@ -142,8 +142,11 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.12.0', browser);
+    assert.equal(manifest.version, '0.13.0', browser);
+    // The version the server is told is this code's own, equal to both manifests (0.13.0).
+    assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
+  assert.doesNotMatch(source, /VERSION = chrome\.runtime\.getManifest/);
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);
   // Preview first; only a different account (or app) than the last asks; the same one stays silent.
@@ -253,7 +256,7 @@ test('the acted-on tab is shown before aiming, in Chrome only, never inside star
   const watch = core.slice(core.indexOf('async function startWatch'), core.indexOf('async function startWatch') + 400);
   assert.doesNotMatch(watch, /tabs\.update/);
   assert.match(core, /if \(driver\.name !== 'Chrome' \|\| tab\.active\) return;/);
-  before(core, "if (['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot'].includes(action)) await showTab(tab);", "await pointAt(tab.id, args.ref, 'Clicking '");
+  before(core, "if (['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot', 'touch', 'pinch'].includes(action)) await showTab(tab);", "await pointAt(tab.id, args.ref, 'Clicking '");
 });
 
 test('a page loading during the take-over is marked before dialogs.js goes in', () => {
@@ -296,7 +299,7 @@ test('reads and opens wait for loading and say when it did not finish', () => {
   }
   // Every input checks for a take-over first; hover and wheel bring the tab to the front.
   assert.match(core, /const still = async \(\) => \{ await refuseIfTaken\(\); return guard\(tab\.id, action, rules\); \};/);
-  assert.match(core, /\['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot'\]\.includes\(action\)\) await showTab\(tab\);\n.*\n  await refuseIfTaken\(\);/);
+  assert.match(core, /\['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot', 'touch', 'pinch'\]\.includes\(action\)\) await showTab\(tab\);\n.*\n  await refuseIfTaken\(\);/);
   // Firefox asks before every offer while a page loads.
   const ffLoop = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
   assert.match(ffLoop, /if \(!attached\.has\(tabId\) \|\| !await showsOverlay\(tabId\)\) break;\n          await injectAll\(tabId\)/);
@@ -319,13 +322,18 @@ test('both reads list unmarked clickables and limit a read to an open modal (pro
 });
 
 test('the Chrome overlay script stops on the hosts it never shows on', () => {
-  const runs = href => {
+  const runs = (href, top = true) => {
     const where = new URL(href);
     let ran = false;
-    new Function('location', 'mark', `${overlayGate(APP)}{ mark(); }`)(where, () => { ran = true; });
+    const frame = {addEventListener: () => {}};
+    const win = top ? frame : Object.assign(frame, {top: {}});
+    if (top) frame.top = frame;
+    new Function('location', 'window', 'mark', `${overlayGate(APP)}{ mark(); }`)(where, win, () => { ran = true; });
     return ran;
   };
   assert.equal(runs('https://example.com/a'), true);
+  // Never the bar in a child frame (0.13.0): there the agent's real click would read as the person's.
+  assert.equal(runs('https://example.com/a', false), false);
   assert.equal(runs('https://dev.webagent.live/app'), false);
   assert.equal(runs('https://api.dev.webagent.live/'), false);
   assert.equal(runs('http://127.0.0.1:8080/'), false);
@@ -394,4 +402,196 @@ test('a screenshot is refused like a read off the list, and the result is checke
   before(shot, 'driver.shot(', 'const after = await still();');
   before(shot, 'const after = await still();', 'fitImage(');
   assert.match(core, /const SHOT_MAX = 180000;/);
+});
+
+// A store as chrome.storage.local is used (get/set by key), in memory.
+const memory = () => { const data = new Map(); return {get: async k => data.get(k), set: async (k, v) => { data.set(k, v); }}; };
+
+test('files replaced on disk without a reload: the background reloads once per manifest version, never in a loop', async () => {
+  const store = memory();
+  let reloads = 0;
+  const reload = () => { reloads += 1; };
+  // Same version: never.
+  assert.equal(await reloadForUpdate('0.13.0', '0.13.0', store, reload), false);
+  assert.equal(reloads, 0);
+  // The manifest on disk is newer than this code: once ...
+  assert.equal(await reloadForUpdate('0.13.0', '0.14.0', store, reload), true);
+  assert.equal(reloads, 1);
+  // ... and a second start with the same difference does not reload again.
+  assert.equal(await reloadForUpdate('0.13.0', '0.14.0', store, reload), false);
+  assert.equal(reloads, 1);
+  // A later version on disk gets its own one reload.
+  assert.equal(await reloadForUpdate('0.13.0', '0.15.0', store, reload), true);
+  assert.equal(reloads, 2);
+  // Matching again never reloads.
+  assert.equal(await reloadForUpdate('0.15.0', '0.15.0', store, reload), false);
+  assert.equal(reloads, 2);
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  // Never while the person has taken over (a reload empties session storage and would hand control
+  // back): nothing is written, so a later start still reloads once.
+  const held = memory();
+  let heldReloads = 0;
+  assert.equal(await reloadForUpdate('0.13.0', '0.14.0', held, () => { heldReloads += 1; }, async () => true), false);
+  assert.equal(await held.get('reloaded_for'), undefined);
+  assert.equal(await reloadForUpdate('0.13.0', '0.14.0', held, () => { heldReloads += 1; }, async () => false), true);
+  assert.equal(heldReloads, 1);
+  // Checked at start with the take-over flag, and polling for work waits for it.
+  before(core, 'updating = reloadForUpdate(VERSION, chrome.runtime.getManifest().version', 'poll();');
+  assert.match(core, /async \(\) => await session\.get\('paused'\) === true\)\.catch/);
+  assert.match(core, /const poll = exclusive\(async \(\) => \{\n  if \(await updating\) return;/);
+});
+
+test('one polling loop at a time, also for calls in the same moment and while the start reloads', async () => {
+  let release, loops = 0;
+  const updating = new Promise(r => { release = r; });
+  // As core.js poll: wait for the reload check, then loop until told to stop.
+  let stop;
+  const stopped = new Promise(r => { stop = r; });
+  const poll = exclusive(async () => {
+    if (await updating) return;
+    loops += 1;
+    await stopped;
+  });
+  // Several start events while the reload check is still pending.
+  const first = [poll(), poll(), poll()];
+  assert.equal(poll.running(), true);
+  release(false);
+  await new Promise(r => setTimeout(r, 10));
+  // And again after it settled, while the one loop runs.
+  const later = [poll(), poll()];
+  await Promise.all(later);
+  assert.equal(loops, 1);
+  stop();
+  await Promise.all(first);
+  assert.equal(poll.running(), false);
+  // A run that ends (a reload is due, or the loop stopped) lets the next call start one again.
+  await Promise.race([poll(), new Promise(r => setTimeout(r, 10))]);
+  assert.equal(loops, 2);
+});
+
+test('an unknown action, a pinch the browser cannot do and bad touch/pinch arguments are refused before anything in a tab', () => {
+  for (const action of ['tabs', 'open', 'navigate', 'close', 'read', 'screenshot', 'click', 'type', 'press', 'wait_for',
+    'hover', 'wheel', 'scroll', 'touch', 'pinch']) assert.ok(ACTIONS.has(action), action);
+  assert.equal(ACTIONS.has('script'), false);
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  const start = core.slice(core.indexOf('async function actIn('));
+  for (const check of ['!ACTIONS.has(action)', "action === 'pinch' && !driver.pinch", "action === 'touch' && args.ref == null",
+    "action === 'pinch' && !(Number(args.scale) >= 0.25"]) {
+    before(start, check, 'await refuseIfTaken();');
+    before(start, check, 'currentTab(');
+  }
+  // Every action the core handles is on the list, and the list holds nothing else.
+  const handled = new Set([...core.matchAll(/action === '([a-z_]+)'/g)].map(m => m[1]));
+  for (const action of handled) assert.ok(ACTIONS.has(action), action);
+  // The Firefox driver has no pinch (Firefox gives extensions no two-finger gestures); Chrome has both.
+  assert.match(readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8'), /pinch: null,/);
+});
+
+test('touch and pinch (0.13.0): three new commands, each for its stated use', () => {
+  for (const method of ['Input.dispatchTouchEvent', 'Input.synthesizePinchGesture', 'DOM.getFrameOwner']) assert.ok(COMMANDS.has(method), method);
+  // No touch emulation (it would stay on in the tab): nothing from the Emulation domain.
+  assert.ok([...COMMANDS].every(m => !m.startsWith('Emulation.')));
+  const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  // A touch left down by a failed end is cancelled.
+  before(source, "type: 'touchEnd'", "type: 'touchCancel'");
+  assert.match(source, /gestureSourceType: 'touch'/);
+  // The frame owner is asked only while aiming into a child frame.
+  assert.equal((source.match(/'DOM\.getFrameOwner'/g) || []).length, 1);
+  before(source, 'async function pointInFrame(', "'DOM.getFrameOwner'");
+  // Touch and pinch are aimed and checked as a click is, and come to the front first.
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(core, /\['hover', 'wheel', 'touch', 'pinch'\]\.includes\(action\)/);
+  assert.match(core, /'screenshot', 'touch', 'pinch'\]\.includes\(action\)\) await showTab/);
+  assert.equal(frameRefusal('https://other.test/f', 'https://example.com/', ['example.com'], 'touch').startsWith('The tap would land'), true);
+  assert.equal(frameRefusal('https://other.test/f', 'https://example.com/', ['example.com'], 'pinch').startsWith('The pinch would land'), true);
+});
+
+test('a pinch is checked along its fingers\' whole path, which reaches past what Chrome was measured to use', () => {
+  // Chrome 159, either finger from the anchor: 265 px at 0.25, 140 at 0.5, 155 at 2, 310 at 4.
+  for (const [scale, measured] of [[0.25, 265], [0.5, 140], [2, 155], [4, 310]]) assert.ok(pinchReach(scale) >= measured, String(scale));
+  const path = pinchPath({x: 100, y: 500}, 2);
+  assert.deepEqual(path[0], {x: 100, y: 500 - pinchReach(2)});
+  assert.deepEqual(path.at(-1), {x: 100, y: 500 + pinchReach(2)});
+  assert.ok(path.every((p, i) => i === 0 || p.y - path[i - 1].y <= 40));
+  assert.ok(path.some(p => p.y === 500 - pinchReach(2) + 40 * Math.floor(pinchReach(2) / 40)));
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  // Checked before anything reaches the page, at every point of the path.
+  before(core, 'await refusePinchPath(tab, target, Number(args.scale), rules);', 'await driver.pinch(');
+  const check = core.slice(core.indexOf('async function refusePinchPath('), core.indexOf('async function pointAt('));
+  assert.match(check, /for \(const point of pinchPath\(at, scale\)\)/);
+  assert.match(check, /frameRefusal\(await driver\.frameAt\(tab\.id, null, point, 'pinch'\)/);
+  assert.match(check, /outside the control/);
+  assert.match(check, /past the edge of the window/);
+});
+
+test('a child frame only watches for the person\'s input and reports it with its time', () => {
+  const watch = (href, top) => {
+    const listeners = {}, sent = [];
+    const win = {addEventListener: (type, fn, capture) => { listeners[type] = {fn, capture}; },
+      __webagentUser: payload => sent.push(payload)};
+    win.top = top ? win : {};
+    new Function('location', 'window', 'mark', `${overlayGate(APP)}{ mark(); }`)(new URL(href), win, () => sent.push('bar'));
+    return {listeners, sent, win};
+  };
+  const frame = watch('https://shop.example/pay', false);
+  assert.deepEqual(Object.keys(frame.listeners).sort(), ['keydown', 'pointerdown', 'wheel']);
+  assert.ok(Object.values(frame.listeners).every(l => l.capture === true));
+  frame.listeners.pointerdown.fn({isTrusted: false});
+  assert.deepEqual(frame.sent, []);
+  const now = Date.now();
+  frame.listeners.keydown.fn({isTrusted: true});
+  assert.equal(frame.sent.length, 1);
+  assert.match(frame.sent[0], /^frame-input:\d+$/);
+  assert.ok(Number(frame.sent[0].split(':')[1]) >= now);
+  // The app's own pages and private hosts get no watch either.
+  assert.deepEqual(Object.keys(watch('https://dev.webagent.live/app', false).listeners), []);
+  assert.deepEqual(Object.keys(watch('http://127.0.0.1/', false).listeners), []);
+  // The top page gets the bar, not the frame watch.
+  const top = watch('https://shop.example/', true);
+  assert.deepEqual(top.sent, ['bar']);
+  assert.deepEqual(Object.keys(top.listeners), []);
+});
+
+test('a frame report inside the input the agent announced is the agent\'s; any other is the person\'s', () => {
+  const until = 1_000_000;
+  assert.equal(frameInputIsPerson('frame-input:999999', until), false);
+  assert.equal(frameInputIsPerson('frame-input:1000000', until), false);
+  assert.equal(frameInputIsPerson('frame-input:1000001', until), true);
+  assert.equal(frameInputIsPerson('frame-input:5', undefined), true);
+  assert.equal(frameInputIsPerson('frame-input:x', until), false);
+  assert.equal(frameInputIsPerson('took-over', until), false);
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  // Every 'expect' is remembered, frame reports go through the check, and every real input is
+  // announced again right before it is sent.
+  assert.match(cdp, /if \(method === 'expect'\) announced\.set\(tabId, Date\.now\(\) \+ \(args\[0\] \?\? 800\)\)/);
+  assert.match(cdp, /frameInputIsPerson\(params\.payload, announced\.get\(source\.tabId\)\)\) userSignal\(source\.tabId, 'took-over'\)/);
+  for (const input of ["'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});\n  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mousePressed'",
+    "'Input.dispatchTouchEvent', {type: 'touchStart'", "'Input.synthesizePinchGesture'", "'Input.insertText'",
+    "'Input.dispatchKeyEvent', {type: text ? 'keyDown'", "{type: 'mouseWheel', x, y,", "{type: 'mouseWheel', x: width / 2"]) {
+    const at = cdp.indexOf(input);
+    assert.ok(at > 0, input);
+    assert.match(cdp.slice(Math.max(0, at - 160), at), /await announce\(tabId\);/, input);
+  }
+});
+
+test('a pinch checks for a take-over again after its path check, before any input', () => {
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  const from = core.indexOf("if (action === 'pinch') {");
+  const order = ['await refusePinchPath(', 'await still();', "await overlay('expect', 800);", 'await driver.pinch('];
+  let at = from;
+  for (const step of order) { const next = core.indexOf(step, at); assert.ok(next > at, step); at = next; }
+  const check = core.slice(core.indexOf('async function refusePinchPath('), core.indexOf('async function pointAt('));
+  // Every refusal clears the outline drawn for the pinch.
+  assert.equal((check.match(/await refuse\(/g) || []).length, 3);
+  assert.doesNotMatch(check, /\bthrow failure\(`/);
+});
+
+test('frames already loaded when a Chrome tab is attached get the take-over watch too', () => {
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  const attach = cdp.slice(cdp.indexOf('async function attach('), cdp.indexOf('async function watchLoadedFrames('));
+  before(attach, "'Page.addScriptToEvaluateOnNewDocument'", 'await watchLoadedFrames(tabId);');
+  const loaded = cdp.slice(cdp.indexOf('async function watchLoadedFrames('));
+  assert.match(loaded, /childFrames/);
+  assert.match(loaded, /'Page\.createIsolatedWorld', \{frameId, worldName: WORLD\}/);
+  assert.match(loaded, /expression: gated\.get\(tabId\), contextId: executionContextId/);
 });

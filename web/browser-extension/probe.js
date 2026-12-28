@@ -50,6 +50,7 @@
   const KNOWN = new Set([...ROLES, 'dialog', 'alertdialog', 'banner', 'alert', 'status', 'region', 'navigation',
     'img', 'presentation', 'none', 'tooltip', 'menu', 'listbox', 'complementary', 'form', 'search']);
   function describe(node) {
+    if (typeof node === 'string') return node;
     const role = node.getAttribute?.('role');
     if (KNOWN.has(role)) return `a ${role}`;
     const TAGS = {A: 'link', BUTTON: 'button', INPUT: 'field', SELECT: 'drop-down', TEXTAREA: 'text area', SUMMARY: 'summary'};
@@ -72,15 +73,65 @@
     return [at(.5, .5), at(.2, .5), at(.8, .5), at(.5, .25), at(.5, .75), at(.2, .25), at(.8, .25), at(.2, .75), at(.8, .75)];
   }
 
-  // Offset of `doc`'s frame inside the top document (same-origin frames only).
+  // Where a frame element shows its document: its content box (inside border and padding), and
+  // whether it shows it at its own size (a frame scaled by CSS is not aimed into).
+  function content(frame) {
+    const r = frame.getBoundingClientRect();
+    const style = frame.ownerDocument.defaultView.getComputedStyle(frame);
+    const x = r.left + frame.clientLeft + parseFloat(style.paddingLeft || 0);
+    const y = r.top + frame.clientTop + parseFloat(style.paddingTop || 0);
+    // A transform (scale, rotation, mirroring, skew) or zoom on the frame or anything around it in
+    // its page draws the frame at another size or the wrong way round: only a plain shift is aimed through.
+    const sized = Math.abs(r.width - frame.offsetWidth) > 1 || Math.abs(r.height - frame.offsetHeight) > 1;
+    return {x, y, scaled: sized || !shiftedOnly(frame)};
+  }
+
+  // Whether `el` and every element around it in its document (shadow hosts included) is drawn as
+  // laid out, at most moved: no scale, rotation, mirroring or skew, through `transform` or the
+  // separate `scale` and `rotate` properties.
+  function shiftedOnly(el) {
+    for (let node = el; node && node.nodeType === 1; node = node.parentNode?.nodeType === 11 ? node.parentNode.host : node.parentNode) {
+      const style = node.ownerDocument.defaultView.getComputedStyle(node);
+      if ((style.scale && style.scale !== 'none') || (style.rotate && style.rotate !== 'none')) return false;
+      const t = style.transform;
+      if (!t || t === 'none') continue;
+      const m = t.match(/^matrix\(([^)]+)\)$/);
+      if (!m) return false;
+      const [a, b, c, d] = m[1].split(',').map(Number);
+      if (a !== 1 || b !== 0 || c !== 0 || d !== 1) return false;
+    }
+    return true;
+  }
+
+  // Offset of `doc`'s frame inside this script's own document (same-origin frames only).
   function offset(doc) {
     let x = 0, y = 0;
     for (let win = doc.defaultView; win && win !== window; win = win.parent) {
-      const frame = win.frameElement?.getBoundingClientRect();
-      if (!frame) break;
-      x += frame.left; y += frame.top;
+      if (!win.frameElement) break;
+      const box = content(win.frameElement);
+      x += box.x; y += box.y;
     }
     return {x, y};
+  }
+
+  // What covers point `p` of `doc` in the documents around it, up to this script's own: at each
+  // frame on the way the frame element itself must be topmost there. A string when it cannot be
+  // told (a frame drawn at another size, or the point outside an outer window); null when clear.
+  function above(doc, p) {
+    let {x, y} = p;
+    for (let win = doc.defaultView; win && win !== window; win = win.parent) {
+      const frame = win.frameElement;
+      if (!frame) return null;
+      const box = content(frame);
+      if (box.scaled) return 'a frame drawn at another size';
+      x += box.x; y += box.y;
+      const outer = frame.ownerDocument;
+      const {innerWidth: w, innerHeight: h} = outer.defaultView;
+      if (x < 0 || y < 0 || x >= w || y >= h) return 'the edge of the window';
+      const hit = topmost(outer, x, y);
+      if (hit !== frame) return hit || 'the edge of the window';
+    }
+    return null;
   }
 
   // Whether `el` is in effect just `inner` (a padded tab or menu item around one link): the same
@@ -117,7 +168,7 @@
     if (centre.x >= 0 && centre.y >= 0 && centre.x < w && centre.y < h) {
       const hit = topmost(doc, centre.x, centre.y);
       const reached = hit && reaches(hit, el);
-      if (reached?.inner && !reached.label && sameAs(el, reached.inner)) {
+      if (reached?.inner && !reached.label && sameAs(el, reached.inner) && !above(doc, centre)) {
         chosen.set(el, reached.inner);
         return {x: centre.x + shift.x, y: centre.y + shift.y, rect};
       }
@@ -128,7 +179,10 @@
         // A point outside the window or covered means the inner control is not known to fill the target.
         if (p.x < 0 || p.y < 0 || p.x >= w || p.y >= h) { fills = false; continue; }
         const hit = topmost(doc, p.x, p.y);
-        const reached = hit && reaches(hit, el);
+        let reached = hit && reaches(hit, el);
+        // Something in an outer document drawn over the frame covers the control there too.
+        const over = reached && above(doc, p);
+        if (over) { reached = false; fills = false; if (!cover && over.tagName !== OVERLAY) cover = over; continue; }
         if (reached === true) return {x: p.x + shift.x, y: p.y + shift.y, rect};
         if (reached?.inner) {
           // Through a label (a checkbox whose label is a "Terms" link) pressing it would not tick the box.

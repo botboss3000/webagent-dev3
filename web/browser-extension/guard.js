@@ -2,6 +2,11 @@
 // The server checks open and navigate addresses before queuing; these rules hold here anyway,
 // at every action, against the tab's address at that moment (BROWSER-5).
 
+// Every action this version knows (0.13.0): anything else is refused before the extension does
+// anything in a tab, so a server that sends a newer action learns that at once.
+export const ACTIONS = new Set(['tabs', 'open', 'navigate', 'close', 'read', 'screenshot', 'click', 'type', 'press',
+  'wait_for', 'hover', 'wheel', 'scroll', 'touch', 'pinch']);
+
 // The only DevTools Protocol commands the extension sends. Nothing here reads cookies or
 // storage, attaches to other targets, or reaches browser-wide state.
 export const COMMANDS = new Set([
@@ -12,6 +17,11 @@ export const COMMANDS = new Set([
   'DOM.getDocument', 'DOM.scrollIntoViewIfNeeded', 'DOM.getBoxModel', 'DOM.focus', 'DOM.resolveNode',
   'DOM.getNodeForLocation', 'DOM.describeNode',
   'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
+  // Touch and pinch (0.13.0): a tap and a two-finger pinch at a point aimed and checked as a click
+  // is, in the agent's own tab. No touch emulation is switched on, so nothing stays changed after.
+  'Input.dispatchTouchEvent', 'Input.synthesizePinchGesture',
+  // Aiming inside a child frame (0.13.0): where the frame element shows its document.
+  'DOM.getFrameOwner',
   // Screenshot (0.12.0): the visible part of the agent's own tab only, taken after the overlay
   // covered other sites' frames and secret fields and the cover was confirmed (driver-cdp.js shot).
   'Page.captureScreenshot',
@@ -45,9 +55,33 @@ export function forbiddenHost(host, blocked) {
 
 // The start of the Chrome overlay script for a tab: it stops before showing anything on a page
 // that is not http(s) or is on a forbidden host (forbiddenHost with the same `blocked`), as the
-// overlay script runs again in every new document of the tab, wherever a page leads it.
+// overlay script runs again in every new document of the tab, wherever a page leads it. It also
+// stops in child frames (Chrome runs a new-document script in every frame, 0.13.0): a frame's own
+// overlay would take the agent's real click into that frame for the person's and take over.
 export function overlayGate(blocked) {
-  return `if (!(${forbiddenHostIn.toString()})(location, ${JSON.stringify(blocked)}, ${JSON.stringify(PRIVATE_SUFFIXES)})) `;
+  const allowed = `!(${forbiddenHostIn.toString()})(location, ${JSON.stringify(blocked)}, ${JSON.stringify(PRIVATE_SUFFIXES)})`;
+  return `if (window !== window.top) { if (${allowed}) (${frameWatch.toString()})(); } else if (${allowed}) `;
+}
+
+// The take-over watch of a child frame (Chrome, 0.13.0): no bar, only the person's trusted pointer,
+// key and wheel input, reported with its time through the overlay world's own signal. The background
+// (driver-cdp.js) drops a report whose time falls inside input the agent announced; any other one takes
+// over as the bar's own watch does. FRAME_INPUT is the report's prefix.
+export const FRAME_INPUT = 'frame-input:';
+function frameWatch() {
+  if (window.__webagentFrameWatch) return;
+  window.__webagentFrameWatch = true;
+  const report = event => {
+    if (event.isTrusted) { try { window.__webagentUser?.('frame-input:' + Date.now()); } catch {} }
+  };
+  for (const type of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(type, report, true);
+}
+
+// Whether a child frame's input report is the person's: not inside the input the agent announced.
+export function frameInputIsPerson(payload, announcedUntil) {
+  if (typeof payload !== 'string' || !payload.startsWith(FRAME_INPUT)) return false;
+  const at = Number(payload.slice(FRAME_INPUT.length));
+  return Number.isFinite(at) && at > (announcedUntil || 0);
 }
 function forbiddenHostIn(where, blocked, suffixes) {
   if (!/^https?:$/.test(where.protocol)) return true;
@@ -84,7 +118,8 @@ export function consentRefusal(url, sites, consent) {
 // list. A frame without a web address (about:blank, srcdoc, data:) belongs to its page; a blob:
 // address is judged by the origin inside it.
 // How each aimed action names itself in these refusals.
-const VERBS = {click: ['click', 'click'], hover: ['pointer', 'point'], wheel: ['wheel', 'scroll']};
+const VERBS = {click: ['click', 'click'], hover: ['pointer', 'point'], wheel: ['wheel', 'scroll'], touch: ['tap', 'tap'],
+  pinch: ['pinch', 'pinch']};
 export function frameRefusal(frameUrl, tabUrl, sites, action = 'click') {
   const [noun, verb] = VERBS[action] || VERBS.click;
   const url = String(frameUrl || '').replace(/^blob:/i, '');
@@ -171,4 +206,55 @@ export function shownDialogs(records, {sites, blocked, consent = null}) {
     const readable = host && siteAllowed(url, sites, blocked) && !consentRefusal(url, sites, consent);
     return readable ? record : {type: record.type, answered: record.answered, ...(record.note ? {note: record.note} : {})};
   });
+}
+
+// At the background's start (0.13.0): when this code's own version differs from the manifest on
+// disk, the files were replaced while the browser kept running the old code (Chrome keeps an
+// unpacked extension's scripts until it is reloaded). Reload once, remembered per manifest
+// version in `store`, so it can never loop; if they still differ the built-in version is what the
+// server sees, and it says the extension is out of date. Never while the person has taken over
+// (`paused()`): a reload empties session storage and would hand control back to the agent, so it
+// waits for a later start. True when it reloads.
+export async function reloadForUpdate(built, onDisk, store, reload, paused = async () => false) {
+  if (built === onDisk) return false;
+  if (await store.get('reloaded_for') === onDisk) return false;
+  if (await paused()) return false;
+  await store.set('reloaded_for', onDisk);
+  reload();
+  return true;
+}
+
+// `fn` wrapped so that only one run is ever under way: a call while one runs returns at once. The
+// flag is set before anything is awaited, so calls in the same moment cannot both start (two
+// polling loops would each take a call and act in the agent's tabs at the same time).
+// `.running()` tells whether a run is under way.
+export function exclusive(fn) {
+  let running = false;
+  const wrapped = async (...args) => {
+    if (running) return undefined;
+    running = true;
+    try {
+      return await fn(...args);
+    } finally {
+      running = false;
+    }
+  };
+  wrapped.running = () => running;
+  return wrapped;
+}
+
+// How far each finger of a Chrome pinch moves from its anchor, straight up and down
+// (Input.synthesizePinchGesture with touch fingers, 0.13.0). Measured in Chrome 159 at 1280x800
+// and 390x844: 265 px at scale 0.25, 140 at 0.5, 155 at 2, 310 at 4; this is a little more.
+export function pinchReach(scale) {
+  return Math.ceil(80 * Math.max(scale, 1 / scale)) + 10;
+}
+
+// The points a pinch's fingers pass through, every 40 px of its path, the anchor included.
+export function pinchPath({x, y}, scale) {
+  const reach = pinchReach(scale);
+  const points = [];
+  for (let dy = -reach; dy < reach; dy += 40) points.push({x, y: y + dy});
+  points.push({x, y: y + reach});
+  return points;
 }
