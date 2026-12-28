@@ -5,6 +5,7 @@
 //! `config/access/billing.json` names one. Tier changes, usage and links leave on it; switches,
 //! grants, summaries, notices and alerts arrive. All that model calls depend on is stored in
 //! `app.db`, so nothing here can hold up a call. Without a path nothing here does anything.
+mod admin_routes;
 mod incoming;
 mod owner_routes;
 mod session;
@@ -12,6 +13,7 @@ mod tiers;
 mod usage;
 mod wire;
 
+pub use admin_routes::admin_router;
 pub use owner_routes::router;
 pub use wire::{Group, Unanswered, Wire};
 

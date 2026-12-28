@@ -225,6 +225,14 @@ fn performance_routes() -> Router<App> {
     Router::new()
 }
 
+/// What administrators do with billing (Unix server builds; none elsewhere).
+fn billing_admin_routes() -> Router<App> {
+    #[cfg(all(unix, feature = "server-bins"))]
+    return crate::billing::admin_router();
+    #[cfg(not(all(unix, feature = "server-bins")))]
+    Router::new()
+}
+
 fn host_admin_routes() -> Router<App> {
     let routes = Router::new();
     #[cfg(unix)]
@@ -344,6 +352,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/admin/ability-drift/rebuild", post(ability_drift::rebuild))
         .merge(build_dashboard::admin_router())
         .merge(performance_routes())
+        .merge(billing_admin_routes())
         .merge(app_defaults::admin_router())
         .route("/admin/guard/probe", post(guard_probe))
         .merge(host_admin_routes())

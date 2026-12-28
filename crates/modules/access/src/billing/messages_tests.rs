@@ -27,7 +27,7 @@ fn the_examples_are_the_contracts() {
         .collect();
     assert_eq!(
         digest,
-        "3a3bf86470628dfae2999181cbd872101ad20ab0f21c16625680728e91b5d6e3"
+        "c9fed53cd40c16ef359084d8b9039f7d7d6ccda85447cae8ea29746c6545c56b"
     );
 }
 

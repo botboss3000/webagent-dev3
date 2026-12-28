@@ -262,6 +262,13 @@ pub async fn next_change(pool: &SqlitePool) -> Result<Option<Change>> {
     .transpose()
 }
 
+/// How many tier changes wait for billing.
+pub async fn waiting_changes(pool: &SqlitePool) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM tier_changes")
+        .fetch_one(pool)
+        .await?)
+}
+
 pub async fn forget_change(pool: &SqlitePool, change: i64) -> Result<()> {
     sqlx::query("DELETE FROM tier_changes WHERE change=?")
         .bind(change)

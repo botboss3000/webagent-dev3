@@ -70,6 +70,9 @@ GET /api/v3/admin/alerts
 GET /api/v3/admin/app-defaults/drafts
 GET /api/v3/admin/app-defaults/file
 GET /api/v3/admin/app-settings/encryption
+GET /api/v3/admin/billing
+GET /api/v3/admin/billing/gift-allowances
+GET /api/v3/admin/billing/prices
 GET /api/v3/admin/builds
 GET /api/v3/admin/builds/{job_id}/result
 GET /api/v3/admin/config-files
@@ -263,6 +266,10 @@ POST /api/v3/admin/actions/{user}/{id}/resolve
 POST /api/v3/admin/alerts/read
 POST /api/v3/admin/app-defaults/drafts
 POST /api/v3/admin/app-defaults/save
+POST /api/v3/admin/billing/adjustments
+POST /api/v3/admin/billing/held-payments/{held_id}
+POST /api/v3/admin/billing/purchase-block/{user}/clear
+POST /api/v3/admin/billing/start
 POST /api/v3/admin/builds/archived/{id}/restore
 POST /api/v3/admin/builds/leftovers/{id}/review
 POST /api/v3/admin/builds/scheduler
@@ -420,6 +427,8 @@ PUT /api/v3/admin/access/registration
 PUT /api/v3/admin/access/tiers/order
 PUT /api/v3/admin/access/tiers/{id}
 PUT /api/v3/admin/app-settings/encryption
+PUT /api/v3/admin/billing/gift-allowances/{user}
+PUT /api/v3/admin/billing/prices
 PUT /api/v3/admin/config-files/{*path}
 PUT /api/v3/admin/configuration/{id}
 PUT /api/v3/admin/context-compaction

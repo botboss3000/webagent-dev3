@@ -12,8 +12,8 @@ app's side. It names no prices and no payment company.
 
 **Off by default.** `socket_path` in `config/access/billing.json` is null in every copy of the app. Then
 there is no connection, nothing is billable, nothing pauses, and every owner has what their plan
-gives. **Planned**, in a later release: the administrator's billing routes, with the button that
-starts charging.
+gives. **Planned**, in a later release: the administrator's pages for prices, the start of charging, gifted
+amounts and corrections. Their routes are here ([below](#what-administrators-do)); no page uses them yet.
 
 ## Three cases
 
@@ -147,7 +147,8 @@ Unix socket and listens, the app connects. Lines, messages and their checks are 
 - **End:** the message being handled is finished, every waiting request learns that its result is unknown,
   what is for sale is cleared, and `lost_at` is set. The next try comes after 1 second, then after twice
   as long each time, up to a minute.
-- Logs name the type and the error code of a message, never its content, a link or a reason.
+- Logs name the type and the error code of a message, never its content, a link or a reason. An administrator's
+  change is one line: the type, who did it, the account or held payment it is about, and the result. Billing keeps the lasting record.
 
 What a model call depends on is always read from `app.db`, so a slow, stuck or missing billing program holds up
 no call. The records stay in `catalog_calls` until they are confirmed ([model-usage.md](model-usage.md)).
@@ -169,11 +170,41 @@ All routes refuse guests, widgets, outside links and agent browsers. A refusal i
 | --- | --- |
 | `GET /api/v3/billing` | `configured`, `connected`, `test_mode`, `offers` (code, kind, label with the price; empty for a person who may not buy) and `summary`, the last one billing sent for the caller (kept in their own database). Without billing nothing is read |
 | `POST /api/v3/billing/link` | `{"offer": code}` or `{"details": true}` gives a one-time `url` for the caller. 409 with billing's code, 429, 503 without a connection, 504 `result_unknown` when the answer never came. Never repeated by the server, never logged |
-| `GET /api/v3/billing/rates` | The final prices of the published catalog models. One question for all who ask at once, kept for a minute |
+| `GET /api/v3/billing/rates` | The final prices of the published catalog models. One question for all who ask at once, kept for a minute or until prices are saved |
 
 The Plan panel (Manage account, and an agent's Dashboard without buttons) shows tier, allowance, credit, what is
 owed and the renewal. Notifications of billing (`billing_…`) and its alerts to administrators use the fixed sentences in
 `messages.rs`; the event list in `config/notifications/admin-alerts.json` does not govern them.
+
+## What administrators do
+
+Every route below `/api/v3/admin/billing` is for administrators in person: the sign-in layer and the handler both check it. Billing is told the
+signed-in person's account (`by`), and checks again that this account is an administrator. The app never repeats a change by itself.
+
+| Route | What it does |
+| --- | --- |
+| `GET ""` | Billing's own status (`service`, or null with `service_error`), and what the app knows, which is there without billing too: `configured`, `connected`, `situation` (`never_connected`, `off`, `on`), `state`, `charging_since`, `prices_revision`, `lost_at`, `clock_start`, `paused`, `unread_calls` (null unless on) and `waiting_changes` |
+| `GET /prices`, `PUT /prices` | The costs and markups, all pages of one revision; a save of changed ones with `revision`, `markup_bp` (optional), `entries` and `confirm_large_change` |
+| `POST /start` | Starts charging, with the page's `prices_revision`. The server names the models that must have a price: the published catalog models without Local entries (`open_to_owners`), 200 at most |
+| `GET /gift-allowances?users=a,b`, `PUT /gift-allowances/{user}` | The monthly amounts of gifted plans, 200 accounts at most; one new amount, `monthly_cents` |
+| `POST /adjustments` | A correction: `reason`, `user`, `what`, `amount_cents` and a `reference` made by the page, so that trying again counts once |
+| `POST /held-payments/{held_id}` | A payment that waits for a decision: `reason`, `decision` (`assign` or `refunded`), `user`, `credit_cents`. The account must exist |
+| `POST /purchase-block/{user}/clear` | Lets an account buy again; `reason` |
+
+A success is billing's own answer. A refusal has `error` and `message`:
+
+| Status | When |
+| --- | --- |
+| 400 | The app refuses a `field`: one it does not know (such as `by`), an account that does not exist, too many models or accounts. Nothing was sent |
+| 409 | Billing refuses for good: its code, with `field`, `revision`, `models` or `available_cents` |
+| 503 | No connection, or billing cannot now (`unavailable`, `not_ready`). Nothing was changed |
+| 504 `result_unknown` | Sent, but no answer came. The person decides whether to try again |
+
+- A change runs in a task of its own, so a page that is closed leaves nothing half done. An unanswered start of charging
+  still ends the connection, and the new greeting tells whether billing charges.
+- Billing alone checks amounts, prices and reasons. A `reason` goes to billing and is kept nowhere in the app.
+- Saving prices drops the kept answer behind `GET /billing/rates`, also when billing's answer is lost or comes late, because the prices may
+  have been saved.
 
 ## Tests
 
@@ -184,6 +215,7 @@ owed and the renewal. Notifications of billing (`billing_…`) and its alerts to
 - `src/access_moved_tests/billing/`: the connection against a pretend billing program on a real socket
   (`pretend.rs`). `examples_tests.rs` plays every example of the contract
   (`crates/modules/access/tests/billing-protocol-examples.json`, the same file as in the billing repository);
+  `admin_tests.rs` has the administrator's routes: who is refused, what leaves the app, lost answers;
   `connection_tests.rs` has long lists, outages, faults, the clock, links and prices.
 - `crates/modules/models/src/catalog_switch_tests.rs`: the Designer's own models, choices during a pause.
 - `src/runtime_tests/live_access_statements_tests.rs`: no additional statement without billing; one more only while

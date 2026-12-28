@@ -145,6 +145,10 @@ impl Wire {
             answer
         };
         let answered = tokio::time::timeout(self.limit(kind, group), answer).await;
+        if answered.is_err() && kind == "set_prices" {
+            // They may have been saved.
+            self.rates.outdated();
+        }
         if answered.is_err() && kind == "start_charging" {
             // Whether billing charges now decides how calls are recorded: the greeting tells.
             // Not reached when the caller gives up, so the caller must run in a task of its own.
@@ -160,6 +164,10 @@ impl Wire {
     /// before [`Settled::deliver`] hands it over. `None`: nobody asked, or it is unusable.
     pub(super) fn settle(&self, re: &str, answer: Answer) -> Option<Settled> {
         let open = held(&self.waiting).as_mut()?.remove(re)?;
+        if open.kind == "set_prices" {
+            // Also when nobody waits for the answer any more.
+            self.rates.outdated();
+        }
         match messages::heard(&open.kind, &answer) {
             Ok(heard) => Some(Settled {
                 heard,

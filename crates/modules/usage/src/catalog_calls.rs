@@ -653,6 +653,16 @@ pub async fn first_unconfirmed(db: impl SqliteExecutor<'_>, confirmed: i64) -> R
     .await?)
 }
 
+/// How many calls follow `confirmed`, billable or not.
+pub async fn unread_count(db: impl SqliteExecutor<'_>, confirmed: i64) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT COUNT(*) FROM catalog_calls WHERE seq>?")
+            .bind(confirmed)
+            .fetch_one(db)
+            .await?,
+    )
+}
+
 /// When the oldest call after `confirmed` finished, billable or not.
 pub async fn first_unread(db: impl SqliteExecutor<'_>, confirmed: i64) -> Result<Option<i64>> {
     Ok(

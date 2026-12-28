@@ -181,6 +181,14 @@ pub(crate) const ROUTES: &[Route] = &[
     // Administrators set an owner's catalog switch; the billing routes refuse widgets and agent
     // browsers in the handler too (a person's own plan).
     none("/api/v3/admin/access/accounts/{id}/catalog-models"),
+    none("/api/v3/admin/billing"),
+    none("/api/v3/admin/billing/adjustments"),
+    none("/api/v3/admin/billing/gift-allowances"),
+    none("/api/v3/admin/billing/gift-allowances/{user}"),
+    none("/api/v3/admin/billing/held-payments/{held_id}"),
+    none("/api/v3/admin/billing/prices"),
+    none("/api/v3/admin/billing/purchase-block/{user}/clear"),
+    none("/api/v3/admin/billing/start"),
     none("/api/v3/billing"),
     none("/api/v3/billing/link"),
     none("/api/v3/billing/rates"),

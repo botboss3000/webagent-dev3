@@ -17,20 +17,21 @@ use axum::{Extension, Json, Router};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 use tokio::time::Instant;
 
 const UNAVAILABLE: &str = "Billing is unavailable right now. Try again.";
 /// How long an answer about rates is used again.
 const RATES_KEPT: Duration = Duration::from_secs(60);
-/// How often the rates are read from the start because prices were saved in between.
-const RATES_TRIES: usize = 3;
+/// How often prices are read from the start because some were saved in between.
+const PAGES_TRIES: usize = 3;
 /// More pages than any catalog has.
-const RATES_PAGES: usize = 100;
+const MOST_PAGES: usize = 100;
 
 /// Why a request has no result, as the page reads it: a code, a sentence, and the code's own
 /// fields.
-struct Refused {
+pub(super) struct Refused {
     status: StatusCode,
     body: Value,
 }
@@ -42,10 +43,11 @@ impl Refused {
             body: json!({"error":error,"message":message}),
         }
     }
-    fn unavailable() -> Self {
+    pub(super) fn unavailable() -> Self {
         Self::new(StatusCode::SERVICE_UNAVAILABLE, "unavailable", UNAVAILABLE)
     }
-    fn field(field: &str) -> Self {
+    /// The app itself refuses the page's `field`.
+    pub(super) fn field(field: &str) -> Self {
         let mut refused = Self::new(
             StatusCode::BAD_REQUEST,
             "bad_request",
@@ -54,7 +56,12 @@ impl Refused {
         refused.body["field"] = json!(field);
         refused
     }
-    fn unanswered(unanswered: Unanswered) -> Self {
+    /// This refusal with the sentence `message`.
+    pub(super) fn saying(mut self, message: &str) -> Self {
+        self.body["message"] = json!(message);
+        self
+    }
+    pub(super) fn unanswered(unanswered: Unanswered) -> Self {
         match unanswered {
             Unanswered::TooLong => Self::field(""),
             Unanswered::NotSent => Self::unavailable(),
@@ -63,6 +70,26 @@ impl Refused {
                 Self::new(StatusCode::GATEWAY_TIMEOUT, "result_unknown", UNAVAILABLE)
             }
         }
+    }
+    /// Billing's refusal of an administrator's request of type `kind`, with the code's own fields.
+    pub(super) fn for_administrator(kind: &str, answer: &Answer) -> Self {
+        let error = code(answer.error());
+        if matches!(error, "unavailable" | "not_ready") {
+            let mut refused = Self::unavailable();
+            refused.body["error"] = json!(error);
+            return refused;
+        }
+        let message = messages::administrator_refused(error).unwrap_or_else(|| {
+            tracing::error!(kind, error, "Refused by billing");
+            "Billing refused this."
+        });
+        let mut refused = Self::new(StatusCode::CONFLICT, error, message);
+        for name in ["field", "revision", "models", "available_cents"] {
+            if let Some(value) = answer.body.get(name) {
+                refused.body[name] = value.clone();
+            }
+        }
+        refused
     }
     /// Billing's refusal of a request of type `kind`.
     fn of(kind: &str, answer: &Answer) -> Self {
@@ -185,18 +212,31 @@ fn link(body: &Body) -> Option<Value> {
 /// The last answer about rates on one connection. The lock is held while billing is asked, so
 /// everybody who comes meanwhile waits for the same answer.
 #[derive(Default)]
-pub(super) struct Rates(tokio::sync::Mutex<Option<Asked>>);
+pub(super) struct Rates {
+    last: tokio::sync::Mutex<Option<Asked>>,
+    /// Rises when prices were, or may have been, saved: what was asked before is outdated.
+    saved: AtomicU64,
+}
+
+impl Rates {
+    pub(super) fn outdated(&self) {
+        self.saved.fetch_add(1, Ordering::Relaxed);
+    }
+}
 
 struct Asked {
     at: Instant,
+    /// [`Rates::saved`] before billing was asked.
+    saved: u64,
     /// The final prices; the other side is why there are none.
     rates: Result<Vec<Value>, Unanswered>,
 }
 
 async fn rates(wire: &Wire) -> Result<Vec<Value>, Unanswered> {
     let came = Instant::now();
-    let mut last = wire.rates.0.lock().await;
-    if let Some(last) = last.as_ref() {
+    let mut last = wire.rates.last.lock().await;
+    let saved = wire.rates.saved.load(Ordering::Relaxed);
+    if let Some(last) = last.as_ref().filter(|last| last.saved == saved) {
         // A failure is shared only by those who waited for it.
         if last.at >= came || (last.rates.is_ok() && last.at.elapsed() < RATES_KEPT) {
             return last.rates.clone();
@@ -205,21 +245,39 @@ async fn rates(wire: &Wire) -> Result<Vec<Value>, Unanswered> {
     let rates = ask_rates(wire).await;
     *last = Some(Asked {
         at: Instant::now(),
+        saved,
         rates: rates.clone(),
     });
     rates
 }
 
-/// All pages, of one price revision.
 async fn ask_rates(wire: &Wire) -> Result<Vec<Value>, Unanswered> {
+    let (_, rates) = pages(wire, "get_rates", "rates", "prices_revision").await?;
+    Ok(rates
+        .iter()
+        .map(|rate| {
+            json!({"entry_id":rate["entry_id"],"model":rate["model"],"input":rate["input"],
+                "cached_input":rate["cached_input"],"cache_write":rate["cache_write"],
+                "output":rate["output"],"long_context":rate["long_context"]})
+        })
+        .collect())
+}
+
+/// All pages of the price list that `kind` asks for, of one revision: the fields of the last
+/// page, and the items of all in its field `list`. The revision stands in the field `revision`.
+pub(super) async fn pages(
+    wire: &Wire,
+    kind: &str,
+    list: &str,
+    revision: &str,
+) -> Result<(Body, Vec<Value>), Unanswered> {
     let mut found: Vec<Value> = Vec::new();
-    let mut revision = None;
+    let mut known = None;
     let mut tries = 0;
-    for _ in 0..RATES_PAGES {
+    for _ in 0..MOST_PAGES {
         let after = found
             .last()
-            .map(|rate| json!({"entry_id":rate["entry_id"],"model":rate["model"]}));
-        let kind = "get_rates";
+            .map(|item| json!({"entry_id":item["entry_id"],"model":item["model"]}));
         let answer = wire
             .request(Group::Pages, kind, json!({"after":after}))
             .await?;
@@ -227,31 +285,43 @@ async fn ask_rates(wire: &Wire) -> Result<Vec<Value>, Unanswered> {
             tracing::warn!(kind, error = code(answer.error()), "Refused by billing");
             return Err(Unanswered::NotSent);
         }
-        let now = answer.body.get("prices_revision").cloned();
-        if revision.is_some() && revision != now {
+        let mut page = answer.body;
+        let now = page.get(revision).cloned();
+        if known.is_some() && known != now {
             tries += 1;
-            if tries >= RATES_TRIES {
+            if tries >= PAGES_TRIES {
                 return Err(Unanswered::NotSent);
             }
             found.clear();
-            revision = None;
+            known = None;
             continue;
         }
-        revision = now;
-        let page = answer.body.get("rates").and_then(Value::as_array);
-        let Some(page) = page else {
+        known = now;
+        let Some(Value::Array(items)) = page.remove(list) else {
             return Err(Unanswered::Unknown);
         };
-        found.extend(page.iter().map(|rate| {
-            json!({"entry_id":rate["entry_id"],"model":rate["model"],"input":rate["input"],
-                "cached_input":rate["cached_input"],"cache_write":rate["cache_write"],
-                "output":rate["output"],"long_context":rate["long_context"]})
-        }));
-        if page.is_empty() || answer.body.get("more") != Some(&json!(true)) {
-            return Ok(found);
+        let last = items.is_empty() || page.get("more") != Some(&json!(true));
+        found.extend(items);
+        if last {
+            return Ok((page, found));
         }
     }
     Err(Unanswered::Unknown)
+}
+
+/// The published catalog models owners can use and pay for, as catalog entry and provider model:
+/// all but the installation's own. The one place that leaves a model out of the prices people
+/// see and of what must have a price before charging starts.
+pub(super) async fn open_to_owners(app: &App) -> Result<BTreeSet<(String, String)>> {
+    let roster = app.store.models_repository().platform_roster().await?;
+    Ok(roster
+        .as_ref()
+        .and_then(|roster| roster.published())
+        .into_iter()
+        .flat_map(|snapshot| snapshot.entries.values())
+        .filter(|entry| webagent_models::catalog_switch::covers(&entry.transport))
+        .map(|entry| (entry.id.clone(), entry.upstream_model.clone()))
+        .collect())
 }
 
 /// The final prices of the published catalog models, in millionths of a dollar per million
@@ -271,19 +341,11 @@ async fn rates_for(
         // Reading changes nothing, so an unknown result is only one that is missing.
         Err(_) => return Ok(Refused::unavailable().into_response()),
     };
-    let roster = app.store.models_repository().platform_roster().await?;
-    let published: BTreeSet<(&str, &str)> = roster
-        .as_ref()
-        .and_then(|roster| roster.published())
-        .into_iter()
-        .flat_map(|snapshot| snapshot.entries.values())
-        .filter(|entry| webagent_models::catalog_switch::covers(&entry.transport))
-        .map(|entry| (entry.id.as_str(), entry.upstream_model.as_str()))
-        .collect();
+    let published = open_to_owners(&app).await?;
     let open: Vec<&Value> = rates
         .iter()
         .filter(|rate| {
-            let text = |name: &str| rate[name].as_str().unwrap_or_default();
+            let text = |name: &str| rate[name].as_str().unwrap_or_default().to_owned();
             published.contains(&(text("entry_id"), text("model")))
         })
         .collect();

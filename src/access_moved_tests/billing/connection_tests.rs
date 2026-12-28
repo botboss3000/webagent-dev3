@@ -21,7 +21,7 @@ fn real_now() -> i64 {
 
 impl World {
     /// Starts the service and connects as a billing program in `state`.
-    async fn connected(state: &str) -> (Self, Pretend, Conn) {
+    pub(super) async fn connected(state: &str) -> (Self, Pretend, Conn) {
         let mut world = Self::still().await;
         let billing = Pretend::bind(&world.socket());
         world.start();
@@ -866,16 +866,25 @@ async fn the_log_holds_no_content() {
         };
         tokio::join!(asked, answered);
     }
-    let wire = world.hub.wire().unwrap();
-    let fields = json!({"by":"admin","reason":"marker-reason","user":world.owner});
-    let group = webagent_app_access::billing::Group::Pages;
-    let asked = wire.request(group, "clear_purchase_block", fields);
-    let answered = async {
-        let request = conn.expect("clear_purchase_block").await;
-        conn.reply(&request, json!({"ok":false,"error":"unavailable"}))
-            .await;
-    };
-    let _ = tokio::join!(asked, answered);
+    let admin = sign_in_as(&world.app, "admin").await;
+    let clear = format!("/api/v3/admin/billing/purchase-block/{}/clear", world.owner);
+    for reply in [
+        json!({"ok":true,"result":"applied"}),
+        json!({"ok":false,"error":"bad_request","field":"marker-field"}),
+        json!({"ok":false,"error":"marker error in words"}),
+    ] {
+        let reason = json!({"reason":"marker-reason"});
+        let asked = call(&world.app, "POST", &clear, &admin, reason);
+        let answered = async {
+            let request = conn.expect("clear_purchase_block").await;
+            assert_eq!(request["reason"], "marker-reason");
+            conn.reply(&request, reply).await;
+        };
+        tokio::join!(asked, answered);
+    }
+    // Nor in what the app keeps for administrators.
+    let kept = world.app.store.events("", 0).await.unwrap();
+    assert!(!serde_json::to_string(&kept).unwrap().contains("marker"));
     let refused = conn
         .request("marker-type in words", json!({"text":"marker-text"}))
         .await;
@@ -889,5 +898,9 @@ async fn the_log_holds_no_content() {
     // The log works, and says what happened by name.
     assert!(log.contains("not_json_object"), "{log}");
     assert!(log.contains("Refused by billing"), "{log}");
+    assert!(
+        log.contains("An administrator's change in billing"),
+        "{log}"
+    );
     assert!(!log.contains("marker"), "{log}");
 }

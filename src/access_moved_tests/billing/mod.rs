@@ -1,10 +1,13 @@
 //! The connection to the private billing service (docs/billing.md), against a pretend one: the
-//! contract's examples in `examples_tests`, faults and lasting conditions in `connection_tests`.
+//! contract's examples in `examples_tests`, the administrator's routes in `admin_tests`, faults and lasting conditions in `connection_tests`.
+mod admin_tests;
 mod connection_tests;
 mod examples_tests;
 pub(crate) mod pretend;
 
 use crate::access_test_prelude::*;
+use crate::model_selection::Transport;
+use crate::platform_catalog::{Entry, Mutation, PlatformModelsStoreExt};
 use crate::plus_tier_moved_tests::{account, add_tier, member};
 use crate::runtime_tests::fixture;
 use crate::*;
@@ -131,6 +134,40 @@ impl World {
             }
         })
         .await;
+    }
+
+    /// Publishes a Model catalog of these entries: their id, provider model and transport.
+    async fn publish(&self, models: &[(String, String, Transport)]) {
+        let entry = |(id, model, transport): &(String, String, Transport)| {
+            // The only thing a local model can do.
+            let local = *transport == Transport::Local;
+            let entry = Entry {
+                id: id.clone(),
+                display_name: id.clone(),
+                upstream_model: model.clone(),
+                transport: transport.clone(),
+                capabilities: [if local { "decision" } else { "text" }.to_owned()].into(),
+                bridge_client: None,
+                bridge_route: None,
+                compaction: Default::default(),
+                effort: None,
+                backups: Vec::new(),
+                auto_resume_on_usage_reset: false,
+            };
+            (id.clone(), entry)
+        };
+        let entries = models.iter().map(entry).collect();
+        let store = &self.app.store;
+        let known = store.models_repository().platform_roster().await.unwrap();
+        let known = known.map_or(0, |roster| roster.revision);
+        store
+            .mutate_platform_roster(known, Mutation::Draft { entries }, "admin")
+            .await
+            .unwrap();
+        store
+            .mutate_platform_roster(known + 1, Mutation::Publish { rollback: None }, "admin")
+            .await
+            .unwrap();
     }
 
     async fn alerts(&self, kind: &str) -> i64 {

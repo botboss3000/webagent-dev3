@@ -476,6 +476,34 @@ pub fn link_refused(code: &str) -> Option<&'static str> {
     })
 }
 
+/// What an administrator reads when billing refuses a request with the final `code`; `None`: the
+/// app does not know the code.
+#[must_use]
+pub fn administrator_refused(code: &str) -> Option<&'static str> {
+    Some(match code {
+        "bad_request" => "Billing does not accept one of the values.",
+        "not_administrator" => {
+            "Billing does not know you as an administrator yet. Try again in a minute."
+        }
+        "revision_conflict" => {
+            "Prices changed since you opened this page. Reload and try again."
+        }
+        "confirm_large_change" => {
+            "What owners pay changes to more than three times or less than a third, or from or to zero. Confirm to save it."
+        }
+        "unpriced_models" => "Some published models have no price yet.",
+        "not_enough" => "There is less than you want to take away.",
+        "no_allowance_period" => "No plan period runs for this account.",
+        "reference_conflict" => {
+            "This correction was already made with other values. Reload and check it."
+        }
+        "unknown_held_payment" => "Billing has no such payment waiting.",
+        "already_settled" => "This payment was already decided differently.",
+        "not_a_test_buyer" => "In test mode only the listed test buyers can get a payment.",
+        _ => return None,
+    })
+}
+
 #[cfg(test)]
 #[path = "messages_tests.rs"]
 mod tests;

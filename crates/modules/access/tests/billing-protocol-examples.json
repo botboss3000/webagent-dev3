@@ -4900,7 +4900,7 @@
       "app_version": "25b47e392",
       "feed_id": "f_5d20b8e4c1a7",
       "newest_seq": 12345,
-      "newest_change": 41,
+      "newest_change": 42,
       "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
      }
     },
@@ -4925,19 +4925,35 @@
      "line": {
       "v": 2,
       "id": "a2",
+      "type": "owner_tier",
+      "change": 42,
+      "user": "u_owner_example",
+      "tier": "plus",
+      "source": "paid",
+      "grant_until": null,
+      "paid_until": 1803805200,
+      "since": 1798275600
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
       "type": "owner_tiers",
       "list_id": "l_1",
       "page": 1,
       "as_of": 1798275600,
-      "list_change": 41,
+      "list_change": 42,
       "accounts": [
        {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
-       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1803805200, "since": 1798275600}
       ],
       "more": false
      }
     },
-    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true, "result": "applied"}},
     {"from": "billing", "line": {"v": 2, "id": "b1", "type": "end_grant", "user": "u_owner_example", "grant_reference": "b_7f3a9c2e51d0:grant:18"}},
     {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied", "tier": "free", "paid_reference": null}},
     {"note": "If grant 18 had never arrived, the answer would be as in end_grant_older_one_runs, and billing would end grant 17 next."}

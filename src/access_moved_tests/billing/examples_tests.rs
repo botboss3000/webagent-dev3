@@ -54,7 +54,7 @@ const SHORT_PAGES: &[&str] = &[
     "tier_change_during_the_list",
 ];
 
-/// What only the administrator's pages ask for. The wire carries it; its routes are not here.
+/// What people's and administrators' pages ask for.
 const PAGES: &[&str] = &[
     "service_status",
     "get_prices",
@@ -88,15 +88,17 @@ fn named<'a>(examples: &'a Value, group: &str, name: &str) -> &'a Value {
     found.unwrap_or_else(|| panic!("no example {name}"))
 }
 
-/// A line without what each side chooses itself; the accounts of a list in one order.
+/// A line without what each side chooses itself; accounts and models in one order.
 fn plain(line: &Value) -> Value {
     let mut line = line.clone();
     let fields = line.as_object_mut().unwrap();
     for name in ["v", "id", "re", "list_id"] {
         fields.remove(name);
     }
-    if let Some(Value::Array(accounts)) = fields.get_mut("accounts") {
-        accounts.sort_by_key(|account| account["user"].to_string());
+    for list in ["accounts", "open_models"] {
+        if let Some(Value::Array(items)) = fields.get_mut(list) {
+            items.sort_by_key(ToString::to_string);
+        }
     }
     line
 }
@@ -251,9 +253,12 @@ impl World {
         .unwrap();
     }
 
-    /// Sends what an administrator's page asks for and checks the line, billing's `reply` and
-    /// what the page gets.
+    /// Sends what a page asks for and checks the line, billing's `reply` and what the page gets:
+    /// through the administrator's route where a page can cause this request.
     async fn page(&self, conn: &mut Conn, name: &str, request: &Value, reply: &Value) {
+        if let Some((method, path, body)) = route(request) {
+            return self.route(conn, name, method, &path, body, reply).await;
+        }
         let wire = self.hub.wire().expect("a connection");
         let kind = request["type"].as_str().unwrap().to_owned();
         let mut fields = request.clone();
@@ -271,6 +276,54 @@ impl World {
         let mut got = Value::Object(answer.body);
         got["ok"] = json!(answer.ok);
         assert_eq!(got, plain(reply), "{name}");
+    }
+
+    /// [`Self::page`] through the route `path`; `body.line` is the example's request.
+    async fn route(
+        &self,
+        conn: &mut Conn,
+        name: &str,
+        method: &'static str,
+        path: &str,
+        body: RouteBody,
+        reply: &Value,
+    ) {
+        let token = sign_in_as(&self.app, "admin").await;
+        let (app, path) = (self.app.clone(), format!("/api/v3/admin/billing{path}"));
+        let RouteBody { sent, line } = body;
+        let kind = line["type"].as_str().unwrap();
+        let asked = tokio::spawn(async move { call(&app, method, &path, &token, sent).await });
+        let got = conn.expect(kind).await;
+        assert_eq!(plain(&got), line, "{name}");
+        conn.reply(&got, plain(reply)).await;
+        let (status, mut page) = soon(name, asked).await.unwrap();
+        let mut wanted = plain(reply);
+        let fields = wanted.as_object_mut().unwrap();
+        fields.remove("ok");
+        if kind == "service_status" {
+            // Beside what the app knows itself, which is there without billing too.
+            assert_eq!(status, StatusCode::OK, "{name}");
+            assert_eq!(page["connected"], true);
+            if reply["ok"] == true {
+                assert_eq!(page["service"], wanted, "{name}");
+            } else {
+                assert_eq!(page["service_error"], reply["error"], "{name}");
+            }
+            return;
+        }
+        if reply["ok"] == true {
+            fields.remove("more");
+            assert_eq!((status, page), (StatusCode::OK, wanted), "{name}");
+            return;
+        }
+        let error = reply["error"].as_str().unwrap();
+        let refused = match error {
+            "unavailable" | "not_ready" => StatusCode::SERVICE_UNAVAILABLE,
+            _ => StatusCode::CONFLICT,
+        };
+        let message = page.as_object_mut().unwrap().remove("message");
+        assert!(message.is_some_and(|message| message != ""), "{name}");
+        assert_eq!((status, page), (refused, wanted), "{name}");
     }
 
     /// What a person gets who asks for a link, while billing answers with `reply`.
@@ -297,6 +350,52 @@ impl World {
         conn.reply(&line, plain(reply)).await;
         soon("a link", asked).await.unwrap()
     }
+}
+
+/// What an administrator's page sends, and the line billing must get for it.
+struct RouteBody {
+    sent: Value,
+    line: Value,
+}
+
+/// The administrator's route that causes `request`: method, path below `/admin/billing` and
+/// body. `None`: no page can cause it.
+fn route(request: &Value) -> Option<(&'static str, String, RouteBody)> {
+    let mut line = plain(request);
+    // Whatever account an example names there, the app names the signed-in administrator.
+    if !line["by"].is_null() {
+        line["by"] = json!("admin");
+    }
+    let mut sent = line.clone();
+    let fields = sent.as_object_mut().unwrap();
+    fields.remove("type");
+    fields.remove("by");
+    let mut in_path = |name: &str| fields.remove(name).unwrap().as_str().unwrap().to_owned();
+    let (method, path) = match request["type"].as_str().unwrap() {
+        "service_status" => ("GET", String::new()),
+        "get_prices" if request["after"].is_null() => ("GET", "/prices".into()),
+        "set_prices" => ("PUT", "/prices".into()),
+        "start_charging" if request["open_models"].is_array() => {
+            fields.remove("open_models");
+            ("POST", "/start".into())
+        }
+        "set_gift_allowance" => ("PUT", format!("/gift-allowances/{}", in_path("user"))),
+        "get_gift_allowances" if request["users"] != json!([]) => {
+            let users: Vec<&str> = list(request, "users")
+                .iter()
+                .map(|user| user.as_str().unwrap())
+                .collect();
+            ("GET", format!("/gift-allowances?users={}", users.join(",")))
+        }
+        "adjust_owner" => ("POST", "/adjustments".into()),
+        "settle_held_payment" => ("POST", format!("/held-payments/{}", in_path("held_id"))),
+        "clear_purchase_block" => {
+            let path = format!("/purchase-block/{}/clear", in_path("user"));
+            ("POST", path)
+        }
+        _ => return None,
+    };
+    Some((method, path, RouteBody { sent, line }))
 }
 
 /// Calls in the answers of one connection's steps.
@@ -383,7 +482,7 @@ async fn play(world: &World, sequence: &Value) {
     let mut asked: HashMap<String, Value> = HashMap::new();
     let mut answers: HashMap<String, Value> = HashMap::new();
     let mut page: Option<(String, tokio::task::JoinHandle<_>)> = None;
-    let (mut connections, mut changed) = (0, false);
+    let mut changed = false;
     for (at, step) in steps.iter().enumerate() {
         if step["new_connection"] == true {
             let mut old = conn.take().unwrap();
@@ -394,13 +493,6 @@ async fn play(world: &World, sequence: &Value) {
                 let unknown: Result<webagent_access::billing::wire::Answer, Unanswered> =
                     page.await.unwrap();
                 assert_eq!(unknown.unwrap_err(), Unanswered::Unknown);
-            }
-            if name == "grant_answer_lost_then_refund" {
-                // The example leaves out that the later end is a change of its own.
-                let moved = old.expect("owner_tier").await;
-                old.reply(&moved, json!({"ok":true,"result":"applied"}))
-                    .await;
-                world.until("SELECT COUNT(*) FROM tier_changes", 0).await;
             }
             billing = Some(Pretend::bind(&world.socket()));
         }
@@ -431,7 +523,6 @@ async fn play(world: &World, sequence: &Value) {
         }
         let kind = line["type"].as_str().unwrap();
         if kind == "hello" {
-            connections += 1;
             conn = Some(billing.take().unwrap().accept().await);
         }
         let conn = conn.as_mut().unwrap();
@@ -457,25 +548,7 @@ async fn play(world: &World, sequence: &Value) {
             ));
         }
         let got = conn.expect(kind).await;
-        let (mut mine, mut wanted) = (plain(&got), plain(line));
-        // The example is wrong here, both programs are right: the longer grant is a change of its
-        // own, so `newest_change` is 42 and the list already holds the new end. To be corrected in
-        // the contract of both repositories together (step A4c).
-        if name == "grant_answer_lost_then_refund" && connections == 2 {
-            for side in [&mut mine, &mut wanted] {
-                let fields = side.as_object_mut().unwrap();
-                fields.remove("newest_change");
-                fields.remove("list_change");
-                for account in fields
-                    .get_mut("accounts")
-                    .into_iter()
-                    .flat_map(|list| list.as_array_mut().unwrap().iter_mut())
-                {
-                    account["paid_until"] = Value::Null;
-                }
-            }
-        }
-        assert_eq!(mine, wanted, "{what}");
+        assert_eq!(plain(&got), plain(line), "{what}");
         asked.insert(line["id"].as_str().unwrap().to_owned(), got);
         // An example without an answer to a tier change lets the app wait in vain.
         let unanswered = steps.get(at + 1).is_some_and(|next| {
@@ -538,6 +611,15 @@ async fn the_sequences_run_as_the_contract_shows_them() {
     world.stop().await;
 }
 
+/// The Model catalog in the examples of the start of charging.
+fn example_models() -> [(String, String, Transport); 2] {
+    [
+        ("example_text", "example-text-1"),
+        ("example_large", "example/large:2"),
+    ]
+    .map(|(id, model)| (id.into(), model.into(), Transport::Deepseek))
+}
+
 /// The example's greeting, answered as the example does, with `accounts` in the list.
 async fn open(world: &World, examples: &Value, accounts: &[Value], calls: &[Value]) -> Conn {
     let hello = named(examples, "messages", "hello");
@@ -556,6 +638,7 @@ async fn open(world: &World, examples: &Value, accounts: &[Value], calls: &[Valu
 async fn every_message_is_built_and_answered_as_the_contract_shows_it() {
     let mut world = World::waiting().await;
     let examples = examples(&world);
+    world.publish(&example_models()).await;
     let calls = calls_in(&[json!({"line":named(&examples, "messages", "read_usage")["reply"]})]);
     let mut played = BTreeSet::new();
 
@@ -706,6 +789,7 @@ async fn take_changes(world: &World, conn: &mut Conn) {
 async fn every_error_is_given_and_taken_as_the_contract_shows_it() {
     let mut world = World::waiting().await;
     let examples = examples(&world);
+    world.publish(&example_models()).await;
     let owner = json!({"user":world.owner,"tier":"plus","source":"paid","grant_until":null,
         "paid_until":1_801_126_800_i64,"since":NOW});
     let calls = calls_in(&[json!({"line":named(&examples, "messages", "read_usage")["reply"]})]);
