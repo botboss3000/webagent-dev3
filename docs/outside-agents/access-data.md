@@ -1,7 +1,7 @@
 ---
 status: current
 summary: Outside-agent connections in the database: types, tables, state changes, rules and their tests
-covers: crates/modules/outside_agents/src/connection.rs
+covers: crates/modules/outside_agents/src/connection.rs, crates/modules/outside_agents/host-storage/src/store.rs, crates/modules/outside_agents/host-storage/src/standing.rs, crates/modules/outside_agents/host-storage/src/work.rs
 ---
 
 # Design, part ACCESS: data, rules and tests

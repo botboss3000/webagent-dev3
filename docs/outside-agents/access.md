@@ -158,7 +158,7 @@ Its data is `outside_access: {addresses}` in `GET /agents/{id}/access-summary`: 
 
 ### 8.3 App-wide switch and plan rule
 `outside_agents.enabled` in `config/access/policy.json`, false at first; an administrator changes it in All Settings (`access.outside_agents.enabled`). The limits of the section are read from the same file and are not offered there;
-keys and starting values are in section 3 of [access-sign-in.md](access-sign-in.md).2 of the overview. Read by `Settings::live`; a missing or unreadable section means **off**.
+keys and starting values are in section 3.2 of [interfaces.md](interfaces.md). Read by `Settings::live`; a missing or unreadable section means **off**.
 **Plan rule: every plan.** The card says so, and that this use counts toward the level's limits and the owner's plan.
 
 ### 8.4 Switch off

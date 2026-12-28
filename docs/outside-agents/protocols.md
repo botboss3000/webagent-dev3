@@ -16,7 +16,7 @@ The app's own refusals, runs and storage are reused. This part adds two protocol
 
 Words used here:
 - **connection**: the stored record made at the consent page (`access-sign-in.md` section 3). It names the person or guest, the agent, one way in and the client.
-- **line**: what stays the same when a connection is renewed after its 30 days: the same person or guest, agent, way in and client. Each connection carries a `line_id`. Chats, asks and tasks belong to the line, so they can still be used after a reconnect. A client that cannot prove it is the same gets a new line, and for a visitor a new guest (`access.md` decides this).
+- **line**: what stays the same when a connection is renewed after its 30 days: the same person or guest, agent, way in and client. Each connection carries a `line_id`. Chats, asks and tasks belong to the line, so they can still be used after a reconnect. A client that cannot prove it is the same gets a new line, and for a visitor a new guest (`access-data.md` 4.3 decides this).
 - **ask**: one message an outside agent sent to the app's agent, over MCP or A2A, followed until its answer. Stored in table `outside_ask`.
 - **direct call**: one tool call an outside agent made over the "act as the agent" address. One short run, stored by `direct-tools.md` (`outside_calls`).
 - **waiting request**: the stored "waiting for the person" record of `handover.md` (`person_requests`).
@@ -26,7 +26,7 @@ Words used here:
 
 ## 1. Addresses
 
-| Way (`access.md` `Way`) | Address, also the token's audience | Methods |
+| Way (`access-data.md` 4.1 `Way`) | Address, also the token's audience | Methods |
 | --- | --- | --- |
 | `mcp_agent` (ask the agent) and `mcp_tools` (act as the agent) | `{origin}/a/{short name}/mcp`, or `{origin}/mcp` for every agent | POST; GET and DELETE answer 405 |
 | `a2a` | `{origin}/a/{short name}/a2a` | POST |

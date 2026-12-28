@@ -173,7 +173,7 @@ Adding an enum value makes the compiler list every `match`; the places that comp
 
 `src/api/credential_routes.rs` gets one row for each new route: `public(...)` for `/mcp`, `/a/*`, `/oauth/*`, `/.well-known/*`, `preview`, `visitor`; `none(...)` for the rest,
 so widgets and agent browsers cannot use them. `credential_routes_tests.rs` `MOUNTS` (:11) gets the new router functions, and `route_guard_table.rs` is regenerated.
-Root `src/api/mod.rs` only merges: `outside::router()` inside `auth`;
-`outside::optional_router()` with `optional_auth::optional` as `/panel` has (:717); `outside::public_router(app)` in the outer router.
+Root `src/api/mod.rs` only merges, from `crates/modules/outside_agents/host/src/routes.rs`: `signed_in_router()` inside `auth`, and `public_router()` in the outer
+router. The protocol addresses come from `router()` and `a2a_router()` of `crates/modules/outside_agents/protocols`.
 `robots()` (`crates/modules/webapp/src/pages.rs:264`) also disallows `/a/` and `/oauth/`.
 There are no CORS headers: browser pages on other sites cannot call these addresses. `visitor` checks `Origin` itself; `approve` has the cookie, CSRF token and Origin check of `auth`.
