@@ -584,7 +584,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
     strip.dataset.lane = lane.id;
     strip.setAttribute('role', 'group');
     strip.setAttribute('aria-label', lane.name + ' lane: ' + items.length + (label ? (items.length === 1 ? ' item' : ' items') : lane.unit ? ' ' + lane.unit + (items.length === 1 ? '' : 's') : chips ? (items.length === 1 ? ' task' : ' tasks') : items.length === 1 ? ' build' : ' builds'));
-    makeCarousel(strip);
+    makeCarousel(strip, {chevrons: false}); // its own buttons stand beside it
     let name = label?.root;
     if (label) tickers.push(label.draw);
     else {

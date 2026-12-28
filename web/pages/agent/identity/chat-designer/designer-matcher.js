@@ -1,6 +1,6 @@
 'use strict';
 
-// The Ask tab's settings matcher (docs/designer-agent.md "The settings matcher"): plain rules, in the page, that turn
+// The message box's settings matcher (docs/designer-agent.md "The settings matcher"): plain rules, in the page, that turn
 // one typed request about the clicked element into one setting change, with no model, no session and no server call.
 //
 // - Input: the request, the element's option groups (designer-model.js partOptions, the same list Options shows) and

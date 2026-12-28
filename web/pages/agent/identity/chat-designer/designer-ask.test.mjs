@@ -1,4 +1,4 @@
-// The Ask tab's rules without a browser: merge patches, the paths a patch changes, whether a value it changes was
+// The message box's rules without a browser: merge patches, the paths a patch changes, whether a value it changes was
 // edited since sending, exact one-request Undo, and the buttons a change takes off the page.
 import test from 'node:test';
 import assert from 'node:assert/strict';

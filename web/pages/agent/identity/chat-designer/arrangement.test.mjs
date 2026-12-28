@@ -42,6 +42,15 @@ test('a control moves between places and leaves the old one, in every stage', ()
   assert.deepEqual(where(draft, 'chat', 'sidebar', 'mobile'), ['header/bar:1:left']);
 });
 
+test('a move for one layout leaves the others as they are', () => {
+  const draft = {};
+  const before = where(draft, 'chat', 'mode', 'widget');
+  assert.equal(move(draft, state(draft), {...at, only: true}, 'mode', 'chat', 'header/bar:1:left'), true);
+  assert.deepEqual(where(draft, 'chat', 'mode'), ['header/bar:1:left']);
+  assert.deepEqual(where(draft, 'chat', 'mode', 'widget'), before);
+  assert.deepEqual([draft.header.common, draft.controls?.common], [undefined, undefined]);
+});
+
 test('places take only what they can draw, and what the chat needs stays', () => {
   const draft = {};
   assert.equal(move(draft, state(draft), at, 'send', 'chat', null), false);

@@ -10,9 +10,9 @@ Section 1, the settings matcher, is built (release M1, docs/designer-agent.md "T
 
 ## 1. The settings matcher (first, independent of billing; built)
 
-- On the Chat designer's Ask tab, a typed request (or a chip) is matched to setting changes on the clicked part,
+- In the Chat designer's message box, a typed request (or a chip) is matched to setting changes on the clicked part,
   in the page itself: no model call, no hidden chat, no review, no charge.
-- Free for every signed-in person who manages the agent, whatever their plan. Guests never see the Ask tab.
+- Free for every signed-in person who manages the agent, whatever their plan. Guests never see the message box.
 - Sure: the change goes onto the unsaved draft with its result line and Undo, as a Designer proposal does.
   Unsure: two or three setting chips plus one chip that hands the request to the AI designer.
 - Measuring bar: the matcher answers alone for a part only after at most 1 wrong applied change in 40 on a fresh
@@ -33,7 +33,7 @@ The typed text is always kept, and a refusal appears only at the hand-over, neve
 | Free member without credit | No | Upgrade the plan or top up |
 | Any member while the AI designer is for administrators only | No | Not available yet; the change can still be made in Options |
 | Billing temporarily unavailable | No | Try again later, with no buying words |
-| Guest, website visitor, test sign-in | No Ask tab | - |
+| Guest, website visitor, test sign-in | No message box | - |
 
 Buying links show only where buying is actually possible.
 

@@ -3,7 +3,7 @@
   "settings": [
     {
       "id": "designer.enabled",
-      "description": "Whether the Chat designer's Ask tab is on. It talks to the built-in Designer agent, which can only propose look changes to the unsaved draft. Off hides the Ask tab.",
+      "description": "Whether the Chat designer's message box may use the built-in Designer agent, which can only propose look changes to the unsaved draft. Off leaves only the page's own settings matcher answering there.",
       "type": "boolean",
       "pointer": "/enabled",
       "layers": [
@@ -11,7 +11,7 @@
       ],
       "examples": [
         "turn on the designer",
-        "turn off the designer Ask tab"
+        "turn off the designer agent in the chat designer"
       ],
       "areas": [
         "agents",
@@ -21,7 +21,7 @@
     },
     {
       "id": "designer.audience",
-      "description": "Who may use the Designer while it is on: administrators (the default; a missing or unknown value also means administrators) or everyone (every person, on agents they manage). Under administrators the Ask tab is offered only to administrator accounts, never guests or test sign-ins, and other people's Designer chats stop answering.",
+      "description": "Who may use the Designer while it is on: administrators (the default; a missing or unknown value also means administrators) or everyone (every person, on agents they manage). Under administrators the Designer answers only administrator accounts, never guests or test sign-ins, and other people's Designer chats stop answering.",
       "type": "enum",
       "enum": [
         "administrators",
@@ -33,7 +33,7 @@
         "app"
       ],
       "examples": [
-        "let everyone use the chat designer's Ask tab",
+        "let everyone use the AI in the chat designer",
         "only administrators may use the designer"
       ],
       "areas": [

@@ -8,7 +8,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../../..',import.meta.url).pathname);
-const CSS=['shared-assets/shared/css/design-system.css','shell/tokens.css','components/subpage-list/subpage-list.css'];
+const CSS=['shared-assets/shared/css/design-system.css','shell/tokens.css','components/subpage-list/subpage-list.css','components/config-rows/config-rows.css','chat/chat.css','chat/header/header.css','chat/composer/composer.css'];
 const PICTURE=n=>'/chat-images/one/'+String(n).repeat(32)+'.svg';
 const plain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v);
 const over=(base,next)=>{if(!plain(base)||!plain(next))return next===undefined?base:next;const out={...base};for(const [k,v] of Object.entries(next))out[k]=over(base[k],v);return out;};
@@ -17,6 +17,9 @@ const LAYERS=['common','desktop','mobile','widget'];
 const files={
  'chat-messages.json':{components:{'bubble.user':['user'],'bubble.agent':['agent']},common:{user:{max_width_pct:80,surface:{fill:'tint',radius_px:18}},agent:{surface:{fill:null}}}},
  'chat-widget.json':{components:{'widget.window':['window'],'widget.launcher':['launcher']},common:{window:{width:440,height:620},launcher:{mode:'button',shape:'circle',position:'right',icon:'bot',image:null,art:[]}}},
+ // What the message box by the click is built from.
+ 'chat-footer.json':{common:{idle:{rows:{1:{left:[],center:['input'],right:['send']}}},primary:{rows:{1:{left:[],center:['input'],right:[]},2:{left:[],center:[],right:['stop','send']}}},
+  controls:{input:{label:'Message',rows:1,enter_behavior:'auto',padding_top_px:8,padding_right_px:12,padding_bottom_px:4,padding_left_px:12,primary:{min_lines:1,max_lines:6}},send:{},stop:{}}}},
 };
 const resolved=(name,layer)=>over(files[name].common||{},layer==='common'?undefined:files[name][layer]);
 const inherited={};
@@ -82,23 +85,27 @@ try{
     if(Date.now()>end)assert.fail((message||'condition')+' never held: '+(last instanceof Error?last.message:JSON.stringify(last)));await new Promise(r=>setTimeout(r,25));}};
   const idle=()=>page.locator('.cd-device:not([aria-busy])').waitFor({state:'attached'});
   const pop=page.locator('.cd-pop');
-  const shut=()=>pop.waitFor({state:'hidden'});
-  const save=async()=>{await idle();if(await pop.isVisible()){await page.keyboard.press('Escape');await shut();}
+  const ask=page.locator('.cd-composer:not([hidden])'); // the message box by the click
+  const parts=page.locator('.cd-part-select');
+  const shut=()=>until(async()=>await parts.inputValue()==='','nothing is picked');
+  const save=async()=>{await idle();if(await parts.inputValue()){await page.keyboard.press('Escape');await shut();}
    const sent=await page.evaluate(()=>stub.calls.length);
    await page.locator('.save-pill.has-changes .save-pill-save').click();
    await until(()=>page.evaluate(n=>stub.calls.length>n,sent),'Save sends its patch');await idle();};
   const openPart=async title=>{await idle();const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
-   await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
+   await parts.selectOption(value);await until(async()=>await pop.getAttribute('data-part')===value.split('|')[0],title+' is picked');
+   // A phone's options start closed; the handle opens them.
+   if(touch&&await pop.getAttribute('data-snap')==='folded'){await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='low','the options open');}};
   const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
   const block=id=>pop.locator(`[data-option="${id}"]`);
   await page.waitForSelector('.cd-host .bubble-agent',{timeout:20000});
   if(matcherOnly){
-   // Upload but no "Make with AI" (it could only end in "not available yet"), while the Ask tab shows.
+   // Upload but no "Make with AI" (it could only end in "not available yet"), while the message box shows.
    await openPart('Widget launcher');const pictures=block('widget.launcher:launcher.image.src');
-   await pop.locator('.cd-ask-tabs').waitFor();
+   await ask.locator('.composer-input').waitFor();
    await pictures.locator('.cd-image-tile').click();await pictures.locator('.cd-image-upload').waitFor();
    assert.equal(await pictures.getByRole('button',{name:'Make with AI',exact:true}).count(),0,'no Make with AI without a Designer');
-   assert.equal(await pop.locator('.cd-ask-tabs').isVisible(),true,'the Ask tab still shows');
+   assert.equal(await ask.isVisible(),true,'the message box still shows');
    assert.deepEqual(errors,[]);await context.close();continue;
   }
 
@@ -178,38 +185,44 @@ try{
   await layers.nth(1).locator('summary').click();await layers.nth(1).getByRole('button',{name:'Remove Picture 2'}).click();
   await until(async()=>await drawn()===1,'a removed picture is gone');
   await page.keyboard.press('Escape');await shut();
-  // "Make with AI" is offered only with a Designer: it opens the Ask tab for a picture, in a session of that task.
+  // "Make with AI" is offered only with a Designer: it readies the message box for a picture, in a session of that task.
   await openPart('Widget launcher');
   await launcher.locator('.cd-image-tile').click();await launcher.locator('.cd-image-upload').waitFor();
   const makeOne=launcher.getByRole('button',{name:'Make with AI',exact:true});
   assert.equal(await makeOne.count(),0,'no Designer, no button');
   await page.evaluate(()=>giveDesigner());
-  await pop.locator('.cd-ask-tabs').waitFor();
+  await ask.locator('.composer-input').waitFor();
   await launcher.locator('.cd-image-tile').click();await makeOne.waitFor();
   const size=await makeOne.boundingBox();
   assert.ok(size.x>=0&&size.x+size.width<=page.viewportSize().width,'the button fits');
   if(process.env.SHOT_DIR)await page.screenshot({path:path.join(process.env.SHOT_DIR,'make-'+(touch?'phone':'desktop')+'.png')});
   await makeOne.click();
-  const field=pop.locator('.cd-ask-field');
-  await pop.getByText('Making a picture',{exact:true}).waitFor();
+  const field=ask.locator('.composer-input'),look=ask.getByRole('button',{name:'Change the look instead',exact:true});
+  await look.waitFor();
+  await until(async()=>await field.getAttribute('placeholder')==='Describe the picture','the box asks for a picture');
   assert.match(await field.inputValue(),/^For “Background image”: $/,'it says what the picture is for');
   assert.equal(await page.evaluate(()=>stub.asked.length),0,'nothing is sent before Send');
   if(process.env.SHOT_DIR)await page.screenshot({path:path.join(process.env.SHOT_DIR,'ask-picture-'+(touch?'phone':'desktop')+'.png')});
   await field.fill(await field.inputValue()+'a smiling cat');
-  await pop.locator('.cd-ask-send').click();
-  await pop.getByText('Added a cat.',{exact:true}).waitFor();
+  await ask.locator('.composer-btn-send').click();
+  await ask.getByText('Added a cat.',{exact:true}).waitFor();
   assert.equal((await page.evaluate(()=>stub.asked))[0].task,'picture');
   await until(async()=>(await paint('.cd-launcher .wa-launcher-main')).includes(PICTURE(9)),'the launcher shows the made picture');
   // Back to the look: another task, so another session, asked for without a task.
-  await pop.getByRole('button',{name:'Change the look instead',exact:true}).click();
-  assert.equal(await pop.getByText('Making a picture',{exact:true}).count(),0);
-  await field.fill('Bigger');await pop.locator('.cd-ask-send').click();
+  await look.click();
+  assert.equal(await look.count(),0);
+  await field.fill('Bigger');await ask.locator('.composer-btn-send').click();
   await until(()=>page.evaluate(()=>stub.asked.length===2),'a second session');
   assert.equal('task' in (await page.evaluate(()=>stub.asked))[1],false);
-  await until(()=>pop.locator('.cd-ask-send').isEnabled(),'done');
+  await until(()=>ask.locator('.cd-ask-composer:not(.session-live) .composer-btn-send').isEnabled(),'done');
   // The made picture is among the agent's images.
-  await pop.locator('.cd-ask-tabs').getByRole('tab',{name:'Options'}).click();
   await launcher.locator('.cd-image-tile').click();await launcher.locator(`.cd-image-pick img[src="${PICTURE(9)}"]`).first().waitFor({state:'attached'});
+  // With nothing picked, "Make with AI" in the whole chat's options opens the message box for the chat card.
+  await page.keyboard.press('Escape');await until(async()=>await parts.inputValue()==='','nothing is picked');
+  await pop.evaluate(n=>{for(const group of n.querySelectorAll('details'))group.open=true;});
+  const card=pop.locator('[data-option^="frame:"][data-option$="surface.image.src"]').first();
+  await card.locator('.cd-image-tile').click();await card.locator('.cd-image-make').click();
+  await until(async()=>/Background image/.test(await field.inputValue()),'the message box opens, ready for the picture');
   // Only this app's own pictures are ever painted.
   assert.deepEqual(await page.evaluate(async()=>{const {imageStyles}=await import('/web/components/appearance/appearance.js');
    return ['https://x.test/a.png','//x.test/a.png','/chat-images/one/short.svg','/chat-images/one/'+'1'.repeat(32)+'.svg");x:url("y'].map(src=>imageStyles({src},'red'));}),[null,null,null,null]);

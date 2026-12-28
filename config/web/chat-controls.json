@@ -34,7 +34,7 @@
       "description": "Operators see costs and internals, Members the everyday controls, Visitors a basic chat."
     },
     "simple": {
-      "title": "Simple website chatbot",
+      "title": "Minimal",
       "description": "Members and Visitors get the message box, Send, Stop, Copy and New session.",
       "arrange": {
         "header": {

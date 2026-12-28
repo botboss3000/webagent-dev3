@@ -26,7 +26,7 @@ body:not(.light-mode) .save-pill { --pill-bg: color-mix(in oklab, var(--bg-elev)
 /* Outside the shell's page column it keeps to the end of its host. */
 .save-pill.is-inline { position: sticky; right: auto; bottom: 16px; margin: 16px 0 0 auto; max-width: 100%; }
 /* Over a sheet at the window's foot (`raise`), just above the sheet (chat-designer/designer.css). */
-.save-pill.is-raised { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 10055; margin: 0; max-width: calc(100vw - 32px); }
+.save-pill.is-raised { position: fixed; right: calc(16px + var(--save-pill-right, 0px)); bottom: calc(16px + env(safe-area-inset-bottom, 0px)); z-index: 9945; margin: 0; max-width: calc(100vw - 32px); }
 .save-pill[hidden] { display: none; }
 .save-pill.is-away { opacity: 0; transform: translateY(16px) scale(0.96); visibility: hidden; transition: opacity 0.2s ease, transform 0.28s ease-in, visibility 0s 0.28s; }
 /* The column the pill floats in is only positioned on narrow screens (shell.css). */

@@ -196,7 +196,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   const hint = document.createElement('p'); hint.className = 'ac-hint';
   hint.textContent = 'Default mode applies to new conversations. A mode does not change what tools may do: permissions and approvals still apply, and Auto runs tools set to ask without asking.'; modeBody.append(hint);
   const oneMode = document.createElement('p'); oneMode.className = 'ac-hint';
-  oneMode.textContent = 'To keep everyone else in one mode, choose it here and give the Mode control in the Chat designer\u2019s Controls to operators only.'; modeBody.append(oneMode);
+  oneMode.textContent = 'To keep everyone else in one mode, choose it here and switch the Mode control off for the levels below Operator: in the Chat designer, pick the level at the bottom right, then press the message box and choose Content.'; modeBody.append(oneMode);
   let modes = structuredClone(agent.execution_modes);
   const choices = () => modes.filter(m=>!m._deleted&&!m._new).map(m=>[m.id,m.label]);
   const modeName = id => modes.find(m=>m.id===id)?.label || id;
@@ -280,7 +280,7 @@ export async function renderIdentity(host, request, {agentId, onSaved = () => {}
   renderVoiceOutput(stage, agent, persist);
   void renderWelcome(stage, request, {agentId, canManage: agent.can_manage});
   renderAppearance(stage, request, {agentId, canManage: agent.can_manage});
-  // Whether the app has a Designer agent for the Ask tab; no answer means no tab.
+  // Whether the app has a Designer agent for the message box by the click; no answer means no box.
   const designer = agent.can_manage ? request('/designer').catch(() => null) : null;
   renderChatDesigner(stage, request, {agentId, canManage: agent.can_manage, levels: agent.capability_levels, identity: () => agent, designer});
 

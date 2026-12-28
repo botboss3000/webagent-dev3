@@ -1,5 +1,5 @@
 {
-  "_instructions": "The Designer the Chat designer's Ask tab talks to (docs/designer-agent.md): the built-in agent shared_designer. enabled false hides the Ask tab. audience says who may use it while on: \"administrators\" (the default; missing or unknown also means administrators) or \"everyone\" (every person, on agents they manage).",
+  "_instructions": "The Designer the Chat designer's message box talks to (docs/designer-agent.md): the built-in agent shared_designer. enabled false leaves only the page's own settings matcher answering there. audience says who may use it while on: \"administrators\" (the default; missing or unknown also means administrators) or \"everyone\" (every person, on agents they manage).",
   "audience": "administrators",
   "enabled": true,
   "member_pictures_per_day": 3,

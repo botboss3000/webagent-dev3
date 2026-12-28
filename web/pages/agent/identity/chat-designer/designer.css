@@ -1,7 +1,8 @@
-/* Identity → Chat designer: the theme panel, the clickable sample chat and its pop-up. */
+/* Identity → Chat designer: the clickable sample chat, its options panel and composer. */
 .cd-layout { display: flex; flex-wrap: wrap; gap: 16px; align-items: flex-start; margin-top: 8px; }
-.cd-theme { flex: 1 1 260px; min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 8px; }
-.cd-preview { flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
+/* The options column: its panel follows the page, the list scrolling inside. */
+.cd-options-column { flex: 0 1 clamp(320px, 36%, 440px); min-width: 0; max-width: 100%; align-self: stretch; }
+.cd-preview { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 10px; }
 .cd-heading { margin: 0; font-size: 14px; font-weight: 650; color: var(--fg-1); }
 .cd-status:empty { display: none; }
 .cd-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 10px; border-radius: var(--r-md);
@@ -10,19 +11,9 @@
 .cd-banner[hidden] { display: none; }
 .cd-warnings { margin: 8px 0 0; padding-left: 18px; color: var(--fg-2); font-size: 12px; }
 
-.cd-theme button, .cd-preview button, .cd-pop button { -webkit-tap-highlight-color: transparent; }
+.cd-preview button, .cd-pop button { -webkit-tap-highlight-color: transparent; }
 
-/* Recipes: one tile per whole look. */
-.cd-recipes { display: grid; grid-template-columns: repeat(auto-fill, minmax(128px, 1fr)); gap: 6px; }
-.cd-recipe { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; padding: 8px 10px; text-align: left; cursor: pointer;
-  border: var(--border-width) solid var(--border); border-radius: var(--r-md); background: var(--bg-1); color: var(--fg-1); font: inherit; }
-.cd-recipe:hover { background: var(--bg-tint); }
-.cd-recipe[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); }
-.cd-recipe-name { font-size: 13px; font-weight: 600; }
-.cd-recipe-text { font-size: 11px; line-height: 1.35; color: var(--fg-3); }
-.cd-recipe-custom { grid-column: 1 / -1; margin: 0; }
-
-/* Groups of options, in the theme panel and the pop-up. */
+/* Groups of options, in the options panel. */
 .cd-group { border-top: var(--border-width) solid var(--border-soft); padding: 6px 0; }
 .cd-group-title { cursor: pointer; padding: 6px 0; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: var(--fg-2); }
 .cd-subhead { margin: 10px 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-3); }
@@ -65,16 +56,28 @@
   border-bottom: var(--border-width) solid var(--border-soft); }
 .cd-columns-label { font-size: 11px; color: var(--fg-3); }
 .cd-ticks-head span { font-size: 11px; font-weight: 650; color: var(--fg-3); cursor: default; }
-.cd-theme .cd-ticks { grid-template-columns: repeat(4, 26px); }
-.cd-theme .cd-tick { width: 26px; }
 
 /* The sample chat. */
-.cd-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.cd-toolbar { display: grid; gap: 10px; }
+.cd-tops { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; }
+.cd-screen-ticks { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; }
+.cd-screen-tick { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; font-weight: 600; color: var(--fg-2); cursor: pointer;
+  -webkit-tap-highlight-color: transparent; }
+.cd-screen-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+/* What the chat opens over itself, open in the sample: the session list or the Chat options panel over the dimmed chat. */
+.cd-screen { position: absolute; inset: 0; z-index: 60; overflow: hidden; border-radius: inherit; background: rgb(0 0 0 / .35); }
+.cd-screen .chat-shelf { position: absolute; inset: 0 0 0 auto; box-sizing: border-box; width: min(360px, 88%); }
+.cd-screen .chat-shelf-head { padding-block: var(--space-3); }
+.cd-screen .popover { transition: none; position: absolute; width: 280px; max-width: calc(100% - 24px); overflow-y: auto; }
+.cd-screen .cd-screen-menu { position: relative; z-index: 2; width: 220px; max-height: none; margin: 4px 0 8px 28px; }
+.cd-screen .chat-options-sheet { position: absolute; inset: auto 0 0; }
+.cd-screen-empty { margin: 0; padding: 12px; }
+.cd-toolbar .cfr-row, .cd-pop .cfr-row { align-items: center; }
+.cd-toolbar .ctl-select { width: 190px; max-width: 100%; text-overflow: ellipsis; }
 .cd-views { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
 .cd-view { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
   border-radius: var(--r-pill); cursor: pointer; }
 .cd-view[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
-.cd-tip { margin: 0; }
 /* The sample sits on the page as it is: no card, frame or corners of its own, so every corner and
    edge in view is the chat design's. The widget's window is the design's too (its radius is set
    from chat-widget.json when the sample draws). */
@@ -89,7 +92,9 @@
 .cd-host { position: relative; z-index: 0; isolation: isolate; flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .cd-host > .chat-surface { flex: 1; min-height: 0; }
 .cd-host .chat-panel-head .sidebar-button { pointer-events: auto; }
-.cd-canvas, .cd-canvas * { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cd-canvas { cursor: default; }
+.cd-canvas { -webkit-tap-highlight-color: transparent; }
+.cd-canvas * { cursor: pointer; -webkit-tap-highlight-color: transparent; }
 /* A press in the sample picks a part: no grey flash from the phone, no text selection or callout. */
 .cd-canvas { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 .cd-canvas .cd-grab { touch-action: none; cursor: grab; }
@@ -152,29 +157,34 @@
   .cd-device { transition: none; }
   .cd-outline.is-picked { animation: none; }
 }
-.cd-part-select { width: auto; min-width: 12em; max-width: 100%; }
 
 /* The pop-up beside the click; a sheet from the bottom on a phone. */
-.cd-pop { position: fixed; z-index: 10050; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;
+.cd-pop { position: fixed; z-index: 9940; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;
   flex-direction: column; background: var(--bg-elev); color: var(--fg-1); border: var(--border-width) solid var(--border-strong);
   border-radius: var(--r-lg); box-shadow: 0 18px 50px color-mix(in srgb, var(--bg-0) 55%, transparent); }
 .cd-pop[hidden] { display: none; }
 .cd-pop-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 6px; }
 .cd-pop-titles { flex: 1; min-width: 0; }
-.cd-pop-titles .ac-hint { margin: 2px 0 0; }
 .cd-pop-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 16px 16px; }
 /* On a phone the save pill floats over the sheet's foot: room to scroll the last options past it, and a
    scrolled-to answer stops above it (--pill-room, set by designer.js). */
 .cd-pop.is-sheet .cd-pop-body { padding-bottom: calc(16px + var(--pill-room, 0px));
   scroll-padding-bottom: calc(12px + var(--pill-room, 0px)); }
-.cd-pop.is-sheet { left: 0 !important; right: 0 !important; top: auto !important; width: 100%; max-height: none;
+.cd-pop.is-sheet { left: var(--sheet-left, 0) !important; right: var(--sheet-right, 0) !important; top: auto !important; width: auto; max-height: none;
   border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom);
   box-shadow: 0 -10px 30px color-mix(in srgb, var(--bg-0) 45%, transparent); }
 /* The shared shelf slides the sheet in and out; a swipe's settle also eases its height. */
-.cd-pop.shelf { z-index: 10050; }
+/* Under the corner chat window and its launcher (10000, window.css), which may be open over the page. */
+.cd-pop.shelf { z-index: 9940; }
+/* The app's menu slides over the page: what floats at its foot goes meanwhile. */
+body.menu-open > .cd-pop, body.menu-open > .cd-composer, body.menu-open > .save-pill.is-raised { visibility: hidden; }
 .cd-pop.is-sheet.is-animating { transition: transform .2s ease-out, height .22s ease, bottom .18s ease; }
 /* The handle a swipe moves the sheet by (only on the sheet). */
 .cd-grip { display: none; }
+.cd-pop.is-sheet { overflow: hidden; }
+.cd-pop.is-sheet .cd-grip, .cd-pop.is-sheet .cd-pop-head { flex: none; }
+/* Closed: the handle and the title, with the save pill under them. */
+.cd-pop.is-sheet[data-snap="folded"] > :not(.cd-grip, .cd-pop-head) { visibility: hidden; }
 .cd-pop.is-sheet .cd-grip { display: flex; align-items: center; justify-content: center; width: 100%; height: 22px; margin: 0;
   padding: 0; border: 0; background: none; cursor: ns-resize; touch-action: none; -webkit-tap-highlight-color: transparent; }
 .cd-grip-line { width: 40px; height: 4px; border-radius: 2px; background: var(--fg-4); opacity: .6; }
@@ -184,7 +194,7 @@
 .cd-templates { display: grid; gap: 6px; padding: 2px 16px 10px; border-bottom: var(--border-width) solid var(--border); }
 .cd-pop.is-sheet .cd-templates { padding: 2px 14px 8px; }
 .cd-templates-label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-3); }
-.cd-template-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 2px; scrollbar-width: none; }
+.cd-template-list { display: flex; gap: 6px; padding: 3px; margin: 0 -3px; }
 .cd-template { flex: none; min-height: 30px; padding: 0 12px; border: var(--border-width) solid var(--border); border-radius: 999px;
   background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
   display: inline-flex; align-items: center; -webkit-tap-highlight-color: transparent; }
@@ -193,8 +203,6 @@
 .cd-template:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cd-template-custom { cursor: default; border-style: dashed; color: var(--fg-3); }
 .cd-templates-hint { margin: 0; }
-.cd-scrim { position: fixed; inset: 0; z-index: 10049; background: color-mix(in srgb, var(--bg-0) 55%, transparent); }
-.cd-scrim[hidden] { display: none; }
 
 @media (max-width: 800px) {
   .cd-device { height: 70vh; }
@@ -220,12 +228,6 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-slots-hint { margin: 0; font-size: 11px; }
 
 /* The whole-chat templates above the sample: one row that scrolls sideways. */
-.cd-chat-templates { display: grid; gap: 6px; margin: 4px 0 12px; min-width: 0; }
-.cd-chat-templates .cd-heading { margin: 0; }
-.cd-chat-template-note { margin: 0; }
-.cd-chat-template-list { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; scroll-snap-type: x proximity; }
-.cd-chat-template { flex: 0 0 180px; scroll-snap-align: start; }
-@media (max-width: 800px) { .cd-chat-template { flex-basis: 150px; } }
 /* A wide control (the row grid) takes the whole width; its layout boxes sit under it. */
 .cd-option.is-wide .cd-row { grid-template-columns: minmax(0, 1fr); }
 .cd-option.is-wide .cd-ticks { justify-self: end; }
@@ -235,12 +237,11 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-modes { display: inline-flex; align-self: flex-start; margin: 0 16px 8px; padding: 2px; gap: 2px; border-radius: var(--r-pill);
   background: var(--bg-tint); }
 .cd-pop.is-sheet .cd-modes { margin: 0 14px 8px; }
-.cd-mode, .cd-tab { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 13px; font-weight: 600; min-height: 30px;
+.cd-mode { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 13px; font-weight: 600; min-height: 30px;
   padding: 0 14px; border-radius: var(--r-pill); cursor: pointer; }
-.cd-mode[aria-checked="true"], .cd-tab[aria-selected="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
-.cd-mode:focus-visible, .cd-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cd-mode[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
+.cd-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .cd-pop-body .cd-stages { margin: 2px 0 4px; }
-.cd-stage-hint { margin: 0 0 8px; }
 .cd-back { flex: none; }
 
 /* Content mode: the bar fades out of the sample and its grid takes its place. */
@@ -294,11 +295,12 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-cellbox > .ac-hint { margin: 0; }
 .cd-placed { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
 .cd-placed-row { display: flex; align-items: center; gap: 4px; }
+.cd-pop .is-lit { border-radius: var(--r-sm, 8px); background: var(--accent-soft); box-shadow: 0 0 0 4px var(--accent-soft); }
 .cd-placed-name { flex: 1; min-width: 0; font-size: 13px; color: var(--fg-1); }
 .cd-pop .cd-shift { min-width: 30px; padding: 0; }
 .cd-placed-empty { margin: 0; }
-.cd-addlist { display: flex; flex-wrap: wrap; gap: 6px; }
-.cd-add-control { min-height: 28px; font-size: 12px; padding: 0 10px; }
+.cd-addlist { display: flex; gap: 6px; padding: 3px; margin: 0 -3px; }
+.cd-add-control { flex: none; min-height: 28px; font-size: 12px; padding: 0 10px; }
 .cd-add-control.is-placed { border-style: dashed; }
 .cd-zone-settings { display: grid; gap: 6px; }
 .cd-zone-setting { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
@@ -307,43 +309,8 @@ body.light-mode .cd-pop { color-scheme: light; }
   border-bottom: var(--border-width) solid var(--border-soft); }
 .cd-control-actions .ac-hint { margin: 0; }
 
-/* Content mode: every place of the chat, and the controls warehouse beside it. */
-.cd-layout.is-content { grid-template-columns: minmax(0, 1fr); }
-.cd-layout [hidden], .cd-setups[hidden] { display: none; }
-.cd-content-hint, .cd-content-status { margin: 4px 0; }
-.cd-content-status:empty { display: none; }
-.cd-content-layout { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 260px); gap: 14px; align-items: start; }
-.cd-places { display: grid; gap: 10px; min-width: 0; }
-.cd-area { display: grid; gap: 6px; min-width: 0; padding: 10px; border: var(--border-width) solid var(--border); border-radius: var(--r-md, 12px); background: var(--bg-1); }
-.cd-area-title { margin: 0; font-size: 13px; font-weight: 650; color: var(--fg-1); }
-.cd-line { display: grid; gap: 4px; min-width: 0; }
-.cd-bubble { margin: 0; font-size: 13px; color: var(--fg-2); }
-.cd-bubble.is-user { justify-self: end; padding: 6px 10px; border-radius: 14px; background: var(--bg-tint-strong); color: var(--fg-1); }
-.cd-content .cd-chip { min-height: 32px; font-size: 12px; cursor: grab; touch-action: manipulation; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-.cd-content .cd-chip.is-hidden { opacity: .5; border-style: dashed; text-decoration: line-through; }
-.cd-content .cd-chip[aria-pressed], .cd-content .cd-chip.is-stored { cursor: pointer; }
-.cd-content.is-dragging .cd-chip { cursor: grabbing; }
-/* A chip that only names a stored control stands as the pressable ones do. */
-.cd-content .cd-chip.is-stored { display: inline-flex; align-items: center; }
-.cd-empty { font-size: 11px; color: var(--fg-3); }
-.cd-new { margin-left: 6px; padding: 0 5px; border-radius: var(--r-pill); background: var(--accent); color: var(--on-accent); font-size: 10px; }
-.cd-warehouse { position: sticky; top: 8px; display: grid; gap: 8px; min-width: 0; padding: 10px; border: 1px dashed var(--border-strong); border-radius: var(--r-md, 12px); background: var(--bg-elev); }
-.cd-warehouse-toggle { padding: 0; border: 0; background: none; color: var(--fg-1); font: inherit; font-size: 13px; font-weight: 650; text-align: left; pointer-events: none; -webkit-tap-highlight-color: transparent; }
-.cd-warehouse-body { display: grid; gap: 10px; }
-.cd-store { display: flex; flex-wrap: wrap; gap: 5px; min-height: 40px; padding: 4px; border-radius: var(--r-sm); }
-.cd-store .cd-zone-label { flex: 1 0 100%; }
-.cd-store.is-drop { background: var(--accent-soft); }
+.cd-layout [hidden] { display: none; }
 
-@media (max-width: 800px) {
-  .cd-content-layout { grid-template-columns: minmax(0, 1fr); }
-  /* The warehouse is a sheet over the lower edge, above the save pill. */
-  .cd-warehouse { position: sticky; top: auto; bottom: calc(78px + env(safe-area-inset-bottom, 0px)); z-index: 4; box-shadow: 0 -4px 16px rgba(0, 0, 0, .18); }
-  .cd-warehouse-toggle { min-height: 32px; pointer-events: auto; cursor: pointer; }
-  .cd-warehouse-toggle::after { content: ' ▴'; }
-  .cd-warehouse[data-open="true"] .cd-warehouse-toggle::after { content: ' ▾'; }
-  .cd-warehouse[data-open="false"] .cd-warehouse-body { display: none; }
-  .cd-warehouse-body { max-height: 34vh; overflow-y: auto; }
-}
 /* The pictures of the widget's button: one box each, the first at the back. */
 .cd-art { display: grid; gap: 8px; flex: 1 1 100%; min-width: 0; }
 .cd-art-layer { border: var(--border-width) solid var(--border-soft); border-radius: var(--r-md); padding: 0 10px; }
@@ -361,22 +328,37 @@ body.light-mode .cd-pop { color-scheme: light; }
 /* A mid grey shows both light and dark pictures. */
 .cd-art-layer .cd-image-thumb { background-color: #8a8a8a; }
 
-/* ---- the Ask tab (designer-ask.js) */
-.cd-ask { display: grid; gap: var(--space-2, 8px); padding: var(--space-2, 8px) 0; }
-.cd-ask-form { display: grid; grid-template-columns: 1fr auto; gap: var(--space-2, 8px); align-items: end; }
-/* Tall enough for its two-line example text at every width; .ac-input alone sets one line's height. */
-.cd-ask-field { width: 100%; resize: vertical; font: inherit; box-sizing: border-box; height: auto; min-height: calc(3 * 1.4em + 16px);
-  line-height: 1.4; }
-/* A waiting Send stays readable: no faded white-on-grey, the usual muted button colours instead. */
-.cd-pop .cd-ask-send:disabled { opacity: 1; background: var(--bg-2); color: var(--fg-3); border-color: var(--border-strong); }
-.cd-ask-busy { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2, 8px);
-  padding: var(--space-2, 8px); border: 1px solid var(--border-color, rgba(127, 127, 127, .35)); border-radius: 8px; }
-.cd-ask-task { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2, 8px); }
-.cd-ask-result, .cd-ask-ready { display: grid; gap: 4px; }
-.cd-ask-summary, .cd-ask-error, .cd-ask-removed { margin: 0; }
-.cd-ask-error, .cd-ask-removed { color: var(--danger-color, #b3261e); }
-.cd-ask-actions { display: flex; flex-wrap: wrap; gap: var(--space-2, 8px); }
+/* ---- the composer by the click (designer-ask.js, ask-composer.js): the chat's own message box, chips above it */
+.cd-composer { position: fixed; z-index: 9941; display: grid; gap: 8px; color: var(--fg-1); }
+.cd-composer[hidden] { display: none; }
+.cd-ask { display: grid; gap: 6px; min-width: 0; }
+.cd-ask:empty { display: none; }
+.cd-ask-say { margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-elev); font-size: 13px; line-height: 1.4;
+  overflow-wrap: anywhere; box-shadow: 0 4px 14px color-mix(in srgb, #000 14%, transparent); }
+.cd-ask-error, .cd-ask-removed { color: var(--danger); }
+/* As wide as the message box; what does not fit slides (components/carousel). */
+.cd-ask-chips { display: flex; gap: 6px; padding: 2px; }
+.cd-ask-chips > * { flex: none; }
+.cd-ask-chips .composer-suggestion { max-width: none; }
+span.cd-ask-summary { display: inline-flex; align-items: center; max-width: 100%; box-sizing: border-box; padding: 0 12px; min-height: 30px; border-radius: 999px;
+  background: var(--fg-1); color: var(--bg-elev); font-size: 13px; }
+.cd-ask-composer { background: var(--bg-elev); border-radius: 24px; box-shadow: 0 6px 22px color-mix(in srgb, #000 22%, transparent); }
+.cd-ask-composer.session-live .composer-btn-send { display: none; }
 [data-designer-busy] { outline: 2px dashed var(--accent-color, #3b82f6); outline-offset: 2px; position: relative; }
 [data-designer-busy]::after { content: attr(data-designer-busy); position: absolute; top: -1.6em; left: 0; font-size: 12px;
   padding: 1px 6px; border-radius: 6px; background: var(--accent-color, #3b82f6); color: #fff; white-space: nowrap; pointer-events: none; }
-@media (max-width: 600px) { .cd-ask-form { grid-template-columns: 1fr; } }
+
+
+/* Beside the sample the options are a column; on a phone, a sheet. */
+.cd-pop:not(.is-sheet) { position: sticky; top: 12px; z-index: 1; width: auto; box-shadow: none; }
+.cd-pop .cd-pop-head { align-items: center; padding: 10px 12px 8px 16px; }
+.cd-pop.is-sheet .cd-pop-head { padding-top: 0; }
+.cd-pop-titles .cd-heading { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A disabled field takes no click of its own: let the press reach the panel it sits in. */
+.cd-host :disabled { pointer-events: none; }
+/* The whole chat's panel: what every part starts from, then the card's own. */
+.cd-scope-title { margin: 14px 0 6px; font-size: 13px; font-weight: 650; color: var(--fg-1); }
+.cd-pop-body > .cd-scope-title:first-child { margin-top: 8px; }
+.cd-pop .cd-pop-body > .cd-templates { padding: 0 0 8px; }
+/* The launcher's corner buttons show on hover; they stay while its Content is edited. */
+.cd-launcher.is-corners .wa-launcher-corners[hidden] { display: block !important; }

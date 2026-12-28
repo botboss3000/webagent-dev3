@@ -1,9 +1,9 @@
-// The Ask tab of the Chat designer: a command box that sends one request about the clicked element to the
+// The Chat designer's message box by the click: it sends one request about the clicked element to the
 // app's Designer agent and lays its proposal over the unsaved draft (docs/designer-agent.md).
 //
 // - One hidden session per clicked element, made on the first Send (never on a click), continued by follow-ups.
 // - Sending locks that element's manual controls until the result, an error, a lost connection, a timed unlock or
-//   "Cancel and edit". The timer runs in the page, so it unlocks with no connection too. A lock is never stored.
+//   Stop. The timer runs in the page, so it unlocks with no connection too. A lock is never stored.
 // - A result applies by itself unless a value it changes was edited since sending; then it waits behind Apply.
 // - The changed parts come from the patch, never from the model's summary, and a removed button is named.
 // - One request at a time per person; a pending one keeps its element when another is clicked.
@@ -11,10 +11,13 @@
 //   proposal, an unsure one offers its best settings as chips; only a hand-over reaches the Designer, and while the
 //   Designer is not available for the person the hand-over line says so and the typed text stays.
 
+import {makeCarousel} from '../../../../components/carousel/carousel.js';
+import {createAskComposer} from './ask-composer.js';
+
 /** Seconds before a request's element unlocks by itself while the Designer works. */
 export const UNLOCK_SECONDS = 15;
 const POLL_MS = 1000;
-// What the Ask tab says when the agent's message review turns a request away (the review judges only the person's words).
+// What the page says when the agent's message review turns a request away (the review judges only the person's words).
 const REJECTED = 'I can only change how this chat looks. Try asking about colors, sizes, layout or pictures.';
 /** How many unlock times a follow-up waits for the session's last run to end before giving up (its text is kept). */
 export const SETTLE_UNLOCKS = 4;
@@ -597,59 +600,41 @@ export function createAsk(host) {
     results.delete(key);
   }
 
-  /** The Ask tab for one element. */
+  let shownPart = {part: '', sub: ''}; // the element the message box writes about now
+  const composer = createAskComposer({agent: host.composerAgent,
+    onInput: text => typed.set(keyOf(shownPart.part, shownPart.sub), text),
+    onSend: text => send(shownPart.part, shownPart.sub, text),
+    onStop: () => cancel()});
+
+  /** What stands above one element's message box: a line only when something needs saying, else chips like the chat's
+   *  own suggestions: the answer, Undo and the follow-ups. */
   function panel(part, sub) {
     const key = keyOf(part, sub);
+    shownPart = {part, sub};
     const box = node('div', 'cd-ask');
-    const form = node('form', 'cd-ask-form');
-    const field = node('textarea', 'ac-input cd-ask-field');
-    field.rows = 2;
-    field.maxLength = 2000;
-    const picture = pictures.has(key);
-    field.placeholder = picture ? 'Describe the picture, for example “a smiling orange cat, flat style”.'
-      : 'Say what to change, for example “rounder corners and a softer colour”.';
-    field.setAttribute('aria-label', picture ? 'What picture should the Designer make?' : 'What should the Designer change?');
-    field.value = typed.get(key) || '';
-    field.addEventListener('input', () => typed.set(key, field.value));
-    field.addEventListener('keydown', event => { if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); form.requestSubmit(); } });
-    const mine = pending?.key === key;
-    const go = node('button', 'btn btn-sm btn-primary cd-ask-send', 'Send');
-    go.type = 'submit';
-    go.disabled = !!pending;
-    form.append(field, go);
-    form.addEventListener('submit', event => { event.preventDefault(); send(part, sub, field.value); });
-    if (picture) {
-      const task = node('div', 'cd-ask-task');
-      const back = button('Change the look instead', () => { setPicture(key, false); host.onChange(); });
-      back.disabled = !!pending;
-      task.append(node('span', '', 'Making a picture'), back);
-      box.append(task);
-    }
-    box.append(form);
-    if (pending) {
-      const busy = node('div', 'cd-ask-busy');
-      busy.setAttribute('role', 'status');
-      busy.append(node('span', '', mine ? 'Designer is working…' : 'The Designer is working on another part.'));
-      busy.append(button(mine && pending.locked ? 'Cancel and edit' : 'Cancel', () => cancel(), 'btn btn-sm cd-ask-cancel'));
-      box.append(busy);
+    const say = (text, className = '', role = 'status') => box.append(Object.assign(node('p', 'cd-ask-say ' + className, text), {role}));
+    // Two rows of chips, each the shared carousel: what was done (with Undo), then what to do next.
+    const row = node('div', 'cd-ask-chips');
+    const next = node('div', 'cd-ask-chips');
+    const chip = (label, onClick, className = '', to = row) => { const item = button(label, onClick, 'composer-suggestion ' + className); item.title = label; to.append(item); return item; };
+    if (pictures.has(key)) chip('Change the look instead', () => { setPicture(key, false); host.onChange(); }).disabled = !!pending;
+    if (pending && pending.key !== key) {
+      say('The Designer is working on another part.');
+      chip('Cancel it', () => cancel(), 'cd-ask-cancel');
     }
     const result = results.get(key);
-    if (result?.error) box.append(Object.assign(node('p', 'cd-ask-error', result.error), {role: 'alert'}));
-    else if (result?.handover) box.append(Object.assign(node('p', 'ac-hint cd-ask-handover', result.handover), {role: 'status'}));
+    if (result?.error) say(result.error, 'cd-ask-error', 'alert');
+    else if (result?.handover) say(result.handover, 'cd-ask-handover');
     else if (result?.ready) {
-      const ready = node('div', 'cd-ask-ready');
-      ready.append(node('p', '', 'Designer’s change is ready: ' + result.summary + ' You edited this part meanwhile, so nothing was overwritten.'),
-        button('Apply', () => { apply(result); host.onChange(); }, 'btn btn-sm btn-primary'),
-        button('Dismiss', () => { results.delete(key); host.onChange(); }));
-      box.append(ready);
+      say('Ready: ' + result.summary + ' You edited this part meanwhile, so nothing was overwritten.', 'cd-ask-ready');
+      chip('Apply', () => { apply(result); host.onChange(); });
+      chip('Dismiss', () => { results.delete(key); host.onChange(); });
     } else if (result) {
-      const line = node('div', 'cd-ask-result');
-      line.setAttribute('role', 'status');
-      line.append(node('p', 'cd-ask-summary', result.summary));
-      if (result.changed?.length) line.append(node('p', 'ac-hint cd-ask-changed', 'Changed: ' + result.changed.join(', ') + '.'));
-      for (const name of result.removed || []) line.append(node('p', 'cd-ask-removed', 'Removed ' + name + ': people can no longer use it.'));
-      const actions = node('div', 'cd-ask-actions');
-      if (result.undo) actions.append(button('Undo', () => {
+      for (const name of result.removed || []) say('Removed ' + name + ': people can no longer use it.', 'cd-ask-removed');
+      // A change's own line is a quiet chip; an answer that changed nothing, or a question, is read as a line.
+      if (result.undo) row.append(Object.assign(node('span', 'cd-ask-summary', result.summary), {role: 'status', title: result.changed?.length ? 'Changed: ' + result.changed.join(', ') : ''}));
+      else say(result.summary, 'cd-ask-summary');
+      if (result.undo) chip('Undo', () => {
         // Only the values still as this request set them; a later edit to one of them stays.
         const now = host.draft();
         const kept = result.undo.filter((_, index) => same(at(now, result.set[index][0]), result.set[index][1]));
@@ -657,31 +642,37 @@ export function createAsk(host) {
         if (kept.length < result.undo.length) results.set(key, {error: 'Undone, except the values you changed since.'});
         else results.delete(key);
         host.onChange();
-      }, 'btn btn-sm cd-ask-undo'));
-      for (const chip of result.chips || []) actions.append(button(chip, () => send(part, sub, chip, {fromChip: true}), 'btn btn-sm cd-ask-chip'));
+      }, 'cd-ask-undo');
+      for (const text of result.chips || []) chip(text, () => send(part, sub, text, {fromChip: true}), 'cd-ask-chip', next);
       // The matcher's own chips: its best settings, then the request as typed to the Designer.
-      for (const change of result.choices || []) actions.append(button(change.name, () => applyMatch(key, change, result.matched), 'btn btn-sm cd-ask-chip cd-ask-choice'));
-      if (result.choices) actions.append(button('Ask the AI designer', () => send(part, sub, result.matched, {handOver: true}), 'btn btn-sm cd-ask-chip cd-ask-ai'));
-      if (result.matched && result.undo) actions.append(button('Not what I meant', () => {
+      for (const change of result.choices || []) chip(change.name, () => applyMatch(key, change, result.matched), 'cd-ask-chip cd-ask-choice');
+      if (result.choices) chip('Ask the AI designer', () => send(part, sub, result.matched, {handOver: true}), 'cd-ask-chip cd-ask-ai');
+      if (result.matched && result.undo) chip('Not what I meant', () => {
         // The matcher's change goes back first, then the request goes on as a hand-over.
         const now = host.draft();
         host.setDraft(restore(now, result.undo.filter((_, index) => same(at(now, result.set[index][0]), result.set[index][1]))));
         results.delete(key);
         send(part, sub, result.matched, {handOver: true});
-      }, 'btn btn-sm cd-ask-chip cd-ask-not-meant'));
-      line.append(actions);
-      box.append(line);
-      // A new answer is brought into view once, above a phone's save pill (the sheet's scroll-padding).
-      if (!result.shown) {
-        result.shown = true;
-        requestAnimationFrame(() => { if (line.isConnected) line.scrollIntoView({block: 'nearest'}); });
-      }
+      }, 'cd-ask-chip cd-ask-not-meant');
     }
+    for (const strip of [row, next]) if (strip.childElementCount) { makeCarousel(strip); box.append(strip); }
     return box;
+  }
+
+  /** The message box under it, kept across redraws: call once its element is on the page. */
+  function showComposer(name) {
+    const key = keyOf(shownPart.part, shownPart.sub);
+    const picture = pictures.has(key);
+    const about = name.charAt(0).toLowerCase() + name.slice(1);
+    void composer.show({text: typed.get(key) || '', busy: pending?.key === key, blocked: !!pending,
+      placeholder: pending?.key === key ? 'Working…' : picture ? 'Describe the picture' : 'Change ' + about,
+      label: picture ? 'What picture should the Designer make?' : 'What should change about ' + about + '?'});
   }
 
   return {
     panel,
+    composer,
+    showComposer,
     cancel,
     /** Another element was clicked: finished sessions end, so a return starts a new one that hears the recent
      *  changes. A request still running keeps its session until it ends. */

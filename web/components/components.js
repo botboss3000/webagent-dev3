@@ -41,7 +41,7 @@ export const components = [
   {
     id: 'carousel',
     title: 'Carousel',
-    summary: 'Sideways-scrolling strip of tabs or chips; mouse wheel scrolls it sideways, pulling past an end rubber-bands.',
+    summary: 'Sideways-scrolling strip of tabs or chips; chevrons at the edges and the mouse wheel scroll it, pulling past an end rubber-bands within its own edges.',
     css: 'carousel/carousel.css',
     js: 'carousel/carousel.js',
     group: 'block',

@@ -1,5 +1,5 @@
 // Browser fixture: the level picker of the three pages that set up a member level (Models, Abilities,
-// the Chat designer's Content mode). While the agent takes no visitors, Visitor is greyed and pressing it
+// the Chat designer). While the agent takes no visitors, Visitor is greyed and pressing it
 // (mouse, touch or keyboard) says why, with a link to the people page that asks about unsaved changes;
 // while it takes visitors Visitor is picked as before; a private agent (the built-in Designer) gets its own reason. SHOTS=<folder> keeps pictures.
 import http from 'node:http';
@@ -75,7 +75,6 @@ try{
    await page.goto('http://127.0.0.1:'+server.address().port+'/');
    if(touch)await page.evaluate(()=>document.body.classList.add('light-mode'));
    await page.evaluate(mount,{kind,visitors:access==='Visitors',isPrivate:access==='Private',unreadable:access==='Unreadable'});
-   if(kind==='Chat designer'){await page.locator('.cd-whole-modes [data-mode="content"]').click();await page.locator('.cd-spot').first().waitFor();await page.waitForTimeout(300);}
    const picker=page.locator('.save-pill-level'),list=page.locator('.popover.is-open:not([inert]) .save-pill-levels');
    const levels=()=>list.getByRole('menuitemradio'),option=name=>list.getByRole('menuitemradio',{name}),visitor=option('Visitor');
    const isAt=level=>page.waitForFunction(level=>document.querySelector('.save-pill-level')?.textContent.trim().toLowerCase()===level,level);

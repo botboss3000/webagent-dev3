@@ -1,15 +1,15 @@
 // Browser fixture: Identity → Chat designer against a stubbed chat-config/web API. It runs the real
 // designer.js, its option model, the sample chat and the save pill in Chromium at phone and desktop
-// width: a part's popover opens from the part list and from a press on the sample, Common holds one
+// width: a part's options open from the component row and from a press on the sample, Common holds one
 // value until a layout's box splits the row, every edit stays a draft until Save sends one patch with
-// its loaded revision, a recipe lays its look over the draft, and a 409 keeps the draft until Reload.
+// its loaded revision, a template replaces the draft, and a 409 keeps the draft until Reload.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../../..',import.meta.url).pathname);
-const CSS=['shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css'];
+const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','components/config-rows/config-rows.css','chat/chat.css','chat/header/header.css','chat/composer/composer.css'];
 const LOOKS={looks:[{id:'night',label:'Night',patch:{composer:{common:{surface:{style:'glass'}}}}}]};
 const server=http.createServer(async(req,res)=>{
  try{
@@ -69,16 +69,19 @@ try{
   // The save pill while it holds unsaved changes; over a phone's sheet it is lifted out of the page.
   const shelf=page.locator('.save-pill.has-changes:not([hidden])');
   const pop=page.locator('.cd-pop');
-  const shut=()=>pop.waitFor({state:'hidden'});
-  // The popover closes first: on a phone its sheet covers the page, as a dialog does.
-  const save=async()=>{await idle();if(await pop.isVisible()){await page.keyboard.press('Escape');await shut();}
+  const parts=page.locator('.cd-part-select');
+  // Nothing picked: the options stay, showing the whole chat's.
+  const shut=()=>until(async()=>await parts.inputValue()===''&&await pop.getAttribute('data-part')==='frame','nothing is picked');
+  // A phone's sheet starts closed, and closes with every pick: its handle opens it.
+  const unfold=async()=>{if(touch&&await pop.getAttribute('data-snap')==='folded'){await still(pop);await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='low','the sheet opens');await still(pop);}};
+  const save=async()=>{await idle();if(await parts.inputValue()){await page.keyboard.press('Escape');await shut();}
    const sent=await page.evaluate(()=>stub.calls.length);
    await shelf.locator('.save-pill-save').click();
    await until(()=>page.evaluate(n=>stub.calls.length>n,sent),'Save sends its patch');
    // Saved (Save goes with the draft) or refused (the conflict banner loses its hidden attribute).
    await until(async()=>await shelf.isHidden()||await page.locator('.cd-banner:not([hidden])').count()>0,'the save settles');await idle();};
   const openPart=async title=>{await idle();const value=await page.locator('.cd-part-select option',{hasText:title}).first().getAttribute('value');
-   await page.locator('.cd-part-select').selectOption(value);await pop.waitFor();};
+   await parts.selectOption(value);await until(async()=>await pop.getAttribute('data-part')===value.split('|')[0],title+' is picked');await unfold();};
   const lastCall=()=>page.evaluate(()=>stub.calls.at(-1));
   const block=id=>pop.locator(`[data-option="${id}"]`);
 
@@ -97,21 +100,14 @@ try{
    assert.deepEqual(look,['rgba(0, 0, 0, 0)','0px','0px'],sel+' is see-through and square');
   }
 
-  // The part list opens a part's popover; a phone gets a bottom sheet.
+  // The whole chat's options show from the start: beside the sample, or a phone's closed sheet, with no message box.
+  await until(async()=>await pop.locator('.cd-pop-titles').textContent()==='Whole chat');
+  if(touch)assert.equal(await pop.getAttribute('data-snap'),'folded','the phone starts with the sheet closed');
+  assert.equal(await page.locator('.cd-composer').isVisible(),false,'no message box until something is picked');
+  // Picking a component shows its options.
   await openPart('Your messages');
   assert.equal(await pop.getAttribute('data-part'),'bubble-user');
   assert.equal(await pop.evaluate(n=>n.classList.contains('is-sheet')),touch,'a sheet on a phone only');
-  // On a phone the sheet is the app's shared shelf from the bottom edge, sliding up as it opens;
-  // wider, a plain pop-up.
-  if(touch){
-   await page.keyboard.press('Escape');await shut();
-   const slid=await page.evaluate(()=>new Promise(resolve=>{const pop=document.querySelector('.cd-pop');const seen=[];
-    const tick=()=>{seen.push(pop.getBoundingClientRect().top);if(seen.length<12)requestAnimationFrame(tick);else resolve(seen);};
-    const select=document.querySelector('.cd-part-select');select.value=[...select.options].find(o=>o.textContent.includes('Your messages')).value;
-    select.dispatchEvent(new Event('change'));requestAnimationFrame(tick);}));
-   assert.ok(slid[0]>slid[slid.length-1]+40,'the sheet slides up as it opens: '+slid.map(Math.round).join(' '));
-   await page.waitForFunction(()=>getComputedStyle(document.querySelector('.cd-pop')).transform==='none');
-  }
   assert.deepEqual(await pop.evaluate(n=>[n.classList.contains('shelf'),n.dataset.shelfSide||'',n.classList.contains('is-open')]),touch?[true,'bottom',true]:[false,'',false],'the phone sheet is the shared shelf');
 
   // Every option starts as one Common row; ticking Mobile splits it into two rows.
@@ -134,7 +130,7 @@ try{
   await until(async()=>await fill.locator('.cd-row').count()===1);
   assert.equal(await fill.locator('.cd-row').count(),1);
   await page.keyboard.press('Escape');await shut();
-  assert.equal(await pop.isHidden(),true,'Escape closes the popover');
+  assert.equal(await pop.locator('.cd-pop-titles').textContent(),'Whole chat','Escape goes back to the whole chat');
   await save();
   assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
 
@@ -156,7 +152,7 @@ try{
   // the header and the message box, and the message is scrolled into that room.
   assert.match(await page.locator('.cd-device').evaluate(n=>getComputedStyle(n).transition),/height 0\.2s/,'the sample eases to its new height');
   const message=page.locator('.cd-host .bubble-user').last();
-  await idle();await message.scrollIntoViewIfNeeded();await message.click();await pop.waitFor();
+  await still(message);await message.scrollIntoViewIfNeeded();await still(message);await message.click();await until(async()=>await pop.getAttribute('data-part')==='bubble-user');
   const glowNow=()=>page.evaluate(()=>{const clip=document.querySelector('.cd-clip');const c=clip.getBoundingClientRect();
    const head=document.querySelector('.cd-host .chat-panel-head').getBoundingClientRect();const foot=document.querySelector('.cd-host footer.composer').getBoundingClientRect();
    const els=document.querySelectorAll('.cd-host .bubble-user');const m=els[els.length-1].getBoundingClientRect();
@@ -169,20 +165,22 @@ try{
   assert.equal(glow.animation,'cd-hue, cd-glow');
   assert.ok(glow.clipTop>=glow.head-1&&glow.clipBottom<=glow.foot+1,'the glow stays off the header and message box '+JSON.stringify(glow));
   assert.ok(glow.top>=glow.clipTop-1&&glow.bottom<=glow.clipBottom+1,'the picked message shows whole '+JSON.stringify(glow));
-  await page.keyboard.press('Escape');await shut();
+  if(touch)assert.equal(await pop.getAttribute('data-snap'),'folded','a press on the sample leaves the sheet closed');
+  // The same message pressed again lets it go.
+  await still(message);await message.click();await shut();
   await page.locator('.cd-clip').waitFor({state:'hidden'}).catch(()=>{});
   assert.equal(await page.locator('.cd-clip').isHidden(),true,'closing takes the glow away');
 
   const composer=page.locator('.cd-host .composer-surface, .cd-host footer.composer').first();
   await composer.scrollIntoViewIfNeeded();
   const box=await still(composer);
-  await page.mouse.click(box.x+box.width-4,box.y+box.height/2);await pop.waitFor();
+  await page.mouse.click(box.x+box.width-4,box.y+box.height/2);await until(async()=>await pop.getAttribute('data-part')==='composer');
   assert.equal(await pop.getAttribute('data-part'),'composer');
   await page.keyboard.press('Escape');await shut();
   // The first press on a control in the footer or header picks the whole bar; the next picks the control.
   const send=page.locator('.cd-host footer.composer [data-composer-control="send"]').first();
   const sendBox=await still(send);
-  await page.mouse.click(sendBox.x+sendBox.width/2,sendBox.y+sendBox.height/2);await pop.waitFor();
+  await page.mouse.click(sendBox.x+sendBox.width/2,sendBox.y+sendBox.height/2);
   await until(async()=>await pop.getAttribute('data-part')==='composer');
   assert.equal(await pop.getAttribute('data-part'),'composer','the first press picks the whole footer');
   // (A phone's sheet can sit over the stubbed footer here, so the second press goes to the control itself.)
@@ -192,7 +190,7 @@ try{
   await page.keyboard.press('Escape');await shut();
   const headControl=page.locator('.cd-host .chat-panel-head [data-chat-control]').first();
   await headControl.scrollIntoViewIfNeeded();const headBox=await still(headControl);
-  await page.mouse.click(headBox.x+headBox.width/2,headBox.y+headBox.height/2);await pop.waitFor();
+  await page.mouse.click(headBox.x+headBox.width/2,headBox.y+headBox.height/2);
   await until(async()=>await pop.getAttribute('data-part')==='header');
   assert.equal(await pop.getAttribute('data-part'),'header','the first press picks the whole header');
   await headControl.dispatchEvent('click');
@@ -200,8 +198,8 @@ try{
   assert.equal(await pop.getAttribute('data-part'),'header-control','the second press picks the header control');
   await page.keyboard.press('Escape');await shut();
 
-  // A recipe lays its look over the draft.
-  await page.locator('.cd-recipe[data-look="night"]').click();await shelf.waitFor();
+  // A look is a template of the parts it paints.
+  await openPart('Message box');await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor();
   await save();
   assert.deepEqual((await lastCall()).body.patch,{composer:{common:{surface:{style:'glass'}}}});
 
@@ -235,26 +233,20 @@ try{
    await swipe(300);await until(async()=>await pop.getAttribute('data-snap')==='low');assert.equal(await pop.getAttribute('data-snap'),'low');
    // Night is the saved look: Save goes with the draft before the swipe.
    await still(pop);await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor({state:'hidden'});
-   await swipe(400);await shut().catch(()=>{});assert.equal(await pop.isHidden(),true,'a swipe down from low slides the sheet away');
-   assert.equal(await pop.evaluate(n=>n.classList.contains('shelf')),false,'the shelf lets it go once it is down');
+   await swipe(400);await until(async()=>await pop.getAttribute('data-snap')==='folded','a swipe down from low closes the sheet');
+   assert.equal(await parts.inputValue(),'composer|','the part stays picked');
+   await page.keyboard.press('Escape');await shut();
   }else{
    await pop.locator('.cd-template[data-template="night"]').click();
    await page.keyboard.press('Escape');await shut();
   }
   await shelf.waitFor({state:'hidden'}).catch(()=>{});
   assert.equal(await shelf.isHidden(),true,'the Night template puts the saved look back');
-  if(touch){
-   // Closing the sheet right after an edit puts the pill back in the page, and it stays there.
-   await openPart('Message box');await still(pop);
-   assert.equal(await page.locator('.save-pill.is-raised').count(),1,'the open sheet lifts the pill');
-   await pop.evaluate(n=>{const close=n.querySelector(".cd-pop-close");n.querySelector(".cd-template[data-template=\"night\"]").click();close.click();});
-   await shut();await wait(400);
-   assert.equal(await page.locator('.save-pill.is-raised').count(),0,'the pill is back in the page');
-  }
-
+  if(touch)assert.equal(await page.locator('.save-pill.is-raised').count(),1,'the sheet lifts the pill');
+  const template=page.locator('.cd-template-select');
   // Another tab saves first: a 409 shows the banner, and the draft stays until Reload.
   await page.evaluate(()=>{stub.web.revision+=5;});
-  await page.locator('.cd-recipe[data-look="default"]').click();await shelf.waitFor();
+  await template.selectOption('default');await shelf.waitFor();
   await save();
   assert.equal(await page.locator('.cd-banner').isVisible(),true);
   // The list opened by itself with the reason; Escape, or a press outside, closes it first.
@@ -265,16 +257,15 @@ try{
   assert.deepEqual((await lastCall()).body,{patch:{'bubble.user':{common:null},composer:{common:null}},expected_revision:10},'Default clears the agent look; saving works again after reload');
   // The Profile page's whole-chat templates sit above the sample; one pick replaces the draft and
   // redraws the sample before Save, and every value it sets shows in the parts' pop-ups.
-  const tiles=page.locator('.cd-chat-template');
-  assert.equal(await tiles.count(),14,'WebAgent default and the thirteen saved templates');
-  assert.equal(await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template'),'default');
+  assert.equal(await template.locator('option').count(),14,'the app default and the thirteen saved templates');
+  assert.equal(await template.inputValue(),'default');
   const userBubble=page.locator('.cd-host .bubble-user').first();
   const before=await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft);
   const callsBefore=await page.evaluate(()=>stub.calls.length);
-  await page.locator('.cd-chat-template[data-chat-template="basil-ember"]').click();await idle();
-  await until(async()=>await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template')==='basil-ember'
+  await template.selectOption('basil-ember');await idle();
+  await until(async()=>await template.inputValue()==='basil-ember'
    &&await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft)!==before);
-  assert.equal(await page.locator('.cd-chat-template[aria-checked="true"]').getAttribute('data-chat-template'),'basil-ember');
+  assert.equal(await template.inputValue(),'basil-ember');
   assert.notEqual(await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft),before,'the sample redraws with the template before Save');
   assert.equal(await page.evaluate(()=>stub.calls.length),callsBefore,'picking a template sends nothing');
   await openPart('Your messages');
@@ -285,13 +276,13 @@ try{
   await until(async()=>await pop.locator('.cd-template[aria-checked="true"]').count()===0);
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').count(),0,'an edit leaves the template');
   assert.equal(await pop.locator('.cd-template-custom').textContent(),'Custom');
-  assert.match(await page.locator('.cd-chat-template-note').textContent(),/Custom: Basil & Ember with your changes/);
+  assert.equal(await template.evaluate(n=>n.selectedOptions[0].textContent),'Basil & Ember (changed)');
   await save();
   const sent=(await lastCall()).body.patch;
   assert.deepEqual(sent['bubble.user'].common.user.surface.padding_px,[6,20]);
   assert.ok(sent.header&&sent.composer&&sent.controls,'the template\'s other parts go in the same save');
   // Back to the app's look, saved, so the footer's layout starts from the app's rows.
-  await page.locator('.cd-chat-template[data-chat-template="default"]').click();await shelf.waitFor();
+  await template.selectOption('default');await shelf.waitFor();
   await save();
   await openPart('Message box');
   // The footer has a Design and a Content mode. Content turns the sample's footer into its grid: a
@@ -441,6 +432,20 @@ try{
   assert.ok(Array.isArray(moved)&&moved[3]>=band.band.surface.margin_px[3]+20,'the edge drag writes that side alone');
   assert.equal(moved[0],band.band.surface.margin_px[0]);
   }
+  if(!touch){
+   // Too narrow for the options beside the sample (the conversation open beside the page): they become the sheet, open.
+   await page.keyboard.press('Escape');await shut();
+   await page.evaluate(()=>{document.querySelector('#host').style.width='540px';});
+   await until(()=>pop.evaluate(n=>n.classList.contains('is-sheet')),'a narrow column makes the options a sheet');await still(pop);
+   assert.equal(await pop.getAttribute('data-snap'),'low');
+   assert.ok(await pop.evaluate(n=>{const r=n.getBoundingClientRect();return r.top>0&&Math.abs(r.bottom-innerHeight)<1;}),'the sheet is in view');
+   await page.evaluate(()=>{document.querySelector('#host').style.width='';});
+   await until(()=>pop.evaluate(n=>!n.classList.contains('is-sheet')&&!!n.closest('.cd-options-column')),'with room again they stand beside the sample');
+  }
+  // Leaving the page takes the options along and puts the save pill back in it.
+  await page.keyboard.press('Escape');await shut();
+  await page.locator('.spl-back').first().click();await pop.waitFor({state:'hidden'});
+  assert.equal(await page.locator('.save-pill.is-raised').count(),0,'the pill is back in the page');
   assert.deepEqual(errors,[]);
   await context.close();
  }

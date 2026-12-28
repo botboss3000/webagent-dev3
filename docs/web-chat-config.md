@@ -1,6 +1,6 @@
 ---
 status: living (surface layer released)
-summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, background images behind any element, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, Common/Desktop/Mobile/Widget columns, a theme with recipes, its phone sheet on the shared shelf, the footer's and header's Design and Content modes with their layout grid), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
+summary: Web chat appearance and configuration: the per-agent welcome text and starter questions in an empty chat, surface schema, styles, per-agent overrides, background images behind any element, the shared control registry, line-based composer sizing (`min_lines`/`max_lines`, font/line height, padding on top), top-bottom fades, the control popover panel, the Chat configurator page (look and behaviour rows in one draft, the mock chat and widget preview with every element and panel, Save to JSON), the Chat designer page (press a part of the sample chat to edit it, a message box by the click, the options panel with the whole chat's options when nothing is picked, Common/Desktop/Mobile/Widget columns, its phone sheet on the shared shelf, Design and Content per part with the footer's and header's layout grid, the session list and Chat options drawn open), the composer's notices strip and staged files, the phone card's clipped corners following the composer pill, and the shared slide-in shelf (`web/components/shelf/`, from the left, right or bottom edge) that slides and fades the phone session shelf and sidebar drawer in and out inside the active view card so its per-agent corners and border frame them
 covers: config/web/chat/*, config/web/looks.json, config/web/styles.json, config/web/chat-controls.json, config/web/chat-ui.settings.json, crates/modules/webapp/src/web_config.rs, crates/modules/webapp/src/chat_images.rs, crates/modules/chat/src/controls.rs, web/components/appearance/appearance.js, web/chat/elements/index.js, web/pages/agent/identity/chat-designer/designer-model.js, web/pages/agent/identity/chat-designer/arrangement.js, web/pages/agent/visitor-level.js, web/components/save-pill/save-pill.js
 ---
 
@@ -303,13 +303,17 @@ and Report an issue.
 Setups: `full` (Everything) is the main agent's, `standard` every other agent's, `simple` a website chatbot. A
 setup may carry its own arrangement (`arrange`, shaped as a `web` overlay), which the agent's lies over.
 
-**Content mode of the Chat designer** (`web/pages/agent/identity/chat-designer/arrangement.js` and
-`content-board.js`) edits both: every place at once with the warehouse beside it. A control has one place in
-its group; drag it, or press it for Move to, earlier, later and the warehouse. The save pill holds the member
-level: Operators is the full arrangement, a lower level only hides or shows. It stays in the pill in
-Design mode and with nothing changed; the look is the same for every level, so picking one there opens Content. Choosing a setup clears the
-agent's own arrangement and levels; choosing a chat style keeps them (an agent whose header and message box still sit as a chat style, or the app, laid them out gets the new style's layout: `pickStyle` in `arrangement.js`). A control added to the app after the
-agent was last arranged waits in the warehouse marked New (`added` in the catalogue).
+**Content in the Chat designer** (`arrangement.js` in `web/pages/agent/identity/chat-designer/`) edits both. A part
+that holds controls (header, message box, each side's messages, the website launcher, the session list, Chat options) has
+Content beside Design in its options: the header and the message box as their layout grid, the others as lists with
+earlier, later, Remove and "Add a button"; the launcher one choice per corner. A control has one place in its group:
+adding one that sits in the header, the message box or Chat options to another of them moves it there.
+The save pill always holds the member level: Operators is the full arrangement; at a lower level Content only hides or
+shows what the level above has, and the sample shows what that level sees. The look is the same for every level.
+**Start with controls preset** above the sample picks a setup (Everything, Standard or Minimal, the title of `simple`);
+over the agent's own arrangement it asks first, then clears that and its levels. Choosing a chat style keeps them (an
+agent whose header and message box still sit as a chat style, or the app, laid them out gets the new style's layout:
+`pickStyle` in `arrangement.js`).
 
 The Abilities page has the same pill at its bottom right (`web/components/save-pill/`): its settings for every level wait for one Save there
 (`web/pages/agent/abilities/draft.js`); forms with a Save of their own keep it.
@@ -747,26 +751,34 @@ shown when the chat cannot start. The agent's overlay is untouched.
 the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
 files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
 card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
-size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name in the **Pick a part** drop-down over it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), opens that part's
-options; on a phone they open in a bottom sheet. Nothing in the sample reacts to the press.
+size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name under **Select a component** above it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), shows that part's
+options and opens a message box by the click. Pressing the part again, pressing away from the chat, or Escape lets it go. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 
-For every signed-in caller who is not a guest (`GET /designer` `matcher`), the part's pop-up has an Ask tab beside Options
-(docs/designer-agent.md "The Ask tab"). A request about the pressed part goes first to the page's settings matcher,
+For every signed-in caller who is not a guest (`GET /designer` `matcher`), a message box opens by the click
+(docs/designer-agent.md "The message box by the click"). A request about the picked part goes first to the page's settings matcher,
 whose sure change enters this same unsaved draft as one Undo step; what it hands over goes to the Designer agent when
 the caller may use it (`available`; administrators only unless its `audience` is everyone), as a proposal entering the
-draft the same way, and otherwise shows that the AI designer is not available yet. A guest's page is unchanged.
+draft the same way, and otherwise shows that the AI designer is not available yet. A guest has the options alone.
 
-- **Chat style template** (above the sample): WebAgent default (no template: an empty overlay)
+- **Options panel**: always there, beside the sample or, on a phone and in a page column too narrow for
+  both (the conversation open beside the page), as the sheet. With nothing picked it is **Whole
+  chat**: the `appearance.theme` keys every part inherits (Everywhere), then the chat card's own options with its
+  templates. With a part picked it is that part's.
+- **Start with template** (above the sample): the app's default (no template: an empty overlay)
   and every template in `web/pages/new-agent/templates/` (the same list as Identity → Profile,
   docs/agent-chat-templates.md). Picking one replaces the whole draft with that template's
   overlay and redraws the sample; Save then sends the change from the saved overlay as one merge
-  patch, which ends the same as Profile's reset and apply. The row marks the template the draft
-  matches, or "Custom: <template> with your changes" once a part is edited.
+  patch, which ends the same as Profile's reset and apply. The row names the template the draft
+  matches, or "<template> (changed)" once a part is edited. **Start with controls preset** below it is described
+  under Controls per member level.
+- **Show session list** and **Show chat options** (beside the layouts) draw those open over the sample
+  (`designer-screens.js`, from the chat's own parts with sample content; the list has one row with its menu and one
+  swiped aside). Pressing an action there lights its row in the part's Content. The session list has Content only.
 
 - **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
   header button, agent messages, your messages, message box, text field, each message-box button,
-  chips above the box, and panels. Each part lists every key its components hold in any layer,
+  chips above the box, panels, the session list and Chat options. Each part lists every key its components hold in any layer,
   every `surface` expanded to the full surface schema and every `appearance` block to the
   validator's schema. Every key any template or look sets is an option too, so a part can be
   built from nothing to the level of any template. Every bubble, chip, header band and divider,
@@ -785,8 +797,8 @@ draft the same way, and otherwise shows that the AI designer is not available ye
 - **Widget launcher**: its options are named for what they do, with the numbers' limits. **Pictures** lists the
   button's layers from back to front; each opens to its picture, size, place and movements, and can be moved,
   copied or removed. **Show how it reacts to a message** plays a sample message by the button in the sample.
-- **Design and Content** (the message box and the header): their pop-up has a Design | Content
-  switch under its title. **Design** shows their look options (surface, bar shape, divider,
+- **Design and Content** (the message box and the header; the other parts' lists are described under Controls per
+  member level): their options have a Design | Content switch under the title. **Design** shows their look options (surface, bar shape, divider,
   motion, band, title, buttons; the row lists are left to Content). **Content** fades the bar out
   of the sample and puts its layout grid in its place (`.cd-board`), clear of the other bar:
   for the footer the stage's `above` band, the `left` and `right` side columns, the bar's three
@@ -795,10 +807,10 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   composer's three rows, their cells sharing that height); for the header its three rows of three
   cells. A placed control can be pressed, held and dragged to another cell or to another place in
   its cell (a mouse drag starts on the first move, a touch drag after a short hold so a swipe
-  still scrolls; the message field drops only in the composer rows); the drop writes as a move. The pop-up picks the
+  still scrolls; the message field drops only in the composer rows); the drop writes as a move. The panel picks the
   stage (Idle, which the sample shows, Compact or Primary). Pressing a cell lists its controls in
   order, with earlier and later, Change and Remove, then **Add a control** with every control the
-  bar can hold (a control placed elsewhere in the stage moves; the message field stays in the bar),
+  bar can hold (one placed elsewhere in the stage, in the other bar or in Chat options moves; the message field stays in the bar),
   and for a band row its align and wrap, for a side column its align and fold. Pressing a placed
   control opens that control's own options (the message field's, the progress note's, or the
   message-box or header button's), with its templates and **Remove from the footer** or
@@ -809,19 +821,19 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   draft already holds that layout's own value there, or when the app gives that layout its own
   value there (the widget's bar row, the phone's header). An edit to Common first copies the value
   each such layout shows into its own layer, so it keeps it (`layoutCells`, `layoutLayer`, `placeControl` and `writeLayout` in `designer-model.js`).
-- **Theme** (the side panel): the recipes from `config/web/looks.json` plus Default (no overlay),
-  then the `appearance.theme` keys (colour, font, shape, states) every part inherits.
-- **Part templates**: each pop-up starts with a "Start from" row: **App look** (none of the
+- **Part templates**: each part's options start with a "Start from" row (a carousel): **App look** (none of the
   agent's own values for that part, to build it from scratch), then every chat style template and
   every look in `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
-- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`), so it slides up to open and down to close. The save pill floats over its foot (`raise` in
-  `save-pill.js`), and the last options scroll clear of it. It opens low, and the sample eases (0.2 s, as the shelf slides) to fit the
+- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`). It starts closed to
+  its handle and title, and closes to them with every pick, so the message box and the sample have the room; a tap or a
+  swipe up on the handle opens it low, with a picked action's row in view. The save pill floats over its foot (`raise` in
+  `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
   room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
   or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
-  switches between the two heights. On a wide screen the pop-up sits beside the sample, or over
-  the Theme panel, clear of the save pill.
+  switches between the two heights. In a narrow page column on a wider screen the sheet keeps to that column, starts
+  low instead of closed and stays as the person left it. With room for both the options stand beside the sample, clear of the save pill.
 - **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
   colours. It follows the part through the resize and any scroll; over a message it is cut at the
   header's lower edge and the message box's upper edge, and once the sample has resized the
@@ -840,8 +852,7 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   the header's title, the message box, the field, panels), its surface height (controls, the chips
   and the chat card, which have no text size) or the widget window's width and height. A tip
   over the part shows the value while the gesture runs; letting go writes the row that the layout
-  on show follows (its own split row, or Common) and the sample redraws. Escape cancels. The
-  options' hint says which gestures the part takes. The Content mode's grid keeps its own drag.
+  on show follows (its own split row, or Common) and the sample redraws. Escape cancels. The Content grid keeps its own drag.
 - **Edge handles (mouse)**: with a mouse (`hover: hover` and `pointer: fine`), the picked part's
   four edges carry thin handles with a grip, cut to the room where the part shows and hidden in the
   Content mode. Dragging one moves that edge alone: its side of `margin_px`, the edge following the

@@ -1,25 +1,32 @@
 ---
 status: wip
-summary: The Designer agent behind the Chat designer's Ask tab. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch and audience (administrators by default, or everyone); the Ask tab (GET /designer with available and matcher, the lock, result line, Undo, chips), the page's settings matcher (sure, unsure, hand over; per-element list; scoring test), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
+summary: The Designer agent behind the Chat designer's message box. Hidden, private, self-erasing sessions (one per clicked element); designer_propose, designer_read_element and designer_add_picture, which change only the unsaved draft; delivery bound to the person, the designed agent and the request; the 7-day message limit; the built-in shared_designer agent and its config/system/designer.json on/off switch and audience (administrators by default, or everyone); the message box by the click (GET /designer with available and matcher, the lock, result line, Undo, chips), the page's settings matcher (sure, unsure, hand over; per-element list; scoring test), Make with AI, a mode per task, the paid picture limit, the shared whole-value merge rule, and no naming, notices or status call for hidden sessions. Server, page and built-in agent built; ships off.
 covers: config/system/designer.json, abilities/Core/designer/*, crates/modules/chat/host/api/designer.rs, crates/modules/agents/src/designer.rs, crates/modules/agents/src/designer_setup.md, crates/modules/configuration/src/designer.rs, web/pages/agent/identity/chat-designer/designer-ask.js, web/pages/agent/identity/chat-designer/designer-matcher.js, web/pages/agent/identity/chat-designer/matcher-*.json, web/pages/agent/identity/chat-designer/merge-patch.cases.json, crates/modules/chat/src/merge-patch.cases.json
 ---
 
 # Designer agent
 
 The built-in agent `shared_designer`, owned by the platform owner (the owner of `shared_default`). It answers requests typed in the Chat
-designer's Ask tab (`web/pages/agent/identity/chat-designer/`) about one clicked element of an agent the person
+designer's message box (`web/pages/agent/identity/chat-designer/`) about one clicked element of an agent the person
 manages (the *designed agent*). It changes only the page's unsaved draft; Save stays with the person.
 
 Status: the server (broker task `designer-server`), the page (broker task `designer-page`) and the built-in agent
 (broker task `shared-designer`) are built. It ships switched off; its model is chosen in the app.
 
-## The Ask tab (`designer-ask.js`)
+## The message box by the click (`designer-ask.js`)
+
+A picked part opens a message box beside the click, on a phone on top of the closed options. It is the chat's own
+composer (`ask-composer.js` mounts `chat/composer` with the app's `chat-footer.json`, holding only the field, Send and
+Stop), so it looks as the chat's does; Stop replaces Send while a request works. What was done stands above it as
+chips: the answer's line (its title names the changed settings), Undo and "Not what I meant" in one row, the follow-ups
+in another, each row the shared carousel. Errors, questions and removed buttons are read as a line. A press away from
+the chat, a second press on the part or Escape closes it. The session list has none: it has no look to change.
 
 `GET /designer` tells the page `{available, matcher, unlock_seconds}`: whether the Designer is on and the caller is in its
 `audience` (App setting below; never a guest), whether the page's settings matcher may run (`matcher`: true for every
 signed-in caller who is not a guest, whatever the switch), and how long an element stays locked while it works (15 s).
-It names nothing about the agent. The Ask tab shows when either is true; with both false (a guest) or no answer, the
-page has no Ask tab and looks exactly as before.
+It names nothing about the agent. The message box shows when either is true; with both false (a guest) or no answer,
+the page has the options alone.
 
 ## The settings matcher (`designer-matcher.js`)
 
@@ -66,8 +73,8 @@ The person's words come first; the page's description of the element (its option
 draft's current value, the theme it inherits, its container, the other elements and the last three changes) follows
 under the app's `[Untrusted page context selected by user]` marker, cut to 8000 characters, the options first.
 Each clicked element has its own hidden session, made on its first Send; a session the server erased (404 or 410) is
-replaced once. One request runs at a time. While it runs, that element's options, the Content board and the canvas
-part are locked, with Cancel and edit, until the answer or `unlock_seconds`. Leaving the page or switching agents
+replaced once. One request runs at a time. While it runs, that element's options, its Content and the canvas
+part are locked, and Send is Stop, until the answer or `unlock_seconds`. Leaving the page or switching agents
 stops the run; going offline unlocks the element and stops it once back online.
 
 A proposal arrives while its run is still finishing. A follow-up or chip to the same session therefore waits, with
@@ -79,14 +86,14 @@ then the page says it could not confirm the request was sent, keeps the text and
 sent again: the first new run in the session is taken as its answer.
 
 A result enters the draft as one Undo step. Undo puts back only values still as the request set them. If the person
-changed a value the result also changes, the result waits ("Designer's change is ready", Apply or Dismiss). Removed
+changed a value the result also changes, the result waits ("Ready: …", Apply or Dismiss). Removed
 buttons are listed by the server's own rule (`controls::placed`); the cases in
 `crates/modules/chat/src/removed-controls.cases.json` are run by both sides (the page reads its own copy beside it; a Rust test keeps the two the same).
 
 **Make with AI** stands beside Upload wherever the Chat designer offers the agent's images, while there is a Designer. It
-opens the Ask tab for a picture ("Making a picture", with what it is for already typed) and sends nothing by itself.
+readies the message box for a picture ("Describe the picture", with what it is for already typed) and sends nothing by itself.
 The picture has a session of its own, with the task `picture`; "Change the look instead" goes back to the element's
-own. The avatar picker under Identity has no Ask tab, so it does not offer it.
+own. The avatar picker under Identity has no such message box, so it does not offer it.
 
 ## Merging a proposal
 
@@ -203,7 +210,7 @@ the administrator included, cannot read the session.
   unreadable, broken off or not sure: the message itself can cause that, so it stays counted.
   The review's record (`manager_review:<id>`, `manager_pending:<session>`) belongs to the hidden session and is erased
   with it after 24 hours. The judge uses the Message review job of the agent owner's models (its decision model, then its text model); a review that does not name the person is refused (`review_scope`). `review_staff` false spares the
-  owner and members added by hand; everyone else is reviewed. The Ask tab waits on a held message (`review_id`), then
+  owner and members added by hand; everyone else is reviewed. The page waits on a held message (`review_id`), then
   watches the accepted run, or shows a plain line when it is rejected and keeps the typed text when the review fails.
   Cancel and leaving the page send the cancel of the id the run would take (`POST /runs/{review_id}/cancel`): while
   the message is held, that withdraws the review (`withdraw_manager_review`, status `cancelled`, no run ever starts);
@@ -305,7 +312,7 @@ also raises no notification, push, unread count or sound: `stage_notification` a
 The setup it is made with; an administrator may change it afterwards (except opening its access):
 
 - **Access** (Members and access): private by its id, share link off, conversations private. Its
-  only member is its owner. Who may use it from the Ask tab is checked by `live_access` (docs above).
+  only member is its owner. Who may use it from the Chat designer is checked by `live_access` (docs above).
 - **Refusals**: a session request refused for being off, a guest, not managing the designed agent, or not being let
   in logs which check refused (`Designer session refused`, `check=…`), never who asked or what they wrote. Reading the
   Designer's tool list is only for a log line: when it fails the session is still made.

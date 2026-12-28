@@ -220,6 +220,7 @@
       "items": [
        "attach",
        "mode",
+       "browser",
        "models",
        "details",
        "context-summary",
@@ -304,6 +305,7 @@
       "items": [
        "attach",
        "mode",
+       "browser",
        "models",
        "details",
        "context-summary",

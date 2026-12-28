@@ -239,7 +239,8 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
      *  `refusal()` answers `{text, link: {label, href}}` while that level cannot be edited, else null. */
     setLevel(next) { level = next || null; paint(); },
     /** Lifts the pill over a sheet at the window's foot, or puts it back in the page. */
-    raise(on) {
+    raise(on, right = 0) {
+      el.style.setProperty('--save-pill-right', right + 'px');
       if (gone || on === el.classList.contains('is-raised')) return;
       open?.popover.close();
       el.classList.toggle('is-raised', on);

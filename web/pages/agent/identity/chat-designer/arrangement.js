@@ -11,7 +11,9 @@ import {HEADER_KEPT, PROFILES, STAGES, cellPath, layoutCells, layoutLayer, keepO
 
 const STAGE_IDS = STAGES.map(([id]) => id);
 const CORNERS = [['top_left', 'Top left'], ['top_right', 'Top right'], ['bottom_left', 'Bottom left'], ['bottom_right', 'Bottom right']];
-const CORNER_ICONS = {sessions: 'list', new_session: 'plus', element_pickup: 'crosshair', open_all: 'maximize-2', close_all: 'minimize-2'};
+const CORNER_ICONS = {sessions: 'list', new_session: 'plus', element_pickup: 'crosshair', open_all: 'maximize-2', close_all: 'x'};
+/** What a corner button says on hover and to a screen reader. */
+const CORNER_TIPS = {sessions: 'Show sessions', new_session: 'New session', element_pickup: 'Point at an element', open_all: 'Open all', close_all: 'Close all'};
 const LISTS = [
   {key: 'options', group: 'chat', area: 'options', title: 'Chat options', component: 'controls', path: ['controls', 'chat-options', 'items']},
   {key: 'mine', group: 'mine', area: 'mine', title: 'Buttons under your messages', component: 'gutters', path: ['gutters', 'user', 'order']},
@@ -88,8 +90,9 @@ export function warehouse(all, catalogue, group) {
 
 /** Puts `id` in place `to` at `index` (else last), out of any other place of its group; `to` null is
  *  the warehouse. A control that leaves the message box leaves its three stages, and one that enters
- *  it enters each stage's same place. Returns false when the place is full or can't hold it. */
-export function move(draft, state, {view, stage}, id, group, to, index = -1) {
+ *  it enters each stage's same place. `only` writes to the viewed layout alone. Returns false when the place is full or can't hold it. */
+export function move(draft, state, {view, stage, only = false}, id, group, to, index = -1) {
+  state = {...state, only};
   const all = places(state.effective, view, stage);
   const target = to && all.find(place => place.key === to);
   if (to && (!target || !accepts(target, id, group))) return false;
@@ -116,7 +119,7 @@ export function move(draft, state, {view, stage}, id, group, to, index = -1) {
 }
 const insert = (list, id, index) => { list.splice(index < 0 || index > list.length ? list.length : index, 0, id); return list; };
 
-function write(draft, {effective, inherited}, view, stage, place, ids) {
+function write(draft, {effective, inherited, only}, view, stage, place, ids) {
   if (place.corner) {
     const path = ['launcher', 'corner_buttons', place.corner];
     const layer = layoutLayer(draft, inherited, 'widget.launcher', view, path);
@@ -124,19 +127,20 @@ function write(draft, {effective, inherited}, view, stage, place, ids) {
     if (!ids.length) return;
     setAt(draft, ['widget.launcher', layer, ...path, 'type'], ids[0]);
     setAt(draft, ['widget.launcher', layer, ...path, 'icon'], CORNER_ICONS[ids[0]] || 'circle');
+    setAt(draft, ['widget.launcher', layer, ...path, 'tooltip'], CORNER_TIPS[ids[0]] || '');
     return;
   }
   if (place.component === 'header' || place.component === 'composer') {
-    writeLayout(draft, effective, inherited, {component: place.component, view, stage}, [place.cell], new Map([[place.cell.key, ids]]));
+    writeLayout(draft, effective, inherited, {component: place.component, view, stage, only}, [place.cell], new Map([[place.cell.key, ids]]));
     // The header's rows are one list: the next write of this move must see this one. A copy, because
     // an untouched layout is the app's own object, which has to stay as the app has it.
     if (place.component === 'header') {
-      const rows = getAt(draft, ['header', layoutLayer(draft, inherited, 'header', view, ['rows']), 'rows']);
+      const rows = getAt(draft, ['header', layoutLayer(draft, inherited, 'header', view, ['rows'], only), 'rows']);
       effective.components.header = {...effective.components.header, [view]: {...effective.components.header[view], rows}};
     }
     return;
   }
-  const layer = layoutLayer(draft, inherited, place.component, view, place.path);
+  const layer = layoutLayer(draft, inherited, place.component, view, place.path, only);
   if (layer === 'common') keepOwn(draft, effective, inherited, place.component, place.path);
   setAt(draft, [place.component, layer, ...place.path], ids);
 }
@@ -188,13 +192,16 @@ const sorted = value => (value && typeof value === 'object' && !Array.isArray(va
  * agent made itself (one that none of `styles` has) stays, and so do the website chat's layout and size. */
 export function pickStyle(overlay, from, styles = []) {
   let next = withWidgetLayout(overlay, from);
-  for (const places of ARRANGED) {
-    const placed = tree => JSON.stringify(sorted(withPlaces({}, tree, places)));
-    const mine = placed(from);
-    if (mine !== placed({}) && !styles.some(style => placed(style) === mine)) next = withPlaces(next, from, places);
-  }
+  for (const places of ARRANGED) if (arrangedHere(from, styles, places)) next = withPlaces(next, from, places);
   return next;
 }
+const placedAs = (tree, places) => JSON.stringify(sorted(withPlaces({}, tree, places)));
+const arrangedHere = (from, styles, places) => {
+  const mine = placedAs(from, places);
+  return mine !== placedAs({}, places) && !styles.some(style => placedAs(style, places) === mine);
+};
+/** Whether the agent arranged any controls itself, in a way none of `styles` does. */
+export const ownArrangement = (from, styles = []) => ARRANGED.some(places => arrangedHere(from, styles, places));
 
 // ---------------------------------------------------------------- levels
 

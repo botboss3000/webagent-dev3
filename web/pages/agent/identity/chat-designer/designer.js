@@ -1,20 +1,20 @@
 'use strict';
 
 // Identity → Chat designer: the agent's chat look, edited by clicking the chat itself. A sample
-// chat (chat/preview, the real chat on a fixed conversation) sits beside a Theme panel; a click on
-// any part of it (card, header and its buttons, bubbles, message box, field and buttons, chips,
-// panels, the widget's launcher and window) opens a pop-up with every option that part has
-// (designer-model.js lists them from the app files and the server's rules). On a phone the pop-up
-// is the app's shared shelf (components/shelf) from the bottom edge: it slides up to open and down
-// to close, and a swipe on its handle moves it between a low height (the sample stays
+// chat (chat/preview, the real chat on a fixed conversation) sits beside the options, which are the
+// whole chat's while nothing is picked. A click on any part of it (card, header and its buttons, bubbles, message box, field and buttons, chips,
+// panels, the widget's launcher and window) shows every option that part has
+// (designer-model.js lists them from the app files and the server's rules). On a phone the options
+// are the app's shared shelf (components/shelf) from the bottom edge, closed to its handle until
+// the person opens it, and a swipe on its handle moves it between a low height (the sample stays
 // in view above it) and a tall one, or closes. Above the sample, the chat style templates (the ones
 // Identity → Profile offers, web/pages/new-agent/templates/) each replace the whole draft in one pick.
-// Each pop-up starts with the part's templates: App look (none of this agent's own values), then
+// Each part's options start with the part's templates: App look (none of this agent's own values), then
 // each chat style template and each look in config/web/looks.json that paints it, cut to the part.
 //
 // Each option shows one row per value: Common (and the layouts that follow it) and, once a layout
 // is ticked, that layout's own row. Every edit goes into a draft that redraws the sample; the save
-// shelf sends the draft as one merge patch to the agent's `web` overlay (PATCH /agents/{id}/
+// pill sends the draft as one merge patch to the agent's `web` overlay (PATCH /agents/{id}/
 // chat-config/web) with the revision the page loaded, and a 409 keeps the draft and offers Reload.
 
 import { brand } from '../../../../shared-assets/brand/brand.js';
@@ -22,22 +22,24 @@ import {confirmDialog} from '../../../../components/confirm-dialog/confirm-dialo
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
 import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, redraft, setAt} from '../../../../components/appearance/appearance-model.js';
 import {mountSavePill} from '../../../../components/save-pill/save-pill.js';
-import {levelRefusal} from '../../visitor-level.js';
 import {createShelf} from '../../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../../components/vibrate/vibrate.js';
-import {draftFiles, lookOf} from '../appearance.js';
+import {draftFiles} from '../appearance.js';
 import {imageLibrary, imagePicker, imageThumb} from '../../../../components/image-picker/image-picker.js';
 import {MAX_LAYERS} from '../../../../chat/widget/launcher-look.js';
 import {ART_FIELDS, COLOUR_TONES, PARTS, PROFILES, PROFILE_TITLES, colourChoice, freeValue, parseList, parseRadius, parseSpaces, partOf, partOptions,
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, HEADER_KEPT, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
-import {createContentBoard} from './content-board.js';
+import {createConfigList, createSelectRow, createToggleRow} from '../../../../components/config-rows/config-rows.js';
+import {drawScreen} from './designer-screens.js';
 import {createAsk} from './designer-ask.js';
 import {matchRequest} from './designer-matcher.js';
 import {csrf} from '../../../../shell/api.js';
-import {dropArrangement, lookOnly, pickStyle, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
+import {makeCarousel} from '../../../../components/carousel/carousel.js';
+import {accepts, dropArrangement, isFixed, levelHas, lookOnly, move, ownArrangement, pickStyle, places, setLevel, step, warehouse, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
+import {levelRefusal} from '../../visitor-level.js';
 import {LAYOUT_SAVED} from '../widget-layout.js';
 
 const CSS = new URL('./designer.css', import.meta.url).href;
@@ -46,16 +48,23 @@ const PILL_CSS = '/web/components/save-pill/save-pill.css';
 const SLIDE_CSS = '/web/components/shelf/shelf.css';
 const WINDOW_CSS = new URL('../../../../chat/widget/window.css', import.meta.url).href;
 const VIEWS = [['desktop', 'Desktop'], ['mobile', 'Phone'], ['widget', 'Widget']];
+// What opens over the chat, and the box that shows it open in the sample.
+const SCREENS = [['sessions', 'Show session list'], ['options', 'Show chat options']];
 const COMPONENT_TITLES = {frame: 'Chat card', theme: 'Theme', appearance: 'Appearance', header: 'Header', 'bubble.user': 'Your messages',
   'bubble.agent': 'Agent messages', composer: 'Message box', controls: 'Message box controls', chips: 'Chips',
   'widget.window': 'Widget window', 'widget.launcher': 'Widget launcher', styles: 'Style'};
 // The parts the drop-down over the sample offers, for keyboards and for parts that are hard to hit.
-const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'session-title'], ['bubble-agent', ''], ['bubble-user', ''],
-  ['panels', ''], ['chips', ''], ['composer', ''], ['field', ''], ['composer-control', 'send'], ['launcher', ''], ['window', '']];
-const sheet = () => window.matchMedia('(max-width: 800px)').matches;
-// The footer and the header have two modes: Design (their look) and Content (which control sits where).
+const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'session-title'], ['sessions', ''], ['bubble-agent', ''], ['bubble-user', ''],
+  ['panels', ''], ['chips', ''], ['composer', ''], ['field', ''], ['composer-control', 'send'], ['options', ''], ['launcher', ''], ['window', '']];
+const PLACE_NAMES = {header: 'the header', composer: 'the message box', options: 'Chat options'};
+const phone = () => window.matchMedia('(max-width: 800px)').matches;
+const BESIDE = 676; // the sample's and the options' least widths with the gap (designer.css .cd-layout)
+// These parts have two modes: Design (their look) and Content (which controls they have). The footer's and the
+// header's Content is a grid in the sample; the others' is a list in the panel. The session list has only Content.
 const LAYOUT_PARTS = new Set(['composer', 'header']);
+const CONTENT_AREAS = {'bubble-user': 'mine', 'bubble-agent': 'replies', launcher: 'launcher', sessions: 'sessions', options: 'options'};
 const BAR_NAMES = {composer: 'footer', header: 'header'};
+const MODE_NAMES = {...BAR_NAMES, 'bubble-user': 'messages', 'bubble-agent': 'messages', launcher: 'launcher', options: 'panel'};
 const componentOf = part => (part === 'header' ? 'header' : 'composer');
 // The part that sets one control's look: the message field and the progress note have their own.
 const controlPart = (component, id) => (component === 'header' ? {part: 'header-control', sub: id}
@@ -87,11 +96,9 @@ const describe = value => {
   return String(value);
 };
 
-export function renderChatDesigner(stage, request, {agentId, canManage, levels = null, identity = () => null, designer = null}) {
+export function renderChatDesigner(stage, request, {agentId, canManage, levels = null, identity = () => null, designer = null, composerAgent = ''}) {
   const {body} = createSubpage(stage, {id: 'chat-designer', title: 'Chat designer'});
   body.dataset.chatDesigner = agentId;
-  body.append(node('p', 'ac-hint', 'Click any part of the sample chat to change how it looks. The Theme sets the look every part '
-    + 'starts from. Each option starts as one Common value; tick Desktop, Mobile or Widget to give that layout its own.'));
   if (!canManage) { body.append(node('p', 'ac-hint', 'Only people who manage this agent can change its chats.')); return; }
   linkCss(CSS);
   linkCss(PILL_CSS);
@@ -111,38 +118,37 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   warnings.setAttribute('aria-label', 'Contrast warnings');
   warnings.hidden = true;
   const layout = node('div', 'cd-layout');
-  const themePanel = node('aside', 'cd-theme');
-  themePanel.setAttribute('aria-label', 'Theme');
+  // The options are a sheet from the bottom on a phone, and wherever the page's column is too narrow for them beside the sample.
+  const sheet = () => phone() || (layout.clientWidth > 0 && layout.clientWidth < BESIDE);
+  // Beside the sample: the options panel, for the picked part or, with nothing picked, the whole chat.
+  const side = node('aside', 'cd-options-column');
+  side.setAttribute('aria-label', 'Options');
   const preview = node('section', 'cd-preview');
   preview.setAttribute('aria-label', 'Sample chat');
-  layout.append(preview, themePanel);
-  // The whole-chat templates (the ones Identity → Profile offers): one pick replaces the draft.
-  const templateBar = node('section', 'cd-chat-templates');
-  templateBar.setAttribute('aria-label', 'Chat style template');
-  // The ready-made control setups, beside the styles: which controls there are and who has them.
-  const setupBar = node('section', 'cd-chat-templates cd-setups');
-  setupBar.setAttribute('aria-label', 'Controls setup');
-  setupBar.hidden = true;
-  body.append(banner, status, templateBar, setupBar, layout, warnings);
+  layout.append(preview, side);
+  body.append(banner, status, layout, warnings);
 
   let web = null; // the saved document: overlay, inherited, effective, revision
   let draft = {}; // the overlay as edited here
   let catalogue = null; // config/web/chat-controls.json
   let rights = null; // the saved `controls` document
   let rightsDraft = {}; // its overlay as edited here: {setup, who}
-  let mode = 'design';
-  const ladder = levels?.order?.length ? levels.order : ['operator', 'member', 'visitor'];
-  let level = ladder[0];
   const setupOf = () => rightsDraft.setup || rights?.base || 'standard';
   // The app's values with the chosen setup's own arrangement under the agent's.
   const settle = () => { web.inherited = withArrange(web.app, catalogue?.setups?.[setupOf()]?.arrange); };
+  // The member level being edited: the top one places the controls, a lower one shows or hides them for itself.
+  const ladder = levels?.order?.length ? levels.order : ['operator', 'member', 'visitor'];
+  let level = ladder[0];
+  const isTop = () => level === ladder[0];
+  const record = () => ({setup: setupOf(), who: {...(rightsDraft.who || {})}});
+  const hasControl = key => !rights || levelHas(catalogue, record(), ladder, level, key);
   let effective = null; // the draft resolved over the app's values
   let looks = [];
   let chatTemplates = []; // web/pages/new-agent/templates: {id, name, description, overlay}
-  let startedFrom = ''; // the template the draft was last set from, for the Custom note
+  let startedFrom = ''; // the template the draft was last set from, named while the draft differs from it
   // Every key a template or a look sets is an option, so a part can be built to any of them.
   const extras = () => [...chatTemplates.map(template => template.overlay), ...looks.map(look => look.patch)];
-  let view = sheet() ? 'mobile' : 'desktop';
+  let view = phone() ? 'mobile' : 'desktop';
   const memory = new Map(); // option id → the layout rows the person split (designer-model.rowsOf)
 
   // ---- the draft
@@ -159,9 +165,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     pill.set({changes: [...rightsChanges, ...diffPaths(web.overlay, draft).map(path => ({label: titled(path),
       undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }}))]});
     drawTemplates();
-    drawSetups();
-    if (mode === 'content') content.draw();
-    if (redraw) { drawTheme(); popover.refresh(); } else popover.marks();
+    drawPresets();
+    if (redraw) popover.refresh(); else popover.marks();
     popover.settle();
     schedulePreview();
   }
@@ -190,8 +195,9 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       }
     },
   });
-  // The Ask tab: requests to the app's Designer agent, laid over this draft (designer-ask.js).
-  const ask = createAsk({request, agentId, parts: PARTS,
+  const isCard = part => part === 'frame' || part === 'window';
+  // The message box by the click: requests to the app's Designer agent, laid over this draft (designer-ask.js).
+  const ask = createAsk({request, agentId, composerAgent, parts: PARTS,
     draft: () => draft,
     setDraft(next) { draft = next; memory.clear(); changed(); },
     files(overlay) {
@@ -207,12 +213,16 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     unlockSeconds: () => askInfo?.unlock_seconds,
     about: (part, sub) => askAbout(part, sub),
     // The settings matcher reads the same options Options shows, valued as the sample shows them (Common layer).
-    match: (part, sub, text) => matchRequest(text, {part, sub, groups: partOptions(part, web.inherited, sub, extras()),
-      now: option => getAt(effective?.components?.[option.component]?.common || {}, option.path)}),
+    match(part, sub, text) {
+      const find = groups => matchRequest(text, {part, sub, groups, now: option => getAt(effective?.components?.[option.component]?.common || {}, option.path)});
+      const found = find(partOptions(part, web.inherited, sub, extras()));
+      // The card's panel also holds the whole chat's options: what no card option answers is looked for there.
+      return isCard(part) && found.kind === 'hand_over' && found.reason === 'no candidate' ? find(themeOptions(web.inherited, extras())) : found;
+    },
     designer: () => askInfo?.available === true,
   });
-  // GET /designer: {available, matcher, unlock_seconds}. The Ask tab shows when either the Designer takes requests or
-  // the page's matcher may run (every signed-in non-guest); without both there is no Ask tab.
+  // GET /designer: {available, matcher, unlock_seconds}. The message box shows when either the Designer takes requests or
+  // the page's matcher may run (every signed-in non-guest); without both there is none.
   let askInfo = null;
   Promise.resolve(designer).then(info => { askInfo = info?.available || info?.matcher ? info : null; if (askInfo) popover.refresh(); }, () => {});
   // What the Designer is told about the clicked element, from the draft on screen (design decision 13).
@@ -278,7 +288,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
           ? 'Common' + (row.layers.length ? ' · ' + row.layers.map(layer => PROFILE_TITLES[layer]).join(', ') : ' · no layout uses it now')
           : row.layers.map(layer => PROFILE_TITLES[layer]).join(', ')));
       }
-      const commit = value => { setRowValue(option, row, value, draft); changed({redraw: false}); rerender(); drawThemeLater(); };
+      const commit = value => { setRowValue(option, row, value, draft); changed({redraw: false}); rerender(); };
       const live = value => { setRowValue(option, row, value, draft); changed({redraw: false}); };
       const control = node('div', 'cd-control');
       control.append(...controlFor(option, row, commit, live));
@@ -313,7 +323,6 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         memory.set(option.id, tick(option, rows, index, layer, input.checked, draft, effective));
         changed({redraw: false});
         rerender();
-        drawThemeLater();
       });
       label.append(input, node('span', 'cd-tick-mark'));
       box.append(label);
@@ -516,7 +525,6 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     play.dataset.tryMessage = '';
     actions.append(play);
     wrap.append(actions);
-    if (!layers.length) wrap.prepend(node('p', 'ac-hint', 'Draw the button from up to ' + MAX_LAYERS + ' pictures laid over each other instead of its icon. Each can move by itself, follow the pointer and react to a new message. The templates above show ready-made ones.'));
     return wrap;
   }
 
@@ -578,71 +586,74 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     }
   }
 
-  // ---- the Theme panel: recipes, then the whole-chat values every part inherits
-  let themeTimer = 0;
-  const drawThemeLater = () => { clearTimeout(themeTimer); themeTimer = setTimeout(drawTheme, 0); };
-  function drawTheme() {
-    if (!web) return;
-    const open = new Set([...themePanel.querySelectorAll('details[open]')].map(item => item.dataset.group));
-    themePanel.replaceChildren(node('h3', 'cd-heading', 'Theme'),
-      node('p', 'ac-hint', 'Pick a recipe to start from, then adjust it. Every part inherits these; click a part to fine-tune it.'));
-    const recipes = node('div', 'cd-recipes');
-    recipes.setAttribute('role', 'radiogroup');
-    recipes.setAttribute('aria-label', 'Recipes');
-    const current = lookOf(draft, looks);
-    for (const look of [{id: 'default', label: 'Default', description: 'The app’s own look, with nothing of this agent’s.'}, ...looks]) {
-      const tile = button('', () => {
-        draft = look.id === 'default' ? {} : mergeLook(structuredClone(draft), look.patch);
-        memory.clear();
-        changed();
-      }, 'cd-recipe');
-      tile.setAttribute('role', 'radio');
-      tile.setAttribute('aria-checked', String(current === look.id));
-      tile.dataset.look = look.id;
-      tile.append(node('span', 'cd-recipe-name', look.label || titleOf(look.id)), node('span', 'cd-recipe-text', look.description || ''));
-      recipes.append(tile);
-    }
-    if (current === 'custom') recipes.append(node('p', 'ac-hint cd-recipe-custom', 'Custom: your changes don’t match one recipe.'));
-    themePanel.append(recipes);
-    for (const group of themeOptions(web.inherited, extras())) {
-      const section = node('details', 'cd-group');
-      section.dataset.group = group.title;
-      section.open = open.size ? open.has(group.title) : !group.more;
-      section.append(node('summary', 'cd-group-title', group.title));
-      groupBody(group, section);
-      themePanel.append(section);
-    }
-  }
-  // A recipe's patch laid over the draft, path by path (as the server's look save does).
-  function mergeLook(target, patch) {
-    for (const path of diffPaths({}, patch)) setAt(target, path, getAt(patch, path));
-    return target;
-  }
-
-  // ---- Design or Content, for the whole chat
-  const modes = node('div', 'cd-views cd-whole-modes');
-  modes.setAttribute('role', 'radiogroup');
-  modes.setAttribute('aria-label', 'What to edit');
-  for (const [id, label] of [['design', 'Design'], ['content', 'Content']]) {
-    const item = button(label, () => setMode(id), 'cd-view');
-    item.dataset.mode = id;
-    item.setAttribute('role', 'radio');
-    item.setAttribute('aria-checked', String(id === mode));
-    modes.append(item);
-  }
-  modes.hidden = true;
-
   // ---- the sample chat
   const toolbar = node('div', 'cd-toolbar');
   const views = node('div', 'cd-views');
   views.setAttribute('role', 'radiogroup');
   views.setAttribute('aria-label', 'Layout');
   const viewButtons = VIEWS.map(([id, label]) => {
-    const item = button(label, () => { view = id; paintViews(); popover.close(); if (mode === 'content') content.draw(); else schedulePreview(0); }, 'cd-view');
+    const item = button(label, () => { view = id; paintViews(); popover.close(); if (screen) pendingPick = {part: screen, sub: ''}; schedulePreview(0); }, 'cd-view');
     item.dataset.view = id;
     item.setAttribute('role', 'radio');
     return item;
   });
+  // What the chat opens over itself, shown open in the sample while its box is ticked: one at a time.
+  let screen = '';
+  const screenTicks = SCREENS.map(([id, label]) => {
+    const tick = node('label', 'cd-screen-tick');
+    const input = node('input');
+    input.type = 'checkbox';
+    input.dataset.screen = id;
+    input.disabled = true; // until the controls document has loaded
+    input.addEventListener('click', event => requestTouchVibration(event));
+    input.addEventListener('change', () => {
+      if (input.checked) { pickFromList(id, ''); return; }
+      showScreen('');
+      popover.close();
+    });
+    tick.append(input, node('span', '', label));
+    return tick;
+  });
+  function showScreen(id) {
+    screen = id;
+    for (const tick of screenTicks) tick.firstChild.checked = tick.firstChild.dataset.screen === id;
+    paintScreen();
+  }
+  function paintScreen() {
+    const old = host.querySelector('.cd-screen');
+    const surface = host.querySelector('.chat-surface');
+    const top = old?.querySelector('[data-screen-scroll]')?.scrollTop || 0;
+    old?.remove();
+    if (!screen || !rights || !surface) return;
+    const shown = Object.fromEntries(places(effective, view, 'idle').filter(place => ['menu', 'swipe', 'options'].includes(place.key))
+      .map(place => [place.key, place.ids.filter(id => hasControl(place.group + '.' + id))
+        .map(id => ({id, title: catalogue.controls[place.group]?.[id]?.title || titleOf(id)}))]));
+    const sheetUp = view === 'mobile' && getAt(effective.components.controls?.[view], ['controls', 'chat-options', 'phone_surface']) !== 'popover';
+    const next = drawScreen(screen, {shown, agent: meta(), sheet: sheetUp});
+    surface.append(next);
+    window.lucide?.createIcons?.();
+    if (screen === 'options' && !sheetUp) {
+      // Over its button, as the chat opens it; with no button there, over the message box.
+      const box = surface.getBoundingClientRect();
+      const from = [...surface.querySelectorAll('[data-composer-control="chat-options"], footer.composer')].find(item => item.getClientRects().length)?.getBoundingClientRect();
+      const panel = next.querySelector('.popover');
+      panel.style.left = Math.max(12, Math.min((from?.left ?? box.left) - box.left, box.width - panel.offsetWidth - 12)) + 'px';
+      const bottom = Math.max(12, box.bottom - (from?.top ?? box.bottom) + 8);
+      panel.style.bottom = bottom + 'px';
+      panel.style.maxHeight = `calc(100% - ${bottom + 12}px)`; // the sample's height changes as the phone's sheet moves
+    }
+    const scroller = next.querySelector('[data-screen-scroll]');
+    if (scroller) scroller.scrollTop = top;
+  }
+  // The part a press on the open list or panel picks: one of its actions, or all of it.
+  const onScreen = target => {
+    const area = screen && target.closest?.('.cd-screen');
+    if (!area) return null;
+    const item = target.closest('[data-screen-item]');
+    if (item) return {part: screen, sub: item.dataset.screenItem, element: item};
+    const element = target.closest('[data-screen-body]');
+    return element ? {part: screen, sub: '', element} : {part: '', sub: '', element: null};
+  };
   const paintViews = () => {
     for (const item of viewButtons) item.setAttribute('aria-checked', String(item.dataset.view === view));
     canvas.dataset.view = view;
@@ -651,17 +662,57 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   // A drop-down of the parts: picking one brings it into view, lights it and opens its options,
   // as a press on it in the sample would.
   const partLabel = (part, sub) => PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
-  const partPicker = node('select', 'ac-input ac-input-sm cd-select cd-part-select');
-  partPicker.setAttribute('aria-label', 'Pick a part of the chat');
-  partPicker.append(new Option('Pick a part…', ''));
-  for (const [part, sub] of PART_LIST) partPicker.append(new Option(partLabel(part, sub), part + '|' + sub));
+  const pickers = createConfigList(toolbar, {label: 'Template, controls and component'});
+  // The whole-chat templates (the ones Identity → Profile offers): one pick replaces the draft.
+  const templateChoices = () => [{id: 'default', name: `${brand.name} default`, overlay: {}}, ...chatTemplates];
+  const templatePicker = createSelectRow(pickers, {title: 'Start with template'}).control;
+  templatePicker.classList.add('cd-template-select');
+  templatePicker.addEventListener('change', () => {
+    const template = templateChoices().find(item => item.id === templatePicker.value);
+    if (!template) return;
+    // A style brings its own layout; controls this agent arranged itself stay where they are.
+    draft = pickStyle(template.overlay, draft, chatTemplates.map(item => item.overlay));
+    startedFrom = template.id;
+    memory.clear();
+    changed();
+  });
+  // The ready-made control setups: which controls there are and who has them.
+  const presetRow = createSelectRow(pickers, {title: 'Start with controls preset'});
+  const presetPicker = presetRow.control;
+  presetPicker.classList.add('cd-preset-select');
+  presetRow.row.hidden = true;
+  presetPicker.addEventListener('change', async () => {
+    const id = presetPicker.value;
+    const setup = catalogue.setups[id];
+    if (!setup) return;
+    const placed = Object.keys(rightsDraft.who || {}).length || JSON.stringify(dropArrangement(draft)) !== JSON.stringify(draft);
+    if (placed && !await confirmDialog({title: 'Use “' + setup.title + '”?', text: 'It replaces where this agent’s controls sit and who sees them. The style stays.', approveLabel: 'Use preset'})) {
+      drawPresets();
+      return;
+    }
+    rightsDraft = {setup: id};
+    draft = dropArrangement(draft);
+    memory.clear();
+    changed();
+  });
+  const partRow = createSelectRow(pickers, {title: 'Select a component',
+    options: [['', 'Whole chat'], ...PART_LIST.map(([part, sub]) => [part + '|' + sub, partLabel(part, sub)])]});
+  const partPicker = partRow.control;
+  partPicker.classList.add('cd-part-select');
   partPicker.addEventListener('change', () => {
-    if (!partPicker.value) return;
+    if (!partPicker.value) { popover.close(); return; }
     const [part, sub] = partPicker.value.split('|');
     pickFromList(part, sub);
   });
-  const clickTip = node('span', 'ac-hint cd-tip', 'Or click any part of the chat.');
-  toolbar.append(modes, views, partPicker, clickTip);
+  const tops = node('div', 'cd-tops');
+  const screenBox = node('div', 'cd-screen-ticks');
+  screenBox.setAttribute('role', 'group');
+  screenBox.setAttribute('aria-label', 'Show open in the sample');
+  screenBox.append(...screenTicks);
+  tops.append(views, screenBox);
+  toolbar.prepend(tops);
+  const sessionsOption = [...partPicker.options].find(option => option.value === 'sessions|');
+  sessionsOption.remove(); // back once the controls document has loaded
   const canvas = node('div', 'cd-canvas');
   const device = node('div', 'cd-device');
   device.dataset.designerFrame = '';
@@ -710,6 +761,11 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       case 'composer': return host.querySelector('footer.composer');
       case 'field': return host.querySelector('footer.composer [data-composer-control="input"]');
       case 'composer-control': return host.querySelector(`footer.composer [data-composer-control="${sub}"]`);
+      case 'sessions':
+      case 'options': {
+        const area = screen === part ? host.querySelector('.cd-screen') : null;
+        return area && ((sub && area.querySelector(`[data-screen-item="${sub}"]`)) || area.querySelector('[data-screen-body]'));
+      }
       default: return null;
     }
   }
@@ -717,6 +773,10 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   // and opens the part once the sample has drawn.
   let pendingPick = null;
   function pickFromList(part, sub) {
+    pendingPick = null; // a newer pick wins over one that waits for the sample
+    // The session list and Chat options open over the sample; every other part is under them.
+    const needs = SCREENS.some(([id]) => id === part) ? part : '';
+    if (needs !== screen) showScreen(needs);
     if ((part === 'window' || part === 'launcher') && view !== 'widget') {
       view = 'widget';
       paintViews();
@@ -730,7 +790,8 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     // (a phone's sheet brings the sample up itself).
     if (element && !sheet()) {
       const scroller = pageScroller();
-      const box = element.getBoundingClientRect();
+      // What opens over the chat is shown with the whole sample, so the composer has room under it.
+      const box = (needs ? device : element).getBoundingClientRect();
       const view = scroller === document.scrollingElement ? {top: 0, bottom: window.innerHeight} : scroller.getBoundingClientRect();
       // The save pill floats over the end of the page.
       const end = Math.min(view.bottom, window.innerHeight - pill.room());
@@ -739,6 +800,13 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     popover.open({part, sub, element, listed: true}, (element || partPicker).getBoundingClientRect());
   }
   paintViews();
+
+  // Whether a point is on the sample chat: its card, or the widget's launcher with its bubbles. The room beside and
+  // under them belongs to no part.
+  const onSample = (x, y) => [host.querySelector('.chat-surface') || device, ...launcherSlot.querySelectorAll('*')].some(item => {
+    const box = item.getBoundingClientRect();
+    return box.width > 0 && x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
+  });
 
   // Every press inside the sample picks a part instead of working the chat; scrolling still works.
   const inside = target => canvas.contains(target) && !board.contains(target);
@@ -772,16 +840,22 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     event.preventDefault();
     event.stopPropagation();
     if (gestured || event.target.closest?.('.cd-edge')) return;
-    requestTouchVibration(event);
     const keyed = event.detail === 0;
-    const found = wholeFirst((keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device});
+    if (!keyed && !onSample(event.clientX, event.clientY)) { popover.close(); return; } // a click away
+    requestTouchVibration(event);
+    const over = onScreen(event.target);
+    if (over && !over.part) { popover.close(); return; } // the dimmed chat behind it
+    const found = over || wholeFirst((keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device});
     const at = keyed ? (found.element || event.target).getBoundingClientRect() : {left: event.clientX, right: event.clientX, top: event.clientY, bottom: event.clientY};
+    // A second press on the picked part lets it go.
+    if (popover.holds(found)) { popover.close(); return; }
     popover.open(found, at);
   }, {capture: true});
   canvas.addEventListener('pointermove', event => {
     if (event.pointerType !== 'mouse' || gesture) return;
     if (board.contains(event.target) || event.target.closest?.('.cd-edge') || edgeGesture) { hover.hidden = true; return; }
-    const found = wholeFirst(partAt(canvas, event.clientX, event.clientY, event.target));
+    const over = onScreen(event.target);
+    const found = over || !onSample(event.clientX, event.clientY) ? over : wholeFirst(partAt(canvas, event.clientX, event.clientY, event.target));
     outline(hover, found?.element);
   });
   // The footer and the header are full of controls, so the first press anywhere in one picks it
@@ -911,7 +985,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   tip.setAttribute('aria-live', 'polite');
   canvas.append(tip);
   function gestureOptions(part, sub) {
-    if (!web || !part || !PARTS[part]) return {margin: null, padding: null, size: []};
+    if (!web || !part || !PARTS[part] || SCREENS.some(([id]) => id === part)) return {margin: null, padding: null, size: []};
     const options = partOptions(part, web.inherited, sub, extras()).flatMap(group => group.options);
     const numeric = option => option.spec.kind === 'number';
     const margin = options.find(option => option.path.at(-1) === 'margin_px' && option.spec.kind === 'box') || null;
@@ -924,18 +998,6 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     return {margin, padding, size: size.filter(Boolean)};
   }
   // The row a gesture writes: the one the layout on show follows.
-  // How the sample's gestures work on a part, for its options' hint.
-  function gestureHint(part, sub) {
-    const {margin, padding, size} = gestureOptions(part, sub);
-    const touch = matchMedia('(pointer: coarse)').matches;
-    const mouse = matchMedia('(hover: hover) and (pointer: fine)').matches;
-    let drag = margin ? 'Drag it in the sample, any way, to set its margin.' : '';
-    if (margin && mouse) drag += ' Drag one of its edges to move just that side' + (padding ? ', or hold Alt to set its padding' : '') + '; click an edge to jump to its option.';
-    if (part === 'window' && mouse && size.length) drag = 'Drag its sides to set its width and its lower edge to set its height.';
-    const pinch = size.length ? (touch ? 'Pinch it with two fingers to change its ' : 'Pinch on a trackpad, or hold Ctrl and scroll, to change its ')
-      + (size.length > 1 ? 'size.' : sizeName(size[0]).toLowerCase() + '.') : '';
-    return [drag, pinch].filter(Boolean).map(text => ' ' + text).join('');
-  }
   function rowNow(option) {
     const rows = rowsOf(option, draft, effective, memory);
     return rows.find(row => row.kind === 'split' && row.layers.includes(view)) || rows.find(row => row.kind === 'common');
@@ -1321,9 +1383,10 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
   // Opens the option an edge sets in the part's options, scrolled to and lit for a moment.
   function showOption(option) {
     if (!option || !popover.current) return;
+    popover.reveal();
     const group = partOptions(popover.current.part, web.inherited, popover.current.sub, extras())
       .find(item => item.options.some(entry => entry.id === option.id))
-      || (popover.current.part === 'frame' && view === 'widget'
+      || (isCard(popover.current.part) && view === 'widget'
         ? partOptions('window', web.inherited, '', extras()).find(item => item.options.some(entry => entry.id === option.id)) : null);
     const section = group && [...document.querySelectorAll('.cd-pop details.cd-group')].find(item => item.dataset.group === group.title);
     if (section && !section.open) section.open = true;
@@ -1440,6 +1503,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     paintWindow();
     sizeWindow();
     await drawLauncher(docs);
+    paintScreen();
     // The picked part is found again in the new sample, so its glow stays on. A message or panel
     // pressed in the sample is one of many, so its glow goes unless it was picked from the list.
     const picked = popover.current;
@@ -1451,6 +1515,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     }
     if (pendingPick) { const {part, sub} = pendingPick; pendingPick = null; pickFromList(part, sub); }
     markBusy();
+    popover.settle();
   }
   // The Widget sample is clipped and shadowed as the real window is (chat/widget/window.js paintLook):
   // the chat card's corners and outer shadow, or the window's own radius until the card reports them.
@@ -1499,103 +1564,77 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
     showSample();
   }
 
-  // ---- the whole-chat templates, above the sample
+  // ---- the whole-chat template in use, in the row above the sample
   function drawTemplates() {
     if (!web) return;
     const current = chatTemplateOf(lookOnly(draft), chatTemplates.map(template => ({...template, overlay: lookOnly(template.overlay)})));
     if (current !== 'custom') startedFrom = current;
-    const list = node('div', 'cd-chat-template-list');
-    list.setAttribute('role', 'radiogroup');
-    list.setAttribute('aria-label', 'Chat style template');
-    const choices = [{id: 'default', name: `${brand.name} default`, description: 'No template: the app’s own look, with nothing of this agent’s.'},
-      ...chatTemplates];
-    for (const template of choices) {
-      const tile = button('', () => {
-        // A style brings its own layout; controls this agent arranged itself stay where they are.
-        draft = pickStyle(template.id === 'default' ? {} : template.overlay, draft, chatTemplates.map(item => item.overlay));
-        startedFrom = template.id;
-        memory.clear();
-        changed();
-      }, 'cd-recipe cd-chat-template');
-      tile.setAttribute('role', 'radio');
-      tile.setAttribute('aria-checked', String(current === template.id));
-      tile.dataset.chatTemplate = template.id;
-      tile.append(node('span', 'cd-recipe-name', template.name), node('span', 'cd-recipe-text', template.description || ''));
-      list.append(tile);
-    }
-    const base = choices.find(template => template.id === startedFrom);
-    const note = current === 'custom'
-      ? (base ? 'Custom: ' + base.name + ' with your changes.' : 'Custom: your changes don’t match one template.')
-      : 'Pick a whole chat style to start from, then click any part of the sample to change it. Nothing is saved until you press Save.';
-    templateBar.replaceChildren(node('h3', 'cd-heading', 'Chat style template'), node('p', 'ac-hint cd-chat-template-note', note), list);
+    const base = templateChoices().find(template => template.id === startedFrom);
+    const options = templateChoices().map(template => new Option(template.name, template.id));
+    if (current === 'custom') options.unshift(new Option(base ? base.name + ' (changed)' : 'Custom', 'custom'));
+    templatePicker.replaceChildren(...options);
+    templatePicker.value = current;
   }
 
-  // ---- controls: the setups, and the Content mode
+  // ---- controls: the setups
   const rightsLabel = path => {
-    if (path[0] === 'setup') return 'Controls setup';
+    if (path[0] === 'setup') return 'Controls preset';
     const [group, id] = String(path[1] || '').split('.');
     const lowest = getAt(rightsDraft, path);
-    return (catalogue.controls?.[group]?.[id]?.title || id) + ': ' + (lowest ? levelName(lowest) + ' and up' : 'as in the setup');
+    return (catalogue.controls?.[group]?.[id]?.title || id) + ': ' + (lowest ? levelName(lowest) + ' and up' : 'as in the preset');
   };
   const levelName = id => levels?.levels?.[id]?.name || titleOf(id);
-  function drawSetups() {
-    setupBar.hidden = !rights;
-    if (!rights) return;
-    const list = node('div', 'cd-chat-template-list');
-    list.setAttribute('role', 'radiogroup');
-    list.setAttribute('aria-label', 'Controls setup');
-    const own = Object.keys(rightsDraft.who || {}).length || JSON.stringify(dropArrangement(draft)) !== JSON.stringify(draft);
-    for (const [id, setup] of Object.entries(catalogue.setups)) {
-      const tile = button('', async () => {
-        if (own && !await confirmDialog({title: 'Use “' + setup.title + '”?', text: 'It replaces where this agent’s controls sit and who sees them. The style stays.', approveLabel: 'Use setup'})) return;
-        rightsDraft = {setup: id};
-        draft = dropArrangement(draft);
-        memory.clear();
-        changed();
-      }, 'cd-recipe cd-chat-template');
-      tile.setAttribute('role', 'radio');
-      tile.setAttribute('aria-checked', String(setupOf() === id));
-      tile.dataset.setup = id;
-      tile.append(node('span', 'cd-recipe-name', setup.title), node('span', 'cd-recipe-text', setup.description || ''));
-      list.append(tile);
+  // One change to where controls sit or who has them, on the draft.
+  function editControls(change) {
+    const state = {effective, inherited: web.inherited, record: record()};
+    const before = state.record.who;
+    change(state);
+    if (state.record.who !== before) {
+      // A choice that says what the setup says is not a change.
+      const plain = {setup: state.record.setup, who: {}};
+      const who = Object.fromEntries(Object.entries(state.record.who).filter(([key, lowest]) => whoHas(catalogue, plain, key) !== lowest));
+      if (Object.keys(who).length) rightsDraft.who = who; else delete rightsDraft.who;
     }
-    setupBar.replaceChildren(node('h3', 'cd-heading', 'Controls'), node('p', 'ac-hint cd-chat-template-note',
-      own ? 'With your changes. Picking a setup replaces them.' : 'Which buttons and menus the chat has, and who sees them. Change them one by one under Content.'), list);
+    changed();
   }
-  const content = createContentBoard({
-    read: () => ({catalogue, record: {setup: setupOf(), who: rightsDraft.who || {}}, order: ladder, level, effective, inherited: web.inherited, view, savedAt: rights?.updated_at || 0}),
-    edit: change => {
-      const record = {setup: setupOf(), who: {...(rightsDraft.who || {})}};
-      const before = record.who;
-      change(draft, {effective, inherited: web.inherited, record});
-      if (record.who !== before) {
-        // A choice that says what the setup says is not a change.
-        const plain = {setup: record.setup, who: {}};
-        const who = Object.fromEntries(Object.entries(record.who).filter(([key, lowest]) => whoHas(catalogue, plain, key) !== lowest));
-        if (Object.keys(who).length) rightsDraft.who = who; else delete rightsDraft.who;
-      }
-      changed();
-    },
-  });
-  content.element.hidden = true;
-  preview.append(content.element);
-  function setMode(next) {
-    mode = next;
-    popover.close();
-    for (const item of modes.children) item.setAttribute('aria-checked', String(item.dataset.mode === mode));
-    const editing = mode === 'content';
-    content.element.hidden = !editing;
-    canvas.hidden = themePanel.hidden = partPicker.hidden = clickTip.hidden = editing;
-    layout.classList.toggle('is-content', editing);
-    if (editing) content.draw(); else schedulePreview(0);
+  function showLevels() {
+    pill.setLevel({levels: ladder.map(id => ({id, name: levelName(id), refusal: () => levelRefusal(agentId, identity(), id, levelName(id))})), value: level,
+      onChange(id) { level = id; popover.changeLevel(); schedulePreview(0); }});
   }
-
-  // The level is always in the pill. It decides only which controls show, so picking one while the
-  // look is edited opens Content at that level.
-  const showLevel = () => pill.setLevel({levels: ladder.map(id => ({id, name: levelName(id), refusal: () => levelRefusal(agentId, identity(), id, levelName(id))})), value: level,
-    onChange: id => { level = id; if (mode === 'content') content.draw(); else setMode('content'); }});
-
+  // The sample as the edited level sees it.
+  function applyLevel() {
+    for (const element of host.querySelectorAll('[data-composer-control], [data-chat-control]')) {
+      if (!hasControl('chat.' + (element.dataset.composerControl || element.dataset.chatControl))) element.hidden = true;
+    }
+    for (const element of host.querySelectorAll('[data-gutter-control]')) {
+      const group = element.closest('.bubble-row-user') ? 'mine' : 'replies';
+      if (!hasControl(group + '.' + element.dataset.gutterControl)) element.hidden = true;
+    }
+    for (const element of launcherSlot.querySelectorAll('[data-corner-type]')) element.style.display = hasControl('launcher.' + element.dataset.cornerType) ? '' : 'none';
+  }
+  // The sample draws its messages in its own time and again as it runs, so each drawing is brought to the level.
+  const redrawn = new MutationObserver(() => { applyLevel(); popover.showButtons(); });
+  for (const place of [host, launcherSlot]) redrawn.observe(place, {childList: true, subtree: true});
+  // ---- the controls preset in use, in the row above the sample
+  function drawPresets() {
+    presetRow.row.hidden = !rights;
+    if (!rights) return;
+    const options = Object.entries(catalogue.setups).map(([id, setup]) => new Option(setup.title, id));
+    // A template's own arrangement is not the agent's change.
+    const own = Object.keys(rightsDraft.who || {}).length > 0 || ownArrangement(draft, chatTemplates.map(item => item.overlay));
+    if (own) options.unshift(new Option((catalogue.setups[setupOf()]?.title || 'Custom') + ' (changed)', 'custom'));
+    presetPicker.replaceChildren(...options);
+    presetPicker.value = own ? 'custom' : setupOf();
+  }
   // ---- a part's templates: the app's look, or a template or look cut to this part
+  // Puts a redrawn strip back where it was scrolled, or a new one at its chosen chip.
+  function settleStrip(strip, left) {
+    const list = strip?.querySelector('.cd-template-list');
+    const chosen = list?.querySelector('[aria-checked="true"], .cd-template-custom');
+    if (!list) return;
+    if (left !== undefined) list.scrollLeft = left;
+    else if (chosen) list.scrollLeft = chosen.offsetLeft - list.offsetLeft - (list.clientWidth - chosen.offsetWidth) / 2;
+  }
   function templateStrip(part, sub, title) {
     const strip = node('div', 'cd-templates');
     strip.append(node('span', 'cd-templates-label', 'Start from'));
@@ -1620,76 +1659,83 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       chips.append(chip);
     }
     if (current === 'custom') chips.append(node('span', 'cd-template cd-template-custom', 'Custom'));
+    makeCarousel(chips);
     strip.append(chips);
-    if (!templates.length) strip.append(node('p', 'ac-hint cd-templates-hint', 'No template changes this part yet; the Theme recipes still apply.'));
+    if (!templates.length) strip.append(node('p', 'ac-hint cd-templates-hint', 'No template changes this part yet; the whole chat’s options still apply.'));
     return strip;
   }
 
-  // ---- the pop-up (a sheet from the bottom on a phone)
+  // ---- the options panel (a sheet from the bottom on a phone) and the composer at the click
   const popover = (() => {
+    // Always open while the page shows: the picked part's options, or the whole chat's.
     const panel = node('div', 'cd-pop');
-    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('role', 'region');
     panel.tabIndex = -1;
     panel.hidden = true;
-    const scrim = node('div', 'cd-scrim');
-    scrim.hidden = true;
-    scrim.addEventListener('click', () => api.close());
+    // The composer by the click: the message box alone, with its answer and follow-ups as chips above it.
+    const askBox = node('div', 'cd-composer');
+    askBox.setAttribute('role', 'group');
+    askBox.hidden = true;
     // On a phone the pop-up is the app's shared shelf from the bottom edge: it slides up to open
     // and down to close; between, a swipe on its handle sets how tall it stands.
     if (!document.querySelector(`link[href^="${SLIDE_CSS}"]`)) linkCss(SLIDE_CSS);
     const slide = createShelf({side: 'bottom', panel, home: {panel: {parent: document.body, next: null}}});
     const api = {current: null, anchor: null,
-      /** Switch the open pop-up to its Ask tab, with `text` in the box (for buttons such as "Make with AI");
+      /** Puts `text` in the composer (for buttons such as "Make with AI");
        * false when the app has no Designer. */
       showAsk(text = '', {picture = false} = {}) {
-        if (!askInfo || !api.current) return false;
+        if (!askInfo) return false;
+        // With nothing picked the options are the whole chat's, so the box opens for the chat card.
+        if (!api.current) api.open({part: 'frame', sub: '', element: elementOf('frame'), listed: true}, canvas.getBoundingClientRect());
         if (picture) ask.picture(api.current.part, api.current.sub || '');
         if (text) ask.type(api.current.part, api.current.sub || '', text);
-        api.tab = 'ask';
-        api.refresh(true);
-        const field = panel.querySelector('.cd-ask-field');
-        field?.focus({preventScroll: true});
+        api.refresh();
+        ask.composer.focus();
         return true;
       },
       mode: 'design', // the footer and the header: Design (their look) or Content (what sits where)
-      tab: 'options', // Options (set it by hand) or Ask (tell the Designer)
       layout: {stage: 'idle', cell: '', control: '', only: false},
       open(found, anchor) {
         // The footer and the header are picked whole, wherever in them the click landed.
         const whole = found.part === 'composer' ? 'footer.composer' : found.part === 'header' ? '.chat-panel-head' : '';
         api.current = whole && found.element ? {...found, element: found.element.closest(whole) || found.element} : found;
         api.anchor = anchor;
+        const like = {'bubble-agent': '.bubble-agent', 'bubble-user': '.bubble-user'}[found.part];
+        const nth = like && found.element ? [...host.querySelectorAll(like)].indexOf(found.element) : -1;
+        Object.assign(api.current, {like, nth});
+        api.spot = null;
         const value = [...partPicker.options].find(option => option.value === found.part + '|' + (found.sub || ''))
           || [...partPicker.options].find(option => option.value === found.part + '|');
         partPicker.value = value ? value.value : '';
-        api.mode = 'design';
-        api.tab = 'options';
+        api.mode = found.part === 'sessions' || (found.part === 'options' && rights) ? 'content' : 'design';
         api.layout = {stage: 'idle', cell: '', control: '', only: false};
-        if (!panel.isConnected) { document.body.append(scrim, panel); dragOn(panel); }
+        attach();
+        // On a phone the composer alone opens, over the folded sheet; the person opens that to edit the options.
+        if (phone()) folded = true;
+        panel.hidden = false;
         api.refresh(true);
         ask.forget(found.part, found.sub || '');
-        panel.hidden = false;
-        scrim.hidden = true;
+        settleStrip(panel);
         place();
-        if (sheet()) slide.open();
         follow(() => api.focus());
         panel.focus({preventScroll: true});
+        // A keyboard is at hand on a desktop; on a phone it would cover the sample, so the person taps the box.
+        if (askInfo && fine.matches) ask.composer.focus();
         keepInView();
       },
       // An edit can make the part match a template, or stop matching one: redraw its chips only.
       marks() {
         const old = panel.querySelector('.cd-templates');
-        if (!api.current || panel.hidden || !old) return;
+        if (panel.hidden || !old) return;
         const {part, sub} = api.shown();
         const left = old.querySelector('.cd-template-list')?.scrollLeft || 0;
         const next = templateStrip(part, sub, panel.getAttribute('aria-label') || '');
         old.replaceWith(next);
-        const list = next.querySelector('.cd-template-list');
-        if (list) list.scrollLeft = left;
+        settleStrip(next, left);
       },
       // The save pill comes and goes with the draft; the options keep clear of it.
       settle() {
-        if (!api.current) return;
+        if (!api.sync()) return;
         place();
         clearTimeout(settleTimer);
         settleTimer = setTimeout(() => { place(); keepInView(); }, 220);
@@ -1700,57 +1746,90 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         if (!board.hidden) return board.querySelector('[data-focus]') || board;
         return api.current.element;
       },
+      // Where the picked part is in the sample now, also after a redraw drew another copy of a message.
+      where() {
+        const now = api.current;
+        if (!now || now.element?.isConnected) return now?.element;
+        return now.nth >= 0 ? host.querySelectorAll(now.like)[now.nth] : null;
+      },
+      // Whether `found` is the picked part itself: of several alike (messages, panels), that very one.
+      holds(found) {
+        const now = api.current;
+        if (!now || now.part !== found.part || (now.sub || '') !== (found.sub || '')) return false;
+        return !['bubble-agent', 'bubble-user', 'panels'].includes(now.part) || api.where() === found.element;
+      },
+      // The part's design options, open, for an edge pressed in the sample.
+      reveal() {
+        if (api.mode !== 'design') { api.mode = 'design'; api.refresh(true); }
+        if (sheet() && folded) snap(lowHeight());
+      },
       // The part whose options show: in Content mode, the control picked on the grid.
       shown() {
-        if (!api.current) return {part: '', sub: ''};
+        if (!api.current) return {part: 'frame', sub: ''};
         if (laying() && api.layout.control) return controlPart(componentOf(api.current.part), api.layout.control);
         return {part: api.current.part, sub: api.current.sub};
       },
       refresh(fresh = false) {
-        if (!api.current || (panel.hidden && !fresh) || !web) return;
+        if ((panel.hidden && !fresh) || !web) return;
         drawBoard();
         markGrab();
         const layingOut = laying();
         // The glow follows the grid's picked cell or control, or the part itself.
-        if (layingOut || api.current.element) follow(() => api.focus()); else unfollow();
+        if (layingOut || api.current?.element) follow(() => api.focus()); else unfollow();
         const control = layingOut ? api.layout.control : '';
         const {part, sub} = api.shown();
+        // The card and nothing picked show the same panel; going between them keeps its place and its open sections.
+        const whole = isCard(part);
+        const again = whole && 'whole' in panel.dataset;
+        if (whole) panel.dataset.whole = ''; else delete panel.dataset.whole;
         const keep = panel.querySelector('.cd-pop-body')?.scrollTop || 0;
         const open = new Set([...panel.querySelectorAll('details[open]')].map(item => item.dataset.group));
-        const bar = BAR_NAMES[componentOf(api.current.part)];
-        const title = control ? CONTROL_TITLES[control] || titleOf(control)
+        const bar = BAR_NAMES[componentOf(part)];
+        const name = control ? CONTROL_TITLES[control] || titleOf(control)
           : PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
-        const hint = control ? 'One control in the ' + bar + '. Back returns to the ' + bar + '’s grid.'
-          : layingOut ? 'What sits where in the ' + bar + '. Tap a cell in the sample to add or remove controls, press, hold and drag a control to move it, or tap it to change it.'
-            : PARTS[part].hint + gestureHint(part, sub);
+        const title = whole ? 'Whole chat' : name;
         panel.setAttribute('aria-label', title);
         panel.dataset.part = part;
-        panel.dataset.mode = LAYOUT_PARTS.has(api.current.part) ? api.mode : '';
+        panel.dataset.mode = hasContent(api.current?.part) ? api.mode : '';
         const head = node('div', 'cd-pop-head');
         const titles = node('div', 'cd-pop-titles');
-        titles.append(node('h3', 'cd-heading', title), node('p', 'ac-hint', hint));
+        titles.append(node('h3', 'cd-heading', title));
         if (layingOut) {
           const back = button('‹ Back', () => goBack(), 'btn btn-sm cd-back');
           back.setAttribute('aria-label', control ? 'Back to the ' + bar + '’s grid' : 'Back to the sample chat');
           head.append(back);
         }
-        head.append(titles, button('Close', () => api.close(), 'btn btn-sm cd-pop-close'));
-        const modes = LAYOUT_PARTS.has(api.current.part) && !control ? modeSwitch(bar) : null;
+        head.append(titles);
+        if (api.current) drawComposer(part, sub, name);
+        const modes = hasContent(api.current?.part) && part !== 'sessions' && !control ? modeSwitch(MODE_NAMES[api.current.part]) : null;
         const grip = node('button', 'cd-grip');
         grip.type = 'button';
         grip.setAttribute('aria-label', 'Make the options taller or shorter');
         grip.append(node('span', 'cd-grip-line'));
-        grip.addEventListener('click', () => { if (dragMoved) return; snap(panel.offsetHeight > lowHeight() + 20 ? lowHeight() : highHeight()); });
-        if (layingOut && !control) {
-          const scroll = layoutBody();
+        grip.addEventListener('click', () => { if (dragMoved) return; snap(folded || panel.offsetHeight > lowHeight() + 20 ? lowHeight() : highHeight()); });
+        api.showButtons();
+        const listing = !layingOut && api.current && api.mode === 'content';
+        if (listing || (layingOut && !control)) {
+          const scroll = listing ? controlsBody(part) : layoutBody();
+          const resting = ask.locked(part, sub);
+          for (const area of [modes, scroll]) if (area) area.inert = resting;
+          // The pressed button is drawn anew: the keyboard stays on it.
+          const pressed = panel.contains(document.activeElement) ? document.activeElement.getAttribute('aria-label') : '';
           panel.replaceChildren(...[grip, head, modes, scroll].filter(Boolean));
+          if (pressed && !fresh) [...panel.querySelectorAll('button[aria-label]')].find(item => item.getAttribute('aria-label') === pressed)?.focus({preventScroll: true});
           if (!fresh) scroll.scrollTop = keep;
           fit();
+          // The action pressed in the sample is lit in the list, and in view.
+          const lit = fresh && scroll.querySelector('.is-lit');
+          if (lit) scroll.scrollTop += lit.getBoundingClientRect().top - scroll.getBoundingClientRect().top - Math.max(12, (scroll.clientHeight - lit.offsetHeight) / 2);
           return;
         }
         let groups = partOptions(part, web.inherited, sub, extras());
-        if (part === 'frame' && view === 'widget') groups = [...partOptions('window', web.inherited, '', extras()), ...groups];
+        if (whole) groups = cardGroups();
         groups = groups.map(group => ({...group, options: group.options.filter(option => !option.elsewhere)})).filter(group => group.options.length);
+        // Which button a corner has is the launcher's Content.
+        if (part === 'launcher' && rights) groups = groups.map(group => ({...group, options: group.options.filter(option => !/corner_buttons\.\w+\.(type|icon|tooltip|enabled)$/.test(option.id))}))
+          .filter(group => group.options.length);
         // What sits where is the Content mode's grid, so the Design mode leaves the row lists out.
         if (LAYOUT_PARTS.has(part)) groups = groups.map(group => ({...group, options: group.options.filter(option => option.spec.kind !== 'slots')}))
           .filter(group => group.options.length);
@@ -1760,37 +1839,80 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         for (const layer of ['common', ...PROFILES]) marks.append(Object.assign(node('span', '', PROFILE_TITLES[layer].charAt(0)), {title: PROFILE_TITLES[layer]}));
         columns.append(marks);
         const scroll = node('div', 'cd-pop-body');
-        if (askInfo) { scroll.id = 'cd-ask-room'; scroll.setAttribute('role', 'tabpanel'); }
         if (control) scroll.append(controlActions(control));
-        if (!groups.length) scroll.append(node('p', 'ac-hint', 'This part has no options of its own: the Theme sets its look.'));
-        groups.forEach((group, index) => {
+        if (!groups.length) scroll.append(node('p', 'ac-hint', 'This part has no options of its own: the whole chat’s options set its look.'));
+        const addGroup = (group, index) => {
           const section = node('details', 'cd-group');
           section.dataset.group = group.title;
-          section.open = fresh ? index === 0 : open.has(group.title);
+          section.open = fresh && !again ? index === 0 : open.has(group.title);
           section.append(node('summary', 'cd-group-title', group.title + ' (' + group.options.length + ')'));
           section.addEventListener('toggle', () => { if (section.open && !section.dataset.drawn) { section.dataset.drawn = '1'; groupBody(group, section); } });
           if (section.open) { section.dataset.drawn = '1'; groupBody(group, section); }
           scroll.append(section);
-        });
-        const tabs = askTabs();
-        if (api.tab === 'ask') {
-          const room = node('div', 'cd-pop-body cd-ask-body');
-          room.id = 'cd-ask-room';
-          room.setAttribute('role', 'tabpanel');
-          room.append(ask.panel(part, sub));
-          panel.replaceChildren(...[grip, head, modes, tabs, room].filter(Boolean));
-          fit();
-          return;
-        }
-        const strip = templateStrip(part, sub, title);
-        // While the Designer works on this part its manual controls rest; "Cancel and edit" frees them at once.
+        };
+        const strip = templateStrip(part, sub, name);
+        let cardHeading = null;
+        if (whole) {
+          // What every part starts from, then the card's own.
+          scroll.append(node('h4', 'cd-scope-title', 'Everywhere'));
+          themeOptions(web.inherited, extras()).forEach(addGroup);
+          cardHeading = node('h4', 'cd-scope-title', 'The card itself');
+          scroll.append(cardHeading, strip);
+          groups.forEach(group => addGroup(group, -1));
+        } else groups.forEach(addGroup);
+        const slid = fresh && !again ? undefined : panel.querySelector('.cd-template-list')?.scrollLeft;
+        // While the Designer works on this part its manual controls rest; Stop frees them at once.
         const locked = ask.locked(part, sub);
         for (const area of [modes, strip, columns, scroll]) if (area) area.inert = locked;
-        const busy = locked ? lockNote() : null;
-        panel.replaceChildren(...[grip, head, modes, tabs, busy, strip, columns, scroll].filter(Boolean));
-        if (!fresh) scroll.scrollTop = keep;
+        panel.replaceChildren(...[grip, head, modes, whole ? null : strip, columns, scroll].filter(Boolean));
         fit();
+        settleStrip(strip, slid);
+        if (!fresh || again) scroll.scrollTop = keep;
+        // The card was clicked: its own options come into view when they are not.
+        if (fresh && cardHeading && api.current) {
+          const box = scroll.getBoundingClientRect(), top = cardHeading.getBoundingClientRect().top;
+          if (top < box.top || top > box.bottom - 120) scroll.scrollTop += top - box.top;
+        }
       },
+      // Shows the panel while the page shows, and hides it elsewhere. True while it shows.
+      sync() {
+        const on = !!web && body.getClientRects().length > 0;
+        // The page itself is gone, not only left: nothing of it stays behind.
+        if (!body.isConnected) {
+          if (slide.isOpen()) slide.destroy();
+          pill.raise(false);
+          panel.hidden = true;
+          panel.remove();
+          askBox.remove();
+          return false;
+        }
+        if (on === !panel.hidden) return on;
+        if (on) {
+          attach();
+          panel.hidden = false;
+          api.refresh(true);
+          place();
+        } else {
+          if (slide.isOpen()) slide.destroy();
+          panel.hidden = true;
+          pill.raise(false);
+          body.style.paddingBottom = '';
+        }
+        return on;
+      },
+      // While their Content is open, the buttons under the messages or round the launcher show in the sample.
+      showButtons() {
+        launcherSlot.classList.toggle('is-corners', api.mode === 'content' && api.current?.part === 'launcher');
+        const row = api.mode === 'content' && {'bubble-user': '.bubble-row-user', 'bubble-agent': '.bubble-row-agent'}[api.current?.part];
+        for (const gutter of host.querySelectorAll('.turn-gutter[data-designer-shown]')) { gutter.hidden = true; delete gutter.dataset.designerShown; }
+        if (row) for (const gutter of host.querySelectorAll(row + ' .turn-gutter')) if (gutter.hidden) { gutter.hidden = false; gutter.dataset.designerShown = ''; }
+      },
+      changeLevel() {
+        api.layout = {...api.layout, cell: '', control: ''};
+        api.refresh(true);
+        api.settle();
+      },
+      // Nothing picked: the composer goes and the panel shows the whole chat's options.
       close() {
         clearTimeout(settleTimer);
         api.current = null;
@@ -1798,62 +1920,107 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         api.mode = 'design';
         drawBoard();
         markGrab();
-        if (slide.isOpen()) slide.close({after: () => { if (!api.current) panel.hidden = true; }});
-        else panel.hidden = true;
-        scrim.hidden = true;
-        pill.raise(false);
+        askBox.hidden = true;
         unfollow();
-        body.style.paddingBottom = '';
         device.style.height = '';
+        if (!api.sync()) return;
+        api.refresh(true);
+        place();
       },
     };
+    // The composer draws a moment after the click and grows with its text and chips: it stays clear of the window's foot.
+    new ResizeObserver(() => { if (api.current) { placeComposer(); if (sheet()) keepInView(); } }).observe(askBox);
+    // The page scrolled: the composer goes with the sample, and the options fill the height left beside it.
+    document.addEventListener('scroll', event => {
+      if (!body.isConnected || panel.hidden || !event.target.contains?.(canvas)) return;
+      if (!sheet()) place();
+    }, {capture: true, passive: true});
+    // A click away from the chat, its options and the composer closes them; a click on another control keeps them.
+    document.addEventListener('click', event => {
+      const target = event.target;
+      if (!api.current || !body.isConnected || !target.isConnected || [canvas, side, panel, askBox].some(area => area.contains(target))) return;
+      if (target.closest('button, a, input, select, textarea, label, summary, dialog, [role="dialog"], [role="menu"], .ctl-list, [role="listbox"], .popover, .save-pill')) return;
+      api.close();
+    });
     let settleTimer = 0;
+    const FOLDED = 48; // the handle and the title
+    let folded = phone(); // the sheet closed to its title, as a phone's starts
+    const attach = () => { if (!askBox.isConnected) { side.append(panel); document.body.append(askBox); dragOn(panel); } };
+    // The card's own options; in the Widget layout also its window's.
+    const cardGroups = () => [...(view === 'widget' ? partOptions('window', web.inherited, '', extras()) : []), ...partOptions('frame', web.inherited, '', extras())];
+    // The page can be left and come back to by its address, its tabs or the app's menu: the panel follows it.
+    // Its width changes too when the conversation beside the page opens or closes.
+    let wide = 0;
+    new ResizeObserver(() => {
+      if (!body.getClientRects().length) { if (!panel.hidden) api.close(); else api.sync(); return; }
+      if (panel.hidden) api.settle(); else if (wide !== body.clientWidth) place();
+      wide = body.clientWidth;
+    }).observe(body);
     let sheetHeight = 0; // the height the person last swiped the sheet to; 0 is the low height
     let dragMoved = false;
-    const lowHeight = () => Math.round(window.innerHeight * 0.45);
-    const highHeight = () => Math.max(lowHeight(), window.innerHeight - 24);
+    // Closed, the sheet shows its handle and title, with the save pill under them.
+    const foldedHeight = () => FOLDED + pill.room();
+    const lowHeight = () => Math.max(260, Math.round(window.innerHeight * 0.36));
+    // Open to the top, it still leaves the message box in view above it.
+    const highHeight = () => Math.max(lowHeight(), window.innerHeight - 24 - (askBox.hidden ? 0 : askBox.offsetHeight + 8));
     function snap(height, {animate = true} = {}) {
-      sheetHeight = height <= lowHeight() + 20 ? 0 : height;
+      folded = height < lowHeight() * 0.7;
+      if (!folded) sheetHeight = height <= lowHeight() + 20 ? 0 : height;
       panel.classList.toggle('is-animating', animate);
       place();
       setTimeout(() => { panel.classList.remove('is-animating'); keepInView(); }, 240);
     }
     // Fits the whole sample into the room above the sheet, so every change shows as it is made.
     function keepInView() {
-      if (!sheet() || panel.hidden) { reveal(api.current?.element); return; }
-      const room = window.innerHeight - panel.offsetHeight;
+      if (!api.current) return;
+      if (!sheet() || panel.hidden) { reveal(api.where()); return; }
+      hover.hidden = true; // the sample moves under it
+      const top = pageScroller();
+      const room = window.innerHeight - (top === document.scrollingElement ? 0 : Math.max(0, top.getBoundingClientRect().top)) - panel.offsetHeight - (askBox.hidden ? 0 : askBox.offsetHeight + 8);
       // The widget's launcher sits under the sample, so with it picked the sample leaves it room too.
       const under = api.current?.part === 'launcher' && launcherSlot.firstElementChild
         ? Math.max(0, launcherSlot.getBoundingClientRect().bottom - device.getBoundingClientRect().bottom) + 12 : 0;
       device.style.height = Math.max(160, room - 24 - under) + 'px';
       const scroller = pageScroller();
-      const delta = device.getBoundingClientRect().top - 12;
+      const ceiling = Math.max(0, scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top);
+      const delta = device.getBoundingClientRect().top - ceiling - 12;
       if (Math.abs(delta) > 2) scroller.scrollBy({top: delta, behavior: 'smooth'});
       // Once the sample has eased to its new height, the picked message is scrolled into the room left.
-      setTimeout(() => reveal(api.current?.element), 230);
+      setTimeout(() => reveal(api.where()), 230);
     }
     // A swipe on the handle or the title moves the sheet; letting go settles it low or tall, and a
-    // swipe down from low closes it.
+    // swipe down from low folds it to its title; a swipe up or a tap on the handle opens it again.
     function dragOn(element) {
       let start = null;
       element.addEventListener('pointerdown', event => {
         if (!sheet() || !event.target.closest('.cd-grip, .cd-pop-head') || event.target.closest('.cd-pop-head button')) return;
         start = {y: event.clientY, height: element.offsetHeight, time: event.timeStamp, lastY: event.clientY, lastTime: event.timeStamp, speed: 0};
         dragMoved = false;
-        element.setPointerCapture?.(event.pointerId);
+        // On the document: a quick mouse is off the sheet before its first move is seen.
+        document.addEventListener('pointermove', move, true);
+        document.addEventListener('pointerup', end, true);
+        document.addEventListener('pointercancel', end, true);
       });
-      element.addEventListener('pointermove', event => {
+      const move = event => {
         if (!start) return;
         const moved = event.clientY - start.y;
-        if (Math.abs(moved) > 6) dragMoved = true;
+        if (Math.abs(moved) > 6 && !dragMoved) {
+          dragMoved = true;
+          // Only now: a captured press would take the handle's own click from it.
+          element.setPointerCapture?.(event.pointerId);
+        }
         if (!dragMoved) return;
         const span = Math.max(1, event.timeStamp - start.lastTime);
         start.speed = (event.clientY - start.lastY) / span;
         start.lastY = event.clientY;
         start.lastTime = event.timeStamp;
-        element.style.height = Math.max(60, Math.min(highHeight(), start.height - moved)) + 'px';
-      });
-      const end = event => {
+        element.style.height = Math.max(foldedHeight(), Math.min(highHeight(), start.height - moved)) + 'px';
+        placeComposer();
+      };
+      const end = () => {
+        document.removeEventListener('pointermove', move, true);
+        document.removeEventListener('pointerup', end, true);
+        document.removeEventListener('pointercancel', end, true);
         if (!start) return;
         const {speed, height: from} = start;
         const height = element.offsetHeight;
@@ -1862,90 +2029,192 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         start = null;
         if (!dragMoved) return;
         setTimeout(() => { dragMoved = false; }, 0);
-        if (height < low * 0.7 || (speed > 0.6 && from <= low + 20)) { api.close(); return; }
+        if (speed >= -0.4 && height < low * 0.7 || (speed > 0.6 && from <= low + 20)) { snap(0); return; }
         if (speed > 0.4) snap(low);
-        else if (speed < -0.4) snap(high);
+        else if (speed < -0.4) snap(from < low * 0.7 && height < low + 40 ? low : high);
         else snap(height - low < high - height ? low : high);
       };
-      element.addEventListener('pointerup', end);
-      element.addEventListener('pointercancel', end);
     }
-    // A pop-up that grew past the window's foot (a picked cell, a new mode) moves up to fit.
-    function fit() {
-      if (!sheet() && !panel.hidden && panel.getBoundingClientRect().bottom > window.innerHeight - 12 - pill.room()) place();
+    // How far the page's column stands from the window's sides: the sheet stays in it.
+    function column() {
+      const scroller = pageScroller();
+      const page = scroller === document.scrollingElement ? body.closest('.content-body') : scroller;
+      if (phone() || !page) return {left: 0, right: 0};
+      const box = page.getBoundingClientRect();
+      return {left: Math.max(0, Math.round(box.left)), right: Math.max(0, Math.round(window.innerWidth - box.right))};
     }
+    function fit() { if (!sheet() && !panel.hidden) place(); }
     function place() {
       panel.classList.toggle('is-sheet', sheet());
       if (sheet()) {
-        const height = Math.min(sheetHeight || lowHeight(), window.innerHeight - 24);
-        Object.assign(panel.style, {left: '', top: '', right: '', bottom: '0', height: height + 'px'});
-        // The save pill floats over the sheet's foot; its last options scroll clear of it.
-        pill.raise(true);
+        // The save pill floats over the sheet's foot; the last options scroll clear of it.
+        const {left, right} = column();
+        pill.raise(true, right);
         panel.style.setProperty('--pill-room', pill.room() + 'px');
-        if (api.current && !slide.isOpen()) slide.open();
-        panel.dataset.snap = sheetHeight ? 'tall' : 'low';
+        panel.style.setProperty('--sheet-left', left + 'px');
+        panel.style.setProperty('--sheet-right', right + 'px');
+        const height = Math.min(folded ? foldedHeight() : sheetHeight || lowHeight(), highHeight());
+        Object.assign(panel.style, {maxHeight: '', bottom: '0', height: height + 'px'});
+        if (!slide.isOpen()) slide.open();
+        panel.dataset.snap = folded ? 'folded' : sheetHeight ? 'tall' : 'low';
         // Room under the sample, so the page can scroll any part above the sheet.
-        body.style.paddingBottom = height + 'px';
+        body.style.paddingBottom = height + (askBox.hidden ? 0 : askBox.offsetHeight) + 'px';
+        placeComposer();
         return;
       }
-      // Wider than a phone it is a pop-up beside the click, not a shelf.
+      // With room for them the options stand beside the sample.
+      device.style.height = '';
       pill.raise(false);
       if (slide.isOpen()) slide.destroy();
-      panel.style.height = '';
+      if (panel.parentNode !== side) side.append(panel);
       body.style.paddingBottom = '';
-      // Clear of the save pill, so Save stays in reach while the options are open.
-      const below = pill.room();
-      panel.style.maxHeight = (window.innerHeight - 24 - below) + 'px';
-      const width = Math.min(480, window.innerWidth - 24);
-      const height = Math.min(panel.scrollHeight, window.innerHeight - 24 - below);
-      const a = api.anchor || {left: 0, right: 0, top: 0, bottom: 0};
-      // Beside the sample where there is room, so the part being changed stays in view.
-      const room = canvas.getBoundingClientRect();
-      let left = room.right + 12;
-      if (left + width > window.innerWidth - 12) left = room.left - width - 12;
-      // No side of the sample is free: sit over the Theme panel at the right edge, which the
-      // part's options stand in for while they are open, so the sample stays in view on the left.
-      if (left < 12) left = Math.max(12, window.innerWidth - width - 12);
-      const top = Math.max(12, Math.min(a.top - 40, window.innerHeight - height - 12 - below));
-      Object.assign(panel.style, {left: left + 'px', top: top + 'px', right: 'auto', bottom: 'auto'});
+      // From where it stands (or sticks) to the save pill.
+      const row = layout.getBoundingClientRect();
+      const top = Math.max(row.top, pageScroller().getBoundingClientRect().top + 12);
+      // Never past the sample's end, so the page keeps its height whichever part is picked.
+      const beside = side.getBoundingClientRect().left >= preview.getBoundingClientRect().right;
+      const floor = Math.min(window.innerHeight - 12 - pill.room(), beside ? row.top + preview.offsetHeight : Infinity);
+      Object.assign(panel.style, {bottom: '', height: '', maxHeight: Math.max(320, floor - top) + 'px'});
+      placeComposer();
     }
-    function askTabs() {
-      if (!askInfo) { api.tab = 'options'; return null; }
-      const box = node('div', 'cd-modes cd-ask-tabs');
-      box.setAttribute('role', 'tablist');
-      box.setAttribute('aria-label', 'Set it by hand or ask the Designer');
-      for (const [id, label] of [['options', 'Options'], ['ask', 'Ask']]) {
-        const item = button(label, () => {
-          if (api.tab === id) return;
-          api.tab = id;
-          api.refresh(true);
-          place();
-          if (id === 'ask') panel.querySelector('.cd-ask-field')?.focus({preventScroll: true});
-        }, 'cd-tab');
-        item.dataset.tab = id;
-        item.setAttribute('role', 'tab');
-        item.setAttribute('aria-selected', String(api.tab === id));
-        item.setAttribute('aria-controls', 'cd-ask-room');
-        item.tabIndex = api.tab === id ? 0 : -1;
-        item.addEventListener('keydown', event => {
-          if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-          event.preventDefault();
-          const next = event.key === 'Home' ? 'options' : event.key === 'End' ? 'ask' : id === 'ask' ? 'options' : 'ask';
-          box.querySelector(`[data-tab="${next}"]`)?.click();
-          panel.querySelector(`.cd-ask-tabs [data-tab="${next}"]`)?.focus();
-        });
-        box.append(item);
+    function drawComposer(part, sub, title) {
+      // The Designer and the matcher change looks, and the session list has none here.
+      askBox.hidden = !askInfo || part === 'sessions';
+      if (askBox.hidden) return;
+      askBox.setAttribute('aria-label', 'Say what to change: ' + title);
+      const typing = ask.composer.focused();
+      const chips = ask.panel(part, sub);
+      if (ask.composer.element.parentNode === askBox) { askBox.firstElementChild.replaceWith(chips); } else askBox.replaceChildren(chips, ask.composer.element);
+      ask.showComposer(title);
+      if (typing) ask.composer.focus();
+    }
+    // The composer opens at the click: just under the clicked part when its edge is near, else just under the pointer,
+    // and above instead when there is no room below. It keeps that side as its chips and text grow. On a phone it
+    // stands on the options sheet.
+    function placeComposer() {
+      if (askBox.hidden || !api.current) return;
+      if (sheet()) {
+        const lift = (parseFloat(panel.style.height) || panel.offsetHeight) + 8;
+        const {left, right} = column();
+        Object.assign(askBox.style, {left: left + 10 + 'px', right: right + 10 + 'px', width: 'auto', top: 'auto', bottom: lift + 'px'});
+        return;
       }
-      return box;
-    }
-    function lockNote() {
-      const note = node('div', 'cd-ask-busy');
-      note.setAttribute('role', 'status');
-      note.append(node('span', '', 'Designer is working…'), button('Cancel and edit', () => ask.cancel(), 'btn btn-sm cd-ask-cancel'));
-      return note;
+      const NEAR = 120, GAP = 10;
+      const width = Math.min(380, window.innerWidth - 24), height = askBox.offsetHeight;
+      const floor = window.innerHeight - 12 - pill.room();
+      const origin = canvas.getBoundingClientRect();
+      if (!api.spot) {
+        const a = api.anchor || origin;
+        const part = api.current.element?.getBoundingClientRect();
+        const under = (part && part.bottom >= a.bottom && part.bottom - a.bottom <= NEAR ? part.bottom : a.bottom) + GAP;
+        const over = (part && part.top <= a.top && a.top - part.top <= NEAR ? part.top : a.top) - GAP;
+        // Room for its chips too, so it need not move when they arrive.
+        const below = under + 130 <= floor || floor - under >= over;
+        const x = a.right - a.left > width ? a.left : (a.left + a.right) / 2 - 48;
+        // Never over the options beside the sample.
+        const edge = side.getBoundingClientRect().left > origin.left + width ? side.getBoundingClientRect().left - 8 : window.innerWidth - 12;
+        api.spot = {x: Math.max(12, Math.min(x, edge - width)) - origin.left, under: under - origin.top, over: over - origin.top, below};
+      }
+      const {x, under, over, below} = api.spot;
+      const top = Math.max(12, Math.min(origin.top + (below ? under : over - height), floor - height));
+      Object.assign(askBox.style, {left: origin.left + x + 'px', right: 'auto', width: width + 'px', top: top + 'px', bottom: 'auto'});
     }
     // ---- Content mode: the footer's or header's grid in the sample, and its cell or control in the shelf
-    function laying() { return !!api.current && api.mode === 'content' && LAYOUT_PARTS.has(api.current.part); }
+    function laying() { return !!api.current && api.mode === 'content' && LAYOUT_PARTS.has(api.current.part) && isTop(); }
+    // The parts whose controls can be chosen; the messages' need the catalogue of controls.
+    function hasContent(part) { return LAYOUT_PARTS.has(part) || (part in CONTENT_AREAS && !!rights); }
+    // Content as a list: at the top level the buttons under the messages in their order, at a lower level a switch per control.
+    function controlsBody(part) {
+      const scroll = node('div', 'cd-pop-body cd-layout-body');
+      const area = CONTENT_AREAS[part] || part;
+      const all = places(effective, view, 'idle');
+      // A lower level's message box list has the Chat options rows too, and each control once whatever stage it shows in.
+      const shown = area === 'composer' ? [
+        {title: 'Message box', group: 'chat', ids: [...new Set(STAGES.flatMap(([id]) => places(effective, view, id)).filter(place => place.area === 'composer').flatMap(place => place.ids))]},
+        ...all.filter(place => place.area === 'options')]
+        : area === 'header' ? [{title: 'Header', group: 'chat', ids: all.filter(place => place.area === 'header').flatMap(place => place.ids)}]
+          : area === 'launcher' && !isTop() ? [{title: 'Corner buttons', group: 'launcher', ids: all.filter(place => place.area === area).flatMap(place => place.ids)}]
+            : all.filter(place => place.area === area);
+      const name = (group, id) => catalogue.controls[group]?.[id]?.title || controlName(id);
+      if (area === 'launcher' && isTop()) {
+        scroll.append(node('h4', 'cd-scope-title', 'Corner buttons'));
+        const list = createConfigList(scroll, {label: 'Corner buttons'});
+        const at = {view, stage: 'idle'};
+        for (const place of shown) {
+          const [id = ''] = place.ids;
+          // A button sits in one corner, so picking one that stands elsewhere moves it here.
+          createSelectRow(list, {title: place.title, value: id,
+            options: [['', 'None'], ...Object.keys(catalogue.controls.launcher).map(item => [item, name('launcher', item)])],
+            onSave: next => editControls(state => {
+              const all = ['launcher', 'corner_buttons', 'enabled'];
+              if (next && getAt(effective.components['widget.launcher'][view], all) === false) {
+                const layer = layoutLayer(draft, web.inherited, 'widget.launcher', view, all);
+                // The corners were off as a whole: only the one chosen here comes on.
+                for (const {corner} of shown) setAt(draft, ['widget.launcher', layer, 'launcher', 'corner_buttons', corner, 'enabled'], false);
+                setAt(draft, ['widget.launcher', layer, ...all], true);
+              }
+              move(draft, state, at, next || id, 'launcher', next ? place.key : null);
+            })}).row.dataset.place = place.key;
+        }
+        return scroll;
+      }
+      for (const {ids, ...rest} of shown) {
+        // A lower level lists only what it can be given: the controls that always show are left out.
+        const place = {...rest, ids: isTop() ? ids : ids.filter(id => !isFixed(catalogue, rest.group + '.' + id))};
+        if (!isTop() && !place.ids.length) continue;
+        scroll.append(node('h4', 'cd-scope-title', place.title));
+        if (!isTop()) {
+          const list = createConfigList(scroll, {label: place.title});
+          const above = ladder[ladder.indexOf(level) - 1];
+          for (const id of place.ids) {
+            const key = place.group + '.' + id;
+            const hidden = !levelHas(catalogue, record(), ladder, above, key);
+            const row = createToggleRow(list, {title: name(place.group, id), value: hasControl(key), disabled: hidden,
+              tip: hidden ? 'Hidden from ' + levelName(above) + ', so it is hidden here too.' : '',
+              onSave: on => editControls(state => setLevel(state.record, ladder, level, key, on))});
+            row.row.dataset.control = id;
+            row.row.classList.toggle('is-lit', api.current?.sub === place.key + '.' + id);
+          }
+          continue;
+        }
+        const at = {view, stage: 'idle'};
+        const placed = node('ul', 'cd-placed');
+        place.ids.forEach((id, index) => {
+          const line = node('li', 'cd-placed-row');
+          line.dataset.control = id;
+          line.classList.toggle('is-lit', api.current?.sub === place.key + '.' + id);
+          const shift = (label, text, delta, off) => {
+            const item = button(label, () => editControls(state => step(draft, state, at, id, place.group, delta)), 'btn btn-sm cd-shift');
+            item.setAttribute('aria-label', 'Move ' + name(place.group, id) + ' ' + text);
+            item.disabled = off;
+            return item;
+          };
+          const remove = button('Remove', () => editControls(state => move(draft, state, at, id, place.group, null)));
+          remove.setAttribute('aria-label', 'Remove ' + name(place.group, id));
+          line.append(node('span', 'cd-placed-name', name(place.group, id)), shift('‹', 'earlier', -1, index === 0),
+            shift('›', 'later', 1, index === place.ids.length - 1), remove);
+          placed.append(line);
+        });
+        if (!place.ids.length) placed.append(node('li', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
+        scroll.append(placed);
+        // Chat options also takes a control over from the header or the message box.
+        const free = (place.key === 'options' ? Object.keys(catalogue.controls.chat).filter(id => id !== 'progress' && !ids.includes(id))
+          : warehouse(all, catalogue, place.group)).filter(id => accepts(place, id));
+        if (!free.length) continue;
+        const adds = node('div', 'cd-addlist');
+        makeCarousel(adds);
+        adds.setAttribute('aria-label', 'Add to ' + place.title.toLowerCase());
+        for (const id of free) {
+          const chip = button('+ ' + name(place.group, id), () => editControls(state => move(draft, state, at, id, place.group, place.key)), 'cd-template cd-add-control');
+          chip.dataset.control = id;
+          const from = all.find(item => item.group === place.group && item.ids.includes(id));
+          if (from) { chip.classList.add('is-placed'); chip.title = 'Moves here from ' + PLACE_NAMES[from.area]; }
+          adds.append(chip);
+        }
+        scroll.append(node('div', 'cd-subhead', 'Add a button'), adds);
+      }
+      return scroll;
+    }
     function modeSwitch(bar) {
       const box = node('div', 'cd-modes');
       box.setAttribute('role', 'radiogroup');
@@ -2163,11 +2432,12 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         for (const [id, label] of STAGES) {
           const item = button(label, () => { api.layout = {...api.layout, stage: id, control: ''}; api.refresh(); }, 'cd-mode');
           item.dataset.stage = id;
+          item.title = STAGE_HINTS[id];
           item.setAttribute('role', 'radio');
           item.setAttribute('aria-checked', String(stage === id));
           stages.append(item);
         }
-        scroll.append(node('div', 'cd-subhead', 'Stage'), stages, node('p', 'ac-hint cd-stage-hint', STAGE_HINTS[stage]));
+        scroll.append(node('div', 'cd-subhead', 'Stage'), stages);
       }
       const scope = node('label', 'cd-scope');
       const only = node('input');
@@ -2209,15 +2479,23 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       if (!cell.ids.length) placed.append(node('li', 'ac-hint cd-placed-empty', 'Nothing here yet.'));
       box.append(placed);
       const adds = node('div', 'cd-addlist');
+      makeCarousel(adds);
       adds.setAttribute('aria-label', 'Add to ' + name.toLowerCase());
-      for (const id of LAYOUT_IDS[component]) {
+      const at = {view, stage, only: api.layout.only};
+      const all = rights ? places(effective, view, stage) : [];
+      const here = all.find(place => place.key === component + '/' + cell.key);
+      const more = here ? Object.keys(catalogue.controls.chat).filter(id => id !== 'progress' && accepts(here, id)) : [];
+      for (const id of new Set([...LAYOUT_IDS[component], ...more])) {
         if (cell.ids.includes(id)) continue;
         if (component === 'composer' && id === 'input' && cell.zone !== 'bar') continue;
         const from = cells.find(item => item.ids.includes(id));
-        const chip = button('+ ' + controlName(id), () => editLayout(placeControl(cells, id, cell.key)), 'cd-template cd-add-control');
+        // A control sits once in the header, the message box or Chat options, so one from another of them leaves it.
+        const other = !from && here && accepts(here, id) && all.find(place => place.group === 'chat' && place.area !== component && place.ids.includes(id));
+        const chip = button('+ ' + controlName(id), () => (other ? editControls(state => move(draft, state, at, id, 'chat', here.key))
+          : editLayout(placeControl(cells, id, cell.key))), 'cd-template cd-add-control');
         chip.dataset.control = id;
-        chip.title = from ? 'Moves here from ' + cellName(component, from).toLowerCase() : 'Adds it here';
-        if (from) chip.classList.add('is-placed');
+        chip.title = from ? 'Moves here from ' + cellName(component, from).toLowerCase() : other ? 'Moves here from ' + PLACE_NAMES[other.area] : 'Adds it here';
+        if (from || other) chip.classList.add('is-placed');
         adds.append(chip);
       }
       box.append(node('div', 'cd-subhead', 'Add a control'), adds);
@@ -2276,17 +2554,15 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       box.append(remove);
       return box;
     }
-    document.addEventListener('keydown', event => { if (event.key === 'Escape' && api.current) api.close(); });
-    document.addEventListener('pointerdown', event => {
-      if (!api.current || sheet() || panel.contains(event.target) || canvas.contains(event.target) || partPicker.contains(event.target)) return;
-      if (event.target.closest?.('.ctl-list, [role="listbox"]')) return;
+    // Escape lets the picked part go; only with nothing picked does it leave the page, as on every settings page.
+    for (const area of [body, document]) area.addEventListener('keydown', event => {
+      if (event.key !== 'Escape' || !api.current || event.defaultPrevented) return;
+      event.preventDefault();
+      event.stopPropagation();
       api.close();
-    }, true);
-    window.addEventListener('resize', () => { if (api.current) place(); });
+    });
+    window.addEventListener('resize', () => { if (!panel.hidden) place(); });
     api.place = place;
-    // Leaving the page takes the pop-up with it.
-    window.addEventListener('hashchange', () => setTimeout(() => { if (!body.getClientRects().length) api.close(); }, 0));
-    window.addEventListener('popstate', () => setTimeout(() => { if (!body.getClientRects().length) api.close(); }, 0));
     return api;
   })();
 
@@ -2306,8 +2582,9 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
         const own = access.overlay || {};
         if (!rights) rightsDraft = structuredClone(own);
         rights = {...access, overlay: own, base: catalogue.agent_setups?.[agentId] || catalogue.default_setup};
-        modes.hidden = false;
-        showLevel();
+        showLevels();
+        for (const tick of screenTicks) tick.firstChild.disabled = false;
+        if (!sessionsOption.isConnected) partPicker.querySelector('option[value^="bubble-agent"]').before(sessionsOption);
       }
       if (presets) looks = presets.looks || [];
       if (saved) chatTemplates = saved;

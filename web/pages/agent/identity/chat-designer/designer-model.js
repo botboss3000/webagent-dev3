@@ -213,10 +213,10 @@ export function componentOptions(component, inherited, extras = []) {
 /** The parts a click can pick, each with the components (and paths) it shows; a path's settings can be split over named
  *  groups, each with the keys it takes (the last group takes the rest). */
 export const PARTS = {
-  frame: {title: 'Chat card', hint: 'The panel the chat sits in and the page around it.',
+  frame: {title: 'Chat card',
     take: [['frame', []], ['appearance', ['appearance', 'misc', 'shape']]]},
-  window: {title: 'Widget window', hint: 'The floating window of the website widget. Its layout and size are on Identity → Website chat widget.', take: [['widget.window', []]]},
-  launcher: {title: 'Widget launcher', hint: 'The button that opens the website widget.', take: [
+  window: {title: 'Widget window', take: [['widget.window', []]]},
+  launcher: {title: 'Widget launcher', take: [
     ['widget.launcher', ['launcher'], 'Button', ['mode', 'shape', 'position', 'icon', 'art', 'image', 'size_px', 'icon_size_px', 'label', 'hover', 'entrance']],
     ['widget.launcher', ['launcher'], 'Colours and border', ['surface', 'accent', 'glow']],
     ['widget.launcher', ['launcher'], 'Label text', ['font', 'label_size_px', 'label_weight', 'label_gap_px']],
@@ -224,24 +224,30 @@ export const PARTS = {
     ['widget.launcher', ['launcher'], 'Count of new messages', ['badge']],
     ['widget.launcher', ['launcher'], 'Corner buttons', ['corners', 'corner_buttons']],
     ['widget.launcher', [], 'Place and wording']]},
-  header: {title: 'Header', hint: 'The bar along the top: band, divider, title and its buttons.',
+  header: {title: 'Header',
     take: [['header', ['band']], ['header', ['divider']], ['header', ['title']], ['header', ['buttons']], ['header', ['rows']],
       ['header', ['rows_may_drop']]]},
-  'header-control': {title: 'Header button', hint: 'One button in the header, and the look every header button shares.',
+  'header-control': {title: 'Header button',
     take: [['header', ['controls', '{id}']], ['header', ['buttons']]]},
-  'bubble-agent': {title: 'Agent messages', hint: 'The agent’s replies.',
+  'bubble-agent': {title: 'Agent messages',
     take: [['bubble.agent', []], ['appearance', ['appearance', 'messages', 'agent']]]},
-  'bubble-user': {title: 'Your messages', hint: 'What the person types.',
+  'bubble-user': {title: 'Your messages',
     take: [['bubble.user', []], ['appearance', ['appearance', 'messages', 'user']]]},
-  composer: {title: 'Message box', hint: 'The bar you type in, its divider and how it opens.',
+  composer: {title: 'Message box',
     take: [['composer', ['surface']], ['composer', ['bar_shape']], ['composer', ['divider']], ['composer', ['motion']],
       ['appearance', ['appearance', 'composer']], ['composer', ['idle']], ['composer', ['compact']], ['composer', ['primary']], ['composer', []]]},
-  field: {title: 'Message field', hint: 'The text field inside the message box.', take: [['controls', ['controls', 'input']]]},
-  'composer-control': {title: 'Message box button', hint: 'One button in the message box, and the look every one shares.',
+  field: {title: 'Message field', take: [['controls', ['controls', 'input']]]},
+  'composer-control': {title: 'Message box button',
     take: [['controls', ['controls', '{id}']], ['composer', ['buttons']], ['appearance', ['appearance', 'composer_controls']]]},
-  chips: {title: 'Chips and progress', hint: 'The chips and the progress note above the message box.', take: [['chips', []]]},
-  panels: {title: 'Panels and pop-ups', hint: 'Cards, questions and pop-ups in the conversation.',
+  chips: {title: 'Chips and progress', take: [['chips', []]]},
+  panels: {title: 'Panels and pop-ups',
     take: [['appearance', ['appearance', 'misc']]]},
+  // The panel the Chat options button opens: its button, how it opens, and the look every panel has.
+  options: {title: 'Chat options',
+    take: [...['icon', 'context_ring', 'phone_surface'].map(key => ['controls', ['controls', 'chat-options', key], 'Button and panel']),
+      ['appearance', ['appearance', 'misc']]]},
+  // With no look of its own: only which actions a session's row offers.
+  sessions: {title: 'Session list', take: []},
 };
 const startsWith = (path, prefix) => prefix.every((key, index) => path[index] === key);
 
@@ -261,6 +267,8 @@ export function partOptions(part, inherited, sub = '', extras = []) {
       && (!keys || keys.includes(option.path[prefix.length])))
       .map((option, index) => [option, index]).sort((a, b) => weight(a[0]) - weight(b[0]) || a[1] - b[1]).map(([option]) => option);
     options.forEach(option => seen.add(option.id));
+    const last = groups.at(-1);
+    if (options.length && title && last?.title === title) { last.options.push(...options); continue; }
     if (options.length) groups.push({title: title || groupTitle(component, prefix, sub), component, prefix, options});
   }
   return groups;

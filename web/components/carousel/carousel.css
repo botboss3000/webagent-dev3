@@ -1,3 +1,10 @@
 /* Horizontal carousel strip (carousel.js): scrolls sideways, no scrollbar, no native bounce. */
 .carousel { overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: none; scrollbar-width: none; }
 .carousel::-webkit-scrollbar { display: none; }
+/* A chevron over each edge that hides items; it sticks to the edge and takes no room among them. */
+.carousel.can-scroll-left::before,
+.carousel.can-scroll-right::after { position: sticky; z-index: 2; flex: none; align-self: center; box-sizing: border-box; width: 26px; height: 26px;
+  display: inline-flex; align-items: center; justify-content: center; padding-bottom: 2px; border: var(--border-width) solid var(--border); border-radius: 50%;
+  background: var(--bg-elev); color: var(--fg-2); font-size: 17px; line-height: 1; cursor: pointer; box-shadow: 0 1px 4px color-mix(in srgb, #000 22%, transparent); }
+.carousel.can-scroll-left::before { content: '‹'; content: '‹' / ''; left: 0; margin-right: calc(-26px - var(--carousel-gap, 0px)); }
+.carousel.can-scroll-right::after { content: '›'; content: '›' / ''; right: 0; margin-left: calc(-26px - var(--carousel-gap, 0px)); }

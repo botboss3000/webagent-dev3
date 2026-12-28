@@ -64,25 +64,30 @@ export function springTransition(property = 'transform', ms = settings.spring.re
 /**
  * A stretchable element: pull(raw, profile) moves it by the banded offset along `axis`
  * (instantly), release() springs it back home. Writes inline transform and transition only
- * while stretched, then hands both back to the stylesheet.
+ * while stretched, then hands both back to the stylesheet. With `confine` the element is clipped
+ * to where its box rests, so a stretched strip never shows past its own edges.
  */
-export function stretchable(element, { axis = 'x' } = {}) {
+export function stretchable(element, { axis = 'x', confine = false } = {}) {
   let timer = 0;
   let offset = 0;
+  // Moves with the element, so shifting it back by the same amount keeps it still. Across the axis it leaves room for outlines.
+  const clip = (by) => { if (confine) element.style.clipPath = axis === 'x' ? `inset(-20px ${by}px -20px ${-by}px)` : `inset(${-by}px -20px ${by}px -20px)`; };
   const pull = (raw, profile = 'edge') => {
     clearTimeout(timer);
     offset = band(raw, profile);
     element.style.transition = 'none';
     element.style.transform = axis === 'x' ? `translateX(${offset}px)` : `translateY(${offset}px)`;
+    clip(offset);
   };
   const release = () => {
-    if (Math.abs(offset) < 0.5) { element.style.transition = ''; element.style.transform = ''; offset = 0; return; }
+    if (Math.abs(offset) < 0.5) { element.style.transition = ''; element.style.transform = ''; if (confine) element.style.clipPath = ''; offset = 0; return; }
     const ms = settings.spring.release_ms;
-    element.style.transition = springTransition('transform', ms);
+    element.style.transition = springTransition('transform', ms) + (confine ? ', ' + springTransition('clip-path', ms) : '');
     element.style.transform = '';
+    clip(0);
     offset = 0;
     clearTimeout(timer);
-    timer = setTimeout(() => { element.style.transition = ''; }, ms);
+    timer = setTimeout(() => { element.style.transition = ''; if (confine) element.style.clipPath = ''; }, ms);
   };
   return { pull, release, get offset() { return offset; } };
 }
@@ -112,12 +117,13 @@ export function isTouchpadWheel(event) {
 /**
  * Overscroll on a scroll container: a touch drag (or wheel, through wheel()) past either end of
  * `scroller` along `axis` stretches `target` on the edge profile and springs it back on release.
+ * `confine` clips the stretched target to its own resting box.
  * `busy()` true leaves the touch to someone else. Returns { wheel(delta, event), destroy() };
  * wheel() returns true when it took the delta as a pull, false when the scroller should scroll;
  * touchpad scrolls never pull (their stream of tiny momentum steps made the band jumpy).
  */
-export function overscroll(scroller, { axis = 'y', target = scroller, busy = () => false } = {}) {
-  const stretch = stretchable(target, { axis });
+export function overscroll(scroller, { axis = 'y', target = scroller, confine = false, busy = () => false } = {}) {
+  const stretch = stretchable(target, { axis, confine });
   const x = axis === 'x';
   // Raw distance pulled past an end: positive pulls the content away from the start.
   let pulled = 0;
