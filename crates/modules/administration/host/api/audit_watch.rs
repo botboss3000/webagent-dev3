@@ -1075,19 +1075,35 @@ fn refusal_due(since: Instant, now: Instant) -> bool {
     now.saturating_duration_since(since) >= REFUSED_FOR
 }
 
+/// The auditor chat's title: the task id and the role, for example `models-abilities-redesign
+/// pre-build audit`. An older launch without its task id keeps the audit id.
+fn auditor_chat_title(role: &str, task_id: &str, audit_id: &str) -> String {
+    let label = match role {
+        "prebuild" => "pre-build",
+        "postbuild" => "post-build",
+        other => other,
+    };
+    if task_id.is_empty() {
+        format!("Build audit {role} {audit_id}")
+    } else {
+        format!("{task_id} {label} audit")
+    }
+}
+
 /// Opens one launch's auditor chat, puts it in the launch's mode, then sends the broker's
 /// message. Session, mode and message are each idempotent, so a retry repeats none of them.
 async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStarted> {
     let id = launch["id"].as_str().unwrap_or_default();
     let role = launch["role"].as_str().unwrap_or("auditor");
     let audit_id = launch["audit_id"].as_str().unwrap_or_default();
+    let task_id = launch["task_id"].as_str().unwrap_or_default();
     let agent_id = launch["agent_id"].as_str().unwrap_or_default();
     let unusable = |error: &str| format!("the auditor agent {agent_id} cannot be used: {error}");
     let created = crate::api::chat_sessions::create_session(
         State(app.clone()),
         Json(json!({
             "client_request_id": format!("audit-launch-{id}"),
-            "title": format!("Build audit {role} {audit_id}"),
+            "title": auditor_chat_title(role, task_id, audit_id),
             "agent_id": agent_id,
             "audit_builder_session_id": launch["builder_session_id"],
             "audit_id": audit_id,
@@ -1353,10 +1369,34 @@ mod owner_tests {
 #[cfg(test)]
 mod tests {
     use super::{
-        auditor_message, auditor_session, card_spec, component_id, later_messages_request,
-        launch_rows, model_family, model_outage, session_id,
+        auditor_chat_title, auditor_message, auditor_session, card_spec, component_id,
+        later_messages_request, launch_rows, model_family, model_outage, session_id,
     };
     use serde_json::{json, Value};
+
+    #[test]
+    fn an_auditor_chat_is_titled_by_its_task_and_role() {
+        assert_eq!(
+            auditor_chat_title(
+                "prebuild",
+                "models-abilities-redesign",
+                "aud-0123456789abcdef"
+            ),
+            "models-abilities-redesign pre-build audit"
+        );
+        assert_eq!(
+            auditor_chat_title("postbuild", "task-1", "aud-1"),
+            "task-1 post-build audit"
+        );
+        assert_eq!(
+            auditor_chat_title("dispute", "task-1", "aud-1"),
+            "task-1 dispute audit"
+        );
+        assert_eq!(
+            auditor_chat_title("prebuild", "", "aud-0123456789abcdef"),
+            "Build audit prebuild aud-0123456789abcdef"
+        );
+    }
 
     #[test]
     fn a_model_outage_is_told_apart_from_other_stops() {

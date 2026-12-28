@@ -137,7 +137,9 @@ The watcher also settles cards the broker closed by itself: each card in `closed
 
 The link opens `/app?session_id=<auditor chat>`. An auditor chat is created with its
 builder chat (`audit_builder_session_id`) and audit (`audit_id`) on its session record, so
-the session tree nests it under the builder chat. The owner-only route
+the session tree nests it under the builder chat. Its title is the task id and role, for
+example `models-abilities-redesign pre-build audit` (`auditor_chat_title` in `audit_watch.rs`);
+a launch that carries no task id keeps `Build audit <role> <audit id>`. The owner-only route
 `GET /api/v3/sessions/{id}/audit-launches` (signed-in app only; embedded chats are refused)
 returns each auditor's role, chat, status and, once finished, the verdict word, read from
 the audit snapshot only when the snapshot's session is the requested builder chat; findings
