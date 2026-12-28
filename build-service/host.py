@@ -17732,7 +17732,8 @@ class Broker:
         rid=args.get("request_id")
         if rid is not None and(not isinstance(rid,str)or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",rid)):raise ValueError("Stable broker request ID required: 8-80 characters of letters, digits, _ or -")
         receipt_key=hashlib.sha256(canonical([name,rid])).hexdigest()if rid else None
-        fingerprint=hashlib.sha256(canonical([name,args])).hexdigest()
+        # purpose is the chat's newest request, reread on each attempt, so a retried begin keeps its request ID.
+        fingerprint=hashlib.sha256(canonical([name,{k:v for k,v in args.items()if k!="purpose"}])).hexdigest()
         receipt=state["requests"].get(receipt_key)if receipt_key else None
         creates=name in files or args.get("action")=="begin";fresh=None
         if receipt:
@@ -17778,8 +17779,8 @@ class Broker:
                 if not isinstance(args.get("summary"),str)or not args["summary"].strip():raise ValueError("begin requires summary: one plain sentence describing the outcome")
                 if any(item.get("task_id")==label for item in self.work.values()):raise ValueError("Label "+label+" is already used by another broker task; choose another")
                 # Refuse arguments begin does not take before the task exists, so a refused begin leaves no task (#203).
-                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths"})
-                if extra:raise ValueError("begin takes label and summary (optional mode, paths); unsupported: "+", ".join(extra))
+                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths","purpose"})
+                if extra:raise ValueError("begin takes label and summary (optional mode, paths, purpose); unsupported: "+", ".join(extra))
                 target=label;selection="created"
             else:selection="selected"if selected else"continued"
             if receipt_key:

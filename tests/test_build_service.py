@@ -2863,6 +2863,18 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
         self.assertEqual(self.call("build_work",args)["broker_id"],first["broker_id"]);self.assertEqual(len(self.broker.work),count)
         with self.assertRaisesRegex(ValueError,"reused"):self.call("build_work",{**args,"summary":"different"})
 
+    def test_new_labelled_begin_takes_purpose_and_retries_with_a_newer_one(self):
+        for broker_id,label in ((None,"purpose-plain"),("new","purpose-new")):
+            args={"action":"begin","label":label,"summary":"S","request_id":"automatic-"+label,"purpose":"the user's words"}
+            if broker_id:args={**args,"broker_id":broker_id,"paths":["docs/x.md"]}
+            first=self.call("build_work",args)
+            item=next(i for i in self.broker.work.values() if i["task_id"]==label)
+            self.assertEqual(item["purpose"],"the user's words")
+            # The app rereads the newest chat message on a retry, so a changed purpose keeps the request ID.
+            self.assertEqual(self.call("build_work",{**args,"purpose":"a newer message"})["broker_id"],first["broker_id"])
+            self.assertEqual(item["purpose"],"a newer message")
+            state=self.broker.state;self.broker.shutdown();self.broker=fixtures.host.Broker(state,self.runner)
+
     def test_new_work_needs_a_free_label_and_a_summary(self):
         count=len(self.broker.work)
         with self.assertRaisesRegex(ValueError,"start with action=begin"):self.call("file_write",{"path":"README.md","content":"x\n","broker_id":"new","request_id":"automatic-unlabelled-write"})
