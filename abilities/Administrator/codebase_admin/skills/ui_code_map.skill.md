@@ -48,9 +48,10 @@ search this checkout instead.
 | Session row menu and swipe | order from `config/web/chat/chat-sessions.json` |
 | Who has which control | `core/held.js`, `core/administrator.js`; catalogue `config/web/chat-controls.json`, rule `crates/modules/chat/src/controls.rs` |
 | Chat designer page | `web/pages/agent/identity/chat-designer/` (`arrangement.js`, `content-board.js`: the controls warehouse) |
-| Header chips | `controls/broker-chip.js`, `controls/session-dropdown/`, `elements/main-notes/` |
+| Chat options sections (sub-agents, tasks, issues, builds, artifacts, actions, Main Notes) | `session/details.js`; contents in `controls/*-chip.js` and `elements/main-notes/` |
+| Session list and its rows | `controls/session-dropdown/` |
 | Transport | `core/client.js`, `core/fetch-stream.js` |
-| Styles | `chat.css` plus `panels/panels.css`, `header.css`, `composer/composer.css` (with `composer-above.css`), `gutter/gutter.css`, `messages/messages.css`, `core/confirm-panel.css`, `controls/session-dropdown/menu.css` and `session-list.css`; tokens in `web/shell/tokens.css` |
+| Styles | `chat.css` plus `panels/panels.css`, `header.css`, `composer/composer.css` (with `composer-above.css`), `gutter/gutter.css`, `messages/messages.css`, `controls/session-dropdown/menu.css` and `session-list.css`; tokens in `web/shell/tokens.css` |
 | Mobile soft keyboard | `web/shell/viewport.js` tracks the visual viewport and sets `body.kb-open` (see `ui_design`) |
 
 Other areas: shell `web/shell/shell.js`, `web/index.html`; pages `web/pages/<id>/`, administrator-only pages

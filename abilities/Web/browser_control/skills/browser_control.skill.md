@@ -36,8 +36,8 @@ One browser per chat session, at most two at once on the server; a session close
 
 ## The WebAgent app
 
-- Main pages: the header tab buttons are `#tab-button-<page>` inside `#main-tabs` (pages include `app`, `agents`, `builds`, `account`, `session-metrics`, `wiki`, `automation`); each page mounts in `#tab-<page>`, loaded the first time it opens. On a phone the tabs are in a menu: `#mobile-nav-toggle` opens `#mobile-nav-menu`, whose buttons are `#mobile-nav-<page>`.
-- Scrolling: the page itself does not scroll; main pages scroll inside `#main-panel` and the chat inside its own panel.
+- Main pages: each has its own address, `/app#/<page>`, such as `/app#/sessions`, `/app#/account`, `/app#/wiki`, `/app#/admin/builds` or `/app#/agents/<agent id>/identity`; opening the address is the surest way there. The buttons to the pages are in the sidebar, `#sidebar-nav`. On a phone the sidebar is closed: `#sidebar-button` opens it.
+- Scrolling: the window itself does not scroll; a page scrolls inside `#page-body` and the chat inside its own panel.
 - Chat: messages are `.chat-bubble` elements, `.chat-bubble.user` and `.chat-bubble.agent`.
 - A URL naming this session opens the chat first; on a phone the page behind it loads when you switch to it.
 - Widths: every UI change is checked at phone and desktop width; `browser_test` `screen_size` presets set both.
