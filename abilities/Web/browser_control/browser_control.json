@@ -37,10 +37,10 @@
       },
       {
         "key": "sign_in_app",
-        "label": "Sign in to WebAgent",
+        "label": "Sign in to this app",
         "type": "boolean",
         "default": true,
-        "hint": "Opening the WebAgent app signs the browser in as the person chatting, with only their own permissions, when config/browser/browser-pages.json also allows it, and only on the person's own agents and the app's; settings, Administrator, Builds and Host Admin pages stay closed. Turn off to keep this agent signed out."
+        "hint": "Opening this app signs the browser in as the person chatting, with only their own permissions, when config/browser/browser-pages.json also allows it, and only on the person's own agents and the app's; settings, Administrator, Builds and Host Admin pages stay closed. Turn off to keep this agent signed out."
       },
       {
         "key": "allow_sites",

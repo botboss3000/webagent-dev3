@@ -52,7 +52,8 @@ Three names are settings an administrator can edit, so change them by hand: the 
 installers. The names in `tauri.conf.json` are only defaults. Windows and Linux treat an installer with a new name
 as a new program: people remove the old one themselves, and their data stays because the identifier does.
 
-The bridge program (`tools/harness-bridge/`) says "the app" in what it prints and tells models.
+The bridge program (`tools/harness-bridge/`) says "the app" in what it prints and tells models, and holds no address: it uses the one it was paired
+with.
 
 ## Web addresses
 
@@ -89,8 +90,7 @@ In the source, in one release:
 2. Update these settings, which an administrator edits by hand: `from_name` and `app_url` in
    `config/notifications/mail.json`, `allowed_hosts` in `config/notifications/callbacks.json`, and the two descriptions
    in `config/webapp/app-settings.json`.
-3. Change the places under "Not connected yet".
-4. Give the browser extension a new version, and build new installers.
+3. Give the browser extension a new version, and build new installers.
 
 Outside the source, only when the address changes too:
 
@@ -106,13 +106,6 @@ Outside the source, only when the address changes too:
 | Extension stores, code repository, payment provider | Change the listing, the names and the return addresses there |
 
 Anything new outside the source that shows the name or uses the address gets a row here in the same change.
-
-## Not connected yet
-
-These still hold their own copy of the name or web address:
-
-- The bridge program's `DEFAULT_URL`, its server while nothing is paired.
-- The Browser Control and Browser Extension abilities and `config/browser/browser-pages.json`.
 
 ## Names that stay in a rename
 

@@ -111,8 +111,8 @@
   "usage_hint": "Read the target's region before acting; send clicks and typing through browser_input. Use one script call for a known sequence. navigate returns once the app has booted. Moved: preview, screen_size, keyboard, display_preferences, measure, pixels, performance, mutations and animations are browser_test.",
   "hints": {
     "arguments": {
-      "url": "navigate: full http(s) URL on port 80 or 443; a WebAgent app URL needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
-      "signed_in": "navigate: false opens the WebAgent app signed out (default true).",
+      "url": "navigate: full http(s) URL on port 80 or 443; a URL of this app needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
+      "signed_in": "navigate: false opens this app signed out (default true).",
       "selector": "CSS selector; read and wait_for use every match; scroll uses its scroll container.",
       "offset": "Paging for read: pass next_offset from the previous result (0-1000000).",
       "condition": "wait_for: visible or hidden need selector; text needs text; quiet and network_idle use quiet_ms; animations_done ignores endless animations.",

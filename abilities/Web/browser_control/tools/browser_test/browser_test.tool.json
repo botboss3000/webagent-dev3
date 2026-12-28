@@ -177,8 +177,8 @@
   "usage_hint": "A development tool the agent's owner switches on. Open the page with browser_read navigate first; set screen_size or display_preferences, then navigate again. Use one script call for a known sequence of test and read steps.",
   "hints": {
     "arguments": {
-      "url": "navigate: full http(s) URL on port 80 or 443; a WebAgent app URL needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
-      "signed_in": "navigate: false opens the WebAgent app signed out (default true).",
+      "url": "navigate: full http(s) URL on port 80 or 443; a URL of this app needs sign-in on and an allowed page, and a bare /app opens the current conversation.",
+      "signed_in": "navigate: false opens this app signed out (default true).",
       "variant": "preview: the variant's folder name under this session's previews/, for example option-a.",
       "preview_session": "preview: the sub-agent session whose workspace holds the variant; leave out for this session's own.",
       "selector": "CSS selector; read, measure, animations and wait_for use every match; scroll uses its scroll container; pixels samples the centre of the first match.",

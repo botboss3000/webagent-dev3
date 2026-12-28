@@ -25,7 +25,7 @@
 #   - Muse Bridge: no CLI. A Muse agent on this computer must answer handoff files: for each
 #     work/harness-bridge/sessions/<chat>/muse-inbox/<call>.request.json it writes the reply JSON
 #     to the handoff's reply_file within 25 minutes (Muse's queue watcher wakes the agent).
-#   - Outbound HTTPS to the WebAgent server (default https://dev.webagent.live).
+#   - Outbound HTTPS to the server it was paired with.
 #
 # Install (one client per OS user per computer; every harness and agent uses the same place):
 #   The script decides the folder itself:
@@ -45,7 +45,7 @@
 #      service. From then on use the installed copy: <folder>/bin/harness-bridge.py.
 #   3. No pairing for that server and owner yet: on WebAgent's Models page start adding a model,
 #      choose the bridge provider, press "Pair a client" and run within 10 minutes:
-#        python3 <folder>/bin/harness-bridge.py pair https://dev.webagent.live ABCD-EFGH --name "My laptop" [--label personal]
+#        python3 <folder>/bin/harness-bridge.py pair https://<your server> ABCD-EFGH --name "My laptop" [--label personal]
 #      Each code works once and adds one pairing; a second code (for example the administrator Model
 #      Catalog and a personal one) adds a second pairing to the same install. The secrets live in
 #      work/harness-bridge/client.json (mode 0600); treat it like a password. `unpair CLIENT_ID`
@@ -219,7 +219,6 @@ SESSIONS = RUNTIME / "sessions"
 TIMING = ROOT / "timing.jsonl"
 CLIENT = ROOT / "client.json"
 ROUTES_FILE = ROOT / "routes.json"
-DEFAULT_URL = "https://dev.webagent.live"
 ID_RE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 MODEL_ID_RE = re.compile(r"[A-Za-z0-9._/:-]{1,128}")
 
@@ -258,8 +257,6 @@ def write_private(path, value):
 
 
 PAIRINGS = load_pairings()
-SAVED = PAIRINGS[0] if PAIRINGS else {}
-URL = (os.environ.get("HARNESS_BRIDGE_URL") or SAVED.get("url") or DEFAULT_URL).rstrip("/")
 # Names this process to WebAgent: only the process a call was offered to can take and answer it.
 INSTANCE = str(uuid.uuid4())
 # WebAgent fails an acknowledged call at 30 minutes; a harness stops at 28 and reports it.

@@ -44,7 +44,7 @@ steps never run in a script.
 - Passwords and codes: use `browser_sign_in` `fill`, never literal text.
 - After an uncertain input, read before repeating; nothing replays clicks or typing.
 - One browser per chat session, at most two on the server, closed after 180 seconds idle.
-- Allowed sites open signed out behind the egress guard. The WebAgent app opens signed in
+- Allowed sites open signed out behind the egress guard. This app opens signed in
   only when its address is allowed and sign-in is enabled, and only on allowed pages and the current conversation; links outside
   the site policy are refused before a click.
 - This app's `/handover` links are for the person alone and never open here.
@@ -65,7 +65,7 @@ steps never run in a script.
   browser.
 - Saved site sign-in: ask the user to save each value with `request_credential`, fill the
   sign-in fields with one `browser_sign_in` `fill` call, then `browser_sign_in` `save_login`.
-- Signed in to the WebAgent app: only when its address is on the allowed sites and an
+- Signed in to this app: only when its address is on the allowed sites and an
   administrator enables sign-in; settings,
   Administrator, Builds and Host Admin pages stay closed. A blocked page closes the browser.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
