@@ -383,3 +383,61 @@ async fn the_agent_maps_own_permission_holds_without_a_level() {
     map(vec![("browser_read", Ask), ("own_browser_read", Auto)]).await;
     assert_eq!(decide("browser_read").await, Ask);
 }
+
+/// The owner can now save `own` and `both`; under `both` the chat's controls carry its browser
+/// for the Chat options switch (unknown until chosen, then the person's choice), and under one
+/// browser they carry none.
+#[tokio::test]
+async fn the_chat_controls_show_the_browser_only_under_both() {
+    use crate::api::ability_admin::{read, settings_set};
+    let (_root, app) = fixture().await;
+    enable_ability(&app, "browser_control").await;
+    let sid = conversation(&app).await;
+    let admin = || axum::Extension(json!({"_user_id":"admin"}));
+    let save = |browser: &'static str| {
+        let app = app.clone();
+        async move {
+            let Json(current) = read(State(app.clone()), admin(), Path("shared_default".into()))
+                .await
+                .unwrap();
+            let mut settings = current["settings"]["browser_control"].clone();
+            settings["browser"] = json!(browser);
+            settings_set(
+                State(app),
+                admin(),
+                Path(("shared_default".into(), "browser_control".into())),
+                Json(
+                    serde_json::from_value(
+                        json!({"expected_revision":current["revision"],"settings":settings}),
+                    )
+                    .unwrap(),
+                ),
+            )
+            .await
+        }
+    };
+    let controls = || {
+        let (app, sid) = (app.clone(), sid.clone());
+        async move { chat_controls_get(State(app), Path(sid)).await.unwrap().0["browser"].clone() }
+    };
+    assert_eq!(controls().await, Value::Null, "the server browser only");
+    save("own").await.unwrap();
+    assert_eq!(controls().await, Value::Null, "the own browser only");
+    save("both").await.unwrap();
+    let unknown = controls().await;
+    assert_eq!(unknown["browser"], "unknown");
+    assert_eq!(unknown["chosen_by"], Value::Null);
+    session_browser_set(
+        State(app.clone()),
+        Path(sid.clone()),
+        Json(ChatBrowserBody {
+            browser: "own".into(),
+        }),
+    )
+    .await
+    .unwrap();
+    let chosen = controls().await;
+    assert_eq!(chosen["browser"], "own");
+    assert_eq!(chosen["chosen_by"], "person");
+    assert!(save("elsewhere").await.is_err(), "only the offered values");
+}

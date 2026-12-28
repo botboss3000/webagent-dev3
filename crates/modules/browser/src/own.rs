@@ -91,6 +91,15 @@ pub fn server_refusal(tool: &str, args: &Value) -> Option<String> {
     server_args(tool, args).err()
 }
 
+/// Why an own-browser-only argument was refused on the server browser, with what to do there.
+fn server_only_refusal(key: &str) -> String {
+    match key {
+        "clear" => "clear works only in the person's own browser; leave it out here: the server browser always adds to the field's text.".into(),
+        "submit" => "submit works only in the person's own browser; here press Enter as its own step after typing.".into(),
+        _ => format!("{key} works only in the person's own browser; in the server browser target elements with selector."),
+    }
+}
+
 /// `args` for the server browser: an own-browser-only argument left empty (`ref` "", `clear` or
 /// `submit` false, any of them null) is removed, since models fill optional arguments and the
 /// worker refuses names it does not know; a real one, or an own-browser-only action, is refused.
@@ -114,7 +123,7 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
             _ => false,
         };
         if !empty {
-            return Err(format!("{key} works only in the person's own browser; in the server browser target elements with selector."));
+            return Err(server_only_refusal(key));
         }
         if let Some(map) = args.as_object_mut() {
             map.remove(key);
@@ -218,7 +227,13 @@ mod tests {
         ] {
             let mut args = json!({"action":"type","selector":"#q","text":"x"});
             args[key] = value;
-            assert!(server_args("browser_input", &args).is_err(), "{key}");
+            let why = server_args("browser_input", &args).unwrap_err();
+            assert!(why.starts_with(key), "{key}: {why}");
+            if key == "clear" {
+                assert!(why.contains("adds to the field"), "{why}");
+            } else if key == "submit" {
+                assert!(why.contains("press Enter"), "{why}");
+            }
         }
     }
 

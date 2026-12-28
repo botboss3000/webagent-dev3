@@ -1375,7 +1375,8 @@ pub(crate) struct ChatBrowserBody {
 }
 
 /// Choose which browser this chat's Browser Control calls use, under the agent's `both` setting
-/// (`access::browser_choice`). Anyone who may write in the chat may choose; their choice
+/// (`access::browser_choice`). Anyone who may write in the chat and holds the Browser control
+/// (`Action::Browser`) may choose; their choice
 /// outranks the agent's (`browser_status use` is refused until they pick `agent`). A call decided
 /// for the other browser no longer runs (`browser_choice::record`).
 pub(crate) async fn session_browser_set(
@@ -1385,8 +1386,13 @@ pub(crate) async fn session_browser_set(
 ) -> Api {
     use webagent_access::browser_choice as choice;
     let _guard = app.gate.lock().await;
-    // The same admission as writing in the chat.
+    // The same admission as writing in the chat, then the Browser control for this person's
+    // level; a joined person who sees only a part of the chat may not switch it.
     crate::shared_chat::active_session(&app.store, &id).await?;
+    if crate::shared_chat::sees_part(&app) {
+        return Err(crate::chat_config::refused(Action::Browser));
+    }
+    crate::chat_config::require(&app, Action::Browser).await?;
     let visibility = crate::session_agent_abilities(&app, &id).await?;
     if !choice::reads_chat_record(&visibility) {
         return Err(bad(

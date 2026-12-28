@@ -175,6 +175,14 @@
           "simple": "operator"
         }
       },
+      "browser": {
+        "title": "Browser",
+        "who": {
+          "full": "member",
+          "standard": "member",
+          "simple": "operator"
+        }
+      },
       "models": {
         "title": "Model",
         "who": {

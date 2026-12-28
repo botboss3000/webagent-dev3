@@ -410,6 +410,8 @@ export function createChatClient({request, note, issues, clearNoticeFrom = () =>
     controls: id => request('/sessions/' + encodeURIComponent(id) + '/controls'),
     /** Saves a session's execution-mode selection with PUT. */
     mode: (id, body) => request('/sessions/' + encodeURIComponent(id) + '/mode', 'PUT', body),
+    browser: (id, body) => request('/sessions/' + encodeURIComponent(id) + '/browser', 'PUT', body),
+    browserDevices: () => request('/browser/devices', 'GET'),
     /** Saves a session's model selection with PUT. */
     model: (id, body) => request('/sessions/' + encodeURIComponent(id) + '/model', 'PUT', body),
     /** Lists sessions for the requested lifecycle status. */

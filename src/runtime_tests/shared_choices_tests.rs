@@ -404,3 +404,128 @@ async fn sharing_off_closes_the_chat_to_who_joined_and_on_opens_it_again() {
         assert!(owner.admitted());
     }
 }
+
+/// Browser Control set to Both on the default agent, as its owner saves it.
+async fn browser_both(app: &App) {
+    use crate::api::ability_admin::{read, settings_set};
+    enable_ability(app, "browser_control").await;
+    let admin = || axum::Extension(json!({"_user_id":"admin"}));
+    let Json(current) = read(State(app.clone()), admin(), Path("shared_default".into()))
+        .await
+        .unwrap();
+    let mut settings = current["settings"]["browser_control"].clone();
+    settings["browser"] = json!("both");
+    settings_set(
+        State(app.clone()),
+        admin(),
+        Path(("shared_default".into(), "browser_control".into())),
+        Json(
+            serde_json::from_value(
+                json!({"expected_revision":current["revision"],"settings":settings}),
+            )
+            .unwrap(),
+        ),
+    )
+    .await
+    .unwrap();
+}
+
+/// The chat's Browser switch is a control like Mode: a member holds it, the owner can limit it
+/// to operators (403, and the controls carry no browser), a visitor never holds it, and a person
+/// who sees only a part of the chat gets neither the browser nor the agent's reason.
+#[tokio::test]
+async fn the_browser_switch_follows_the_browser_control() {
+    let (_root, app) = fixture().await;
+    let sid = conversation(&app).await;
+    share_chats(&app, true).await;
+    browser_both(&app).await;
+    let pick = json!({"browser":"own"});
+    let browser = |cookie: String| {
+        let (app, sid) = (app.clone(), sid.clone());
+        async move {
+            let (_, controls) = call(
+                &app,
+                &cookie,
+                "GET",
+                &format!("{sid}/controls"),
+                Value::Null,
+            )
+            .await;
+            controls["browser"].clone()
+        }
+    };
+
+    let member = person(&app, "browser-member", true).await;
+    join(&app, &sid, &member).await;
+    let member_cookie = sign_in(&app, &member).await;
+    assert_eq!(browser(member_cookie.clone()).await["browser"], "unknown");
+    let (status, _) = call(
+        &app,
+        &member_cookie,
+        "PUT",
+        &format!("{sid}/browser"),
+        pick.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let body = json!({"patch": {"who": {"chat.browser": "operator"}}, "expected_revision": 0});
+    crate::chat_config::patch(
+        axum::Extension(app.clone()),
+        Path(("shared_default".into(), "controls".into())),
+        Json(serde_json::from_value(body).unwrap()),
+    )
+    .await
+    .map_err(|error| error.1)
+    .unwrap();
+    assert_eq!(browser(member_cookie.clone()).await, Value::Null);
+    let (status, _) = call(
+        &app,
+        &member_cookie,
+        "PUT",
+        &format!("{sid}/browser"),
+        pick.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "limited to operators");
+
+    let visitor = person(&app, "browser-visitor", false).await;
+    app.store
+        .set_agent_membership(&visitor, "shared_default", access::Relationship::Caller, 0)
+        .await
+        .unwrap();
+    join(&app, &sid, &visitor).await;
+    let visitor_cookie = sign_in(&app, &visitor).await;
+    assert_eq!(browser(visitor_cookie.clone()).await, Value::Null);
+    let (status, _) = call(
+        &app,
+        &visitor_cookie,
+        "PUT",
+        &format!("{sid}/browser"),
+        pick.clone(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a visitor");
+
+    // The owner's level holds it again, so only seeing a part refuses the next person.
+    let body = json!({"patch": {"who": {"chat.browser": "member"}}, "expected_revision": 1});
+    crate::chat_config::patch(
+        axum::Extension(app.clone()),
+        Path(("shared_default".into(), "controls".into())),
+        Json(serde_json::from_value(body).unwrap()),
+    )
+    .await
+    .map_err(|error| error.1)
+    .unwrap();
+    let late = person(&app, "browser-late", true).await;
+    let what = PersonChange::Joined {
+        whole_history: false,
+        guest: false,
+    };
+    change(&app, &sid, &late, what).await;
+    app.store.shared_join(&sid, &late).await.unwrap();
+    let late_cookie = sign_in(&app, &late).await;
+    assert_eq!(browser(late_cookie.clone()).await, Value::Null);
+    let (status, _) = call(&app, &late_cookie, "PUT", &format!("{sid}/browser"), pick).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "a part of the chat");
+}

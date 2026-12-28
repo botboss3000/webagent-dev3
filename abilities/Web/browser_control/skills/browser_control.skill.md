@@ -1,6 +1,12 @@
 # Browser Control
 
-A private Chromium browser on the WebAgent server for looking at web pages: reading them, acting on them, signing in from the user's vault, and screenshots that attach to your reply. Development tools (page testing and recording) are off until the agent's owner switches them on. It is not the user's own browser (that is the Browser Extension ability).
+Looks at and acts on web pages, in one of two browsers. Which one is the agent owner's choice (the Browser setting):
+
+- **Server** (the default): a private Chromium browser on the app's server. Everything below this section describes it, except the site policy (allowed and blocked sites), which holds for the own browser too.
+- **Own**: the browser of the person asking in this chat, through the browser extension they installed. It shows them what you do. Only `browser_read` and `browser_input` work there for now; signing in, saved sign-ins, the app sign-in, screenshots, scripts, previews, `browser_test` and `browser_record` are server browser only. It is never used by automations, outside agents or visitors without an account. In a chat with several people it is always the browser of whoever sent the message being answered, never of the person who chose it.
+- **Both**: each chat starts with no browser. Call `browser_status` `use` with `browser` and a one-sentence `reason` the person sees; the person can switch in Chat options, and their choice wins until they let you choose again.
+
+When unsure which browser this chat uses, or whether the person's browser is ready, call `browser_status` first. Per-argument detail is in each tool's skill.
 
 ## Modes
 

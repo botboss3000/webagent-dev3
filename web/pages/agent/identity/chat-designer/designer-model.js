@@ -575,7 +575,7 @@ export const LAYOUT_IDS = {
   header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'share', 'request-help', 'people', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
     'window-close'],
 };
-export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode',
+export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode', browser: 'Browser',
   models: 'Models', 'chat-options': 'Chat options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
   'chat-configurator': 'Chat designer', tasks: 'Tasks', artifacts: 'Artifacts', actions: 'Actions', 'main-notes': 'Main Notes',
   'sub-agents': 'Sub-agents', builds: 'Builds', issues: 'Issues', 'new-session': 'New session', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',

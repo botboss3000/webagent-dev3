@@ -20,6 +20,8 @@ async function saveSettings({ ability, data, request, scope, status, settings, n
       { expected_revision: data.revision, settings });
     data.revision = saved.revision;
     data.settings = saved.settings || data.settings;
+    // Parts of the page that depend on a setting (own-levels.js) follow it without a reload.
+    document.dispatchEvent(new CustomEvent('ability-settings-saved', { detail: { ability: ability.id } }));
     status.textContent = notice;
   } catch (error) {
     status.textContent = message(error);

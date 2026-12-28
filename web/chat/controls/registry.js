@@ -6,6 +6,7 @@ const CONTROLS = {
   input: () => import('./input/input.js'),
   attach: () => import('./attach/attach.js'),
   mode: () => import('./mode/mode.js'),
+  browser: () => import('./browser/browser.js'),
   models: () => import('./models/models.js'),
   'chat-options': () => import('./chat-options/chat-options.js'),
   'context-summary': () => import('./context-summary/context-summary.js'),

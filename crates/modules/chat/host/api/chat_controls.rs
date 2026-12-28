@@ -229,7 +229,34 @@ pub(crate) async fn chat_controls_get(State(app): State<App>, Path(sid): Path<St
     }
     shown["composer"]["attachments"] = json!(held.allows(Action::Attach));
     shown["composer"]["voice"] = json!(held.allows(Action::Dictation));
+    // The browser and the agent's reason are the whole chat's; a joined person who sees a part
+    // gets neither, like browser_status (EARLIER_PART_TOOLS).
+    shown["browser"] = if held.allows(Action::Browser) && !crate::shared_chat::sees_part(&app) {
+        chat_browser(&app, &sid).await?
+    } else {
+        Value::Null
+    };
     Ok(Json(shown))
+}
+
+/// The chat's browser for its switch (Chat options), only under the agent's `both` setting:
+/// the browser in use (`server`, `own` or `unknown`), who chose it (`person` or `agent`) and the
+/// agent's reason, which the person is shown. Null for an agent that uses one browser only.
+async fn chat_browser(app: &App, sid: &str) -> Result<Value, ApiError> {
+    use webagent_access::browser_choice as choice;
+    let visibility = crate::session_agent_abilities(app, sid).await?;
+    if !choice::reads_chat_record(&visibility) {
+        return Ok(Value::Null);
+    }
+    let record = app
+        .store
+        .get(&format!("{}{sid}", choice::CHAT_RECORD))
+        .await?
+        .unwrap_or(Value::Null);
+    Ok(
+        json!({"browser":choice::label(choice::effective(&visibility)),
+        "chosen_by":record["set_by"],"reason":record["reason"]}),
+    )
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

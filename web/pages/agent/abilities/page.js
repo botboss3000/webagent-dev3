@@ -6,6 +6,7 @@ import { buildAuthorizedAccess } from "./authorized-access.js";
 import { buildAbilitiesOverview } from './overview.js';
 import { buildAdministratorControls } from './administrator.js';
 import { buildBrowserSites } from './browser-sites.js';
+import { buildOwnLevels } from './own-levels.js';
 import { buildMcpControls } from './mcp.js';
 import { buildShopControls } from './shop.js';
 import { renderMainChat } from './main-chat.js';
@@ -421,6 +422,10 @@ export async function renderAbilities(host, send, options) {
     }
     // Every user sees their own saved sign-ins, whoever manages the agent.
     if (ability.id === 'browser_control') tools.append(buildBrowserSites({ request }));
+    // Own-browser permissions, once the agent may use the person's own browser (Own or Both).
+    if (ability.id === 'browser_control') {
+      tools.append(buildOwnLevels({ data, levelId, canEdit: canManage, request, scope, status }));
+    }
     for (const tool of ability.tools || []) {
       const effectiveTool = (projection(ability).tools || []).find(item => item.name === tool.name) || tool;
       const saveToolPermission = async mode => {

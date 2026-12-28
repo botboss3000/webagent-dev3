@@ -1,7 +1,7 @@
 ---
 status: wip
 covers: crates/modules/browser/src/split.rs, crates/modules/browser/src/own.rs, crates/modules/access/src/browser_choice.rs, crates/modules/access/src/saved_approvals.rs
-summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split, the per-browser decision and approvals, and the shared tools driving the extension are live; the browser setting offers only the server browser yet
+summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split, the per-browser decision and approvals, and the shared tools driving the extension are live; the browser setting offers server, own and both, with a Browser switch in the chat
 ---
 
 # One Browser Control for both browsers (in progress)
@@ -11,8 +11,9 @@ split below for the server browser only, and release B2a (broker task `browser-c
 per-browser decision below, and release B2b-1 (broker task `browser-server-side-b2b1`), the browser setting
 (live with only `server` offered), approvals kept per browser and the fill of missing settings, and release
 B2b-2a (broker task `browser-own-both-b2b2a`), the shared tools driving the person's own browser, `browser_status`,
-the person's browser choice for a chat and own-browser permissions, all behind the setting; so every chat still uses
-the server browser until B2b-2b offers `own` and `both`. Vault, recording and the rest of the own browser are still
+the person's browser choice for a chat and own-browser permissions, and release B2b-2b (broker task
+`browser-own-both-b2b2b`), which offers `own` and `both` in the setting, the chat's Browser switch in Chat options and
+the own-browser permission rows. Vault, recording and the rest of the own browser are still
 planned. Today there are two abilities: Browser Control (a private
 browser on the server) and Browser Extension (the person's own Chrome or Firefox).
 
@@ -52,11 +53,16 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   `browser_sign_in` calls as `browser_input`, after the permission of the called tool was decided.
 - Agents' existing settings are not changed; tools without a saved level permission follow the new defaults.
 
-## Which browser a chat uses (live since B2a, B2b-1 and B2b-2a; `own` and `both` not offered yet)
+## Which browser a chat uses (live since B2a, B2b-1, B2b-2a and B2b-2b)
 
-- Browser Control's setting `browser` chooses it (`crates/modules/access/src/browser_choice.rs`). It still offers
-  only `server`; the rules for `own` and `both` are live, and the options come with the chat switch and the
-  own-browser permission rows (B2b-2b). A missing setting means the server browser. Settings saved before a newer
+- Browser Control's setting `browser` chooses it (`crates/modules/access/src/browser_choice.rs`): `server`, `own` or
+  `both`, all offered since B2b-2b. Under `both` the chat's controls (`GET /api/v3/sessions/{id}/controls`, field
+  `browser`: the browser in use, who chose it and the agent's reason; null under one browser) feed the Browser row in
+  Chat options (`web/chat/controls/browser/`), which calls `PUT /api/v3/sessions/{id}/browser`. The row is the `chat.browser` control (`Action::Browser`, members by default): without it the controls carry no `browser` and the route answers 403, and a joined person who sees only a part of the chat gets neither. In a chat with several people, Own always means the browser of whoever sent the message being answered (`host.actor()`), never of the person who chose it. Choosing Own with no linked browser online shows how to install the extension; the chat never falls back to the server browser. The Abilities page
+  shows, under `own` or `both`, a row per tool for the person's own browser (`web/pages/agent/abilities/own-levels.js`)
+  that saves `own_<tool>` on the selected level, or removes it for the default; sign-in offers only Off. On the server
+  browser a `clear` or `submit` refusal says what to do there instead (leave `clear` out, typing adds to the field's
+  text; press Enter as its own step). A missing setting means the server browser. Settings saved before a newer
   setting was declared get its default when they are saved again (`fill_missing_settings` in
   `crates/modules/abilities/src/catalog.rs`, called by `settings_write`, the one writer; adding an allowed site goes
   through it too). A stored value is never replaced and an unknown key is still refused.

@@ -20,7 +20,7 @@
     "buttons": { "style": null, "radius_px": null },
     "chips": { "font": null, "weight": null },
     "controls": {
-      "chat-options": { "icon": "avatar", "context_ring": true, "phone_surface": "shelf", "items": ["attach", "mode", "models", "details", "context-summary", "chat-configurator"] },
+      "chat-options": { "icon": "avatar", "context_ring": true, "phone_surface": "shelf", "items": ["attach", "mode", "browser", "models", "details", "context-summary", "chat-configurator"] },
       "attach": { "content": null, "text": null },
       "send": { "content": null, "text": null, "icon": null },
       "stop": { "content": null, "text": null, "icon": null },
@@ -82,7 +82,7 @@
   "desktop": {},
   "mobile": {},
   "widget": {
-    "controls": { "chat-options": { "items": ["attach", "mode", "models", "details", "context-summary", "chat-configurator"] } },
+    "controls": { "chat-options": { "items": ["attach", "mode", "browser", "models", "details", "context-summary", "chat-configurator"] } },
     "primary": { "rows": { "1": { "left": [], "center": [], "right": [] }, "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
     "compact": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } },
     "idle": { "rows": { "2": { "left": ["chat-options"], "center": ["input"], "right": ["send"] } } }

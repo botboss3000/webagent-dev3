@@ -275,6 +275,8 @@ pub enum Action {
     Dictation,
     Mode,
     Model,
+    /// Choosing the chat's browser (Browser Control set to Both).
+    Browser,
     /// The context figures and folding the conversation.
     Context,
     Undo,
@@ -293,11 +295,12 @@ pub enum Action {
 }
 
 impl Action {
-    pub const ALL: [Self; 18] = [
+    pub const ALL: [Self; 19] = [
         Self::Attach,
         Self::Dictation,
         Self::Mode,
         Self::Model,
+        Self::Browser,
         Self::Context,
         Self::Undo,
         Self::Fork,
@@ -321,6 +324,7 @@ impl Action {
             Self::Dictation => &["chat.mic"],
             Self::Mode => &["chat.mode"],
             Self::Model => &["chat.models"],
+            Self::Browser => &["chat.browser"],
             Self::Context => &["chat.context-summary", "mine.context", "replies.context"],
             Self::Undo => &["mine.undo"],
             Self::Fork => &["replies.fork"],
@@ -345,6 +349,7 @@ impl Action {
             Self::Dictation => "Dictation",
             Self::Mode => "Changing the mode",
             Self::Model => "Choosing a model",
+            Self::Browser => "Choosing the browser",
             Self::Context => "Context and compaction",
             Self::Undo => "Undo",
             Self::Fork => "Fork",
@@ -914,6 +919,7 @@ mod tests {
         let hidden: Map<String, Value> = [
             "attach",
             "mode",
+            "browser",
             "models",
             "context-summary",
             "tasks",

@@ -3,8 +3,8 @@
   "kind": "ability",
   "icon": "app-window",
   "color": "#7aa2f7",
-  "description": "Look at web pages in a private server browser: read rendered text, measure element sizes and positions, sample exact colours, time page loads and interactions, inspect animations, check phone, tablet and desktop sizes and dark mode, click and type with approval, and attach screenshots to the reply. Public sites open signed out; the WebAgent app opens signed in as the current user, on allowed pages only, when an administrator turns that on; other sites can stay signed in with sign-ins the user saves from their vault.",
-  "skill_summary": "Private server browser: signed out on public sites behind an egress guard, signed in to the WebAgent app (allowed pages, when turned on), and signed in to sites the user saved a sign-in for; read, measure, colours, timing, animations, viewport and screenshots.",
+  "description": "Look at and act on web pages in a private server browser or, when the agent's owner chooses Own or Both, in the person's own browser through the browser extension: read rendered text, click and type with approval; on the server browser also measure, sample colours, time pages, check screen sizes and dark mode, attach screenshots, and stay signed in to sites the user saved a sign-in for.",
+  "skill_summary": "Server browser or the person's own browser (agent's Browser setting; browser_status says which): read and act on pages everywhere; screenshots, sign-ins, measuring and development tools on the server browser only.",
   "order": 2,
   "placeholder": false,
   "readiness": "ready",
@@ -23,9 +23,17 @@
           {
             "value": "server",
             "label": "Server browser — the app's own private browser"
+          },
+          {
+            "value": "own",
+            "label": "Own browser — the person's browser, through the browser extension"
+          },
+          {
+            "value": "both",
+            "label": "Both — the agent picks per chat and says why; the person can switch"
           }
         ],
-        "hint": "Which browser this agent's browser tools drive. Only the server browser is available for now."
+        "hint": "Which browser this agent's browser tools drive. Own uses the browser of the person in the chat, through the browser extension; it is never used by automations, outside agents or visitors without an account, and sign-in, browser_test and browser_record are not available there yet. Under Both a chat has no browser until the agent or the person picks one in Chat options."
       },
       {
         "key": "sign_in_app",

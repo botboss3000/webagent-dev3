@@ -280,7 +280,8 @@ The rule is in `crates/modules/chat/src/controls.rs`.
   A control in no list is in the warehouse: nobody has it. A deleted level leaves it to operators.
   App administrators count as operators and always read costs, model names and context figures.
 - **The server enforces it.** An action without its control answers 403: attach, dictation, mode, model,
-  compaction, undo, fork, tasks, recorded actions, Main Notes, sub-agent chats, issue reports. Costs,
+  browser (`PUT /sessions/{id}/browser`; the controls then carry no `browser`, and a joined person who sees
+  only a part of the chat gets neither), compaction, undo, fork, tasks, recorded actions, Main Notes, sub-agent chats, issue reports. Costs,
   model names and context figures are left out of that person's run rows, snapshot, usage and session
   statistics. Pin, rename and archive are refused only on a website: the app's All sessions page
   always offers them. A model or mode saved before its control was taken away stays stored but
@@ -710,6 +711,11 @@ rows (`web/components/config-rows/`):
   Every edit redraws it; **Close widget preview** or leaving the page removes it.
 - The sample shows its activity group to any viewer (`elements/index.js` lets the sample past the
   administrator check that real activity needs), since it holds no private journal.
+
+The Chat options row **Browser** (`web/chat/controls/browser/`, listed in `chat-footer.json`'s
+`controls.chat-options.items`) shows only when the agent's Browser Control setting is Both: the chat's browser,
+who chose it and the agent's reason, and the person's choice (server, own, or let the agent choose), sent to
+`PUT /api/v3/sessions/{id}/browser` (docs/roadmap/browser-control-merge.md).
 
 The Chat options row **Chat configurator** (`web/chat/controls/chat-configurator/`, listed in
 `chat-footer.json`'s `controls.chat-options.items`) opens that page in a real chat, for a manager
