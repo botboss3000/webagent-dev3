@@ -36,7 +36,7 @@ The person's allowance is charged by the ordinary admission for asks and by `dir
 | `person.rs` | now: the link for the person and the text after a Stop, for both protocols |
 | `asks.rs` | now: `ask`, `ask_with_files`, `read`, `list`, `cancel` and the private `refresh` |
 | `store.rs` | now: table `outside_ask` and its statements |
-| `mcp/links.rs`, `mcp/tasks.rs` | now: table `outside_task` and its statements; the choice between text, question and task (6.2, 6.3) |
+| `mcp/links.rs`, `mcp/tasks.rs`, `mcp/forms.rs` | now: table `outside_task` and its statements; the choice between text, question and task; a form or choice as a question and its answer ([waiting.md](waiting.md), 6.2 to 6.4) |
 | `mcp/{mod,wire,common,ask,direct,person}.rs` | now: sections 3, 4 (`ask.rs`), 5 (`direct.rs`) and 6.1, with the sentences they send |
 | `a2a.rs`, `a2a_{wire,card,task,stream}.rs` | now: section 7. `a2a_router(chats, net, origin)` holds both routes |
 | `callbacks.rs`, `callbacks_{store,sender}.rs` | now: section 8. `Post` is how a message reaches an address: `Network` is `https::post`, tests bring their own |
@@ -92,14 +92,14 @@ CREATE INDEX outside_ask_list ON outside_ask(line_id, state_at DESC, id);
 CREATE INDEX outside_ask_chat ON outside_ask(session_id);
 CREATE INDEX outside_ask_live ON outside_ask(state_at) WHERE state IN ('submitted','working','waiting');
 
-CREATE TABLE outside_task(         -- one row per MCP request that showed a link as a question or ended as text
+CREATE TABLE outside_task(         -- one row per MCP request that showed a form or link as a question, or ended as text
   request_id TEXT PRIMARY KEY,     -- ask id or direct call run id
   line_id TEXT NOT NULL,
   links_shown INTEGER NOT NULL,    -- number in the key open-N
-  asked TEXT,                      -- id of the request to the person that the present link is for
-  link TEXT,                       -- digest of the present link; another one gets the next number
-  answered TEXT CHECK(answered IN ('accept','cancel','decline')),  -- to the present link
-  ended_as_text INTEGER NOT NULL DEFAULT 0,              -- section 6.3
+  asked TEXT,                      -- id of the request to the person that the present form or link is for
+  link TEXT,                       -- digest of the present link, or the name of the form, which ends in ":again" when shown the second time; another one gets the next number
+  answered TEXT CHECK(answered IN ('accept','cancel','decline')),  -- to the present form or link
+  ended_as_text INTEGER NOT NULL DEFAULT 0,              -- section 6.4
   updated_at INTEGER NOT NULL);
 CREATE INDEX outside_task_old ON outside_task(updated_at);
 

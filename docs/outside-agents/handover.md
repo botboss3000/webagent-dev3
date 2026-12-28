@@ -57,7 +57,7 @@ Written 2026-12-24 against server commit `9deb54c68`, before anything was built.
 | Parallel calls: one waiting item is shown in `run.pending`, the rest wait in `run.batch[*]` | `runtime/batch.rs` about `:1015-1070` |
 | There is **one** person panel per chat; a new one replaces it, and so do a page-open request (`set_app_view`, 120 s) and `delegate_to_agent` | `request_credential.rs` `request`; `browser.rs:1661`; `git_hosts/host/git_hosts.rs` about `:718`; `set_app_view.rs` `enqueue`; `crates/store-host/src/session_messaging.rs:245` |
 | Saving a credential is one transaction (receipt, vault value, panel cleared) and **wakes nobody**: the card says "Tell the agent to continue" (fixed by F1) | `abilities/host/storage/src/vault.rs` `save_credential`; `web/chat/core/chat-action-panel.js:197` |
-| Git access: grant, then panel cleared, two transactions, wakes nobody | `src/api/git_hosts.rs` `create`, `clear_panel` |
+| Git access: the grant is saved, then the panel ends, in two transactions; since F1 that lets the agent go on | `src/api/git_hosts.rs` `create`, `settle_panel` |
 | Website: grant (possibly another database), then a message in the person's name, then panel cleared, three steps | `browser.rs:1798` `decide_site` |
 | Form answers: message and answered form commit together | `message_admission.rs:858-884`, `crates/modules/storage/host/src/base_task.rs:260` |
 | A visitor or plain member who triggers `request_site` never gets a panel: the tool answers `owner_needed` | `browser.rs:1711` |
@@ -195,7 +195,7 @@ pub async fn sync_run_in(tx, codec, run: &Value) -> Result<()>;            // ap
 |---|---|---|
 | approval | `sync_run_in`, from a new `NotificationEffects::sync_person_requests(tx, run)` (`crates/modules/engine/src/ports.rs:213`, default does nothing; implemented in `crates/store-host/src/engine.rs:287`), called in `index_run_after` after `stage_run_usage_in` | the same call: approve, deny, expiry, stop, cancel, recovery and mode change all pass through it |
 | credential | `request_credential.rs` `request`, new `open_panel` | save: inside `save_credential`'s transaction; dismiss: `vault.rs:93` through `close_panel` |
-| git_access | `git_hosts.rs` about `:718`, `open_panel` | `src/api/git_hosts.rs` `clear_panel` becomes `close_panel` |
+| git_access | `git_hosts.rs` about `:718`, `open_panel` | `src/api/git_hosts.rs`, through `close_panel` |
 | site | `browser.rs:1711` onward, `open_panel` | `decide_site`: `close_panel` (since F1 in place of the message in the person's name) |
 | form | `base_write_artifact` (kind `component`, a form that needs an answer, `run.outside` set) | answer: in the two transactions that store the answered form, `atomic_admission_body` (`store.rs:1062`) and `followup_submit`; dismissal: `base_component_settle` (`base_task.rs:309`) |
 | human | the help request transaction, `ask` in `crates/modules/chat/host/storage/staff.rs` | `tell_agent` in the same file, when staff join or the request ends |

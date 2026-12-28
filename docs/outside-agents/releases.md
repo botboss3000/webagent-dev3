@@ -126,7 +126,7 @@ Answered by the user on 2026-12-24, or decided by the planning session and shown
 | 19 | State `recovery` is covered by no rule | Fixed. "Outcome unknown", kept for repeats, not counted as open: `direct-tools.md` 5, 7, 8 |
 | 20 | `outside_messages` is created after its first use | Fixed. Made in H1 |
 | 21 | A cancel that lands after the result was saved | Fixed. The saved result wins: `direct-tools.md` 7 |
-| 22 | `person_panel.rs` in a crate that excludes module code | Fixed. Own small crate: 3.5 |
+| 22 | The panel file in a crate that excludes module code | Fixed. Own small crate: 3.5 |
 | 23 | No examined ready-made A2A product can connect | Confirmed in both products' documentation. Question 9 |
 | 24 | A visitor's chat and guest are deleted after 30 days of daily direct use | Fixed. A direct call counts as use; no guest goes while its connection is open: R5, A6 |
 | 25 | `visitor_chats` is in no release | Fixed. Setting dropped, see 26 |

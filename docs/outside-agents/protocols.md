@@ -98,7 +98,7 @@ Known client limits: claude.ai 240 s per call; Claude Code 60 s until a response
 | Constant | Value | Why |
 | --- | --- | --- |
 | `WAIT` | 45 s (live setting `answer_wait_seconds`, `direct-tools.md`) | longest wait of any MCP call before it answers "still working"; leaves 15 s inside the 60 s limits |
-| `WAIT_TASK` | 10 s | the same when the call declared the tasks extension: a quick answer still arrives directly, a long one becomes a task soon |
+| task wait | 10 s | the same when the call declared the tasks extension: a quick answer still arrives directly, a long one becomes a task soon |
 | `PROBE` | 1 s for asks | how often a waiting ask is read. The app's own chat stream uses 200 ms to 1 s (`src/api/chat.rs:138-139`). Direct calls wait inside `direct-tools.md`'s `wait_call` |
 
 **Client hangs up during a call.** Current form: the specification counts it as cancelling that request. The handler holds a drop guard. Dropped before any answer was produced:
@@ -129,7 +129,7 @@ The agent's name is in the tool's title too, and it is the name the server gives
 3. **Person's stop.** If the person pressed Stop in **any** chat of this client with this agent and has not let it go on (`handover.md` section 9, request kind `continue`), answer with its text and link. Nothing is admitted.
 4. **Admit.** The port's `send` calls the ordinary admission with `client_message_id` = the ask's id. All existing rules apply unchanged: storage full, live access, member turn limits, daily usage, message review, run queue. Three differences, all in section 10.1: the text is never read as a typed stop command; it is refused instead of queued when the chat already has live work; the message and the run (`run.outside`) are marked as coming from an outside agent, not a person.
 5. Save `run_id` in the row.
-6. **Wait** up to `WAIT` (or `WAIT_TASK`) for a state that ends the wait: answered, failed, cancelled, refused, or waiting for the person.
+6. **Wait** up to `WAIT` (or the task wait) for a state that ends the wait: answered, failed, cancelled, refused, or waiting for the person.
 7. **Answer** with one of the results below.
 
 | State | Result: one text block; `isError` only where stated |

@@ -48,7 +48,7 @@ A visitor never gets the link as a question: that form forbids a link that alrea
    "requestedSchema":{"type":"object","properties":{"choice":{"type":"string","title":"Your choice","enum":["Blue","Red"]}},"required":["choice"]}}}},
  "requestState":"<request id>"}
 ```
-- **Fields.** A choice is one field `choice` with the labels. A form's fields are `q01`, `q02` and so on, because clients may sort them by name; "something else" is a second field `q01_other`. Text, long text, email, number, radio, select and multiple choice are translated. A form that takes files, or whose options are empty or stand there twice, is not: it is handed over with the link.
+- **Fields.** A choice is one field `choice` with the labels. A form's fields are `q01`, `q02` and so on, because clients may sort them by name; "something else" is a second field with `_other` after the name. Text, long text, email, number, radio, select and multiple choice are translated. A form that takes files, or whose options are empty or stand there twice, is not: it is handed over with the link.
 - **The answer** goes through the chat's own admission and is checked there again (`ChatPort::answer_form`). The card then says "Answered through NAME". It is stored as given through the outside agent (`answered_through` on the message, the form and the run): it is **not** the person's own request for the Tool guard, and it approves nothing.
 - **Closed (`cancel`, `decline`), or not taken by the app** (a missing field, a choice that is not on the list): the request stays open and the same call answers with the text and link of 6.1. The form is not shown a second time.
 - **Not answered at all.** Clients drop a question after a while: claude.ai after 124 seconds. When the client asks for the same again at least a minute after it was shown, the form comes **once more**, under a new key (`open-2`); an answer to the first key still counts. After that, or when the same call is only sent again sooner, the text and link of 6.1 take its place.
@@ -73,7 +73,7 @@ A link is sent as a question once. The same call again, or an answer to another 
 If the client never calls again, nothing is lost: the server continues by itself once the person acts.
 
 ### 6.4 Tasks declared
-After `WAIT_TASK` (`ask_agent` and the agent's own tools only). A call whose person is needed within that time is **not** made a task first: it asks directly, because a question in the answer to a call is shown at once, while one inside a task is something the client's model has to bring up:
+After the task wait of 10 seconds (`ask_agent` and the agent's own tools only). A call whose person is needed within that time is **not** made a task first: it asks directly, because a question in the answer to a call is shown at once, while one inside a task is something the client's model has to bring up:
 ```json
 {"resultType":"task","taskId":"<request id>","status":"working","statusMessage":"...",
  "createdAt":"...Z","lastUpdatedAt":"...Z","ttlMs":null,"pollIntervalMs":5000}
