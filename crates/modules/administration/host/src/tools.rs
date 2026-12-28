@@ -231,6 +231,16 @@ async fn execute_body(
                             "no_effect":true,"output":THEN_RELEASE_REFUSED}))
                     }
                 }
+                // The newest request in the user's own words becomes the task's purpose, which
+                // other tasks' overlap briefs show (build-service README "Overlap brief and wake").
+                // Advice only: a begin never fails because the chat could not be read.
+                Some("begin") => {
+                    let intent = host.session_intent(sid).await.unwrap_or(Value::Null);
+                    if let Some(purpose) = begin_purpose(&intent) {
+                        request["purpose"] = json!(purpose);
+                    }
+                    broker_call(host, sid, run_id, name, &request, cancel).await
+                }
                 // The audit freezes the user's own words, read server side before admission.
                 Some("finish") => {
                     let intent = host.session_intent(sid).await?;
@@ -938,6 +948,15 @@ pub(crate) async fn board_call(request: &Value) -> Result<Value> {
     tokio::time::timeout(Duration::from_secs(5), exchange).await?
 }
 
+/// The broker's `begin` purpose: the newest user message of an [`intent_record`], trimmed
+/// and cut to the broker's 4000-character limit; `None` when the chat has none.
+pub fn begin_purpose(intent: &Value) -> Option<String> {
+    let text = intent["raw_messages"].as_array()?.last()?["text"]
+        .as_str()?
+        .trim();
+    (!text.is_empty()).then(|| text.chars().take(4000).collect())
+}
+
 /// The raw user messages and task list the build broker freezes as an audit's intent.
 /// `labels` maps a chat message id to its task-list request label (`u7`), which a finish
 /// cites to name the requests it delivers.
@@ -1008,6 +1027,23 @@ mod tests {
     }
 
     use std::collections::HashMap;
+
+    #[test]
+    fn begin_purpose_is_the_newest_request_bounded() {
+        let intent = json!({"raw_messages": [{"text": "first"}, {"text": "  fix the menu  "}]});
+        assert_eq!(begin_purpose(&intent).as_deref(), Some("fix the menu"));
+        let long = json!({"raw_messages": [{"text": "\u{e9}".repeat(5000)}]});
+        assert_eq!(
+            begin_purpose(&long).map(|text| text.chars().count()),
+            Some(4000)
+        );
+        assert_eq!(begin_purpose(&json!({"raw_messages": []})), None);
+        assert_eq!(
+            begin_purpose(&json!({"raw_messages": [{"text": "   "}]})),
+            None
+        );
+        assert_eq!(begin_purpose(&Value::Null), None);
+    }
 
     #[test]
     fn intent_record_keeps_only_the_users_words_and_the_task_list() {
