@@ -130,6 +130,7 @@ SETTLED_FINDINGS = ("withdrawn", "unproven", "allowed")
 GRAVE_HARMS = ("security", "data loss")
 # The status of a passed audit's small remark on a docs page; it holds nothing, the app files it as an issue.
 DOCS_REMARK = "docs remark"  # findings numbered before docs_follow_ups had a table of its own
+DOCS_NAMES_SHOWN = 20  # per page and release; the next release that touches the page reports the rest
 DOCS_CHECK_SECONDS = 600  # a docs check not done by then was lost in a restart; the remarks are filed without it
 DOCS_FOLLOW_UP_NEXT = ("Correct these pages now in one docs-only release: a new task, or a task of yours that is still open and "
                        "edits them. Then close each issue with that commit; when a page is right as it is, close its issue "
@@ -1044,8 +1045,9 @@ class AuditStore:
             if self.db.execute("SELECT 1 FROM operator_notices WHERE key=?", ("docs-check:" + audit_id,)).fetchone():
                 return  # filed already, or checked before
             for page, item in sorted(found.items()):
-                names = [name for name in item.get("names") or () if self.db.execute(
-                    "INSERT OR IGNORE INTO docs_names(page,name) VALUES(?,?)", (page, name)).rowcount]
+                told = {row["name"] for row in self.db.execute("SELECT name FROM docs_names WHERE page=?", (page,))}
+                names = [name for name in item.get("names") or () if name not in told][:DOCS_NAMES_SHOWN]
+                self.db.executemany("INSERT INTO docs_names(page,name) VALUES(?,?)", [(page, name) for name in names])
                 if names:
                     self._add_docs_remark(audit_id, page, "In " + page + ", check the text about these names, which no source "
                                           "file has any more, and correct or remove what is outdated: " + ", ".join("`" + name + "`" for name in names) + ".",

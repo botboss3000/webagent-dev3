@@ -128,7 +128,6 @@ def regenerate(entries):
 # ---- Advice on pages a release touched (docs/build-audit.md "Small docs corrections") ----
 SIZE_GUIDE_BYTES = 30_000
 SIZE_GROWTH_BYTES = 1_000  # a page already over the guide is mentioned again only when it grew this much
-NAMES_SHOWN = 20
 SEARCHED_BYTES = 4_000_000  # larger files are data, not source
 _NOT_CURRENT = ("planned", "wip", "in progress", "inventory", "proposed", "deferred", "roadmap", "draft")
 _ELSEWHERE = ("docs/roadmap", "docs/improvements/", "docs/archive/", "docs/restore/")
@@ -195,8 +194,10 @@ def outdated_names(root, pages):
         wanted -= {word.decode() for word in re.findall(rb"[A-Za-z0-9_]+", (root / name).read_bytes())}
     found = {}
     for page, (paths, files, words) in named.items():
-        gone = [name for name in sorted(paths | files) if "/" + name.rstrip("/") + "\0" not in text]
+        # A path may also exist without Git listing it (an installed package's folder).
+        gone = [name for name in sorted(paths | files)
+                if "/" + name.rstrip("/") + "\0" not in text and not (root / name).exists()]
         gone += sorted(shown for shown, word in words.items() if word in wanted)
         if gone:
-            found[page] = gone[:NAMES_SHOWN]
+            found[page] = gone
     return found

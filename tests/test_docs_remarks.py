@@ -121,6 +121,14 @@ class DocsRemarkTests(unittest.TestCase):
         self.store.docs_checked(self.released(other), found)
         self.assertEqual(len(self.filed()), 1)
 
+    def test_names_past_the_limit_are_reported_by_the_next_release(self):
+        names = ["name_%02d" % number for number in range(AUDIT.DOCS_NAMES_SHOWN + 1)]
+        for shown in (names[:-1], names[-1:]):
+            aid = self.released([remark("Rename x in src/a.rs")])
+            self.store.docs_checked(aid, {"docs/a.md": {"names": names}})
+            (item,) = [item for item in self.filed() if item["occurrence_id"].startswith(aid)]
+            self.assertEqual([name for name in names if "`%s`" % name in item["issue_request"]["symptom"]], shown)
+
     def test_a_check_lost_in_a_restart_holds_the_remarks_back_only_for_a_while(self):
         aid = self.released([remark("In docs/a.md, name the limit")])
         with self.store.db:
@@ -169,9 +177,9 @@ class PageAdviceTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             for name, text in (("crates/a/src/kept.rs", "fn kept_name() {}"), ("src/big.rs", "struct KeptType;"),
-                               ("docs/other.md", "gone_name"), ("docs/planned.md", "---\nstatus: planned\n---\n`gone_name`"),
+                               ("docs/other.md", "gone_name"), (".gitignore", "plugins/"), ("plugins/kept/run", ""), ("docs/planned.md", "---\nstatus: planned\n---\n`gone_name`"),
                                ("docs/a.md", "---\nstatus: living\n---\n# A\n`kept_name()`, `x::KeptType`, `src/kept.rs`, "
-                                "`crates/a/`, `kept.rs`, `plain`, `gone_name`, `src/gone.rs`, `gone.js`\n\n"
+                                "`crates/a/`, `plugins/kept/`, `kept.rs`, `plain`, `gone_name`, `src/gone.rs`, `gone.js`\n\n"
                                 "`old_thing` was removed.\n\n```\n`in_code`\n```\n\n## Later (Planned)\n\n`new_thing`\n\n"
                                 "## Limits\n\n`gone_limit`\n")):
                 (root / name).parent.mkdir(parents=True, exist_ok=True)

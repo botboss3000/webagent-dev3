@@ -557,7 +557,7 @@ builder. It never holds a release. Three sources, kept per audit and page in `do
   `docs/` (`_keep_docs_remarks`, `_docs_page`). A change that starts with code stays with the builder only.
 - Outdated names: once the release is live, the broker reads the pages it changed and the pages whose `covers` match its
   files, and lists the files and identifiers in backquotes that no source file has any more (`docs_index.outdated_names`).
-  It skips planned pages and sections, and paragraphs that say a name is gone. Each name is reported once per page, ever
+  It skips planned pages and sections, and paragraphs that say a name is gone. Each name is reported once per page, ever, at most 20 per release
   (`docs_names`), so closing the issue settles a false alarm.
 - Size: a page the release took past 30 KB, or made at least 1 KB longer when it was already past
   (`docs_index.size_advice`), with advice to shorten it or split it by topic.
