@@ -36,11 +36,10 @@ const steps = {
 export function buildShopControls({ ability, request, scope, canManage, levelId }) {
   if (ability.id !== 'shop') return null;
   const panel = node('section', 'v3-shop-settings');
-  panel.style.padding = '4px 12px 12px';
   const intro = node('p', 'ac-hint', 'Not yet proven with a real shop: it was tested against a pretend shop only. Try it with your own shop and a test order before relying on it.');
   const loading = node('p', 'ac-hint', 'Loading the shop connection…');
   const body = node('div');
-  panel.append(node('h4', '', 'Shop connection'), intro, loading, body);
+  panel.append(intro, loading, body);
   // The connection is the agent's own, the same at every capability level: the page always has a
   // level picked (Operator by default), so the level never locks it. The server checks who may edit.
   const editable = canManage === true;

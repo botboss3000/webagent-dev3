@@ -9,8 +9,8 @@
 // Each returns {element, input, getValue, setValue, setDisabled}: element goes in the
 // page, input is the focusable part.
 
+import { joinList } from '../select-list/select-list.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
-import { wearLook } from '../appearance/panel-look.js';
 
 const ARROW = d => '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
 
@@ -20,9 +20,6 @@ const node = (tag, className = '', text = '') => {
   if (text) element.textContent = text;
   return element;
 };
-
-// Counts the opened dropdown lists, for ids of their own.
-let lists = 0;
 
 /** The on/off switch. onChange(checked). */
 export function createSwitch({label = '', value = false, disabled = false, onChange} = {}) {
@@ -42,11 +39,9 @@ export function createSwitch({label = '', value = false, disabled = false, onCha
 }
 
 /** A dropdown; options are [value, label] pairs. small is the compact size rows use. onChange(value).
- *  It stays a native <select> (callers and tests may set its value or refill its options), but
- *  pressing it opens the app's own list instead of the device picker: the list grows out of the
- *  field's bottom edge (or top, when there is no room below). Typing a letter, open or closed,
- *  highlights the next option starting with what was typed. With onRefused(value) a disabled option
- *  can still be reached and pressed: the value stays and the caller says why it cannot be picked. */
+ *  It is a native <select> (callers and tests may set its value or refill its options) that opens
+ *  the app's own list, as every select does: see web/components/select-list. With onRefused(value) a
+ *  disabled option can still be reached and pressed: the value stays and the caller says why. */
 export function createSelect({label = '', options = [], value = '', disabled = false, small = true, onChange, onRefused} = {}) {
   const input = node('select', 'ac-input ctl-select' + (small ? ' ac-input-sm' : ''));
   for (const [optionValue, optionLabel] of options) {
@@ -57,163 +52,10 @@ export function createSelect({label = '', options = [], value = '', disabled = f
   input.value = value;
   input.disabled = disabled;
   if (label) input.setAttribute('aria-label', label);
-  input.setAttribute('aria-haspopup', 'listbox');
-  input.setAttribute('aria-expanded', 'false');
-
-  let panel = null;
-  let active = -1;
-  let typed = '';
-  let typedAt = 0;
-  const items = () => [...input.options];
-  const highlight = index => {
-    active = index;
-    if (!panel) return;
-    [...panel.children].forEach((row, i) => row.classList.toggle('is-active', i === index));
-    const row = panel.children[index];
-    row?.scrollIntoView({block: 'nearest'});
-    // The focus stays on the field, so a screen reader is told which row the arrows reached.
-    if (row) input.setAttribute('aria-activedescendant', row.id);
-  };
-  const choose = index => {
-    const option = items()[index];
-    if (option?.disabled) { if (onRefused) { close(true); onRefused(option.value); } return; }
-    close(true);
-    if (!option || option.value === input.value) return;
-    input.value = option.value;
-    input.dispatchEvent(new Event('change', {bubbles: true}));
-  };
-  // Type-ahead: different letters typed within 0.7 s add up to a prefix ("cla" finds Claude);
-  // one letter pressed again, however fast, moves to the next option starting with it.
-  const typeAhead = key => {
-    const now = Date.now();
-    typed = now - typedAt < 700 ? typed + key.toLowerCase() : key.toLowerCase();
-    typedAt = now;
-    const repeat = [...typed].every(letter => letter === typed[0]);
-    const prefix = repeat ? typed[0] : typed;
-    const list = items();
-    const from = panel ? active : input.selectedIndex;
-    const start = repeat ? from + 1 : Math.max(from, 0);
-    for (let step = 0; step < list.length; step += 1) {
-      const index = (start + step) % list.length;
-      if ((onRefused || !list[index].disabled) && list[index].textContent.trim().toLowerCase().startsWith(prefix)) {
-        if (panel) highlight(index); else choose(index);
-        return;
-      }
-    }
-  };
-  // The list joins the field on the side it opens: the field's corners on that side go square
-  // and the list's far corners take the field's own radius, so any rounding, a pill's included,
-  // lines up with the list (a square field stays square). Set inline while open, because page
-  // styles may round the field more specifically, and put back on every close.
-  const JOIN = {below: ['border-bottom-left-radius', 'border-bottom-right-radius'],
-    above: ['border-top-left-radius', 'border-top-right-radius']};
-  let joined = null;
-  const cornerRadius = (value, height) => {
-    const size = parseFloat(value) || 0;
-    return Math.min(String(value).trim().endsWith('%') ? size / 100 * height : size, height / 2);
-  };
-  const join = side => {
-    const style = getComputedStyle(input);
-    const height = input.getBoundingClientRect().height;
-    const corner = side === 'below' ? ['borderTopLeftRadius', 'borderTopRightRadius']
-      : ['borderBottomLeftRadius', 'borderBottomRightRadius'];
-    panel.style.setProperty('--ctl-select-radius-l', cornerRadius(style[corner[0]], height) + 'px');
-    panel.style.setProperty('--ctl-select-radius-r', cornerRadius(style[corner[1]], height) + 'px');
-    joined = JOIN[side].map(prop => [prop, input.style.getPropertyValue(prop), input.style.getPropertyPriority(prop)]);
-    JOIN[side].forEach(prop => input.style.setProperty(prop, '0px', 'important'));
-  };
-  const unjoin = () => {
-    joined?.forEach(([prop, value, priority]) => {
-      if (value) input.style.setProperty(prop, value, priority); else input.style.removeProperty(prop);
-    });
-    joined = null;
-  };
-  const place = () => {
-    const rect = input.getBoundingClientRect();
-    const below = window.innerHeight - rect.bottom - 8;
-    const up = below < Math.min(panel.scrollHeight, 200) && rect.top > below;
-    unjoin();
-    join(up ? 'above' : 'below');
-    panel.dataset.placement = input.dataset.open = up ? 'above' : 'below';
-    panel.style.left = rect.left + 'px';
-    panel.style.width = rect.width + 'px';
-    panel.style.maxHeight = Math.max(120, (up ? rect.top : below) - 8) + 'px';
-    panel.style.top = up ? '' : rect.bottom - 1 + 'px';
-    panel.style.bottom = up ? window.innerHeight - rect.top - 1 + 'px' : '';
-  };
-  const outside = event => { if (event.target !== input && !panel?.contains(event.target)) close(); };
-  const reflow = event => { if (!panel?.contains(event.target)) close(); };
-  function open() {
-    if (panel || input.disabled) return;
-    panel = node('div', 'ctl-select-panel' + (small ? ' ctl-select-panel-sm' : ''));
-    panel.setAttribute('role', 'listbox');
-    panel.setAttribute('aria-label', input.getAttribute('aria-label') || '');
-    panel.id = 'ctl-select-' + (lists += 1);
-    input.setAttribute('aria-controls', panel.id);
-    items().forEach((option, index) => {
-      const row = node('div', 'ctl-select-option', option.textContent);
-      row.setAttribute('role', 'option');
-      row.setAttribute('aria-selected', String(option.selected));
-      row.id = panel.id + '-' + index;
-      if (option.disabled) row.setAttribute('aria-disabled', 'true');
-      if (option.disabled && onRefused) row.classList.add('is-explained');
-      row.addEventListener('pointerdown', event => event.preventDefault());
-      row.addEventListener('click', event => { requestTouchVibration(event); choose(index); });
-      row.addEventListener('pointermove', () => highlight(index));
-      panel.append(row);
-    });
-    wearLook(panel, input, 'small');
-    document.body.append(panel);
-    place();
-    highlight(input.selectedIndex);
-    input.setAttribute('aria-expanded', 'true');
-    document.addEventListener('pointerdown', outside, true);
-    window.addEventListener('scroll', reflow, true);
-    window.addEventListener('resize', close);
-  }
-  function close(keepFocus = false) {
-    if (!panel) return;
-    panel.remove();
-    panel = null;
-    unjoin();
-    delete input.dataset.open;
-    input.setAttribute('aria-expanded', 'false');
-    input.removeAttribute('aria-controls');
-    input.removeAttribute('aria-activedescendant');
-    document.removeEventListener('pointerdown', outside, true);
-    window.removeEventListener('scroll', reflow, true);
-    window.removeEventListener('resize', close);
-    if (keepFocus) input.focus();
-  }
-  // Stop the device picker: pressing the field opens (or closes) the app's list instead.
-  const press = event => {
-    if (event.button > 0 || input.disabled) return;
-    event.preventDefault();
-    input.focus();
-    requestTouchVibration(event);
-    if (panel) close(); else open();
-  };
-  input.addEventListener('mousedown', press);
-  input.addEventListener('touchstart', press, {passive: false});
-  input.addEventListener('blur', () => setTimeout(() => { if (document.activeElement !== input) close(); }));
-  input.addEventListener('keydown', event => {
-    const count = items().length;
-    // Only the list closes, not also the subpage or drawer the field is in.
-    if (event.key === 'Escape' && panel) { close(true); event.preventDefault(); event.stopPropagation(); }
-    else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      if (!panel) { open(); return; }
-      highlight((active + (event.key === 'ArrowDown' ? 1 : count - 1)) % count);
-    } else if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); if (panel) choose(active); else open(); }
-    else if (event.key === 'Tab') close();
-    else if (event.key.length === 1 && !event.ctrlKey && !event.metaKey && !event.altKey) {
-      event.preventDefault();
-      typeAhead(event.key);
-    }
-  });
+  const list = joinList(input, {onRefused});
   input.addEventListener('change', () => onChange?.(input.value));
   return {element: input, input, getValue: () => input.value,
-    setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; if (off) close(); }};
+    setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; if (off) list.close(); }};
 }
 
 /** A one-line text field. onInput(value) on every keystroke, onChange(value) when it is left. */

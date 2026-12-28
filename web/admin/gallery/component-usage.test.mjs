@@ -90,7 +90,7 @@ test('no page draws a text field or a menu of its own', async () => {
 // Names written outside web/: the code colours of the chat and the file viewer, and the pages and links the
 // server draws. `sr-only` stays for text only a screen reader hears. The landing page's scenes are left out
 // below: their names come from its data.
-const WRITTEN_ELSEWHERE = /^(hljs-.*|token|atrule|attr-name|attr-value|cdata|class-name|constant|entity|prolog|regex|xterm-message|new-token|wiki-link-missing|sr-only)$/;
+const WRITTEN_ELSEWHERE = /^(hljs-.*|token|variable|atrule|attr-name|attr-value|cdata|class-name|constant|entity|prolog|regex|xterm-message|new-token|wiki-link-missing|sr-only)$/;
 
 test('every style names something the app draws', async () => {
   const names = (await readdir(WEB, { recursive: true })).filter((name) => !/(^|\/)vendor\/|^landing\//.test(name));

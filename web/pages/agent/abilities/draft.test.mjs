@@ -80,7 +80,7 @@ test('other requests go straight through', async () => {
   const {state, request} = server();
   const draft = createAbilityDraft(request);
   await draft.request('/agents/a/abilities');
-  await draft.request('/agents/a/abilities/web/settings', 'PUT', {expected_revision: 5, settings: {}});
+  await draft.request('/agents/a/mcp/connections/web', 'PUT', {expected_revision: 5, connection: {}});
   assert.equal(state.puts.length, 1);
 });
 
@@ -113,15 +113,41 @@ test('the last removed value of a level stays removed after the levels are read 
   assert.deepEqual(state.ladder.levels.visitor.tool_exposure, {});
 });
 
-test('settings an ability saves on its own do not refuse the drafted ones', async () => {
+test('an ability\'s own settings wait too, each with its undo, and one set back is no change', async () => {
   const {state, request} = server();
-  const draft = createAbilityDraft(request);
+  const draft = createAbilityDraft(request), was = {depth: 3, note: 'a', deep: false}, path = '/agents/a/abilities/web/settings';
+  const set = settings => draft.request(path, 'PUT', {expected_revision: 5, settings, shown: {from: was, to: settings}});
   await draft.request('/agents/a/abilities');
   await draft.request('/agents/a/abilities/web/visibility', 'PUT', {visibility: 'off'});
-  await draft.request('/agents/a/abilities/web/settings', 'PUT', {expected_revision: 5, settings: {}});
+  await set({...was, depth: 5});
+  await set({...was, depth: 5, deep: true});
+  assert.deepEqual(state.puts, []);
+  assert.deepEqual(draft.changes().map(item => item.label), ['web → off', 'web: depth → 5', 'web: deep → on']);
+  assert.deepEqual([...draft.marks()], ['ability/web', 'setting/web/depth', 'setting/web/deep']);
+  assert.deepEqual([...draft.marks('member')], []);
+  draft.changes()[1].undo();
+  assert.deepEqual(draft.changes().map(item => item.label), ['web → off', 'web: deep → on']);
+  await set({...was});
+  assert.deepEqual(draft.changes().map(item => item.label), ['web → off']);
+  await set({...was, note: 'b'});
   await draft.save();
-  assert.deepEqual(state.puts.map(([, body]) => body.expected_revision), [5, 6]);
+  assert.deepEqual(state.puts.map(([sent, body]) => [sent.split('/').at(-1), body.expected_revision, body.settings]), [['visibility', 5, undefined], ['settings', 6, {depth: 3, note: 'b', deep: false}]]);
+  assert.equal(state.puts[1][1].shown, undefined, 'only the setting itself is sent');
   assert.deepEqual(draft.changes(), []);
+});
+
+test('a level\'s setting chosen back to what it showed is no change', async () => {
+  const {state, request} = server();
+  const draft = createAbilityDraft(request), key = ['ability_exposure', 'web'];
+  await draft.request('/agents/a/abilities');
+  const set = (value, from) => draft.request('/agents/a/capability-levels/member', 'PUT', {level: levelWith(state, 'member', ...key, value), shown: {path: key, from, to: value}});
+  await set('off', 'on_request');
+  assert.deepEqual([...draft.marks('member')], ['ability/web']);
+  assert.equal(draft.before('member', key), 'on_request');
+  await set('on_request', 'off');
+  assert.deepEqual(draft.changes(), []);
+  assert.deepEqual([...draft.marks('member')], []);
+  assert.equal(draft.before('member', key), undefined);
 });
 
 test('the same tool switched off on two levels is sent once, and the rest follows', async () => {
@@ -261,5 +287,32 @@ test('the search switch waits for Save, can be undone, and goes when someone els
   await press(false);
   findable = false;
   await read();
+});
+
+test('a new prompt slot waits for Save, and one taken meanwhile is held back', async () => {
+  const state = server(), slots = [{slot_name: 'system', content: 'One'}], sent = [];
+  const draft = createAbilityDraft(async (path, method = 'GET', body) => {
+    if (path.endsWith('/slots')) return structuredClone({slots});
+    if (!path.includes('/slots/')) return state.request(path, method, body);
+    const name = decodeURIComponent(path.split('/').at(-1));
+    if (slots.some(slot => slot.slot_name === name)) throw Object.assign(Error('revision'), {status: 409});
+    slots.push({slot_name: name, content: body.content}); sent.push([name, body]);
+    return {slot: slots.at(-1)};
+  });
+  await draft.request('/agents/a/abilities');
+  await draft.request('/agents/a/slots/bed%20plan', 'PUT', {content: 'Two', expected_revision: 0});
+  assert.deepEqual(sent, []);
+  assert.deepEqual((await draft.request('/agents/a/slots')).slots.at(-1), {slot_name: 'bed plan', content: 'Two', drafted: true});
+  assert.deepEqual(draft.changes().map(({label}) => label), ['New prompt slot: bed plan']);
+  await draft.save();
+  assert.deepEqual(sent, [['bed plan', {content: 'Two', expected_revision: 0}]]);
+  assert.equal(draft.changes().length, 0);
+  assert.equal((await draft.request('/agents/a/slots')).slots.at(-1).drafted, undefined);
+  await draft.request('/agents/a/slots/misc', 'PUT', {content: 'Three', expected_revision: 0});
+  slots.push({slot_name: 'misc', content: 'Theirs'});
+  await draft.save();
+  assert.equal(slots.at(-1).content, 'Theirs');
+  assert.equal(draft.changes()[0].held, true);
+  draft.changes()[0].undo();
   assert.equal(draft.changes().length, 0);
 });

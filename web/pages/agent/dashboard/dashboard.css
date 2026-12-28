@@ -4,8 +4,7 @@
 .dash-head h2 { margin: 0; flex: 1 1 auto; }
 .dash-stamp { margin: 0; }
 .dash-status:empty { display: none; }
-.dash-heading { font-size: 14px; font-weight: 600; color: var(--fg-1); margin: 20px 0 8px; max-width: 750px; }
-.dash-list { max-width: 750px; }
+.dash-heading { font-size: 14px; font-weight: 600; color: var(--fg-1); margin: 20px 0 8px; }
 /* Each section is a borderless raised surface, like the shared card and the admin Dashboard tiles. */
 .list.dash-list { border: none; border-radius: var(--r-lg); background: var(--bg-elev); box-shadow: var(--elevation-1-ambient), var(--elevation-1-drop), var(--elevation-1-contact); }
 .dash-row { flex-wrap: wrap; row-gap: 6px; }

@@ -1,6 +1,5 @@
 /* The Plan panel (Profile page and agent Dashboard): shared List rows; the purchase
    and billing-details buttons wrap under the list on phones. */
-.plan-panel { max-width: 750px; }
 .plan-row { flex-wrap: wrap; row-gap: 4px; }
 /* Read-only rows never expand: no chevron slot, so titles line up with their hints. */
 .list .list-row.plan-row:not(.ac-saved-row)::before { display: none; }

@@ -10,7 +10,7 @@ const ROLE_TITLES = {standard: 'Modes default', system_default: 'System default'
 // Per-model roster settings, keyed by entry ID.
 const PER_MODEL = [['efforts', 'effort'], ['aliases', 'aliases'], ['compaction', 'compaction limits']];
 // Roster fields that are bookkeeping, not settings.
-const ROSTER_SKIP = new Set(['entry_ids', 'roles', 'revision', 'agent_id', 'owner_id', ...PER_MODEL.map(([key]) => key)]);
+const ROSTER_SKIP = new Set(['entry_ids', 'roles', 'mode_models', 'revision', 'agent_id', 'owner_id', ...PER_MODEL.map(([key]) => key)]);
 const same = (a, b) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 const shown = (value) => value == null || value === '' ? 'default' : typeof value === 'object' ? 'custom' : String(value);
 const keys = (a, b) => [...new Set([...Object.keys(a || {}), ...Object.keys(b || {})])];
@@ -20,8 +20,9 @@ const DETAIL_TITLES = {display_name: 'name', capabilities: 'capabilities', bridg
 const DRAFT_LISTED = new Set(['roster', 'compaction', 'entries', 'pending_keys']);
 
 /** The draft's changes from `view.published`: [{label, next}], `next()` being the draft without
- * that change. `entry(id)` is the catalog record a drafted detail changes. */
-export function draftChanges(view, name, entry = () => null) {
+ * that change. `entry(id)` is the catalog record a drafted detail changes and
+ * `modeName(id)` a chat mode's name. */
+export function draftChanges(view, name, entry = () => null, modeName = (id) => id) {
   const draft = view?.draft, published = view?.published;
   if (!draft || !published) return [];
   const edit = (change) => () => { const next = structuredClone(draft); change(next.roster, next); return next; };
@@ -64,6 +65,15 @@ export function draftChanges(view, name, entry = () => null) {
     changes.push({label: name(id) + ' ' + word + ': ' + shown(before) + ' → ' + shown(now), next: edit((r) => {
       r[key] = {...r[key]};
       if (before === undefined) delete r[key][id]; else r[key][id] = structuredClone(before);
+    })});
+  }
+  for (const mode of keys(d.mode_models, p.mode_models)) {
+    const now = d.mode_models?.[mode], before = p.mode_models?.[mode];
+    if (same(now, before)) continue;
+    changes.push({label: modeName(mode) + ' mode model: ' + (before ? name(before) : 'Modes default') + ' → ' + (now ? name(now) : 'Modes default'), next: edit((r) => {
+      r.mode_models = {...r.mode_models};
+      if (before) { r.mode_models[mode] = before; if (!r.entry_ids.includes(before)) r.entry_ids = [...r.entry_ids, before]; }
+      else delete r.mode_models[mode];
     })});
   }
   for (const key of keys(d, p)) if (!ROSTER_SKIP.has(key) && !same(d[key], p[key])) {
@@ -112,31 +122,36 @@ export function draftedEntries(view) {
 }
 
 /** Mounts the pill for the adapter's draft actions; `onChanged` reloads the page's setup and
- * `flush` sends an edit still waiting to be saved, so Save, Reset and undo include it. `levels`
- * ({changes, save, reset}, levels.js) joins the models per member level to the same pill. */
-export function mountDraftShelf(host, draft, {onChanged, flush = () => {}, levels = null}) {
+ * `flush` sends an edit still waiting to be saved, so Save, Reset and undo include it. `modes`
+ * (modes.js) and `levels` ({changes, save, reset}, levels.js) join the chat modes and the models
+ * per member level to the same pill. `draft` is null for a manager who may edit only the modes. */
+export function mountDraftShelf(host, draft, {onChanged, flush = () => {}, modes = null, levels = null}) {
+  const modelChanges = () => draft ? draftChanges(draft.view(), draft.modelName, draft.entry, modes?.name) : [];
   const shelf = mountSavePill(host, {
-    leavePrompt: 'This agent has unsaved model changes. They stay as a draft. Leave the page?',
+    leavePrompt: 'This agent has unsaved changes. Model changes stay as a draft; changes to chat modes and member levels are lost. Leave the page?',
     onSave: async () => {
       await flush();
-      if (draftChanges(draft.view(), draft.modelName, draft.entry).length || draft.view()?.pending_keys?.length) await draft.publish();
+      // The modes first: a new mode's model joins the draft once the mode exists.
+      await modes?.save();
+      if (modelChanges().length || draft?.view()?.pending_keys?.length) await draft.publish();
       await levels?.save();
       await onChanged();
       update();
     },
-    onReset: async () => { await flush(); await levels?.reset(); await draft.discard(); await onChanged(); update(); },
+    onReset: async () => { await flush(); await modes?.reset(); await levels?.reset(); await draft?.discard(); await onChanged(); update(); },
   });
   function update() {
-    const view = draft.view();
-    const changes = draftChanges(view, draft.modelName, draft.entry).map((change) => ({label: change.label,
+    const view = draft?.view();
+    const changes = modelChanges().map((change) => ({label: change.label,
       undo: async () => { await draft.save(change.next()); await onChanged(); }}));
     for (const pending of view?.pending_keys || []) changes.push({
       label: 'API key replaced for ' + ((pending.entry_ids || []).map(draft.modelName).join(', ') || 'a model'),
       undo: async () => { await draft.dropKey(pending.connection_id); await onChanged(); }});
-    changes.push(...(levels?.changes() || []));
+    changes.push(...(modes?.changes() || []), ...(levels?.changes() || []));
     const problems = [];
     if (view?.stale) problems.push('The published models changed since this draft started. Reset and start again.');
     for (const problem of view?.problems || []) problems.push(problem.message);
+    problems.push(...(modes?.problems() || []));
     shelf.set({changes, problems});
   }
   update();

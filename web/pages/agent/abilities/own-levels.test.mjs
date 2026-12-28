@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {modesFor, usesOwn, withOwnMode} from './own-levels.js';
+import {modesFor, usesOwn, withOwnMode} from './own-levels-rules.js';
 
 test('signing in offers only Off in the own browser', () => {
   assert.deepEqual(modesFor('browser_sign_in').map(([mode]) => mode), ['off']);

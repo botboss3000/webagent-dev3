@@ -10,9 +10,10 @@ import { components, chatComponents } from '../../components/components.js';
 import { agentAvatarHtml } from '../../components/agent-avatar/agent-avatar.js';
 import { icon, iconNames } from '../../components/icon/icon.js';
 import { installPress } from '../../components/press/press.js';
+import { installSelectLists } from '../../components/select-list/select-list.js';
 import { applySurface, loadSharedStyles, resolveSurface } from '../../components/appearance/appearance.js';
 
-import { tipBadge } from '../../components/tooltip/tooltip.js';
+import { installHoverTips, tipBadge } from '../../components/tooltip/tooltip.js';
 import { createConfigText } from '../../components/config-text/config-text.js';
 import { createSwitch } from '../../components/config-controls/config-controls.js';
 import { stampedModule } from '../../shell/version.js';
@@ -223,8 +224,11 @@ const SPECIMENS = {
         ${Array.from({ length: 8 }, (_, i) => `<div>Row ${i + 1}</div>`).join('')}
       </div>
       <div class="card" style="height: 96px; width: 160px; overflow-y: auto">Fits: the gutter is kept.</div>
-      <div class="card" data-wa-fade style="height: 96px; width: 160px; overflow-y: auto">
+      <div style="height: 96px; width: 160px; overflow-y: auto">
         ${Array.from({ length: 8 }, (_, i) => `<div>Faded row ${i + 1}</div>`).join('')}
+      </div>
+      <div data-wa-fade="off" style="height: 96px; width: 160px; overflow-y: auto">
+        ${Array.from({ length: 8 }, (_, i) => `<div>Fade off ${i + 1}</div>`).join('')}
       </div>
     </div>`,
   // A strip wider than its card: scroll it, wheel it, pull it past either end.
@@ -382,6 +386,42 @@ const SPECIMENS = {
     drawForm();
     body.append(heading, switches, demo);
   }),
+  // The table draws no box. The wide one runs to the edges of a card; the narrow one stands on its own.
+  'data-table': (body) => live(body, '../../components/data-table/data-table.js', ({ createDataTable }) => {
+    const rows = [['Morning report', 128, 'Daily', 'Dec 26', '2 min', '$0.42'], ['Inbox triage', 1904, 'Hourly', 'Dec 26', '14 s', '$3.10'], ['Release notes', 12, 'Weekly', 'Dec 22', '6 min', '$1.75']]
+      .map(([name, runs, repeats, last, took, cost]) => ({ id: name, name, runs, repeats, last, took, cost }));
+    for (const width of ['100%', '340px']) {
+      const add = document.createElement('button');
+      add.type = 'button'; add.className = 'btn'; add.textContent = 'Add a task';
+      const table = createDataTable({
+        label: 'Tasks', rows, footer: [add],
+        columns: [
+          { key: 'name', label: 'Task', main: true }, { key: 'runs', label: 'Runs', width: 64, align: 'right', keep: true },
+          { key: 'repeats', label: 'Repeats', width: 90 }, { key: 'last', label: 'Last run', width: 90 },
+          { key: 'took', label: 'Took', width: 70, align: 'right' }, { key: 'cost', label: 'Cost', width: 70, align: 'right', end: true }],
+        detail: (row) => document.createTextNode(`${row.name} has run ${row.runs} times.`),
+      });
+      const box = document.createElement('div');
+      if (width === '100%') { box.className = 'card'; box.style.cssText = 'padding: 0; overflow: clip'; }
+      box.style.width = width; box.style.maxWidth = '100%'; box.style.marginBottom = '16px';
+      box.append(table.element);
+      body.append(box);
+    }
+  }),
+  narrow: (body) => live(body, '../../components/narrow/narrow.js', ({ NARROW, isNarrow }) => {
+    const note = document.createElement('p');
+    note.className = 'card-note';
+    const say = () => { const width = Math.round(body.clientWidth); note.textContent = `This specimen is ${width}px wide: ${isNarrow(width) ? 'narrow' : 'not narrow'} (${NARROW}px or less).`; };
+    body.append(note);
+    new ResizeObserver(say).observe(body);
+    say();
+  }),
+  // Plain selects: every one on a page opens the shared list by itself.
+  'select-list': `
+    <div class="g-row">
+      <select class="ac-input" style="width: 180px" aria-label="Range"><option>Week</option><option>4 weeks</option><option>Custom</option></select>
+      <select class="ac-input" style="width: 180px; border-radius: 999px" aria-label="Fruit"><optgroup label="Citrus"><option>Lemon</option><option>Orange</option></optgroup><optgroup label="Other"><option>Apple</option><option disabled>Pear (sold out)</option></optgroup></select>
+    </div>`,
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
   'config-controls': (body) => live(body, '../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStepper, createChoiceCards }) => {
     const row = document.createElement('div');
@@ -959,6 +999,8 @@ async function mountActionPanels(host) {
    'behaviour'), by name; the ones another block will replace come last, under their own heading. */
 export function mountComponentCards(host, group = null) {
   void installPress();
+  installSelectLists();
+  installHoverTips();
   const listed = components.filter((component) => !group || component.group === group)
     .sort((a, b) => a.title.localeCompare(b.title));
   const merging = listed.filter((component) => component.mergesInto);

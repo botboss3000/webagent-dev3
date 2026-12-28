@@ -4,14 +4,22 @@
    - Hideaway (every device): a scroller carries data-wa-scrolling while it scrolls and for a
      moment after, and (mouse) while the pointer rests near the edge its bar runs along; the
      thumb is drawn only then.
-   - Edge fade (every device): a vertical scroller marked data-wa-fade carries data-wa-above and
-     data-wa-below while content lies past its top or bottom, also when its content grows or
-     shrinks without a scroll; the styles fade that edge.
-   - Marks (Chromium and Safari, every device): marks every element that scrolls with
-     .wa-scroll-y (vertical) or .wa-scroll-x (sideways only); on a mouse device the marked
-     ones reserve the bar's room before their content needs it. A thin or coloured native bar
+   - Marks (every device): marks every element that scrolls with .wa-scroll-y (vertical) or
+     .wa-scroll-x (sideways only); on a mouse device in Chromium and Safari the marked ones
+     reserve the bar's room before their content needs it. A thin or coloured native bar
      (scrollbar-width/scrollbar-color) would switch the shared thumb off in Chromium, so those
      are reset to the shared one; scrollbar-width:none stays hidden.
+   - Edge fade (every device, on by default): a marked vertical scroller whose content does not
+     fit carries data-wa-fading, and data-wa-above and data-wa-below while content lies past
+     its top or bottom; the styles fade that edge. data-wa-fade="off" on a scroller or anything
+     around it turns it off there (a page's meta `scrollFade: false` does that for the page);
+     data-wa-fade="on" asks for it on one scroller. A sideways scroller (.wa-scroll-x) fades only
+     when it asks that way itself, as the data table does: data-wa-fading-x, with data-wa-left and
+     data-wa-right while content lies past its left or right. A bar pinned to an edge (a sticky table
+     head, the save pill) stays whole and the content fades beside it. The fade is a mask over
+     the whole box, so two kinds are left out by themselves: a box that paints its own
+     background, frame or shadow (a menu, a card), and a scroller while a fixed layer inside it
+     is open, which the mask would cut off.
    - Firefox (fine pointer): Firefox offers only auto/thin widths and its overlay bars fade
      when idle, so each scroller's native bar is hidden and the same persistent thumb is
      drawn as a positioned child, keeping the scroller's own clipping and stacking. */
@@ -36,6 +44,32 @@ function gutterClass(overflowX, overflowY) {
 function nearBarEdge(rect, x, y, axis, zone = 16) {
   if (x < rect.left || x > rect.right || y < rect.top || y > rect.bottom) return false;
   return axis === 'y' ? x >= rect.right - zone : y >= rect.bottom - zone;
+}
+
+/** Whether a computed colour paints nothing. */
+function seeThrough(colour) {
+  return !colour || colour === 'transparent' || /^rgba\(.*,\s*0\)$/.test(colour) || /\/\s*0(\.0+)?%?\)$/.test(colour);
+}
+
+/** Whether a scroller draws a box of its own (background, top or bottom line, shadow), which a
+    faded edge would leave see-through. */
+function paintsBox(cs) {
+  const line = side => parseFloat(cs[`border${side}Width`]) > 0 && !seeThrough(cs[`border${side}Color`]);
+  return !seeThrough(cs.backgroundColor) || cs.backgroundImage !== 'none' || cs.boxShadow !== 'none' || line('Top') || line('Bottom');
+}
+
+/** How much of one edge of `box` its pinned parts take: 0 for none, their depth in px when together
+    they are a bar across it (a table head's cells count as one), -1 when they cover only a part.
+    `parts` are the rects of what can stick to that edge; one counts within `reach` px of it. */
+function pinnedDepth(box, parts, edge, reach) {
+  let depth = 0, left = Infinity, right = -Infinity;
+  for (const r of parts) {
+    if (r.bottom <= r.top || r.bottom <= box.top || r.top >= box.bottom) continue;
+    if (edge === 'top' ? r.top >= box.top + reach : r.bottom <= box.bottom - reach) continue;
+    depth = Math.max(depth, edge === 'top' ? r.bottom - box.top : box.bottom - r.top);
+    left = Math.min(left, r.left); right = Math.max(right, r.right);
+  }
+  return depth && (right - left < (box.right - box.left) * 0.75 ? -1 : Math.ceil(depth));
 }
 
 /** Which edges of a scrolled box have content past them; a pixel of rounding is no content. */
@@ -74,85 +108,165 @@ function pastEdges(top, view, content) {
     }, {passive: true});
   }
 
-  // Edge fade.
+  const skipped = el => el.classList.contains('wa-scrollbar') || el.isContentEditable
+    || /^(TEXTAREA|INPUT|SELECT|IFRAME|svg|path)$/.test(el.tagName);
+  const styled = CSS.supports('selector(::-webkit-scrollbar)');
+  // Firefox: a scroller whose native bar gave way to the drawn thumb still shows a bar.
+  let drawn = () => false;
+
+  // Edge fade. Shorter boxes than this stay whole: two fades would cover most of them.
+  const LEAST = 80, REACH = 32; // REACH: --wa-fade-size in scrollbars.css
   const faded = new Map(); // scroller -> the observer of its size and its content's
-  function edges(el) {
-    const {above, below} = pastEdges(el.scrollTop, el.clientHeight, el.scrollHeight);
-    el.toggleAttribute('data-wa-above', above);
-    el.toggleAttribute('data-wa-below', below);
+  const pins = new Map(); // sticky element -> the edges it sticks to
+  const layers = new Set(); // fixed elements
+  const onTop = el => { try { return el.matches(':modal, :popover-open'); } catch { return false; } };
+  const seen = el => (el.checkVisibility ? el.checkVisibility({checkOpacity: true, checkVisibilityCSS: true}) : el.getClientRects().length > 0);
+  // The top layer is outside every mask, so what it holds is no concern of the scroller's.
+  function cutOff(el, layer) {
+    if (!layer.isConnected || !el.contains(layer) || !seen(layer)) return false;
+    for (let at = layer; at !== el; at = at.parentElement) if (onTop(at)) return false;
+    return true;
   }
-  function fade(el) {
-    const on = el.hasAttribute('data-wa-fade') && el.isConnected;
-    if (on === faded.has(el)) return;
-    if (!on) {
-      faded.get(el).disconnect(); faded.delete(el);
-      el.removeAttribute('data-wa-above'); el.removeAttribute('data-wa-below');
-      return;
+  // This component's own style writes are not page changes to measure again.
+  const own = new Map(); // scroller -> its records still to come
+  function setDepth(el, edge, px) {
+    const name = `--wa-fade-${edge}-at`, value = px > 0 ? px + 'px' : '';
+    if (el.style.getPropertyValue(name) === value) return;
+    own.set(el, (own.get(el) || 0) + 1);
+    if (value) el.style.setProperty(name, value); else el.style.removeProperty(name);
+  }
+  function covered(el) {
+    for (const layer of layers) if (cutOff(el, layer)) return true;
+    return false;
+  }
+  function sideEdges(el) {
+    const view = el.clientWidth, {above: left, below: right} = pastEdges(el.scrollLeft, view, el.scrollWidth);
+    const on = view >= LEAST && (left || right) && !covered(el);
+    el.toggleAttribute('data-wa-fading-x', on);
+    el.toggleAttribute('data-wa-left', on && left);
+    el.toggleAttribute('data-wa-right', on && right);
+  }
+  function edges(el) {
+    if (el.classList.contains('wa-scroll-x')) { sideEdges(el); return; }
+    const view = el.clientHeight, {above, below} = pastEdges(el.scrollTop, view, el.scrollHeight);
+    const on = view >= LEAST && (above || below) && !covered(el);
+    const depth = {top: 0, bottom: 0};
+    if (on && pins.size) {
+      const parts = {top: [], bottom: []};
+      for (const [pin, sticks] of pins) {
+        if (!pin.isConnected) { pins.delete(pin); continue; }
+        if (pin.parentElement.closest('.wa-scroll-y, .wa-scroll-x') !== el) continue;
+        const rect = pin.getBoundingClientRect();
+        if (sticks.top) parts.top.push(rect);
+        if (sticks.bottom) parts.bottom.push(rect);
+      }
+      const box = el.getBoundingClientRect();
+      for (const edge of ['top', 'bottom']) depth[edge] = pinnedDepth(box, parts[edge], edge, REACH);
     }
+    for (const edge of ['top', 'bottom']) setDepth(el, edge, on ? depth[edge] : 0);
+    el.toggleAttribute('data-wa-fading', on);
+    el.toggleAttribute('data-wa-above', on && above && depth.top >= 0);
+    el.toggleAttribute('data-wa-below', on && below && depth.bottom >= 0);
+  }
+  function fade(el, cs) {
+    const choice = el.closest('[data-wa-fade]')?.dataset.waFade;
+    const asked = el.dataset.waFade === 'on', axis = el.classList.contains('wa-scroll-y') ? 'y' : asked && el.classList.contains('wa-scroll-x') ? 'x' : '';
+    const on = el.isConnected && !!axis && choice !== 'off'
+      && el !== document.body && el !== document.documentElement && (asked || !paintsBox(cs));
+    const kept = axis === 'x' ? 'data-wa-fading-x' : 'data-wa-fading', turned = faded.has(el) && el.matches('[data-wa-fading], [data-wa-fading-x]') && !el.hasAttribute(kept);
+    if (on === faded.has(el) && !turned) return;
+    if (faded.has(el)) {
+      faded.get(el).disconnect(); faded.delete(el);
+      for (const name of ['data-wa-fading', 'data-wa-above', 'data-wa-below', 'data-wa-fading-x', 'data-wa-left', 'data-wa-right']) el.removeAttribute(name);
+      for (const edge of ['top', 'bottom']) setDepth(el, edge, 0);
+    }
+    if (!on) return;
     const sizes = new ResizeObserver(() => edges(el));
     for (const box of [el, ...el.children]) sizes.observe(box);
     faded.set(el, sizes);
     edges(el);
   }
-  document.addEventListener('scroll', (e) => { if (faded.has(e.target)) edges(e.target); }, {capture: true, passive: true});
-  new MutationObserver((records) => {
-    for (const r of records) {
-      if (r.type === 'attributes') { fade(r.target); continue; }
-      const sizes = faded.get(r.target);
-      for (const n of r.addedNodes) {
-        if (n.nodeType !== 1) continue;
-        sizes?.observe(n);
-        if (n.hasAttribute('data-wa-fade')) fade(n);
-        for (const el of n.querySelectorAll('[data-wa-fade]')) fade(el);
-      }
-      if (sizes) edges(r.target);
-      if (r.removedNodes.length) for (const el of [...faded.keys()]) if (!el.isConnected) fade(el);
-    }
-  }).observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['data-wa-fade']});
-  for (const el of document.querySelectorAll('[data-wa-fade]')) fade(el);
-
-  const skipped = el => el.classList.contains('wa-scrollbar') || el.isContentEditable
-    || /^(TEXTAREA|INPUT|SELECT|IFRAME|svg|path)$/.test(el.tagName);
-
-  if (CSS.supports('selector(::-webkit-scrollbar)')) {
-    barAxis = (el) => el.classList.contains('wa-scroll-y') ? 'y' : el.classList.contains('wa-scroll-x') ? 'x' : '';
-    // Only elements that were added or changed are measured again. A marked sideways
-    // scroller reads overflow-x: scroll, which keeps it marked; the marks and resets below
-    // change nothing on a second pass, so their own mutation records settle at once.
-    function mark(el) {
-      if (skipped(el)) return;
-      const cs = getComputedStyle(el);
-      const kind = cs.scrollbarWidth === 'none' ? '' : gutterClass(cs.overflowX, cs.overflowY);
-      el.classList.toggle('wa-scroll-y', kind === 'wa-scroll-y');
-      el.classList.toggle('wa-scroll-x', kind === 'wa-scroll-x');
-      if (kind && cs.scrollbarWidth === 'thin') el.style.scrollbarWidth = 'auto';
-      if (kind && cs.scrollbarColor !== 'auto') el.style.scrollbarColor = 'auto';
-    }
-    const pending = new Set();
-    let timer = 0;
-    function flush() {
-      timer = 0;
-      const roots = [...pending];
-      pending.clear();
-      for (const el of roots) {
-        if (!el.isConnected) continue;
-        mark(el);
-        for (const child of el.querySelectorAll('*')) mark(child);
-      }
-    }
-    const queue = el => { pending.add(el); timer ||= setTimeout(flush, 120); };
-    new MutationObserver(records => {
-      for (const r of records) {
-        if (r.type === 'attributes') { if (r.target.nodeType === 1) queue(r.target); }
-        else for (const n of r.addedNodes) if (n.nodeType === 1) queue(n);
-      }
-    }).observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden']});
-    addEventListener('resize', () => queue(document.body));
-    const start = () => queue(document.body);
-    if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
-    else start();
-    return;
+  // One measure per scroller and frame, before the frame is painted.
+  const due = new Set();
+  let dueFrame = 0;
+  function measure(el) {
+    due.add(el);
+    dueFrame ||= requestAnimationFrame(() => { dueFrame = 0; for (const one of due) if (faded.has(one)) edges(one); due.clear(); });
   }
+  document.addEventListener('scroll', (e) => { if (faded.has(e.target)) measure(e.target); }, {capture: true, passive: true});
+  // A pinned bar that slid in or out is measured again where it came to rest.
+  for (const type of ['animationend', 'transitionend']) document.addEventListener(type, (e) => {
+    const el = pins.has(e.target) && e.target.parentElement?.closest('.wa-scroll-y');
+    if (el && faded.has(el)) measure(el);
+  }, true);
+
+  if (styled) barAxis = (el) => el.classList.contains('wa-scroll-y') ? 'y' : el.classList.contains('wa-scroll-x') ? 'x' : '';
+  // Only elements that were added or changed are measured again. A marked sideways
+  // scroller reads overflow-x: scroll, which keeps it marked; the marks and resets below
+  // change nothing on a second pass, so their own mutation records settle at once.
+  function mark(el) {
+    if (skipped(el)) return;
+    const cs = getComputedStyle(el);
+    const kind = cs.scrollbarWidth === 'none' && !drawn(el) ? '' : gutterClass(cs.overflowX, cs.overflowY);
+    el.classList.toggle('wa-scroll-y', kind === 'wa-scroll-y');
+    el.classList.toggle('wa-scroll-x', kind === 'wa-scroll-x');
+    if (styled && kind && cs.scrollbarWidth === 'thin') el.style.scrollbarWidth = 'auto';
+    if (styled && kind && cs.scrollbarColor !== 'auto') el.style.scrollbarColor = 'auto';
+    const sticks = cs.position === 'sticky' && {top: cs.top !== 'auto', bottom: cs.bottom !== 'auto'};
+    if (sticks && (sticks.top || sticks.bottom)) pins.set(el, sticks); else pins.delete(el);
+    if (cs.position === 'fixed') layers.add(el); else layers.delete(el);
+    if (kind === 'wa-scroll-y' || (kind && el.dataset.waFade === 'on') || faded.has(el)) fade(el, cs);
+  }
+  const pending = new Set();
+  let timer = 0;
+  function flush() {
+    timer = 0;
+    const roots = [...pending];
+    pending.clear();
+    for (const el of roots) {
+      if (!el.isConnected) continue;
+      mark(el);
+      for (const child of el.querySelectorAll('*')) mark(child);
+    }
+    for (const el of [...faded.keys()]) if (el.isConnected) measure(el); else { faded.get(el).disconnect(); faded.delete(el); }
+    for (const el of layers) if (!el.isConnected) layers.delete(el);
+  }
+  const queue = el => { pending.add(el); timer ||= setTimeout(flush, 120); };
+  // A layer that opens is found before the next frame, so its first one is not cut off.
+  const touched = new Set();
+  let touchFrame = 0;
+  function openLayers() {
+    touchFrame = 0;
+    let found = false;
+    for (const el of touched) if (el.isConnected && (layers.has(el) || getComputedStyle(el).position === 'fixed')) { layers.add(el); found = true; }
+    touched.clear();
+    if (found) for (const el of faded.keys()) edges(el);
+  }
+  new MutationObserver(records => {
+    for (const r of records) {
+      if (r.attributeName === 'style' && own.has(r.target)) {
+        const left = own.get(r.target) - 1;
+        if (left) own.set(r.target, left); else own.delete(r.target);
+        continue;
+      }
+      const changed = r.type === 'attributes' ? [r.target] : [...r.addedNodes].filter(n => n.nodeType === 1);
+      const masked = changed.length > 0 && faded.size > 0 && r.target.closest?.('[data-wa-fading], [data-wa-fading-x]');
+      for (const n of changed) {
+        queue(n);
+        if (masked || layers.has(n)) touched.add(n);
+        if (r.type !== 'attributes') faded.get(r.target)?.observe(n);
+      }
+      if (!r.removedNodes.length) continue;
+      if (faded.has(r.target)) measure(r.target);
+      if (layers.size) timer ||= setTimeout(flush, 120); // a closed layer
+    }
+    if (touched.size) touchFrame ||= requestAnimationFrame(openLayers);
+  }).observe(document.documentElement, {subtree: true, childList: true, attributes: true, attributeFilter: ['class', 'style', 'hidden', 'data-wa-fade']});
+  addEventListener('resize', () => queue(document.body));
+  const start = () => queue(document.body);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start);
+  else start();
+  if (styled) return;
 
   // Firefox on a touch device keeps its native overlay bars.
   if (!fine) return;
@@ -161,6 +275,7 @@ function pastEdges(top, view, content) {
   const SIZE = 8; // --wa-scrollbar-size in scrollbars.css
   const bars = new Map(); // scroller -> {y, x} thumbs
   const scrolls = v => v === 'auto' || v === 'scroll';
+  drawn = (el) => bars.has(el);
   barAxis = (el) => { const bar = bars.get(el); return !bar ? '' : bar.cy ? 'y' : bar.cx ? 'x' : ''; };
 
   function thumb(el, axis) {
@@ -228,6 +343,7 @@ function pastEdges(top, view, content) {
         if (cs.position === 'static') el.style.position = 'relative';
         bar = {y: thumb(el, 'y'), x: thumb(el, 'x')};
         bars.set(el, bar);
+        queue(el);
       }
       bar.cy = cy; bar.cx = cx;
       draw(el);
@@ -240,18 +356,18 @@ function pastEdges(top, view, content) {
     scanTimer = setTimeout(() => { scanTimer = 0; lastScan = Date.now(); scan(); },
       Math.max(0, 250 - (Date.now() - lastScan)));
   }
-  const pending = new Set();
+  const moved = new Set();
   let frame = 0;
   document.addEventListener('scroll', e => {
     if (!bars.has(e.target)) return;
-    pending.add(e.target);
-    frame ||= requestAnimationFrame(() => { frame = 0; for (const el of pending) draw(el); pending.clear(); });
+    moved.add(e.target);
+    frame ||= requestAnimationFrame(() => { frame = 0; for (const el of moved) draw(el); moved.clear(); });
   }, {capture: true, passive: true});
   for (const type of ['input', 'load', 'transitionend']) document.addEventListener(type, queueScan, true);
   addEventListener('resize', queueScan);
   new MutationObserver(records => {
     // Thumb moves and insertions are this component's own writes.
-    if (records.some(r => r.attributeName !== 'data-wa-scrolling' && !(r.target.classList?.contains('wa-scrollbar')
+    if (records.some(r => !r.attributeName?.startsWith('data-wa-') && !(r.target.classList?.contains('wa-scrollbar')
       || [...r.addedNodes, ...r.removedNodes].every(n => n.classList?.contains('wa-scrollbar'))
         && r.addedNodes.length + r.removedNodes.length > 0))) queueScan();
   }).observe(document.documentElement, {subtree: true, childList: true, attributes: true, characterData: true});

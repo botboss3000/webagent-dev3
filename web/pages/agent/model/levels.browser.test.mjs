@@ -54,8 +54,8 @@ try{
   assert.equal(await page.evaluate(()=>{const p=document.querySelector('.save-pill').getBoundingClientRect(),s=document.querySelector('.save-pill-split').getBoundingClientRect();return s.width>60&&s.right<=p.right&&p.left>=0&&p.right<=innerWidth;}),true,'the pill widened to hold Save');
   // The app's round chat button stands above the Save pill and what it opens (#630).
   const clear=()=>page.evaluate(()=>{
-   const a=document.querySelector('.wa-chat-launcher').getBoundingClientRect(),height=document.querySelector('.save-pill-popover').offsetHeight+document.querySelector('.save-pill').offsetHeight;
-   return {launcher:a.bottom,fromBottom:innerHeight-a.bottom,ok:a.bottom<=innerHeight-height,height};
+   const a=document.querySelector('.wa-chat-launcher').getBoundingClientRect(),b=(document.querySelector('.save-pill-popover')||document.querySelector('.save-pill')).getBoundingClientRect();
+   return {launcher:a.bottom,shelf:b.top,fromBottom:innerHeight-a.bottom,ok:a.bottom<=b.top,height:b.height};
   });
   await page.addStyleTag({url:'/web/chat/widget/window.css'});
   await page.evaluate(()=>{const el=document.createElement('div');el.className='wa-chat-launcher';el.dataset.position='bottom-right';el.style.position='fixed';el.innerHTML='<button class="wa-launcher-main"></button>';document.body.append(el);});

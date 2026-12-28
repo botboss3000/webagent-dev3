@@ -21,6 +21,7 @@ import { advanceDeleteBtn,resetDeleteBtn } from './delete-control.js';
 import { openStoragePanel,usedPercent } from './storage-panel.js';
 import { bindSessionMenu,openSessionMenu } from '../../../components/session-menu/session-menu.js';
 import { leaveChat } from '../../../chat/sharing/leave-chat.js';
+import { NARROW } from '../../../components/narrow/narrow.js';
 import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.js';
 import { loadViewerConfig,getColumns,getGutterConfig,getDataSources,getBreakpointRules,getHiddenColumns,getStickyTotalWidth,respHideClass } from './column-config.js';
 
@@ -2601,7 +2602,7 @@ function _wireDom() {
 }
 
 function _wireSelectionColumnToggle() {
-  const _NARROW_WIDTH = 500;   // below this the view becomes title-only (see .narrow CSS)
+  const _NARROW_WIDTH = NARROW;   // below this the view becomes title-only (see .narrow CSS)
   const cfg = _activeConfig ? getGutterConfig(_activeConfig) : { default_open: true, auto_collapse_at: 800 };
   const stickyTotal = _activeConfig ? getStickyTotalWidth(_activeConfig) : 86;
   const minOffset = -stickyTotal;

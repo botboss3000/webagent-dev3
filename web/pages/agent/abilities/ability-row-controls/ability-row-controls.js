@@ -197,6 +197,7 @@ function _buildToolStateControl(toolMeta, opts) {
     onExecutionChange,
     onResultDeduplicationChange,
     onAgentOn,
+    draft = false, // a change waits in the page's draft: no green check, the page marks it itself
   } = opts || {};
 
   const ORDER = ['off', 'require_approval', 'allow'];   // least → most permissive
@@ -270,7 +271,7 @@ function _buildToolStateControl(toolMeta, opts) {
       failureMessage = error?.message || 'Not saved';
     }
     if (!ok) { if (isPerm) perm = cur; else vis = cur; paint(); }
-    _flashSaveCheck(flag, ok, failureMessage);
+    _flashSaveCheck(flag, ok && draft ? 'draft' : ok, failureMessage);
     return ok;
   }
 
@@ -288,11 +289,11 @@ function _buildToolStateControl(toolMeta, opts) {
     _markSaving(flag);
     let ok = true;
     let message = '';
-    try { ok = (await onExecutionChange(toolMeta.name, { ...execution })) !== false; }
+    try { ok = (await onExecutionChange(toolMeta.name, { ...execution }, before)) !== false; }
     catch (error) { ok = false; message = error?.message || 'Not saved'; }
     if (!ok) execution = before;
     savingExecution = false;
-    _flashSaveCheck(flag, ok, message);
+    _flashSaveCheck(flag, ok && draft ? 'draft' : ok, message);
     return ok;
   }
 
@@ -308,7 +309,7 @@ function _buildToolStateControl(toolMeta, opts) {
     catch (error) { ok = false; message = error?.message || 'Not saved'; }
     if (!ok) resultDeduplication = before;
     savingResultDeduplication = false;
-    _flashSaveCheck(flag, ok, message);
+    _flashSaveCheck(flag, ok && draft ? 'draft' : ok, message);
     return ok;
   }
 

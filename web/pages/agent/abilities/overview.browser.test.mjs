@@ -16,7 +16,7 @@ const pickLevel = async (page, name) => { await page.locator('.save-pill-level')
 const openChanges = async page => { if (await page.locator('.save-pill-more').getAttribute('aria-expanded') !== 'true') await page.locator('.save-pill-more').click(); };
 const saysResult = (page, text) => page.waitForFunction(t => document.querySelector('.save-pill-result')?.textContent.includes(t) && !document.querySelector('.save-pill.is-busy'), text);
 
-const html = `<!doctype html><html><body><div id="host"></div><script type="module" src="/fixture.js"></script></body></html>`;
+const html = `<!doctype html><html><body><main style="position:relative"><div class="content-body"><div id="host"></div></div></main><script type="module" src="/fixture.js"></script></body></html>`;
 
 const fixture = `
 import {renderAbilities} from '/web/pages/agent/abilities/page.js';
@@ -26,6 +26,7 @@ let revision = 1;
 let levelsRevision = 1;
 let operatorLevel = {name:'Operator'};
 let compositionReads = 0;
+const newSlots = [];
 let visitorLevel = {id:'visitor',name:'Visitor'};
 let refuse = '';
 let slow = false;
@@ -81,6 +82,7 @@ const request = async (url, method = 'GET', body) => {
   requests.push({url, method});
   // The effective read carries level_id as a query string.
   const path = url.split('?')[0];
+  if (method === 'PUT' && /\\/slots\\//.test(path)) { newSlots.push({slot_name: decodeURIComponent(path.split('/').at(-1)), content: body.content}); return {slot: newSlots.at(-1)}; }
   if (method === 'GET') {
     if (path.endsWith('/context-composition/revision')) return {revision: 'stamp-' + revision};
     if (path.endsWith('/context-composition')) {
@@ -89,7 +91,7 @@ const request = async (url, method = 'GET', body) => {
     }
     if (path.endsWith('/abilities/effective')) return clone(data(/level_id=visitor/.test(url) ? visitorLevel : operatorLevel));
     if (path.endsWith('/abilities')) { if (slow) { slow = false; await new Promise(done => setTimeout(done, 200)); } return clone(data()); }
-    if (path.endsWith('/slots')) return {profile:'You are Ada (ada)\\nDescription: Counts things',slots:[{slot_name:'identity',content:'Be brief'},{slot_name:'system',content:'Configured prompt'}]};
+    if (path.endsWith('/slots')) return {profile:'You are Ada (ada)\\nDescription: Counts things',slots:[{slot_name:'identity',content:'Be brief'},{slot_name:'system',content:'Configured prompt'}, ...newSlots]};
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
     if (path.endsWith('/tool-use')) return {tools:[]};
@@ -192,9 +194,9 @@ test('a save repaints only the chart, not the abilities page', async () => {
     assert.equal(await page.locator('.save-pill[data-marker="kept"]').count(), 1, 'the pill stays through a save');
     assert.equal(await page.evaluate(() => performance.timeOrigin), baseline.origin, 'browser page must not reload');
     assert.equal(await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').checked), false);
-    // Another level draws that level: the hero, the hint and a change all name it.
+    // Another level draws that level: the pill and a change both name it.
     await pickLevel(page, 'Visitor');
-    await page.waitForFunction(() => /Editing level: Visitor/.test(document.querySelector('.v3-abilities-page').textContent));
+    await page.waitForFunction(() => document.querySelector('.save-pill-level')?.getAttribute('aria-label') === 'Capability level to configure: Visitor');
     await page.evaluate(() => document.querySelector('[data-ability-id="web_access"] input.conn-toggle').click());
     await pillShows(page, 1);
     await openChanges(page);
@@ -220,7 +222,7 @@ test('a Save refused part way lists only what is not saved, and Save again sends
       const save = page.locator('.save-pill-save');
       await toggle();
       await pickLevel(page, 'Visitor');
-      await page.waitForFunction(() => /Editing level: Visitor/.test(document.querySelector('.v3-abilities-page').textContent));
+      await page.waitForFunction(() => document.querySelector('.save-pill-level')?.getAttribute('aria-label') === 'Capability level to configure: Visitor');
       await toggle();
       await pillShows(page, 2);
       await page.evaluate(() => window.fixture.refuse('visitor'));
@@ -256,7 +258,8 @@ test('a Save refused part way lists only what is not saved, and Save again sends
       await pillShows(page, 1);
       assert.equal(await checked(), false);
       await page.evaluate(() => { window.fixture.elsewhere('loaded'); window.fixture.slowMain(); });
-      await page.getByRole('button', { name: 'Reload abilities' }).click();
+      await pickLevel(page, 'Operator');
+      await pickLevel(page, 'Visitor');
       await saysResult(page, 'Someone else changed');
       assert.equal(await checked(), true, 'the present value');
       await toggle();
@@ -313,6 +316,52 @@ test('an ability page takes the back press before its group page', async () => {
   }
 });
 
+test('a new prompt waits for Save, and its name must be free', async () => {
+  const server = await serve();
+  let browser;
+  try {
+    const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/snap/bin/chromium', headless: true, args: ['--no-sandbox']});
+    for (const width of [360, 1200]) {
+      const page = await browser.newPage({viewport: {width, height: 900}});
+      page.setDefaultTimeout(8000);
+      await page.goto('http://127.0.0.1:' + server.address().port + '/');
+      await waitForChart(page, '1,000 tokens');
+      const add = page.getByRole('button', {name: 'New prompt slot'}), problem = page.locator('.ab-prompt-problem');
+      await page.locator('[data-register-for="prompts"]').click();
+      await page.waitForTimeout(400);
+      assert.equal(await page.locator('.ab-register:visible, .v3-runtime-card:visible').count(), 1, 'the prompts take the place of the other cards');
+      const rows = await page.locator('.ab-prompts > .list-row').evaluateAll(all => all.map(row => {
+        const box = row.getBoundingClientRect(), left = css => row.querySelector(css).getBoundingClientRect().left;
+        return {height: Math.round(box.height), icon: Math.round(left('.ab-row-icon')), name: Math.round(left('.list-title')), text: Math.round(left('.list-hint'))};
+      }));
+      assert.equal(new Set(rows.map(row => JSON.stringify({...row, height: 0}))).size, 1, JSON.stringify(rows));
+      assert.ok(Math.max(...rows.map(row => row.height)) - Math.min(...rows.map(row => row.height)) <= 1, JSON.stringify(rows));
+      assert.equal(rows[0].name, rows[0].text, 'the text stands under the name');
+      assert.match(await page.locator('.ab-prompts > *').first().textContent(), /^New prompt slot/);
+      await add.click();
+      await page.getByLabel('Name').fill('system');
+      await page.getByLabel('Prompt', {exact: false}).last().fill('Think in seasons.');
+      await page.getByRole('button', {name: 'Add prompt'}).click();
+      assert.match(await problem.textContent(), /already has a prompt named system/);
+      await page.getByLabel('Name').fill('seasons');
+      await page.getByRole('button', {name: 'Add prompt'}).click();
+      await pillShows(page, 1);
+      assert.match(await page.locator('.prompt-item[data-prompt-slot="seasons"]').textContent(), /Not saved yet/);
+      const puts = () => page.evaluate(() => window.fixture.requests.filter(item => item.method === 'PUT').map(item => item.url));
+      assert.deepEqual(await puts(), []);
+      await page.locator('.save-pill-save').click();
+      await pillShows(page, 0);
+      assert.deepEqual(await puts(), ['/agents/a/slots/seasons']);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth), false);
+      await page.close();
+    }
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 test('a repaint waits while the chart is focused, then catches up', async () => {
   const server = await serve();
   let browser;
@@ -362,8 +411,59 @@ test('a revision poll re-reads the estimate only when the stamp moves', async ()
   }
 });
 
+test('the chart heads the page as a pie, turns into bars, and follows the open group', async () => {
+  const server = await serve();
+  let browser;
+  try {
+    const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/snap/bin/chromium', headless: true, args: ['--no-sandbox']});
+    for (const width of [360, 1200]) {
+      const page = await browser.newPage({viewport: {width, height: 900}});
+      page.setDefaultTimeout(8000);
+      await page.goto('http://127.0.0.1:' + server.address().port + '/');
+      await waitForChart(page, '1,000 tokens');
+      const legend = page.locator('.agent-context-composition-panel');
+      const panel = page.locator('.context-chart-bars .ac-model-analytics-panel');
+      const box = await page.evaluate(() => {
+        const at = css => document.querySelector(css).getBoundingClientRect();
+        return {chart: at('.agent-context-composition'), disc: at('.agent-context-composition-chart'), panel: at('.agent-context-composition-panel'), list: at('.ab-register'), search: at('.page-search'), over: document.documentElement.scrollWidth > innerWidth};
+      });
+      assert.ok(box.chart.bottom <= box.search.top && box.search.bottom <= box.list.top, 'the chart, the search, then the prompts');
+      assert.equal(await page.locator('.card .page-search').count(), 0, 'the search stands on the page');
+      assert.equal(box.chart.height, 298);
+      assert.equal(box.over, false);
+      assert.ok(box.panel.right <= box.disc.left || box.panel.bottom <= box.disc.top + 4, 'the legend stands beside the pie or above it, not over it');
+      assert.ok(Math.abs(box.disc.bottom - box.chart.bottom) < 1, 'the pie reaches the bottom of the chart');
+      assert.equal(box.disc.height, width < 500 ? 260 : 298);
+      assert.match(await legend.textContent(), /Sent with every request\s*Prompt/);
+      // Pointing at the ring gives one source its own figures in the panel.
+      await page.mouse.move(box.disc.left + box.disc.width / 2 + 4, box.disc.top + 8);
+      assert.match(await legend.locator('[data-context-composition-tip]').textContent(), /^\d+ tokens \d+%/);
+      await page.mouse.move(2, 2);
+      // The More menu turns it into bars, and the page keeps the choice when it draws itself again.
+      await page.getByRole('button', {name: 'More chart options'}).click();
+      await page.getByRole('radio', {name: 'Bars'}).click();
+      await page.keyboard.press('Escape');
+      assert.equal(await page.locator('.agent-context-composition').isVisible(), false);
+      assert.match(await panel.textContent(), /Sent with every request.*Prompt400.*Skills100.*Tools500/);
+      // The bars stand in the list's order: Prompts, then Core; Web sends nothing.
+      const bars = await page.locator('.context-chart-bars .ac-model-analytics-hover-layer').boundingBox();
+      await page.mouse.click(bars.x + bars.width * 0.25, bars.y + 200);
+      assert.match(await panel.textContent(), /^400 tokens 40% of allPromptsPrompt400$/);
+      await page.keyboard.press('Escape');
+      assert.match(await panel.textContent(), /^1,000 tokens/);
+      await page.locator('.spl-row[data-register-for="g-core"]').click();
+      await page.waitForFunction(() => /^600 tokens 60% of allCore/.test(document.querySelector('.context-chart-bars .ac-model-analytics-panel').textContent));
+      await page.close();
+    }
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
 // Every level of the page carries its share of the configured total: the group and
-// ability rows show now / potential, a skill its own cost, a tool schema / skill.
+// ability rows, the skills and the tools each show what they add now.
 test('each row carries its token share and the groups add up to the chart', async () => {
   const server = await serve();
   let browser;
@@ -377,29 +477,25 @@ test('each row carries its token share and the groups add up to the chart', asyn
     const figures = await page.evaluate(() => {
       const text = key => (document.querySelector('[data-token-for="' + key + '"]')?.textContent || '')
         .replace(/\s+/g, ' ').trim();
-      const dimmed = key => document.querySelectorAll('[data-token-for="' + key + '"] .is-off').length;
       return {
         core: text('group:core'), web: text('group:web'),
         base: text('ability:base'), webAccess: text('ability:web_access'),
-        prompts: text('prompts'), dimmedWebAbility: dimmed('ability:web_access'),
+        prompts: text('prompts'), base_prompt: text('base'), prompt: text('slot:system'),
         groupNow: [...document.querySelectorAll('[data-token-for^="group:"]')].map(node =>
           Number((node.textContent || '0').split('/')[0].replace(/[^0-9]/g, ''))),
-        promptNow: Number(text('prompts').replace(/[^0-9]/g, '') || 0),
+        promptNow: ['base', 'slot:system'].reduce((sum, key) => sum + Number(text(key).replace(/[^0-9]/g, '') || 0), 0),
       };
     });
-    assert.equal(figures.core, '600 / 900');
-    assert.equal(figures.web, '0 / 700');
-    assert.equal(figures.base, '600 / 900');
-    assert.equal(figures.webAccess, '0 / 700');
-    assert.equal(figures.prompts, '400');
-    assert.ok(figures.dimmedWebAbility > 0, 'an ability that is out of the prompt reads dimmer');
+    assert.equal(figures.core, '600');
+    assert.equal(figures.web, '', 'nothing loaded shows no number');
+    assert.equal(figures.base, '600');
+    assert.equal(figures.webAccess, '');
+    assert.deepEqual([figures.prompts, figures.base_prompt, figures.prompt], ['400', '120', '280']);
     assert.equal(
       figures.groupNow.reduce((sum, value) => sum + value, 0) + figures.promptNow,
       1000,
       'the group figures and the prompt share make the chart total: ' + JSON.stringify(figures),
     );
-    // A tool splits into the schema it sends and the skill text beside it; a skill
-    // shows the cost it adds, quieter while it is out of the prompt.
     const rows = await page.evaluate(async () => {
       const link = document.querySelector('.spl-row[data-register-link="web_access"]');
       const group = link.closest('[data-register-section]').dataset.registerSection;
@@ -411,8 +507,8 @@ test('each row carries its token share and the groups add up to the chart', asyn
         .replace(/\s+/g, ' ').trim();
       return {tool: text('tool:web_access:get_weather'), skill: text('skill:web_access:core')};
     });
-    assert.equal(rows.tool, '0 / 0', 'the tool sends nothing while it is off');
-    assert.equal(rows.skill, '150', 'the skill keeps the cost it would add once visible');
+    assert.equal(rows.tool, '', 'the tool sends nothing while it is off');
+    assert.equal(rows.skill, '', 'and neither does the skill');
   } finally {
     await browser?.close();
     await new Promise(resolve => server.close(resolve));

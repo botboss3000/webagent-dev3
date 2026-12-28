@@ -185,6 +185,8 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
   function render() {
     const top = levels[levels.length - 1];
     back.querySelector('.spl-back-title').textContent = top.title;
+    // A category's body goes back to its section, so a page search still finds what is in it.
+    for (const entry of pages.values()) if (entry.body !== top.body && entry.body.parentNode === detailBody) entry.home.append(entry.body);
     detailBody.replaceChildren(top.body);
     slot.replaceChildren(top.toggleWrap || '');
   }
@@ -261,6 +263,7 @@ export function createSubpageList(host, {label = 'Settings', categories = [], on
     shell.append(anchors);
 
     entries.forEach((entry, index) => {
+      entry.home = entry.body.parentNode;
       pages.set(entry.id, entry);
       const row = document.createElement('button');
       row.type = 'button';

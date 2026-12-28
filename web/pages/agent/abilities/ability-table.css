@@ -18,22 +18,81 @@
 .list .list-row:has(.list-chevron--left)::before {
   display: none;
 }
-/* ── Skill, tool and prompt rows (makeRowExpandable in rows.js) ──────────────────
-   A note, wrench or prompt icon leads the title line in place of the chevron slot;
-   a click anywhere but the control opens a band under the row with the skill text
-   and a tool's parameters and definition. Description and band start at the icon's
-   edge, so they use the row's full width. */
-.list .list-row.ab-expandable::before { display: none; }
+/* ── One row for everything inside an ability (rows.js) ──────────────────────────
+   Tools, skills, settings, connections and prompts are drawn as the abilities' own rows are
+   (web/components/subpage-list, .spl-row): the icon in its tile, the name over one line of text,
+   the figure, then the control, 2px apart with round corners and no lines between. A press
+   anywhere but the control shows the whole text and, for most, a band under the row.
+   list.css and config-rows.css load after this sheet, so the class is doubled. */
+.ab-rows.ab-rows { display: flex; flex-direction: column; gap: 2px; min-width: 0; margin: 0; border: 0; border-radius: 0; overflow: visible; background: transparent; }
+.ab-rows.ab-rows > * { border-top: 0; }
+.ab-rows.ab-rows > .list-row { --tile: 50px; display: flex; flex-flow: row wrap; align-items: center; gap: 0 14px; min-width: 0; padding: 11px 4px; border-radius: 10px; background: transparent; }
+.ab-rows.ab-rows > .list-row:not(:has(> .ab-row-icon)) { --tile: 0px; }
+.ab-rows.ab-rows > .list-row.list-row::before { display: none; }
+.ab-rows.ab-rows > .list-row > .list-text { display: block; flex: 1 1 0; min-width: 0; }
+.ab-rows.ab-rows > .list-row .list-title { display: block; min-width: 0; font-size: 13px; line-height: inherit; letter-spacing: -0.01em; }
+.ab-rows.ab-rows > .list-row :is(.ac-tool-header, .ac-tool-description-line) { display: block; margin: 0; }
+.ab-rows.ab-rows > .list-row .list-hint { display: block; margin: 2px 0 0; overflow: hidden; font-size: 12px; line-height: 1.35; color: var(--fg-3); text-overflow: ellipsis; white-space: nowrap; }
+.ab-rows.ab-rows > .list-row:is(.list-row-open, .ab-whole-text) .list-hint { overflow: visible; white-space: pre-line; overflow-wrap: anywhere; }
+/* A prompt's band holds its whole text, so its preview stays one line. */
+.ab-rows.ab-rows > .prompt-item.list-row-open .list-hint { overflow: hidden; white-space: nowrap; }
+.ab-rows.ab-rows > .list-row > .list-control { margin-left: 0; }
+.ab-rows.ab-rows > .list-row > .list-control:empty { display: none; }
+.ab-rows.ab-rows > .list-row > .spl-figure + .list-control { margin-left: -8px; }
+/* A press shows only where there is something to open. */
+.ab-rows.ab-rows > .list-row:hover { background: transparent; }
 .ab-expandable { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ab-rows.ab-rows > :is(.ab-expandable, .ab-search-result, .ab-new-prompt):hover { background: color-mix(in srgb, var(--fg-1) 4%, transparent); }
 .ab-expandable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.ab-expandable.list-row-open, .ab-row-band { background: var(--bg-tint); }
-.list-icon.ab-row-icon { width: 22px; padding-top: 2px; color: var(--fg-3); }
-.ab-expandable > .list-text > .list-hint,
-.ab-expandable .ac-tool-description-line { margin-left: 3px; }
-/* A prompt's band holds its whole text, so its preview line stays one line. */
-.list-row.prompt-item.list-row-open .list-hint { -webkit-line-clamp: 1; overflow: hidden; }
-.list > .ab-expandable + .ab-row-band { border-top: 0; }
-.ab-row-band { padding: 0 14px 12px 7px; font-size: 12px; color: var(--fg-3); }
+.ab-rows.ab-rows > .list-row.list-row-open, .ab-row-band { background: color-mix(in srgb, var(--fg-1) 4%, transparent); }
+.ab-rows.ab-rows > .list-row.list-row-open:has(+ .ab-row-band:not([hidden])) { border-radius: 10px 10px 0 0; }
+.ab-rows > .list-row + .ab-row-band { margin-top: -2px; padding-top: 2px; border-radius: 0 0 10px 10px; }
+.ab-row-icon svg { width: 16px; height: 16px; }
+/* A skill or tool that is always sent has the others' flag, in grey and without a menu. */
+.ab-rows .agents-tool-always-on { display: inline-flex; align-items: center; min-height: 24px; box-sizing: border-box; padding: 0 10px; border: var(--border-width, 1px) solid var(--border); border-radius: var(--r-pill); font-size: 11px; font-weight: 600; line-height: 1; }
+/* Settings: a title wraps, and a control with no room beside it goes to a line of its own (config-rows.css). */
+.ab-rows.ab-rows > .cfr-row:not(.cfr-stacked) > .list-text, .ab-rows.ab-rows > .ac-config-row:has(.btn, .ac-input) > .list-text { flex-basis: 104px; min-width: min(104px, 100%); }
+.ab-rows.ab-rows > .cfr-row .list-title { overflow: visible; white-space: normal; }
+.ab-rows.ab-rows > .list-row > .list-control:has(> :is(.ctl-select, .ac-input)) { max-width: calc(100% - var(--tile)); margin-left: auto; }
+.ab-rows.ab-rows > .list-row > .list-control > :is(.ctl-select, .ac-input:not([type="number"])) { box-sizing: border-box; width: var(--ab-field, 220px); max-width: 100%; text-overflow: ellipsis; }
+/* Main Chat's choices are whole sentences. */
+.main-chat-settings { --ab-field: 330px; }
+.ab-rows.ab-rows > .list-row > .list-control:has(> :is(.btn, .cfr-actions)) { margin-left: auto; }
+.ab-rows.ab-rows > .cfr-stacked > .list-text { flex: 1 1 calc(100% - 50px); }
+.ab-rows.ab-rows > .cfr-stacked > .cfr-field { flex: 1 1 100%; width: auto; margin: 8px 0 0 var(--tile); }
+.ab-rows.ab-rows > .list-row > :is(.cfr-error, .main-chat-skill-warning) { flex: 1 1 100%; margin: 4px 0 0 var(--tile); font-size: 12px; }
+.cfr-field > .cfr-actions { margin-top: 8px; }
+.ab-rows > .ac-hint { margin: 4px; }
+.ab-rows > .ac-hint:empty { display: none; }
+.is-warn .list-hint { color: var(--danger); }
+/* What a row opens to starts under its name. Rows in there are the same, without the hover's inset. */
+.ab-row-band { min-width: 0; padding: 12px 12px 14px 54px; border-radius: 10px; font-size: 12px; color: var(--fg-3); overflow-wrap: anywhere; }
+.ab-help > :is(p, pre) { margin: 0; line-height: 1.45; }
+.ab-help { display: grid; gap: 10px; min-width: 0; }
+.ab-help :is(p):empty { display: none; }
+.ab-help .cfr-form-bar { padding: 8px 0 0; }
+.ab-help .ab-rows > .list-row { padding-inline: 0; }
+.ab-form-actions { padding: 8px 4px; }
+.main-chat-settings .ab-form-actions { padding-inline: 0; }
+@container agent-look (max-width: 500px) {
+  /* Too narrow for one line: the figure stands at the end of the name, the flag at the end of the text. */
+  .ab-rows.ab-rows > .list-row:has(> .list-control > :is(.ac-state-flag, .agents-tool-always-on)) { display: grid; grid-template-columns: 36px minmax(0, 1fr) auto auto; gap: 2px 0; }
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) > .ab-row-icon { grid-area: 1 / 1 / 3 / 2; }
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) > .list-text,
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) .ac-tool-header { display: contents; }
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) .list-title { grid-area: 1 / 2 / 2 / 4; margin-left: 14px; }
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) > .spl-figure { grid-area: 1 / 4 / 2 / 5; margin-left: 8px; }
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) :is(.ac-tool-description-line, .list-text > .list-hint) { grid-area: 2 / 2 / 3 / 3; align-self: center; min-width: 0; margin: 0 0 0 14px; }
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) .ac-tool-description { margin: 0; }
+  .ab-rows.ab-rows > .list-row:has(.ac-state-flag, .agents-tool-always-on) > .list-control { grid-area: 2 / 3 / 3 / 5; margin-left: 8px; }
+  /* An open row's text takes the whole width under them. */
+  .ab-rows.ab-rows > .list-row.list-row-open:has(.ac-state-flag, .agents-tool-always-on) :is(.ac-tool-description-line, .list-text > .list-hint) { grid-area: 3 / 2 / 4 / 5; margin-top: 4px; }
+  /* A dropdown or a row's buttons go under its text; a long text field and a band take the full width. */
+  .ab-rows.ab-rows > .list-row > .list-control:has(> :is(.ctl-select, .ac-input:not([type="number"]), .cfr-actions)) { flex: 1 1 calc(100% - var(--tile)); margin: 8px 0 0 var(--tile); }
+  .ab-rows.ab-rows > .list-row > .list-control > :is(.ctl-select, .ac-input:not([type="number"])) { flex: 1; width: 100%; }
+  .ab-rows.ab-rows > .cfr-stacked > .cfr-field { margin-left: 0; }
+  .ab-row-band { padding-inline: 12px; }
+}
 .ab-row-section + .ab-row-section { margin-top: 10px; }
 .ab-row-label { margin: 6px 0 4px; font-size: 10px; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-3); }
 .ab-row-empty { color: var(--fg-3); }
@@ -48,19 +107,8 @@
   white-space: pre-wrap; overflow-wrap: anywhere; }
 .prompt-badges { display: flex; gap: 6px; align-items: center; margin-left: auto; }
 .prompt-badge { font-size: 11px; font-weight: 600; color: var(--fg-2); border: var(--border-width) solid var(--border); border-radius: 999px; padding: 3px 9px; white-space: nowrap; }
-.list-icon {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  flex-shrink: 0;
-  /* No fixed height — let it be natural so the icon aligns with the name
-     text when the row uses align-items: flex-start. */
-  padding-top: 1px;
-}
-/* Icon-less rows (e.g. the config / settings rows built by dom-utils) put the
-   description flush under the title, since there's no icon column to clear. */
-.list-row:not(:has(> .list-icon)) .list-hint { margin-left: 0; }
+/* No row here has an icon column (list-icon) to clear, so a hint starts under its title. */
+.list-row.list-row .list-hint { margin-left: 0; }
 /* App-admin tool descriptions have an optional edit control on the same
    full-width line, below the tool name/state control. The text remains the only
    clamped/expandable element; the button is a sibling, never part of its clamp. */
@@ -206,80 +254,6 @@ body.light-mode .list.ac-config-settings {
   padding-left: 0;
   padding-right: 0;
 }
-/* ── Grouped abilities (Administrator / Basic / Web) ──────────────────────
-   Each group is an expandable `.list-item` whose head carries a 3-position
-   toggle; expanding reveals its member abilities as plain rows in `.ac-group-
-   body` (NOT a nested bordered box — the members read as continuation rows of
-   the same flush list). */
-.ac-group-head .list-title { font-size: 13.5px; }
-.ac-group > .list-row.ac-group-head {
-  cursor: pointer;
-  padding-top: 11px;
-  padding-bottom: 11px;
-}
-.ac-group-body {
-  display: none;
-  /* No own background / box — the members are flush rows revealed below the
-     head. A faint inset on the left edge marks them as children. */
-  border-top: var(--border-width) solid var(--border);
-}
-.ac-group.expanded > .ac-group-body { display: block; }
-/* Hairlines between members. */
-.ac-group-body > .list-row + .list-row{
-  border-top: var(--border-width) solid var(--border);
-}
-/* Admin table: member rows have .list-body siblings between them so the
-   adjacent-sibling rule above never fires. Cover them with :not(:first-child). */
-.ac-group-body > .list-row:not(:first-child) {
-  border-top: var(--border-width) solid var(--border);
-}
-/* Agent table: member rows are wrapped in .list-item; cover those too. */
-.ac-group-body > .list-item + .list-item {
-  border-top: var(--border-width) solid var(--border);
-}
-/* Member rows sit clearly indented under the group, on a faintly recessed
-   surface so the group reads as a parent without becoming a separate table.
-   The group head's content starts at 14px (its base `.list-row` pad); a
-   32px member indent is a deliberate one-level step in from that. The agent
-   table's wrapped cards (`.ac-group-body > .list-item` below) reach the same
-   effective indent via the card wrapper instead. */
-.ac-group-body > .list-row{
-  padding-left: 32px;
-  background: rgba(var(--ink-rgb), 0.12);
-}
-/* The expanded settings/tools body lines up under its (now indented) member
-   row — override the base `.list-body` 20px so admin members and their
-   bodies share the same left edge. (Agent cards indent via the wrapper, so
-   their inner body is excluded by the `> ` direct-child combinator.) */
-.ac-group-body > .list-body {
-  padding-left: 32px;
-}
-/* Agent table: each member is a `.conn-card.list-item` wrapper holding a header
-   row + expandable body. Indent the whole wrapper so the header AND its body
-   shift right together, landing the header content at the same 32px (18px
-   wrapper + 14px base header pad) as the admin member rows above. Full-width
-   hairline dividers are unaffected (padding sits inside the card's border). */
-.ac-group-body > .list-item {
-  padding-left: 18px;
-}
-.ac-group-body > .list-row:hover{
-  background: rgba(var(--brand-rgb), 0.06);
-}
-body.light-mode .ac-group-body { border-top-color: var(--border); }
-body.light-mode .ac-group-body > .list-row + .list-row{
-  border-top-color: var(--border);
-}
-body.light-mode .ac-group-body > .list-row:not(:first-child),
-body.light-mode .ac-group-body > .list-item + .list-item {
-  border-top-color: var(--border);
-}
-body.light-mode .ac-group-body > .list-row{
-  background: var(--bg-1);
-}
-body.light-mode .ac-group-body > .list-row:hover{
-  background: rgba(var(--brand-rgb), 0.06);
-}
-
 /* ── State flag: a skill's or tool's setting as a coloured pill (grey Off, orange
    On request, green Loaded). It is the row's control; pressing it opens the row menu. */
 .ac-state-flag { --flag: var(--fg-3); appearance: none; display: inline-flex; align-items: center;
@@ -295,34 +269,6 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 .ac-state-flag:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .ac-state-flag:disabled { cursor: default; }
 
-/* ── Skeleton loading placeholders (shared) */
-/* Per-agent ability exposure states — mirrors the shared admin ability table. */
-.conn-card[data-exposure="off"] .list-switch .conn-toggle-track {
-  background: var(--bg-2);
-  border-color: var(--codex-gray);
-}
-.conn-card[data-exposure="off"] .list-switch .conn-toggle-track::after {
-  background: var(--codex-gray);
-}
-.conn-card[data-exposure="visible"] .list-switch .conn-toggle-track {
-  background: var(--success-soft);
-  border-color: var(--success);
-}
-.conn-card[data-exposure="visible"] .list-switch .conn-toggle-track::after {
-  background: var(--success);
-}
-/* The availability picker is launched by the row toggle. Retain its anchor for
-   positioning only; do not expose a duplicate row-level More control. */
-.conn-card .ac-ability-more-anchor {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  margin: 0;
-  padding: 0;
-  overflow: hidden;
-  opacity: 0;
-  pointer-events: none;
-}
 /* ── TOOL-STATE-PANEL — the tool row's control + its panel sections ────────────
    A tool row has NO interactive toggle: its control is a state flag naming its
    availability and approval (styled above), and clicking it OPENS
@@ -339,6 +285,8 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 .v3-runtime-field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; font-size: 13px; color: var(--fg-2); }
 .v3-runtime-guard { display: grid; grid-template-columns: auto 1fr; column-gap: 8px; row-gap: 2px; align-items: center;
   margin: 10px 0; font-size: 13px; color: var(--fg-1); }
+.v3-runtime-guard > .ac-draft-overlay { inset: -4px -8px; border-radius: 8px; }
+.prompt-item > .ac-draft-overlay { inset: 0; border-radius: 10px; }
 .v3-runtime-guard small { grid-column: 2; color: var(--fg-2); font-size: 12px; }
 .v3-runtime-notice:not(:empty) { margin-top: 8px; font-size: 13px; color: var(--fg-2); }
 .ac-tool-policies { padding: 6px 12px; color: var(--fg-2); font-size: 12px; }
@@ -353,7 +301,7 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 .oa-note a { color: var(--fg-1); text-decoration: underline; }
 .oa-note.is-warning + .list { margin-top: 12px; }
 .oa-warning { order: 1; flex-basis: 100%; margin-top: 4px; padding-left: 10px; border-left: 3px solid var(--warning); color: var(--fg-1); }
-.oa-card .cfr-row { align-items: center; padding: 10px 14px; }
+.oa-card .cfr-row { align-items: center; padding: 10px 0; }
 .oa-card .list .cfr-row.list-row::before { display: none; }
 .oa-card .cfr-row .list-hint { margin: 0; font-size: 12px; display: block; overflow: visible; -webkit-line-clamp: unset; white-space: normal; }
 .oa-link-title { margin: 18px 0 0; font-size: 13px; font-weight: 600; color: var(--fg-1); }
@@ -373,26 +321,77 @@ body.light-mode .ac-state-flag[data-tone="request"] { --flag: #ea580c; }
 }
 
 /* Authorized access: the caller's own credentials and grants, above the ability's tools. */
-.authorized-access { border-top: var(--border-width) solid var(--border-soft); margin-top: 2px; padding-top: 10px; }
-.authorized-access-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding-bottom: 6px; }
-.authorized-access-title { font-size: 13px; }
-.authorized-access-list { display: flex; flex-direction: column; gap: 10px; }
-.authorized-access-card { padding: 10px; border: var(--border-width) solid var(--border); border-radius: 12px; background: var(--bg-0); }
-.authorized-access-credential { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
-.authorized-access-identity { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.authorized-access-sub { color: var(--fg-3); font-size: 12px; overflow-wrap: anywhere; }
-.authorized-access-chip { display: inline-flex; align-items: center; padding: 1px 7px; border-radius: 999px; background: var(--bg-tint); color: var(--fg-2); font-size: 11px; white-space: nowrap; }
-.authorized-access-chip.is-warn { color: var(--danger); background: rgba(220, 38, 38, 0.12); }
-.authorized-access-credential-actions, .authorized-access-grant-actions { display: flex; gap: 6px; flex-wrap: wrap; }
-.authorized-access-grant { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-top: 10px; padding-top: 10px; border-top: var(--border-width) solid var(--border-soft); }
-.authorized-access-grant-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
-.authorized-access-reach { overflow-wrap: anywhere; }
-.authorized-access-chips { display: flex; gap: 5px; flex-wrap: wrap; }
-.authorized-access-editor { margin: 6px 0; padding: 8px 10px; border: var(--border-width) solid var(--border); border-radius: 12px; background: var(--bg-0); }
-.authorized-access-editor-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 6px; }
+.authorized-access-editor { margin: 2px 0; }
+.authorized-access-editor-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding-top: 8px; }
 .authorized-access-token { display: flex; flex-direction: column; gap: 6px; }
 .authorized-access-confirm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-@media (max-width: 700px) {
-  .authorized-access-credential, .authorized-access-grant { flex-direction: column; align-items: stretch; }
-  .authorized-access-credential-actions .btn, .authorized-access-grant-actions .btn { flex: 1 1 100%; }
-}
+.authorized-access .btn { -webkit-tap-highlight-color: transparent; }
+.authorized-access .btn:disabled { opacity: 0.45; cursor: default; }
+
+/* The context chart (context-chart.js): the models usage chart's format, its shared look in
+   components/models/model-analytics.css. Only what a chart of named bars adds is here; the pie's
+   own look is in agents.css. */
+/* The pie reaches up behind the header row, so only the row's button takes a press there. */
+.context-chart > .ac-model-analytics-head { z-index: 5; min-height: 28px; pointer-events: none; }
+.context-chart .ac-model-analytics-controls { pointer-events: auto; }
+.context-chart .ac-model-analytics-plot:focus { outline: none; }
+.context-chart .ac-model-analytics-plot:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 4px; }
+/* A finger that moves up or down scrolls the page; one that moves along the bars reads them. */
+.context-chart .ac-model-analytics-hover-layer { cursor: default; touch-action: pan-y; -webkit-tap-highlight-color: transparent; }
+.context-chart-labels { position: absolute; inset: auto 0 0; height: 24px; color: var(--fg-3); font-size: 11px; line-height: 14px; pointer-events: none; }
+.context-chart-label { position: absolute; top: 6px; overflow: hidden; padding: 0 2px; box-sizing: border-box; text-align: center; text-overflow: ellipsis; white-space: nowrap; }
+.context-chart-label.is-on { color: var(--fg-1); }
+.context-chart-label svg { display: block; width: 14px; height: 14px; margin: 0 auto; }
+.context-chart-empty { display: grid; place-items: center; margin: 0; color: var(--fg-3); font-size: 13px; text-align: center; }
+.context-chart[hidden], .context-chart .ac-model-analytics-chart[hidden] { display: none; }
+
+/* The page's cards (web/components/card), as on Modes and Models: what is in one starts 16px from
+   its edges. The rows' own inset sits outside that line, so their highlight reaches past the text. */
+/* The search stands on the page, and what it finds is a card of its own. */
+.v3-abilities-page > .grid-one > :is(.page-search, .page-search-results) { margin: 0; }
+.ab-register { padding-block: var(--space-2); }
+/* A card that is only rows: they are its edges. */
+.ab-card[hidden], .v3-runtime-card[hidden] { display: none; }
+/* A card is as tall as what it shows. The list keeps its rows' height for an open page, and its
+   rows stretch to a page's: without this the card kept the tallest page opened so far. */
+.ab-register .spl-stack { min-height: 0 !important; align-items: start; }
+/* Drawn again after a save, the page opens what was open without the slide or the rows' entrance. */
+.ab-redrawn .spl-menu.is-intro .spl-row { animation: none; }
+.ab-restoring .spl-menu.is-out-left { display: none; }
+.ab-restoring :is(.spl-detail, .spl-detail-body) { transition: none; }
+.ab-restoring :is(.spl-detail, .spl-detail-body).is-in-right { opacity: 1; transform: none; }
+/* A switch that is on and can't be changed, such as Base's: on, in grey. */
+.ab-holder .conn-toggle-wrap:has(> .conn-toggle:disabled) { cursor: default; }
+.ab-holder .list-switch .conn-toggle:disabled:checked + .conn-toggle-track { background: var(--bg-2); border-color: var(--border); }
+.ab-holder .list-switch .conn-toggle:disabled:checked + .conn-toggle-track::after { background: var(--fg-4); }
+/* A setting's switch looks as the abilities' do. */
+.agent-look .ab-config .conn-toggle:checked + .conn-toggle-track { background: var(--success-soft); border-color: var(--success); }
+.agent-look .ab-config .conn-toggle:checked + .conn-toggle-track::after { background: var(--success); }
+.ab-card > .spl-shell { padding: 0; }
+.ab-card .spl-menu { margin-inline: -4px; }
+.ab-card .spl-detail-body { padding: 2px 0 0; }
+/* An open ability's rows and the prompts stand where the ability list's do: 16px from the card's
+   edges, their highlight 4px further out. The removed settings run to the edges. */
+.ab-card .ab-rows:not(.ab-rows .ab-rows), .page-search-results > .page-search-matches.ab-rows { margin-inline: -4px; }
+.ab-config > :is(.v3-ability-note, .v3-toggle-error) { margin: 12px 0 0; color: var(--fg-3); font-size: 12px; line-height: 1.45; }
+.ab-card > .v3-stale-settings { margin-inline: calc(-1 * var(--space-4)); border: 0; border-radius: 0; background: transparent; }
+.ab-card > .v3-stale-settings > .list-row { padding-inline: 12px var(--space-4); background: transparent; }
+.ab-card > .v3-stale-settings > .ac-hint { margin: 0; padding: 8px var(--space-4); }
+.v3-runtime-card > .card-hint { margin-top: 4px; }
+.ab-read-only { margin: 0; }
+/* New prompt slot: the first row of the prompts, built as the others are, opening to a short form. */
+.ab-new-prompt { width: 100%; border: 0; color: var(--accent); font: inherit; text-align: left; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ab-new-prompt .list-title { color: inherit; }
+.ab-new-prompt .ab-row-icon { color: inherit; }
+.ab-new-prompt svg { display: block; }
+.ab-new-prompt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ab-prompt-form { display: grid; gap: 10px; }
+.ab-prompt-form[hidden] { display: none; }
+.ab-prompt-field { display: grid; gap: 4px; color: var(--fg-2); font-size: 13px; }
+.ab-prompt-field .ac-input { margin: 0; }
+.ab-prompt-field textarea.ac-input { height: auto; min-height: 120px; padding: 8px 12px; line-height: 1.5; resize: vertical; }
+.ab-prompt-field small { color: var(--fg-3); font-size: 12px; }
+.ab-prompt-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.ab-prompt-form .ab-prompt-problem { margin: 0; text-align: left; }
+.ab-prompt-problem:empty { display: none; }
+.ab-prompts-note { margin: 0; padding: 10px 4px; }

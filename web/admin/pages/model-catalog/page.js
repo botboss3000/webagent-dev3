@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { mountAppModels } from './models-page.js';
 
-export const meta = { title: 'Model Catalog', legacyIds: ['tab-app', 'app-models-page'] };
+export const meta = { title: 'Model Catalog', legacyIds: ['tab-app', 'app-models-page'], wide: true };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url);

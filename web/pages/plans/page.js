@@ -12,7 +12,7 @@ import { mountPlanCredit } from '../../components/plan-credit/plan-credit.js';
 import { mountSilkLines } from '../../components/silk-lines/silk-lines.js';
 import { loadDisplayFont } from '../agent/settings-look/settings-look.js';
 
-export const meta = { title: 'Plans', scrollFade: true };
+export const meta = { title: 'Plans', wide: true };
 
 /** Shows the sidebar's sign-in form, which a phone keeps in its drawer, to a visitor who is not signed in. */
 function openSignIn() {

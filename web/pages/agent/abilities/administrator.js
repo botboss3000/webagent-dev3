@@ -1,45 +1,50 @@
 // Agent configuration is distinct from capability-level views; Rust enforces every save.
 import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
+import { blockRow, BRANCH_ICON, INFO_ICON } from './rows.js';
 import { createToggleRow, createSelectRow, createNumberRow, createLongTextRow } from '../../../components/config-rows/config-rows.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
-const row = (name, control, hint = '') => buildConfigRow({ name, desc: hint, descTitle: hint, control });
+const row = (name, control, hint = '') => buildConfigRow({ name, desc: hint, control });
 const field = (name, value = '', type = 'text', maxLength = 2048) => {
   const input = node('input', 'ac-input'); input.type = type; input.value = value;
   input.maxLength = maxLength; input.setAttribute('aria-label', name); return input;
 };
 const message = error => error?.status === 409
-  ? 'Configuration changed. Reload abilities before saving again.'
+  ? 'Configuration changed. Reload the page before saving again.'
   : 'Configuration could not be saved. Check the fields and your agent authority.';
-// Save one settings change in place; the returned revision is kept for the next save
-// instead of re-reading the whole page. The row shows the spinner, check or error.
-async function saveSettings({ ability, data, request, scope, status, settings, notice }) {
+// Puts one settings change in the page's draft (draft.js), which sends it with Save. `before` is what
+// the settings were, so that a change back is no change.
+async function saveSettings({ ability, data, request, scope, status, settings, before }) {
   try {
     const saved = await request(scope + '/abilities/' + encodeURIComponent(ability.id) + '/settings', 'PUT',
-      { expected_revision: data.revision, settings });
+      { expected_revision: data.revision, settings, shown: { from: before, to: settings } });
     data.revision = saved.revision;
-    data.settings = saved.settings || data.settings;
+    data.settings = saved.settings || { ...data.settings, [ability.id]: { ...data.settings?.[ability.id], ...settings } };
     // Parts of the page that depend on a setting (own-levels.js) follow it without a reload.
     document.dispatchEvent(new CustomEvent('ability-settings-saved', { detail: { ability: ability.id } }));
-    status.textContent = notice;
+    status.textContent = '';
   } catch (error) {
     status.textContent = message(error);
     throw new Error(message(error));
   }
 }
+// The control the page marks while its change waits for Save.
+const markable = (made, ability, key) => {
+  made.row.querySelector('.list-control, .cfr-field').dataset.draftKey = 'setting/' + ability.id + '/' + key;
+  return made;
+};
 // One revision covers a whole settings object: each change sends every value, and changes
 // queue so each save carries the revision the previous one returned.
-function wholeObjectSaver({ values, check, saving, notice, ...context }) {
+function wholeObjectSaver({ values, check, ...context }) {
   let queue = Promise.resolve();
   return key => value => {
     const run = queue.then(async () => {
-      const previous = values[key];
+      const previous = values[key], before = { ...values };
       values[key] = value;
       const problem = check(values);
       if (problem) { values[key] = previous; context.status.textContent = problem; throw new Error(problem); }
-      context.status.textContent = saving;
-      try { await saveSettings({ ...context, settings: { ...values }, notice }); }
+      try { await saveSettings({ ...context, settings: { ...values }, before }); }
       catch (error) { values[key] = previous; throw error; }
     });
     queue = run.catch(() => {});
@@ -52,48 +57,35 @@ const settingsSpec = {
   git_control: ['notify_repo_changes', 'Notify repository changes'],
 };
 function buildOptimizationControls({ ability, data, request, scope, levelId, status }) {
-  const panel = node('div', 'list v3-administrator-settings');
+  const panel = node('div', 'v3-administrator-settings');
   const enabled = editable(levelId);
-  panel.append(node('p', 'ac-hint', enabled
-    ? 'Defaults for explicit /optimize requests. Command overrides apply to that request only. Experiments produce a candidate for review.'
-    : 'Optimization settings are read-only while viewing another capability level.'));
-  const help = node('div', 'list');
-  help.append(node('p', 'list-title', 'How to use Optimization'));
-  help.append(node('p', 'ac-hint',
-    'Start a chat with this agent and send /optimize followed by a code optimization goal. The account and agent need permission for Optimization and Codebase Admin; permitted Discoverable abilities activate automatically.'));
-  const example = node('pre', 'ac-hint', '/optimize Optimize for reduced RAM usage.');
-  example.style.whiteSpace = 'pre-wrap'; example.style.overflowWrap = 'anywhere';
-  help.append(example);
-  help.append(node('p', 'ac-hint',
-    'You can use the command without flags: it uses the saved settings on this page. Select Memory priority to favor lower peak RAM. Resource limits are the benchmark environment’s budget, not the desired resource use of the optimized code.'));
-  help.append(node('p', 'ac-hint',
-    'Cold builds may exceed the default 1024 MiB RAM budget. Use 4096 MiB for a cold build and increase Total runtime if needed. Optional flags override only one request and do not change saved settings:'));
-  const override = node('pre', 'ac-hint',
-    '/optimize --priority=memory --ram_mb=4096 --cpu_cores=2 --total_seconds=1800 Reduce RAM usage in the agent loop.');
-  override.style.whiteSpace = 'pre-wrap'; override.style.overflowWrap = 'anywhere';
-  help.append(override);
-  help.append(node('p', 'ac-hint',
-    'Each experiment runs the full correctness suite, then predefined v3 workloads: Quick measures 3 tests, Standard 6, and Extended 10. Your text describes the optimization goal; sample tasks such as “update this page” are not replayed as benchmark workloads.'));
-  help.append(node('p', 'ac-hint',
-    'Review the measured results and candidate changes before requesting a separate release. Prompt and skill optimization, and automatic candidate deployment, are excluded.'));
-  panel.append(help);
+  if (!enabled) panel.append(node('p', 'ac-hint', 'Optimization settings are read-only while viewing another capability level.'));
+  const help = node('div', 'ab-help');
+  const say = text => help.append(node('p', '', text)), command = text => help.append(node('pre', 'ab-raw-definition', text));
+  say('Start a chat with this agent and send /optimize followed by a code optimization goal. The account and agent need permission for Optimization and Codebase Admin; permitted Discoverable abilities activate automatically.');
+  command('/optimize Optimize for reduced RAM usage.');
+  say('You can use the command without flags: it uses the saved settings on this page. Select Memory priority to favor lower peak RAM. Resource limits are the benchmark environment’s budget, not the desired resource use of the optimized code.');
+  say('Cold builds may exceed the default 1024 MiB RAM budget. Use 4096 MiB for a cold build and increase Total runtime if needed. Optional flags override only one request and do not change saved settings:');
+  command('/optimize --priority=memory --ram_mb=4096 --cpu_cores=2 --total_seconds=1800 Reduce RAM usage in the agent loop.');
+  say('Each experiment runs the full correctness suite, then predefined v3 workloads: Quick measures 3 tests, Standard 6, and Extended 10. Your text describes the optimization goal; sample tasks such as “update this page” are not replayed as benchmark workloads.');
+  say('Review the measured results and candidate changes before requesting a separate release. Prompt and skill optimization, and automatic candidate deployment, are excluded.');
+  panel.append(blockRow({ icon: INFO_ICON, name: 'How to use Optimization', content: help,
+    desc: 'The settings are defaults for /optimize requests; each experiment makes a candidate to review' }));
   const current = { priority: 'balanced', attempts: 3, total_seconds: 900, profiling: 'both',
     cpu_cores: 1, ram_mb: 1024, coverage: 'standard', max_slowdown_percent: 0,
     max_memory_regression_percent: 0, allow_dependencies: false, ...(data.settings?.[ability.id] || {}) };
   const numbers = new Set();
   const values = {};
   const save = wholeObjectSaver({ ability, data, request, scope, status, values,
-    saving: 'Saving Optimization settings…', notice: 'Optimization settings saved.',
     check: all => [...numbers].some(key => !Number.isInteger(all[key]))
       ? 'Enter integers within the displayed limits before saving.' : '' });
-  // Rows are direct children of the panel: the page lifts them into the ability's list.
   for (const [key, title, choices] of [
     ['priority', 'Optimization priority', ['balanced', 'speed', 'memory']],
     ['profiling', 'Profiling', ['none', 'cpu', 'allocations', 'both']],
     ['coverage', 'Workload coverage', ['quick', 'standard', 'extended']],
   ]) {
-    values[key] = createSelectRow(panel, { title, value: current[key], disabled: !enabled, onSave: save(key),
-      options: choices.map(value => [value, value[0].toUpperCase() + value.slice(1)]) }).getValue();
+    values[key] = markable(createSelectRow(panel, { title, value: current[key], disabled: !enabled, draft: true, onSave: save(key),
+      options: choices.map(value => [value, value[0].toUpperCase() + value.slice(1)]) }), ability, key).getValue();
   }
   for (const [key, title, min, max] of [
     ['attempts', 'Candidate attempts', 1, 10], ['total_seconds', 'Total runtime (seconds)', 1, 1800],
@@ -102,12 +94,12 @@ function buildOptimizationControls({ ability, data, request, scope, levelId, sta
     ['max_memory_regression_percent', 'Maximum memory regression (%)', 0, 25],
   ]) {
     numbers.add(key);
-    values[key] = createNumberRow(panel, { title, value: current[key], min, max, disabled: !enabled,
-      onSave: save(key) }).getValue();
+    values[key] = markable(createNumberRow(panel, { title, value: current[key], min, max, disabled: !enabled, draft: true,
+      onSave: save(key) }), ability, key).getValue();
   }
-  values.allow_dependencies = createToggleRow(panel, { title: 'Dependency changes',
+  values.allow_dependencies = markable(createToggleRow(panel, { title: 'Dependency changes',
     hint: 'Permission and sandbox restrictions still apply.', value: current.allow_dependencies === true,
-    disabled: !enabled, onSave: save('allow_dependencies') }).getValue();
+    disabled: !enabled, draft: true, onSave: save('allow_dependencies') }), ability, 'allow_dependencies').getValue();
   return panel;
 }
 
@@ -119,33 +111,31 @@ const defaultAgentSettings = { session_scope: 'owned', allow_delegation: true };
 function buildManifestSettings({ ability, data, request, scope, levelId, status }) {
   const declared = Array.isArray(ability.config?.settings) ? ability.config.settings : [];
   if (!declared.length) return null;
-  const panel = node('div', 'list v3-administrator-settings');
+  // What this holds are rows: the page puts them in the ability's list.
+  const panel = node('div', 'v3-administrator-settings');
   const enabled = editable(levelId);
-  panel.append(node('p', 'ac-hint', enabled
-    ? 'Agent settings save as soon as you change them.'
-    : 'Agent settings are read-only while viewing another capability level.'));
+  if (!enabled) panel.append(node('p', 'ac-hint', 'Agent settings are read-only while viewing another capability level.'));
   const saved = data.settings?.[ability.id] || {};
   const fallback = data.agent_id === 'shared_default' ? defaultAgentSettings : {};
   const value = item => item.key in saved ? saved[item.key] : item.key in fallback ? fallback[item.key] : item.default;
   const values = {};
   const save = wholeObjectSaver({ ability, data, request, scope, status, values,
-    saving: 'Saving agent settings…', notice: 'Agent settings saved.',
     check: all => declared.some(item => (item.type === 'number' || item.type === 'range')
       && Number.isInteger(item.step ?? 1) && !Number.isInteger(all[item.key]))
       ? 'Use a whole number within each setting\'s range.' : '' });
   for (const item of declared) {
-    const options = { title: item.label, hint: item.hint || '', disabled: !enabled, onSave: save(item.key) };
+    const options = { title: item.label, hint: item.hint || '', disabled: !enabled, draft: true, onSave: save(item.key) };
     if (item.type === 'boolean') {
-      values[item.key] = createToggleRow(panel, { ...options, value: value(item) === true }).getValue();
+      values[item.key] = markable(createToggleRow(panel, { ...options, value: value(item) === true }), ability, item.key).getValue();
     } else if (item.type === 'select') {
-      values[item.key] = createSelectRow(panel, { ...options, value: value(item),
-        options: (item.options || []).map(choice => [choice.value, choice.label]) }).getValue();
+      values[item.key] = markable(createSelectRow(panel, { ...options, value: value(item),
+        options: (item.options || []).map(choice => [choice.value, choice.label]) }), ability, item.key).getValue();
     } else if (item.type === 'text') {
       values[item.key] = String(value(item) ?? '');
-      createLongTextRow(panel, { ...options, value: values[item.key], maxLength: item.max_length || 2000 });
+      markable(createLongTextRow(panel, { ...options, value: values[item.key], maxLength: item.max_length || 2000 }), ability, item.key);
     } else {
-      values[item.key] = createNumberRow(panel, { ...options, value: value(item), min: item.min, max: item.max,
-        step: item.step || 1 }).getValue();
+      values[item.key] = markable(createNumberRow(panel, { ...options, value: value(item), min: item.min, max: item.max,
+        step: item.step || 1 }), ability, item.key).getValue();
     }
   }
   return panel;
@@ -161,26 +151,22 @@ export function buildAdministratorControls({ ability, data, repository, request,
   }
   const spec = settingsSpec[ability.id];
   if (!spec || data.authority?.can_manage !== true) return null;
-  const panel = node('div', 'list v3-administrator-settings');
+  const panel = node('div', 'v3-administrator-settings');
   const enabled = editable(levelId);
-  panel.append(node('p', 'ac-hint', enabled
-    ? 'Agent settings.'
-    : 'Agent settings are read-only while viewing another capability level.'));
+  if (!enabled) panel.append(node('p', 'ac-hint', 'Agent settings are read-only while viewing another capability level.'));
   const [key, title] = spec;
-  createToggleRow(panel, { title, value: data.settings?.[ability.id]?.[key] === true, disabled: !enabled,
-    onSave: async next => {
-      status.textContent = 'Saving agent settings…';
-      await saveSettings({ ability, data, request, scope, status, settings: { [key]: next },
-        notice: 'Agent settings saved.' });
-    } });
-  panel.append(node('p', 'ac-hint', 'Repository connections belong to this agent. Only the connection owner can edit it. Tokens are write-only.'));
+  markable(createToggleRow(panel, { title, value: data.settings?.[ability.id]?.[key] === true, disabled: !enabled, draft: true,
+    onSave: next => saveSettings({ ability, data, request, scope, status, settings: { [key]: next }, before: { [key]: !next } }) }), ability, key);
+  const forms = node('div');
+  const repositories = desc => panel.append(blockRow({ icon: BRANCH_ICON, name: 'Repository connections', desc, content: forms }));
+  forms.append(node('p', 'ac-hint', 'Repository connections belong to this agent. Only the connection owner can edit it. Tokens are write-only.'));
   if (repository?.load_failed || !repository || repository.agent_id !== data.agent_id) {
-    panel.append(node('p', 'ac-hint', 'Repository connections unavailable. Reload abilities to retry.'));
+    repositories('Repository connections unavailable. Reload the page to retry.');
     return panel;
   }
   const connections = Array.isArray(repository.connections) ? repository.connections.slice(0, 8) : [];
   const addConnection = (connection = null) => {
-    const form = node('div', 'list');
+    const form = node('div', 'list ab-rows');
     const editable = enabled && repository.can_manage === true && (!connection || connection.can_edit === true);
     const id = field('Connection ID', connection?.id || '', 'text', 80);
     id.pattern = '[A-Za-z0-9_-]{1,80}'; id.required = true; id.disabled = !!connection || !editable;
@@ -231,10 +217,11 @@ export function buildAdministratorControls({ ability, data, repository, request,
         id.disabled = !!connection || !editable;
       } finally { token.value = ''; }
     };
-    form.append(row(connection ? 'Update connection' : 'Create connection', submit)); panel.append(form);
+    form.append(row(connection ? 'Update connection' : 'Create connection', submit)); forms.append(form);
   };
   for (const connection of connections) addConnection(connection);
   if (connections.length < 8) addConnection();
-  else panel.append(node('p', 'ac-hint', 'This agent has reached its 8-connection limit.'));
+  else forms.append(node('p', 'ac-hint', 'This agent has reached its 8-connection limit.'));
+  repositories(connections.length ? connections.map(connection => connection.id).join(', ') : 'None yet. Open to add one');
   return panel;
 }

@@ -60,18 +60,6 @@ body {
   display: none;
 }
 
-/* CONTEXT-SKELETON-PARAMS: the Abilities chart container's parameters, declared ONCE
-   here — on the nearest ancestor that hosts EVERY placeholder for that container as
-   well as the live chart itself: the page-level phantom first paint
-   (.agents-phantom-detail, shipped statically in agents.html) AND the per-tab sub-page
-   skeleton (the body's own :empty::before/::after) AND the composition card inside the
-   detail body. Both skeleton surfaces are siblings of the card, never descendants of
-   it, so neither could inherit from .agent-context-composition-chart; sharing the
-   numbers through this common ancestor is what lets every placeholder be built from the
-   container's OWN parameters, and the live rules further down read the same vars, so
-   the placeholder and the chart can never drift apart. Every consumption carries the
-   literal as a fallback, so a chart mounted outside the Agents page still sizes
-   correctly. */
 .agent-detail-body {
   flex: 1;
   min-height: 0; /* required for overflow-y: auto to work inside a flex child */
@@ -180,13 +168,12 @@ body {
   touch-action: auto;
 }
 
-/* ── Shared sub-page content width ───────────────────────────────────────────
-   Agent sub-pages share a centered 750px reading/form column. Sessions retains
-   its full-width table surface; Automations keeps its wider table inner intact
-   inside a 750px scroll shell, preserving horizontal table scroll. */
+/* ── Sub-page content ───────────────────────────────────────────────────────
+   Every part of an agent sub-page fills the page's column, whose width is the
+   shell's (shell.css, Page spacing). */
 .agent-detail-body > :not(#sessions-section) {
   box-sizing: border-box;
-  width: min(100%, 750px);
+  width: 100%;
   margin-inline: auto;
 }
 
@@ -296,68 +283,44 @@ body {
 /* Tool "always on" pill (shared, in ability cards) */
 body.light-mode .agents-tool-always-on               { background: var(--bg-tint); color: var(--fg-2); }
 
-/* ── Connections Tab ────────────────────────────────────────────────────────── */
+/* The abilities-tab content. */
+.conn-tab-content { padding: 5px; }
 
-.conn-loading {
-  font-size: 13px;
-  color: var(--fg-3);
-  padding: 24px 0;
-  text-align: center;
-}
-
-/* The abilities-tab content column: centered 750px with 5px padding. The
-   scroll container (.agent-detail-body / #agents-grid) stays full-width so the
-   vertical scrollbar remains at the right edge of the viewport. */
-.conn-tab-content {
-  max-width: 750px;
-  margin: 0 auto;
-  padding: 5px;
-}
-
-/* Dense grouped summary: Tier, Base Context, and Agent Abilities stay above the
-   configuration table without treating every metric as a separate stat card. */
-.agent-abilities-overview {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin: 4px 0 14px;
-}
-/* CONTEXT-COMPOSITION / MODEL-ANALYTICS: Mirrors the model usage chart's
-   blue → purple → green palette, compact round keys, and primary-plot/supporting-
-   details hierarchy. The donut is the deliberate part-to-whole variation. */
+/* CONTEXT-COMPOSITION / MODEL-ANALYTICS: the Abilities context chart's pie. It stands straight on
+   the page and fills the chart's whole height, the header row with the More button included. Its
+   panel (the usage chart's own, .ac-model-analytics-panel) stands beside it; under 700px the disc
+   moves to the right to leave it room. */
 .agent-context-composition {
+  --context-pie-size: 298px;
   display: grid;
-  grid-template-columns: minmax(180px, 0.35fr) minmax(0, 1fr);
-  overflow: hidden;
-  border: var(--border-width) solid var(--border);
-  border-radius: 10px;
-  background: var(--bg-1);
+  grid-template-columns: minmax(0, 1fr) var(--context-pie-size) minmax(0, 1fr);
+  height: 298px;
+  margin-top: -28px;
 }
+.agent-context-composition[hidden] { display: none; }
 .agent-context-composition-primary {
-  /* The donut is the whole primary panel now — its title and description were
-     removed — so the region just centres the chart. Its height comes from
-     CONTEXT-SKELETON-PARAMS (declared on .agent-detail-body), so the loading
-     skeleton is built from the same number the live panel uses. */
+  grid-area: 1 / 2;
   display: grid;
   place-items: center;
-  min-height: var(--context-chart-min, 248px);
-  padding: 20px 24px;
+  min-width: 0;
+  touch-action: pan-y;
 }
-.agent-context-composition-details h4 {
-  margin: 0;
-  color: var(--fg-3);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  line-height: 1.3;
+.ac-model-analytics-tip.agent-context-composition-panel {
+  grid-area: 1 / 1;
+  position: relative;
+  top: auto;
+  left: auto;
+  align-self: start;
+  justify-self: start;
+  max-width: min(260px, calc(100% - 8px));
+  margin-left: 4px;
 }
 .agent-context-composition-chart {
   position: relative;
   display: grid;
   justify-self: center;
-  /* CONTEXT-SKELETON-PARAMS: the disc's size is the shared chart-container parameter. */
-  width: var(--context-chart-size, 188px);
-  height: var(--context-chart-size, 188px);
+  width: var(--context-pie-size);
+  height: var(--context-pie-size);
   place-items: center;
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px rgba(var(--ink-rgb), 0.05);
@@ -395,7 +358,7 @@ body.light-mode .agents-tool-always-on               { background: var(--bg-tint
 .agent-context-composition-group.is-popped .agent-context-composition-track { fill-opacity: .3; }
 .agent-context-composition-group.is-popped .agent-context-composition-bar.is-misc { opacity: .72; }
 .agent-context-composition-bar {
-  stroke: var(--bg-1);
+  stroke: var(--bg-0);
   stroke-width: 0.65px;
   stroke-linejoin: round;
   transform: translate(0px, 0px);
@@ -433,50 +396,35 @@ body.light-mode .agents-tool-always-on               { background: var(--bg-tint
 }
 .agent-context-composition-cross[hidden] { display: none; }
 .agent-context-composition-chart::after {
-  /* CONTEXT-SKELETON-PARAMS: the centre plate, from the same shared parameters. */
-  width: var(--context-chart-plate, 124px);
-  height: var(--context-chart-plate, 124px);
+  width: 66%;
+  height: 66%;
   border-radius: 50%;
-  background: var(--bg-1);
   box-shadow: 0 0 0 1px var(--border-soft);
   content: '';
 }
 .agent-context-composition-chart > [data-context-composition-total] {
   position: absolute;
   z-index: 1;
-  /* CONTEXT-MIN-MAX: widened from 96px so the two stacked rows ("MIN … tokens" /
-     "MAX … tokens") each hold their value on one line without wrapping mid-figure. */
-  max-width: 116px;
+  max-width: 62%;
   color: var(--fg-1);
-  font-size: 13px;
+  font-size: 17px;
   font-weight: 700;
   line-height: 1.25;
   text-align: center;
 }
-/* CONTEXT-MIN-MAX: the centre readout carries the live floor and the fully-expanded
-   ceiling as two stacked label+value lines — "MIN 12,567 tokens" over
-   "MAX 25,756 tokens" — rather than the single approximate figure the chart used
-   before. A row is a block so MIN never runs into MAX; the label is a small muted
-   tag and the value keeps the readout's bold weight. An older payload with no
-   reported ceiling reuses the same row class for its lone "≈ … tokens" line, so it
-   still renders exactly as before. */
+/* The label stands over its figure, so both keep inside the plate. */
 .agent-context-composition-total-row {
   display: block;
   white-space: nowrap;
 }
-.agent-context-composition-total-row + .agent-context-composition-total-row { margin-top: 3px; }
 .agent-context-composition-total-row b {
-  margin-right: 4px;
+  display: block;
   color: var(--fg-3);
-  font-size: 9px;
+  font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.06em;
-  vertical-align: 1px;
 }
-.agent-context-composition-total-row i {
-  font-style: normal;
-  font-size: 12px;
-}
+.agent-context-composition-total-row i { font-style: normal; }
 /* CONTEXT-COMPOSITION INTERACTION / MODEL-ANALYTICS: the glowing ball follows the
    pointer's angular position around the ring, riding an invisible rail through the
    source-bar tips. It is painted with the neutral TEXT token — white in the dark
@@ -508,27 +456,6 @@ body.light-mode .agents-tool-always-on               { background: var(--bg-tint
     50% { box-shadow: 0 0 6px 1px var(--fg-1), 0 0 15px 3px var(--fg-1); }
   }
 }
-.agent-context-composition-tip {
-  position: fixed;
-  z-index: 30;
-  min-width: 154px;
-  max-width: 210px;
-  padding: 9px 10px;
-  border: var(--border-width) solid var(--border-strong);
-  border-radius: 8px;
-  background: var(--bg-1);
-  box-shadow: 0 8px 20px rgba(var(--ink-rgb), .18);
-  color: var(--fg-1);
-  font-size: 11px;
-  line-height: 1.35;
-  pointer-events: none;
-}
-.agent-context-composition-tip strong,
-.agent-context-composition-tip span,
-.agent-context-composition-tip b { display: block; }
-.agent-context-composition-tip strong { color: var(--fg-1); font-size: 12px; }
-.agent-context-composition-tip span { margin-top: 2px; color: var(--fg-3); }
-.agent-context-composition-tip b { margin-top: 5px; color: var(--fg-2); font-weight: 650; }
 /* CONTEXT-CHART-LOADING: the chart container's pending state wears the SHARED skeleton
    paint (sk-shimmer, legacy shared/skeleton/skeleton.css) instead of a flat fill, so the placeholder
    for the disc glimmers — clipped to the container's own radius, with its centre plate
@@ -538,177 +465,26 @@ body.light-mode .agents-tool-always-on               { background: var(--bg-tint
    — stays flat: that is an outcome, not a pending state. */
 .agent-context-composition-chart.is-loading:not(.sk-shimmer),
 .agent-context-composition-chart.is-empty { background: var(--bg-3); }
-.agent-context-composition-details {
-  /* DOM-FIRST-LEGEND: the legend panel leads the composition grid, so its rule sits on
-     the right edge — against the chart it now precedes rather than follows. */
-  display: grid;
-  align-content: center;
-  gap: 11px;
-  padding: 18px;
-  border-right: var(--border-width) solid var(--border);
-  background: var(--bg-0);
+.agent-context-composition-legend .is-loading { color: var(--fg-4); }
+/* Beside an open chat a wide window can leave the page narrow, so the page's own width decides
+   (its container is .agent-look). */
+@container agent-look (max-width: 700px) {
+  .agent-context-composition { grid-template-columns: minmax(0, 1fr) var(--context-pie-size); }
 }
-.agent-context-composition-legend { display: grid; gap: 8px; }
-.agent-context-composition-legend .is-loading { color: var(--fg-4); font-size: 12px; }
-/* AGENT-CONTEXT-COMPACT-LEGEND: one line per group — colour key, short name with its
-   inventory count, then the share. The token/source sub-line was removed. */
-.agent-context-composition-item {
-  display: grid;
-  grid-template-columns: 8px minmax(0, 1fr) auto;
-  grid-template-areas: 'key label percent';
-  align-items: baseline;
-  column-gap: 7px;
-  color: var(--fg-2);
-  font-size: 12px;
-  line-height: 1.35;
+/* No room beside the disc: the panel is a strip in the header row, and the disc fills the rest. */
+@container agent-look (max-width: 500px) {
+  .agent-context-composition { --context-pie-size: 260px; grid-template: 38px 260px / minmax(0, 1fr); }
+  .agent-context-composition-primary { grid-area: 2 / 1; }
+  .ac-model-analytics-tip.agent-context-composition-panel { max-width: calc(100% - 44px); padding: 3px 8px; }
+  .agent-context-composition-panel .ac-model-analytics-tip-date { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .agent-context-composition-legend,
+  .agent-context-composition-panel [data-context-composition-tip]:not([hidden]) { display: flex; flex-wrap: wrap; gap: 0 10px; }
+  .agent-context-composition-panel [data-context-composition-tip] > .ac-model-analytics-panel-sum { flex: 0 0 100%; line-height: 1.15; }
+  .agent-context-composition-panel [data-context-composition-tip] > .ac-model-analytics-tip-date { max-width: 180px; }
+  .agent-context-composition-panel .ac-model-analytics-panel-sum b { font-size: 11px; }
+  .agent-context-composition-count { display: none; }
+  .agent-context-composition-chart > [data-context-composition-total] { font-size: 15px; }
 }
-.agent-context-composition-item i {
-  grid-area: key;
-  width: 8px;
-  height: 8px;
-  align-self: center;
-  border-radius: 50%;
-}
-.agent-context-composition-item span { grid-area: label; min-width: 0; }
-.agent-context-composition-item strong { grid-area: percent; color: var(--fg-1); font-weight: 650; }
-.agent-abilities-summary {
-  /* TIER is the only summary group left: the Base Context and Agent Abilities
-     panels folded into the composition card's breakdown legend, so the summary
-     collapsed from its two-column layout to a single full-width row. */
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 12px;
-  align-items: start;
-  min-width: 0;
-}
-.agent-abilities-summary-group {
-  /* LABEL-ABOVE-CONTENT (matches the Overview page's .inst-fact): the group
-     heading is its own row above the stat details rather than a left column.
-     Groups are separated by the grid gutter, not a divider rule. */
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 4px;
-  align-items: start;
-  padding: 0;
-}
-.agent-abilities-summary-group h3 {
-  margin: 0;
-  color: var(--fg-4);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  line-height: 1.3;
-}
-.agent-abilities-summary-group h3 span { color: var(--fg-3); }
-.agent-abilities-tier-control {
-  min-width: 0;
-  color: var(--fg-2);
-  font-size: 13px;
-  line-height: 26px;
-}
-.agent-abilities-sync {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 5px;
-  min-height: 0;
-}
-.agent-abilities-sync:empty { display: none; }
-.agent-abilities-sync .btn { min-height: 24px; padding: 0 9px; font-size: 11px; white-space: nowrap; }
-@media (max-width: 700px) {
-  /* CONTEXT-TOUCH-SQUARE: stacked on a phone the card sheds its own surface — no
-     background, no border, no radius — so the only painted container around the radial
-     readout is the square touch region itself, and the legend becomes a sibling panel
-     under it instead of the second half of one full-width box. Without this the card's
-     own background still painted the wide rectangle around and below the disc, so the
-     darker shape a finger had to land in was not the square it was measured against. */
-  .agent-context-composition {
-    grid-template-columns: 1fr;
-    gap: 12px;
-    background: transparent;
-    border: 0;
-    border-radius: 0;
-    overflow: visible;
-  }
-  /* Stacked, the chart keeps the top slot: the legend panel leads the DOM, so it is
-     ordered back below to leave the radial readout as the first thing seen. */
-  /* The chart's container shrink-wraps to a square around the disc and becomes the
-     marker's contact region in its own right. The square is width:max-content — the
-     156px chart plus its symmetric padding — held to an exact 1:1 box by aspect-ratio,
-     and centred in the stacked column so the page keeps its normal scroll width.
-     touch-action:none inside the square is what stops a touch or swipe panning the page,
-     so a drag there only drives the locator; everything outside keeps the default and
-     scrolls normally. The padding is deliberately the pop's own reach (9 units ≈ 7px on
-     a 156px disc), so the lifted set and the ball the pointer carries still land inside
-     the square. It now carries the surface as well as the touch region, so the container
-     the chart reads against is the square the finger must land in — its painted edges
-     and its scroll-blocking edges are one and the same box. */
-  .agent-context-composition-primary {
-    order: -1;
-    justify-self: center;
-    width: max-content;
-    min-height: 0;
-    aspect-ratio: 1;
-    /* CONTEXT-SKELETON-PARAMS: the square's inset — the same parameter the Abilities
-       skeleton square sizes itself from. */
-    padding: var(--context-chart-pad, 18px);
-    border: var(--border-width) solid var(--border);
-    border-radius: 10px;
-    background: var(--bg-1);
-    touch-action: none;
-  }
-  /* CONTEXT-MIN-MAX (stacked): the two-line readout needs a touch more room than the
-     single figure did, and a smaller value size so "MIN 12,567 tokens" still clears the
-     phone-sized plate on one line. */
-  .agent-context-composition-chart > span { max-width: 94px; font-size: 11px; }
-  .agent-context-composition-total-row i { font-size: 10px; }
-  .agent-context-composition-total-row b { font-size: 8px; margin-right: 3px; }
-  /* CONTEXT-TOUCH-SQUARE: with the card's own surface gone the legend is a panel in its
-     own right, so it takes the full border and radius the card used to supply and matches
-     the square's surface — the two stack as one card split into a square and a legend
-     box. */
-  .agent-context-composition-details {
-    padding: 14px 16px;
-    border: var(--border-width) solid var(--border);
-    border-radius: 10px;
-    background: var(--bg-1);
-  }
-  /* Four compact legend rows pair up neatly two-by-two once the details panel
-     drops below the chart. */
-  .agent-context-composition-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .agent-abilities-summary { grid-template-columns: 1fr; }
-  .agent-abilities-summary-group { grid-template-columns: 1fr; gap: 2px; }
-  .agent-abilities-summary-group h3 { line-height: 1.3; }
-  .agent-abilities-sync { justify-content: flex-start; }
-}
-@media (max-width: 460px) {
-  /* CONTEXT-TOUCH-SQUARE: the padding stays symmetric and the chart keeps no margin of
-     its own, so the container remains an exact square and its touch region stays
-     centred on the disc. The inset lives on the shared ancestor so the page-level
-     phantom shrinks its own square in step. */
-  .agent-context-composition-primary { padding: var(--context-chart-pad, 14px); }
-  .agent-context-composition-legend { grid-template-columns: 1fr; }
-}
-
-/* The agent-card connection list now uses the SHARED expandable-row component
-   (`.list` and its rows in components/list/list.css). The `.conn-*` classes
-   below are kept ONLY as JS/behaviour hooks — their visual rules are gutted so
-   the shared component governs the look. Change the look in components/list/list.css, not here. */
-
-.conn-card {
-  /* Row box / dividers come from `.list-item` + `.list`. */
-}
-
-.conn-card-header {
-  /* Head-line layout comes from `.list-row`. */
-}
-
-/* Toggle switch — MOVED to the globally-loaded web/components/config-controls/config-controls.css (search
-   "Toggle switch (SISTER-PANEL: AGENT-ABILITY-TABLE)") so the admin config pages
-   (App Settings / Agent Settings), which don't load this per-page sheet, render
-   the same `.conn-toggle` switch. The dark + light + saving-state rules and the
-   `ac-ability-spin` keyframe all live there now — do NOT re-add them here. */
 
 /* Clickable card header */
 .conn-card-header-clickable {

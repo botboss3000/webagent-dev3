@@ -3,7 +3,6 @@
 // connect, which is the same at every level. The switches join the page's draft; the server sends the addresses.
 import { brand } from '../../../shared-assets/brand/brand.js';
 import { createConfigList, createToggleRow } from '../../../components/config-rows/config-rows.js';
-import { lookCard } from '../settings-look/settings-look.js';
 import { WAYS, addressList, ownAddresses } from './connect-assistant.js';
 
 const node = (tag, className = '', text = '') => {
@@ -36,8 +35,9 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
   const facts = data.outside_agents;
   const level = () => data.capability_levels.levels[levelId];
   const isOn = way => level().outside_access?.[way] === true;
-  const card = lookCard({ title: 'Outside agents', className: 'oa-card',
-    hint: 'Let assistants such as Claude or ChatGPT use this agent, for people at the ' + (level().name || levelId) + ' level.' });
+  const element = node('section', 'card ab-card oa-card');
+  element.append(node('h2', 'card-title', 'Outside agents'),
+    node('p', 'card-hint', 'Let assistants such as Claude or ChatGPT use this agent, for people at the ' + (level().name || levelId) + ' level.'));
   if (!facts.enabled) {
     const off = node('p', 'oa-note is-warning', 'Outside agents are switched off for the whole app, so nobody can connect. ');
     if (facts.can_switch) {
@@ -45,12 +45,12 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
       link.href = '/app?tab=app&appView=all-settings';
       off.append('As an administrator you can switch them on under ', link, ' (search “outside agents”).');
     } else off.append('Only an administrator of this app can switch them on, under App → All Settings.');
-    card.body.append(off);
+    element.append(off);
   } else if (!facts.addresses) {
-    card.body.append(node('p', 'oa-note is-warning', 'This app has no public https address yet, so an assistant cannot reach it. Whoever runs the server has to set one.'));
+    element.append(node('p', 'oa-note is-warning', 'This app has no public https address yet, so an assistant cannot reach it. Whoever runs the server has to set one.'));
   }
 
-  const list = createConfigList(card.body, { label: 'Ways in for outside agents' });
+  const list = createConfigList(element, { label: 'Ways in for outside agents' });
   for (const way of WAYS) {
     // While the app-wide switch is off a way can only be closed.
     const row = createToggleRow(list, { title: way.title, hint: way.hint, value: isOn(way.id), disabled: !facts.enabled && !isOn(way.id), draft: true,
@@ -70,14 +70,14 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
   }
   const guard = node('p', 'oa-note');
   guard.setAttribute('role', 'status');
-  card.body.append(guard);
-  if (levelId === 'visitor') card.body.append(node('p', 'oa-note', facts.visitors
+  element.append(guard);
+  if (levelId === 'visitor') element.append(node('p', 'oa-note', facts.visitors
     ? 'Anyone who has a link can use this agent without an account, within the guest limits.'
     : `Visitors cannot use this yet. On Members and access, let visitors use this agent and switch on the shared ${brand.name} link; this also needs open sign-up in the app and visitors in the owner’s plan. A website widget alone is not enough.`));
-  card.body.append(node('p', 'oa-note', 'Every plan includes this. What an assistant does here counts toward this level’s limits and the agent owner’s plan, like chats in the app.'));
+  element.append(node('p', 'oa-note', 'Every plan includes this. What an assistant does here counts toward this level’s limits and the agent owner’s plan, like chats in the app.'));
 
   const connect = node('div', 'oa-connect');
-  card.body.append(connect);
+  element.append(connect);
   function refresh() {
     const state = toolGuard(data, levelId);
     guard.textContent = guardText(state);
@@ -110,5 +110,5 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
     connect.append(named, ownAddresses({ mcp, a2a: isOn('a2a') ? a2a : '' }));
   }
   refresh();
-  return { element: card.element, refresh };
+  return { element, refresh };
 }

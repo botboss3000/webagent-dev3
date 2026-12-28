@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { start as startMetrics } from './session-metrics.js';
 
-export const meta = { title: 'Session metrics' };
+export const meta = { title: 'Session metrics', wide: true };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, { html: 'session-metrics.html', css: ['session-metrics.css'] });

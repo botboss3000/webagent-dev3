@@ -129,6 +129,13 @@ Model page shows them as warnings while drafting:
 - every text model has a known window or a ceiling;
 - per model: verbatim tail (that model's resolved tail) + summary allowance < trigger, and a
   row's own trigger ≤ fold point;
+- per model: fixed context + merge threshold + verbatim tail + minimum fold ≤ trigger. With less
+  room, once the summary blocks are full every fold leaves the chat back at its trigger and it
+  folds again on almost every step. The Model page's markers stop at this limit on the bar (the
+  agent's ceiling); a smaller model that breaks it is named.
+  Publish refuses it unless the published setup already falls as short on that model
+  (`allow_published_fold_room`), so an older agent can still publish other changes. A run does
+  not check it;
 - per model: fixed context (instructions, skills, tool schemas, measured) + verbatim tail
   + summary allowance + summary reserve + output reservation ≤ ceiling.
 - per model the draft newly uses (`model_draft::grant_problems`, #435): each model it adds to
@@ -443,9 +450,9 @@ from the estimate.
 
 ## Keep-alive
 
-Experimental, off by default. Turned on per agent in the Context compaction card's "Keep
-cache warm (experimental)" row, which holds "Stop after (minutes)" and four state
-switches. While on, each main model call saves its request in the session owner's
+Experimental, off by default. Turned on per agent on the Models page:
+the compaction bar's conversation history settings hold a "Keep-alive" switch and, while it is on,
+"Stop after" (minutes) and four state switches. While on, each main model call saves its request in the session owner's
 database (`crates/modules/engine/src/runtime/keep_alive.rs`): `keep_alive:{sid}` (run,
 agent, timeout, last call, last real call, pending visit) and `keep_alive_request:{sid}`.
 Both hold `session_id`, so deleting the session erases them, and pings survive restarts.
