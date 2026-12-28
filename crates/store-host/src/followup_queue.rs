@@ -1,8 +1,8 @@
 //! Durable encrypted followups, serialized against publication in the user file.
 use super::{anyhow, json, Result, Store, Value};
-use crate::review_outcome;
 use crate::session::SessionMessagingStoreExt;
 use crate::StoreExt;
+use crate::{review_late, review_outcome};
 use sqlx::Row;
 #[cfg(any(test, feature = "test-support"))]
 use webagent_access_host_storage::AccountsInit;
@@ -469,6 +469,7 @@ impl FollowupQueueStoreExt for Store {
         Ok(())
     }
     async fn followup_consume(&self, s: &str, choice: &str, run: &mut Value) -> Result<bool> {
+        let cleared = review_late::withhold_followups(self, s).await?;
         let _g = self.context_gate.write().await;
         let mut t = self.pool.begin().await?;
         self.queue_reserve(&mut t, s).await?;
@@ -487,7 +488,11 @@ impl FollowupQueueStoreExt for Store {
         } else {
             next_run(entries)
         };
-        if picked.is_empty() {
+        // One queued since the look above is looked at in the next pass.
+        let unseen = |e: &Value| {
+            review_late::waits(e) && !e["id"].as_str().is_some_and(|id| cleared.contains(id))
+        };
+        if picked.is_empty() || picked.iter().any(unseen) {
             return Ok(false);
         }
         let rows: Vec<String> = picked

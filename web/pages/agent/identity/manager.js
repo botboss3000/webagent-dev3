@@ -9,6 +9,7 @@ const LIMITS=[
   ['texts_per_day','Other texts reviewed per person a day',0,'','Task edits, saved memories, edits of the Main Notes and similar.'],
   ['failed_per_day','Failed reviews not counted per person a day',0,'','A message whose review failed does not use up one of the person’s messages, up to this many.'],
   ['tests_per_day','Test messages per person a day',1,'','For the test below.'],
+  ['tidies_per_day','Dictations cleaned up per person a day',0,'','For people whose messages are reviewed. Later ones stay as they were heard.'],
   ['seconds','Longest wait for a verdict',10,'seconds',''],
   ['accept_percent','Certainty to accept',50,'%','Below this the decision model leaves the message to the text model.'],
   ['refuse_percent','Certainty to refuse',50,'%','Never lower than the certainty to accept.'],

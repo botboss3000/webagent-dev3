@@ -52,6 +52,16 @@ pub(crate) async fn staff_exempt(app: &App, agent: &str, access: &LiveAccess) ->
             .is_ok_and(|settings| !settings.review_staff)
 }
 
+/// The limits of `agent`'s review as they apply now.
+pub(crate) async fn live_limits(
+    app: &App,
+    agent: &str,
+) -> Result<webagent_manager::limits::Limits> {
+    let settings = config::incoming(&app.store, agent).await?;
+    let app_limits = webagent_manager::decision_settings::Settings::live();
+    Ok(settings.limits.applied(&app_limits))
+}
+
 /// What someone reads when the agent's review cannot start.
 pub(crate) fn not_ready(error: &anyhow::Error) -> ApiError {
     crate::conflict(CatalogBlocked::in_error(error).map_or(
@@ -73,16 +83,14 @@ pub(crate) async fn admit_text(
     sid: &str,
     text: &str,
 ) -> std::result::Result<(), ApiError> {
-    if text.trim().is_empty() {
-        return Ok(());
-    }
     let actor = crate::shared_chat::actor(app);
     let agent = crate::session_agent_id(app, sid).await?;
     let access = crate::shared_chat::live_access(&app.store, actor, sid, &agent).await?;
     admit(app, &agent, actor, &access, Some(sid), text).await
 }
 
-/// [`admit_text`] for a text of `actor` that belongs to `agent` and to no chat: a Main Notes edit.
+/// [`admit_text`] for a text of `actor` that belongs to `agent` and to no chat: a Main Notes edit, a
+/// saved automation, the title of a new chat, what their outside agent has a tool save.
 pub(crate) async fn admit_agent_text(
     app: &App,
     agent: &str,
@@ -101,7 +109,7 @@ async fn admit(
     sid: Option<&str>,
     text: &str,
 ) -> std::result::Result<(), ApiError> {
-    if staff_exempt(app, agent, access).await {
+    if text.trim().is_empty() || staff_exempt(app, agent, access).await {
         return Ok(());
     }
     let Some(review) = prepare(app, agent)

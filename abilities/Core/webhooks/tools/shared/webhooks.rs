@@ -149,7 +149,7 @@ pub async fn execute(
             if name == "delete_webhook" {
                 delete_webhook::delete(host, call, &run, id, agent, &q).await?
             } else {
-                get_webhook_log::log(host, id, &record, &q).await?
+                get_webhook_log::log(host, call.sid, id, &record, &q).await?
             }
         }
         _ => return Err(anyhow!("Unknown webhook tool")),

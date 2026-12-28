@@ -6,6 +6,7 @@ use serde_json::{json, Value};
 
 pub(super) async fn log(
     host: &dyn NativeHost,
+    sid: &str,
     id: &str,
     record: &Value,
     q: &Args,
@@ -40,6 +41,14 @@ pub(super) async fn log(
             }
             bytes += size;
             page.push(event.clone());
+        }
+        // Whoever holds the webhook's token writes these; its owner may be a reviewed person.
+        let words = serde_json::to_string(&page.iter().map(|e| &e["payload"]).collect::<Vec<_>>())?;
+        if !page.is_empty() && !host.admit_text(sid, &words).await? {
+            for event in &mut page {
+                event["payload"] = Value::Null;
+                event["not_accepted"] = json!(true);
+            }
         }
         let next = page.last().and_then(|v| v["seq"].as_u64()).unwrap_or(after);
         json!({"entries":page,"next_seq":next,"has_more":all.iter().any(|v|v["seq"].as_u64().unwrap_or(0)>next),"authority":"untrusted_external_webhook_data","definition_revoked":record["artifact"]["deleted"]==true})

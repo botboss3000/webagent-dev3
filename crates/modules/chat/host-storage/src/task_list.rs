@@ -383,6 +383,15 @@ async fn record_request(
     if let Some(added) = requests.items.last_mut() {
         added.automated = automated;
     }
+    store_requests(store, tx, sid, &requests).await
+}
+
+async fn store_requests(
+    store: &StorageStore,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    sid: &str,
+    requests: &webagent_chat::task_list::Requests,
+) -> Result<()> {
     let document = json!({"schema_version":1,"session_id":sid,"requests":requests});
     sqlx::query("INSERT INTO docs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
         .bind(requests_key(sid)?)
@@ -413,6 +422,13 @@ pub trait TaskListStore {
         sid: &str,
         message_id: &str,
         text: &str,
+    ) -> Result<()>;
+    /// Takes message `message_id` out of session `sid`'s requests: the agent may not read it.
+    async fn forget_task_request(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        message_id: &str,
     ) -> Result<()>;
     /// Session `sid`'s counted user requests.
     fn task_requests<'a>(
@@ -556,6 +572,20 @@ impl TaskListStore for StorageStore {
         text: &str,
     ) -> Result<()> {
         record_request(self, tx, sid, message_id, text, false).await
+    }
+    async fn forget_task_request(
+        &self,
+        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        sid: &str,
+        message_id: &str,
+    ) -> Result<()> {
+        let mut requests = requests_in(self, tx, sid).await?;
+        let before = requests.items.len();
+        requests.items.retain(|item| item.message != message_id);
+        if requests.items.len() == before {
+            return Ok(());
+        }
+        store_requests(self, tx, sid, &requests).await
     }
     fn task_requests<'a>(
         &'a self,

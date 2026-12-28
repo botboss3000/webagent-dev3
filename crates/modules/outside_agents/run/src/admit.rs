@@ -119,6 +119,8 @@ enum Attempt {
     },
     /// Every run place is taken.
     Full,
+    /// The call may start, but nobody has reviewed what it saves.
+    Unreviewed,
 }
 
 fn refuse(reason: Reason, text: impl Into<String>) -> Attempt {
@@ -149,9 +151,16 @@ pub async fn start_call<P: ToolPort>(
         tool,
         args,
     };
-    let deadline = Instant::now() + PLACE_WAIT;
+    let mut deadline = Instant::now() + PLACE_WAIT;
+    let mut reviewed = false;
     loop {
-        match attempt(app, tools, &wish).await? {
+        match attempt(app, tools, &wish, reviewed).await? {
+            // Once for a call, however long it waits for a place.
+            Attempt::Unreviewed => {
+                tools.review(app, from, args).await?;
+                reviewed = true;
+                deadline = Instant::now() + PLACE_WAIT;
+            }
             Attempt::Settled(started) => return Ok(started),
             Attempt::New { run_id, new_burst } => {
                 wake::notify_account(&app.control_dir, &from.user_id, wake::Kind::Run).await;
@@ -184,7 +193,12 @@ pub async fn start_call<P: ToolPort>(
 }
 
 /// Everything from the repeat to the stored run, one call of an account at a time.
-async fn attempt<P: ToolPort>(app: &App, tools: &P, wish: &Wish<'_>) -> Result<Attempt, ApiError> {
+async fn attempt<P: ToolPort>(
+    app: &App,
+    tools: &P,
+    wish: &Wish<'_>,
+    reviewed: bool,
+) -> Result<Attempt, ApiError> {
     let (from, store) = (wish.from, &app.store);
     if let Some(text) = unusable(wish.args) {
         return Ok(refuse(Reason::InvalidArguments, text));
@@ -224,12 +238,16 @@ async fn attempt<P: ToolPort>(app: &App, tools: &P, wish: &Wish<'_>) -> Result<A
         workflow::Decision::Pass,
     )?;
     let offered = tools.offered(app, from, Some(wish.chat)).await?;
-    if !offered.iter().any(|offer| offer["name"] == wish.tool) {
+    let Some(offer) = offered.iter().find(|offer| offer["name"] == wish.tool) else {
         // The same words for every reason: a refusal never says which tools exist.
         return Ok(refuse(
             Reason::UnknownTool,
             "There is no such tool. Ask for the list of tools again.",
         ));
+    };
+    // What a tool saves is read again in the person's other chats.
+    if !reviewed && offer["effect"] != "read" {
+        return Ok(Attempt::Unreviewed);
     }
     if let Some(text) = too_many_open(app, wish, &settings).await? {
         return Ok(refuse(Reason::TooManyOpen, text));

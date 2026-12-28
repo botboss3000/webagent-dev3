@@ -4,6 +4,7 @@
 //! Model arguments never choose identity, agent, workspace, credentials, host
 //! origin or a Docker command.
 use super::failure::{boundary, request, Code, Delivery, Failure, Stage};
+use crate::store::participation::ParticipationStoreExt;
 use crate::store::StoreRootExt;
 use crate::{
     ability_controls, access, live_tool_decision, session_agent_id, session_mode, tools, App,
@@ -318,6 +319,19 @@ impl AdministrationHost for Host<'_> {
     fn session_intent<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<Value>> {
         Box::pin(async move {
             let (mut rows, _) = self.0.store.chat_snapshot(sid).await?;
+            // A refused, waiting or withdrawn message is not the user's request to the auditors.
+            let actor = crate::shared_chat::actor(self.0);
+            let mut readable = std::collections::HashMap::new();
+            for row in rows.iter().filter(|row| row["role"] == "user") {
+                let run = row["run_id"].as_str().unwrap_or("");
+                if !readable.contains_key(run) {
+                    let allowed = self.0.store.model_message_allowed(sid, run, actor).await?;
+                    readable.insert(run.to_owned(), allowed);
+                }
+            }
+            rows.retain(|row| {
+                row["role"] != "user" || readable[row["run_id"].as_str().unwrap_or("")]
+            });
             // message_kind (agent_message, after_stop) lives in message metadata;
             // project it so intent_record can leave those rows out of the criteria.
             crate::shared_projection::messages(self.0, &mut rows).await?;

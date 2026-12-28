@@ -36,6 +36,7 @@ A saved value above a most that was lowered later counts as that most.
 | `texts_per_day` | 200 | 10,000 | Per person: further texts that are not messages are refused until the next day |
 | `failed_per_day` | 10 | 1,000 | Per person: further failed reviews use up a message |
 | `tests_per_day` | 200 | 10,000 | Per person: no more tests on the settings page |
+| `tidies_per_day` | 100 | 10,000 | Per reviewed person: further dictations stay as they were heard, without the clean-up by a model |
 | `seconds` | 38 | 38 | The review fails (see "When models fail") |
 | `accept_percent`, `refuse_percent` | 80, 90 | 100, 100 | Below it the text model decides |
 | `earlier` | 4 | 4 | Older messages and replies are left out |
@@ -114,16 +115,31 @@ that something was not checked. The message carries no mark, because its words w
 ## Texts that are not messages
 
 Other texts of a reviewed person reach the agent: edits in the Tasks panel, a saved memory, the
-focus of `/compact`, what the person types as the result of an interrupted action ("Use my result"), and
+focus of `/compact`, what the person types as the result of an interrupted action ("Use my result"),
+the title of a chat (new or renamed), the note sent with a problem report, the prompt and other words of a
+saved automation, what the person's outside agent has a writing tool save
+([direct-tools.md](outside-agents/direct-tools.md)), and
 Main Notes entries the person writes or approves, with their progress, outcome, condition and timing
-(`Contribution::words`, `admit_agent_text`, without a conversation because notes
-belong to no chat; those who manage the agent skip it). `admit_text` (`manager/host/review.rs`) asks the same models with the same
+(`Contribution::words`). Notes, automations, the title of a new chat and an outside agent's calls belong to
+no chat yet, so they are reviewed without a conversation (`admit_agent_text`); those who manage the agent skip it. `admit_text` (`manager/host/review.rs`) asks the same models with the same
 criteria and conversation before anything is stored, and the request waits for the verdict. Only new
 words are reviewed: a tick, a restored request, an unchanged text or an empty focus asks no model.
 Refused, the person reads the owner's reply to a refused message or the standard text (HTTP 422). When no
 model gives a verdict the text is not stored either, whatever `allow_unreviewed` says, and can be
 sent again. Each person has `texts_per_day` such reviews a day per agent. They are not on the owner's list; their
 usage counts like that of any review.
+
+The words of a call or an automation are every text in its arguments, also a single word, and every field name that
+is not one plain word (`manager/src/written.rs`). Left out is only what cannot carry a message: ids and fixed words
+such as `kind` and `status` while they are one short ASCII word, dates, times and cron expressions in numbers, and
+time zones. A call or an automation without any other text asks no model.
+Events a webhook received are written by whoever holds its token, so a page of them is
+reviewed when a reviewed person's agent reads it with `get_webhook_log`; a refused page shows the events without
+their content. Names people choose are not reviewed; the agent does not get them instead: a reviewed
+person is "Visitor" on top of their messages in a shared chat and "the person" in the "Now:" line. Their pictures
+get no text description at upload, because that model call would come before the review. The
+files and requests of a refused or waiting message are out of reach for the Git tools and the
+auditors too.
 
 ## Lifecycle
 
@@ -137,6 +153,12 @@ The message keeps its actual user-owned session ID. Until it is accepted its `me
 A message sent while the agent works joins the chat's follow-up queue instead and is reviewed
 there (`chat/host/followup_queue.rs`), with the same limits. Refused or
 failed, its queue entry ends as `rejected`; it is never held for a later try.
+
+A message that was already waiting, in this queue or in the queue of a shared chat, when review was
+switched on was admitted without one. Its run carries `review_was_off`, and at its turn it is withheld if its writer
+is reviewed now: it ends like a failed review, the agent never reads it, it does not count toward the
+writer's message limit, and the writer is asked to send it again (`store-host/src/review_late.rs`).
+A form it answered in a shared chat stays answered, so the writer types the answer instead.
 
 A separate manager scheduler in the existing loop process claims pending reviews.
 How many run at once is a limit of the agent ("Limits"), independent of agent run concurrency.

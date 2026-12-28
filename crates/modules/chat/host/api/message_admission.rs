@@ -1032,6 +1032,8 @@ async fn prepare_message_inner_body(
             .await
             .map_err(|error| crate::manager::not_ready(&error))?
     };
+    let review_was_off =
+        reviewable && !staff_exempt && body["compaction_only"] != true && manager.is_none();
     let workflow_policy = current_workflow_policy(&app).await?;
     let input: Vec<Value> = if crate::shared_chat::actor(app) != app.store.current_user_id()
         && supplied_session.is_none()
@@ -1170,6 +1172,7 @@ async fn prepare_message_inner_body(
             None => chat_people::PARTICIPANT,
         };
         let name = match recorded {
+            _ if manager.is_some() => speakers::VISITOR.to_owned(),
             Some((name, _)) if name != author => name.to_owned(),
             _ => crate::store::shared_chat::shown_name(&app.store, author).await?,
         };
@@ -1364,6 +1367,12 @@ async fn prepare_message_inner_body(
     let mut run = json!({"agent_id":agent_id,"selection_plan":plan,"failover_state":model_selection::FailoverState::default(),"instructions":instructions,"provider_selection":selection.value(),"id":run_id,"session_id":id,"status":"queued","phase":"model","context_hydration_pending":true,"input":input,"calls":[],"call_index":0,"loaded_abilities":[],"ability_catalog_version":app.abilities.version(),
         "turns":0,"attempt":0,"pending":null,"generation":"","uncertain":false,"error":null,"created_at":now(),"updated_at":now()});
     run["requester_user_id"] = json!(crate::shared_chat::actor(app));
+    if manager.is_some() {
+        // Their name is unreviewed text: the agent reads "the person" (`local_time::remember`).
+        run["requester_name"] = json!("");
+    } else if review_was_off {
+        run[webagent_store_host::review_late::MARK] = json!(true);
+    }
     // A hidden Chat designer run: the page shows only the Designer's proposal, so no status, note or suggestions
     // call follows its reply (docs/designer-agent.md "Cost").
     if session["designer_hidden"] == true {

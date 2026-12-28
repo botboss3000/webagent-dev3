@@ -1,4 +1,5 @@
 //! Source Control owns remote site lifecycle. GitHub stores source; Cloudflare builds and serves it.
+use crate::store::participation::ParticipationStoreExt;
 use crate::store::storage_limits::AttachmentStoreExt;
 use crate::*;
 use axum::Extension;
@@ -444,6 +445,14 @@ async fn resolve_attachments(app: &App, sid: &str, args: &Value) -> Result<Value
         anyhow::ensure!(
             record[webagent_files::attachments::REVIEWED_CHARS].is_null(),
             "Only the start of attachment {id} was reviewed, so the file cannot be used whole"
+        );
+        // As read_attachment: a file of a refused or waiting message is not the agent's to use.
+        let sent_with = record["run_id"].as_str().unwrap_or("");
+        anyhow::ensure!(
+            app.store
+                .model_message_allowed(sid, sent_with, crate::shared_chat::actor(app))
+                .await?,
+            "Attachment {id} belongs to a message the agent may not read"
         );
         let bytes = app.store.attachment_bytes(&record).await?;
         let object = change

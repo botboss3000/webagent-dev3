@@ -1036,6 +1036,15 @@ pub(crate) async fn status_api(Extension(app): Extension<App>, Path(id): Path<St
         json!({"available":available(&id),"id":id,"revision":state["revision"],"protocol":1,"installed":installed,"healthy":available(&id),"event_gap":state["event_gap"]}),
     ))
 }
+/// The texts a person puts into the automation that `op` saves.
+fn automation_words(op: &str, args: &Value) -> String {
+    match op {
+        "schedule_task" | "remind_me" | "event_subscribe" | "update_automation" => {
+            crate::manager::written::words(args)
+        }
+        _ => String::new(),
+    }
+}
 pub(crate) async fn call_api(
     Extension(app): Extension<App>,
     Path(id): Path<String>,
@@ -1086,6 +1095,14 @@ pub(crate) async fn call_api(
     } else {
         json!({})
     };
+    if id == "automation" {
+        // The agent reads a stored automation in its list, long before it runs and is reviewed.
+        let words = automation_words(op, &body["args"]);
+        if !words.is_empty() {
+            let actor = app.store.current_user_id();
+            crate::manager::admit_agent_text(&app, agent, actor, &words).await?;
+        }
+    }
     let result = perform(
         &app,
         &id,

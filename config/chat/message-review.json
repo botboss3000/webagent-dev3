@@ -12,7 +12,8 @@
     "refuse_percent": 90,
     "seconds": 38,
     "tests_per_day": 200,
-    "texts_per_day": 200
+    "texts_per_day": 200,
+    "tidies_per_day": 100
   },
   "most": {
     "accept_percent": 100,
@@ -26,7 +27,8 @@
     "refuse_percent": 100,
     "seconds": 38,
     "tests_per_day": 10000,
-    "texts_per_day": 10000
+    "texts_per_day": 10000,
+    "tidies_per_day": 10000
   },
   "schema_version": 2,
   "seconds": 5

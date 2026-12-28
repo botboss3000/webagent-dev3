@@ -4,6 +4,7 @@ pub mod decision_settings;
 pub mod incoming_message;
 pub mod limits;
 pub mod verdict;
+pub mod written;
 pub use verdict::Verdict;
 
 pub mod repository;

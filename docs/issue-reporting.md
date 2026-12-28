@@ -217,7 +217,7 @@ themselves, and it holds only ids, the run's status and its public error text, n
   chat's sign-in may use it when the person's level has the control, as in the app.
 - The same error adds to its existing entry. The answer is `{created}` (with `entry` for an administrator); a second press on the
   same run answers `already_sent`. It counts toward the daily limit above.
-- The row then offers an optional note (up to 1,000 characters). The same route with `{note}` adds it
+- The row then offers an optional note (up to 1,000 characters; reviewed first for a person whose messages are, [manager.md](manager.md)). The same route with `{note}` adds it
   as a comment to the report that person filed for the run, and counts as one more write.
 
 ## Intake and relations

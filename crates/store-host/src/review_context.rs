@@ -1,5 +1,6 @@
 //! What the incoming-message reviewer sees of the chat before the message it judges.
 use super::{anyhow, Result, Store, Value};
+use crate::message_admission::ManagerStoreExt;
 use crate::participation::ParticipationStoreExt;
 use webagent_access::{authority::LiveAccess, Relationship};
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
@@ -55,6 +56,19 @@ pub async fn is_staff(store: &Store, agent: &str, access: &LiveAccess) -> bool {
             .is_some_and(|membership| added_by_hand(&membership)),
         _ => false,
     }
+}
+
+/// Whether what `person` sends to `agent` is reviewed now: review is on, and they are not staff it
+/// leaves out. Somebody whose access cannot be read is reviewed.
+pub async fn reviewed(store: &Store, agent: &str, person: &str) -> Result<bool> {
+    let settings = webagent_manager::settings::incoming(&store.manager_repository(), agent).await?;
+    if !settings.enabled || settings.review_staff {
+        return Ok(settings.enabled);
+    }
+    Ok(match store.live_access(person, agent).await {
+        Ok(access) => !is_staff(store, agent, &access).await,
+        Err(_) => true,
+    })
 }
 
 /// Whether the message or run `run` with record `meta` was approved by a review.

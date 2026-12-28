@@ -1248,4 +1248,9 @@ async fn a_file_reviewed_in_part_is_not_committed_whole() {
     app.store.put(&key, &file).await.unwrap();
     let whole = resolve_attachments(&app, "s", &args).await.unwrap();
     assert!(whole["changes"][0]["content_base64"].is_string());
+    // Nor one of a message the agent may not read.
+    let meta = json!({"author_id":"admin","context_eligible":false});
+    app.store.put("message_meta:r", &meta).await.unwrap();
+    let refused = resolve_attachments(&app, "s", &args).await.unwrap_err();
+    assert!(refused.to_string().contains("may not read"), "{refused}");
 }

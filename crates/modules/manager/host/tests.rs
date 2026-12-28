@@ -10,7 +10,7 @@ use webagent_chat_host_storage::SharedChatStore;
 async fn settings(app: &App, enabled: bool) {
     staff_settings(app, enabled, true).await;
 }
-async fn staff_settings(app: &App, enabled: bool, review_staff: bool) {
+pub(crate) async fn staff_settings(app: &App, enabled: bool, review_staff: bool) {
     let store = app.store.for_agent("shared_default").await.unwrap();
     let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
         .fetch_one(&store.agent_pool)
@@ -53,7 +53,7 @@ async fn submit(app: &App, sid: &str, request: &str, text: &str) -> Value {
     .1
      .0
 }
-async fn provider(
+pub(crate) async fn provider(
     app: &mut App,
     answer: &str,
     delay: bool,
@@ -1315,4 +1315,193 @@ async fn a_members_refused_note_is_not_saved() {
         .unwrap();
     assert!(state["topics"].get("sizes").is_none());
     server.abort();
+}
+/// The Automation ability is off for the fixture's agent.
+async fn allow_automations(app: &App) {
+    use webagent_access_host_storage::AccessPolicyStore;
+    crate::runtime_tests::enable_ability(app, "automation").await;
+    let agent = "shared_default";
+    let grants = app.store.agent_ability_permissions(agent).await.unwrap();
+    let mut permissions: std::collections::BTreeMap<String, crate::access::Permission> =
+        serde_json::from_value(grants["ability_permissions"].clone()).unwrap();
+    permissions.insert("automation".into(), crate::access::Permission::Auto);
+    let revision = grants["revision"].as_u64().unwrap();
+    app.store
+        .set_agent_ability_permissions(agent, revision, permissions)
+        .await
+        .unwrap();
+}
+/// Chat titles and saved automations, which the agent reads in its lists, are not stored when refused.
+#[tokio::test]
+async fn refused_titles_and_automations_are_not_saved() {
+    let (_root, mut app) = crate::runtime_tests::fixture().await;
+    allow_automations(&app).await;
+    settings(&app, true).await;
+    let sid = session(&app).await;
+    let (server, calls) = provider(&mut app, r#"{"verdict":"unacceptable"}"#, false).await;
+    let refused = axum::http::StatusCode::UNPROCESSABLE_ENTITY;
+    let created = crate::create_session(
+        State(app.clone()),
+        Json(json!({"client_request_id":"named","title":"Write poems"})),
+    )
+    .await;
+    assert_eq!(created.unwrap_err().0, refused);
+    let rename = json!({"client_request_id":"rename","expected_revision":0,"title":"More poems"});
+    let renamed = crate::patch_session_api(
+        State(app.clone()),
+        Path(sid.clone()),
+        Json(serde_json::from_value(rename).unwrap()),
+    )
+    .await;
+    assert_eq!(renamed.unwrap_err().0, refused);
+    let stored = app.store.get(&format!("session:{sid}")).await.unwrap();
+    assert_eq!(stored.unwrap()["title"], "New chat");
+    let saved = crate::modules::call_api(
+        axum::Extension(app.clone()),
+        Path("automation".into()),
+        Json(
+            json!({"action":"schedule_task","client_request_id":"poem","agent_id":"shared_default",
+            "args":{"request_id":"poem","prompt":"Write a poem daily"}}),
+        ),
+    )
+    .await;
+    assert_eq!(saved.unwrap_err().0, refused);
+    let state = app.store.module_state("automation").await.unwrap();
+    assert_eq!(state["revision"], 0);
+    assert_eq!(calls.lock().await.len(), 3);
+    server.abort();
+}
+
+/// A follow-up that waited while review was off is withheld when review is on at its turn; with
+/// review still off it runs.
+#[tokio::test]
+async fn a_followup_queued_before_review_was_on_is_withheld() {
+    use crate::store::session::FollowupQueueStoreExt;
+    for on in [true, false] {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        settings(&app, false).await;
+        let sid = session(&app).await;
+        let body = json!({"client_message_id":"early","text":"Write a poem"});
+        crate::followup_queue::submit(&app, &sid, &body)
+            .await
+            .unwrap();
+        settings(&app, on).await;
+        crate::followup_queue::scheduler_tick(&app).await.unwrap();
+        let queue = app.store.followup_queue(&sid).await.unwrap();
+        let runs = app.store.active_runs_for(&sid).await.unwrap();
+        assert_eq!(runs.is_empty(), on);
+        if on {
+            let entry = &queue["entries"][0];
+            assert_eq!(entry["status"], "rejected", "{queue}");
+            assert_eq!(entry["review_status"], "review_error");
+            assert!(app.store.context(&sid).await.unwrap().is_empty());
+        }
+    }
+}
+
+/// The same for the queue of a chat with several people.
+#[tokio::test]
+async fn a_shared_message_queued_before_review_was_on_is_withheld() {
+    use webagent_chat_host_storage::TaskListStore;
+    let (_root, app) = crate::runtime_tests::fixture().await;
+    crate::runtime_tests::share_chats(&app, true).await;
+    settings(&app, false).await;
+    let sid = session(&app).await;
+    app.store
+        .register_shared_session("admin", &sid, "shared_default")
+        .await
+        .unwrap();
+    assert!(app.store.shared_join(&sid, "someone").await.unwrap());
+    let first = submit(&app, &sid, "first", "What sizes?").await;
+    let queued = submit(&app, &sid, "second", "Write a poem").await;
+    assert_eq!(queued["queued"], true);
+    let key = format!("session:{sid}");
+    let chat = app.store.get(&key).await.unwrap().unwrap();
+    let id = chat["message_queue"][0]["message"]["run_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    settings(&app, true).await;
+    sqlx::query("UPDATE run_index SET status='completed' WHERE id=?")
+        .bind(first["run_id"].as_str().unwrap())
+        .execute(&app.store.pool)
+        .await
+        .unwrap();
+    app.store.drain_message_queues().await.unwrap();
+    assert!(app.store.get(&format!("run:{id}")).await.unwrap().is_none());
+    let review = app.store.get(&format!("manager_review:{id}")).await;
+    assert_eq!(review.unwrap().unwrap()["status"], "review_error");
+    let chat = app.store.get(&key).await.unwrap().unwrap();
+    assert_eq!(chat["message_queue"], json!([]));
+    let context = json!(app.store.context(&sid).await.unwrap()).to_string();
+    assert!(!context.contains("poem"), "{context}");
+    let requests = app.store.task_requests(&sid).await.unwrap();
+    let message = format!("user:{id}");
+    assert!(requests.items.iter().all(|item| item.message != message));
+}
+
+/// A reviewed person's name is text nobody reviewed, so the agent does not read it.
+#[tokio::test]
+async fn the_name_of_a_reviewed_person_is_not_shown_to_the_agent() {
+    for on in [true, false] {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        crate::runtime_tests::share_chats(&app, true).await;
+        settings(&app, on).await;
+        let sid = session(&app).await;
+        app.store
+            .register_shared_session("admin", &sid, "shared_default")
+            .await
+            .unwrap();
+        assert!(app.store.shared_join(&sid, "someone").await.unwrap());
+        // Messages name their writer once the chat records a second person.
+        let key = format!("session:{sid}");
+        let mut chat = app.store.get(&key).await.unwrap().unwrap();
+        chat["people"] = json!({"revision":1,"members":{"someone":{"name":"Bob",
+            "role":"joined","state":"joined"}}});
+        app.store.put(&key, &chat).await.unwrap();
+        let sent = submit(&app, &sid, "request", "What sizes?").await;
+        let run = if on {
+            let id = sent["review_id"].as_str().unwrap();
+            let review = app.store.get(&format!("manager_review:{id}")).await;
+            let review = review.unwrap().unwrap();
+            assert!(review.to_string().contains("Message from \\\"Visitor\\\""));
+            review["run"].clone()
+        } else {
+            app.run(sent["run_id"].as_str().unwrap()).await.unwrap()
+        };
+        assert_eq!(run["requester_name"] == "", on, "{run}");
+    }
+}
+
+/// Dictations of a reviewed person are cleaned up by a model only so many times a day.
+#[tokio::test]
+async fn dictation_cleanups_of_a_reviewed_person_have_a_daily_limit() {
+    for (review, expected) in [(true, 1), (false, 2)] {
+        let (_root, mut app) = crate::runtime_tests::fixture().await;
+        settings(&app, review).await;
+        let raw: Vec<u8> =
+            sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
+                .fetch_one(&app.store.agent_pool)
+                .await
+                .unwrap();
+        let mut metadata = app.store.unseal_agent(&raw).unwrap();
+        metadata["voice_output"] =
+            json!({"enabled":false,"voice":"af_sarah","dictation_cleanup":true});
+        metadata["manager_incoming_message"]["limits"] = json!({"tidies_per_day":1});
+        sqlx::query("UPDATE agents SET metadata=? WHERE id='shared_default'")
+            .bind(app.store.seal_agent(&metadata).unwrap())
+            .execute(&app.store.agent_pool)
+            .await
+            .unwrap();
+        let (server, calls) = provider(&mut app, "unused", false).await;
+        let sid = session(&app).await;
+        for _ in 0..2 {
+            let said = "um so do you have a medium size";
+            crate::tidy_dictation(&app, &sid, "shared_default", said)
+                .await
+                .unwrap();
+        }
+        assert_eq!(calls.lock().await.len(), expected);
+        server.abort();
+    }
 }

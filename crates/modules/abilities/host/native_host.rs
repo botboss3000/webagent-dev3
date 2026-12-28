@@ -5,7 +5,6 @@ use crate::account_catalog::AccountModelsStoreExt;
 use crate::model_selection::ModelSelectionStoreExt;
 use crate::store::participation::ParticipationStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
-use crate::store::storage_limits::AttachmentStoreExt;
 use crate::store::StoreRootExt;
 use crate::ContextAssetsStoreExt;
 use crate::EngineAppExt;
@@ -220,21 +219,8 @@ impl NativeHost for Host<'_> {
             Ok(upload.0)
         })
     }
-    fn attachment<'a>(&'a self, sid: &'a str, id: &'a str) -> Pending<'a, Result<Value>> {
-        Box::pin(async move {
-            let record = api::uploads::lookup(self.0, sid, id)
-                .await
-                .map_err(|e| anyhow!(e.1))?;
-            self.0.store.attachment_with_data(record).await
-        })
-    }
-    fn attachment_in_tree<'a>(&'a self, sid: &'a str, id: &'a str) -> Pending<'a, Result<Value>> {
-        Box::pin(async move {
-            let record = api::uploads::lookup_in_tree(self.0, sid, id)
-                .await
-                .map_err(|e| anyhow!(e.1))?;
-            self.0.store.attachment_with_data(record).await
-        })
+    fn admit_text<'a>(&'a self, sid: &'a str, text: &'a str) -> Pending<'a, Result<bool>> {
+        Box::pin(async move { Ok(crate::manager::admit_text(self.0, sid, text).await.is_ok()) })
     }
     fn media_lane<'a>(&'a self, sid: &'a str, role: ModelRole) -> Pending<'a, Result<Value>> {
         Box::pin(async move {

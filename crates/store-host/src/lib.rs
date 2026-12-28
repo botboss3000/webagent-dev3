@@ -69,6 +69,7 @@ pub mod module_records;
 pub mod naming;
 pub mod participation;
 pub mod review_context;
+pub mod review_late;
 pub mod review_outcome;
 pub mod run_observation;
 pub mod session;

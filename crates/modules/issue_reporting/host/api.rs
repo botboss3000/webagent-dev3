@@ -231,6 +231,8 @@ pub(crate) async fn report_run(
                 ),
             ));
         }
+        // An administrator's agent reads the note with the entry.
+        crate::manager::admit_text(app, sid, &note).await?;
         if !tracker.note_sent(&item, &note, &actor).await? {
             return Err(ApiError(
                 StatusCode::NOT_FOUND,

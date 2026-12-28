@@ -19,6 +19,8 @@ pub struct Limits {
     pub texts_per_day: u32,
     /// Test messages a person may try on the settings page a day.
     pub tests_per_day: u32,
+    /// Dictations of a reviewed person a model cleans up a day.
+    pub tidies_per_day: u32,
     /// Characters of a reviewed person's message.
     pub message_chars: u32,
     /// Pictures with one message, and their size together.
@@ -42,6 +44,7 @@ impl Default for Limits {
             failed_per_day: 10,
             texts_per_day: 200,
             tests_per_day: 200,
+            tidies_per_day: 100,
             message_chars: 65_536,
             pictures: 8,
             picture_mb: 15,
@@ -61,6 +64,7 @@ impl Limits {
         failed_per_day: 1_000,
         texts_per_day: 10_000,
         tests_per_day: 10_000,
+        tidies_per_day: 10_000,
         message_chars: 65_536,
         pictures: 8,
         picture_mb: 15,
@@ -76,6 +80,7 @@ impl Limits {
         failed_per_day: 0,
         texts_per_day: 0,
         tests_per_day: 1,
+        tidies_per_day: 0,
         message_chars: 100,
         pictures: 1,
         picture_mb: 1,
@@ -86,12 +91,13 @@ impl Limits {
         keep_days: 1,
     };
 
-    fn named(&self) -> [(&'static str, u32); 12] {
+    fn named(&self) -> [(&'static str, u32); 13] {
         [
             ("Reviews at once", self.at_once),
             ("Failed reviews not counted", self.failed_per_day),
             ("Other texts reviewed", self.texts_per_day),
             ("Test messages", self.tests_per_day),
+            ("Dictations cleaned up", self.tidies_per_day),
             ("Longest message", self.message_chars),
             ("Pictures per message", self.pictures),
             ("Size of the pictures", self.picture_mb),
@@ -134,6 +140,8 @@ pub struct Chosen {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tests_per_day: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub tidies_per_day: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub message_chars: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pictures: Option<u32>,
@@ -153,11 +161,12 @@ pub struct Chosen {
 
 impl Chosen {
     /// The names of the limits, as stored.
-    pub const KEYS: [&'static str; 12] = [
+    pub const KEYS: [&'static str; 13] = [
         "at_once",
         "failed_per_day",
         "texts_per_day",
         "tests_per_day",
+        "tidies_per_day",
         "message_chars",
         "pictures",
         "picture_mb",
@@ -174,6 +183,7 @@ impl Chosen {
             failed_per_day: self.failed_per_day.unwrap_or(base.failed_per_day),
             texts_per_day: self.texts_per_day.unwrap_or(base.texts_per_day),
             tests_per_day: self.tests_per_day.unwrap_or(base.tests_per_day),
+            tidies_per_day: self.tidies_per_day.unwrap_or(base.tidies_per_day),
             message_chars: self.message_chars.unwrap_or(base.message_chars),
             pictures: self.pictures.unwrap_or(base.pictures),
             picture_mb: self.picture_mb.unwrap_or(base.picture_mb),
@@ -201,6 +211,7 @@ impl Chosen {
             failed_per_day: own.failed_per_day.min(most.failed_per_day),
             texts_per_day: own.texts_per_day.min(most.texts_per_day),
             tests_per_day: own.tests_per_day.min(most.tests_per_day),
+            tidies_per_day: own.tidies_per_day.min(most.tidies_per_day),
             message_chars: own.message_chars.min(most.message_chars),
             pictures: own.pictures.min(most.pictures),
             picture_mb: own.picture_mb.min(most.picture_mb),

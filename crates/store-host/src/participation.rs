@@ -1,9 +1,9 @@
 //! Persistent participation and follow-up admission share the conversation writer.
 use super::*;
 use crate::naming::SessionNamingStoreExt;
-use crate::review_outcome;
 use crate::session::ChatSessionStoreExt;
 use crate::session::FollowupQueueStoreExt;
+use crate::{review_context, review_late, review_outcome};
 use webagent_access::chat_people::{self, HistoryFrom};
 use webagent_engine::runtime::speakers;
 use webagent_person_requests::requests;
@@ -676,6 +676,17 @@ impl ParticipationStoreExt for Store {
                         row["content"].as_str(),
                     ) {
                         let guest = chat_people::is_guest(session, author);
+                        // A reviewed person's name is their own unreviewed text.
+                        let checked = review_context::approved(
+                            self,
+                            row["run_id"].as_str().unwrap_or(""),
+                            &meta,
+                        );
+                        let name = if checked.await? {
+                            speakers::VISITOR
+                        } else {
+                            name
+                        };
                         let labelled = speakers::label(text, name, role, guest);
                         row["written_by"] = json!(speakers::line(name, role, guest));
                         row["content"] = json!(labelled);
@@ -755,6 +766,7 @@ impl ParticipationStoreExt for Store {
         let found = !sessions.is_empty();
         for sid in sessions {
             let sid = sid.as_str();
+            let first = review_late::head(self, sid).await?;
             let mut tx = self.pool.begin().await?;
             sqlx::query("UPDATE docs SET key=key WHERE key=?")
                 .bind(format!("session:{sid}"))
@@ -807,10 +819,35 @@ impl ParticipationStoreExt for Store {
                 continue;
             }
             let item = queue.remove(0);
+            let mut withheld = None;
+            if let Some(run) = review_late::marked_run(&item) {
+                match &first {
+                    Some((id, late)) if *id == run["id"] => {
+                        let id = id.as_str().unwrap_or_default();
+                        withheld = late.then(|| review_late::record(id, sid, run));
+                    }
+                    // Another message came first meanwhile: the next pass looks at this one.
+                    _ => continue,
+                }
+            }
             if queue.is_empty() {
                 self.unmark_queue(&mut tx, sid).await?;
             }
-            if item["generation"].as_u64().unwrap_or(0)
+            if let Some(review) = &withheld {
+                let rid = review["id"].as_str().unwrap_or_default();
+                let message = &item["message"];
+                let meta = json!({"author_id":message["author_id"],"context_eligible":false,"queued":false});
+                self.write_document(
+                    &mut tx,
+                    &format!("message_meta:{rid}"),
+                    &message_meta(message, meta),
+                )
+                .await?;
+                self.write_document(&mut tx, &format!("manager_review:{rid}"), review)
+                    .await?;
+                self.forget_task_request(&mut tx, sid, &format!("user:{rid}"))
+                    .await?;
+            } else if item["generation"].as_u64().unwrap_or(0)
                 == current["generation"].as_u64().unwrap_or(0)
             {
                 let docs: Vec<(String, Value)> = serde_json::from_value(item["docs"].clone())?;
@@ -836,6 +873,9 @@ impl ParticipationStoreExt for Store {
             self.write_document(&mut tx, &format!("session:{sid}"), &latest)
                 .await?;
             tx.commit().await?;
+            if let Some(review) = &withheld {
+                review_late::uncount(self, review).await;
+            }
             self.context_cache
                 .lock()
                 .unwrap()

@@ -110,6 +110,9 @@ The two settings `ask_for_administrator_writes` and `ask_for_tools` are dropped 
 - `cancel` asks for the ordinary cancel of the run. A call that is over but whose request to the person (a form, a credential) still waits stays `waiting_for_person`.
 - A hidden or deleted chat takes its calls with it: starting one there is `access_ended`, reading one is "no such request".
 - The chat's label names the connection of its newest call.
+- With message review on, the words of a call that is not a read are reviewed after step 6, before anything is stored, once
+  for each call and outside the locks (`ToolPort::review`; [manager.md](../manager.md) "Texts that are not messages"). Refused, or without a
+  verdict, no run starts and the client reads the reply to a refused message. Staff skip it as with their messages.
 - The time from start to first answer is logged for each call (`direct call of an outside agent`: tool, state, `elapsed_ms`).
 
 New crate `crates/modules/outside_agents/run` (package `webagent-outside-run`), file `src/admit.rs`. It never goes through `prepare_message_inner_body`: that function assembles the

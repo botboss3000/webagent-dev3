@@ -49,6 +49,15 @@ pub trait ToolPort: Sync {
         from: &Connection,
         chat: Option<&str>,
     ) -> impl Future<Output = Result<Vec<Value>, ApiError>> + Send;
+    /// The message review of `from`'s agent, for what `args` have a tool save or send. An
+    /// [`ApiError`] below 500 says why it is not taken. Nothing is asked for a person who is not
+    /// reviewed. Called without the app's gate, which the review takes.
+    fn review(
+        &self,
+        app: &App,
+        from: &Connection,
+        args: &Value,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// Stop this one run; one that has ended is no error. `request` makes a repeat harmless.
     fn stop_run(
         &self,

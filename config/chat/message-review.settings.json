@@ -80,6 +80,25 @@
       "bounds": "validator"
     },
     {
+      "id": "chat.message_review.limits.tidies_per_day",
+      "description": "Message review, for agents whose owner chose nothing else: dictations of one reviewed person that a model cleans up a day.",
+      "type": "integer",
+      "pointer": "/limits/tidies_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "clean up fewer dictations of visitors a day"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
+      "max": 10000,
+      "bounds": "validator"
+    },
+    {
       "id": "chat.message_review.limits.message_chars",
       "description": "Message review, for agents whose owner chose nothing else: characters of a reviewed visitor's message.",
       "type": "integer",
@@ -353,6 +372,25 @@
         "message_review"
       ],
       "min": 1,
+      "max": 10000,
+      "bounds": "validator"
+    },
+    {
+      "id": "chat.message_review.most.tidies_per_day",
+      "description": "Message review, the most an agent's owner may choose: dictations of one reviewed person that a model cleans up a day.",
+      "type": "integer",
+      "pointer": "/most/tidies_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap how many dictation clean-ups owners may allow a day"
+      ],
+      "areas": [
+        "models",
+        "message_review"
+      ],
+      "min": 0,
       "max": 10000,
       "bounds": "validator"
     },

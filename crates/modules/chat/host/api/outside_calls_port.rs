@@ -82,6 +82,11 @@ impl ToolPort for Tools {
         Ok(tools)
     }
 
+    async fn review(&self, app: &App, from: &Connection, args: &Value) -> Result<(), ApiError> {
+        let words = crate::manager::written::words(args);
+        crate::manager::admit_agent_text(app, &from.agent_id, &from.user_id, &words).await
+    }
+
     async fn stop_run(
         &self,
         app: &App,

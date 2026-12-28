@@ -312,6 +312,10 @@ pub(crate) async fn patch_session_api(
     Json(body): Json<crate::store::session::SessionPatch>,
 ) -> Api {
     use crate::store::session::SessionPatchOutcome;
+    // The agent reads titles in chat lists, searches and notices.
+    if let Some(title) = body.title.as_deref() {
+        crate::manager::admit_text(&app, &id, title).await?;
+    }
     match app.store.patch_session(&id, &body).await? {
         SessionPatchOutcome::Saved(value) => Ok(Json(value)),
         SessionPatchOutcome::NotFound => {
@@ -332,6 +336,14 @@ pub(crate) async fn create_session(State(app): State<App>, Json(body): Json<Valu
     let title = supplied.unwrap_or("New chat");
     if title.len() > 200 || title.chars().any(char::is_control) {
         return Err(bad("Invalid session title"));
+    }
+    if supplied.is_some() {
+        // The agent reads titles in chat lists, searches and notices.
+        let agent = body["agent_id"].as_str().unwrap_or("shared_default");
+        let actor = app.store.current_user_id();
+        if app.store.live_access(actor, agent).await.is_ok() {
+            crate::manager::admit_agent_text(&app, agent, actor, title).await?;
+        }
     }
     let _guard = app.gate.lock().await;
     let receipt_key = format!("receipt:session:{request_id}");

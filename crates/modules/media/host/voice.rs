@@ -502,10 +502,10 @@ fn basic_tidy(settings: &webagent_media::settings::Dictation, text: String) -> S
 
 /// The dictation cleanup pass: the transcript edited once by the agent's System model. It
 /// comes back unchanged (`tidied: false`) when cleanup is off (the agent's Identity voice
-/// setting, else `dictation.editor`), the agent has no System model,
-/// the text is too short, or the answer does not look like an edit of it; a model failure is an
-/// error, and the client keeps the transcript it typed.
-async fn tidy_dictation(app: &App, sid: &str, agent: &str, text: &str) -> Api {
+/// setting, else `dictation.editor`), the agent has no System model, the text is too short, a
+/// reviewed person had `tidies_per_day` today (docs/manager.md), or the answer does not look like
+/// an edit of it; a model failure is an error, and the client keeps the transcript it typed.
+pub(crate) async fn tidy_dictation(app: &App, sid: &str, agent: &str, text: &str) -> Api {
     let unchanged = || {
         Ok(Json(
             json!({"text": text, "tidied": false, "ephemeral": true}),
@@ -516,6 +516,20 @@ async fn tidy_dictation(app: &App, sid: &str, agent: &str, text: &str) -> Api {
         .dictation_cleanup;
     if !chosen.unwrap_or(VoiceSettings::live().dictation.editor) || !tidy::wanted(text) {
         return unchanged();
+    }
+    // Each asks a model at the agent owner's cost, before anything the person says is reviewed.
+    let person = crate::shared_chat::actor(app);
+    if webagent_store_host::review_context::reviewed(&app.store, agent, person).await? {
+        let most = crate::manager::live_limits(app, agent)
+            .await?
+            .tidies_per_day;
+        let key = format!("review-tidy:{agent}:{person}");
+        let allowed = app
+            .login_attempts
+            .hit_shared(key, most, 86_400, crate::now());
+        if !allowed.await {
+            return unchanged();
+        }
     }
     let Ok(run) = media_lane::lane_run(app, sid, model_selection::ModelRole::Standard).await else {
         return unchanged();

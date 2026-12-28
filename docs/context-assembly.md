@@ -90,7 +90,8 @@ for that call only. It is never saved, so the next request differs only from tha
 **The local time line** (`crates/modules/engine/src/runtime/local_time.rs`). Every call adds
 `Now: Wed 23 Dec 2026, 14:05 in Europe/Berlin (the local time of "Ana", who started this
 run).`, to the minute. The display name is self-chosen, so it is put on one line in quotes,
-without control, invisible or quote characters, at most 64 characters. The zone and name belong to the run's requester (in a shared chat
+without control, invisible or quote characters, at most 64 characters. For somebody whose messages are
+reviewed ([manager.md](manager.md)) the line says "the person" instead. The zone and name belong to the run's requester (in a shared chat
 the person whose message started the run; an automation's requester, read again at each run)
 and are read once per run: a zone the person chose on the account page wins, then the browser
 zone sent with the message (`time_zone` on the message; a guest's only source, kept on the
