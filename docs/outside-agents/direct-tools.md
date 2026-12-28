@@ -304,7 +304,7 @@ Outside tool schemas of tools that are not repeatable get the two optional field
 | Card not answered in 24 h | | counts as declined; `finished` with that text | | | |
 | Global stop switch | cancelled | cancelled when answered | cancelled before dispatch | as today | |
 
-Ending a connection also cancels its open runs at once: `cancel_open_calls(connection_id)`, which uses `stop_connection_runs` (release H5b), so asks and child runs stop too. The checks of 6.2 remain the guarantee; this only makes it immediate.
+Ending a connection also cancels its open runs at once: `stop_ended` in `crates/modules/outside_agents/host/src/connections.rs`, which uses `stop_connection_runs`, so asks and child runs stop too. The checks of 6.2 remain the guarantee; this only makes it immediate.
 
 State transitions of an outside run: `queued -> running -> completed`; `running -> waiting_approval -> queued -> running -> completed`; `running -> waiting_external -> queued -> running -> completed`; any unfinished -> `cancelled`; `running -> queued` after a lost lease.
 No new status.

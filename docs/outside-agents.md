@@ -211,11 +211,11 @@ pub async fn close_panel(tx, store, sid, request_id, outcome: Outcome, reply: &s
 | --- | --- | --- |
 | `outside::bearer`, `still_open(app, connection_id)`, `carried_on(app, connection_id)` (row 26 of 2.2), `admit_call(app, connection)`, `visitors_allowed(app, agent, way)`, `end(app, id, reason)` | access | protocols, run, handover |
 | `outside_allowed(run, access)`: the live check of a run with `run.outside`, by its kind and its own `way` (R3) | run | engine, approval route |
-| `outside_tools(app, caller)`, `start_call`, `wait_call`, `cancel_open_calls(connection_id)` | run | protocols (P3), access (A7) |
+| `outside_tools(app, caller)`, `start_call`, `wait_call` | run | protocols (P3), access (A7) |
 | `open_in`, `settle_in`, `sync_run_in`, `approval_outcome` | requests | engine storage, chat, panels |
 | `task_view(store, run_id)`, `open_request(run_id)`, `link_for(request, new)`, `open_continue(connection)`, `end_for_connection(id)` | handover | protocols, access |
 | `ChatPort` (`open_chat`, `send`, `admitted`, `stop_run`, `store_file`) | protocols defines it, root implements it in `CHAT/api/outside_port.rs`, because the chat code is not a crate | protocols |
-| `stop_connection_runs(caller, connections, cause)` in `crates/app-runs`: cancels every unfinished run with one of those connections in `run.outside`; `cancel_open_calls` uses it. `held(store, tx, connection)` in `/host`: the request that holds a stopped client. `messages::take(store, sid, answer)` in `person_requests`: what the person typed | handover (H5b) | access (A7), run (R5) |
+| `stop_connection_runs(caller, connections, cause)` in `crates/app-runs`: cancels every unfinished run with one of those connections in `run.outside`; `stop_ended` uses it when a connection ends. `held(store, tx, connection)` in `/host`: the request that holds a stopped client. `messages::take(store, sid, answer)` in `person_requests`: what the person typed | handover (H5b) | access (A7), run (R5) |
 | `start_call(app, tools, from, chat, tool, args)`, `wait_call(app, from, run, seconds, offset, answer)`, `cancel(app, tools, from, run, answer)` in `/run`; the list of tools is `Tools.offered(app, from, chat)`, the chat of a conversation label `Tools.chat` and `Tools.open_chat`, all in `CHAT/api/outside_calls_port.rs` | run (R5) | protocols (P3) |
 | Removing the call-backs of a connection that ends: two triggers on `outside_connections` (`protocols.md` 10.2), so nobody calls anything | protocols (P7) | access |
 | `https::read` and `https::post`: one https request to a checked, pinned public address | `/host`, so that the crates below `platform` do not wait for an https library | client documents (A4), call-backs (P7), session call-backs |

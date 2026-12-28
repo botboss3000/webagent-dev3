@@ -341,14 +341,14 @@ accounts untouched, the backfill, the health skip and a Plus owner's 365 days).
 One guest per website: `src/api/embed.rs` `one_guest_per_website_is_shared_by_its_agents` (another
 agent on the same website reconnects the same guest and creates nothing, another website gets a new
 guest, an agent without guest chat and a signed-in token are refused) and
-`src/api/accounts/registration.rs`
+`src/access_moved_tests/registration.rs`
 `an_app_guest_is_one_guest_for_every_agent_and_sign_up_keeps_its_id`.
 
 Admission and the creation log: `crates/modules/accounts/src/tests/guest_log_flows.rs` tests each
 cap (agent, address, browser, app-wide), that a refusal counts nothing and the counts survive a new
 repository (a restart), repeated refusals sharing one entry, no address or browser id in plain
 columns, the administrator view and its pattern groups, pruning to daily counts in batches, and the
-ended sign-in sweep and the separate cap of outside agents' visitors; `guest_log.rs` tests that location headers are kept only from the edge; `src/api/accounts/registration.rs`
+ended sign-in sweep and the separate cap of outside agents' visitors; `guest_log.rs` tests that location headers are kept only from the edge; `src/access_moved_tests/registration.rs`
 `app_guests_follow_their_agents_rules_and_refused_visitors_get_no_account` and `src/api/embed.rs`
 `widget_guests_resume_and_have_their_own_daily_caps` check the routes, the shared agent count and
 that refused visitors get no account. `web/shell/signed-out-open.browser.test.mjs` shows the busy

@@ -78,6 +78,13 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Widget page triggers](widget-triggers.md) | Widget page triggers: events, rules, suggestions, the app's corner chat | spec |
 | [V3 workflow and storage decision (Phase 0)](workflow-foundation.md) | Record ownership, workflow checks, storage | living |
 
+## build-audit/
+
+| Document | Summary | Status |
+| --- | --- | --- |
+| [Build audit: records, cards and tracker](build-audit/records.md) | What the build audit stores: the versioned intent record and its amendments, audit cards, shadow controls, tier log, feedback groups, accuracy and the performance tracker | living |
+| [Build audit: send-backs and disputes](build-audit/send-backs.md) | What happens after the build auditor sends a release back: repeat audits, questions to the user, recorded decisions, disputes and the messages a builder gets | living |
+
 ## improvements/
 
 | Document | Summary | Status |
