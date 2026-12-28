@@ -262,7 +262,7 @@ impl<T: Transport> Operation<'_, T> {
             } else {
                 format!("/orgs/{}/repos", cfg.github_owner)
             };
-            self.call(ProviderRequest::gh("POST",endpoint,json!({"name":cfg.github_repo,"private":true,"auto_init":true,"description":"Website managed through WebAgent Source Control"}))).await?;
+            self.call(ProviderRequest::gh("POST",endpoint,json!({"name":cfg.github_repo,"private":true,"auto_init":true,"description":format!("Website managed through {} Source Control",webagent_configuration::brand::name())}))).await?;
             let repository = self
                 .call(ProviderRequest::gh("GET", self.repo(), Value::Null))
                 .await?;
@@ -330,7 +330,7 @@ impl<T: Transport> Operation<'_, T> {
             ("preview_trigger", PREVIEW_COMMAND),
             ("production_trigger", DEPLOY_COMMAND),
         ] {
-            let trigger=self.call(ProviderRequest::cf("POST",format!("{}/builds/triggers",self.account()),json!({"external_script_id":tag,"repo_connection_uuid":connection,"build_token_uuid":self.build_token(),"trigger_name":format!("WebAgent {key}"),"build_command":cfg.build_command,"deploy_command":command,"root_directory":cfg.root_directory,"branch_includes":["*"],"branch_excludes":["*"],"path_includes":["*"],"path_excludes":[]}))).await?;
+            let trigger=self.call(ProviderRequest::cf("POST",format!("{}/builds/triggers",self.account()),json!({"external_script_id":tag,"repo_connection_uuid":connection,"build_token_uuid":self.build_token(),"trigger_name":format!("{} {key}",webagent_configuration::brand::name()),"build_command":cfg.build_command,"deploy_command":command,"root_directory":cfg.root_directory,"branch_includes":["*"],"branch_excludes":["*"],"path_includes":["*"],"path_excludes":[]}))).await?;
             let id = trigger["trigger_uuid"]
                 .as_str()
                 .filter(|s| uuid::Uuid::parse_str(s).is_ok())

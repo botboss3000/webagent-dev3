@@ -2793,6 +2793,7 @@ dependencies = [
  "webagent-accounts-host",
  "webagent-administration",
  "webagent-boundary",
+ "webagent-configuration",
  "webagent-gate",
  "webagent-host-core",
 ]
@@ -3161,6 +3162,7 @@ dependencies = [
  "webagent-abilities",
  "webagent-boundary",
  "webagent-cloudflare",
+ "webagent-configuration",
  "webagent-native-tools",
 ]
 
@@ -3433,6 +3435,7 @@ dependencies = [
  "tokio-util",
  "webagent-abilities",
  "webagent-boundary",
+ "webagent-configuration",
  "webagent-git-hosts",
  "webagent-host-core",
  "webagent-native-tools",
@@ -3672,6 +3675,7 @@ dependencies = [
  "webagent-assets-contracts",
  "webagent-boundary",
  "webagent-chat",
+ "webagent-configuration",
  "webagent-context",
  "webagent-context-contracts",
  "webagent-files",

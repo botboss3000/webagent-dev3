@@ -827,7 +827,7 @@ async fn repository_metadata(
     let repo = name.strip_suffix(".git").unwrap_or(name);
     let mut request = client
         .get(format!("https://api.github.com/repos/{owner}/{repo}"))
-        .header("user-agent", "WebAgent-v3-repository-metadata")
+        .header("user-agent", webagent_configuration::brand::user_agent())
         .header("accept", "application/vnd.github+json");
     if let Some(token) = connection["token"].as_str() {
         request = request.bearer_auth(token);

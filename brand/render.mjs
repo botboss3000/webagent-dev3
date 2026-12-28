@@ -19,6 +19,8 @@ export const COPIES = {
 // The name lands in HTML, JSON and script strings unescaped, so it holds no character special there.
 const NAME = /^[\p{L}\p{N}](?:[\p{L}\p{N} .-]{0,28}[\p{L}\p{N}])?$/u;
 const TAGLINE = /^[\p{L}\p{N}](?:[\p{L}\p{N} .,’-]{0,88}[\p{L}\p{N}.])?$/u;
+// Addresses also land in scripts, manifests and request headers.
+const ORIGIN = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+$/, LINK = /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/[A-Za-z0-9._-]+)*$/;
 const COLOUR = /^#[0-9a-f]{6}$/i;
 
 /** The brand as brand.json's text states it, or an error naming the value that is wrong. */
@@ -28,6 +30,10 @@ export function read(text) {
     if (typeof brand[key] !== 'string' || !NAME.test(brand[key])) throw new Error(`brand.json: ${key} must be 1 to 30 letters, digits, spaces, dots or hyphens`);
   }
   if (!TAGLINE.test(brand.tagline)) throw new Error('brand.json: tagline must be 1 to 90 letters, digits, spaces, dots, commas, hyphens or ’');
+  for (const key of ['site', 'app']) {
+    if (!ORIGIN.test(brand[key])) throw new Error(`brand.json: ${key} must be an address such as https://example.com, without a slash at the end`);
+  }
+  if (!LINK.test(brand.source)) throw new Error('brand.json: source must be an https address');
   for (const key of ['theme_color', 'background_color']) {
     if (!COLOUR.test(brand[key])) throw new Error(`brand.json: ${key} must be a colour such as #000000`);
   }

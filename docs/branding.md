@@ -12,7 +12,7 @@ end up on public pages: no secrets.
 
 | File | What it is |
 | --- | --- |
-| `brand.json` | Name, short name (under a phone's Home Screen icon), tagline, app colours |
+| `brand.json` | Name, short name (under a phone's Home Screen icon), tagline, web addresses, app colours |
 | `logo.svg` | The browser-tab icon |
 | `mark.svg` | The small mark beside the name in the sidebar; only its shape counts, it takes the text colour |
 | `icon.svg`, `icon-192.png` | The installed app's icon, also on notifications and the connect page |
@@ -52,14 +52,26 @@ as a new program: people remove the old one themselves, and their data stays bec
 
 The bridge program (`tools/harness-bridge/`) says "the app" in what it prints and tells models.
 
+## Web addresses
+
+`brand.json` holds three: `site` (the product's website), `app` (where the app runs) and `source` (its published code).
+
+- An installation's own address is `V3_PUBLIC_ORIGIN`, the `public_origin` of `build-service.json`; `app` is used where
+  that is not set (`brand::public_origin()`). Change both in a move, and restart the containers: the browser worker reads
+  it once at start.
+- `brand::user_agent()` names the server to websites and providers it calls, with the name and `site`. Its connections
+  keep the old one until a restart.
+- The browser extension gets `app` and `site` when it is packed (`docs/browser-extension.md`, Renaming).
+
+`config/notifications/callbacks.json` (`allowed_hosts`) is a setting an administrator edits by hand.
+
 ## Not connected yet
 
 These still hold their own copy of the name or web address:
 
 - The file and page names of a production release (`build-service/production.py`).
-- Web addresses.
-- Source Control's repository description and build trigger names
-  (`abilities/Administrator/git_control/remote/provision.rs`).
+- The bridge program's `DEFAULT_URL`, its server while nothing is paired.
+- The Browser Control and Browser Extension abilities and `config/browser/browser-pages.json`.
 
 ## Names that stay in a rename
 

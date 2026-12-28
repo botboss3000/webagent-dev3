@@ -158,10 +158,7 @@ impl Settings {
     pub fn container() -> Self {
         Self {
             root: webagent_configuration::paths::runtime().join("worker/browser"),
-            origin: std::env::var("V3_PUBLIC_ORIGIN")
-                .unwrap_or_else(|_| "https://dev.webagent.live".into())
-                .trim_end_matches('/')
-                .to_owned(),
+            origin: webagent_configuration::brand::public_origin(),
             host: std::env::var_os("V3_BROWSER_HOST").map(PathBuf::from),
             sandbox: std::env::var_os("V3_BROWSER_SANDBOX").is_some_and(|value| value == "1"),
         }

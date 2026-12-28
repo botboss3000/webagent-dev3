@@ -48,7 +48,6 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
     webagent_abilities::argument_type!("cf_storage_delete", StorageDeleteArgs),
 ];
 
-const USER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
 /// The largest response body read from Cloudflare.
 const MAX_BODY: usize = 8 * 1024 * 1024;
 /// The state cache key prefix, in the caller's own store.
@@ -1667,7 +1666,7 @@ fn client() -> Result<&'static reqwest::Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(10))
         .timeout(Duration::from_secs(30))
-        .user_agent(USER_AGENT)
+        .user_agent(webagent_configuration::brand::user_agent())
         .build()?;
     let _ = CLIENT.set(built);
     CLIENT

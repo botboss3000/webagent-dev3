@@ -148,7 +148,7 @@ through the broker's `ui_deploy` lane with no Rust build.
 `app_shell` reads the page file and inserts, right after `</title>`:
 
 - the canonical link, `og:url` and `og:image`, built from the server's public address
-  (`V3_PUBLIC_ORIGIN`, default `https://dev.webagent.live`), never from the request's Host
+  (`V3_PUBLIC_ORIGIN`, else the `app` address in `brand/brand.json`), never from the request's Host
   header; both pages canonicalize to `/` so search engines index the landing page;
 - the fixed `og:`/`twitter:` site name, title and image size tags;
 - the page's description as `<meta name="description">`, `og:description` and

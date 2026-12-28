@@ -10,6 +10,7 @@ edition = "2021"
 # through `AdministrationHost`, which the root implements. Routes stay in the root.
 [dependencies]
 webagent-boundary = { path = "../../../boundary" }
+webagent-configuration = { path = "../../configuration" }
 webagent-gate = { path = "../../../gate" }
 anyhow = "1"
 axum = "0.8"

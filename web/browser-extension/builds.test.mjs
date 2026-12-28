@@ -86,6 +86,16 @@ test('one line renames the packed files, and the message names the app relies on
   assert.equal(packed('icon-16.png', icon, 'Newname'), icon);
 });
 
+test('the packed manifests hold the brand\'s addresses', () => {
+  for (const file of ['manifest.chrome.json', 'manifest.firefox.json']) {
+    const text = new TextDecoder().decode(packed(file, new TextEncoder().encode(read(file)), 'Newname', {app: 'https://app.example.com', site: 'https://example.com'}));
+    const manifest = JSON.parse(text);
+    assert.equal(manifest.homepage_url, 'https://app.example.com');
+    assert.deepEqual(manifest.content_scripts[0].matches, ['https://app.example.com/*', 'https://example.com/*']);
+    assert.ok(!text.includes('webagent.live'), file);
+  }
+});
+
 test('every app site is linkable, off limits to the agent, and linked one at a time', () => {
   for (const file of ['manifest.chrome.json', 'manifest.firefox.json']) {
     const manifest = JSON.parse(read(file));

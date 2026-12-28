@@ -16,7 +16,6 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
 ];
 
 const MAX_BODY: usize = 512 * 1024;
-const USER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
 
 pub fn owns(name: &str) -> bool {
     matches!(name, "get_weather" | "maps_geocode")
@@ -53,7 +52,7 @@ fn client() -> Result<&'static reqwest::Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(15))
-        .user_agent(USER_AGENT)
+        .user_agent(webagent_configuration::brand::user_agent())
         .build()?;
     let _ = CLIENT.set(c);
     Ok(CLIENT.get().unwrap())

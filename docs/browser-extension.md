@@ -159,7 +159,9 @@ extension off until the person accepts the new permission, and each person links
 ## Renaming
 
 The packed name is the brand's name ([docs/branding.md](branding.md)); `builds.js` puts it in place of
-every `WebAgent` in the packed files, so the sources keep that word as a placeholder. The icons are
+every `WebAgent` in the packed files, and the addresses `app` and `site` in place of `https://dev.webagent.live` and
+`https://webagent.live`, so the sources keep those as placeholders. After an address change people must allow the new site
+once, and installed Firefox copies look for updates at the old address, so keep it answering. The icons are
 `brand/extension-icon-16/32/48/128.png`, exported from `extension-icon.svg`. The install and privacy pages take the
 name from there too. The store listings are edited separately. Each change needs a new version and a store review.
 

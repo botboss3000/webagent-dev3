@@ -169,7 +169,7 @@ impl Transport for Http {
             .request(reqwest::Method::from_bytes(request.method.as_bytes())?, url)
             .query(&request.query)
             .bearer_auth(token)
-            .header("user-agent", "WebAgent-Source-Control");
+            .header("user-agent", webagent_configuration::brand::user_agent());
         if request.provider == Provider::Github {
             req = req
                 .header("accept", "application/vnd.github+json")

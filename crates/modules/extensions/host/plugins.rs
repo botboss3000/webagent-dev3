@@ -23,7 +23,6 @@ const MAX_WATCH_PROMPT: usize = 16_000;
 const MAX_WATCH_SECONDS: u64 = 30 * 86_400;
 /// Largest provider reply returned to a plugin.
 const MAX_PROVIDER_BODY: usize = 1024 * 1024;
-const PROVIDER_AGENT: &str = "WebAgent-v3/1.0 (+https://webagent.live)";
 
 /// One tool call routed to a plugin. `ability` is its `Group/ability_id` folder.
 pub(crate) struct Call<'a> {
@@ -244,7 +243,7 @@ fn provider_client() -> Result<&'static reqwest::Client> {
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(std::time::Duration::from_secs(5))
         .timeout(std::time::Duration::from_secs(20))
-        .user_agent(PROVIDER_AGENT)
+        .user_agent(webagent_configuration::brand::user_agent())
         .build()?;
     Ok(CLIENT.get_or_init(|| client))
 }

@@ -8,12 +8,14 @@ const same = names => Object.fromEntries(names.map(name => [name, name]));
 // The logo files come from the top-level brand/ folder.
 const ICONS = Object.fromEntries([16, 32, 48, 128].map(size => [`icon-${size}.png`, `../shared-assets/brand/extension-icon-${size}.png`]));
 
-// The product name everywhere in the packed files. The sources say WebAgent as a placeholder,
-// replaced by the brand's name (docs/browser-extension.md, Renaming).
+// The product name and web addresses everywhere in the packed files. The sources hold WebAgent's as
+// placeholders, replaced by the brand's (docs/browser-extension.md, Renaming).
 export const NAME = brand.name;
-export function packed(source, bytes, name = NAME) {
-  if (name === 'WebAgent' || !/\.(js|json|html)$/.test(source)) return bytes;
-  return new TextEncoder().encode(new TextDecoder().decode(bytes).replaceAll('WebAgent', name));
+export function packed(source, bytes, name = NAME, {app, site} = brand) {
+  if (!/\.(js|json|html)$/.test(source)) return bytes;
+  const text = new TextDecoder().decode(bytes);
+  const made = text.replace(/https:\/\/(dev\.)?webagent\.live/g, (_, dev) => dev ? app : site).replaceAll('WebAgent', () => name);
+  return made === text ? bytes : new TextEncoder().encode(made);
 }
 
 export const BUILDS = {

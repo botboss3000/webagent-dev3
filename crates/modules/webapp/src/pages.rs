@@ -189,10 +189,7 @@ pub fn discover(web: &Path, administrator: bool) -> Result<Value, String> {
 
 /// Absolute origin for canonical/Open Graph URLs; never taken from the request Host header.
 pub fn public_origin() -> String {
-    std::env::var("V3_PUBLIC_ORIGIN")
-        .unwrap_or_else(|_| "https://dev.webagent.live".into())
-        .trim_end_matches('/')
-        .to_owned()
+    webagent_configuration::brand::public_origin()
 }
 
 fn escape(value: &str) -> String {
@@ -212,7 +209,7 @@ pub fn seo_head(origin: &str, description: Option<&str>, site_description: Optio
     let app = webagent_configuration::brand::name();
     let mut organization = json!({"@context": "https://schema.org", "@type": "Organization",
         "name": app, "url": home, "logo": format!("{origin}/web/app-icon.svg"),
-        "sameAs": ["https://github.com/botboss3000/webagent"]});
+        "sameAs": [webagent_configuration::brand::source()]});
     if let Some(site_description) = site_description {
         organization["description"] = json!(site_description);
     }

@@ -35,7 +35,8 @@ test('a name is replaced only as a whole word', () => {
 });
 
 test('a value that could break a page is refused', () => {
-  for (const wrong of [{name: ''}, {name: "It's"}, {short_name: '<b>'}, {tagline: 'a "quote"'}, {theme_color: 'red'}]) {
+  for (const wrong of [{name: ''}, {name: "It's"}, {short_name: '<b>'}, {tagline: 'a "quote"'}, {theme_color: 'red'},
+    {site: 'http://example.com'}, {app: 'https://example.com/'}, {app: 'https://example.com"'}, {source: 'example.com/code'}]) {
     assert.throws(() => read(JSON.stringify({...brand, ...wrong})), /brand\.json/, JSON.stringify(wrong));
   }
   assert.ok(manifest('{"id":"/app"}', brand).startsWith('{\n  "id": "/app"'));

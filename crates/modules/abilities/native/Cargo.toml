@@ -10,6 +10,7 @@ edition = "2021"
 [dependencies]
 webagent-gate = { path = "../../../gate" }
 webagent-boundary = { path = "../../../boundary" }
+webagent-configuration = { path = "../../configuration" }
 anyhow = "1"
 chrono = "0.4"
 chrono-tz = "0.10"
