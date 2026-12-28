@@ -62,12 +62,16 @@ need no doc edit.
   not do. Quote the page's line and the code line that contradicts it. The same goes for a new
   back-end area (storage, limits, recovery, access, tools, broker behaviour) that no page under
   `docs/` describes; name what you searched for.
-- **A follow-up** (harm `none`): a page that is only incomplete or has a dead pointer, and any fault
-  that was there before this change.
+- **A follow-up** (harm `none`): a page that is only incomplete or has a dead pointer, and outdated text
+  that was there before this change. Look for it in the sections about the parts being changed, not in
+  the whole page. Text that repeats itself or tells history a reader does not need may go in the same
+  finding. The broker checks page size and names that no longer exist.
 - **No finding**: wording and style, interface-only changes no page describes (still check their
   components, below), a page the builder says is released separately, and a section marked `Planned` or `In progress`.
 
-Report all docs faults of one change in one finding, with the sentence to correct in each page.
+Report the faults that hold the release in one finding, with the sentence to correct in each page.
+Report follow-ups in one finding per page, its required change starting with the page
+(`In docs/x.md, …`): the broker files each as an issue and sends it to the builder.
 
 ## Checking the components
 

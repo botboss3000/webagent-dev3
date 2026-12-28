@@ -57,7 +57,7 @@ Work in this order.
 3. Read the guides the message lists. Read the whole diff of every changed file, then the finished file where the diff alone does not show the logic. Search for every caller, route, setting, stored record, test and page that uses what changed.
 4. Try to make each of your three ways happen. Then try the worst input, an error or restart halfway, two at once, and who may call it.
 5. Check each request: does the change do all of it, and nothing the user would object to?
-6. Check the docs the message lists against the finished code. A page this change makes false, or a new back-end area no page describes, holds the release; an incomplete page does not (skill, "Checking the docs").
+6. Check the docs the message lists against the finished code. A page this change makes false, or a new back-end area no page describes, holds the release. An incomplete page, or text that was outdated before this change in the sections about what it touches, is a follow-up: one finding per page (skill, "Checking the docs").
 7. Before you report a fault, argue against it. Look for the guard, test, request or recorded decision that makes it harmless or intended. Report it only if it survives.
 
 Proven or suspected. A fault is "proven" only when you can write numbered steps, each with file and line, from something a person or a caller can really do to the damage. Anything less is "suspected". Try to prove or rule out a suspicion before you report it.

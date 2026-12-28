@@ -228,7 +228,8 @@ case-insensitive) or text overlap (token Jaccard similarity at or above `MATCH_S
 
 - An exact signature match on a live row (`open` or `in_progress`) is the same failure,
   whatever the title: `submit` appends an occurrence there and returns `created: false` with
-  that entry. A filer who really disagrees passes `confirm_new: true`; the separate row is
+  that entry. The build audit's own filings then add their text there as a comment (`submit_feedback` in
+  `audit_watch.rs`). A filer who really disagrees passes `confirm_new: true`; the separate row is
   then filed with a `suggested` link to the row it duplicated, at score 1.0.
 - **When a report matches a fixed entry.** An exact signature match on a fixed row (`resolved`
   or `unverified`), with no live match, files a row of its own: its body ends "Looks like #N,

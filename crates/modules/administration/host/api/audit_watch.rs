@@ -589,13 +589,7 @@ async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
             .ok_or_else(|| anyhow::anyhow!("No Issue is numbered {entry}"))?;
         entry
     } else {
-        let filed = tracker
-            .submit(&args, "", user)
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("Audit feedback Issue was not filed"))?;
-        filed["entry"]
-            .as_i64()
-            .ok_or_else(|| anyhow::anyhow!("Filed Issue returned no entry number"))?
+        submit_feedback(&tracker, &args, user).await?
     };
     webagent_administration_host::dashboard::audit(
         &Host(app),
@@ -604,6 +598,28 @@ async fn file_feedback(app: &App, item: &Value) -> anyhow::Result<()> {
     .await
     .map_err(|error| anyhow::anyhow!(error.1))?;
     Ok(())
+}
+
+/// Submits one feedback Issue and returns its entry number. A request that matches an open Issue
+/// by its signature adds no text there, so what it asks for is added as a comment.
+async fn submit_feedback(
+    tracker: &webagent_issue_reporting::Issues,
+    args: &webagent_issue_reporting::WriteArgs,
+    user: &str,
+) -> anyhow::Result<i64> {
+    let filed = tracker
+        .submit(args, "", user)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("Audit feedback Issue was not filed"))?;
+    let entry = filed["entry"]
+        .as_i64()
+        .ok_or_else(|| anyhow::anyhow!("Filed Issue returned no entry number"))?;
+    if filed["created"] == false {
+        if let Some(text) = args.symptom.as_deref().filter(|text| !text.is_empty()) {
+            tracker.comment(entry, text, user).await?;
+        }
+    }
+    Ok(entry)
 }
 
 /// Delivers one open audit card into its builder chat as a server-built `audit_card`
@@ -1222,6 +1238,36 @@ fn model_family(model: &str) -> String {
         .next()
         .unwrap_or(short)
         .to_lowercase()
+}
+
+#[cfg(test)]
+mod feedback_tests {
+    use super::submit_feedback;
+    use serde_json::json;
+    use webagent_issue_reporting::{Issues, WriteArgs};
+
+    #[tokio::test]
+    async fn later_remarks_on_a_docs_page_join_its_open_issue() {
+        let folder = tempfile::tempdir().unwrap();
+        let tracker = Issues::open(folder.path()).await.unwrap();
+        let request = |symptom: &str| -> WriteArgs {
+            serde_json::from_value(json!({
+                "action": "submit", "kind": "bug", "feature": "docs", "priority": "low",
+                "title": "Docs page needs a correction: docs/a.md", "symptom": symptom,
+                "evidence": "Audit aud-1", "error_signature": "docs-page:docs/a.md",
+            }))
+            .unwrap()
+        };
+        let first = submit_feedback(&tracker, &request("name the limit"), "admin")
+            .await
+            .unwrap();
+        let second = submit_feedback(&tracker, &request("say minutes"), "admin")
+            .await
+            .unwrap();
+        assert_eq!(first, second);
+        let entry = tracker.get(first).await.unwrap().unwrap().to_string();
+        assert!(entry.contains("name the limit") && entry.contains("say minutes"));
+    }
 }
 
 #[cfg(test)]

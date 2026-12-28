@@ -86,7 +86,12 @@ or event text. Guidance left describing the old behaviour is a defect of that ch
 - A docs page says what a feature does, why, its limits and, in a last section "Where the code is",
   one bullet per file with its path and function names. Leave out line numbers, pasted code beyond a
   short example, and history (which release or task changed what). Edit a page only when a reader
-  would act wrongly without the edit. New
+  would act wrongly without the edit.
+- Keep every docs page as short as it can be and still be right, whatever its size: say each thing
+  once, in plain short sentences, and cut outdated or repeated text where you edit. Aim to stay under
+  30 KB (about 7,500 tokens); split a larger page by topic. After a release the build auditor may
+  send you small docs corrections with issue numbers: make them in one docs-only release, then close
+  the issues (`docs/build-audit.md` "Small docs corrections"). New
   bugs, improvements and friction go to the Issue tracker (`issue_write`, skill
   `issue_reporting`), not to new files under `docs/improvements/`. That folder is a
   legacy backlog the tracker replaced; when a task moves one of its topics into the
