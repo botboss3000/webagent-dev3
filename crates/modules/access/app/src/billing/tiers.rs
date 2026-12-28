@@ -5,7 +5,6 @@ use super::wire::{Group, Unanswered, Wire};
 use super::{until, Backoff, Context};
 use crate::access::billing::wire::{self as lines, Answer};
 use crate::access::billing_link::Reported;
-use crate::access::billing_store as stored;
 use crate::store::StoreRootExt;
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -158,7 +157,7 @@ pub(super) async fn send(context: Context, wire: Arc<Wire>) {
 
 /// Sends the oldest stored change and forgets it once billing has it. `None`: none waits.
 async fn send_change(context: &Context, wire: &Wire) -> Result<Option<Verdict>> {
-    let Some(change) = stored::next_change(context.pool()).await? else {
+    let Some(change) = webagent_accounts::next_tier_change(context.accounts()).await? else {
         return Ok(None);
     };
     let fields = json!({"change":change.change,"user":change.user_id,"tier":change.tier,
@@ -181,7 +180,7 @@ async fn send_change(context: &Context, wire: &Wire) -> Result<Option<Verdict>> 
                 .await;
         }
     }
-    stored::forget_change(context.pool(), change.change).await?;
+    webagent_accounts::forget_tier_change(context.accounts(), change.change).await?;
     Ok(Some(verdict))
 }
 

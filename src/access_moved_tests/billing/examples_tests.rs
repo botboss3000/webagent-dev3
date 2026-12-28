@@ -235,7 +235,7 @@ impl World {
         sqlx::query(
             "UPDATE billing_link SET billing_id=?1,first_connected_at=CASE WHEN ?1 IS NULL
                 THEN NULL ELSE 1 END,state=?2,charging_since=?3,prices_revision=?4,read_seq=?5,
-                read_call_id=?6,newest_change=?7,check_reason=NULL,check_needed_at=NULL,
+                read_call_id=?6,check_reason=NULL,check_needed_at=NULL,
                 clock_floor=NULL,alerted=0,offers=NULL,lost_at=NULL",
         )
         .bind(confirmed["billing_id"].as_str())
@@ -247,10 +247,15 @@ impl World {
         .bind(confirmed["prices_revision"].as_i64().unwrap_or(0))
         .bind(confirmed["seq"].as_i64().unwrap_or(0))
         .bind(confirmed["call_id"].as_str())
-        .bind(hello["newest_change"].as_i64())
         .execute(self.pool())
         .await
         .unwrap();
+        sqlx::query("UPDATE tier_change_counter SET newest=?,kept=?")
+            .bind(hello["newest_change"].as_i64())
+            .bind(confirmed["billing_id"].is_string())
+            .execute(self.pool())
+            .await
+            .unwrap();
     }
 
     /// Sends what a page asks for and checks the line, billing's `reply` and what the page gets:

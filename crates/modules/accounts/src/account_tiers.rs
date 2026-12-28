@@ -1,17 +1,33 @@
 //! The one owner of `account_tiers`: the plain index of accounts above Free (ids, tier ids and
 //! times only, never a decrypted record). Access decides which accounts belong in it. The
-//! numbered tier changes for the billing service are written here too, because only this crate
-//! can write in an account's transaction; Access creates their table (`billing_link::schema`).
+//! numbered tier changes for the billing service are kept here too, with their counter, because
+//! they are written in the account's transaction. What else belongs to billing is Access's.
 use crate::{access_records::AccountTransaction, RecordCodec, Repository};
 use anyhow::Result;
-use sqlx::SqlitePool;
+use sqlx::{Row, SqliteConnection, SqlitePool};
 
-/// Also created on first use, for a store whose start did not run [`ensure_tier_index`].
+/// Also created on first use, for a store whose start did not run [`ensure_tier_tables`].
 const SCHEMA: &str = "CREATE TABLE IF NOT EXISTS account_tiers(user_id TEXT PRIMARY KEY,tier_id TEXT NOT NULL,admin_tier TEXT NOT NULL,grant_until INTEGER,paid_until INTEGER,paid_tier TEXT,since INTEGER) WITHOUT ROWID";
 
-/// Creates the index, and adds the columns an older release's table does not have. Safe when the
-/// API and loop processes start together: the check and the change are one write transaction.
-pub async fn ensure_tier_index(pool: &SqlitePool) -> Result<()> {
+/// The tier changes waiting for billing, and the one row that numbers them: `newest` always
+/// rises, and only while `kept` is set is a change itself kept.
+const CHANGES: &str = "CREATE TABLE IF NOT EXISTS tier_changes(
+        change INTEGER PRIMARY KEY, user_id TEXT NOT NULL, tier TEXT NOT NULL,
+        source TEXT NOT NULL, grant_until INTEGER, paid_until INTEGER,
+        since INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS tier_change_counter(
+        id INTEGER PRIMARY KEY CHECK(id=1), newest INTEGER NOT NULL DEFAULT 0,
+        kept INTEGER NOT NULL DEFAULT 0);
+    INSERT OR IGNORE INTO tier_change_counter(id) VALUES(1);";
+
+/// How long a change waits for billing.
+const CHANGES_KEPT: i64 = 400 * 86_400;
+
+/// Creates the index, the tier changes and their counter, and adds the columns an older release's
+/// index does not have. `newest` and `kept` are what an earlier release stored with billing's
+/// connection: the counter never falls below that number, and keeping is never switched off by
+/// it. Safe when the API and loop processes start together: all of it is one write transaction.
+pub async fn ensure_tier_tables(pool: &SqlitePool, newest: i64, kept: bool) -> Result<()> {
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query(SCHEMA).execute(&mut *tx).await?;
     let columns: Vec<String> =
@@ -32,7 +48,87 @@ pub async fn ensure_tier_index(pool: &SqlitePool) -> Result<()> {
             sqlx::query(add).execute(&mut *tx).await?;
         }
     }
+    sqlx::raw_sql(CHANGES).execute(&mut *tx).await?;
+    sqlx::query("UPDATE tier_change_counter SET newest=max(newest,?),kept=max(kept,?) WHERE id=1")
+        .bind(newest)
+        .bind(kept)
+        .execute(&mut *tx)
+        .await?;
     Ok(tx.commit().await?)
+}
+
+/// From now on tier changes are kept for billing. Called before billing's first connection is
+/// stored: a stop in between only keeps changes nobody asks for, the other order could lose one.
+/// Also drops the changes that waited too long at `now`.
+pub async fn keep_tier_changes(pool: &SqlitePool, now: i64) -> Result<()> {
+    sqlx::query("UPDATE tier_change_counter SET kept=1 WHERE id=1 AND kept=0")
+        .execute(pool)
+        .await?;
+    forget_late(&mut *pool.acquire().await?, now).await
+}
+
+async fn forget_late(db: &mut SqliteConnection, now: i64) -> Result<()> {
+    sqlx::query("DELETE FROM tier_changes WHERE since<?")
+        .bind(now - CHANGES_KEPT)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// The number of the newest tier change, kept or not.
+pub async fn newest_tier_change(pool: &SqlitePool) -> Result<i64> {
+    Ok(
+        sqlx::query_scalar("SELECT newest FROM tier_change_counter WHERE id=1")
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// One tier change billing has not confirmed. Times are Unix seconds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WaitingChange {
+    pub change: i64,
+    pub user_id: String,
+    pub tier: String,
+    pub source: String,
+    pub grant_until: Option<i64>,
+    pub paid_until: Option<i64>,
+    pub since: i64,
+}
+
+/// The oldest tier change that waits for billing.
+pub async fn next_tier_change(pool: &SqlitePool) -> Result<Option<WaitingChange>> {
+    let row = sqlx::query("SELECT * FROM tier_changes ORDER BY change LIMIT 1")
+        .fetch_optional(pool)
+        .await?;
+    row.map(|row| {
+        Ok(WaitingChange {
+            change: row.try_get("change")?,
+            user_id: row.try_get("user_id")?,
+            tier: row.try_get("tier")?,
+            source: row.try_get("source")?,
+            grant_until: row.try_get("grant_until")?,
+            paid_until: row.try_get("paid_until")?,
+            since: row.try_get("since")?,
+        })
+    })
+    .transpose()
+}
+
+/// How many tier changes wait for billing.
+pub async fn waiting_tier_changes(pool: &SqlitePool) -> Result<i64> {
+    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM tier_changes")
+        .fetch_one(pool)
+        .await?)
+}
+
+/// Billing is done with `change`.
+pub async fn forget_tier_change(pool: &SqlitePool, change: i64) -> Result<()> {
+    sqlx::query("DELETE FROM tier_changes WHERE change=?")
+        .bind(change)
+        .execute(pool)
+        .await?;
+    Ok(())
 }
 
 /// One row of the plain `account_tiers` index: an account above Free and where it comes from.
@@ -132,13 +228,12 @@ impl<C: RecordCodec> Repository<'_, C> {
         changes: &[TierChange],
     ) -> Result<()> {
         for change in changes {
-            let (number, connected): (i64, bool) = sqlx::query_as(
-                "UPDATE billing_link SET newest_change=newest_change+1 WHERE id=1
-                RETURNING newest_change,first_connected_at IS NOT NULL",
+            let (number, kept): (i64, bool) = sqlx::query_as(
+                "UPDATE tier_change_counter SET newest=newest+1 WHERE id=1 RETURNING newest,kept",
             )
             .fetch_one(&mut *tx.0)
             .await?;
-            if connected {
+            if kept {
                 sqlx::query("INSERT INTO tier_changes(change,user_id,tier,source,grant_until,paid_until,since) VALUES(?,?,?,?,?,?,?)")
                     .bind(number)
                     .bind(user_id)
@@ -169,7 +264,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         ))
         .fetch_all(&mut *tx)
         .await?;
-        let newest = sqlx::query_scalar("SELECT newest_change FROM billing_link WHERE id=1")
+        let newest = sqlx::query_scalar("SELECT newest FROM tier_change_counter WHERE id=1")
             .fetch_one(&mut *tx)
             .await?;
         Ok((rows.into_iter().map(from_stored).collect(), newest))

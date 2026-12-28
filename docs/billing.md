@@ -97,16 +97,17 @@ and the ends still in force. Everything not above Free is `free` with `none`.
 
 | Table (`app.db`, plain columns) | Holds |
 | --- | --- |
-| `billing_link` | The one row above, the last change number and what is for sale (`offers`, asked by `can_buy`) |
+| `billing_link` | The one row above and what is for sale (`offers`, asked by `can_buy`) |
 | `billing_purchases_blocked` | The accounts whose last plan summary says that buying is paused; `can_buy` is false for them |
 | `billing_catalog_access` | Billing's switch per account: allowed, or `no_balance` / `used_up` |
-| `tier_changes` | Numbered changes waiting for billing. The number always rises; a row is written only once billing was connected before, and goes after 400 days (`prune_feed`) |
+| `tier_changes` | Numbered changes waiting for billing. A greeting drops those that waited 400 days |
+| `tier_change_counter` | One row: the last change number, which always rises, and whether changes are kept. Billing's first greeting switches keeping on before it stores the connection, so that no change is missed |
 | `billing_applied` | References of notices and alerts already stored, so that a repeat adds no second one. Kept 400 days |
 | `account_tiers` | Accounts above Free with their grants and `since` (empty: not known) |
 
 `billing_link::schema` creates them at each start of the API and the loop, before the first access read.
-Only the Accounts crate can write in an account's transaction, so the writes of `tier_changes` and `account_tiers`
-are in `crates/modules/accounts/src/account_tiers.rs`.
+The tier index, the tier changes and their counter belong to the account records: they are written in the account's
+transaction, and only by `crates/modules/accounts/src/account_tiers.rs`.
 
 `reconcile_account_tiers` brings `account_tiers` in line with the account records in one transaction
 (administrators made at installation and test accounts are not in it otherwise). One unreadable account

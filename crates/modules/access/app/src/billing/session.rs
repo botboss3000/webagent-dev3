@@ -136,6 +136,7 @@ async fn greet(
 ) -> Result<Option<End>> {
     let standing = stored::standing(context.pool()).await?;
     let (feed_id, newest_seq) = webagent_usage::catalog_calls::feed(context.pool()).await?;
+    let newest_change = webagent_accounts::newest_tier_change(context.accounts()).await?;
     let confirmed = standing.billing_id.as_ref().map(|billing_id| {
         json!({"billing_id":billing_id,"seq":standing.link.read_seq,"call_id":standing.read_call_id,
             "prices_revision":standing.prices_revision,"charging_since":standing.charging_since})
@@ -145,7 +146,7 @@ async fn greet(
         id,
         "hello",
         json!({"protocol":VERSION,"app_version":context.version,"feed_id":feed_id,
-            "newest_seq":newest_seq,"newest_change":standing.newest_change,"confirmed":confirmed}),
+            "newest_seq":newest_seq,"newest_change":newest_change,"confirmed":confirmed}),
     );
     wire.send(line.ok_or_else(|| anyhow!("greeting too long"))?);
     let line = tokio::select! {
@@ -184,7 +185,14 @@ async fn accept(context: &Context, answer: &Answer) -> Result<()> {
         .ok_or_else(|| anyhow!("the greeting names no billing_id"))?;
     let heard = messages::heard("hello", answer)
         .map_err(|_| anyhow!("the answer to the greeting is incomplete"))?;
-    stored::greeted(context.pool(), billing_id, &heard, context.now()).await
+    stored::greeted(
+        context.pool(),
+        context.accounts(),
+        billing_id,
+        &heard,
+        context.now(),
+    )
+    .await
 }
 
 /// An error code as it may be logged: billing's own words never are.

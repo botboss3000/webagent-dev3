@@ -200,7 +200,10 @@ mod access_records;
 pub use access_records::{
     AccessMutation, AccountTransaction, InitialAccess, PaidGrant, TierSources,
 };
-pub use account_tiers::{ensure_tier_index, TierChange, TierRow};
+pub use account_tiers::{
+    ensure_tier_tables, forget_tier_change, keep_tier_changes, newest_tier_change,
+    next_tier_change, waiting_tier_changes, TierChange, TierRow, WaitingChange,
+};
 
 pub mod api;
 pub mod email;

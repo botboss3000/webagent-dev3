@@ -6007,7 +6007,7 @@ async fn an_older_tier_index_gets_its_new_columns_and_keeps_its_rows() {
         .unwrap();
     // The second run finds nothing left to add.
     for _ in 0..2 {
-        crate::ensure_tier_index(&f.pool).await.unwrap();
+        crate::ensure_tier_tables(&f.pool, 0, false).await.unwrap();
     }
     let expected = TierRow {
         paid_tier: None,
@@ -6028,6 +6028,95 @@ async fn an_older_tier_index_gets_its_new_columns_and_keeps_its_rows() {
         (written.tier_id.as_str(), written.grant_until),
         ("max", None)
     );
+}
+
+/// Notes one change of `member` to `tier` at `since`, in a transaction of its own.
+async fn note_change(f: &Fixture, tier: &str, since: u64, commit: bool) {
+    let r = f.repo();
+    let mut tx = r.begin().await.unwrap();
+    let change = TierChange {
+        tier: tier.to_owned(),
+        source: "grant",
+        grant_until: Some(since + 10),
+        paid_until: None,
+        since,
+    };
+    r.note_tier_changes_in(&mut tx, "member", &[change])
+        .await
+        .unwrap();
+    if commit {
+        tx.commit().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn tier_changes_are_numbered_always_and_kept_only_for_billing() {
+    let f = Fixture::new().await;
+    crate::ensure_tier_tables(&f.pool, 0, false).await.unwrap();
+    note_change(&f, "pro", 1_000, true).await;
+    note_change(&f, "max", 1_001, false).await;
+    assert_eq!(crate::newest_tier_change(&f.pool).await.unwrap(), 1);
+    assert_eq!(crate::waiting_tier_changes(&f.pool).await.unwrap(), 0);
+    crate::keep_tier_changes(&f.pool, 1_002).await.unwrap();
+    for (tier, since) in [("max", 1_003), ("free", 1_004)] {
+        note_change(&f, tier, since, true).await;
+    }
+    // A row and its number are read together; one rolled back leaves neither.
+    note_change(&f, "pro", 1_005, false).await;
+    assert_eq!(f.repo().tier_rows_and_change().await.unwrap().1, 3);
+    assert_eq!(crate::waiting_tier_changes(&f.pool).await.unwrap(), 2);
+    let first = crate::next_tier_change(&f.pool).await.unwrap().unwrap();
+    assert_eq!(
+        first,
+        crate::WaitingChange {
+            change: 2,
+            user_id: "member".to_owned(),
+            tier: "max".to_owned(),
+            source: "grant".to_owned(),
+            grant_until: Some(1_013),
+            paid_until: None,
+            since: 1_003,
+        }
+    );
+    crate::forget_tier_change(&f.pool, 2).await.unwrap();
+    // The next greeting after 400 days drops what waited longer, and only that.
+    let kept = 400 * 86_400;
+    for (now, left) in [(1_004 + kept, 1), (1_005 + kept, 0)] {
+        crate::keep_tier_changes(&f.pool, now).await.unwrap();
+        assert_eq!(crate::waiting_tier_changes(&f.pool).await.unwrap(), left);
+    }
+    assert_eq!(crate::newest_tier_change(&f.pool).await.unwrap(), 3);
+}
+
+#[tokio::test]
+async fn the_change_counter_goes_on_from_an_earlier_release() {
+    let f = Fixture::new().await;
+    // An earlier release's table with a change that still waits.
+    sqlx::raw_sql(
+        "CREATE TABLE tier_changes(change INTEGER PRIMARY KEY, user_id TEXT NOT NULL,
+            tier TEXT NOT NULL, source TEXT NOT NULL, grant_until INTEGER, paid_until INTEGER,
+            since INTEGER NOT NULL);
+        INSERT INTO tier_changes VALUES(7,'member','pro','grant',NULL,NULL,1000);",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    crate::ensure_tier_tables(&f.pool, 7, true).await.unwrap();
+    note_change(&f, "max", 1_001, true).await;
+    // A later start brings the old number again, and one after a time on the earlier release a
+    // higher one. The counter never falls, and keeping is not switched off.
+    for (given, newest) in [(7, 8), (0, 8), (12, 12)] {
+        crate::ensure_tier_tables(&f.pool, given, false)
+            .await
+            .unwrap();
+        assert_eq!(crate::newest_tier_change(&f.pool).await.unwrap(), newest);
+    }
+    note_change(&f, "free", 1_002, true).await;
+    let numbers: Vec<i64> = sqlx::query_scalar("SELECT change FROM tier_changes ORDER BY change")
+        .fetch_all(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(numbers, [7, 8, 13]);
 }
 
 #[tokio::test]

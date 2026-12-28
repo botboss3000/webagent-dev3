@@ -12,8 +12,11 @@ use sqlx::{sqlite::SqliteRow, Row, SqlitePool};
 use webagent_accounts::TierChange;
 use webagent_configuration::designer::AGENT as DESIGNER;
 
-/// Creates the billing tables with the one `billing_link` row, and brings the plain tier index
-/// (Accounts) up to its present columns. Runs before the first access read in each process.
+/// Creates the billing tables with the one `billing_link` row, and the tier index and tier
+/// changes beside the accounts. Runs before the first access read in each process.
+///
+/// `newest_change` is the number an earlier release counted with; only the counter beside the
+/// accounts goes on from there.
 pub async fn schema(pool: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS billing_link(
@@ -35,10 +38,6 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
             user_id TEXT PRIMARY KEY, allowed INTEGER NOT NULL, reason TEXT NOT NULL,
             updated_at INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS billing_purchases_blocked(user_id TEXT PRIMARY KEY);
-        CREATE TABLE IF NOT EXISTS tier_changes(
-            change INTEGER PRIMARY KEY, user_id TEXT NOT NULL, tier TEXT NOT NULL,
-            source TEXT NOT NULL, grant_until INTEGER, paid_until INTEGER,
-            since INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS billing_applied(
             reference TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT NOT NULL,
             digest TEXT NOT NULL, applied_at INTEGER NOT NULL) WITHOUT ROWID;
@@ -46,7 +45,12 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
-    webagent_accounts::ensure_tier_index(pool).await
+    let (newest, connected): (i64, bool) = sqlx::query_as(
+        "SELECT newest_change,first_connected_at IS NOT NULL FROM billing_link WHERE id=1",
+    )
+    .fetch_one(pool)
+    .await?;
+    webagent_accounts::ensure_tier_tables(pool, newest, connected).await
 }
 
 /// Why a payer's agents may not start a catalog call.

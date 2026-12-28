@@ -571,10 +571,7 @@ fn plus(until: u64, reference: &str) -> PaidSource {
 }
 
 async fn newest_change(f: &Fixture) -> i64 {
-    sqlx::query_scalar("SELECT newest_change FROM billing_link")
-        .fetch_one(&f.app)
-        .await
-        .unwrap()
+    webagent_accounts::newest_tier_change(&f.app).await.unwrap()
 }
 
 async fn written(f: &Fixture) -> (i64, i64, Value) {
@@ -589,7 +586,9 @@ async fn written(f: &Fixture) -> (i64, i64, Value) {
 #[tokio::test]
 async fn ended_grants_are_changes_of_their_own_with_their_own_ends_and_only_once() {
     let f = store("free").await;
-    set_link(&f, "first_connected_at=1").await;
+    webagent_accounts::keep_tier_changes(&f.app, 0)
+        .await
+        .unwrap();
     let start = unix_now();
     let (first, second) = (start + 1_000, start + 2_000);
     let repo = f.repo();
@@ -634,7 +633,9 @@ async fn ended_grants_are_changes_of_their_own_with_their_own_ends_and_only_once
 #[tokio::test]
 async fn a_change_over_an_ended_grant_notes_the_end_first() {
     let f = store("free").await;
-    set_link(&f, "first_connected_at=1").await;
+    webagent_accounts::keep_tier_changes(&f.app, 0)
+        .await
+        .unwrap();
     let repo = f.repo();
     let end = unix_now() + 1_000;
     repo.apply_paid_grant("alice", &plus(end, "g1"), unix_now())

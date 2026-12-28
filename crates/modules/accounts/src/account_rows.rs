@@ -301,9 +301,11 @@ mod tests {
         "REPLACE INTO ",
     ];
     /// Account tables and the one file allowed to write each outside tests.
-    const OWNERS: [(&str, &str); 7] = [
+    const OWNERS: [(&str, &str); 9] = [
         ("user_accounts", "account_rows.rs"),
         ("account_tiers", "account_tiers.rs"),
+        ("tier_changes", "account_tiers.rs"),
+        ("tier_change_counter", "account_tiers.rs"),
         ("account_tokens", "account_tokens.rs"),
         ("account_factors", "account_factors.rs"),
         ("account_passkeys", "account_passkeys.rs"),
@@ -312,7 +314,7 @@ mod tests {
     ];
 
     /// Tables that hold account records. No code outside this crate names one, except [`OUTSIDE`].
-    const TABLES: [&str; 13] = [
+    const TABLES: [&str; 15] = [
         "user_accounts",
         "user_profiles",
         "account_instance",
@@ -325,6 +327,8 @@ mod tests {
         "guest_creation_days",
         "guest_details",
         "account_tiers",
+        "tier_changes",
+        "tier_change_counter",
         "push_device",
     ];
     /// Account records reached through the generic document store or the audit log.

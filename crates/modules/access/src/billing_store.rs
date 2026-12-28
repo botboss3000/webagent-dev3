@@ -17,7 +17,6 @@ pub struct Standing {
     pub billing_id: Option<String>,
     pub charging_since: Option<i64>,
     pub prices_revision: i64,
-    pub newest_change: i64,
     pub read_call_id: Option<String>,
     /// Administrators were told about the clock that runs now.
     pub alerted: bool,
@@ -33,7 +32,6 @@ async fn standing_in(db: &mut SqliteConnection) -> Result<Standing> {
         billing_id: row.try_get("billing_id")?,
         charging_since: row.try_get("charging_since")?,
         prices_revision: row.try_get("prices_revision")?,
-        newest_change: row.try_get("newest_change")?,
         read_call_id: row.try_get("read_call_id")?,
         alerted: row.try_get::<i64, _>("alerted")? != 0,
     })
@@ -90,8 +88,16 @@ async fn floor(db: &mut SqliteConnection, link: &Link, now: i64) -> Result<i64> 
 }
 
 /// Stores the answer to the greeting. Another `billing_id` than before starts over: position 0
-/// and that answer's price revision.
-pub async fn greeted(pool: &SqlitePool, billing_id: &str, heard: &Heard, now: i64) -> Result<()> {
+/// and that answer's price revision. From the first greeting on, `accounts` (the pool that holds
+/// the account records) keeps tier changes; that is stored first.
+pub async fn greeted(
+    pool: &SqlitePool,
+    accounts: &SqlitePool,
+    billing_id: &str,
+    heard: &Heard,
+    now: i64,
+) -> Result<()> {
+    webagent_accounts::keep_tier_changes(accounts, now).await?;
     let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     let before = standing_in(&mut tx).await?;
     if before.billing_id.as_deref() != Some(billing_id) {
@@ -227,52 +233,6 @@ pub async fn set_alerted(db: &mut SqliteConnection, alerted: bool) -> Result<()>
     sqlx::query("UPDATE billing_link SET alerted=? WHERE id=1")
         .bind(alerted)
         .execute(db)
-        .await?;
-    Ok(())
-}
-
-/// One tier change billing has not confirmed.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Change {
-    pub change: i64,
-    pub user_id: String,
-    pub tier: String,
-    pub source: String,
-    pub grant_until: Option<i64>,
-    pub paid_until: Option<i64>,
-    pub since: i64,
-}
-
-/// The oldest tier change that waits for billing.
-pub async fn next_change(pool: &SqlitePool) -> Result<Option<Change>> {
-    let row = sqlx::query("SELECT * FROM tier_changes ORDER BY change LIMIT 1")
-        .fetch_optional(pool)
-        .await?;
-    row.map(|row| {
-        Ok(Change {
-            change: row.try_get("change")?,
-            user_id: row.try_get("user_id")?,
-            tier: row.try_get("tier")?,
-            source: row.try_get("source")?,
-            grant_until: row.try_get("grant_until")?,
-            paid_until: row.try_get("paid_until")?,
-            since: row.try_get("since")?,
-        })
-    })
-    .transpose()
-}
-
-/// How many tier changes wait for billing.
-pub async fn waiting_changes(pool: &SqlitePool) -> Result<i64> {
-    Ok(sqlx::query_scalar("SELECT COUNT(*) FROM tier_changes")
-        .fetch_one(pool)
-        .await?)
-}
-
-pub async fn forget_change(pool: &SqlitePool, change: i64) -> Result<()> {
-    sqlx::query("DELETE FROM tier_changes WHERE change=?")
-        .bind(change)
-        .execute(pool)
         .await?;
     Ok(())
 }

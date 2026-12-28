@@ -138,7 +138,7 @@ async fn overview(Extension(app): Extension<App>, Extension(identity): Extension
         // The start that counts is among the ones `paused` looks for.
         "paused":link.paused(hub.now(), clock_start),
         "unread_calls":unread,
-        "waiting_changes":stored::waiting_changes(pool).await?,
+        "waiting_changes":webagent_accounts::waiting_tier_changes(pool).await?,
         "service":service,
         "service_error":service_error,
     })))

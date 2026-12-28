@@ -770,8 +770,6 @@ pub async fn refusal(pool: &SqlitePool, access: &LiveAccess) -> Result<Option<St
 pub const FLUSH_SECONDS: i64 = 60;
 /// Usage rows are kept this long (seconds).
 const ROWS_KEPT: i64 = 35 * 86_400;
-/// Tier changes billing never confirmed are kept this long (seconds; docs/billing.md).
-const TIER_CHANGES_KEPT: i64 = 400 * 86_400;
 /// Days of owner day and month totals kept.
 const OWNER_TOTAL_DAYS: i64 = 400;
 
@@ -1385,7 +1383,7 @@ pub(crate) async fn flush_in(
 
 /// Retention (spec 8.6): a feed row goes after 35 days (only the dashboards read it); owner totals
 /// and agents' month totals after 400 days, agents' day totals after 35 days; a run's flush
-/// mark 35 days after its last flush; a tier change waiting for billing after 400 days.
+/// mark 35 days after its last flush.
 async fn prune_feed(tx: &mut Transaction<'_, Sqlite>, now: i64) -> Result<()> {
     sqlx::query("DELETE FROM usage_turns WHERE finished_at<?")
         .bind(now - ROWS_KEPT)
@@ -1404,10 +1402,6 @@ async fn prune_feed(tx: &mut Transaction<'_, Sqlite>, now: i64) -> Result<()> {
         .await?;
     sqlx::query("DELETE FROM usage_marks WHERE flushed_at<?")
         .bind(now - ROWS_KEPT)
-        .execute(&mut **tx)
-        .await?;
-    sqlx::query("DELETE FROM tier_changes WHERE since<?")
-        .bind(now - TIER_CHANGES_KEPT)
         .execute(&mut **tx)
         .await?;
     Ok(())
@@ -1951,12 +1945,6 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO tier_changes(change,user_id,tier,source,since) VALUES(1,'o','plus','grant',?),(2,'o','free','none',?)")
-            .bind(now - 401 * day)
-            .bind(now - 399 * day)
-            .execute(&pool)
-            .await
-            .unwrap();
         let mut tx = pool.begin().await.unwrap();
         prune_feed(&mut tx, now).await.unwrap();
         tx.commit().await.unwrap();
@@ -1965,11 +1953,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(left, vec![2, 3, 4]);
-        let waiting: Vec<i64> = sqlx::query_scalar("SELECT change FROM tier_changes")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-        assert_eq!(waiting, vec![2]);
         let days: Vec<i64> =
             sqlx::query_scalar("SELECT number FROM usage_owner WHERE period='day' ORDER BY number")
                 .fetch_all(&pool)
