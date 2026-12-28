@@ -4573,7 +4573,9 @@ only B's own change on top of A, and B's checks run on A plus B.
   (`_release_wants_slot`). B joins a merged build only when A heads it.
 - **Release alone.** `build_work action=stack_alone` (`buildctl stack-alone B`, B's owner) answers yes: B's release stops
   waiting, its candidate holds only B's changes on current source and the release runs its full test gate on them; the
-  next housekeeping pass moves B's draft onto published source. No answer means B starts after A's release.
+  next housekeeping pass moves B's draft onto published source. An administrator can answer for the owner from the
+  Builds page (`stack_alone` with `task_key` and a `reason`, named in B's note); a waiting job's dashboard view carries
+  `waiting_on_base` and `task_key` for that button. No answer means B starts after A's release.
 
 ## Docs never claim or block
 

@@ -10041,6 +10041,13 @@ class Broker:
             return "ended"
         if parent.get("status") == "complete":
             return "released"
+        # A released task stays "closed" (its ownership record completes, not the work item): its latest release job
+        # completed, or an operator adopted it, so its source is live and B no longer waits.
+        release_job = self.jobs.get(parent.get("job_id") or "") or {}
+        if parent.get("status") == "closed" and (
+                (release_job.get("status") == "completed" and release_job.get("operation") in RELEASE_OPERATIONS)
+                or self.scheduler.adopted_release(parent)):
+            return "released"
         if parent.get("status") == "closed" and self.scheduler.failed_release(parent):
             grace = 60 * float(CONFIG.get("scheduler", {}).get("park_after_minutes", 15))
             if time.time() - float(parent.get("finished_at") or 0) > grace:
@@ -10091,14 +10098,24 @@ class Broker:
             return True
         return head.get("task_id") == item["stacked_on"]
 
-    def stack_alone(self, task_id, trusted, workspace):
+    def stack_alone(self, task_id, trusted, workspace, task_key=None, reason=None):
         """The owner's yes to "release B alone?": the release stops waiting for the stacked-on task. Its sealed
         candidate merges only B's own changes (base: A's draft) onto current source, and the release runs its full tests."""
         if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
             raise ValueError("Bounded task ID required")
         with self.lock:
             item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
-            if not item or not self._owned(item, trusted, workspace):
+            by = None
+            if (not item or not self._owned(item, trusted, workspace)) and self.administrator(trusted):
+                # The Builds page's "release alone?" answer: an administrator answers for the task's owner, with a reason.
+                if not isinstance(reason, str) or not 3 <= len(reason.strip()) <= 500:
+                    raise ValueError("an administrator's stack_alone takes a reason (3-500 characters)")
+                item = self.work.get(task_key) if isinstance(task_key, str) else self._task_named(task_id)
+                # A finished task is closed while its release waits in the queue: only an ended task is refused.
+                if not item or item.get("task_id") != task_id or item.get("status") in ("abandoned", "complete"):
+                    raise ValueError("task_id is not a task with work or a waiting release")
+                by = "an administrator (" + reason.strip()[:200] + ")"
+            elif not item or not self._owned(item, trusted, workspace):
                 raise ValueError("task_id not registered in this session")
             if not item.get("stacked_on"):
                 return {"task_id": task_id, "stacked_on": None, "note": "The task is not stacked."}
@@ -10108,8 +10125,9 @@ class Broker:
                 item.pop(key, None)
             self._save_work()
             self._start_next()
-        self._post_note(task_id, "Automatic: " + task_id + " no longer waits for task " + on + "; its release applies only its "
-                        "own changes on current source. Its draft moves onto current source at the next housekeeping pass.")
+        self._post_note(task_id, "Automatic: " + task_id + " no longer waits for task " + on + ("; answered by " + by if by else "")
+                        + "; its release applies only its own changes on current source. Its draft moves onto current "
+                        "source at the next housekeeping pass.")
         return {"task_id": task_id, "stacked_on": None, "released_alone_from": on,
                 "note": "The release keeps its queue place and no longer waits for " + on + "."}
 
@@ -10503,6 +10521,10 @@ class Broker:
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
                         view["waiting_checked_at"] = job.get("waiting_checked_at")
+                        # The Builds page's "release alone?" button (README "Stacked tasks"): the task it waits for.
+                        if job.get("waiting_on_base"):
+                            view["waiting_on_base"] = job["waiting_on_base"]
+                            view["task_key"] = owner_item.get("key")
                     # What the card's queue buttons need: the job's place in line (none for the release of a live broker
                     # install, which always goes first), and whether a running release can still go back to the queue.
                     if job["job_id"] in queue_places:
@@ -20345,8 +20367,9 @@ class Broker:
         if name in("build_work","v3_build_work")and args.get("action")=="install_release_confirm":
             return self.install_release_confirm(args,trusted,workspace)
         if name in("build_work","v3_build_work")and args.get("action")=="stack_alone":
-            if set(args)-{"action","task_id"}:raise ValueError("stack_alone takes only task_id")
-            return self.stack_alone(args.get("task_id"),trusted,workspace)
+            if set(args)-{"action","task_id","task_key","reason","request_id"}:
+                raise ValueError("stack_alone takes task_id (an administrator also task_key, reason, request_id)")
+            return self.stack_alone(args.get("task_id"),trusted,workspace,args.get("task_key"),args.get("reason"))
         if name=="build_work"and args.get("action")=="check_release_cancel":
             if set(args)-{"action","task_id"}:raise ValueError("check_release_cancel takes only task_id")
             return self.then_release_cancel(args.get("task_id"),trusted,workspace)

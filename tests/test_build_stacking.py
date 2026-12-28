@@ -167,12 +167,43 @@ class StackingTests(unittest.TestCase):
 
     def test_no_hold_once_the_base_released(self):
         self.stacked()
-        self.item("task-base")["status"] = "complete"
+        # As a real release leaves it: the work item closed, its release job completed (status never becomes complete).
+        base = self.item("task-base")
+        base.update(status="closed", job_id="job-base-done")
+        self.broker.jobs["job-base-done"] = {"job_id": "job-base-done", "task_id": "task-base",
+                                             "operation": "build_deploy", "status": "completed"}
+        self.addCleanup(self.broker.jobs.pop, "job-base-done", None)
+        waiting = {"job_id": "job-base-done", "task_id": "task-base", "operation": "build_deploy", "status": "queued"}
+        self.assertEqual(self.broker._stack_state(self.item("task-top")), "released")
+        self.broker.jobs["job-base-done"]["status"] = "queued"
+        self.assertEqual(self.broker._stack_state(self.item("task-top")), "waiting")
+        self.broker.jobs["job-base-done"] = {**waiting, "status": "completed"}
         self.assertIsNone(self.broker._stack_hold({"job_id": "job-top-0002", "task_id": "task-top"}))
         sent = self.notes()
         self.broker.stack_upkeep()
         self.assertNotIn("stacked_on", self.item("task-top"))
         self.assertIn("released", sent[0][1])
+
+    def test_an_administrator_answers_release_alone_with_a_reason(self):
+        self.stacked()
+        sent = self.notes()
+        key = self.item("task-top")["key"]
+        # As the Builds page sees it: the task finished, so it is closed while its release waits.
+        self.item("task-top")["status"] = "closed"
+        stranger = {**self.trusted, "user_id": "someone-else"}
+        args = {"action": "stack_alone", "task_id": "task-top", "task_key": key, "reason": "release it alone",
+                "request_id": "builds-page-1"}
+        with self.assertRaisesRegex(ValueError, "not registered"):
+            self.call("v3_build_work", args, trusted=stranger)
+        admin = {**stranger, "administrator": True}
+        with self.assertRaisesRegex(ValueError, "takes a reason"):
+            self.call("v3_build_work", {**args, "reason": " "}, trusted=admin)
+        reply = self.call("v3_build_work", args, trusted=admin)
+        self.assertEqual(reply["released_alone_from"], "task-base")
+        self.assertIn("answered by an administrator (release it alone)", sent[-1][1])
+        self.item("task-top")["status"] = "complete"
+        with self.assertRaisesRegex(ValueError, "not a task with work"):
+            self.call("v3_build_work", args, trusted=admin)
 
     def test_stack_alone_on_an_unstacked_task(self):
         self.begin("task-plain")
