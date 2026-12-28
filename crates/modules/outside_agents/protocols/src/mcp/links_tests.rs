@@ -3,6 +3,47 @@ use super::*;
 use serde_json::json;
 use webagent_host_core::{test_support::store_core, StoreCore};
 
+/// An answer as the callers take it: read, then kept.
+async fn answer_in(
+    pool: &SqlitePool,
+    line: &str,
+    id: &str,
+    responses: &Value,
+) -> Result<Option<Answered>> {
+    let Some((answered, _)) = read_in(pool, line, id, responses).await? else {
+        return Ok(None);
+    };
+    keep_in(pool, line, id, &answered).await?;
+    Ok(Some(answered))
+}
+
+#[tokio::test]
+async fn a_form_is_asked_until_it_is_answered_or_a_link_took_its_place() {
+    let (_root, store) = tables().await;
+    let pool = &store.app_pool;
+    let may = |asked| may_ask_in(pool, "line", "r", (asked, "form"));
+    assert!(may("person-1").await.unwrap());
+    show_in(pool, "line", "r", ("person-1", "form"))
+        .await
+        .unwrap();
+    assert!(may("person-1").await.unwrap());
+    let filled = json!({"open-1":{"action":"accept","content":{"q01":"Ada"}}});
+    let (answered, content) = read_in(pool, "line", "r", &filled).await.unwrap().unwrap();
+    assert_eq!(
+        (answered.link.as_str(), content),
+        ("form", json!({"q01":"Ada"}))
+    );
+    assert!(may("person-1").await.unwrap(), "reading keeps nothing");
+    keep_in(pool, "line", "r", &answered).await.unwrap();
+    assert!(!may("person-1").await.unwrap());
+    // The next thing the same work asks for is a new question.
+    assert!(may("person-2").await.unwrap());
+    show_in(pool, "line", "r", ("person-2", "a link"))
+        .await
+        .unwrap();
+    assert!(!may("person-2").await.unwrap());
+}
+
 async fn tables() -> (tempfile::TempDir, StoreCore) {
     let root = tempfile::tempdir().unwrap();
     let store = store_core(root.path(), "admin").await;
@@ -29,8 +70,11 @@ async fn a_link_is_a_question_once_and_a_new_link_is_a_new_one() {
     assert_eq!(
         answered,
         Some(Answered {
+            number: 1,
             asked: "person-1".into(),
-            action: Action::Cancel
+            link: "a".into(),
+            action: Action::Cancel,
+            refused: None,
         })
     );
     assert_eq!(show("a").await.unwrap(), shown(1, false, true));
@@ -68,6 +112,22 @@ async fn only_a_known_answer_of_the_same_line_counts_and_the_first_one_stands() 
     let decline = json!({"open-1":{"action":"decline"}});
     answer_in(pool, "line", "r", &decline).await.unwrap();
     assert_eq!(kept().await.as_deref(), Some("accept"));
+}
+
+#[tokio::test]
+async fn the_last_answer_is_known_for_what_was_asked() {
+    let (_root, store) = tables().await;
+    let pool = &store.app_pool;
+    let last = |line, asked| last_in(pool, line, "r", asked);
+    assert_eq!(last("line", "person-1").await.unwrap(), None);
+    show_in(pool, "line", "r", ("person-1", "a")).await.unwrap();
+    assert_eq!(last("line", "person-1").await.unwrap(), Some(None));
+    let decline = json!({"open-1":{"action":"decline"}});
+    answer_in(pool, "line", "r", &decline).await.unwrap();
+    let declined = Some(Some(Action::Decline));
+    assert_eq!(last("line", "person-1").await.unwrap(), declined);
+    assert_eq!(last("other", "person-1").await.unwrap(), None);
+    assert_eq!(last("line", "person-2").await.unwrap(), None);
 }
 
 #[tokio::test]

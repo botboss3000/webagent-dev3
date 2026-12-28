@@ -189,6 +189,8 @@ fn automated_runs_and_agent_messages_are_not_human_origin() {
     assert!(intent::automated_run(&json!({"origin_agent_message":{}})));
     assert!(intent::automated_run(&json!({"outside":{"kind":"call"}})));
     assert!(intent::automated_run(&json!({"outside":{"kind":"ask"}})));
+    let answer = json!({"id":"r","answered_through":"Claude"});
+    assert!(intent::automated_run(&answer) && intent::started_by_another(&answer));
     assert!(intent::agent_message(&json!({"agent_message":{}})));
     assert!(!intent::agent_message(&json!({})));
 }

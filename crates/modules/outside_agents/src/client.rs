@@ -140,6 +140,17 @@ pub fn client_of_document(address: &Url, document: &Value) -> Option<Client> {
     })
 }
 
+/// Where the document published at `address` says the app's picture is; none unless the document
+/// names its own address and the picture has a plain https one.
+#[must_use]
+pub fn logo_of_document(address: &Url, document: &Value) -> Option<Url> {
+    if document["client_id"].as_str() != Some(address.as_str()) {
+        return None;
+    }
+    let text = document["logo_uri"].as_str()?;
+    return_address(text).filter(|url| url.scheme() == "https" && url.port().is_none())
+}
+
 /// Whether the app may sign in without a secret of its own. ChatGPT prefers a signed proof and
 /// names `none` only in its list of methods; an app that names no method is not held to one.
 fn allows_no_secret(document: &Value) -> bool {
@@ -387,5 +398,31 @@ mod tests {
             assert_eq!(read(change.clone()), None, "{change}");
         }
         assert_eq!(client_of_document(&address, &json!([])), None);
+    }
+
+    #[test]
+    fn a_document_names_the_picture_of_its_app() {
+        let address = document_address(DOCUMENT).unwrap();
+        let logo = |id: &str, logo: Value| {
+            let document = json!({"client_id":id,"logo_uri":logo});
+            logo_of_document(&address, &document).map(String::from)
+        };
+        let picture = "https://cdn.example/logo.png";
+        assert_eq!(logo(DOCUMENT, json!(picture)).as_deref(), Some(picture));
+        assert_eq!(
+            logo("https://client.example/other.json", json!(picture)),
+            None
+        );
+        for refused in [
+            json!(null),
+            json!("http://cdn.example/logo.png"),
+            json!("http://localhost/logo.png"),
+            json!("https://127.0.0.1/logo.png"),
+            json!("https://cdn.example:8443/logo.png"),
+            json!("https://user@cdn.example/logo.png"),
+            json!("data:image/png;base64,AAAA"),
+        ] {
+            assert_eq!(logo(DOCUMENT, refused.clone()), None, "{refused}");
+        }
     }
 }

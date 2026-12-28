@@ -425,6 +425,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/git-hosts/grants/{id}").page("DELETE"),
     // "Let it continue" after a Stop, for the person of that chat.
     none("/api/v3/outside-agents/chats/{sid}/continue").page("POST"),
+    // The picture of the app that asks, for the page behind its link.
+    none("/api/v3/outside-agents/chats/{sid}/icon").page("GET"),
     // The person's own connections of outside agents, and cancelling one.
     none("/api/v3/outside-connections"),
     none("/api/v3/outside-connections/{id}"),

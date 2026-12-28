@@ -121,7 +121,7 @@ address forms (`/mcp`, `/a/{short name}/mcp`, `/a/{short name}/a2a`) exactly; on
 
 `POST agents` body `{"search":"…"}`, answer `{"agents":[{name, short_name, description, avatar_color, avatar_image, yours}]}`, at most 8 (`crates/modules/outside_agents/host/src/find.rs`). Each is checked with the live rules, so only agents with an open MCP way appear. Signed in: the person's own agents, also without a search, then, once something is typed, the ones with **Can be found by name** on that the person may use. Signed out: only those, only while they take visitors, and only from two characters on. It is counted per caller address; too many answers 429.
 
-`POST icon` body `{"query":"…"}`, answer `{"icon":"data:image/…"}` or null (`icon.rs`). Only for a client document: the server reads the icon from that document's host through the same guarded request as the document (public addresses only, no redirect, 200 KB), accepts PNG, JPEG, ICO, WebP and SVG by their content, and keeps it for a day. The browser never asks the other host. An app with only a claimed name gets no picture.
+`POST icon` body `{"query":"…"}`, answer `{"icon":"data:image/…"}` or null (`icon.rs`). Only for a client document: the server reads the picture the document names (`logo_uri`; ChatGPT has only this one), else `/apple-touch-icon.png`, `/favicon.svg` or `/favicon.ico` on the document's host, through the same guarded request as the document (public addresses only, no redirect, 200 KB), accepts PNG, JPEG, ICO, WebP and SVG by their content, and keeps it for a day. The browser never asks the other host. An app with only a claimed name gets no picture.
 
 `request` is a sealed value (`StoreCore` codec, `seal_bytes` with associated data `outside-consent:v1`, `crates/modules/storage/src/codec.rs:138`)
 holding the checked parameters, the client facts shown, the shown user id (or none) and an end 10 minutes away. So what was shown is what is approved,
@@ -309,7 +309,7 @@ Added in `crates/modules/access/src/identity.rs:10`; name `outside_agent`; `Iden
 | Enter a credential | no | `crates/modules/abilities/host/vault.rs:15` |
 | Save a Git token | no | `src/api/git_hosts.rs:595`, `:629` |
 | Allow a browser site | no | `crates/modules/browser/host/browser.rs:625` |
-| Answer or dismiss a form | no | `crates/modules/chat/host/api/panel_answer.rs:114` |
+| Answer or dismiss a form over the app's own route | no; what its person fills in inside the outside agent comes over MCP (`protocols.md` 6.2) | `crates/modules/chat/host/api/panel_answer.rs:114` |
 | Make, list or cancel connections; create handover links for another request | no | not mounted for it |
 | Upload, download, notifications stream, billing, account | no | no route |
 

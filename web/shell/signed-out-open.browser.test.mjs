@@ -66,6 +66,9 @@ const server = createServer(async (request, response) => {
       return json(200, { ok: true });
     }
     if (url.pathname === '/api/v3/sessions' && request.method === 'GET' && guest) return json(200, { sessions: chats[url.searchParams.get('status') || 'active'] });
+    if (url.pathname === '/api/v3/models/agents' && guest) {
+      return json(200, { agents: [{ id: 'shared_default', name: 'Main', avatar_color: '#1D4ED8' }, { id: 'agent-shared', name: 'Harbor Vet', avatar_color: '#0F766E' }] });
+    }
     if (url.pathname === '/api/v3/auth/me') return guest ? json(200, { user: 'guest-1', role: 'guest', csrf_token: 't' }) : json(401, { error: 'Sign in required' });
     return json(401, { error: 'Sign in required' });
   }
@@ -162,6 +165,9 @@ test('a shared link opens a chat of its own agent for somebody who has others', 
       await page.waitForLoadState('networkidle');
       assert.equal(new URL(page.url()).searchParams.get('session_id'), session, `${agent} at ${width}`);
       assert.equal(await page.locator('[data-chat-agent="agent-other"]').count(), 0, `${agent} at ${width}`);
+      // The chat column shows the linked agent's picture, never the main agent's.
+      const letters = await page.locator('[data-chat-agent] :is(.agent-placeholder-avatar, .chat-agent-avatar)').allTextContents();
+      assert.deepEqual([...new Set(letters)], agent === 'agent-shared' ? ['H'] : [], `${agent} at ${width}`);
       await closePage(page);
     }
   }

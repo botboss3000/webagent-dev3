@@ -980,12 +980,14 @@ export function mountChatPanelCards(host) {
   return mountActionPanels(host);
 }
 
-/* Draws the page where a person connects an outside agent, with sample agents. Its form's own
-   styles come with the component cards above. */
+/* Draws the two pages an outside agent sends a person to, with samples: the one that connects it, and
+   the one behind its links. Their forms' own styles come with the component cards above. */
 export async function mountConnectCard(host) {
   linkCss(new URL('../../connect/connect.css', import.meta.url).href);
-  const { connectDemo } = await import(stampedModule(new URL('./connect-demo.js', import.meta.url).href));
-  host.append(panelCard('connect', 'Connect page', connectDemo()));
+  linkCss(new URL('../../handover/handover.css', import.meta.url).href);
+  const [{ connectDemo }, { needsYouDemo }] = await Promise.all(['./connect-demo.js', './needs-you-demo.js']
+    .map((file) => import(stampedModule(new URL(file, import.meta.url).href))));
+  host.append(panelCard('connect', 'Connect page', connectDemo()), panelCard('needs-you', 'Page behind an assistant’s link', needsYouDemo()));
 }
 
 /* Draws the whole inventory with section headings for the standalone gallery page; the

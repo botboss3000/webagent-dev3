@@ -5,11 +5,13 @@ use super::common::{
     check_arguments, hints, request_tools, said, too_many_waiting, unknown_request, wrong, Reply,
     Said,
 };
-use super::links::{self, Action, Answered};
+use super::forms;
+use super::links::{Action, Answered};
 use super::person;
 use super::tasks::{self, Progress, Stand, NOT_THIS_CALL};
 use super::wire::{Call, Declared};
 use crate::caller::{Caller, Refusal};
+use crate::ChatPort;
 use anyhow::anyhow;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
@@ -94,20 +96,24 @@ fn entry(mut tool: Value) -> Value {
 }
 
 /// The answer about a tool that is not offered, whatever the reason.
-const UNKNOWN_TOOL: Reply = Reply::Invalid("Unknown tool");
+const UNKNOWN_TOOL: Reply = Reply::Invalid(
+    "Unknown tool. If it is in your list, the list is old: refresh it, or ask the person to refresh \
+     the tools of this connection in your app's settings.",
+);
 
 /// Run the tool that `call` names.
-pub(super) async fn call<T: ToolPort + 'static>(
+pub(super) async fn call<P: ChatPort, T: ToolPort + 'static>(
     from: &Caller,
+    chats: &P,
     tools: &'static T,
     call: &Call,
 ) -> Result<Reply, Refusal> {
     let (id, arguments) = (&call.id, &call.params["arguments"]);
     Ok(match call.params["name"].as_str().unwrap_or_default() {
-        // Always text, also for a client with tasks: these two follow what ended elsewhere.
-        "check_request" => check_request(from, id, arguments).await?.into(),
+        "check_request" => check_request(from, chats, call, arguments).await?,
+        // Always text, also for a client with tasks.
         "cancel_request" => cancel_request(from, tools, id, arguments).await?.into(),
-        name => use_tool(from, tools, call, name, arguments).await?,
+        name => use_tool(from, chats, tools, call, name, arguments).await?,
     })
 }
 
@@ -130,8 +136,9 @@ fn split(arguments: &Value) -> Result<(String, Value), Said> {
     Ok((label, Value::Object(own)))
 }
 
-async fn use_tool<T: ToolPort + 'static>(
+async fn use_tool<P: ChatPort, T: ToolPort + 'static>(
     from: &Caller,
+    chats: &P,
     tools: &'static T,
     call: &Call,
     name: &str,
@@ -158,7 +165,7 @@ async fn use_tool<T: ToolPort + 'static>(
             return Ok(Reply::Invalid(NOT_THIS_CALL));
         }
         // Nothing starts here, so it counts only as a request.
-        let answered = links::answer(from, run, responses).await?;
+        let answered = forms::answer(from, chats, run, responses).await?;
         let Some(_slot) = from.slot() else {
             return Ok(too_many_waiting().into());
         };
@@ -200,7 +207,7 @@ async fn use_tool<T: ToolPort + 'static>(
 }
 
 /// Call `run` once there is something to tell, or as it is after `wait` seconds, in the way the
-/// client declared. `answered` is what the client said to the link it had; `notice` goes with
+/// client declared. `answered` is what the client said to the question it had; `notice` goes with
 /// the result of a call that ran before.
 async fn reply(
     from: &Caller,
@@ -340,13 +347,27 @@ async fn stopped(from: &Caller, request: &str) -> anyhow::Result<Said> {
     Ok(said(person::held(from, request, "the tool").await?))
 }
 
-async fn check_request(from: &Caller, id: &Value, arguments: &Value) -> Result<Said, Refusal> {
+/// Text, or a form the call came to after its first answer, for a client that shows forms.
+async fn check_request<P: ChatPort>(
+    from: &Caller,
+    chats: &P,
+    call: &Call,
+    arguments: &Value,
+) -> Result<Reply, Refusal> {
     let (offset, new_link) = match check_arguments(arguments) {
         Ok(read) => read,
-        Err(refused) => return Ok(refused),
+        Err(refused) => return Ok(refused.into()),
     };
     let Some(run) = arguments["request_id"].as_str() else {
-        return Ok(unknown_request());
+        return Ok(unknown_request().into());
+    };
+    let answered = match tasks::again(call) {
+        Ok(Some((id, responses))) if id == run => {
+            forms::answer(from, chats, run, responses).await?
+        }
+        Ok(Some(_)) => return Ok(Reply::Invalid(NOT_THIS_CALL)),
+        Ok(None) => None,
+        Err(text) => return Ok(Reply::Invalid(text)),
     };
     let (app, connection) = (&from.app, &from.connection);
     let waiting = waits_for(app, connection, run)
@@ -361,18 +382,34 @@ async fn check_request(from: &Caller, id: &Value, arguments: &Value) -> Result<S
         _ => None,
     };
     let Some(_slot) = from.slot() else {
-        return Ok(too_many_waiting());
+        return Ok(too_many_waiting().into());
+    };
+    let _following = match known {
+        Some(known) => person::follow(from, known).await?,
+        None => None,
     };
     let wait = from.settings.answer_wait_seconds.into();
-    let name = answer_name(id, "check_request", arguments);
-    let answer = follow_call(app, connection, run, wait, offset, &name, known)
+    if !asked {
+        // Only a look: the person's messages leave with the text, not with a form.
+        let seen = glance(app, connection, run, wait, known).await;
+        if let Some(seen) = seen.map_err(Refusal::Failed)? {
+            from.still_open().await?;
+            let stand = standing(seen);
+            if let Some(reply) = tasks::form(from, call.declared, &stand, answered.as_ref()).await?
+            {
+                return Ok(reply);
+            }
+        }
+    }
+    let name = answer_name(&call.id, "check_request", arguments);
+    let answer = follow_call(app, connection, run, 0, offset, &name, known)
         .await
         .map_err(Refusal::Failed)?;
     let renew = if asked { Renew::Asked } else { Renew::Expired };
-    match open_answer(from, answer).await? {
-        Some(answer) => shown(from, answer, offset, renew).await,
-        None => Ok(unknown_request()),
-    }
+    Ok(match open_answer(from, answer).await? {
+        Some(answer) => shown(from, answer, offset, renew).await?.into(),
+        None => unknown_request().into(),
+    })
 }
 
 async fn cancel_request<T: ToolPort>(
@@ -457,9 +494,17 @@ async fn shown(
         },
         (_, None) => wrong(answer.text.unwrap_or_default()),
     };
+    let (filled, typed): (Vec<_>, Vec<_>) = answer
+        .messages
+        .into_iter()
+        .partition(|message| message.through);
+    shown.more.extend(listed(
+        "What the person filled in in the form you showed them:",
+        &filled,
+    ));
     shown.more.extend(listed(
         "Messages from the person since your last step:",
-        &answer.messages,
+        &typed,
     ));
     shown
         .more

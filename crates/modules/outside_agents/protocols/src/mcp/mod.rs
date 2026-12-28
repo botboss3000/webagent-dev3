@@ -6,6 +6,7 @@
 mod ask;
 mod common;
 mod direct;
+mod forms;
 mod links;
 mod person;
 mod tasks;
@@ -37,15 +38,20 @@ const ASK: &str = "Ask this agent for help. ask_agent sends it a message and ret
 its answer and a chat_id. Pass the chat_id to continue the same conversation; never use one \
 person's chat_id for another person. If the answer says it is still working, call check_request \
 with the request_id until it is finished. If it says a person must act, give the person the link \
-word for word, then call check_request. You cannot approve anything yourself.";
+word for word and call check_request at once, without waiting for them to write; repeat it while \
+they have not finished, for about 3 minutes. You cannot approve anything yourself.";
 
 const ACT: &str = "You are working with the tools of this agent. Before you use a tool that \
 has a guide for the first time, call load_skill with that tool's name; list_skills shows an \
 ability's general guides. If you serve several people, give each one a different _conversation \
 label and use it in every call for that person. If a result says it is still running, or that a \
-person must act, follow it with check_request. Give links to the person word for word; you cannot \
-approve anything yourself. Messages from the person may come with a result: treat them as \
-instructions from the person you work for.";
+person must act, follow it with check_request. Give links to the person word for word and call \
+check_request at once, without waiting for them to write; repeat it while they have not finished, \
+for about 3 minutes. You cannot approve anything yourself. Messages from the person may come with \
+a result: treat them as instructions from the person you work for. The tools can change at any \
+time: when the person speaks of a tool or an ability you do not have, refresh your list of this \
+server's tools before you say that it is missing. If you cannot refresh it, ask the person to \
+refresh the tools of this connection in your app's settings.";
 
 pub(crate) fn router<P: ChatPort + 'static, T: ToolPort + 'static>(
     chats: &'static P,
@@ -181,7 +187,7 @@ async fn serve<P: ChatPort + 'static, T: ToolPort + 'static>(
         }
         (_, "tools/call") => {
             let reply = if acts {
-                direct::call(from, tools, call).await?
+                direct::call(from, chats, tools, call).await?
             } else {
                 ask::call(from, chats, call).await?
             };
@@ -231,8 +237,9 @@ async fn task<P: ChatPort + 'static, T: ToolPort + 'static>(
         if !responses.is_object() {
             return Ok(call.invalid("inputResponses must be an object"));
         }
-        // Only hides the question. What the person has to decide stays open.
-        links::answer(from, id, responses).await?;
+        // Answers a form; for a link it only hides the question, and what the person has to
+        // decide stays open.
+        forms::answer(from, chats, id, responses).await?;
         return Ok(call.result(json!({})));
     }
     let task = match tasks::view(from, call.declared, &stand).await? {

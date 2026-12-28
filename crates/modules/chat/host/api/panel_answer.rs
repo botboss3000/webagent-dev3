@@ -187,6 +187,27 @@ pub(super) async fn mark_answerable(
 /// `POST /sessions/{id}/components/{cid}/answer`: the user's answer to an open choice or
 /// form panel at `revision`. The server builds the message text from the stored panel.
 pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> Answer {
+    answer_through(app, sid, cid, body, None).await
+}
+
+/// Record on the prepared `message` and the answered panel `document` which outside agent the
+/// answer `body` came through, if it came through one.
+pub(super) fn mark_through(body: &Value, message: &mut Value, document: &mut Value) {
+    if let Some(name) = body["answered_through"].as_str() {
+        message["answered_through"] = json!(name);
+        document["artifact"]["lifecycle"]["answered_through"] = json!(name);
+    }
+}
+
+/// [`answer`], given inside the outside agent named `through` instead of in the app. It is then
+/// stored as such and never counts as the person's own request.
+pub(super) async fn answer_through(
+    app: App,
+    sid: String,
+    cid: String,
+    body: Value,
+    through: Option<&str>,
+) -> Answer {
     only_fields(
         &body,
         &[
@@ -223,6 +244,9 @@ pub(crate) async fn answer(app: App, sid: String, cid: String, body: Value) -> A
         .map_err(|error| bad(&error.to_string()))?;
     let mut message = json!({"text":text,"client_message_id":request_id,
         "component_id":cid,"component_revision":revision,"component_answer":body["answer"]});
+    if let Some(name) = through {
+        message["answered_through"] = json!(name);
+    }
     // The browser's zone, as on a typed message: kept on the run only (message admission checks it).
     if let Some(zone) = body.get("time_zone") {
         message["time_zone"] = zone.clone();

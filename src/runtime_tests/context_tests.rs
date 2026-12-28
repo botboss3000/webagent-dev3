@@ -1954,11 +1954,8 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
     let sid = conversation(&app).await;
     let id = queued(&app, &sid).await;
     running(&app, &id, "skill-visibility").await;
-    // #596: someone who manages the agent is told that the ability is only switched off.
-    for (ability, reason) in [
-        ("browser_control", "is off for this agent"),
-        ("no_such_ability", "is unknown, or"),
-    ] {
+    // Off or made up: one refusal, also for someone who manages the agent.
+    for ability in ["browser_control", "no_such_ability"] {
         let refused = visibility_native_call(
             &app,
             &sid,
@@ -1967,7 +1964,8 @@ async fn native_skill_catalog_marks_supplied_guidance_and_rebuilds_selected_afte
             json!({"ability_id":ability}),
         )
         .await;
-        assert!(refused.to_string().contains(reason), "{refused}");
+        let text = format!("Ability `{ability}` is unknown, or this chat does not include it");
+        assert!(refused.to_string().contains(&text), "{refused}");
     }
     let full = visibility_native_call(
         &app,

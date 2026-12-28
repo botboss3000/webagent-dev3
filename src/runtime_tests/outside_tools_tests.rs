@@ -323,7 +323,7 @@ async fn an_ability_that_is_off_is_not_known_to_exist() {
             .await;
         desk.execute(&id).await;
         let (text, error) = desk.said("check_request", json!({"request_id":id})).await;
-        assert!(text.contains("is unknown, or this connection"), "{text}");
+        assert!(text.contains("is unknown, or this chat does not"), "{text}");
         told.push((text.replace(ability, "X"), error));
     }
     assert_eq!(told[0], told[1]);

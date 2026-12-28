@@ -4,7 +4,8 @@ use super::common::{
     check_arguments, hints, request_tools, said, too_many_waiting, unknown_request, wrong, Reply,
     Said,
 };
-use super::links::{answer, Action, Answered};
+use super::forms;
+use super::links::{Action, Answered};
 use super::person;
 use super::tasks::{self, Progress, Stand, NOT_THIS_CALL};
 use super::wire::{Call, Declared, Form};
@@ -67,8 +68,8 @@ pub(super) async fn call<P: ChatPort + 'static>(
     let arguments = &call.params["arguments"];
     Ok(match call.params["name"].as_str().unwrap_or_default() {
         "ask_agent" => ask_agent(from, chats, call, arguments).await?,
-        // Always text, also for a client with tasks: these two follow what ended elsewhere.
-        "check_request" => check_request(from, chats, arguments).await?.into(),
+        "check_request" => check_request(from, chats, call, arguments).await?,
+        // Always text, also for a client with tasks.
         "cancel_request" => cancel_request(from, chats, arguments).await?.into(),
         _ => Reply::Invalid("Unknown tool"),
     })
@@ -138,7 +139,7 @@ async fn ask_agent<P: ChatPort + 'static>(
     Ok(answer)
 }
 
-/// The call that made ask `id`, sent again with the client's answer to the link. Nothing starts
+/// The call that made ask `id`, sent again with the client's answer to its question. Nothing starts
 /// here, so it counts only as a request.
 async fn go_on<P: ChatPort>(
     from: &Caller,
@@ -151,7 +152,7 @@ async fn go_on<P: ChatPort>(
     let Some(ask) = ask.map_err(Refusal::Failed)? else {
         return Ok(Reply::Invalid(NOT_THIS_CALL));
     };
-    let answered = answer(from, id, responses).await?;
+    let answered = forms::answer(from, chats, id, responses).await?;
     let Some(_slot) = from.slot() else {
         return Ok(too_many_waiting().into());
     };
@@ -334,34 +335,60 @@ async fn settled<P: ChatPort>(
     Ok(Some(ask))
 }
 
+/// Text, or a form the agent came to after the first answer, for a client that shows forms.
 async fn check_request<P: ChatPort>(
     from: &Caller,
     chats: &P,
+    call: &Call,
     arguments: &Value,
-) -> Result<Said, Refusal> {
+) -> Result<Reply, Refusal> {
     let (offset, new_link) = match check_arguments(arguments) {
         Ok(read) => read,
-        Err(refused) => return Ok(refused),
+        Err(refused) => return Ok(refused.into()),
     };
-    let Some(ask) = find(from, chats, arguments).await? else {
-        return Ok(unknown_request());
+    let again = match tasks::again(call) {
+        Ok(again) => again,
+        Err(text) => return Ok(Reply::Invalid(text)),
     };
+    let Some(mut ask) = find(from, chats, arguments).await? else {
+        return Ok(unknown_request().into());
+    };
+    let mut answered = None;
+    if let Some((id, responses)) = again {
+        if id != ask.id {
+            return Ok(Reply::Invalid(NOT_THIS_CALL));
+        }
+        answered = forms::answer(from, chats, id, responses).await?;
+        // What was filled in changed where it stands.
+        ask = match find(from, chats, arguments).await? {
+            Some(ask) => ask,
+            None => return Ok(unknown_request().into()),
+        };
+    }
     if new_link && ask.waiting.is_some() {
-        return shown(from, &ask, offset, Renew::Asked).await;
+        return Ok(shown(from, &ask, offset, Renew::Asked).await?.into());
     }
     let Some(_slot) = from.slot() else {
-        return Ok(too_many_waiting());
+        return Ok(too_many_waiting().into());
     };
     // A link the client never got is told at once; for one it has, only news end the wait.
     let known = match &ask.waiting {
         Some(waiting) if person::given(from, &waiting.id).await? => Some(waiting.id.clone()),
         _ => None,
     };
+    let _following = match &known {
+        Some(known) => person::follow(from, known).await?,
+        None => None,
+    };
     let wait = from.settings.answer_wait_seconds.into();
-    match settled(from, chats, ask, known.as_deref(), wait).await? {
-        Some(ask) => shown(from, &ask, offset, Renew::Expired).await,
-        None => Ok(unknown_request()),
+    let Some(ask) = settled(from, chats, ask, known.as_deref(), wait).await? else {
+        return Ok(unknown_request().into());
+    };
+    let stand = standing(&ask);
+    if let Some(reply) = tasks::form(from, call.declared, &stand, answered.as_ref()).await? {
+        return Ok(reply);
     }
+    Ok(shown(from, &ask, offset, Renew::Expired).await?.into())
 }
 
 async fn cancel_request<P: ChatPort>(

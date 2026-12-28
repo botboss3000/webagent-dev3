@@ -3,6 +3,7 @@
 use super::chat::{admission_error, command, PreparedMessage};
 use super::chat_sessions::{finish_session_creation, prepare_session_id};
 use super::message_admission::{explain_blocked, send_message_from};
+use super::panel_answer::answer_through;
 use super::{conflict, json, upload, ApiError, App, Json, Path, State, Value};
 use crate::store::participation::{note_admission_database_error, ParticipationStoreExt};
 use crate::store::session::ChatSessionStoreExt;
@@ -12,7 +13,7 @@ use webagent_chat::session::outside_agent_label;
 use webagent_models::catalog_switch::neutral;
 use webagent_outside_agents::Connection;
 use webagent_outside_agents_host_storage::move_label;
-use webagent_outside_protocols::{Admitted, ChatPort, OutsideFile, OutsideMessage};
+use webagent_outside_protocols::{Admitted, ChatPort, OutsideFile, OutsideForm, OutsideMessage};
 
 /// Characters of the outside agent's name in a chat title, which holds at most 200 bytes.
 const TITLE_NAME: usize = 40;
@@ -115,6 +116,40 @@ impl ChatPort for Chats {
             "data":file.data});
         upload(State(app), Path(chat.to_owned()), Json(body)).await?;
         Ok(id)
+    }
+
+    async fn answer_form(
+        &self,
+        app: &App,
+        from: &Connection,
+        chat: &str,
+        form: OutsideForm<'_>,
+    ) -> Result<(), ApiError> {
+        let app = crate::shared_chat::scope(app.clone(), chat).await?;
+        // A form stays open after a Stop, for the person in the app.
+        let held = {
+            let mut open = app
+                .store
+                .pool
+                .acquire()
+                .await
+                .map_err(anyhow::Error::from)?;
+            webagent_outside_agents_host::held(&app.store, &mut open, from).await?
+        };
+        if held.is_some() {
+            return Err(conflict("The person stopped this outside agent."));
+        }
+        let mark = json!({"outside":{"client_name":from.client.name}});
+        let name = webagent_engine::runtime::outside::client_name(&mark);
+        let (chat, id) = (chat.to_owned(), form.id.to_owned());
+        // Named by the form, so an answer sent again is the same message.
+        let body = json!({"answer":form.answer,"revision":form.revision,
+            "client_message_id":format!("outside-form-{}-{}", form.id, form.revision)});
+        match answer_through(app.clone(), chat.clone(), id, body, Some(&name)).await {
+            Ok(_) => Ok(()),
+            Err(error) if error.1 == "Panel already answered" => Ok(()),
+            Err(error) => Err(explain_blocked(&app, &chat, error).await),
+        }
     }
 
     async fn admitted(

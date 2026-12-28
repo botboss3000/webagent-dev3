@@ -614,6 +614,7 @@ fn a_handover_page_has_exactly_the_routes_of_its_chat() {
         ("/api/v3/core/vault/{sid}/{name}".into(), "POST"),
         ("/api/v3/core/vault/{sid}/{name}".into(), "DELETE"),
         ("/api/v3/outside-agents/chats/{sid}/continue".into(), "POST"),
+        ("/api/v3/outside-agents/chats/{sid}/icon".into(), "GET"),
         ("/api/v3/git-hosts/grants".into(), "POST"),
         ("/api/v3/git-hosts/grants/dismiss".into(), "POST"),
         ("/api/v3/git-hosts/grants/{id}".into(), "DELETE"),

@@ -13,6 +13,7 @@ const WEB = path.resolve(HERE, '../..');
 const COMPONENTS = path.join(WEB, 'components');
 
 const TYPES = {
+  '.svg': 'image/svg+xml',
   '.html': 'text/html; charset=utf-8',
   '.css': 'text/css; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
@@ -124,7 +125,23 @@ test('the gallery lists exactly the component folders on disk', async () => {
       // Every chat action, presented and activity panel variant draws below the chat controls with the chat's own code.
       await page.waitForSelector('.gallery-panel[data-panel="mini-transcript"]');
       await page.waitForSelector('.gallery-panel[data-panel="connect"] .connect h1');
-      const panels = await page.$$eval('.gallery-panel:not([data-panel="connect"])', (nodes) => nodes.map((node) => ({
+      const needs = page.locator('.gallery-panel[data-panel="needs-you"]');
+      for (const [state, title, control] of [['Question', 'claude.ai needs you', 'Submit'], ['Form', 'claude.ai needs you', 'Submit'], ['Approval', 'claude.ai needs you', 'Approve'],
+        ['Credential', 'claude.ai needs you', 'Save'], ['GitHub access', 'claude.ai needs you', ''], ['Website', 'claude.ai needs you', ''], ['After Stop', 'claude.ai needs you', 'Let claude.ai continue'],
+        ['Unverified app', 'An app needs you', 'Save'], ['Signed out', 'An assistant you connected needs you', 'Sign in'], ['Used link', 'This link was already used', '']]) {
+        await needs.getByRole('button', { name: state, exact: true }).click();
+        await needs.getByRole('heading', { name: title, exact: true }).waitFor();
+        if (control) await needs.locator('.connect').getByRole('button', { name: control, exact: true }).waitFor();
+        const wide = await needs.locator('.connect').evaluate((demo) => [demo, ...demo.querySelectorAll('.chat-action, .chat-action-actions')]
+          .filter((part) => part.scrollWidth > part.clientWidth + 1).map((part) => `${part.className} ${part.scrollWidth} in ${part.clientWidth}`));
+        assert.deepEqual(wide, [], `${state} fits at ${width}px`);
+        if (process.env.SHOT) await needs.screenshot({ path: `${process.env.SHOT}needs-${state.replaceAll(' ', '-')}${width}${light ? 'light' : 'dark'}.png` });
+      }
+      await needs.getByRole('button', { name: 'Approval', exact: true }).click();
+      await needs.getByRole('button', { name: 'Approve', exact: true }).click();
+      await needs.getByRole('heading', { name: 'All done' }).waitFor();
+      await needs.getByRole('button', { name: 'Keep this page open' }).click();
+      const panels = await page.$$eval('.gallery-panel:not([data-panel="connect"], [data-panel="needs-you"])', (nodes) => nodes.map((node) => ({
         id: node.dataset.panel,
         drawn: !!node.querySelector('.chat-action, .chat-activity-panel, .v2-activity-group, .v2-activity-body, .composer-suggestion, .message-admission-status'),
         text: node.textContent,

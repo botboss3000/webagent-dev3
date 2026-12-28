@@ -360,7 +360,8 @@ impl FollowupQueueStoreExt for Store {
             e["review_status"] = r["status"].clone();
             match r["status"].as_str() {
                 Some("acceptable") if undecided => {
-                    let automated = e["agent_message"].is_object();
+                    let automated = e["agent_message"].is_object()
+                        || webagent_chat::followup::through_outside(e);
                     let row = review_outcome::accepted_in(
                         self,
                         &mut t,
@@ -600,7 +601,10 @@ impl FollowupQueueStoreExt for Store {
         }
         let item = json!({"role":"user","content":text});
         let mut next = run.clone();
-        if picked.iter().any(|e| e["agent_message"].is_object()) {
+        if picked
+            .iter()
+            .any(|e| e["agent_message"].is_object() || webagent_chat::followup::through_outside(e))
+        {
             next["received_agent_message"] = json!(true);
         }
         // Auto-plus (docs/auto-plus.md): a message the person typed starts a task of its own;
@@ -635,6 +639,8 @@ impl FollowupQueueStoreExt for Store {
         if choice != "steer" {
             if let Some(map) = next.as_object_mut() {
                 map.remove("read_unreviewed");
+                // Said of the message the run before this one started with.
+                map.remove("answered_through");
             }
         }
         if picked.iter().any(|e| e["review"]["not_reviewed"] == true) {
@@ -769,7 +775,7 @@ impl FollowupQueueStoreExt for Store {
                         .ok_or_else(|| anyhow!("Invalid follow-up record"))?
                 ),
                 &text,
-                e["agent_message"].is_object(),
+                e["agent_message"].is_object() || webagent_chat::followup::through_outside(&e),
             )
             .await?;
         }

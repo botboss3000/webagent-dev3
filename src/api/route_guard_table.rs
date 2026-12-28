@@ -187,6 +187,7 @@ GET /api/v3/models/providers
 GET /api/v3/modules/{id}/assets/{asset}
 GET /api/v3/modules/{id}/status
 GET /api/v3/notices
+GET /api/v3/outside-agents/chats/{sid}/icon
 GET /api/v3/outside-connections
 GET /api/v3/plan
 GET /api/v3/push

@@ -126,6 +126,7 @@
 }
 
 .g-connect-starts {
+  flex-wrap: wrap;
   margin: 12px 0;
 }
 

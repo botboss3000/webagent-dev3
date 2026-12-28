@@ -4,11 +4,11 @@
 // person first finds the agent by name. Allow sends back what was shown, sealed by the server.
 // The Components page draws the same view with sample answers (admin/gallery/connect-demo.js).
 import { brand } from '../shared-assets/brand/brand.js';
-import { agentAvatarElement, agentBackground, agentLetter } from '../components/agent-avatar/agent-avatar.js';
+import { agentAvatarElement } from '../components/agent-avatar/agent-avatar.js';
 import { createChoiceCards } from '../components/config-controls/config-controls.js';
 import { createSearchField } from '../components/search-field/search-field.js';
 import { passkeyReauth, passkeysSupported } from '../components/passkey/passkey.js';
-import { requestTouchVibration } from '../components/vibrate/vibrate.js';
+import { appTile, button, icons, middle, node, unverified, warning } from './parts.js';
 
 // Long enough to read who is connected.
 const SHOWN_MS = 1500;
@@ -17,28 +17,8 @@ const WAYS = [
   { value: 'mcp_agent', title: 'Ask this agent', hint: 'It sends messages; the agent does the work and answers.' },
   { value: 'mcp_tools', title: 'Use its tools directly', hint: 'It does the thinking itself and runs the agent’s tools.' },
 ];
-const drawing = (size, body) => `<svg ${size} fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
-const ARROW = drawing('width="68" height="16" viewBox="0 0 68 16"', '<path d="M2 8h58" stroke-dasharray="4 5"/><path d="M59 2l6 6-6 6"/>');
-const QUESTION = drawing('width="30" height="30" viewBox="0 0 24 24"', '<path d="M9 9a3 3 0 1 1 4 2.8c-.7.3-1 .8-1 1.7M12 17h.01"/>');
-
-function node(tag, text, className) {
-  const element = document.createElement(tag);
-  if (text) element.textContent = text;
-  if (className) element.className = className;
-  return element;
-}
-
-function button(label, press, className = 'btn') {
-  const element = node('button', label, className);
-  element.type = 'button';
-  element.addEventListener('click', requestTouchVibration);
-  element.addEventListener('click', press);
-  return element;
-}
 
 const quiet = (text) => node('p', text, 'connect-quiet');
-const middle = (text) => node('p', text, 'connect-quiet connect-middle');
-const warning = (text) => node('p', text, 'connect-warning');
 /** The asking app at the start of a sentence. Only the address of a published document is proven. */
 const appName = (client) => (client.checked ? client.host : 'This app');
 const returnsTo = (client) => (client.loopback ? 'a program on this computer' : client.return_host);
@@ -89,49 +69,20 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
   let drawn = false;
   let loads = 0;
 
-  function source(client) {
-    const tile = node('span', '', 'connect-icon');
-    tile.setAttribute('role', 'img');
-    tile.setAttribute('aria-label', client.checked ? client.host : 'Unverified app');
-    if (!client.checked) tile.innerHTML = QUESTION;
-    else if (icon) {
-      const picture = Object.assign(node('img'), { alt: '', src: icon });
-      tile.append(picture);
-    } else if (icon === '') tile.textContent = agentLetter({ name: client.host });
-    return tile;
-  }
-
   /** Asked apart, because the app's own site may be slow; the tile keeps its place meanwhile. */
   async function findIcon(client) {
     if (icon !== null || !client.checked) return;
     icon = await call('/oauth/consent/icon', 'POST', { query }).then((found) => found.icon || '', () => '');
     if (!icon.startsWith('data:image/')) icon = '';
-    main.querySelector('.connect-icon')?.replaceWith(source(client));
+    main.querySelector('.connect-icon')?.replaceWith(appTile(client, icon));
   }
 
-  function icons({ client, agent }) {
-    const row = node('div', '', 'connect-icons');
-    const arrow = node('span', '', 'connect-arrow');
-    arrow.innerHTML = ARROW;
-    const target = node('span', '', 'connect-target');
-    const tile = node('span', '', 'connect-icon');
-    if (agent) {
-      tile.style.background = agentBackground(agent);
-      tile.style.color = '#fff';
-      tile.textContent = agentLetter(agent);
-      target.append(tile, node('small', `by ${brand.name}`));
-    } else {
-      tile.append(Object.assign(node('img'), { alt: brand.name, src: new URL('../shared-assets/brand/icon.svg', import.meta.url).href }));
-      target.append(tile);
-    }
-    row.append(source(client), arrow, target);
-    return row;
-  }
+  const pictures = ({ client, agent }) => icons({ client, agent, icon });
 
   function head(shown) {
     const { client, agent } = shown;
-    const parts = [icons(shown), node('h1', `Connect ${client.checked ? client.host : 'an app'} to ${agent ? agent.name : brand.name}`)];
-    if (!client.checked) parts.push(warning(`We could not verify this app. It says its name is “${client.name}”. Continue only if you started this yourself.`));
+    const parts = [pictures(shown), node('h1', `Connect ${client.checked ? client.host : 'an app'} to ${agent ? agent.name : brand.name}`)];
+    if (!client.checked) parts.push(unverified(client));
     if (shown.account) parts.push(middle(`Signed in as ${shown.account.username}`));
     return parts;
   }
@@ -152,7 +103,7 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
     const { client, agent } = shown;
     const said = node('p', `${appName(client)} can now use `, 'connect-middle');
     said.append(node('strong', agent.name), '.');
-    show(icons(shown), node('h1', `You are connected as ${who}`), said,
+    show(pictures(shown), node('h1', `You are connected as ${who}`), said,
       middle(`Returning to ${returnsTo(client)}…`), button('Return now', () => go(redirect), 'btn btn-primary'));
     if (returnAfter) setTimeout(() => go(redirect), returnAfter);
   }

@@ -1,10 +1,11 @@
 //! Which links a client was shown as a question to its person, what it answered, and which tasks
 //! ended with the link as text (`outside_task` in `app.db`), so that every request and every
-//! restart sees the same. Neither a link nor a word of the person is stored.
+//! restart sees the same. A form shown in place of a link (`forms`) is kept like one. Neither a
+//! link nor a word of the person is stored.
 use crate::caller::Caller;
 use crate::store::millis;
 use anyhow::Result;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sqlx::SqlitePool;
 
 /// How long a row is kept after its last change, in milliseconds.
@@ -43,11 +44,11 @@ pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// What a client says its person did with the question. None of these decides anything: that is
-/// done in the app alone.
+/// What a client says its person did with the question. For a link none of these decides
+/// anything: that is done in the app alone.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Action {
-    /// They agreed to open the link.
+    /// They agreed to open the link, or filled in the form.
     Accept,
     /// Also what clients answer that cannot show the question.
     Cancel,
@@ -70,12 +71,17 @@ impl Action {
     }
 }
 
-/// The client's answer to the link it was shown last.
+/// The client's answer to the question it was shown last.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Answered {
-    /// The request to the person that the link was for.
+    number: i64,
+    /// The request to the person that the question was for.
     pub asked: String,
+    /// The digest of the link, or the name of the form.
+    pub link: String,
     pub action: Action,
+    /// Why the app did not take a filled-in form.
+    pub refused: Option<String>,
 }
 
 /// A link as a question to the person.
@@ -144,6 +150,30 @@ async fn show_in(
     })
 }
 
+/// How the question for what request `id` asks as `asked` stands: `None` when none was shown, and
+/// then what the client answered, if it did.
+pub(super) async fn last(from: &Caller, id: &str, asked: &str) -> Result<Option<Option<Action>>> {
+    let line = &from.connection.line_id;
+    last_in(&from.app.store.app_pool, line, id, asked).await
+}
+
+async fn last_in(
+    pool: &SqlitePool,
+    line: &str,
+    id: &str,
+    asked: &str,
+) -> Result<Option<Option<Action>>> {
+    let answered: Option<Option<String>> = sqlx::query_scalar(
+        "SELECT answered FROM outside_task WHERE request_id=? AND line_id=? AND asked=?",
+    )
+    .bind(id)
+    .bind(line)
+    .bind(asked)
+    .fetch_optional(pool)
+    .await?;
+    Ok(answered.map(|answered| Action::of(&json!({"action":answered}))))
+}
+
 async fn clean(pool: &SqlitePool) -> Result<()> {
     sqlx::query(
         "DELETE FROM outside_task WHERE request_id IN \
@@ -156,45 +186,92 @@ async fn clean(pool: &SqlitePool) -> Result<()> {
     Ok(())
 }
 
-/// Keep what `responses` answers to the present link of request `id`. Answers to anything else
-/// are ignored, and the first one stands.
-pub(super) async fn answer(from: &Caller, id: &str, responses: &Value) -> Result<Option<Answered>> {
+/// Whether request `id` may still show `form` for what it asks as `asked`: not once it was
+/// answered, nor after a link for the same.
+pub(super) async fn may_ask(from: &Caller, id: &str, asked: &str, form: &str) -> Result<bool> {
     let line = &from.connection.line_id;
-    answer_in(&from.app.store.app_pool, line, id, responses).await
+    may_ask_in(&from.app.store.app_pool, line, id, (asked, form)).await
 }
 
-async fn answer_in(
+async fn may_ask_in(
+    pool: &SqlitePool,
+    line: &str,
+    id: &str,
+    (asked, form): (&str, &str),
+) -> Result<bool> {
+    let over: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM outside_task WHERE request_id=? AND line_id=? AND asked=? \
+         AND (link<>? OR answered IS NOT NULL))",
+    )
+    .bind(id)
+    .bind(line)
+    .bind(asked)
+    .bind(form)
+    .fetch_one(pool)
+    .await?;
+    Ok(!over)
+}
+
+/// What `responses` answers to the present question of request `id`, with what was filled in.
+/// Answers to anything else are ignored.
+pub(super) async fn read(
+    from: &Caller,
+    id: &str,
+    responses: &Value,
+) -> Result<Option<(Answered, Value)>> {
+    let line = &from.connection.line_id;
+    read_in(&from.app.store.app_pool, line, id, responses).await
+}
+
+async fn read_in(
     pool: &SqlitePool,
     line: &str,
     id: &str,
     responses: &Value,
-) -> Result<Option<Answered>> {
-    let present: Option<(i64, String)> = sqlx::query_as(
-        "SELECT links_shown,asked FROM outside_task \
+) -> Result<Option<(Answered, Value)>> {
+    let present: Option<(i64, String, String)> = sqlx::query_as(
+        "SELECT links_shown,asked,link FROM outside_task \
          WHERE request_id=? AND line_id=? AND asked IS NOT NULL",
     )
     .bind(id)
     .bind(line)
     .fetch_optional(pool)
     .await?;
-    let Some((number, asked)) = present else {
+    let Some((number, asked, link)) = present else {
         return Ok(None);
     };
-    let Some(action) = Action::of(&responses[name(number)]) else {
-        return Ok(None);
-    };
+    let response = &responses[name(number)];
+    Ok(Action::of(response).map(|action| {
+        let answered = Answered {
+            number,
+            asked,
+            link,
+            action,
+            refused: None,
+        };
+        (answered, response["content"].clone())
+    }))
+}
+
+/// Keep `answered` for request `id`; the first answer stands.
+pub(super) async fn keep(from: &Caller, id: &str, answered: &Answered) -> Result<()> {
+    let line = &from.connection.line_id;
+    keep_in(&from.app.store.app_pool, line, id, answered).await
+}
+
+async fn keep_in(pool: &SqlitePool, line: &str, id: &str, answered: &Answered) -> Result<()> {
     sqlx::query(
         "UPDATE outside_task SET answered=?,updated_at=? \
          WHERE request_id=? AND line_id=? AND links_shown=? AND answered IS NULL",
     )
-    .bind(action.as_str())
+    .bind(answered.action.as_str())
     .bind(millis())
     .bind(id)
     .bind(line)
-    .bind(number)
+    .bind(answered.number)
     .execute(pool)
     .await?;
-    Ok(Some(Answered { asked, action }))
+    Ok(())
 }
 
 /// Task `id` ends with the link as text: the client cannot show it as a question.

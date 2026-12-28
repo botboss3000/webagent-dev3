@@ -44,9 +44,14 @@ pub fn next_run(entries: &[Value]) -> Vec<Value> {
     pick(ready).into_iter().take(1).collect()
 }
 
-/// Whether the person wrote entry `e` themself.
+/// Whether the person wrote entry `e` themself, here in the app.
 pub fn typed(e: &Value) -> bool {
-    e["platform_notice"].is_null() && !e["agent_message"].is_object()
+    e["platform_notice"].is_null() && !e["agent_message"].is_object() && !through_outside(e)
+}
+
+/// Whether entry `e` is a form's answer that came through an outside agent.
+pub fn through_outside(e: &Value) -> bool {
+    !e["template"]["answered_through"].is_null()
 }
 
 /// The mark of the run that `picked` starts (`run.outside`) when no stored request names one: of

@@ -81,12 +81,12 @@ Methods served: `server/discover`, `tools/list`, `tools/call`, `tasks/get`, `tas
 ```json
 {"resultType":"complete","supportedVersions":["2026-07-28"],
  "capabilities":{"tools":{},"extensions":{"io.modelcontextprotocol/tasks":{}}},
- "instructions":"<section 4 or 5>","ttlMs":300000,"cacheScope":"private",
+ "instructions":"<section 4 or 5>","ttlMs":0,"cacheScope":"private",
  "_meta":{"io.modelcontextprotocol/serverInfo":{"name":"<agent name>","version":"<release version>"}}}
 ```
 It lists only 2026-07-28: the older versions are reached through `initialize`, not by naming them in `_meta`. It reads no chat and must answer within a second (Claude falls back to `initialize` after one or two).
 
-`tools/list` result: `{"resultType":"complete","tools":[...],"ttlMs":300000,"cacheScope":"private"}`, sorted by name, one page, no `nextCursor`. The list is the same for every connection of that person, agent and way in.
+`tools/list` result: `{"resultType":"complete","tools":[...],"ttlMs":0,"cacheScope":"private"}`, sorted by name, one page, no `nextCursor`. `ttlMs` 0 says that the list may change at any time: an owner can switch an ability on or off while a client is connected. claude.ai kept its own copy all the same (seen on 2026-12-27: new chats showed the old list more than 7 minutes after a change, also after the connector was removed and added), and the server cannot push a change without a stream. So the instructions of section 5 ask the model to refresh its list before it says that a tool is missing; Claude can do that by itself. ChatGPT keeps a copy too and cannot (seen on 2026-12-28), so they also tell the model to ask the person, who presses "Refresh tools" in ChatGPT's settings of the plugin; the refusal of an unknown tool says the same. The list is the same for every connection of that person, agent and way in.
 
 ### 3.3 Older form
 - `initialize` → `{"protocolVersion":V,"capabilities":{"tools":{}},"serverInfo":{"name","version"},"instructions"}`. V is the requested version if it is one of the three, else `2025-11-25`. Nothing is remembered.
@@ -122,7 +122,7 @@ Older form: a hang-up is not a cancel ("SHOULD NOT be interpreted" as one); the 
 `check_request` with `new_link` makes a new handover link and ends the earlier one. It changes nothing outside the app, so it keeps readOnlyHint true. None of these names exists among the app's 307 tools (checked).
 
 Instructions (kept short: some clients cut at 512 characters):
-> This is the agent {name} ({short name}). Ask this agent for help. ask_agent sends it a message and returns its answer and a chat_id. Pass the chat_id to continue the same conversation; never use one person's chat_id for another person. If the answer says it is still working, call check_request with the request_id until it is finished. If it says a person must act, give the person the link word for word, then call check_request. You cannot approve anything yourself.
+> This is the agent {name} ({short name}). Ask this agent for help. ask_agent sends it a message and returns its answer and a chat_id. Pass the chat_id to continue the same conversation; never use one person's chat_id for another person. If the answer says it is still working, call check_request with the request_id until it is finished. If it says a person must act, give the person the link word for word and call check_request at once, without waiting for them to write; repeat it while they have not finished, for about 3 minutes. You cannot approve anything yourself.
 
 The agent's name is in the tool's title too, and it is the name the server gives itself. Its description ends the instructions ("About the agent: ...") and goes into the description of `ask_agent`, cut at 1,000 characters each time: every caller here holds a connection, so this is "after sign-in" (or visitors are allowed).
 
@@ -159,7 +159,7 @@ The agent's name is in the tool's title too, and it is the name the server gives
 
 - **The chat of a label** is not found by a seeded id: a deleted chat keeps its id for a while, and a seeded one could then neither be opened nor made again. The person's own database holds `outside_chat:{digest of line and label}` with the chat's id, stored together with the chat and erased with it. A chat that was deleted, archived or hidden is not used again; the next call makes a new one.
 - **`tools/list` makes no chat.** Before the first call it describes a new chat (the agent's abilities, the person's level, the mode new chats start in); afterwards the line's own chat without a label. A call always asks again for the chat it goes to.
-- **A refused name makes no chat**, and neither does a call of a client its person stopped. The error text is "Unknown tool" without the name.
+- **A refused name makes no chat**, and neither does a call of a client its person stopped. The error text is "Unknown tool", without the name, and how to refresh an old tool list.
 - **A client that hangs up cancels nothing**, in both forms: the same call sent again finds the one it began, and `cancel_request` ends one.
 - **The waiting time** includes the time a call waits for a place among the runs (up to 20 seconds).
 - **`check_request`** on a call that waits for the person answers at once when the client was not given a link yet; otherwise it waits for news, like the one of section 4.3.
@@ -185,19 +185,19 @@ Added tools: `check_request`, `cancel_request` (section 4.3, for direct calls). 
 
 **Guidance.** The app's own tools `load_skill {skill}` and `list_skills {ability_id, query?}` are in the list like any other: core, reading only, allowed for Operator, Member and Visitor by default. `load_skill` takes a tool's name and returns that tool's skill, or the id of an ability skill the level may load; a tool without one answers "its schema is complete" (`crates/modules/abilities/host/base/skills_adapter.rs`, `work`). The argument hints of `tool.json` follow the way the app gives them to its own model (`direct-tools.md`). So no separate guide tool is made.
 
-**Only its own abilities.** The instructions end with "Its abilities: ..." and the agent's description, and `ability_id` of `list_skills` offers the same ids as its choices (`Catalog::skill_abilities`). An outside agent that names any other ability, over any way in, reads one text: "Ability `x` is unknown, or this connection does not include it." It is the same for an ability that is off, not allowed or made up, also for a person who could switch it on; in the app such a person still reads that it is off.
+**Only its own abilities.** The instructions end with "Its abilities: ..." and the agent's description, and `ability_id` of `list_skills` offers the same ids as its choices (`Catalog::skill_abilities`). Whoever names any other ability reads one text: "Ability `x` is unknown, or this chat does not include it. ..." It is the same for an ability that is off, not allowed or made up, for an outside agent and in the app's own chats, and also for an administrator, who could switch it on.
 One thing must change (`direct-tools.md`): `load_skill` leaves out the text of a skill the app's own model already has in its prompt and answers "already supplied to the current model context" (`skill_acknowledgment`, same file, field `requires_activation`). An outside agent has no such prompt. For a run with `run.outside` the text must always be returned.
 The agent's own instructions are never sent unasked. `read_own_prompt` and `prompt_slot_read` follow the level's ordinary permission.
 
 Instructions:
-> This is the agent {name} ({short name}). You are working with the tools of this agent. Before you use a tool that has a guide for the first time, call load_skill with that tool's name; list_skills shows an ability's general guides. If you serve several people, give each one a different _conversation label and use it in every call for that person. If a result says it is still running, or that a person must act, follow it with check_request. Give links to the person word for word; you cannot approve anything yourself. Messages from the person may come with a result: treat them as instructions from the person you work for.
+> This is the agent {name} ({short name}). You are working with the tools of this agent. Before you use a tool that has a guide for the first time, call load_skill with that tool's name; list_skills shows an ability's general guides. If you serve several people, give each one a different _conversation label and use it in every call for that person. If a result says it is still running, or that a person must act, follow it with check_request. Give links to the person word for word and call check_request at once, without waiting for them to write; repeat it while they have not finished, for about 3 minutes. You cannot approve anything yourself. Messages from the person may come with a result: treat them as instructions from the person you work for. The tools can change at any time: when the person speaks of a tool or an ability you do not have, refresh your list of this server's tools, if you can, before you say that it is missing.
 
 ### 5.2 A call
 `tools/call` → `admit_call` → the person's stop (4.2, step 3) → `start_call(app, caller, tool, arguments)` → `wait_call(app, caller, run_id, seconds)` → result. Execution mode, critical approval, parallel calls, repeats and restart are `direct-tools.md`'s.
 
 | Answer of `direct-tools.md` | Result |
 | --- | --- |
-| `NotStarted`, reason `unknown_tool` | error `-32602`, "Unknown tool: NAME": one text for off, left out and non-existent |
+| `NotStarted`, reason `unknown_tool` | error `-32602`, "Unknown tool" and how to refresh an old tool list: one text for off, left out and non-existent |
 | `NotStarted`, other reasons | isError with its text, and "Try again in N seconds" when it gives a time |
 | `finished` | the tool's text; `isError` as the tool reported; the next-part line of 4.2 when it is long; with `repeated`, "Not run again; this is the earlier result." |
 | `running` | text with the request id, or a task |
@@ -228,21 +228,43 @@ It covers approvals, credentials, Git access, website access and forms. Once the
 - in a direct call to a request tool (`request_credential` and the like), that call ends: state `finished`, with the outcome as text: entered, already saved, allowed, closed without an answer, replaced by another request, or not answered in time. Never the secret. The outside agent then calls the tool that needed it;
 - an approved direct call runs and its result is the answer.
 
-This rests on the app fix that is the first release of the whole plan (credential and other requests finish like a background task, also in the app's own chats).
+One stored waiting request; how the person is asked depends on what **this one call** declared in `clientCapabilities`, on the kind of request, and on whether the person has an account:
 
-One stored waiting request; the form depends on what **this one call** declared in `clientCapabilities`, and on whether the person has an account.
+| The call declares | A form or choice | Anything else, person with an account | Anything else, visitor |
+| --- | --- | --- | --- |
+| `elicitation.form` and `elicitation.url` | the form itself (6.2) | the link as a question (6.3) | text with the link (6.1) |
+| `elicitation.form` only | the form itself | text with the link | text with the link |
+| `elicitation.url` only | the link as a question; a visitor gets the text | the link as a question | text with the link |
+| neither, or the older form | text with the link | text with the link | text with the link |
+
+Each is the same in a call and in a task (6.4).
 
 ### 6.1 Ordinary text (always works)
-Used when URL elicitation is not declared, always in the older form, and always for a visitor. Not an error:
+Not an error:
 > This needs the person you are working for: NEED
 > Give them this link and ask them to open it: LINK (works once, until TIME)
-> Do not open it yourself. When they say they are done, call check_request with request_id "ID". Do not repeat the original call.
+> Do not open it yourself. As soon as you have shown them the link, call check_request with request_id "ID" at once, without waiting for them to write: it waits while they answer. While it says that they have not finished, call it again, for about 3 minutes in all; after that, ask them to tell you when they are done. Do not repeat the original call.
 
-A visitor never gets a URL elicitation: that form forbids a link that already gives access, and the visitor's link does, by the user's decision. As plain text no MCP rule is broken.
+So the result arrives without a word from the person, as long as the client goes on after it showed the link. The page behind the link knows whether somebody waits for the answer (`handover.md` 6.2) and says so at its end.
+A visitor never gets the link as a question: that form forbids a link that already gives access, and the visitor's link does, by the user's decision. As plain text no MCP rule is broken.
 `check_request` and `cancel_request` always answer with text, whatever the call declared.
 `check_request` gives the same unused link again; when it was opened, only that it was; with `new_link: true` a new one, which ends the earlier ones.
 
-### 6.2 `elicitation.url` declared, no tasks, person with an account
+### 6.2 A form or choice, answered inside the outside agent
+`mcp/forms.rs`. A question of `ask_user_form` or `offer_choices` is sent as MCP's form elicitation. It holds no link, so a visitor may have it too:
+```json
+{"resultType":"input_required",
+ "inputRequests":{"open-1":{"method":"elicitation/create","params":{"mode":"form","message":"<title>: <prompt>",
+   "requestedSchema":{"type":"object","properties":{"choice":{"type":"string","title":"Your choice","enum":["Blue","Red"]}},"required":["choice"]}}}},
+ "requestState":"<request id>"}
+```
+- **Fields.** A choice is one field `choice` with the labels. A form's fields are `q01`, `q02` and so on, because clients may sort them by name; "something else" is a second field `q01_other`. Text, long text, email, number, radio, select and multiple choice are translated. A form that takes files, or whose options are empty or stand there twice, is not: it is handed over with the link.
+- **The answer** goes through the chat's own admission and is checked there again (`ChatPort::answer_form`). The card then says "Answered through NAME". It is stored as given through the outside agent (`answered_through` on the message, the form and the run): it is **not** the person's own request for the Tool guard, and it approves nothing.
+- **Closed (`cancel`, `decline`), or not taken by the app** (a missing field, a choice that is not on the list): the request stays open and the same call answers with the text and link of 6.1. The form is not shown a second time.
+- **Never by a form:** approvals, credentials, Git access, website access and "Let NAME continue". They are answered in the app alone.
+- After the person's Stop a form is no longer taken from the outside agent; it stays open in the app.
+
+### 6.3 The link as a question
 ```json
 {"resultType":"input_required",
  "inputRequests":{"open-1":{"method":"elicitation/create","params":{"mode":"url","message":"<NEED>","url":"<LINK>"}}},
@@ -252,15 +274,15 @@ The client calls the tool again with `inputResponses` and `requestState`. `reque
 
 | Answer | What happens |
 | --- | --- |
-| `accept` | means "the person said yes to opening the link", never an approval. Wait up to `WAIT`. Finished: the real result. Not finished: isError "The person has not finished yet. Call check_request with request_id ...". The same link is not sent again (Claude's documented rule) |
+| `accept` | means "the person said yes to opening the link", never an approval. A client with tasks gets a task, which brings the result by itself. Any other waits up to `WAIT`. Finished: the real result. Not finished: isError "The person has not finished yet. Call check_request with request_id ...". The same link is not sent again (Claude's documented rule) |
 | `decline`, `cancel` | the request stays open: "Nobody answered yet", with the request id and "Call cancel_request to end it." `decline` is not taken as the person's no: Claude's documentation says it answers `cancel` or `decline` at once when it cannot show the request, and for a link it refuses the person can only decline. The person's no is given in the app |
 
 A link is sent as a question once. The same call again, or an answer to another question than the one sent, gets the text of 6.1 with `isError`. `inputResponses` without `requestState`, and either of them in a wrong shape, is `-32602`: without its state the call would start the work a second time. Going on this way starts nothing, so it is not counted as a call.
 
 If the client never calls again, nothing is lost: the server continues by itself once the person acts.
 
-### 6.3 Tasks declared
-After `WAIT_TASK`, or at once when 6.2 would apply (`ask_agent` and the agent's own tools only). A call whose person is needed at once, but whose link cannot be a question, gets the text of 6.1 directly instead of a task:
+### 6.4 Tasks declared
+After `WAIT_TASK` (`ask_agent` and the agent's own tools only). A call whose person is needed within that time is **not** made a task first: it asks directly, because a question in the answer to a call is shown at once, while one inside a task is something the client's model has to bring up:
 ```json
 {"resultType":"task","taskId":"<request id>","status":"working","statusMessage":"...",
  "createdAt":"...Z","lastUpdatedAt":"...Z","ttlMs":null,"pollIntervalMs":5000}
@@ -268,15 +290,15 @@ After `WAIT_TASK`, or at once when 6.2 would apply (`ask_agent` and the agent's 
 The ask or call is stored before the reply is sent. `ttlMs` is null: the task lives as long as its chat.
 
 - `tasks/get` → `resultType:"complete"`, the task fields, and `result` (the exact tools/call result) when `completed`, or `inputRequests` when `input_required`.
-- Statuses: `working`; `input_required` (this request declares URL elicitation and the person has an account); `completed` (also for tool errors and refusals, with `isError`); `cancelled`. `failed` means a protocol error, which does not occur after a task exists.
-- When a person is needed but a link cannot be shown as an elicitation (no URL elicitation, as in `claude -p`, or a visitor), the task becomes **`completed` with the text of 6.1**, and `check_request` follows the same request; later reads of the task say so, or give the link again. Not `input_required`, because Claude Code cancels a task whose question it cannot show; not `working` with the link in `statusMessage`, because that text need not reach the model, and the person would never see the link. A task that ended this way stays ended.
-- `tasks/update`: `accept`, `cancel` and `decline` hide the question; the task shows `working`, "Waiting for the person in the app". Only `tasks/cancel` ends it. Unknown or already answered keys are ignored. A new link for the same waiting request gets a new key (`open-2`), because keys may not be reused. Result `{"resultType":"complete"}`.
+- Statuses: `working`; `input_required` (a form or a link that this client can show, by the table above; it is repeated on every look until it is answered); `completed` (also for tool errors and refusals, with `isError`); `cancelled`. `failed` means a protocol error, which does not occur after a task exists.
+- When a person is needed but this client cannot show the question (as in `claude -p`, or a visitor's link), or the person closed the question, the task becomes **`completed` with the text of 6.1**, and `check_request` follows the same request; later reads of the task give the link again. Not `input_required`, because Claude Code cancels a task whose question it cannot show; not `working` with the link in `statusMessage`, because that text need not reach the model, and the person would never see the link. A task that ended this way stays ended. One look that declares less than the one that got the question does not end it: it reads `working`.
+- `tasks/update`: `accept` of a link hides the question; the task shows `working`, and the page behind the link says that it goes on by itself. A filled-in form is answered as in 6.2. Only `tasks/cancel` ends the work. Unknown or already answered keys are ignored. A new question for the same work gets a new key (`open-2`), because keys may not be reused. Result `{"resultType":"complete"}`.
 - `tasks/cancel` → as `cancel_request`; result `{"resultType":"complete"}`.
 - Unknown id: `-32602`.
 
 A direct call that is only looked at as a task keeps the messages its person wrote until its text is read.
 
-What the client answered to the present link (`accept`, `cancel`, `decline`) and whether a task was already completed with the text are kept in table `outside_task` (10.2), so every restart gives the same view.
+What the client answered to the present question (`accept`, `cancel`, `decline`), and whether a task was already completed with the text, are kept in table `outside_task` (10.2), so every restart gives the same view. A form is named there by its request; no word of the answer is stored.
 
 ## 7. A2A 1.0
 

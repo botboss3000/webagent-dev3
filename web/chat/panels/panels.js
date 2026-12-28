@@ -180,8 +180,10 @@ export function mountPanels({ surface, band, list, sessionId, client, refresh, t
     // user's answer message (left out of the transcript), on the user side where they answered.
     for (const node of [...list.children]) if (node.dataset.componentCopy === spec.id) node.remove();
     const answerRun = spec.lifecycle?.message_run_id;
+    // Filled in inside an outside agent, which chose its own name.
+    const through = typeof spec.lifecycle?.answered_through === 'string' ? spec.lifecycle.answered_through : '';
     if ((reply || replyForm) && spec.lifecycle?.user_state === 'answered') {
-      card.append(Object.assign(document.createElement('p'), { className: 'v3-reply-done', textContent: 'Form completed' }));
+      card.append(Object.assign(document.createElement('p'), { className: 'v3-reply-done', textContent: through ? `Answered through ${through}` : 'Form completed' }));
       if (typeof answerRun === 'string' && answerRun) {
         const copy = document.createElement('div');
         copy.className = 'chat-panel-card is-user';

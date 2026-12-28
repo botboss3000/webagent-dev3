@@ -67,18 +67,6 @@ pub(crate) async fn page() -> Response {
 /// What the page keeps after "Open": its credential, whose chat it is, and the chat's look.
 pub(crate) async fn opened(store: &StorageStore, page: &Opened) -> Result<Value> {
     let link = &page.link;
-    let view = store.for_agent(&link.agent_id).await?;
-    let agent = sqlx::query("SELECT name,avatar_color,avatar_image FROM agents WHERE id=?")
-        .bind(&link.agent_id)
-        .fetch_optional(&view.agent_pool)
-        .await?
-        .map(|row| {
-            json!({
-                "name": row.get::<String, _>("name"),
-                "avatar_color": row.get::<String, _>("avatar_color"),
-                "avatar_image": row.get::<String, _>("avatar_image"),
-            })
-        });
     Ok(json!({
         "credential": page.credential,
         "expires_at": page.expires_at,
@@ -86,8 +74,44 @@ pub(crate) async fn opened(store: &StorageStore, page: &Opened) -> Result<Value>
         "session_id": link.session_id,
         "agent_id": link.agent_id,
         "request_id": link.request_id,
-        "agent": agent,
+        "agent": agent(store, &link.agent_id).await?,
         "web_chat": look(store, &link.agent_id).await?,
+    }))
+}
+
+/// The name and picture of agent `id`; none when it is gone.
+pub(crate) async fn agent(store: &StorageStore, id: &str) -> Result<Option<Value>> {
+    let view = store.for_agent(id).await?;
+    let found = sqlx::query("SELECT name,avatar_color,avatar_image FROM agents WHERE id=?")
+        .bind(id)
+        .fetch_optional(&view.agent_pool)
+        .await?;
+    Ok(found.map(|row| {
+        json!({
+            "name": row.get::<String, _>("name"),
+            "avatar_color": row.get::<String, _>("avatar_color"),
+            "avatar_image": row.get::<String, _>("avatar_image"),
+        })
+    }))
+}
+
+/// What the page shows beside what waits in chat `sid`, whose record is `chat`: which app asks for
+/// which agent, whether a Stop holds it, and whether it waits for the answer at this moment.
+pub async fn beside_panels(store: &StorageStore, sid: &str, chat: &Value) -> Result<Value> {
+    let app = &chat["outside_agent"];
+    let connection = match app["connection_id"].as_str() {
+        Some(id) => crate::store::connection(store, id).await?,
+        None => None,
+    };
+    let client = connection.map(|connection| connection.client);
+    let id = chat["agent_id"].as_str().unwrap_or("shared_default");
+    Ok(json!({
+        "held": crate::hold::held_in(store, sid, chat).await?,
+        "followed": crate::following::followed(sid),
+        "name": app["name"],
+        "host": client.as_ref().map(|client| &client.host),
+        "checked": client.as_ref().is_some_and(|client| client.checked),
+        "agent": agent(store, id).await?,
     }))
 }
 

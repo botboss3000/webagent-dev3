@@ -1240,8 +1240,9 @@ async function mountChatColumn(config) {
   const { paintFrame } = await import('../components/appearance/appearance.js');
   await paintFrame(host, profile);
   const { mountChat } = await import('../chat/chat.js');
-  const agent = state.agents.find((entry) => entry.id === 'shared_default') || state.agents[0] || null;
-  await mountChat(host, 'desktop', window.__webagentChatAgent || '', null, null,
+  const own = window.__webagentChatAgent || '';
+  const agent = state.agents.find((entry) => entry.id === (own || 'shared_default')) || (own ? null : state.agents[0]) || null;
+  await mountChat(host, 'desktop', own, null, null,
     agent ? { name: agent.name, avatar_color: agent.avatarColor, avatar_image: agent.avatarImage } : null, narrow);
   wireChatDivider(profile);
 }

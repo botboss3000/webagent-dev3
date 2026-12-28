@@ -1,7 +1,7 @@
 ---
 status: planned
 summary: Approvals, credentials and messages of the person - the requests, the link and the page (outside agents, part of the plan)
-covers: crates/modules/chat/person_requests/src/*, crates/modules/outside_agents/src/link.rs, crates/modules/outside_agents/host/src/handover.rs, crates/modules/outside_agents/host/src/handover_page.rs, crates/modules/outside_agents/host/src/links.rs, crates/modules/outside_agents/host/src/hold.rs, crates/modules/outside_agents/host-storage/src/handover.rs, crates/modules/chat/host/api/session_stop.rs, web/handover/*, web/chat/session/outside-chat.js
+covers: crates/modules/chat/person_requests/src/*, crates/modules/outside_agents/src/link.rs, crates/modules/outside_agents/host/src/handover.rs, crates/modules/outside_agents/host/src/handover_page.rs, crates/modules/outside_agents/host/src/links.rs, crates/modules/outside_agents/host/src/hold.rs, crates/modules/outside_agents/host-storage/src/handover.rs, crates/modules/chat/host/api/session_stop.rs, crates/modules/outside_agents/host/src/following.rs, web/handover/*, web/connect/parts.js, web/chat/session/outside-chat.js, web/admin/gallery/needs-you-demo.js
 ---
 
 # Design, part "handover": everything that needs the person
@@ -36,10 +36,9 @@ Written 2026-12-24 against server commit `9deb54c68` (read-only). Nothing was bu
    In the same transaction one request row is written.
 2. The caller gets, in the form it can handle (section 7): what is needed, the id of its ask or direct call, the link.
 3. The person opens the link.
-   - Visitor: the page names the outside agent and the need, with one button "Open". The press spends the link and gives this tab the page
-     credential. The chat opens with the panel ready.
-   - Member, operator, administrator: the page has one button "Open the chat". The press spends the link and goes to `/app?session_id=…`, where the
-     app's normal sign-in applies (it keeps the address while signing in) and the panel is ready. The link itself grants nothing.
+   - Visitor: the page shows what waits at once. Looking at it spends the link and gives this tab the page
+     credential.
+   - Member, operator, administrator: signed in, the same page shows what waits at once; signed out, it asks for the sign-in first. The link itself grants nothing.
 4. The person answers. The answer and the settled request row commit together.
 5. The server goes on without the caller:
    - approval: the loop runs the approved call from the stored run (already so today);
@@ -258,7 +257,7 @@ The saved run and `run_index` keep `waiting_approval`, so no second run can star
 | Route | Who | Body | Success |
 |---|---|---|---|
 | `GET /handover` | anyone | | the page. `cache-control: no-store`, `referrer-policy: no-referrer`; the app's content policy already forbids framing |
-| `POST /api/v3/handover/inspect` | anyone | `{token}` | visitor link: `{who:"visitor", state, agent_name, outside_name, outside_host, outside_checked, kind, need, expires_at}`; account link: `{who:"account", state}` and nothing else |
+| `POST /api/v3/handover/inspect` | anyone | `{token}` | visitor link: `{who:"visitor", state, agent:{name, avatar_color, avatar_image}, outside_name, outside_host, outside_checked, kind, need, expires_at}`; account link: `{who:"account", state}` and nothing else |
 | `POST /api/v3/handover/visit` | anyone holding a visitor link | `{token}` | `{credential, expires_at, user_id, session_id, agent_id, request_id, agent, web_chat}`; spends the link. `agent` is its name and picture; `web_chat` holds the chat's look for phone and desktop with only the controls whose addresses this page may use |
 | `GET /api/v3/handover/waiting` | an opened page, with its credential | | `{waiting: null}` or `{waiting: {kind, need}}`: the newest request that still waits in this chat. 401 once the page has ended |
 | `POST /api/v3/handover/open` | anyone holding an account link | `{token}` | `{session_id}`; spends the link. No credential, no cookie, no chat content |
@@ -287,18 +286,22 @@ Refusals, always `{error, code}`:
 Files: `web/handover/handover.html`, `.js`, `.css`. First script line: read `location.hash`, then `history.replaceState` without it (pattern
 `web/shell/sign-in/email-link.js:1-9`). The page depends on no hover and no width-specific logic: one card, at most 420 px wide, buttons at least 44 px high.
 
-Visitor: card "NAME (unverified name) needs you", the agent's name, the need, "Open", and "Only open this if you asked your assistant to do something."
-**Above every credential and Git access field on this page:** "What you type here goes to the visitor connection of NAME (ADDRESS, or: address not checked), not to an account of yours. Whoever sent you this link can then use it through that connection. Only continue if you started this yourself." The page adds this line; the panel itself is the app's own.
+**The look** is that of the page where a person connects an outside agent: both draw the asking app, the arrow and the agent with `web/connect/parts.js` and `web/connect/connect.css`. The title is "claude.ai needs you" where the app's address is proven, else "An app needs you" with the warning "We could not verify this app. It says its name is “NAME”. Continue only if you started this yourself."; below it "For your chat with AGENT". The app's own picture comes from `GET /outside-agents/chats/{sid}/icon`, asked apart because the app's site may be slow, and only for a proven app. The Components page draws every state with samples (`web/admin/gallery/needs-you-demo.js`).
+
+**No step before the question.** A visitor's link shows what waits at once: the page asks what the link is for (`inspect`, which uses nothing up), waits until somebody looks at it, since a browser may load a page unseen, and then opens it (`visit`). Until 2026-12-27 a card with the button "Open" stood before it.
+**Above every credential and Git access field on this page:** "What you type here goes to the visitor connection of ADDRESS (or: this app), not to an account of yours. Only continue if you started this yourself." The page adds this line; the panel itself is the app's own.
 Reason: the holder of a visitor connection can send its link to a stranger, and the page stands on the app's own address (risk 10 of the overview, question 8).
 
-**The page shows only what waits, not the chat** (user, 2026-12-25: fast and light). After "Open" the credential goes to `sessionStorage`, and `web/handover/panel-page.js` draws the waiting approval, credential, Git access or website panel, question, or "Let NAME continue" with the chat's own panels
-(`web/chat/panels/panels.js`, `web/chat/session/outside-chat.js` `continueCard`). It loads none of the chat's files and reads `GET /sessions/{id}?view=panels`, which reads no message. It reads again after every answer and every 4 seconds while the page is looked at, so what is asked next appears by itself; when nothing waits any more it says "All done. Go back to NAME and say that you are done."
+**The page shows only what waits, not the chat** (user, 2026-12-25: fast and light). A visitor's credential goes to `sessionStorage`, and `web/handover/panel-page.js` draws the waiting approval, credential, Git access or website panel, question, or "Let NAME continue" with the chat's own panels
+(`web/chat/panels/panels.js`, `web/chat/session/outside-chat.js` `continueCard`). It loads none of the chat's files and reads `GET /sessions/{id}?view=panels`, which reads no message; its `outside` holds `held`, `followed`, the app's `name`, `host` and `checked`, and the `agent`. It reads again after every answer and every 4 seconds while the page is looked at, so what is asked next appears by itself.
 Files cannot be added to an answer here; that needs the full chat.
+
+**After the last answer** the page says "All done" and one of two lines: "ADDRESS goes on by itself." when the outside agent waits for the answer at that moment (`followed`: a `check_request`, a task being read, or up to 20 seconds after one; kept in memory, `host/src/following.rs`), else "Go back to ADDRESS and say that you are done." It counts "Closing in 3" down and closes its tab. "Keep this page open" stops that, and so does anything new that is asked. A browser closes only tabs that a link or a page opened; where it refuses, the page says "You can close this tab."
 
 "Open the full chat": for a visitor `web/handover/full-chat.js` then loads the ordinary chat into the same page: `mountChat(host, 'mobile' | 'desktop', agent, transport)`
 (`web/chat/chat.js`) with the transport shape of the website widget (`web/embed/embed-app.js`: `request`, `createStream` over `createFetchStream`, `resolveAsset`,
 `connect:false`), then `host.attachChat(row)`. The transport sets `keepCopy: false`, so neither the chat nor text typed but not sent is kept in this browser's own storage.
-Above the chat a bar shows "Waiting for you: NEED", then "Nothing is waiting for you now. You can go back to NAME."
+Above the chat a bar shows "Waiting for you: NEED", then "Nothing is waiting for you now. You can go back to ADDRESS."
 When a file cannot be loaded, the page says so and offers "Try again", which reloads it: the link is not needed again. A reload in the same tab continues; closing the tab ends access.
 
 Person with an account: signed in, the panel shows at once, without a press; the link is spent then, and a reload in the same tab goes on. "Open the full chat" goes to `/app?session_id=…`. Somebody who is signed out, or a guest, first sees "An assistant you connected needs you. Sign in to see what it needs." (no name: nobody has signed in yet). The link waits in this tab's
@@ -328,6 +331,7 @@ identity as `embed.rs:1500` does (`auth_epoch: None`).
 | `git-hosts/grants`, `git-hosts/grants/dismiss` | POST |
 | `git-hosts/grants/{id}`, only the grant that this chat's open "Remove access" request names | DELETE |
 | `outside-agents/chats/{sid}/continue` (new, with H5b) | POST |
+| `outside-agents/chats/{sid}/icon`: the app's picture | GET |
 
 Everything else is refused: chat list, search, new chat, archive, undo, fork, mode, model, any other Git revoke, `browser/site-request`, saved approvals, account.
 `page_bearer` compares the path's chat with the credential's chat; for `runs/…` and `approvals/…` it reads the run and compares its chat; the Git
@@ -340,33 +344,24 @@ deletion, or a changed generation (a guest who registers).
 
 ## 7. How the caller is told, and `check_request`
 
-### 7.1 One content, four forms
+### 7.1 One content, several forms
 
-```rust
-pub struct NeedsPerson { request_id, kind, need: String, link: Option<Link>, opened_at: Option<i64> }
-pub fn delivery(caller: &Declared, who: Who, repeat: bool) -> Delivery      // pure, table-tested
-```
+Built in `crates/modules/outside_agents/protocols/src/mcp/{tasks,forms,links,person}.rs`; the whole table and the exact texts are in `protocols.md` section 6.
 
 | The client declared | Person has an account | Visitor |
 |---|---|---|
 | A2A | task `AUTH_REQUIRED`, status text with the link | the same |
-| MCP tasks and URL elicitation | task `input_required` with a URL elicitation | task completed with the ordinary text |
-| MCP tasks only | task completed with the ordinary text | the same |
-| MCP URL elicitation only (2026-07-28) | `input_required` answer, once | ordinary text |
+| MCP form elicitation, and the request is a form or choice | the form itself, inside the outside agent | the same: it carries no link |
+| MCP URL elicitation (2026-07-28), any other request | the link as a question, once | ordinary text |
 | MCP before 2026-07-28, whatever it declared | ordinary text | ordinary text |
 | neither, or anything unknown | ordinary text | ordinary text |
 
-- A repeated call after URL elicitation while the request still waits gets ordinary text with `isError: true`, naming what is missing and the request id.
-  Clients stop after about 9 rounds and 90 s to 4 minutes, and the same link must not be sent as a new elicitation each time.
-- An `accept` from an elicitation, or a caller moving a task out of the state, changes nothing. Only the stored row counts.
+- With MCP tasks declared the same question stands in the task once there is one; a client that cannot show it gets the task completed with the ordinary text.
+- A repeated call after a question while the request still waits gets ordinary text with `isError: true`, naming what is missing and the request id.
+  Clients stop after about 9 rounds and 90 s to 4 minutes, and the same link must not be sent as a new question each time.
+- An `accept` to a link, or a caller moving a task out of the state, changes nothing. Only the stored row counts.
 - Visitors do not get URL elicitation: that form forbids sending an address that already carries access, and the visitor link carries access by decision (section 13, problem 1).
-- The caller cannot answer forms itself; they too are handed over. A plain question in the agent's reply is just the reply.
-
-Ordinary text, exact:
-
-> This needs the person you are working for: NEED
-> Give them this link and ask them to open it: LINK (works once, until TIME)
-> Do not open it yourself. When they say they are done, call check_request with request_id "ID". Do not repeat the original call.
+- The answer to a form is the person's, but came through the outside agent: it is marked so, never counts as the person's own request for the Tool guard, and approves nothing (`protocols.md` 6.2). A plain question in the agent's reply is just the reply.
 
 ### 7.2 `check_request`
 
@@ -470,7 +465,8 @@ The person lets it go on with "Let NAME continue" in the chat: `POST /api/v3/out
 |---|---|---|
 | The connection's token on the app's routes | accepted on no existing `/api/v3` route | route table test, every row |
 | Same, if a row were ever added by mistake | `refuse_outside(identity)` at the start of approval, vault save and dismiss, site, Git create and dismiss, form answer and dismiss, continue, saved approvals, and mode | one test per handler with that identity |
-| `check_request`, `accept`, task updates | read only; no code path from them to `settle_in` | after each, the row is still `waiting` |
+| `check_request`, the `accept` of a link, task updates | read only; no code path from them to `settle_in` | after each, the row is still `waiting` |
+| A filled-in form or choice (`protocols.md` 6.2) | taken for a waiting form of this line only, never for an approval, credential, Git or website access; marked `answered_through`, so the Tool guard does not read it as the person's own request | an account and a visitor, in a call and in a task; closed, and a value that is not on the list |
 | The app's own signed-in browser (Browser Control) | already read-only (`identity.rs` `refuses_method`) | existing test. `handover/visit` is public, so its address is refused to that browser as in the row on fetching tools |
 | `test_login` | signs in only as test accounts, whose chats are their own; a link of another account opens nothing for them | refusal test |
 | Browser extension tools | refuse this app's whole own address (`check_action` in `crates/modules/browser/src/lib.rs`) | `/handover` is in its test |

@@ -324,7 +324,8 @@ pub fn public_router() -> Router<App> {
 }
 
 /// The routes behind the ordinary sign-in: the person's Allow, their list with Cancel, and "Let it
-/// continue" after a Stop, which the page a link opened for a visitor may use too.
+/// continue" after a Stop and the asking app's picture, which the page a link opened for a visitor
+/// may use too.
 pub fn signed_in_router() -> Router<App> {
     Router::new()
         .route("/oauth/consent/approve", post(consent::approve))
@@ -333,6 +334,10 @@ pub fn signed_in_router() -> Router<App> {
         .route(
             "/outside-agents/chats/{sid}/continue",
             post(crate::hold::continue_client),
+        )
+        .route(
+            "/outside-agents/chats/{sid}/icon",
+            get(crate::icon::chat_icon),
         )
         .layer(DefaultBodyLimit::max(MAX_BODY))
 }

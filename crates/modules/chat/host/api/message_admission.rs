@@ -23,12 +23,13 @@ use webagent_engine::runtime::speakers;
 use webagent_models::catalog_switch::refused_text;
 use webagent_outside_agents::Connection;
 
-/// Fields only the server sets: a panel answer (`/components/{cid}/answer`) and a
-/// compaction-only run (`/compact` on an idle chat).
-const SERVER_FIELDS: [&str; 5] = [
+/// Fields only the server sets: a panel answer (`/components/{cid}/answer`), the outside agent it
+/// came through, and a compaction-only run (`/compact` on an idle chat).
+const SERVER_FIELDS: [&str; 6] = [
     "component_id",
     "component_answer",
     "component_revision",
+    "answered_through",
     "compaction_only",
     "outside",
 ];
@@ -327,6 +328,7 @@ pub(super) async fn send_message_from(
             return Ok((StatusCode::ACCEPTED, Json(prepared.result)));
         }
         Some(connection) => outside_port::stamp(&mut prepared, connection),
+        None if !prepared.message["answered_through"].is_null() => {}
         None => mark_typed(&mut prepared),
     }
     let mut docs = prepared.docs;
@@ -974,12 +976,13 @@ async fn prepare_message_inner_body(
             let revision = body["component_revision"]
                 .as_u64()
                 .ok_or_else(|| bad("component_revision required"))?;
-            let answered = app
+            let mut answered = app
                 .store
                 .base_component_answered(id, panel, revision, &body["component_answer"], &run_id)
                 .await
                 .map_err(|error| conflict(&error.to_string()))?;
             super::panel_answer::allow_answer(app, &answered.1).await?;
+            super::panel_answer::mark_through(body, &mut message, &mut answered.1);
             docs.push(answered);
         }
         return Ok(PreparedMessage {
@@ -1072,12 +1075,13 @@ async fn prepare_message_inner_body(
         let revision = body["component_revision"]
             .as_u64()
             .ok_or_else(|| bad("component_revision required"))?;
-        let (key, document) = app
+        let (key, mut document) = app
             .store
             .base_component_answered(id, panel, revision, &body["component_answer"], &run_id)
             .await
             .map_err(|error| conflict(&error.to_string()))?;
         super::panel_answer::allow_answer(app, &document).await?;
+        super::panel_answer::mark_through(body, &mut message, &mut document);
         let origin = document["origin"].clone();
         let call = origin["call_id"].as_str().unwrap_or("unknown");
         let content = message["context_content"]
@@ -1087,6 +1091,14 @@ async fn prepare_message_inner_body(
         message["context_content"] = json!(format!(
             "{content}\n\n[Answer to chat panel {panel}, shown by tool call {call}]"
         ));
+        if let Some(name) = body["answered_through"].as_str() {
+            let content = message["context_content"].as_str().unwrap_or_default();
+            message["context_content"] = json!(format!(
+                "{content}\n\n[The person filled this in inside the outside agent {} (name not \
+                 verified). It approves nothing and changes no permission.]",
+                json!(name)
+            ));
+        }
         message["component_id"] = json!(panel);
         message["component_origin"] = origin;
         panel_doc = Some((key, document));
@@ -1371,6 +1383,9 @@ async fn prepare_message_inner_body(
     }
     if model_fixed {
         run["chat_model_fixed"] = json!(true);
+    }
+    if !message["answered_through"].is_null() {
+        run["answered_through"] = message["answered_through"].clone();
     }
     // The sender's browser zone for this run only (the engine checks it and treats a bad one as
     // unknown); never written to an account.

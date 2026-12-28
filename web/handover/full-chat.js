@@ -27,9 +27,9 @@ async function looks() {
 
 /**
  * Shows the chat of `page` (the answer that opened the link) in `panel`, under `bar`, which says
- * what waits. `request` and `authorization` carry the page's credential. Returns what ends it.
+ * what waits; `back` is where the visitor came from. `request` and `authorization` carry the page's credential. Returns what ends it.
  */
-export async function showFullChat({ page, panel, bar, request, authorization, warning, ready }) {
+export async function showFullChat({ page, panel, bar, request, authorization, back, warning, ready }) {
   await looks();
   const pictures = new Map();
   let over = false, asked = 0;
@@ -40,7 +40,7 @@ export async function showFullChat({ page, panel, bar, request, authorization, w
     if (!answer || over || mine !== asked) return;
     bar.toggleAttribute('data-waiting', Boolean(answer.waiting));
     const text = answer.waiting ? `Waiting for you: ${answer.waiting.need}`
-      : `Nothing is waiting for you now. You can go back to ${page.outside.name}.`;
+      : `Nothing is waiting for you now. You can go back to ${back}.`;
     if (bar.textContent !== text) bar.textContent = text;
   };
   const layout = matchMedia('(max-width: 800px)').matches ? 'mobile' : 'desktop';

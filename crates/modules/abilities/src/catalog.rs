@@ -1434,20 +1434,12 @@ impl<H: Host> Catalog<H> {
                     && allow_tool(tool)
             })
         };
-        // The first two read the same, so the answer does not tell that an ability exists which
-        // this user may not use.
-        let reason = match ability {
-            None => "is unknown, or this user's access does not include it",
-            Some(a) if !Self::executable(a) => "has no working code in this app",
-            Some(a) if Self::suppressed(state, &a.id) => "is switched off in this chat",
-            Some(a) if !Self::available(a, visibility, state) => "is off for this agent",
-            Some(a) if !has_tool(a) => {
-                "has no tool this agent may use: each is off, not installed or not allowed for this user"
-            }
-            Some(_) => "",
+        let usable = |a: &&Ability| {
+            Self::executable(a) && Self::available(a, visibility, state) && has_tool(a)
         };
-        let Some(ability) = ability.filter(|_| reason.is_empty()) else {
-            bail!("Bundled skills unavailable under current access: ability `{ability_id}` {reason}. Pass an ability id from your instructions' ability guidance; a tool's skill loads with load_skill by tool name");
+        // One text for all: it must not tell that an ability exists which this chat does not have.
+        let Some(ability) = ability.filter(usable) else {
+            bail!("Ability `{ability_id}` is unknown, or this chat does not include it. Pass an ability id your instructions or tool list name; a tool's skill loads with load_skill by tool name");
         };
         let mut assets = Vec::new();
         if Self::skill_mode(visibility, ability) != "off" {
@@ -3002,23 +2994,25 @@ pub mod registered_tests {
                     |tool| tool == "file_read"
                 )
                 .is_err());
-            // #596: a refusal says which case it is; an ability the user may not use reads like
-            // an unknown one.
+            // Off, not allowed and unknown read the same.
             let refused = |id: &str, visible: &Value, ability: bool, tool: bool| {
                 catalog
                     .bundled_skill_list(id, visible, &active, |_| ability, |_| tool)
                     .unwrap_err()
                     .to_string()
             };
-            assert_eq!(
-                refused("codebase_admin", &visible, false, true).replacen(
-                    "codebase_admin",
-                    "no_such_ability",
-                    1
-                ),
-                refused("no_such_ability", &visible, true, true)
-            );
-            assert!(!refused("no_such_ability", &visible, true, true).contains("codebase_admin"));
+            let switched_off = json!({"visibility":{"codebase_admin":"off"}});
+            for (visible, ability, tool) in [
+                (&visible, false, true),
+                (&visible, true, false),
+                (&switched_off, true, true),
+            ] {
+                assert_eq!(
+                    refused("codebase_admin", visible, ability, tool)
+                        .replace("codebase_admin", "no_such_ability"),
+                    refused("no_such_ability", visible, true, true)
+                );
+            }
             let usable = |visible: &Value, ability: bool, tool: bool| {
                 catalog
                     .skill_abilities(visible, &active, |_| ability, |_| tool)
@@ -3026,12 +3020,7 @@ pub mod registered_tests {
             };
             assert!(usable(&visible, true, true));
             assert!(!usable(&visible, false, true) && !usable(&visible, true, false));
-            let switched_off = json!({"visibility":{"codebase_admin":"off"}});
             assert!(!usable(&switched_off, true, true));
-            assert!(refused("codebase_admin", &switched_off, true, true)
-                .contains("is off for this agent"));
-            assert!(refused("codebase_admin", &visible, true, false)
-                .contains("has no tool this agent may use"));
             let off = json!({"visibility":{"codebase_admin":"loaded"},"skill_visibility":{"codebase_admin":"off"}});
             let without_root = catalog
                 .bundled_skill_list(

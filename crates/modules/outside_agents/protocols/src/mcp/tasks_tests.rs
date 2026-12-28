@@ -3,16 +3,27 @@ use super::*;
 
 /// Every combination of what a client declares, for a visitor and a person with an account.
 #[test]
-fn a_link_becomes_a_question_only_where_it_was_declared_and_never_for_a_visitor() {
+fn a_link_becomes_a_question_only_where_it_was_declared_and_never_for_a_visitor_but_a_form_does() {
     for (tasks, url, visitor, account) in [
         (false, false, Told::Text, Told::Text),
         (false, true, Told::Text, Told::Question),
         (true, false, Told::Text, Told::Text),
-        (true, true, Told::Text, Told::Task),
+        (true, true, Told::Text, Told::Question),
     ] {
-        let declared = Declared { tasks, url };
-        assert_eq!(told(declared, false), visitor, "{declared:?}");
-        assert_eq!(told(declared, true), account, "{declared:?}");
+        let declared = Declared {
+            tasks,
+            url,
+            form: true,
+        };
+        assert_eq!(told(declared, false, false), visitor, "{declared:?}");
+        assert_eq!(told(declared, true, false), account, "{declared:?}");
+        for has_account in [false, true] {
+            assert_eq!(
+                told(declared, has_account, true),
+                Told::Question,
+                "{declared:?}"
+            );
+        }
     }
 }
 
@@ -20,7 +31,7 @@ fn a_link_becomes_a_question_only_where_it_was_declared_and_never_for_a_visitor(
 fn a_client_with_tasks_waits_less() {
     let tasks = Declared {
         tasks: true,
-        url: false,
+        ..Declared::default()
     };
     assert_eq!(wait(tasks, 45), 10);
     assert_eq!(wait(tasks, 1), 1);

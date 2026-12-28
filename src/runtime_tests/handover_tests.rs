@@ -219,6 +219,7 @@ async fn a_link_opens_from_the_apps_own_page_once() {
     let (status, said) = desk.handover("inspect", &link, origin).await;
     assert_eq!(status, StatusCode::OK, "{said}");
     assert_eq!(said["need"], "Enter the credential KEY");
+    assert!(said["agent"]["name"].is_string(), "{said}");
     let (status, _) = desk.handover("visit", &link, origin).await;
     assert_eq!(status, StatusCode::OK);
     let (status, said) = desk.handover("visit", &link, origin).await;
@@ -322,6 +323,18 @@ async fn a_visitors_approval_is_never_remembered() {
     assert_eq!(status, StatusCode::OK, "{waits}");
     assert_eq!(waits["runs"][0]["pending"]["name"], "file_write");
     assert!(waits["messages"].is_null());
+    // No outside agent opened this chat; outside_waiting_tests.rs reads one that it did.
+    assert!(waits["outside"].is_null());
+    // The app's picture, for the page's own chat only.
+    let icon = |sid: &str| format!("/api/v3/outside-agents/chats/{sid}/icon");
+    let (status, own) = desk
+        .call(&credential, "GET", &icon(&desk.own), &nothing)
+        .await;
+    assert_eq!((status, own), (StatusCode::OK, json!({"icon":null})));
+    let (status, _) = desk
+        .call(&credential, "GET", &icon(&desk.other), &nothing)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
     let (status, _) = desk
         .call(&credential, "GET", &panels(&desk.other), &nothing)
         .await;

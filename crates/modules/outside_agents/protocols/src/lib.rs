@@ -22,6 +22,7 @@ pub use callbacks::{Network, Post};
 pub use store::{schema, State};
 
 use axum::Router;
+use serde_json::Value;
 use std::future::Future;
 use std::time::Duration;
 use webagent_app_state::App;
@@ -72,6 +73,16 @@ pub trait ChatPort: Sync {
         chat: &str,
         file: &OutsideFile,
     ) -> impl Future<Output = Result<String, ApiError>> + Send;
+    /// Answer an open form of `chat` with what the person filled in inside `from`'s outside
+    /// agent, through the checks of an answer given in the chat. It is stored as given through
+    /// that agent, never as the person's own request. No error when it was answered meanwhile.
+    fn answer_form(
+        &self,
+        app: &App,
+        from: &Connection,
+        chat: &str,
+        form: OutsideForm<'_>,
+    ) -> impl Future<Output = Result<(), ApiError>> + Send;
     /// The run of ask `ask_id`, when `chat` admitted it.
     fn admitted(
         &self,
@@ -95,6 +106,13 @@ pub struct OutsideMessage<'a> {
     pub text: &'a str,
     /// Ids of the files stored for it.
     pub files: &'a [String],
+}
+
+/// A form or choice of the chat, as it was shown, and its answer in the chat's own form.
+pub struct OutsideForm<'a> {
+    pub id: &'a str,
+    pub revision: u64,
+    pub answer: &'a Value,
 }
 
 /// A file that came with a message.

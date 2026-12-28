@@ -1,6 +1,6 @@
 // The page behind an outside agent's link (web/handover/), against a stub of the server: every
-// card, the panel that waits (a visitor's and an account's) without the chat's files, the whole
-// chat on request, a reload, and the page's end.
+// state, the panel that waits (a visitor's and an account's) without the chat's files, the whole
+// chat on request, a reload, the countdown that closes the tab, and the page's end.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +15,7 @@ const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascrip
 const SESSION = '11111111-2222-4333-8444-555555555555';
 const REQUEST = 'a'.repeat(64);
 const VISITOR = {
-  who: 'visitor', state: 'waiting', agent_name: 'Helper', outside_name: 'Claude <b>', outside_host: 'claude.ai',
+  who: 'visitor', state: 'waiting', agent: { name: 'Helper', avatar_color: '#0F766E', avatar_image: '' }, outside_name: 'Claude <b>', outside_host: 'claude.ai',
   outside_checked: false, kind: 'credential', need: 'Enter the credential SHOP_KEY', expires_at: 1900000000,
 };
 
@@ -43,13 +43,15 @@ function reset(change = {}) {
 }
 
 const NAME = 'Claude <b>';
+const ICON = 'data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSI0IiBoZWlnaHQ9IjQiPjxyZWN0IHdpZHRoPSI0IiBoZWlnaHQ9IjQiIGZpbGw9IiNkOTc3NTciLz48L3N2Zz4=';
 /** What waits, as `?view=panels` sends it. */
 function waiting() {
   const { app_view: view } = snapshot();
   return {
     session: { id: SESSION, agent_id: 'helper', title: 'Claude', outside_agent: { name: NAME, way: 'mcp_agent' } }, access: { can_control: true },
     runs: state.approval ? [state.approval] : [], components: state.card ? [state.card] : [],
-    app_view: state.shown.who === 'visitor' ? view : null, outside: { held: state.held || null },
+    app_view: state.shown.who === 'visitor' ? view : null, outside: { held: state.held || null, followed: state.followed === true, name: NAME, host: 'claude.ai',
+      checked: state.shown.outside_checked === true || state.checked === true, agent: VISITOR.agent },
   };
 }
 
@@ -87,6 +89,7 @@ async function serve(request, response) {
     const signed = state.signedIn && request.headers.authorization === undefined;
     if (signed && state.elsewhere) return json(404, { error: 'Session not found' });
     if (!signed && request.headers.authorization !== 'Bearer wahp_test' || state.over) return json(401, { error: 'This page has ended.' });
+    if (route === `/outside-agents/chats/${SESSION}/icon`) return json(200, { icon: ICON });
     if (route === '/handover/waiting') return json(200, { waiting: state.saved ? null : { kind: 'credential', need: VISITOR.need } });
     if (route === `/sessions/${SESSION}`) return json(200, url.search === '?view=panels' ? waiting() : snapshot());
     if (route === `/sessions/${SESSION}/components/pet/answer`) { state.card = null; return json(200, {}); }
@@ -136,30 +139,24 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       const page = await context.newPage();
       page.errors = [];
       page.on('pageerror', (error) => page.errors.push(error.message));
+      await page.addInitScript(() => { window.close = () => { window.closes = (window.closes || 0) + 1; }; });
       await page.goto(`${origin}/handover${hash}`);
       return page;
     };
 
-    test(`${name}, ${colorScheme}: a visitor sees who asks, opens the chat and saves the credential under the warning`, async (t) => {
+    test(`${name}, ${colorScheme}: a visitor's link shows at once what waits, and the credential is saved under the warning`, async (t) => {
       const page = await open(t);
-      const button = page.getByRole('button', { name: 'Open' });
-      await button.waitFor();
-      await shot(page, 'visitor');
-      assert.equal(new URL(page.url()).hash, '', 'the secret left the address bar');
-      assert.equal(await page.getByRole('heading').innerText(), 'Claude <b> (unverified name) needs you');
-      const said = await page.locator('main').innerText();
-      for (const part of ['Helper', VISITOR.need, 'Only open this if you asked your assistant to do something.']) assert.ok(said.includes(part), part);
-      assert.deepEqual(routes(), ['/handover/inspect'], 'looking uses nothing up');
-      const box = await button.boundingBox();
-      assert.ok(box.height >= 44 && box.x >= 0 && box.x + box.width <= viewport.width, JSON.stringify(box));
-
-      await button.click();
       const field = page.locator('.chat-action-credential input');
       await field.waitFor();
+      assert.equal(new URL(page.url()).hash, '', 'the secret left the address bar');
+      assert.deepEqual(routes().slice(0, 2), ['/handover/inspect', '/handover/visit']);
+      const said = await page.locator('main').innerText();
+      for (const part of ['For your chat with Helper', 'We could not verify this app. It says its name is “Claude <b>”.']) assert.ok(said.includes(part), part);
       const warning = page.locator('.chat-action-credential .chat-action-warning');
       await shot(page, 'panel');
-      assert.equal(await page.getByRole('heading').innerText(), 'Claude <b> (unverified name) needs you');
-      assert.match(await warning.innerText(), /visitor connection of Claude <b> \(address not checked\), not to an account of yours\..*Only continue if you started this yourself\./s);
+      assert.equal(await page.getByRole('heading').innerText(), 'An app needs you');
+      assert.ok(!routes().some((route) => route.endsWith('/icon')), 'an unproven app shows no picture');
+      assert.match(await warning.innerText(), /visitor connection of this app, not to an account of yours\..*Only continue if you started this yourself\./s);
       const [above, below] = [await warning.boundingBox(), await field.boundingBox()];
       assert.ok(above.y + above.height <= below.y && above.y >= 0, 'the warning stands above the field, in view');
       assert.ok(below.x >= 0 && below.x + below.width <= viewport.width && below.y + below.height <= viewport.height);
@@ -179,8 +176,9 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       await field.fill('test-value');
       await page.getByRole('button', { name: 'Save' }).click();
       await page.getByRole('heading', { name: 'All done' }).waitFor();
-      await page.getByText('Go back to Claude <b> and say that you are done.').waitFor();
+      await page.getByText('Go back to your assistant and say that you are done.').waitFor();
       await shot(page, 'done');
+      await page.getByRole('button', { name: 'Keep this page open' }).click();
 
       // The whole chat, on request.
       state.saved = false;
@@ -195,12 +193,13 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     });
 
     test(`${name}, ${colorScheme}: a signed-in person answers a question at once and can go to the chat`, async (t) => {
-      const page = await open(t, { ...ACCOUNT, card: CARD });
+      const page = await open(t, { ...ACCOUNT, checked: true, card: CARD });
       await page.getByText('Cat or dog?').waitFor();
-      await shot(page, 'account');
-      assert.equal(await page.getByRole('heading').innerText(), 'Claude <b> needs you');
-      assert.deepEqual(routes(), ['/handover/inspect', '/auth/me', '/handover/open', `/sessions/${SESSION}`]);
+      assert.equal(await page.getByRole('heading').innerText(), 'claude.ai needs you');
+      await page.locator('.connect-icon img').first().waitFor();
+      assert.deepEqual(routes(), ['/handover/inspect', '/auth/me', '/handover/open', `/sessions/${SESSION}`, `/outside-agents/chats/${SESSION}/icon`]);
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+      await shot(page, 'account');
       const full = page.getByRole('link', { name: 'Open the full chat' });
       assert.equal(await full.getAttribute('href'), '/app?session_id=' + SESSION);
       assert.ok((await full.boundingBox()).height >= 44);
@@ -218,7 +217,9 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
       await page.getByRole('button', { name: 'Approve' }).click();
       await page.getByRole('heading', { name: 'All done' }).waitFor();
       state.held = 'stop1';
-      await page.getByRole('button', { name: 'Let Claude <b> continue' }).click();
+      await page.getByRole('button', { name: 'Let claude.ai continue' }).waitFor();
+      await shot(page, 'stopped');
+      await page.getByRole('button', { name: 'Let claude.ai continue' }).click();
       await page.getByRole('heading', { name: 'All done' }).waitFor();
       assert.deepEqual(page.errors, []);
     });
@@ -241,7 +242,7 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
 
     test(`${name}, ${colorScheme}: a refused link says why and offers nothing`, async (t) => {
       const page = await open(t, { status: 410, shown: { error: 'This link was already used. Ask your assistant for a new one.', code: 'link_used' } });
-      await page.getByText('This link was already used.').waitFor();
+      await page.getByText('This link was already used').waitFor();
       await shot(page, 'refused');
       assert.equal(await page.getByRole('button').count(), 0);
     });
@@ -252,6 +253,7 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     const context = await browser.newContext({ viewport });
     t.after(() => context.close());
     const page = await context.newPage();
+    await page.addInitScript(() => { window.close = () => { window.closes = (window.closes || 0) + 1; }; });
     await prepare(page);
     await page.goto(`${origin}/handover#wahl_secret`);
     return page;
@@ -259,7 +261,6 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
 
   test(`${name}: a page that has ended closes the chat and forgets its credential`, async (t) => {
     const page = await visit(t);
-    await page.getByRole('button', { name: 'Open' }).click();
     await page.locator('.chat-action-credential input').waitFor();
     state.over = true;
     // The page asks again when it is looked at, and at once hears that it has ended.
@@ -268,15 +269,14 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     assert.equal(await page.evaluate(() => sessionStorage.getItem('webagent.handover')), null);
     assert.equal(await page.locator('.chat-action-credential').count(), 0);
     await page.reload();
-    await page.getByText('This link is not valid.').waitFor();
+    await page.getByText('This link is not valid').waitFor();
   });
 
   // The page's own code, then a file of the whole chat.
-  for (const [missing, press] of [['**/web/chat/session/outside-chat.js', 'Open'], ['**/web/chat/chat.html*', 'Open the full chat']]) {
+  for (const [missing, press] of [['**/web/chat/session/outside-chat.js', ''], ['**/web/chat/chat.html*', 'Open the full chat']]) {
     test(`${name}: a file that cannot be loaded (${missing}) is said and tried again without the link`, async (t) => {
       const page = await visit(t, {}, (fresh) => fresh.route(missing, (route) => route.abort()));
-      await page.getByRole('button', { name: 'Open' }).click();
-      if (press !== 'Open') await page.getByRole('button', { name: press }).click();
+      if (press) await page.getByRole('button', { name: press }).click();
       const again = page.getByRole('button', { name: 'Try again' });
       await again.waitFor();
       await page.getByRole('heading', { name: 'The page could not be loaded' }).waitFor();
@@ -302,7 +302,6 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     let go;
     const held = new Promise((resolve) => { go = resolve; });
     await page.route('**/web/chat/chat.css*', async (route) => { await held; await route.continue(); });
-    await page.getByRole('button', { name: 'Open' }).click();
     await page.getByRole('button', { name: 'Open the full chat' }).click();
     state.over = true;
     await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
@@ -318,14 +317,13 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
   test(`${name}: nothing waiting, and a chat of another account`, async (t) => {
     let page = await visit(t, ACCOUNT);
     await page.getByRole('heading', { name: 'Nothing is waiting for you' }).waitFor();
-    await page.getByText('You can go back to Claude <b>.').waitFor();
+    await page.getByText('You can go back to your assistant.').waitFor();
     page = await visit(t, { ...ACCOUNT, elsewhere: true });
     await page.getByText('It was deleted or belongs to another account.').waitFor();
   });
 
   test(`${name}: text typed but not sent is not kept in the browser`, async (t) => {
     const page = await visit(t);
-    await page.getByRole('button', { name: 'Open' }).click();
     await page.getByRole('button', { name: 'Open the full chat' }).click();
     await page.locator('.composer-input').waitFor({ state: 'attached' });
     // The credential card covers the composer.
@@ -336,14 +334,63 @@ for (const [name, viewport] of [['phone', { width: 390, height: 780 }], ['deskto
     assert.equal(await page.evaluate(() => JSON.stringify(localStorage).includes('not sent')), false);
   });
 
-  test(`${name}: a checked address leads the title; without a link nothing is asked`, async (t) => {
+  test(`${name}: a proven app is named by its address; without a link nothing is asked`, async (t) => {
     let page = await visit(t, { shown: { ...VISITOR, outside_checked: true } });
-    await page.getByRole('heading').filter({ hasText: 'claude.ai, which calls itself Claude <b>, needs you' }).waitFor();
+    await page.getByRole('heading', { name: 'claude.ai needs you' }).waitFor();
+    assert.equal(await page.getByText('We could not verify this app.').count(), 0);
+    assert.match(await page.locator('.chat-action-warning').innerText(), /visitor connection of claude\.ai, not to an account of yours/);
     reset();
     page = await (await page.context().browser().newContext({ viewport })).newPage();
     t.after(() => page.context().close());
     await page.goto(`${origin}/handover`);
-    await page.getByText('This link is not valid.').waitFor();
+    await page.getByText('This link is not valid').waitFor();
     assert.deepEqual(state.calls, []);
+  });
+
+  const answer = async (page) => {
+    await page.getByText('Dog', { exact: true }).click();
+    await page.getByRole('button', { name: 'Submit' }).click();
+    await page.getByRole('heading', { name: 'All done' }).waitFor();
+  };
+  const closes = (page) => page.evaluate(() => window.closes || 0);
+
+  test(`${name}: the tab counts down and closes itself; where the browser refuses, the page says so`, async (t) => {
+    const page = await visit(t, { ...ACCOUNT, checked: true, followed: true, card: CARD });
+    await answer(page);
+    await page.getByText('claude.ai goes on by itself.').waitFor();
+    for (const left of ['3', '2', '1']) await page.getByText('Closing in ' + left).waitFor();
+    await page.getByText('You can close this tab.').waitFor();
+    assert.equal(await closes(page), 1);
+    // The next look at the server starts no second countdown.
+    await page.waitForTimeout(4500);
+    assert.equal(await closes(page), 1);
+    assert.equal(await page.getByText('Closing in').count(), 0);
+  });
+
+  test(`${name}: the countdown stops on a press, and for something new`, async (t) => {
+    const page = await visit(t, { ...ACCOUNT, card: CARD });
+    await answer(page);
+    state.approval = APPROVAL;
+    await page.getByRole('button', { name: 'Approve' }).waitFor();
+    assert.equal(await page.getByText('Closing in').count(), 0);
+    await page.getByRole('button', { name: 'Approve' }).click();
+    const stay = page.getByRole('button', { name: 'Keep this page open' });
+    await stay.waitFor();
+    assert.ok((await stay.boundingBox()).height >= 44);
+    await stay.click();
+    await page.getByText('You can close this tab.').waitFor();
+    await page.waitForTimeout(4500);
+    assert.equal(await closes(page), 0);
+  });
+
+  test(`${name}: a link loaded unseen is not used up before somebody looks`, async (t) => {
+    const page = await visit(t, {}, (fresh) => fresh.addInitScript(() => {
+      window.unseen = true;
+      Object.defineProperty(document, 'hidden', { get: () => window.unseen });
+    }));
+    await page.waitForTimeout(500);
+    assert.deepEqual(routes(), ['/handover/inspect']);
+    await page.evaluate(() => { window.unseen = false; document.dispatchEvent(new Event('visibilitychange')); });
+    await page.locator('.chat-action-credential input').waitFor();
   });
 }

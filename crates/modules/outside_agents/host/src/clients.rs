@@ -12,7 +12,7 @@ use webagent_storage_host::StorageStore;
 const REGISTERED: &str = "dcr.";
 const SEAL: &[u8] = b"outside-client:v1";
 /// Longest published document read, in bytes.
-const MAX_DOCUMENT: usize = 8 * 1024;
+pub(crate) const MAX_DOCUMENT: usize = 8 * 1024;
 
 /// Why an app is not known.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

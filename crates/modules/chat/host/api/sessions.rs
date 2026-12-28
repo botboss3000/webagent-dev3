@@ -720,7 +720,7 @@ pub(crate) enum SnapshotView {
     /// `status`, `revision`): what stopping the chat needs, however long the chat is.
     Work,
     /// The session row and what waits for the person: approvals, unanswered cards, the private
-    /// panel and, in an outside agent's chat, its hold after a Stop. No message is read.
+    /// panel and, in an outside agent's chat, who asks and its hold after a Stop. No message is read.
     Panels,
 }
 /// Run statuses a stop request cancels.
@@ -794,8 +794,8 @@ async fn open_panels(app: &App, id: &str, session: &Value) -> Api {
     if session["outside_agent"].is_object()
         && crate::shared_chat::actor(app) == app.store.current_user_id()
     {
-        let held = webagent_outside_agents_host::held_in(&app.store, id, session).await?;
-        body["outside"] = json!({"held":held});
+        body["outside"] =
+            webagent_outside_agents_host::beside_panels(&app.store, id, session).await?;
     }
     Ok(Json(body))
 }

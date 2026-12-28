@@ -26,7 +26,7 @@ pub(super) const TASKS: &str = "io.modelcontextprotocol/tasks";
 const TASK_METHODS: [&str; 3] = ["tasks/get", "tasks/update", "tasks/cancel"];
 
 /// How long a client may keep the tool list and the description of this server.
-const KEEP_MS: u64 = 300_000;
+const KEEP_MS: u64 = 0;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Form {
@@ -43,6 +43,21 @@ pub(super) struct Declared {
     pub tasks: bool,
     /// It can ask its person to open an address.
     pub url: bool,
+    /// It can show its person a form.
+    pub form: bool,
+}
+
+impl Declared {
+    fn of(abilities: &Value) -> Self {
+        let asks = &abilities["elicitation"];
+        Self {
+            tasks: abilities["extensions"][TASKS].is_object(),
+            url: asks["url"].is_object(),
+            // Said without a kind it means forms, the only kind there was at first.
+            form: asks["form"].is_object()
+                || (asks.is_object() && asks["form"].is_null() && asks["url"].is_null()),
+        }
+    }
 }
 
 /// One request that wants an answer.
@@ -123,11 +138,7 @@ pub(super) fn read(headers: &HeaderMap, body: &[u8]) -> Result<Option<Call>, Fau
     let mut declared = Declared::default();
     if form == Form::Current {
         check_current(headers, id, method, &params)?;
-        let abilities = meta(&params, "clientCapabilities");
-        declared = Declared {
-            tasks: abilities["extensions"][TASKS].is_object(),
-            url: abilities["elicitation"]["url"].is_object(),
-        };
+        declared = Declared::of(meta(&params, "clientCapabilities"));
         if TASK_METHODS.contains(&method) && !declared.tasks {
             return Err(Fault {
                 data: Some(json!({"requiredCapabilities":{"extensions":{TASKS:{}}}})),

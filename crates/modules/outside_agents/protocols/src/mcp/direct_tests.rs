@@ -62,6 +62,7 @@ fn words_of_the_person_stand_in_a_block_of_their_own() {
         text: text.into(),
         files: files.iter().map(|&name| name.to_owned()).collect(),
         notice: false,
+        through: false,
     };
     assert_eq!(listed("From:", &[]), None);
     assert_eq!(

@@ -2,9 +2,9 @@
 // stands after `#`, so it reaches no server log; it leaves the address bar before this page asks
 // the server anything. It shows only what waits for the person (panel-page.js), so it opens fast;
 // the whole chat is one press away. A visitor's link opens the one chat it is for, in this tab
-// only. The link of a person with an account only names the chat: this page asks for the app's
-// sign-in first.
-import { requestTouchVibration } from '../components/vibrate/vibrate.js';
+// only, as soon as somebody looks at the page. The link of a person with an account only names the
+// chat: this page asks for the app's sign-in first.
+import { button as press, node, plainPage } from '../connect/parts.js';
 
 const LINK = 'webagent.handover.link';
 const sent = window.location.hash.slice(1) || beforeSignIn();
@@ -43,13 +43,6 @@ function keepLink(link) {
   } catch { return false; }
 }
 
-function node(tag, text, className) {
-  const element = document.createElement(tag);
-  if (text) element.textContent = text;
-  if (className) element.className = className;
-  return element;
-}
-
 async function call(path, options = {}) {
   const response = await fetch('/api/v3' + path, { credentials: 'omit', cache: 'no-store', ...options });
   const data = await response.json().catch(() => ({}));
@@ -61,56 +54,48 @@ const step = (name) => call('/handover/' + name, {
   method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: sent }),
 });
 
-/** A card with nothing left to press. */
-function closed(title, text) {
+/** A page of its own: nobody has said yet which app asks. */
+function page(title, text, ...more) {
   frame.hidden = true;
   card.hidden = false;
-  card.replaceChildren(node('h1', title), node('p', text));
+  plainPage(card, title, text, ...more);
 }
 
-/** The one button of a card; `press` leaves the page, or throws what `failed` or else the card
+/** Why a link opens nothing: the reason is the title, and what to do stands below it. */
+function closed(reason) {
+  const [title, ...rest] = reason.split('. ');
+  page(title.replace(/\.$/, ''), rest.join('. '));
+}
+
+/** The one button of a card; `act` leaves the page, or throws what `failed` or else the card
  * then shows. */
-function action(label, press, failed) {
-  const status = node('p', '', 'handover-error');
+function action(label, act, failed, className = 'btn btn-primary') {
+  const status = node('p', '', 'connect-error');
   status.setAttribute('role', 'alert');
-  const button = node('button', label, 'btn btn-primary');
-  button.type = 'button';
-  button.addEventListener('click', requestTouchVibration);
-  button.addEventListener('click', async () => {
+  const button = press(label, async () => {
     button.disabled = true;
     status.textContent = '';
     try {
-      await press();
+      await act();
     } catch (error) {
       if (failed) { failed(error); return; }
       status.textContent = error.message;
       button.disabled = false;
     }
-  });
+  }, className);
   return [status, button];
 }
 
-/** Who asks. Only the address of a published document is proven; a name is always a claim. */
-function heading({ name, host, checked }) {
-  const title = node('h1');
-  if (checked) title.append(node('strong', host), ', which calls itself ', node('strong', name), ', needs you');
-  else title.append(node('strong', name), ' (unverified name) needs you');
-  return title;
-}
-
-const warning = ({ name, host, checked }) => `What you type here goes to the visitor connection of ${name} (${checked ? host : 'address not checked'}), not to an account of yours. `
-  + 'Whoever sent you this link can then use it through that connection. Only continue if you started this yourself.';
-
-function visitorCard(shown) {
-  const outside = { name: shown.outside_name, host: shown.outside_host, checked: shown.outside_checked === true };
-  const chat = node('p', 'In the chat with ');
-  chat.append(node('strong', shown.agent_name || 'this agent'), ':');
-  card.replaceChildren(heading(outside), chat, node('p', shown.need, 'handover-need'), ...action('Open', async () => {
-    const page = { ...await step('visit'), outside };
-    keep(page);
-    await visitorPage(page).catch(notLoaded);
-  }), node('p', 'Only open this if you asked your assistant to do something.', 'handover-quiet'));
-}
+/** Once somebody looks at the page: a browser may load it unseen, and the link works once. */
+const looked = () => new Promise((resolve) => {
+  const look = () => {
+    if (document.hidden) return;
+    document.removeEventListener('visibilitychange', look);
+    resolve();
+  };
+  document.addEventListener('visibilitychange', look);
+  look();
+});
 
 /** Who is signed in here with an account, or null; a guest has none. */
 async function account() {
@@ -124,7 +109,7 @@ async function account() {
 }
 
 function signInCard() {
-  card.replaceChildren(node('h1', 'An assistant you connected needs you'), node('p', 'Sign in to see what it needs.'), ...action('Sign in', async () => {
+  page('An assistant you connected needs you', 'Sign in to see what it needs.', ...action('Sign in', async () => {
     const { showSignIn } = await import('../shell/sign-in/sign-in.js');
     await showSignIn({ guest: false });
   }));
@@ -135,33 +120,32 @@ const chatAddress = (id) => '/app?session_id=' + encodeURIComponent(id);
 /** What waits in chat `id` of the person signed in as `me`, over the app's own sign-in. */
 async function accountPage(id, me) {
   const [{ showPanels }, { api }] = await Promise.all([panelPage, import('../shell/api.js')]);
-  const full = node('a', 'Open the full chat', 'btn');
+  const full = node('a', 'Open the full chat', 'connect-link');
   full.href = chatAddress(id);
   showPanels(card, {
-    sessionId: id, me, request: api, full, title: (name) => [node('strong', name), ' needs you'],
+    sessionId: id, me, request: api, full,
     failed: (error) => {
       if (error.status === 401) signInCard();
-      else if (error.status === 403 || error.status === 404) closed('This chat is not available', 'It was deleted or belongs to another account.');
+      else if (error.status === 403 || error.status === 404) closed('This chat is not available. It was deleted or belongs to another account.');
       else notLoaded();
     },
   });
 }
 
 function notLoaded() {
-  closed('The page could not be loaded', 'Check your connection, then try again.');
-  card.append(...action('Try again', () => window.location.reload()));
+  page('The page could not be loaded', 'Check your connection, then try again.', ...action('Try again', () => window.location.reload()));
 }
 
 /** Keep for this tab only: a reload goes on, closing the tab ends it. */
-function keep(page) {
-  try { sessionStorage.setItem(KEPT, JSON.stringify(page)); } catch { /* storage blocked */ }
+function keep(opened) {
+  try { sessionStorage.setItem(KEPT, JSON.stringify(opened)); } catch { /* storage blocked */ }
 }
 
 /** What waits in the chat of a visitor's opened link, and the way to the whole chat. A failure
  * leaves a card, never an empty page: the link is spent by then, but this tab holds the
  * credential, so a reload goes on. */
-async function visitorPage(page) {
-  const authorization = { Authorization: 'Bearer ' + page.credential };
+async function visitorPage(opened) {
+  const authorization = { Authorization: 'Bearer ' + opened.credential };
   let over = false, stop = () => {};
   const end = () => {
     if (over) return;
@@ -170,7 +154,7 @@ async function visitorPage(page) {
     try { sessionStorage.removeItem(KEPT); } catch { /* storage blocked */ }
     panel.disconnectChat?.();
     panel.replaceChildren();
-    closed('This page has ended', 'Ask your assistant for a new link.');
+    closed('This page has ended. Ask your assistant for a new link.');
   };
   const request = async (path, method = 'GET', body) => {
     try {
@@ -191,9 +175,9 @@ async function visitorPage(page) {
     notLoaded();
   };
   const [status, full] = action('Open the full chat', async () => {
-    const { showFullChat } = await import('./full-chat.js');
+    const [{ showFullChat }, { secretWarning, origin }] = await Promise.all([import('./full-chat.js'), panelPage]);
     const stopChat = await showFullChat({
-      page, panel, bar, request, authorization, warning: warning(page.outside),
+      page: opened, panel, bar, request, authorization, back: origin(opened.outside), warning: secretWarning(opened.outside),
       ready: () => {
         // The page can end while the chat's files are on their way; its card stays then.
         if (over) throw Error('This page has ended');
@@ -204,14 +188,12 @@ async function visitorPage(page) {
     });
     if (over) stopChat();
     else stop = stopChat;
-  }, failed);
-  full.className = 'btn';
+  }, failed, 'connect-link');
   const below = node('div', '', 'handover-full');
   below.append(status, full);
   const { showPanels } = await panelPage;
   stop = showPanels(card, {
-    sessionId: page.session_id, me: { user_id: page.user_id }, request, warning: warning(page.outside), full: below,
-    title: () => [...heading(page.outside).childNodes], failed,
+    sessionId: opened.session_id, me: { user_id: opened.user_id }, request, visitor: true, full: below, failed,
   });
 }
 
@@ -220,7 +202,12 @@ async function start() {
     if (sent) {
       if (sent !== beforeSignIn()) keepLink('');
       const shown = await step('inspect');
-      if (shown.who === 'visitor') return visitorCard(shown);
+      if (shown.who === 'visitor') {
+        await looked();
+        const opened = { ...await step('visit'), outside: { name: shown.outside_name, host: shown.outside_host, checked: shown.outside_checked === true } };
+        keep(opened);
+        return await visitorPage(opened).catch(notLoaded);
+      }
       const me = await account();
       // The link works once, so it waits in this tab until somebody is signed in.
       if (!me) { keepLink(sent); return signInCard(); }
@@ -231,15 +218,15 @@ async function start() {
     }
   } catch (error) {
     keepLink('');
-    return closed('This link cannot be opened', error.message);
+    return closed(error.message);
   }
-  let page = null;
-  try { page = JSON.parse(sessionStorage.getItem(KEPT)); } catch { /* storage blocked */ }
-  if (!page?.credential && !page?.account) return closed('This link cannot be opened', NOT_VALID);
+  let kept = null;
+  try { kept = JSON.parse(sessionStorage.getItem(KEPT)); } catch { /* storage blocked */ }
+  if (!kept?.credential && !kept?.account) return closed(NOT_VALID);
   try {
-    if (page.credential) return await visitorPage(page);
+    if (kept.credential) return await visitorPage(kept);
     const me = await account();
-    return me ? await accountPage(page.session_id, me) : signInCard();
+    return me ? await accountPage(kept.session_id, me) : signInCard();
   } catch {
     return notLoaded();
   }

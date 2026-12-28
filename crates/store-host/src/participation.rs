@@ -74,6 +74,9 @@ fn message_meta(message: &Value, mut meta: Value) -> Value {
         meta["author_name"] = json!(label);
         meta["platform_notice"] = message["platform_notice"].clone();
     }
+    if !message["answered_through"].is_null() {
+        meta["answered_through"] = message["answered_through"].clone();
+    }
     meta
 }
 /// Test-only fault: an admission to a chat named here fails right after its slot is

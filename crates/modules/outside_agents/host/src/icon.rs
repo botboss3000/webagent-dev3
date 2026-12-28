@@ -1,11 +1,13 @@
-//! The picture of an app with a published document, read from the host of that document by this
-//! server, so the connect page loads nothing from outside. It proves nothing by itself: the page
-//! shows it only beside a checked host name.
-use crate::clients::admit_setup;
+//! The picture of an app with a published document, read by this server from where that document
+//! says it is, else from the document's host, so the connect page loads nothing from outside. It
+//! proves nothing by itself: the page shows it only beside a checked host name.
+use crate::clients::{admit_setup, MAX_DOCUMENT};
 use crate::handover::own_page;
 use crate::https;
 use crate::routes::{failed, not_found, uncached, Door};
+use crate::store::connection;
 use anyhow::Result;
+use axum::extract::{Extension, Path};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Json;
@@ -15,16 +17,17 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use webagent_app_state::{App, State};
-use webagent_outside_agents::{document_address, Asked};
+use webagent_host_core::key;
+use webagent_outside_agents::{document_address, logo_of_document, Asked};
 
-/// Where sites keep a picture of themselves, the clearest first.
+/// Where sites keep a picture of themselves, the clearest first; asked after the app's document.
 const PLACES: [&str; 3] = ["/apple-touch-icon.png", "/favicon.svg", "/favicon.ico"];
 const MAX_BYTES: usize = 200 * 1024;
 /// A picture, or that there is none, is known this long, in seconds.
 const KEPT: u64 = 24 * 60 * 60;
 const MAX_KEPT: usize = 100;
 
-/// By host: when it was read, and the picture as a data address.
+/// By document address: when it was read, and the picture as a data address.
 static ICONS: Mutex<Option<HashMap<String, (u64, Option<String>)>>> = Mutex::new(None);
 
 #[derive(Deserialize)]
@@ -52,29 +55,55 @@ impl Door<'_> {
         let Some((settings, origin)) = self.open()? else {
             return Ok(None);
         };
-        let Some(address) = Asked::read(query, origin)
-            .ok()
-            .and_then(|asked| document_address(&asked.client_id))
-            .filter(|address| address.origin().ascii_serialization() != origin)
+        let asked = Asked::read(query, origin).ok();
+        let address = asked.and_then(|asked| document_address(&asked.client_id));
+        self.of_document(address, settings.setups_per_minute, origin)
+            .await
+    }
+
+    /// The same for the app behind connection `id`.
+    async fn icon_of(&self, id: &str) -> Result<Option<String>> {
+        let Some((settings, origin)) = self.open()? else {
+            return Ok(None);
+        };
+        let client = connection(self.store, id).await?.map(|found| found.client);
+        let address = client
+            .filter(|client| client.checked)
+            .and_then(|client| document_address(&client.client_id));
+        self.of_document(address, settings.setups_per_minute, origin)
+            .await
+    }
+
+    async fn of_document(
+        &self,
+        address: Option<url::Url>,
+        most: u32,
+        origin: &str,
+    ) -> Result<Option<String>> {
+        let Some(address) =
+            address.filter(|address| address.origin().ascii_serialization() != origin)
         else {
             return Ok(None);
         };
-        let host = address.origin().ascii_serialization();
-        let known = |icons: &mut HashMap<String, (u64, Option<String>)>| icons.get(&host).cloned();
+        let id = address.as_str();
+        let known = |icons: &mut HashMap<String, (u64, Option<String>)>| icons.get(id).cloned();
         if let Some((at, icon)) = with(known) {
             if self.now < at + KEPT {
                 return Ok(icon);
             }
         }
-        if admit_setup(self.attempts, settings.setups_per_minute, self.now)
-            .await
-            .is_err()
-        {
+        if admit_setup(self.attempts, most, self.now).await.is_err() {
             return Ok(None);
         }
+        let document = https::read(&address, MAX_DOCUMENT).await.ok();
+        let document = document.and_then(|bytes| serde_json::from_slice(&bytes).ok());
+        let named = document
+            .and_then(|document| logo_of_document(&address, &document))
+            .filter(|logo| logo.origin().ascii_serialization() != origin);
+        let usual = PLACES.iter().filter_map(|place| address.join(place).ok());
         let mut icon = None;
-        for place in PLACES {
-            let Ok(bytes) = https::read(&address.join(place)?, MAX_BYTES).await else {
+        for place in named.into_iter().chain(usual) {
+            let Ok(bytes) = https::read(&place, MAX_BYTES).await else {
                 continue;
             };
             if let Some(kind) = kind(&bytes) {
@@ -86,7 +115,7 @@ impl Door<'_> {
             if icons.len() >= MAX_KEPT {
                 icons.clear();
             }
-            icons.insert(host, (self.now, icon.clone()));
+            icons.insert(id.to_owned(), (self.now, icon.clone()));
         });
         Ok(icon)
     }
@@ -114,6 +143,32 @@ pub(crate) async fn icon(
         Err(error) => return failed(&error),
     }
     match door.icon(&sent.query).await {
+        Ok(icon) => uncached(Json(json!({"icon": icon})).into_response()),
+        Err(error) => failed(&error),
+    }
+}
+
+/// The picture of the app of chat `sid`, for the page behind its link. Null for a chat that is not
+/// an outside agent's or not this person's.
+pub(crate) async fn chat_icon(
+    // The app in this person's name; `State` holds the main administrator's.
+    Extension(app): Extension<App>,
+    Path(sid): Path<String>,
+) -> Response {
+    let found = async {
+        let chat = app.store.get(&key("session", &sid)).await?;
+        let id = chat.as_ref().and_then(|chat| {
+            let live = chat["status"] != "deleted";
+            chat["outside_agent"]["connection_id"]
+                .as_str()
+                .filter(|_| live)
+        });
+        match id {
+            Some(id) => Door::live(&app).icon_of(id).await,
+            None => Ok(None),
+        }
+    };
+    match found.await {
         Ok(icon) => uncached(Json(json!({"icon": icon})).into_response()),
         Err(error) => failed(&error),
     }

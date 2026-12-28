@@ -25,6 +25,8 @@ pub struct Message {
     pub files: Vec<String>,
     /// A notice of this app, never the person's words.
     pub notice: bool,
+    /// The answer to a form that the person filled in inside the outside agent.
+    pub through: bool,
 }
 
 /// Whether chat record `session` belongs to an outside agent that uses the tools itself.
@@ -134,7 +136,10 @@ async fn rows(
                 files: names
                     .filter_map(|file| file["name"].as_str().map(str::to_owned))
                     .collect(),
-                notice: meta.is_some_and(|meta| meta["platform_notice"].is_object()),
+                notice: meta
+                    .as_ref()
+                    .is_some_and(|meta| meta["platform_notice"].is_object()),
+                through: meta.is_some_and(|meta| meta["answered_through"].is_string()),
             })
         })
         .collect()

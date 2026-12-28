@@ -171,7 +171,7 @@ pub(crate) async fn inspect(
             json!({
                 "who": "visitor",
                 "state": "waiting",
-                "agent_name": agent_name(store, &link.agent_id).await?,
+                "agent": crate::handover_page::agent(store, &link.agent_id).await?,
                 "outside_name": connection.client.name,
                 "outside_host": connection.client.host,
                 "outside_checked": connection.client.checked,
@@ -181,14 +181,6 @@ pub(crate) async fn inspect(
             })
         }
     }))
-}
-
-async fn agent_name(store: &StorageStore, agent: &str) -> Result<Option<String>> {
-    let view = store.for_agent(agent).await?;
-    Ok(sqlx::query_scalar("SELECT name FROM agents WHERE id=?")
-        .bind(agent)
-        .fetch_optional(&view.agent_pool)
-        .await?)
 }
 
 pub(crate) fn bearer(headers: &HeaderMap) -> Option<&str> {

@@ -9,7 +9,9 @@ mod request;
 mod work;
 
 pub use address::Address;
-pub use client::{client_of_document, document_address, Client, Registration, RegistrationFault};
+pub use client::{
+    client_of_document, document_address, logo_of_document, Client, Registration, RegistrationFault,
+};
 pub use connection::{
     raised, Approved, Basis, ClientFacts, Connection, EndReason, Pause, Standing, Way,
 };

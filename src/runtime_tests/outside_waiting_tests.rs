@@ -13,6 +13,7 @@ const META: &str = "io.modelcontextprotocol";
 const TASKS: &str = "io.modelcontextprotocol/tasks";
 const NEED: &str = "Fill in the form in the chat.";
 const LINK: &str = "https://app.example/handover#";
+const FILLED: &str = "What the person filled in in the form you showed them:";
 
 /// What a client can do: go on with a task, and open an address.
 type Can = (bool, bool);
@@ -199,6 +200,14 @@ impl Case {
         text(&self.result(URL, "tools/call", call).await)
     }
 
+    /// The same call of a client with tasks, whose person agreed to open the link.
+    async fn accepted(&self) -> Value {
+        let mut call = self.call.clone();
+        call["requestState"] = json!(self.id);
+        call["inputResponses"] = json!({"open-1":{"action":"accept"}});
+        self.result(BOTH, "tools/call", call).await
+    }
+
     async fn task(&self, can: Can) -> Value {
         let task = self
             .result(can, "tasks/get", json!({"taskId":self.id}))
@@ -229,21 +238,21 @@ fn text(result: &Value) -> (String, bool) {
 
 #[tokio::test]
 async fn a_person_with_an_account_is_asked_in_the_form_the_client_declared() {
-    for case in [Case::ask().await, Case::tool("operator").await] {
+    for (case, can) in [
+        (Case::ask().await, URL),
+        (Case::tool("operator").await, URL),
+        (Case::ask().await, BOTH),
+        (Case::tool("operator").await, BOTH),
+    ] {
         case.wait_for_person("row").await;
-        for can in [TEXT, TASK] {
-            let result = case.again(can).await;
+        for less in [TEXT, TASK] {
+            let result = case.again(less).await;
             assert_eq!(result["resultType"], "complete");
             let (text, error) = text(&result);
-            assert!(!error && text.contains(LINK), "{can:?} {text}");
+            assert!(!error && text.contains(LINK), "{less:?} {text}");
         }
-        let task = case.again(BOTH).await;
-        assert_eq!(task["resultType"], "task");
-        assert_eq!(task["taskId"], case.id.as_str());
-        assert_eq!(task["status"], "working");
-        assert!(!task.to_string().contains(LINK), "{task}");
-
-        let asked = case.again(URL).await;
+        // The call asks, also where it could go on as a task.
+        let asked = case.again(can).await;
         assert_eq!(asked["resultType"], "input_required");
         assert_eq!(asked["requestState"], case.id.as_str());
         let question = &asked["inputRequests"]["open-1"];
@@ -258,9 +267,18 @@ async fn a_person_with_an_account_is_asked_in_the_form_the_client_declared() {
             .unwrap();
         assert!(kept == "row" && !link.contains(token), "no link is stored");
         // Asked once; the next call says it in words.
-        let (words, error) = text(&case.again(URL).await);
+        let (words, error) = text(&case.again(can).await);
         assert!(error && words.contains(NEED) && words.contains(&case.id));
         case.still_waits().await;
+        // With the page open, a task brings the result without another call.
+        if can == BOTH {
+            let task = case.accepted().await;
+            assert_eq!(task["resultType"], "task");
+            assert_eq!(task["taskId"], case.id.as_str());
+            assert!(!task.to_string().contains(LINK), "{task}");
+            assert_eq!(case.task(BOTH).await["status"], "working");
+            case.still_waits().await;
+        }
     }
 }
 
@@ -318,9 +336,12 @@ async fn no_answer_of_the_client_decides_or_ends_a_request() {
             }
             case.still_waits().await;
         }
+        // They closed the question, so the task ends with the link, and stays so.
         for action in ["accept", "decline", "cancel"] {
             case.update(json!({"open-1":{"action":action}})).await;
-            assert_eq!(case.task(BOTH).await["status"], "working");
+            let task = case.task(BOTH).await;
+            assert_eq!(task["status"], "completed");
+            assert!(text(&task["result"]).0.contains(LINK), "{task}");
             case.still_waits().await;
         }
         assert_eq!(case.runs().await, runs, "nothing was started");
@@ -376,8 +397,10 @@ async fn a_task_asks_once_for_each_link_and_ends_when_it_is_cancelled() {
             assert!(url.as_str().unwrap().starts_with(LINK));
             // A question never made is ignored.
             case.update(json!({"open-7":{"action":"cancel"}})).await;
+            // A look that declares less does not take it away.
+            assert_eq!(case.task(TASK).await["status"], "working");
         }
-        case.update(json!({"open-1":{"action":"cancel"}})).await;
+        case.update(json!({"open-1":{"action":"accept"}})).await;
         assert_eq!(case.task(BOTH).await["status"], "working");
 
         // The next thing the person has to do is a question of its own.
@@ -412,9 +435,10 @@ async fn a_task_without_a_question_ends_with_the_link_and_stays_ended() {
         let (words, error) = text(&task["result"]);
         assert!(!error && words.contains(LINK), "{words}");
         case.still_waits().await;
+        // Read again, it still has the link: the first answer may have been lost.
         let later = case.task(BOTH).await;
         assert_eq!(later["status"], "completed");
-        assert!(text(&later["result"]).0.contains("check_request"));
+        assert_eq!(text(&later["result"]).0, words);
         assert!(case.check().await.0.contains(&case.id));
     }
 }
@@ -466,9 +490,9 @@ async fn a_call_the_person_allows_ends_its_task_with_the_result() {
         run: id.clone(),
         id: id.clone(),
     };
-    assert_eq!(case.again(BOTH).await["resultType"], "task");
-    assert_eq!(case.task(BOTH).await["status"], "input_required");
-    case.update(json!({"open-1":{"action":"accept"}})).await;
+    assert_eq!(case.again(BOTH).await["resultType"], "input_required");
+    assert_eq!(case.accepted().await["resultType"], "task");
+    assert_eq!(case.task(BOTH).await["status"], "working");
     let run = desk.app.run(&id).await.unwrap();
     assert_eq!(run["status"], "waiting_approval", "accept allows nothing");
 
@@ -489,4 +513,145 @@ async fn a_call_the_person_allows_ends_its_task_with_the_result() {
     assert_eq!(case.task(BOTH).await["result"], task["result"]);
     assert_eq!(case.check().await, (time.clone(), false));
     assert_eq!(case.answered("accept").await, (time, false));
+}
+
+/// A direct call that asks the person a question with two choices, and has asked it.
+async fn question(level: &str) -> (Desk, Case) {
+    let desk = Desk::at(level).await;
+    let arguments = json!({"component_id":"colour","type":"choice","title":"Colour",
+        "expected_revision":0,"data":{"prompt":"Which one?",
+            "options":[{"id":"a","label":"Blue"},{"id":"b","label":"Red"}]}});
+    let id = desk.begin("ask_user_form", arguments.clone()).await;
+    let case = Case {
+        _root: tempfile::tempdir().unwrap(),
+        app: desk.app.clone(),
+        token: desk.token.clone(),
+        call: json!({"name":"ask_user_form","arguments":arguments}),
+        run: id.clone(),
+        id,
+    };
+    (desk, case)
+}
+
+impl Case {
+    /// The question's card as the chat keeps it.
+    async fn card(&self) -> Value {
+        let run = self.app.run(&self.run).await.unwrap();
+        let chat = run["session_id"].as_str().unwrap();
+        let card = self.app.store.base_component(chat, "colour").await.unwrap();
+        card.unwrap()["artifact"].clone()
+    }
+
+    /// What the page behind a link would say beside this work's question.
+    async fn beside(&self) -> Value {
+        let run = self.app.run(&self.run).await.unwrap();
+        let sid = run["session_id"].as_str().unwrap();
+        let chat = self.app.store.session_record(sid).await.unwrap().unwrap();
+        webagent_outside_agents_host::beside_panels(&self.app.store, sid, &chat)
+            .await
+            .unwrap()
+    }
+
+    /// The same call with the client's `response` to the form it was shown.
+    async fn filled_in(&self, response: Value) -> (String, bool) {
+        let mut call = self.call.clone();
+        call["requestState"] = json!(self.id);
+        call["inputResponses"] = json!({"open-1":response});
+        all_text(&self.result(TEXT, "tools/call", call).await)
+    }
+}
+
+/// Every block of a tool's result: what the person answered stands after the tool's own text.
+fn all_text(result: &Value) -> (String, bool) {
+    let blocks = result["content"].as_array().unwrap();
+    let words: Vec<_> = blocks
+        .iter()
+        .map(|block| block["text"].as_str().unwrap())
+        .collect();
+    (words.join("\n"), result["isError"].as_bool().unwrap())
+}
+
+/// The form of a waiting question, which carries no link.
+fn shown_form(asked: &Value) {
+    let form = &asked["inputRequests"]["open-1"];
+    assert_eq!(form["method"], "elicitation/create", "{asked}");
+    assert_eq!(form["params"]["mode"], "form");
+    assert_eq!(form["params"]["message"], "Colour: Which one?");
+    let choice = &form["params"]["requestedSchema"]["properties"]["choice"];
+    assert_eq!(choice["enum"], json!(["Blue", "Red"]));
+    assert!(!asked.to_string().contains("handover"), "{asked}");
+}
+
+/// A visitor too: the form holds nothing that opens anything.
+#[tokio::test]
+async fn a_question_is_answered_inside_the_outside_agent() {
+    for level in ["operator", "visitor"] {
+        let (desk, case) = question(level).await;
+        desk.execute(&case.id).await;
+        let asked = case.again(TEXT).await;
+        assert_eq!(asked["resultType"], "input_required", "{level} {asked}");
+        shown_form(&asked);
+        // Which app asks for which agent, and that no Stop holds it.
+        let beside = case.beside().await;
+        assert!(beside["name"].is_string(), "{beside}");
+        assert!(beside["agent"]["name"].is_string(), "{beside}");
+        assert!(beside["checked"].is_boolean() && beside["held"].is_null());
+        let answer = json!({"action":"accept","content":{"choice":"Red"}});
+        let (words, error) = case.filled_in(answer.clone()).await;
+        assert!(!error && words.contains(FILLED), "{level} {words}");
+        assert!(words.contains("Red"), "{level} {words}");
+        assert!(!words.contains("handover"), "{words}");
+        // The chat says through whom, and the same answer sent again changes nothing.
+        let card = case.card().await;
+        assert_eq!(card["lifecycle"]["user_state"], "answered");
+        assert!(card["lifecycle"]["answered_through"].is_string(), "{card}");
+        assert_eq!(case.filled_in(answer).await, (words.clone(), false));
+        assert_eq!(case.card().await, card);
+        assert_eq!(case.check().await, ("The person answered.".into(), false));
+    }
+}
+
+/// Whoever closes the form, or sends what the app does not take, is offered the link instead.
+#[tokio::test]
+async fn a_form_not_filled_in_gives_way_to_the_link() {
+    for response in [
+        json!({"action":"cancel"}),
+        json!({"action":"decline"}),
+        json!({"action":"accept","content":{"choice":"Green"}}),
+        json!({"action":"accept"}),
+    ] {
+        let (desk, case) = question("visitor").await;
+        desk.execute(&case.id).await;
+        shown_form(&case.again(TEXT).await);
+        let (words, _) = case.filled_in(response.clone()).await;
+        assert!(words.contains(LINK), "{response} {words}");
+        assert_ne!(case.card().await["lifecycle"]["user_state"], "answered");
+        // It is not asked again by itself.
+        let later = case.again(TEXT).await;
+        assert_eq!(later["resultType"], "complete", "{later}");
+    }
+}
+
+/// Where the call goes on as a task, the task asks and then brings the answer by itself.
+#[tokio::test]
+async fn a_task_asks_with_the_form_and_brings_the_answer() {
+    for level in ["operator", "visitor"] {
+        let (desk, case) = question(level).await;
+        assert_eq!(case.again(TASK).await["resultType"], "task");
+        assert_eq!(case.task(TASK).await["status"], "working");
+        desk.execute(&case.id).await;
+        // It is repeated on every look until it is answered.
+        for _ in 0..2 {
+            let task = case.task(TASK).await;
+            assert_eq!(task["status"], "input_required", "{level} {task}");
+            shown_form(&task);
+        }
+        let answer = json!({"action":"accept","content":{"choice":"Blue"}});
+        case.update(json!({"open-1":answer})).await;
+        let task = case.task(TASK).await;
+        assert_eq!(task["status"], "completed", "{level} {task}");
+        let (words, error) = all_text(&task["result"]);
+        assert!(!error && words.contains(FILLED), "{words}");
+        assert!(words.contains("Blue"), "{words}");
+    }
 }

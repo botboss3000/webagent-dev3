@@ -125,8 +125,6 @@ struct View {
     fingerprint: String,
     /// The run is one direct call of an outside agent, which sees no prompt of this app.
     direct: bool,
-    /// An outside agent started the run, so nothing may tell which other abilities exist.
-    outside: bool,
 }
 /// Resolve private caller/agent scope and fingerprint current source, selectors and live authority.
 /// A caller who may not read loaded skills: a normal state, not a failure to retry.
@@ -203,7 +201,6 @@ async fn view(app: &App, sid: &str, run_id: &str, name: &str) -> Result<View> {
         version,
         fingerprint,
         direct: webagent_engine::runtime::outside::call(&run),
-        outside: webagent_engine::runtime::outside::started(&run),
     })
 }
 /// Describe current exposure or retained selection after authorized source resolution.
@@ -547,33 +544,6 @@ pub(crate) async fn own_capability_guidance(
     Ok(guidance)
 }
 
-/// Whether only the caller's capability level keeps `ability` off (#596). Told to someone who
-/// manages the agent alone, like the Abilities page's list; an unreadable answer is no.
-async fn switched_off(current: &View, sid: &str, ability: &str) -> bool {
-    let access = &current.access;
-    if !current.app.abilities.known(ability)
-        || current
-            .app
-            .abilities
-            .not_yet_available()
-            .any(|(id, _)| id == ability)
-        || access.capability_level.ability_enabled(ability)
-        || !access.ability_role_allowed(ability)
-        || access.tier_ability_permission(ability) == crate::access::Permission::Off
-    {
-        return false;
-    }
-    let Ok(agent) = session_agent_id(&current.app, sid).await else {
-        return false;
-    };
-    current
-        .app
-        .store
-        .agent_authority(crate::shared_chat::actor(&current.app), &agent)
-        .await
-        .is_ok_and(|rights| rights["can_manage"] == true)
-}
-
 /// Serve one current list/load view and reject raced source or authority before returning.
 async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> Result<Value> {
     if !owns(name) {
@@ -589,20 +559,13 @@ async fn work(app: &App, sid: &str, run_id: &str, name: &str, args: &Value) -> R
             if !valid_id(&query.ability_id) {
                 bail!("Invalid bundled ability ID");
             }
-            let listed = current.app.abilities.bundled_skill_list(
+            let mut skills = current.app.abilities.bundled_skill_list(
                 &query.ability_id,
                 &current.visibility,
                 &current.state,
                 allow_ability,
                 allow_tool,
-            );
-            if listed.is_err() && current.outside {
-                bail!("Ability `{}` is unknown, or this connection does not include it. Use an ability your tool list or instructions name", query.ability_id);
-            }
-            if listed.is_err() && switched_off(&current, sid, &query.ability_id).await {
-                bail!("Ability `{}` is off for this agent: it can be switched on on the agent's Abilities page", query.ability_id);
-            }
-            let mut skills = listed?;
+            )?;
             // Tool skills load by tool name; the list holds selectable skills only.
             skills.retain(|skill| skill["kind"] != "tool");
             if query.ability_id == "base" {

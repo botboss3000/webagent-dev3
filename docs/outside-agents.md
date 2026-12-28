@@ -33,7 +33,7 @@ help request finishes the waiting action like a background task: the agent is to
 The person connects once in the browser: signs in (or presses "Continue as visitor"), sees what is allowed, presses Allow. A connection lasts 30 days and can be cancelled at any time. It also ends when the person's rights on that agent are raised, so more power always needs a new Allow. Each visitor connection is one guest, whatever addresses the outside agent
 calls from, and the same browser gets the same guest back after a reconnect.
 
-**When a person is needed**, the outside agent gets a link to hand over. It opens that chat with the approval, credential or form ready. The person can read, answer, type and stop; Stop ends this outside agent's open work for that person with this agent, in all its chats, and refuses new work from it until the person lets it continue. The link works once, for an hour. A member's or operator's link asks for their own
+**When a person is needed**, the outside agent gets a link to hand over. It opens a small page with the approval, credential or form ready, and from there the whole chat. A form or choice is shown inside the outside agent itself where it can do that. The person can read, answer, type and stop; Stop ends this outside agent's open work for that person with this agent, in all its chats, and refuses new work from it until the person lets it continue. The link works once, for an hour. A member's or operator's link asks for their own
 sign-in; a visitor's link is enough by itself. The outside agent can never approve through its connection, and never sees a credential.
 
 **What asks you first** is the app's one existing rule: the execution mode, plus tools marked `critical` in their `tool.json` while the Tool guard (Abilities page, Runtime section) is on for the level.
@@ -53,7 +53,7 @@ Chats of outside agents are in your normal chat list with the agent's name on th
 | Link of a visitor | the link alone is enough. A credential may be entered there, with a warning above the field |
 | Link of a member or operator | that person's own sign-in; the connection itself can never approve |
 | Link life | one hour, one use; a new one can be asked for while the request waits |
-| Page behind the link | the chat with the request open; the person can read, answer, type and stop |
+| Page behind the link | only what waits, in the look of the connect page, and a link to the full chat, where the person can read, type and stop |
 | Connection | 30 days, then reconnect; the person can cancel it at any time |
 | Call-back address (A2A) | must return a code first; private networks blocked; the final answer is included |
 | Discovery | public only when the agent allows visitors, otherwise after sign-in |
@@ -85,7 +85,7 @@ Corrections by the user (they win over everything else):
 | 12 | Waiting asks hold a run slot | They give it back while they wait for the person, and take it again when the answer arrives. The chat itself stays blocked by its unfinished run. No separate limit on open asks: the person's runs at once, the agent's people at once and the owner's total apply as to any chat | a waiting ask would otherwise block the owner's other members and visitors for up to 24 hours (`requester_quota.rs`, owner total: 2 on Free) |
 | 13 | Speed cap | Counted once, by `admit_call`, 60 a minute. `check_request` counts only as a request | was counted twice, 30 and 60 |
 | 14 | MCP before 2026-07-28 | Plain text with the link; no error -32042 | the endpoint is stateless and cannot know what the client declared |
-| 15 | MCP task without URL elicitation, or a visitor | The task completes with the text and link. Visitors never get URL elicitation | that form forbids links that already carry access |
+| 15 | MCP task without URL elicitation, or a visitor | The task completes with the text and link. Visitors never get URL elicitation; a form or choice is shown inside the outside agent to everyone, as it holds no link (user, 2026-12-27) | that form forbids links that already carry access |
 | 16 | Links per request | 24. Over A2A a read makes a new link when the last one ran out, or was opened at least 5 minutes ago while the request still waits | A2A clients poll for up to a day and cannot ask for a new link |
 | 17 | Message to a busy chat | Refused as "busy", never queued | it could slip into the person's own run |
 | 18 | Whose chats | Chats, asks and calls belong to the **line** (3.1), rights to the connection | C4 |
@@ -172,6 +172,7 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. One existin
 | `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
 | `/handover`, `/api/v3/handover/{inspect,visit,open,waiting}` | holder of a link | H3, H4 |
 | `/api/v3/outside-agents/chats/{sid}/continue` | the person | H5b |
+| `/api/v3/outside-agents/chats/{sid}/icon`: the picture of the chat's app, for the page behind a link | the person | after P8 |
 
 Every address gets its row in `src/api/credential_routes.rs`. An outside connection is accepted on `/mcp` and `/a/...` only.
 Short names live in `agent_short_names` and the search switch in `agent_findable`, both in `app.db` (`crates/modules/storage/src/agent_short_names.rs`): 3 to 40 characters, lowercase letters, digits and single hyphens, at least one letter; some names are reserved; 20 names in all per agent. Deleting an agent frees none of its names.
@@ -244,7 +245,7 @@ Each is a test in the build unless stated. Full lists: `access.md` 12.1, `direct
 | Rule | Proof |
 | --- | --- |
 | The connection opens nothing else in the app | its credential kind against every route row: refused everywhere but at the address it was made at |
-| It can never approve, enter a credential or answer a form | five handlers refuse the kind; after `check_request`, elicitation "accept", a task update and a chat message saying "approved", the row still waits and the tool did not run |
+| It can never approve or enter a credential, and it answers a form only with what its person filled in inside it, marked as such (`protocols.md` 6.2) | the handlers refuse the kind; such an answer is not the person's own request for the Tool guard; after `check_request`, elicitation "accept", a task update and a chat message saying "approved", the row still waits and the tool did not run |
 | Critical tools follow the one rule | every tool with `critical: true`: guard enforcing gives a card in Ask, Auto and custom modes, single and parallel; guard off or record follows the mode, is recorded, 0 model calls. The same for a watch made with `watch_sessions` from an ask chat and from a chat the ask opened |
 | A direct call never uses the app's model | the test provider counts 0 calls over success, refusal, card, restart and cancel; reading a model key for such a run is an error |
 | Rights are live | switch off each of app switch, level switch, connection, account, membership, ability, tool: before start, while a card waits, between approval and execution, for each kind (`ask`, `call`, `child`) and way. Nothing runs; streams close within 3 s |
@@ -338,7 +339,8 @@ have a level switch on. The sidekick's test app is not used, except that a small
 | `a2a-sdk` 1.4.1 (Python) | A2A | card, send, stream, get, list, the signed-in card |
 | A2A test kit (`a2a-tck` at `5e6f37c`), rules marked "must", JSON-RPC | A2A | 51 passed, 12 failed: five need the kit's own sample agent, four send one `messageId` for different messages, which this app refuses; one reports the refused unknown `contextId` that its own text asks for; one stream timed out behind the test's buffering stand-in for sign-in, and streams were seen working with `a2a-sdk`. The last, the error code for a wrong `Content-Type`, was corrected to `-32005` |
 | A receiver made for the test | A2A call-backs | refused without the code; then "working" and "completed", signed |
-| claude.ai, ChatGPT | MCP | not tried yet: only the user can add them, in their own accounts |
+| claude.ai (2026-12-27, added by the user) | tools directly, signed in and as a visitor | connects, loads guides, calls tools, hands over the link; the person answers behind it. It keeps its own copy of the tool list: an ability switched on later stays unseen until Claude refreshes the list (`protocols.md` 3.2) |
+| ChatGPT (2026-12-28, Free plan, added by the user) | tools directly, signed in | connects, lists and calls the tools, gets one refusal for every skill it may not see. The link is clickable, also while ChatGPT still works, and opens in the tab of the last link. Told to go on checking, it gets the answer without a message from the person. It keeps its own copy of the tool list, also in new chats, and cannot refresh it itself: the person presses "Refresh tools" in the plugin's settings, which then counts for open chats too |
 
 Seen by hand, at phone width: a visitor connects, answers over the link in another browser, writes a message, says "stop"; the same browser comes back as the same visitor and another one cannot; an account link signed out and
 signed in; the list under Manage account with Cancel. Also renewing, revoking, one level's switch off, five equal writes at once (one ran). Pressing Approve, entering a credential and "Let NAME continue" are left to the user, as only a person may decide those.
@@ -368,7 +370,7 @@ signed in; the list under Manage account with Cancel. Also renewing, revoking, o
 13. Whoever steals a refresh token and uses it within a minute of the real client has access until the real client next refreshes, at most about an hour; then the connection ends.
 14. A repeated ask without a chat id starts a second chat. Critical and duplicate-protected tools are still held by the action ledger.
 
-**Unknown until tried:** how Claude and ChatGPT react to a paused connection (403) and a rate limit (429); whether Cloudflare passes vendor servers and long waits; whether clients show the link as clickable; whether a client that starts several programs at once refreshes from each and so ends its own connection (risk 13's rule). P2 and P8 answer these.
+**Unknown until tried:** how claude.ai shows a form (6.2 of `protocols.md`) in each of its plans; how Claude and ChatGPT react to a paused connection (403) and a rate limit (429); whether Cloudflare passes vendor servers and long waits; whether a client that starts several programs at once refreshes from each and so ends its own connection (risk 13's rule). P2 and P8 answer these.
 
 ## 10. Questions and their answers
 

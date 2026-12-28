@@ -1,7 +1,8 @@
 //! A call that is not over yet, told in the way this one request declared: as ordinary text, as a
-//! question that carries the link (URL elicitation), or as a task
+//! question that is the form itself or carries the link (elicitation), or as a task
 //! (docs/outside-agents/protocols.md, section 6). Text is the fallback everywhere.
 use super::common::{said, wrong, Reply, Said};
+use super::forms;
 use super::links::{self, Action, Answered};
 use super::person;
 use super::wire::{Call, Declared, Form};
@@ -43,18 +44,16 @@ pub(super) struct Stand {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Told {
     Text,
-    /// A question in place of the result.
     Question,
-    /// A question in a task.
-    Task,
 }
 
 /// A visitor's link gives access by itself, and such an address must never go into a question.
-fn told(declared: Declared, has_account: bool) -> Told {
-    match (declared.url && has_account, declared.tasks) {
-        (false, _) => Told::Text,
-        (true, false) => Told::Question,
-        (true, true) => Told::Task,
+/// A `form` that the client can show carries no link, so anyone may have it.
+fn told(declared: Declared, has_account: bool, form: bool) -> Told {
+    if form || (declared.url && has_account) {
+        Told::Question
+    } else {
+        Told::Text
     }
 }
 
@@ -83,8 +82,22 @@ pub(super) fn again(call: &Call) -> Result<Option<(&str, &Value)>, &'static str>
 /// for a state of somebody else and one never made.
 pub(super) const NOT_THIS_CALL: &str = "requestState does not belong to this call";
 
+/// The form to show for `waiting`, when this client can.
+async fn form_for(
+    from: &Caller,
+    declared: Declared,
+    id: &str,
+    waiting: &Waiting,
+) -> Result<Option<Value>> {
+    if !declared.form {
+        return Ok(None);
+    }
+    forms::askable(from, id, waiting).await
+}
+
 /// The answer to a call that stands at `stand`, when it is not ordinary text. `answered` is what
-/// the client said to the link it had.
+/// the client said to the question it had. The call itself asks, also for a client with tasks: a
+/// question in a task reaches the person only when the model brings it up again.
 pub(super) async fn instead(
     from: &Caller,
     declared: Declared,
@@ -97,50 +110,116 @@ pub(super) async fn instead(
     let Some(waiting) = &stand.waiting else {
         return Ok(declared.tasks.then(|| made(stand, WORKING)));
     };
-    match told(declared, person::has_account(from)) {
-        Told::Text => Ok(None),
-        Told::Task => Ok(Some(made(stand, PERSON))),
-        Told::Question => question(from, stand, waiting, answered).await,
+    let form = form_for(from, declared, &stand.id, waiting).await?;
+    let told = told(declared, person::has_account(from), form.is_some());
+    if let Some(answered) = answered.filter(|answered| answered.asked == waiting.id) {
+        // They have the page open. A task brings the result by itself once they are done.
+        if answered.action == Action::Accept && declared.tasks {
+            return Ok(Some(made(stand, PERSON)));
+        }
+        return unfinished(from, stand, waiting, answered).await;
     }
+    match (told, form) {
+        (Told::Text, _) => Ok(None),
+        (_, Some(form)) => Ok(match show_form(from, stand, waiting, &form).await? {
+            None => with_link(from, stand, waiting).await?,
+            shown => shown,
+        }),
+        (_, None) => question(from, stand, waiting).await,
+    }
+}
+
+/// The form for a caller that only asks how its work stands: the work may come to it after the
+/// call that began it was answered. Everything else stays text there. `answered` is what the
+/// client said to the form it had.
+pub(super) async fn form(
+    from: &Caller,
+    declared: Declared,
+    stand: &Stand,
+    answered: Option<&Answered>,
+) -> Result<Option<Reply>> {
+    let Some(waiting) = &stand.waiting else {
+        return Ok(None);
+    };
+    if let Some(answered) = answered
+        .filter(|answered| answered.asked == waiting.id && answered.action != Action::Accept)
+    {
+        return unfinished(from, stand, waiting, answered).await;
+    }
+    match form_for(from, declared, &stand.id, waiting).await? {
+        Some(form) => show_form(from, stand, waiting, &form).await,
+        None => Ok(None),
+    }
+}
+
+/// `form` as a question, once.
+async fn show_form(
+    from: &Caller,
+    stand: &Stand,
+    waiting: &Waiting,
+    form: &Value,
+) -> Result<Option<Reply>> {
+    let name = forms::named(&waiting.id);
+    let shown = links::show(from, &stand.id, &waiting.id, &name).await?;
+    Ok(shown
+        .fresh
+        .then(|| required(stand, asked(shown.number, form))))
+}
+
+/// The person is still needed after the client's answer `answered` to the question about it.
+async fn unfinished(
+    from: &Caller,
+    stand: &Stand,
+    waiting: &Waiting,
+    answered: &Answered,
+) -> Result<Option<Reply>> {
+    let id = &stand.id;
+    if answered.action == Action::Accept {
+        return Ok(Some(
+            wrong(format!(
+                "The person has not finished yet. Call check_request with request_id \"{id}\" \
+                 to get the result. Do not repeat the original call."
+            ))
+            .into(),
+        ));
+    }
+    let why = match &answered.refused {
+        Some(text) => format!("The app did not take this answer: {text} It stays open."),
+        None => "Nobody answered yet, so this stays open.".to_owned(),
+    };
+    let text = person::waiting(from, id, waiting, Renew::Expired).await?;
+    Ok(text.map(|text| {
+        wrong(format!(
+            "{why}\n{text}\nCall cancel_request with request_id \"{id}\" to end it."
+        ))
+        .into()
+    }))
+}
+
+async fn with_link(from: &Caller, stand: &Stand, waiting: &Waiting) -> Result<Option<Reply>> {
+    let text = person::waiting(from, &stand.id, waiting, Renew::Expired).await?;
+    Ok(text.map(|text| wrong(text).into()))
+}
+
+/// The answer that has the client put `requests` to its person and call again.
+fn required(stand: &Stand, requests: Value) -> Reply {
+    Reply::Other(
+        json!({"resultType":"input_required","inputRequests":requests,
+        "requestState":stand.id}),
+    )
 }
 
 /// The link as a question, once. Afterwards the client gets text: it must not be asked to open
 /// the same link again and again.
-async fn question(
-    from: &Caller,
-    stand: &Stand,
-    waiting: &Waiting,
-    answered: Option<&Answered>,
-) -> Result<Option<Reply>> {
-    let id = &stand.id;
-    let text = || person::waiting(from, id, waiting, Renew::Expired);
-    if let Some(answered) = answered.filter(|answered| answered.asked == waiting.id) {
-        if answered.action == Action::Accept {
-            return Ok(Some(
-                wrong(format!(
-                    "The person has not finished yet. Call check_request with request_id \"{id}\" \
-                     to get the result. Do not repeat the original call."
-                ))
-                .into(),
-            ));
-        }
-        return Ok(text().await?.map(|text| {
-            wrong(format!(
-                "Nobody answered yet, so this stays open.\n{text}\nCall cancel_request with \
-                 request_id \"{id}\" to end it."
-            ))
-            .into()
-        }));
-    }
+async fn question(from: &Caller, stand: &Stand, waiting: &Waiting) -> Result<Option<Reply>> {
     if let Handed::Link { token, .. } = person::handed(from, &waiting.id, Renew::Expired).await? {
-        let shown = links::show(from, id, &waiting.id, &named(&token)).await?;
+        let shown = links::show(from, &stand.id, &waiting.id, &named(&token)).await?;
         if shown.fresh {
-            return Ok(Some(Reply::Other(json!({"resultType":"input_required",
-                "inputRequests":requests(from, shown.number, waiting, &token),
-                "requestState":id}))));
+            let question = url_question(from, waiting, &token);
+            return Ok(Some(required(stand, asked(shown.number, &question))));
         }
     }
-    Ok(text().await?.map(|text| wrong(text).into()))
+    with_link(from, stand, waiting).await
 }
 
 /// The name under which a link is remembered.
@@ -148,9 +227,13 @@ fn named(token: &str) -> String {
     digest(&json!(["outside-link", token]))
 }
 
-fn requests(from: &Caller, number: i64, waiting: &Waiting, token: &str) -> Value {
-    json!({links::name(number):{"method":"elicitation/create","params":{"mode":"url",
-        "message":waiting.need,"url":person::address(from, token)}}})
+fn url_question(from: &Caller, waiting: &Waiting, token: &str) -> Value {
+    json!({"mode":"url","message":waiting.need,"url":person::address(from, token)})
+}
+
+/// Question `number` for the client's person.
+fn asked(number: i64, question: &Value) -> Value {
+    json!({links::name(number):{"method":"elicitation/create","params":question}})
 }
 
 /// Task `stand` for `tasks/get`; `None` when it ended and its result belongs into it
@@ -161,13 +244,32 @@ pub(super) async fn view(
     stand: &Stand,
 ) -> Result<Option<Value>> {
     let id = &stand.id;
-    let text = match &stand.waiting {
-        Some(waiting) if told(declared, person::has_account(from)) == Told::Text => {
-            person::waiting(from, id, waiting, Renew::Expired).await?
-        }
-        _ => None,
-    };
     let ended = links::ended_as_text(from, id).await?;
+    let mut form = None;
+    let mut text = None;
+    if let Some(waiting) = &stand.waiting {
+        let last = links::last(from, id, &waiting.id).await?;
+        if !ended {
+            form = form_for(from, declared, id, waiting).await?;
+        }
+        let shows = told(declared, person::has_account(from), form.is_some()) == Told::Question;
+        let as_text = match last {
+            _ if ended => true,
+            // They closed it: the model gets the link and can say so.
+            Some(Some(Action::Cancel | Action::Decline)) => true,
+            // Open, or answered. One look that declares less must not take the question away.
+            Some(_) if !shows => {
+                return Ok(Some(fields(stand, "working", Some(PERSON))));
+            }
+            _ => !shows,
+        };
+        if as_text {
+            text = person::waiting(from, id, waiting, Renew::Expired).await?;
+        } else {
+            // The client looks at the task by itself, so the page of the person may say so.
+            drop(person::follow(from, &waiting.id).await?);
+        }
+    }
     if let Some(text) = text {
         // Not `input_required`: clients cancel a task whose question they cannot show. Nor
         // `working`: its message need not reach the model, and the link would be lost.
@@ -192,16 +294,21 @@ pub(super) async fn view(
         (Progress::Cancelled, _) => Ok(Some(fields(stand, "cancelled", None))),
         (Progress::Open, None) => working(WORKING),
         (Progress::Open, Some(waiting)) => {
-            let link = person::handed(from, &waiting.id, Renew::Expired).await?;
-            let Handed::Link { token, .. } = link else {
-                return working(PERSON);
+            let (name, question) = if let Some(form) = form {
+                (forms::named(&waiting.id), form)
+            } else {
+                let link = person::handed(from, &waiting.id, Renew::Expired).await?;
+                let Handed::Link { token, .. } = link else {
+                    return working(PERSON);
+                };
+                (named(&token), url_question(from, waiting, &token))
             };
-            let shown = links::show(from, id, &waiting.id, &named(&token)).await?;
+            let shown = links::show(from, id, &waiting.id, &name).await?;
             if shown.answered {
                 return working(PERSON);
             }
             let mut task = fields(stand, "input_required", Some(PERSON));
-            task["inputRequests"] = requests(from, shown.number, waiting, &token);
+            task["inputRequests"] = asked(shown.number, &question);
             Ok(Some(task))
         }
     }
