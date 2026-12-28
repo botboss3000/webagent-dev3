@@ -395,3 +395,5 @@ only, staff only).
 ## Planned
 
 - Refund requests and email for staff: [roadmap/staff-request-notices.md](roadmap/staff-request-notices.md).
+- What the closed website button does not show, links that open on the website, and other known gaps:
+  [roadmap/shared-conversations-gaps.md](roadmap/shared-conversations-gaps.md).
