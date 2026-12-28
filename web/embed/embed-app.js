@@ -159,6 +159,8 @@ async function request(path, method = 'GET', body) {
     }
     const error = Error(value.error || value.message || `Request failed (${response.status})`);
     error.status = response.status;
+    // A refusal the page answers in its own words names itself.
+    error.code = value.code;
     throw error;
   }
   return value;
@@ -218,6 +220,9 @@ systemLight.addEventListener('change', () => { if (hostTheme === 'auto') { apply
 const transport = {
   connect: false,
   request,
+  // Share, Request help and People work here as in the app. The website's page gets no command and no event for them.
+  sharing: true,
+  afterLeave: () => openOwnChat().catch(noteError),
   createStream: (url) => createFetchStream(url, { headers: () => ({ Authorization: 'Bearer ' + credential }) }),
   resolveAsset,
   onLogin: (command) => login(command),
@@ -264,8 +269,9 @@ async function reportAttention(sessionId, since) {
   const data = await request('/sessions/' + encodeURIComponent(sessionId) + '?view=summary').catch(() => null);
   const session = data?.session || data;
   if (!session?.flag || (since && (session.flag_set_at || 0) < since)) return false;
+  // The website is not told what the agent says of a run in a chat with others: it may be about their request.
   emit('attention', { session_id: sessionId, flag: String(session.flag).slice(0, 32),
-    note: typeof session.notification === 'string' ? session.notification.slice(0, 200) : '' });
+    note: data.others === false && typeof session.notification === 'string' ? session.notification.slice(0, 200) : '' });
   return true;
 }
 function noteFinishedRuns(items) {
@@ -416,6 +422,19 @@ async function drawForLevel(files) {
   if (typed) setDraft(typed);
 }
 
+/** The conversations with this agent that this person can open. */
+async function activeChats() {
+  const listing = await request('/sessions?status=active');
+  return (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
+}
+/** Where a person lands among `items`. A new guest has no session yet; connecting follows engagement, so one is started for them. */
+const landingChat = (items) => items.find((item) => item.id === mainChatId) || items.find((item) => item.main_chat) || items[0]
+  || request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true });
+/** After leaving somebody else's chat: one of the person's own (`shared` marks a chat somebody else shared). */
+async function openOwnChat() {
+  await root.attachChat(await landingChat((await activeChats()).filter((item) => item.shared !== true)));
+}
+
 async function connected(value) {
   clearAssets();
   adopt(value);
@@ -424,14 +443,9 @@ async function connected(value) {
   // Main Notes is off): where returning visitors land and where routed page events go.
   const main = await request('/models/agents/' + encodeURIComponent(agentId) + '/main-chat/open', 'POST', {}).catch(() => null);
   mainChatId = main?.session_id || null;
-  const listing = await request('/sessions?status=active');
-  const items = (Array.isArray(listing) ? listing : listing.sessions || []).filter((item) => item.agent_id === agentId);
+  const items = await activeChats();
   const wanted = params.get('session_id');
-  // A new guest has no session yet; connecting follows engagement, so one is started for them.
-  const chosen = items.find((item) => item.id === wanted) || await visitedSession(items) || items.find((item) => item.id === mainChatId)
-    || items.find((item) => item.main_chat) || items[0]
-    || await request('/sessions', 'POST', { agent_id: agentId, client_request_id: crypto.randomUUID(), reuse_draft: true });
-  await root.attachChat(chosen);
+  await root.attachChat(items.find((item) => item.id === wanted) || await visitedSession(items) || await landingChat(items));
   note('');
   emit('authentication', { connected: true, is_guest: !!identity.is_guest });
 }
@@ -644,6 +658,8 @@ async function action(command, args) {
     if (!['approve', 'deny'].includes(args.decision)) throw Error('Approval decision required');
     const run = runs.find((item) => item.pending?.id === args.approvalId && item.status === 'waiting_approval');
     if (!run || run.pending.can_decide === false) throw Error('Approval is not available to this user');
+    // What somebody else in the chat asked for waits for the visitor's own press, never for the website's script.
+    if (run.pending.by_other) throw Error('Only the visitor can decide this in the chat');
     await control().client.decide(args.approvalId, { decision: args.decision, client_request_id: crypto.randomUUID() });
     await control().refresh();
     return { decided: true };

@@ -32,13 +32,18 @@ export function showHeaderButtons(surface, data) {
   for (const button of surface.querySelectorAll('.chat-panel-head [data-chat-control]')) button.showSharing?.(view);
 }
 
+/** Whether the chat's window is closed: a website's widget keeps its chat mounted behind it (embed-app.js). */
+const windowClosed = (surface) => surface?.dataset.embedVisible === 'false';
+/** Whether the person can see the chat in `surface` now. */
+export const chatShown = (surface) => document.visibilityState !== 'hidden' && !windowClosed(surface);
+
 /**
- * The sharing state of one chat at a time. `open(id)` reads it, `refresh()` reads it again,
+ * The sharing state of one chat at a time. `open(id)` reads it (behind a closed window, once that opens), `refresh()` reads it again,
  * `noticed(people, help)` reads it when the stream's `{revision, last_seq}` or help request `{id, status}`
  * differs from what is held, and `subscribe(fn)` calls `fn(data)` now and on every change, `data` null while nothing is known.
  * Only the newest read counts: an answer overtaken by another read or another chat is dropped.
  */
-export function createPeopleState({ client }) {
+export function createPeopleState({ client, surface = null }) {
   let session = '';
   let data = null;
   let turn = 0;
@@ -71,20 +76,28 @@ export function createPeopleState({ client }) {
     set(null);
   }
   const timer = setInterval(() => {
-    if (document.visibilityState !== 'hidden' && !idlePaused()) refresh().catch(() => {});
+    if (chatShown(surface) && !idlePaused()) refresh().catch(() => {});
   }, REFRESH_MS);
+  let closed = windowClosed(surface);
+  const onWindow = () => {
+    const opened = closed && !windowClosed(surface);
+    closed = windowClosed(surface);
+    if (opened) refresh().catch(() => {});
+  };
+  document.addEventListener('v3:chat-visibility', onWindow);
   return {
     async open(id) {
       disconnect();
       session = id;
-      await refresh();
+      if (!closed) await refresh();
     },
     refresh,
     noticed(people, help) {
       const persons = people && (people.revision !== data?.people?.revision || people.last_seq !== data?.people?.last_seq);
       const asked = help !== undefined && request(help) !== named && request(help) !== request(data?.help);
       if (help !== undefined) named = request(help);
-      if (persons || asked) refresh().catch(() => {});
+      // Behind a window not opened yet nothing is read: opening it reads.
+      if ((persons || asked) && (data || !closed)) refresh().catch(() => {});
     },
     subscribe(listener) {
       listeners.add(listener);
@@ -94,6 +107,7 @@ export function createPeopleState({ client }) {
     disconnect,
     destroy() {
       clearInterval(timer);
+      document.removeEventListener('v3:chat-visibility', onWindow);
       disconnect();
       listeners.clear();
     },

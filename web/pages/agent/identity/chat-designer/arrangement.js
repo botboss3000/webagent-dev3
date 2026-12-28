@@ -48,7 +48,7 @@ export function withArrange(inherited, arrange) {
 /** Every place of one layout and message-box stage: {key, group, area, title, ids, max}. */
 export function places(effective, view, stage) {
   const tree = component => effective.components?.[component]?.[view];
-  const cells = component => layoutCells(component, component === 'header' ? tree('header') : getAt(tree('composer'), [stage]), view !== 'widget')
+  const cells = component => layoutCells(component, component === 'header' ? tree('header') : getAt(tree('composer'), [stage]))
     .map(cell => ({...cell, key: component + '/' + cell.key, cell, component, group: 'chat', area: component}));
   const lists = LISTS.filter(list => tree(list.component)).map(list => {
     const ids = getAt(tree(list.component), list.path);
@@ -83,7 +83,7 @@ export function removable(all, id, group, view) {
 /** What the group has that no place holds, in the catalogue's order. */
 export function warehouse(all, catalogue, group) {
   const used = new Set(all.filter(place => place.group === group).flatMap(place => place.ids));
-  return Object.keys(catalogue.controls?.[group] || {}).filter(id => id !== 'progress' && !HEADER_KEPT.includes(id) && !used.has(id));
+  return Object.keys(catalogue.controls?.[group] || {}).filter(id => id !== 'progress' && !used.has(id));
 }
 
 /** Puts `id` in place `to` at `index` (else last), out of any other place of its group; `to` null is

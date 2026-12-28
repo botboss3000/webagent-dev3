@@ -203,7 +203,7 @@ Members and access of the agent has the row **Help requests and chats**: first t
 chats staff may join, 25 at a time, both newest first. It shows the person's name, the times and the agent's reason, never a title. Left out are private chats without an open request, chats closed to
 staff, empty, archived and hidden ones, the reader's own, and test accounts' chats for ordinary accounts and the other way round. The page reads the list again every minute.
 
-Staff find and join a chat made on a website only while a request is open, because the website's page cannot tell its visitor yet that staff may come in.
+Chats made on a website stand in the list like the others and follow the same rules.
 The Notifications page lists the waiting requests of all agents a person works for.
 
 ### Routes
@@ -222,6 +222,22 @@ All under `/api/v3`. "Not found" is the same answer for a chat that is not there
 
 `GET /sessions/{sid}/sharing` holds `help` (the request without what the reader may not know; the reason only for the chat's owner and staff) and `staff`: `available`, `may_join`, `closed`,
 `private`, `can_ask`, `may_open`, `can_close`, `open_days`. The stream's `session_updated` carries `help: {id, status}`, so an open page follows at once.
+
+## In a website's chat
+
+The website widget ([chat-widget.md](chat-widget.md)) has the same Share, Request help and People buttons and panels, for the visitor's own
+chats with that agent, and the same rules hold. A panel covers the chat inside the widget's window. What differs:
+
+- **Links open in the app.** A link made in the widget leads to the app's join page. The widget itself cannot open a link, join a
+  chat as staff or list the chats staff may join; staff answer in the app.
+- **The line about staff** waits until the chat window is open, and shows once per visit and chat. The Request help and People
+  panels say the same at any time; while neither button shows, the line comes back each time the chat is loaded.
+- **A window that was never opened reads nothing.** Who is in the chat, the request and unread People messages are read when it opens. One closed
+  again reads them only when the server says that something changed.
+- **The website's own scripts** get no command and no event for sharing, people or help. `approve` is refused for what somebody else in the
+  chat asked for: only the visitor decides that, in the chat. In a chat with others the
+  `attention` event tells only how a run ended, without the agent's note.
+- **Leaving** somebody else's chat is in the People panel only; the visitor's own chat opens next.
 
 ## Seeing only from joining
 
@@ -366,11 +382,13 @@ only, staff only).
 - The task list, tracker issues, the chat's issues panel and its use are hidden completely from from-joining people,
   not only their earlier part.
 - With Request help off, an owner alone in a chat staff may join has no lasting place that says so, only the line when the chat opens.
-- A website's page shows neither a request for help nor the agent's question whether staff may join. In a private chat there the agent is
-  therefore told at once that nobody can be reached.
+- Once sharing is switched off, or when leaving was cut off halfway, the website widget cannot leave the chat any more; the person has no
+  access there and can finish leaving in the app.
+- On a website, a closed chat window does not show that staff joined or wrote; the visitor sees it on opening the chat.
+- A website controls the page around the chat and can cover or hide it, the line about staff included. The line that somebody
+  joined stays in the chat.
 - A picture attached by somebody who joined gets no text description; the file itself still goes with their message.
 
 ## Planned
 
-- **Release 4 (planned):** the same in the website widget: its buttons and panels, the line about staff, and sending staff away. Refund requests
-  and email for staff: [roadmap/staff-request-notices.md](roadmap/staff-request-notices.md).
+- Refund requests and email for staff: [roadmap/staff-request-notices.md](roadmap/staff-request-notices.md).

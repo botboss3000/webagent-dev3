@@ -356,16 +356,21 @@ pub(crate) async fn set_tool_permission(app: &App, name: &str, permission: acces
 
 /// Switch whether the default agent allows sharing chats.
 pub(crate) async fn share_chats(app: &App, on: bool) {
+    let policy = crate::shared_chat::SharedChatPolicy {
+        shareable: on,
+        ..Default::default()
+    };
+    set_sharing(app, policy).await;
+}
+
+/// Set what the default agent's chats may do with other people.
+pub(crate) async fn set_sharing(app: &App, policy: crate::shared_chat::SharedChatPolicy) {
     let raw: Vec<u8> = sqlx::query_scalar("SELECT metadata FROM agents WHERE id='shared_default'")
         .fetch_one(&app.store.agent_pool)
         .await
         .unwrap();
     let mut metadata = app.store.unseal(&raw).unwrap();
-    metadata["shared_chat"] = serde_json::to_value(crate::shared_chat::SharedChatPolicy {
-        shareable: on,
-        ..Default::default()
-    })
-    .unwrap();
+    metadata["shared_chat"] = serde_json::to_value(policy).unwrap();
     sqlx::query("UPDATE agents SET metadata=?,revision=revision+1 WHERE id='shared_default'")
         .bind(app.store.seal_agent(&metadata).unwrap())
         .execute(&app.store.agent_pool)

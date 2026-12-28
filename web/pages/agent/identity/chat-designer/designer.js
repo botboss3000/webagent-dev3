@@ -1979,7 +1979,7 @@ export function renderChatDesigner(stage, request, {agentId, canManage, levels =
       const layer = effective?.components?.[component]?.[view] || {};
       const stage = api.layout.stage;
       const tree = component === 'header' ? layer : (layer[stage] || layer.primary || {});
-      return {component, stage, tree, cells: layoutCells(component, tree, view !== 'widget')};
+      return {component, stage, tree, cells: layoutCells(component, tree)};
     }
     function editLayout(changes) {
       const {component, stage, cells} = layoutNow();

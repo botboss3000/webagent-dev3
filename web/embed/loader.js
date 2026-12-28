@@ -23,7 +23,7 @@
  const ownLayout=box?'inline':['floating','panel'].includes(script.dataset.layout)?script.dataset.layout:'',ownSide=['left','right'].includes(script.dataset.side)?script.dataset.side:'';
  iframe.src=origin+'/embed/'+encodeURIComponent(agent)+'?origin='+encodeURIComponent(location.origin)+'&theme='+hostTheme+(ownLayout&&'&layout='+ownLayout)+(ownSide&&'&side='+ownSide);iframe.style.colorScheme='normal';
  // Allow the first-party authentication popup without sharing its credential with the embedding page.
- iframe.setAttribute('allow','clipboard-write; microphone; autoplay');
+ iframe.setAttribute('allow','clipboard-write; web-share; microphone; autoplay');
  let channel=null,shell=null,launcher=null,failed=null,destroyed=false,vibrationConfig=null,onTheme=null;
  // Window events (the chat card's look) that arrive before the window exists, applied once it does.
  let earlyWindow=[];

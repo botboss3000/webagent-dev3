@@ -30,6 +30,9 @@ agent that takes visitors (Visitors chosen under Members and access), the owner'
 guest keeps it, and its name changes only while it is still "Guest". Everywhere in the chat the name is followed by "(guest)". The link's place is
 used only when the guest then joins.
 
+A link made in a website's chat works the same way: it opens the app's join page, so the website's allowed addresses play no part. Where the owner's
+plan has no public visitors, somebody without an account is asked to sign in there.
+
 A new guest id is a plain UUID like any account's (`create_guest`). Test personas are the exception:
 `create_test_guest_account` produces `guest_…` ids and sets `is_test_account`.
 

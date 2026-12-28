@@ -86,7 +86,8 @@ impl Route {
 /// with the widget's bearer credential, nothing more. Never on it: administrator routes,
 /// settings, permissions, approval settings, account and billing, File Manager, terminal,
 /// Host Admin, builds, feedback (`POST /feedback` is for app sign-ins), abilities, deleting
-/// chats, invitations and messaging routes. Changing the
+/// chats, opening a chat link, joining a chat as staff, the lists of chats staff may join and
+/// messaging routes: nobody comes into somebody else's chat through a widget. Changing the
 /// conversation's mode and model is allowed: their handlers accept only what the bound agent
 /// offers, and administrators cannot sign in to a widget. `embed::scope_request` then binds
 /// every session, run and approval to the widget's agent.
@@ -143,9 +144,18 @@ pub(crate) const ROUTES: &[Route] = &[
     both("/api/v3/sessions/{sid}/tasks", "GET POST"),
     // The improvement reports panel: the signed-in app only.
     none("/api/v3/sessions/{sid}/tracker"),
-    // Shared-chat state, and asking a person for help.
+    // Shared-chat state, asking a person for help and answering the agent that asks for one.
     both("/api/v3/sessions/{sid}/sharing", "GET"),
     widget("/api/v3/sessions/{sid}/help", "POST DELETE"),
+    widget("/api/v3/sessions/{sid}/help/answer", "POST"),
+    // Links to the conversation, the people in it and what they write to each other.
+    widget("/api/v3/sessions/{sid}/invitations", "POST"),
+    widget("/api/v3/sessions/{sid}/invitations/{id}", "DELETE"),
+    widget("/api/v3/sessions/{sid}/invitations/{id}/link", "POST"),
+    widget("/api/v3/sessions/{sid}/people-invite", "PUT"),
+    widget("/api/v3/sessions/{sid}/people-messages", "GET POST"),
+    widget("/api/v3/sessions/{sid}/people-messages/read", "POST"),
+    widget("/api/v3/sessions/{sid}/people/{user}", "DELETE"),
     // Cancel, recover, resume or retry the visitor's own run.
     widget("/api/v3/runs/{id}/{action}", "POST").page("POST"),
     // Answer the visitor's own approval prompt (not approval settings).
@@ -525,16 +535,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/sessions/{sid}/build-tasks/{task_id}/clear"),
     read("/api/v3/sessions/{sid}/build-tasks/{task_id}"),
     none("/api/v3/sessions/{sid}/build-tasks/{task_id}/jobs/{job_id}/stop"),
-    none("/api/v3/sessions/{sid}/help/answer"),
-    none("/api/v3/sessions/{sid}/invitations/{id}"),
-    none("/api/v3/sessions/{sid}/invitations/{id}/link"),
-    none("/api/v3/sessions/{sid}/invitations"),
     read("/api/v3/sessions/{sid}/issues"),
     none("/api/v3/sessions/{sid}/join"),
-    none("/api/v3/sessions/{sid}/people-invite"),
-    none("/api/v3/sessions/{sid}/people-messages"),
-    none("/api/v3/sessions/{sid}/people-messages/read"),
-    none("/api/v3/sessions/{sid}/people/{user}"),
     none("/api/v3/sessions/{sid}/queued/{message_id}"),
     read("/api/v3/sessions/{sid}/runs/{rid}/diagnostics/context/{attempt_id}"),
     read("/api/v3/sessions/{sid}/runs/{rid}/diagnostics"),

@@ -276,8 +276,7 @@ pub fn open_to_staff(
         })
 }
 
-/// Whether staff may join the chat at `now`. A website's page cannot tell its visitor that staff
-/// may come in, so there they join only for a request.
+/// Whether staff may join the chat at `now`: an active one that is open to them.
 #[must_use]
 pub fn staff_may_join(
     session: &Value,
@@ -285,13 +284,7 @@ pub fn staff_may_join(
     open_days: u32,
     now: u64,
 ) -> bool {
-    let asked = help.is_some_and(|help| {
-        matches!(help.status, HelpStatus::Pending | HelpStatus::Taken)
-            && help.ran_out(session, open_days, now).is_none()
-    });
-    session["status"] == "active"
-        && (asked || session["website"] != true)
-        && open_to_staff(session, help, open_days, now)
+    session["status"] == "active" && open_to_staff(session, help, open_days, now)
 }
 
 #[cfg(test)]
@@ -313,22 +306,6 @@ mod tests {
     fn pending(opened_private: bool) -> HelpRequest {
         let start = HelpStart::Pending { opened_private };
         HelpRequest::ask(None, &new(start), 5, NOW).unwrap()
-    }
-
-    #[test]
-    fn staff_join_a_website_chat_only_for_a_request() {
-        let mut chat = json!({"status":"active","conversation_privacy":"operator_reviewable"});
-        assert!(staff_may_join(&chat, None, 7, NOW));
-        chat["website"] = json!(true);
-        assert!(!staff_may_join(&chat, None, 7, NOW));
-        let mut help = pending(false);
-        assert!(staff_may_join(&chat, Some(&help), 7, NOW));
-        assert!(!staff_may_join(&chat, Some(&help), 7, NOW + 7 * DAY));
-        help.finish(HelpStatus::Cancelled, Some("ana"), NOW)
-            .unwrap();
-        assert!(!staff_may_join(&chat, Some(&help), 7, NOW));
-        // Who joined for the request stays in the chat until they leave.
-        assert!(open_to_staff(&chat, Some(&help), 7, NOW));
     }
 
     #[test]

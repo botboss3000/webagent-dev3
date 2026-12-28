@@ -1420,10 +1420,10 @@ async fn bound_run_session(
             let Some(sid) = run["session_id"].as_str() else {
                 continue;
             };
-            if let Ok(access) = crate::shared_chat::resolve(app, sid, actor).await {
-                if access.agent_id == agent {
-                    return Ok(Some(sid.to_owned()));
-                }
+            match crate::shared_chat::resolve(app, sid, actor).await {
+                Ok(access) if access.agent_id == agent => return Ok(Some(sid.to_owned())),
+                Err(error) if !crate::shared_chat::is_refusal(&error) => return Err(error.into()),
+                _ => {}
             }
         }
     }
@@ -1487,6 +1487,15 @@ async fn website_action(
     };
     website_allows(app, &access.agent_id, &access.viewer, &actions).await
 }
+/// The answer to a failed [`crate::shared_chat::resolve`]: "refused" only when it refuses. The
+/// page leaves a chat it is refused, and a busy or failing server says nothing about the chat.
+fn chat_refused(error: anyhow::Error) -> ApiError {
+    if crate::shared_chat::is_refusal(&error) {
+        denied()
+    } else {
+        error.into()
+    }
+}
 async fn scope_request(
     app: &App,
     doc: &Value,
@@ -1529,12 +1538,16 @@ async fn scope_request(
         return Err(denied());
     }
     if let Some(id) = session {
-        let access = crate::shared_chat::resolve(app, &id, actor)
-            .await
-            .map_err(|_| denied())?;
-        if access.agent_id != agent {
-            return Err(denied());
-        }
+        let access = match crate::shared_chat::resolve(app, &id, actor).await {
+            Ok(access) if access.agent_id == agent => access,
+            Ok(_) => return Err(denied()),
+            Err(error) => {
+                // Another agent's chat is refused, also when that agent cannot be read any more.
+                let chat = app.store.shared_directory(&id).await.ok().flatten();
+                let others = chat.is_some_and(|chat| chat["agent_id"] != agent);
+                return Err(if others { denied() } else { chat_refused(error) });
+            }
+        };
         website_action(app, request, &parts, &access).await?;
     } else if path.ends_with("/main-notes") {
         let live = app.store.live_access(actor, agent).await?;
@@ -2249,6 +2262,203 @@ mod tests {
             router(app.clone()).oneshot(me()).await.unwrap().status(),
             StatusCode::FORBIDDEN
         );
+    }
+    /// A visitor's own chat has sharing as in the app: a link, the people's messages, removing
+    /// somebody and answering the agent that asks for staff. A person who joined it has none of
+    /// the owner's rights through a widget either, and another visitor nothing at all.
+    #[tokio::test]
+    async fn a_visitor_shares_their_chat_and_decides_who_is_in_it() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        app.store.set_registration_policy("open").unwrap();
+        crate::runtime_tests::set_sharing(
+            &app,
+            crate::shared_chat::SharedChatPolicy {
+                shareable: true,
+                help: true,
+            },
+        )
+        .await;
+        let configure = |revision: u64, enabled: bool| {
+            config_put(
+                State(app.clone()),
+                Extension(json!({"_user_id":"admin"})),
+                Path("shared_default".into()),
+                Json(json!({"expected_revision":revision,
+                    "config":{"enabled":enabled,"allowed_origins":["https://example.com"]}})),
+            )
+        };
+        let _ = configure(0, true).await.unwrap();
+        let sign_in = || async {
+            guest(
+                State(app.clone()),
+                Path("shared_default".into()),
+                None,
+                widget_page(),
+                Json(json!({"origin":"https://example.com"})),
+            )
+            .await
+            .unwrap()
+            .0
+        };
+        let (visitor, other) = (sign_in().await, sign_in().await);
+        let visitor_id = visitor["user"]["user_id"].as_str().unwrap();
+        let bearer = |signed: &Value| signed["token"].as_str().unwrap().to_owned();
+        let (visitor_token, other_token) = (bearer(&visitor), bearer(&other));
+        let new_chat = |request: &'static str| {
+            let (app, token) = (app.clone(), visitor_token.clone());
+            async move {
+                let (status, made) = trial_call(
+                    &app,
+                    "POST",
+                    "/api/v3/sessions",
+                    ("bearer", &token),
+                    json!({"client_request_id":request,"title":"Mine"}),
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK, "{made}");
+                made["id"].as_str().unwrap().to_owned()
+            }
+        };
+        let sid = new_chat("one").await;
+        let chat = format!("/api/v3/sessions/{sid}");
+        let of_visitor = |method: &'static str, tail: String, body: Value| {
+            let (app, token, chat) = (app.clone(), visitor_token.clone(), chat.clone());
+            async move {
+                let url = format!("{chat}{tail}");
+                trial_call(&app, method, &url, ("bearer", &token), body).await
+            }
+        };
+
+        // The page tells the website what a finished run says only while nobody else is in the chat.
+        let summary = || of_visitor("GET", "?view=summary".into(), Value::Null);
+        assert_eq!(summary().await.1["others"], false);
+
+        let request = json!({"client_request_id":"link"});
+        let (status, link) = of_visitor("POST", "/invitations".into(), request).await;
+        assert_eq!(status, StatusCode::OK, "{link}");
+        let bob = widget_member(&app, "widget-bob").await;
+        let bob_cookie = trial_sign_in(&app, &bob).await;
+        let (status, joined) = trial_call(
+            &app,
+            "POST",
+            "/api/v3/chat-invitations/redeem",
+            ("cookie", &bob_cookie),
+            json!({"token":link["token"],"client_request_id":"open"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{joined}");
+        assert_eq!(summary().await.1["others"], true);
+        let (status, row) = trial_call(
+            &app,
+            "POST",
+            &format!("{chat}/people-messages"),
+            ("cookie", &bob_cookie),
+            json!({"client_message_id":"hello","text":"Shall we take the blue one?"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{row}");
+        let (status, page) = of_visitor("GET", "/people-messages".into(), Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{page}");
+        assert!(page.to_string().contains("the blue one"), "{page}");
+        let read = json!({"seq":page["last_seq"]});
+        let (status, read) = of_visitor("POST", "/people-messages/read".into(), read).await;
+        assert_eq!((status, &read["unread"]), (StatusCode::OK, &json!(0)));
+
+        let bob_token = trial_credential(&app, &bob, "shared_default").await;
+        let out_of_it = format!("/people/{visitor_id}");
+        let owners = [
+            ("POST", "/invitations", json!({"client_request_id":"his"})),
+            (
+                "PUT",
+                "/people-invite",
+                json!({"allowed":true,"expected_revision":0}),
+            ),
+            (
+                "POST",
+                "/help/answer",
+                json!({"request_id":"any","allow":true}),
+            ),
+            ("DELETE", out_of_it.as_str(), Value::Null),
+        ];
+        for (method, tail, body) in &owners {
+            let url = format!("{chat}{tail}");
+            let (status, refused) =
+                trial_call(&app, method, &url, ("bearer", &bob_token), body.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {tail}");
+            let text = refused["error"].as_str().unwrap_or_default();
+            assert!(text.starts_with("Only the chat owner can"), "{refused}");
+            let (status, _) =
+                trial_call(&app, method, &url, ("bearer", &other_token), body.clone()).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{method} {tail}");
+        }
+        let out = format!("/people/{bob}");
+        let (status, removed) = of_visitor("DELETE", out, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{removed}");
+        let (status, _) = trial_call(&app, "GET", &chat, ("bearer", &bob_token), Value::Null).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+
+        // Staff: in a private chat only after the visitor's yes, and never once sent away.
+        let sam = widget_member(&app, "widget-sam").await;
+        let member = app.store.agent_membership(&sam, "shared_default").await;
+        let revision = member.unwrap().unwrap()["revision"].as_u64().unwrap();
+        app.store
+            .assign_agent_membership(
+                "admin",
+                &sam,
+                "shared_default",
+                crate::access::Relationship::Member,
+                true,
+                revision,
+            )
+            .await
+            .unwrap();
+        let sam_cookie = trial_sign_in(&app, &sam).await;
+        let sam_joins = |sid: String| {
+            let (app, cookie) = (app.clone(), sam_cookie.clone());
+            async move {
+                let url = format!("/api/v3/sessions/{sid}/join");
+                trial_call(&app, "POST", &url, ("cookie", &cookie), json!({}))
+                    .await
+                    .0
+            }
+        };
+        let mut owned = app.clone();
+        owned.store = app.store.for_user(visitor_id).await.unwrap();
+        let privacy = |sid: String, privacy: &'static str| {
+            let store = owned.store.clone();
+            async move {
+                let key = format!("session:{sid}");
+                let mut session = store.get(&key).await.unwrap().unwrap();
+                session["conversation_privacy"] = json!(privacy);
+                store.put(&key, &session).await.unwrap();
+            }
+        };
+        privacy(sid.clone(), "private").await;
+        let asks = crate::api::shared_staff::agent_asks;
+        let asked = asks(&owned, &sid, visitor_id, "call", "run", "a refund").await;
+        assert_eq!(asked.unwrap()["outcome"], "waiting_for_user");
+        assert_eq!(sam_joins(sid.clone()).await, StatusCode::NOT_FOUND);
+        let (_, sharing) = of_visitor("GET", "/sharing".into(), Value::Null).await;
+        let yes = json!({"request_id":sharing["help"]["id"],"allow":true});
+        let (status, answer) = of_visitor("POST", "/help/answer".into(), yes).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(sam_joins(sid.clone()).await, StatusCode::OK);
+        let (_, page) = of_visitor("GET", "/people-messages".into(), Value::Null).await;
+        assert!(page.to_string().contains("from the team joined."), "{page}");
+        let out = format!("/people/{sam}");
+        let (status, removed) = of_visitor("DELETE", out, Value::Null).await;
+        assert_eq!(status, StatusCode::OK, "{removed}");
+        assert_eq!(sam_joins(sid.clone()).await, StatusCode::NOT_FOUND);
+        // One that may be reviewed they join as in the app, without being asked.
+        let open = new_chat("two").await;
+        privacy(open.clone(), "operator_reviewable").await;
+        assert_eq!(sam_joins(open).await, StatusCode::OK);
+
+        // The widget is switched off.
+        let _ = configure(1, false).await.unwrap();
+        let request = json!({"client_request_id":"late"});
+        let (status, _) = of_visitor("POST", "/invitations".into(), request).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
     }
     /// A Plus account's widget keeps the widget's limits: no administrator routes, no settings
     /// changes, whatever the account's tier allows elsewhere.
@@ -3894,15 +4104,33 @@ mod shared_scope_tests {
                 "{path}"
             );
         }
-        let mut request = Request::builder()
-            .uri("/api/v3/sessions/widget-shared")
-            .body(axum::body::Body::empty())
-            .unwrap();
-        assert!(
-            scope_request(&caller, &json!({"agent_id":"another-agent"}), &mut request)
-                .await
-                .is_err()
-        );
+        let sharing = [
+            "",
+            "/help/answer",
+            "/invitations",
+            "/invitations/link",
+            "/invitations/link/link",
+            "/people-invite",
+            "/people-messages",
+            "/people-messages/read",
+            "/people/anybody",
+        ]
+        .map(|tail| format!("/api/v3/sessions/widget-shared{tail}"));
+        let scoped = |app: App, doc: Value, path: String| async move {
+            let mut request = Request::builder()
+                .uri(path)
+                .body(axum::body::Body::empty())
+                .unwrap();
+            let answer = scope_request(&app, &doc, &mut request).await;
+            answer.err().map(|error| error.0)
+        };
+        let refused = Some(StatusCode::FORBIDDEN);
+        for path in &sharing {
+            let (own, another) = (doc.clone(), json!({"agent_id":"another-agent"}));
+            assert_eq!(scoped(caller.clone(), own, path.clone()).await, None);
+            let answer = scoped(caller.clone(), another, path.clone()).await;
+            assert_eq!(answer, refused, "{path}");
+        }
         let other = app
             .store
             .create_user_account("widget-outsider", "fixture-long-password-hash")
@@ -3915,11 +4143,10 @@ mod shared_scope_tests {
             .unwrap();
         let mut outsider = app.clone();
         outsider.store = app.store.for_user(other).await.unwrap();
-        let mut request = Request::builder()
-            .uri("/api/v3/sessions/widget-shared")
-            .body(axum::body::Body::empty())
-            .unwrap();
-        assert!(scope_request(&outsider, &doc, &mut request).await.is_err());
+        for path in &sharing {
+            let answer = scoped(outsider.clone(), doc.clone(), path.clone()).await;
+            assert_eq!(answer, refused, "{path}");
+        }
         for (path, ok) in [
             ("/api/v3/agents/shared_default/access-summary", true),
             ("/api/v3/agents/another-agent/access-summary", false),
@@ -3934,6 +4161,12 @@ mod shared_scope_tests {
                 ok,
                 "{path}"
             );
+        }
+        // The page leaves a chat it is refused, so a server that cannot answer refuses nothing.
+        app.store.app_pool.close().await;
+        for path in [sharing[0].as_str(), "/api/v3/runs/widget-shared-run/cancel"] {
+            let answer = scoped(caller.clone(), doc.clone(), path.to_owned()).await;
+            assert_eq!(answer, Some(StatusCode::INTERNAL_SERVER_ERROR), "{path}");
         }
     }
     /// The widget allowlist is enforced from the matched route before any handler runs: every
@@ -4125,10 +4358,10 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        // 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
+        // 56: links, people and the answer to the agent's request for help. Before them 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
         // level in `website_action`. Before them 38: a signed-in person answers their own issue
         // report card in the widget; the handler refuses guests.
-        assert_eq!(listed.len(), 47);
+        assert_eq!(listed.len(), 56);
         // The widget opens its visitor's Main Chat with its own agent only.
         assert_eq!(
             call("POST", "/api/v3/models/agents/other-agent/main-chat/open")

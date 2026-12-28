@@ -169,6 +169,14 @@ async fn tell_agent(
     webagent_person_requests::end_request(tx, store, sid, &row, to, notice).await
 }
 
+/// What the chat says of a request nobody took in `open_days`.
+pub(crate) fn expired_line(open_days: u32) -> String {
+    let days = if open_days == 1 { "day" } else { "days" };
+    format!(
+        "The request for the team ended after {open_days} {days} without anyone joining this chat."
+    )
+}
+
 /// Ends the request as `end`, by `by` or (`None`) by itself. One staff were alerted to also leaves
 /// a line in the chat and the event that clears the alerts.
 async fn finish_in(
@@ -190,9 +198,13 @@ async fn finish_in(
         };
         let key = end_key(&request.id, end.as_str());
         stage_event(store, tx, sid, &key, kind, end, by).await?;
+        let ran_out;
         let text = match end {
             HelpStatus::Cancelled => "The help request was cancelled.",
-            HelpStatus::Expired => "The help request ended: nobody from the team joined in time.",
+            HelpStatus::Expired => {
+                ran_out = expired_line(settings().help_open_days);
+                ran_out.as_str()
+            }
             _ => "The help request was closed.",
         };
         let line = Line {
@@ -534,7 +546,12 @@ pub(crate) async fn end_request(
     out.retain(|user| private_again || former.contains(user));
     let left = chat_people::LEFT;
     for user in out.iter().filter(|user| !former.contains(user)) {
-        let name = recorded_name(&session, user);
+        // Somebody without a name when they came in may have one now.
+        let name = own_name(store, user)
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_else(|| recorded_name(&session, user));
         let who = (user.as_str(), name.as_str());
         let text = says(&name, "left");
         staff_line(store, &mut tx, sid, "participant_left", who, left, &text).await?;
@@ -612,10 +629,6 @@ pub(crate) async fn ask(store: &Store, sid: &str, ask: &Ask<'_>) -> Result<Asked
             .is_some_and(|request| request.status == HelpStatus::Asking);
     if open.is_none() || agreeing {
         let person = run.is_none();
-        // A website's page cannot ask its visitor whether staff may come in.
-        if !person && shut && session["website"] == true {
-            return Ok(Asked::NoStaff);
-        }
         if person && shut && ask.actor != owner {
             return Ok(Asked::OwnerOnly);
         }

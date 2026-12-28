@@ -1,7 +1,8 @@
 // Browser fixture: the header's Share, Request help and People buttons in a real chat mount against a stand-in
 // server, at phone and desktop width. It proves that they sit in the second row on the right, show
 // only for what GET /sessions/{sid}/sharing says and take no space otherwise, carry the unread count,
-// open their panel, that the three keep one row, and that a website chat loads none of them.
+// open their panel, that the three keep one row, and that a chat with
+// its own requests loads them only when it says it has sharing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
@@ -191,15 +192,21 @@ for (const [name, phone] of [['desktop', false], ['mobile', true]]) {
     });
   });
 
-  test(`${name}: a website chat loads none of the buttons`, async () => {
+  test(`${name}: a chat with its own requests has the buttons only with sharing`, async () => {
     await withPage(phone, async ({ page, requests }) => {
-      await page.evaluate(async (profile) => {
-        await window.mountChat(document.querySelector('#chat-panel'), profile, 'a',
-          { connect: false, request: async () => ({}), createStream: () => ({ close() {} }), me: {} });
-      }, name);
+      const open = (sharing) => page.evaluate(async ({ profile, sharing }) => {
+        const host = document.querySelector('#chat-panel');
+        host.dataset.chatMount = '';
+        await window.mountChat(host, profile, 'a',
+          { connect: false, sharing, request: async () => ({}), createStream: () => ({ close() {} }), me: {} });
+      }, { profile: name === 'desktop' ? 'widget' : name, sharing });
+      await open(false);
       assert.equal(await page.locator('.chat-session-title').count(), 1);
       assert.equal(await page.locator('[data-chat-control="share"], [data-chat-control="request-help"], [data-chat-control="people"]').count(), 0);
       assert.equal(requests.some((item) => /controls\/(share|request-help|people)\//.test(item)), false);
+      await open(true);
+      assert.deepEqual(await page.locator('[data-chat-head-row="1"] [data-chat-control]').evaluateAll((items) => items.map((item) => item.dataset.chatControl)), ['share', 'request-help', 'people']);
+      assert.equal(await page.locator('[data-chat-head-row="1"]').isVisible(), false, 'no room taken before the server says what the chat may do');
     });
   });
 }

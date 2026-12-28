@@ -591,8 +591,8 @@ const ids = value => (Array.isArray(value) ? value.filter(item => typeof item ==
 /** The cells of one footer stage (`tree` is the stage as a layout resolves it) or of the header
  *  (`tree` is the header's layer): each {key, zone, row, cell, ids}. Bands and side columns show
  *  their filled rows and one more, up to three; the bar always shows three rows of three cells.
- *  With `keep`, header buttons the agent's rows leave out sit where the server puts them back: row 2, right. */
-export function layoutCells(component, tree, keep = false) {
+ *  Kept header buttons the agent's rows leave out sit where the server puts them back: row 2, right. */
+export function layoutCells(component, tree) {
   const cells = [];
   const bar = row => {
     const at = component === 'header' ? (Array.isArray(tree?.rows) ? tree.rows[Number(row) - 1] : undefined) : tree?.rows?.[row];
@@ -601,7 +601,7 @@ export function layoutCells(component, tree, keep = false) {
   if (component === 'header') {
     ROWS.forEach(bar);
     const placed = new Set(cells.flatMap(cell => cell.ids));
-    if (keep) cells.find(cell => cell.key === 'bar:2:right').ids.push(...HEADER_KEPT.filter(id => !placed.has(id)));
+    cells.find(cell => cell.key === 'bar:2:right').ids.push(...HEADER_KEPT.filter(id => !placed.has(id)));
     return cells;
   }
   const extra = (zone, read) => {

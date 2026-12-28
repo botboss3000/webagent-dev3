@@ -651,7 +651,10 @@ fn a_header_layout_may_drop_controls() {
         .unwrap();
     assert_eq!(
         resolved.document["rows"],
-        json!([{"left": [], "center": [], "right": []}])
+        json!([
+            {"left": [], "center": [], "right": []},
+            {"left": [], "center": [], "right": ["share", "request-help", "people"]}
+        ])
     );
 }
 
@@ -673,6 +676,7 @@ fn kept_header_controls_return_to_the_second_row() {
     ]);
     assert_eq!(rows(old.clone(), "desktop"), returned);
     assert_eq!(rows(old.clone(), "mobile"), returned);
+    assert_eq!(rows(old, "widget"), returned);
     // Only the lost one comes back, after what the row holds; the last row is left alone.
     let moved = common(json!([
         {"left": ["share"], "center": [], "right": []},
@@ -687,13 +691,19 @@ fn kept_header_controls_return_to_the_second_row() {
             {"left": [], "center": ["request-help"], "right": []}
         ])
     );
-    // No change when both are present, wherever they are, and none on a website.
+    // A website layout of the agent's own.
+    let widget = |rows: Value| json!({"header": {"widget": {"rows": rows}}});
+    assert_eq!(
+        rows(
+            widget(json!([{"left": ["agent-name"], "center": [], "right": []}])),
+            "widget"
+        ),
+        returned
+    );
+    // No change when all are present, wherever they are.
     let present = json!([{"left": ["people"], "center": ["share"], "right": ["request-help"]}]);
     assert_eq!(rows(common(present.clone()), "desktop"), present);
-    assert_eq!(
-        rows(old, "widget"),
-        json!([{"left": ["agent-name"], "center": [], "right": []}])
-    );
+    assert_eq!(rows(widget(present.clone()), "widget"), present);
 }
 
 #[test]

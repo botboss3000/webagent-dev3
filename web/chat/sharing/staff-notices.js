@@ -6,6 +6,7 @@
 import { createChatAction } from '../core/chat-action-panel.js';
 import { agentName, helpError, ownerName, readerIsOwner, readerIsStaff, staffMayCome } from './help.js';
 import { node } from './panel-frame.js';
+import { chatShown, headerView } from './people-state.js';
 
 const LINE_MS = 2000;
 
@@ -20,20 +21,30 @@ function card({ title, message, more = '', actions }) {
 
 const noteKey = (user, session) => `v3.chat.staff-note.${user}.${session}`;
 const noted = (key) => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
+// A website's side panel is loaded again on every page of the website: there the line shows once per visit (this tab) and chat,
+// unless no button leads to its lasting copy.
+const toldKey = (session) => `v3.chat.staff-line.${session}`;
+const told = (session) => { try { return sessionStorage.getItem(toldKey(session)) === '1'; } catch { return false; } };
+const keepTold = (session) => { try { sessionStorage.setItem(toldKey(session), '1'); } catch { /* It shows again on the next page. */ } };
 const keepNoted = (key) => { try { localStorage.setItem(key, '1'); } catch { /* It shows again next time. */ } };
+
+/** Whether a button opens a panel with the lasting copy of the line. */
+const lasting = (data) => { const view = headerView(data); return Boolean(view.help) || view.people; };
 
 /** `opened` is false when the same chat is only attached again. Returns the function that takes all of it away. */
 export function mountStaffNotices({ surface, band, client, people, user, opened }) {
   const session = people.session;
+  const onWebsite = 'embedVisible' in surface.dataset;
   // In the page before it has words, so a screen reader hears them arrive.
   const line = node('p', 'chat-staff-line');
   line.setAttribute('role', 'status');
   surface.querySelector('.chat-panel-head')?.append(line);
   let timer = null;
   function showLine(text) {
-    // Nobody reads it in a hidden tab or behind the loading screen: it waits.
-    if (document.visibilityState === 'hidden' || document.getElementById('boot-curtain')) { timer = setTimeout(showLine, 200, text); return; }
+    // Nobody reads it in a hidden tab, a closed window or behind the loading screen: it waits.
+    if (!chatShown(surface) || document.getElementById('boot-curtain')) { timer = setTimeout(showLine, 200, text); return; }
     line.textContent = text;
+    if (onWebsite) keepTold(session);
     timer = setTimeout(() => {
       line.classList.add('is-leaving');
       timer = setTimeout(() => line.remove(), matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 300);
@@ -74,7 +85,7 @@ export function mountStaffNotices({ surface, band, client, people, user, opened 
   const stop = people.subscribe((data) => {
     if (data && first) {
       first = false;
-      if (opened && staffMayCome(data)) showLine(`The team behind ${agentName(surface)} can join this chat. You'll see it when someone does.`);
+      if (opened && staffMayCome(data) && !(onWebsite && told(session) && lasting(data))) showLine(`The team behind ${agentName(surface)} can join this chat. You'll see it when someone does.`);
     }
     const id = data?.help?.status === 'asking' && readerIsOwner(data) ? data.help.id : '';
     if (id !== askingId) {

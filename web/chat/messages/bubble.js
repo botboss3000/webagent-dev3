@@ -41,9 +41,10 @@ function shapeBubble(bubble, role, side) {
 
 /** The name over a person's message: "Bo", "Bo (guest)" or "Bo (staff)"; `person` is what the chat knows of them now. */
 function writerName(message, person) {
-  const name = message.author?.display_name || message.author_name || person?.name || (person?.staff ? 'Staff' : 'Somebody');
-  if (message.author_guest === true || person?.guest) return `${name} (guest)`;
-  return person?.staff && name !== 'Staff' ? `${name} (staff)` : name;
+  const staff = message.author_staff === true || person?.staff;
+  const name = message.author?.display_name || message.author_name || person?.name || (staff ? 'Staff' : 'Somebody');
+  if (message.author_guest === true || person?.guest) return name === 'Guest' ? name : `${name} (guest)`;
+  return staff && name !== 'Staff' ? `${name} (staff)` : name;
 }
 
 /**

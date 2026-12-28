@@ -75,7 +75,7 @@ pub(crate) async fn messages(app: &App, rows: &mut [Value]) -> Result<()> {
     }
     Ok(())
 }
-/// In a chat with others: marks what guests wrote, and names the owner on their messages from
+/// In a chat with others: marks what guests and staff wrote, also after they left, and names the owner on their messages from
 /// before anybody else came in, which carry no name.
 async fn people_in_rows(app: &App, rows: &mut [Value]) -> Result<()> {
     let owner = app.store.current_user_id();
@@ -94,11 +94,16 @@ async fn people_in_rows(app: &App, rows: &mut [Value]) -> Result<()> {
                 let Some(sid) = sid else { continue };
                 session = app.store.get(&format!("session:{sid}")).await?;
             }
-            if session
-                .as_ref()
-                .is_some_and(|session| chat_people::is_guest(session, &author))
-            {
+            let Some(session) = session.as_ref() else {
+                continue;
+            };
+            if chat_people::is_guest(session, &author) {
                 row["author_guest"] = json!(true);
+            }
+            if chat_people::speaker(session, &author)
+                .is_some_and(|(_, role)| role == chat_people::STAFF)
+            {
+                row["author_staff"] = json!(true);
             }
         } else if row["role"] == "user" && row["author_name"].is_null() {
             if owner_name.is_none() {
@@ -206,6 +211,8 @@ pub(crate) async fn runs_with(
             row["can_decide"] = json!(decides);
             row["pending"] = waiting_call(app, &row["pending"], whose);
             if whose.requester != app.store.current_user_id() {
+                // A website's script may not decide it in the owner's name (web/embed/embed-app.js).
+                row["pending"]["by_other"] = json!(true);
                 let sid = row["session_id"].as_str().unwrap_or_default();
                 let ask = staff_ask(app, sid, &whose.requester, &row["pending"]["name"]).await?;
                 if let Some(ask) = ask {

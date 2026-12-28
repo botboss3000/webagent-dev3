@@ -389,6 +389,16 @@ try{
   assert.deepEqual(await chips('bar:1:left'),['agent-name','session-title'],'a drop before a control goes in front of it');
   await save();
   assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
+  // The Widget layout keeps the three buttons too.
+  await page.locator('.cd-view[data-view="widget"]').click();
+  await openPart('Header');
+  await content('.cd-host .chat-panel-head');
+  assert.deepEqual(await chips('bar:2:right'),['share','request-help','people'],'the widget header holds them');
+  await board.locator('.cd-cell[data-cell="bar:2:right"] .cd-add').click();
+  for(const id of ['share','request-help','people'])assert.equal(await pop.locator(`.cd-placed-row[data-control="${id}"]`).getByRole('button',{name:/^Remove /}).isDisabled(),true,id+' cannot leave the widget');
+  await page.keyboard.press('Escape');await shut();
+  await page.locator(`.cd-view[data-view="${touch?'mobile':'desktop'}"]`).click();
+  await openPart('Header');
   // A picked part moves with a drag, which sets its margin, and resizes with Ctrl and the wheel.
   await page.keyboard.press('Escape');await shut();
   await openPart('Header');

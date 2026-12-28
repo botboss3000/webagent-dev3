@@ -8,6 +8,7 @@ import { enterSubmits } from '../core/composer-enter.js';
 import { agentName, staffMayCome, teamLine } from './help.js';
 import { leaveChat } from './leave-chat.js';
 import { button, dayTime, node } from './panel-frame.js';
+import { chatShown } from './people-state.js';
 
 export const title = 'People';
 
@@ -21,7 +22,7 @@ const LINES = { joined: 'joined', left: 'left', removed: 'was removed' };
 const ROLES = { owner: 'Owner', staff: 'Staff' };
 
 /** What a person's row says beside the name. */
-const tags = (person) => [ROLES[person.role] || (person.guest ? 'Guest' : ''), person.you ? 'you' : ''].filter(Boolean);
+const tags = (person) => [ROLES[person.role] || (person.guest && person.display_name !== 'Guest' ? 'Guest' : ''), person.you ? 'you' : ''].filter(Boolean);
 
 export function fill({ body, close, people, surface, client }) {
   const session = people.session;
@@ -49,7 +50,7 @@ export function fill({ body, close, people, surface, client }) {
     const mine = message.author_id === me()?.user_id;
     const row = node('div', 'people-message' + (mine ? ' is-mine' : ''));
     const head = node('p', 'people-message-head');
-    head.append(node('span', 'people-message-name', mine ? 'You' : message.author_name + (message.guest ? ' (guest)' : '')), node('time', '', dayTime(message.created_at)));
+    head.append(node('span', 'people-message-name', mine ? 'You' : message.author_name + (message.guest && message.author_name !== 'Guest' ? ' (guest)' : '')), node('time', '', dayTime(message.created_at)));
     row.append(head, node('p', 'people-message-text', message.text));
     return row;
   }
@@ -74,7 +75,7 @@ export function fill({ body, close, people, surface, client }) {
   }
   let marked = 0;
   function markRead() {
-    if (last <= marked || document.visibilityState === 'hidden' || !open) return;
+    if (last <= marked || !chatShown(surface) || !open) return;
     const seq = marked = last;
     client.readPeople(session, seq).then(() => people.refresh()).catch(() => { if (marked === seq) marked = 0; });
   }
@@ -157,7 +158,7 @@ export function fill({ body, close, people, surface, client }) {
     from.disabled = true;
     try { await work(); } catch { actionError.textContent = 'That didn\'t work. Try again.'; } finally { from.disabled = false; }
   };
-  const leave = button('Leave chat', (event) => { requestTouchVibration(event); void act(leave, () => leaveChat(session, leave)); }, 'btn btn-danger people-leave');
+  const leave = button('Leave chat', (event) => { requestTouchVibration(event); void act(leave, () => leaveChat(session, leave, surface.chatLeaving)); }, 'btn btn-danger people-leave');
   // The lasting copy of the line shown when the chat is opened (staff-notices.js).
   const team = node('p', 'share-hint', teamLine(agentName(surface)));
   inside.append(count, persons, team, leave, actionError);
@@ -202,7 +203,7 @@ export function fill({ body, close, people, surface, client }) {
   talk.append(empty, list, failed, form, notSent);
   body.append(intro, later, talk, inside);
   const onVisible = () => markRead();
-  document.addEventListener('visibilitychange', onVisible);
+  for (const type of ['visibilitychange', 'v3:chat-visibility']) document.addEventListener(type, onVisible);
   const stop = people.subscribe((data) => {
     // Another chat, or no longer in this one (session.js says so in the chat).
     if (!data || people.session !== session) { setTimeout(close); return; }
@@ -210,5 +211,5 @@ export function fill({ body, close, people, surface, client }) {
     paintPeople(data);
     if (!asked || (data.people?.last_seq || 0) > last) void read();
   });
-  return () => { open = false; stop(); document.removeEventListener('visibilitychange', onVisible); };
+  return () => { open = false; stop(); for (const type of ['visibilitychange', 'v3:chat-visibility']) document.removeEventListener(type, onVisible); };
 }

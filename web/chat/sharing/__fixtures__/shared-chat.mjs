@@ -1,7 +1,8 @@
 // A real chat mount against a stand-in server for one chat with others in it: the Share, Request help
 // and People panels, what the chat says about staff and the names on messages are tested on it. `server` holds what the server knows and is
 // changed by the page's own requests; `fail[path end]` makes the next such request
-// answer that status, or `[status, body]`.
+// answer that status, or `[status, body]`. A test with a page of its own (web/embed) passes `open`, which shows
+// the chat in its way, and `api`, whose answers `[status, body]` come before this server's.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -11,7 +12,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 const TYPES = { '.css': 'text/css', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json', '.html': 'text/html; charset=utf-8' };
 const plain = { left: [], center: [], right: [] };
 const elev = { style: 'flat', fill: 'elev', border: 'hairline', elevation: 4 };
-const CONFIG = {
+export const CONFIG = {
   'chat-shell': { surface: { style: 'plain' }, widths: {} },
   'chat-header': { controls: { 'session-title': { surface: elev }, share: {}, 'request-help': {}, people: {} }, rows: [{ ...plain, right: ['session-title'] }, { ...plain, right: ['share', 'request-help', 'people'] }, plain] },
   'chat-footer': { surface: elev, controls: { input: { placeholder: 'Send a message', enter_behavior: 'auto' } }, idle: { rows: { 1: { left: [], center: ['input'], right: ['send'] } } } },
@@ -43,7 +44,7 @@ export const start = (over = {}) => ({
 });
 
 /** Runs `run({page, server, calls, fail, notify, shot, base, press})` on a phone (touch, 360x740 or another `width`) or a computer (1200x800). */
-export async function withChat({ phone, width = 360, reducedMotion = 'no-preference', light = false, state = {}, share = false }, run) {
+export async function withChat({ phone, width = 360, reducedMotion = 'no-preference', light = false, state = {}, share = false, api = () => null, open = null }, run) {
   const server = start(state);
   const calls = [];
   const fail = {};
@@ -53,6 +54,8 @@ export async function withChat({ phone, width = 360, reducedMotion = 'no-prefere
   const route = (method, url, body) => {
     const at = url.pathname.replace('/api/v3', '');
     for (const [end, status] of Object.entries(fail)) if (`${method} ${at}`.endsWith(end)) { delete fail[end]; return Array.isArray(status) ? status : [status, { error: 'Refused' }]; }
+    const own = api({ method, at, body, server, url });
+    if (own) return own;
     if (at === '/auth/me') return [200, { user_id: server.user, is_admin: false, csrf_token: 'x' }];
     if (at === '/models/agents') return [200, { agents: [{ id: 'a', name: 'Fixture' }] }];
     // Another chat, closed to this reader until they join it: `server.other` is `{ id, offer, refuse }`.
@@ -65,7 +68,7 @@ export async function withChat({ phone, width = 360, reducedMotion = 'no-prefere
     if (tail === undefined && at !== '/sessions/s1') return [200, at.startsWith('/sessions') ? { sessions: [], flags: [], total: 0 } : {}];
     if (server.gone) return [404, { error: 'Session not found' }];
     const sharing = server.sharing;
-    if (!tail) return [200, { session: { id: 's1', agent_id: 'a', title: 'Order 1042', history_revision: 1 }, messages: server.messages, first_seq: 1, last_seq: server.messages.at(-1).seq, history_revision: 1, runs: [], components: [], access: { can_send: true, can_control: true, can_manage_queue: true } }];
+    if (!tail) return [200, { session: { id: 's1', agent_id: 'a', title: 'Order 1042', history_revision: 1 }, messages: server.messages, first_seq: 1, last_seq: server.messages.at(-1).seq, history_revision: 1, runs: server.runs || [], components: [], access: { can_send: true, can_control: true, can_manage_queue: true } }];
     if (tail === '/sharing') { count(); return [200, sharing]; }
     if (method === 'POST' && tail === '/invitations') {
       const link = { id: `link-${sharing.invitations.length + 1}`, mine: true, made_by_name: 'Ann', max_joins: body.max_joins, joins: 0, whole_history: body.whole_history, created_at: 1, expires_at: Math.floor(Date.now() / 1000) + body.expires_in, state: 'open' };
@@ -110,6 +113,8 @@ export async function withChat({ phone, width = 360, reducedMotion = 'no-prefere
   };
   const http = createServer(async (request, response) => {
     const url = new URL(request.url, 'http://127.0.0.1');
+    // The widget's loader runs on another website.
+    response.setHeader('access-control-allow-origin', '*');
     const json = (status, body) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(body)); };
     if (url.pathname === '/' || url.pathname === '/app') { response.writeHead(200, { 'content-type': TYPES['.html'] }); return response.end(PAGE); }
     if (url.pathname.endsWith('/events')) { response.writeHead(200, { 'content-type': 'text/event-stream' }); streams.add(response); return response.write(': open\n\n'); }
@@ -124,7 +129,7 @@ export async function withChat({ phone, width = 360, reducedMotion = 'no-prefere
     if (url.pathname === '/config/web/styles.json') return json(200, { styles: { flat: { elevation: 0 } } });
     if (url.pathname.startsWith('/config/')) return json(200, CONFIG[path.basename(url.pathname, '.json')] || {});
     try {
-      const file = path.join(ROOT, path.normalize(url.pathname));
+      const file = path.join(ROOT, path.normalize(url.pathname === '/embed/a' ? '/web/embed/embed.html' : url.pathname));
       if (!file.startsWith(path.join(ROOT, 'web'))) throw new Error('outside');
       const bytes = await readFile(file);
       response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
@@ -144,19 +149,22 @@ export async function withChat({ phone, width = 360, reducedMotion = 'no-prefere
     page.on('pageerror', (error) => errors.push(error.message));
     await page.addInitScript((given) => {
       window.sent = [];
+      navigator.canShare = () => given;
       if (given) navigator.share = async (data) => { window.sent.push(data.url); };
-      else delete Navigator.prototype.share;
     }, share);
-    await page.goto(base + '/app');
-    await page.waitForFunction(() => window.ready === true);
+    if (!open) {
+      await page.goto(base + '/app');
+      await page.waitForFunction(() => window.ready === true);
+    }
     const theme = (name) => page.evaluate((on) => document.body.classList.toggle('light-mode', on), name === 'light');
     await theme(light ? 'light' : 'dark');
-    await page.evaluate(async (name) => {
+    if (open) await open({ page, context, base });
+    else await page.evaluate(async (name) => {
       const host = document.querySelector('#chat-panel');
       await window.mountChat(host, name, 'a', null, { id: 's1', agent_id: 'a', title: 'Order 1042' });
       await host.chatAttaching;
     }, phone ? 'mobile' : 'desktop');
-    await page.waitForFunction(() => document.querySelector('#chat-panel').chatPeople?.data);
+    if (!open) await page.waitForFunction(() => document.querySelector('#chat-panel').chatPeople?.data);
     /** Tells the page over the stream that the chat's people or taken-back messages changed, as the server does. */
     const notify = (withdrawn = null) => { count(); for (const stream of streams) stream.write(`event: session_updated\ndata: ${JSON.stringify({ session: { id: 's1', history_revision: 1 }, people: server.sharing.people, withdrawn, help: { id: server.sharing.help.id, status: server.sharing.help.status } })}\n\n`); };
     /** Pictures in both themes when SHOTS names a folder, taken once the panel has slid in. */

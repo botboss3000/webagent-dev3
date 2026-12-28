@@ -65,12 +65,18 @@ test('Share, Request help and People move within the header but never leave it',
   assert.equal(move(draft, state(draft), at, 'request-help', 'chat', null), false);
   assert.equal(move(draft, state(draft), at, 'request-help', 'chat', 'header/bar:3:center'), true);
   assert.deepEqual(where(draft, 'chat', 'request-help'), ['header/bar:3:center']);
-  // Rows that leave the buttons out show them where the server puts them back; a website has none.
+  // Rows that leave the buttons out show them where the server puts them back, in a website's chat too.
   const old = {header: {common: {rows: [{left: ['agent-name'], center: [], right: []}]}}};
   const all = view => places(state(old).effective, view, 'idle');
-  assert.deepEqual(all('desktop').find(place => place.key === 'header/bar:2:right').ids, ['share', 'request-help', 'people']);
-  assert.ok(!all('widget').some(place => place.ids.includes('share')));
-  for (const view of ['desktop', 'widget']) assert.ok(!warehouse(all(view), catalogue, 'chat').some(id => ['share', 'request-help', 'people'].includes(id)));
+  for (const view of ['desktop', 'mobile', 'widget']) {
+    assert.deepEqual(all(view).find(place => place.key === 'header/bar:2:right').ids, ['share', 'request-help', 'people'], view);
+    assert.ok(!warehouse(all(view), catalogue, 'chat').some(id => ['share', 'request-help', 'people'].includes(id)), view);
+  }
+  const site = {};
+  const widget = {view: 'widget', stage: 'idle'};
+  assert.equal(move(site, state(site), widget, 'share', 'chat', null), false, 'nor in a website chat');
+  assert.equal(move(site, state(site), widget, 'share', 'chat', 'header/bar:1:left'), true);
+  assert.deepEqual(where(site, 'chat', 'share', 'widget'), ['header/bar:1:left']);
   assert.equal(move(old, state(old), at, 'people', 'chat', 'header/bar:1:left', 0), true);
   assert.deepEqual(old.header.common.rows.map(row => [row.left, row.right]), [[['people', 'agent-name'], []], [[], ['share', 'request-help']], [[], []]]);
 });
@@ -143,5 +149,5 @@ test('a level has what names it or a level below, and hiding goes down the ladde
 test('the simple setup starts a website chat with New session and no session list', () => {
   const simple = withArrange(inherited, catalogue.setups.simple.arrange);
   const ids = places(draftEffective(simple, {}), 'widget', 'idle').filter(place => place.area === 'header').flatMap(place => place.ids);
-  assert.deepEqual(ids, ['agent-name', 'new-session']);
+  assert.deepEqual(ids, ['agent-name', 'new-session', 'share', 'request-help', 'people']);
 });

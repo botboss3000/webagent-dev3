@@ -228,6 +228,9 @@ async fn staff_cannot_approve_their_own_request() {
         "{asked}"
     );
     assert!(card(&bobs)["asked_by"].is_null());
+    // Either is somebody else's request, which a website's script may not decide for the owner.
+    assert_eq!(card(&id)["by_other"], true);
+    assert_eq!(card(&bobs)["by_other"], true);
 
     let url = format!(
         "approvals/{}/decision",

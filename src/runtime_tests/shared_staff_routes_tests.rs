@@ -6,7 +6,7 @@ use super::shared_staff_tests::{operator, reviewable_chat, set_operator, AGENT};
 use super::*;
 use crate::api::shared_staff::{agent_asks, end_ran_out};
 use crate::shared_chat::{resolve, AccessKind, SharedChatPolicy};
-use crate::store::staff::own_name;
+use crate::store::staff::{expired_line, own_name};
 use webagent_chat::shared::NewLink;
 use webagent_chat_host_storage::shared_chat::settings;
 use webagent_chat_host_storage::SharedChatStore;
@@ -268,13 +268,6 @@ async fn only_the_owner_opens_a_private_chat() {
     );
     assert_eq!(alerts(&app).await, 0);
     assert_eq!(sam.join(&app, &sid).await.0, StatusCode::NOT_FOUND);
-    // A website's page has nowhere to ask its visitor, so the agent is told so at once.
-    let site = private_chat(&app).await;
-    set(&app, &site, json!({"website":true})).await;
-    let asked = agent_asks(&app, &site, "admin", "call-1", "run-1", "a refund")
-        .await
-        .unwrap();
-    assert_eq!(asked["outcome"], "no_staff");
     // Only the owner learns that the agent waits for their answer.
     let help = admin.sharing(&app, &sid).await["help"].clone();
     assert_eq!(help["status"], "asking");
@@ -341,6 +334,11 @@ async fn closing_takes_staff_out_of_a_private_chat() {
         .await;
     assert_eq!(status, StatusCode::ACCEPTED, "{sent}");
 
+    // Sam had no name of his own when he came in.
+    let mut people = record(&app, &sid).await["people"].clone();
+    people["members"][&sam.id]["name"] = json!("Someone from the team");
+    set(&app, &sid, json!({"people":people})).await;
+
     let (status, closed) = admin.close(&app, &sid, id).await;
     assert_eq!(status, StatusCode::OK, "{closed}");
     assert_eq!(closed["help"]["status"], "closed");
@@ -351,6 +349,11 @@ async fn closing_takes_staff_out_of_a_private_chat() {
     assert!(listed(&app, &sam.id).await.is_empty());
     let run = app.run(sent["run_id"].as_str().unwrap()).await.unwrap();
     assert_eq!(run["status"], "cancelled");
+    // What he wrote stays marked as staff's.
+    let (_, page) = admin.call(&app, "GET", &sid, Value::Null).await;
+    let rows = page["messages"].as_array().unwrap();
+    let hello = rows.iter().find(|row| row["content"] == "hello");
+    assert_eq!(hello.unwrap()["author_staff"], true, "{page}");
     let panel = admin.panel(&app, &sid).await;
     for line in ["sam from the team left.", "The help request was closed."] {
         assert_eq!(lines(&app, &sid, line).await, 1, "{line}");
@@ -514,19 +517,6 @@ async fn the_join_preview_changes_nothing() {
     assert_eq!(seen["request"]["status"], "taken");
 }
 
-/// A website's visitor is not told that staff may come in, so staff who know the chat's id still
-/// wait for a request.
-#[tokio::test]
-async fn staff_join_a_website_chat_only_when_asked() {
-    let (_root, app) = fixture().await;
-    let (admin, sam, _) = people(&app).await;
-    let sid = reviewable_chat(&app, "admin").await;
-    set(&app, &sid, json!({"website":true})).await;
-    assert_eq!(sam.join(&app, &sid).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(admin.ask(&app, &sid, json!({})).await.0, StatusCode::OK);
-    assert_eq!(sam.join(&app, &sid).await.0, StatusCode::OK);
-}
-
 /// Newest first, page by page, however many chats of other agents there are, without the chats
 /// staff may not join and without a title.
 #[tokio::test]
@@ -547,7 +537,6 @@ async fn the_list_pages_by_agent() {
         json!({"status":"archived"}),
         json!({"designer_hidden":true}),
         json!({"module_silent":true}),
-        json!({"website":true}),
     ] {
         let sid = reviewable_chat(&app, "admin").await;
         queued(&app, &sid).await;
@@ -708,8 +697,8 @@ async fn a_request_ends_by_itself_once() {
         end_ran_out(&app, "admin", &sid, id).await.unwrap();
     }
     assert_eq!(alerts(&app).await, 0);
-    let line = "The help request ended: nobody from the team joined in time.";
-    assert_eq!(lines(&app, &sid, line).await, 1);
+    let line = expired_line(settings().help_open_days);
+    assert_eq!(lines(&app, &sid, &line).await, 1);
     let sharing = admin.sharing(&app, &sid).await;
     assert_eq!(sharing["help"]["status"], "expired");
 

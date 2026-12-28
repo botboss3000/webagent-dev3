@@ -783,11 +783,12 @@ async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards
     let cookie = format!("v3_session={token}");
     let (status, body) = read_json(&app, &summary, Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
-    // The row only: no messages, runs or panels are read for it.
+    // The row and whether somebody else is in the chat: no messages, runs or panels are read for it.
     assert_eq!(
         body.as_object().unwrap().keys().collect::<Vec<_>>(),
-        ["session"]
+        ["others", "session"]
     );
+    assert_eq!(body["others"], false);
     let (status, full) = read_json(&app, &format!("/api/v3/sessions/{sid}"), Some(&cookie)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["session"], full["session"]);

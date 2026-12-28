@@ -112,7 +112,8 @@ An auto-run's run does not make the visitor count in the agent's people at once 
 
 When a run finishes while the widget is closed, the widget page reads the session's flag and
 notification note (the run's closing status, `config/engine/gates/closing_status.json`) and sends
-an `attention` event to the host page. A closed widget's chat does not follow live updates, so
+an `attention` event to the host page (without the note once somebody else is or was in the chat:
+[shared-conversations.md](shared-conversations.md)). A closed widget's chat does not follow live updates, so
 after every auto-run send, and when the widget closes while a run is going, it asks that session
 every 10 seconds for up to 10 minutes. The loader then rings
 the launcher in the flag's colour (`data-flag`: green complete, yellow needs input or waiting,

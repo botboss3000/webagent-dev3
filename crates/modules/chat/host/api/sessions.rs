@@ -573,14 +573,6 @@ async fn prepare_session_for(
         "auto_naming":{"version":1,"stage":if supplied.is_some() {"locked"} else {"awaiting_message"}}});
     // An auditor chat records its builder chat and audit; the tree nests it and the rows route reads it.
     let mut value = value;
-    // A chat made on a website: its page cannot tell the visitor yet that staff may come in.
-    if app
-        .identity
-        .as_ref()
-        .is_some_and(|caller| caller.kind == webagent_access::identity::CredentialKind::Widget)
-    {
-        value["website"] = json!(true);
-    }
     for field in ["audit_builder_session_id", "audit_id"] {
         let text = body.get(field).and_then(Value::as_str).filter(|text| {
             !text.is_empty()
@@ -827,7 +819,9 @@ pub(crate) async fn snapshot_query(
     // access guard, without reading the history.
     if args.view == SnapshotView::Summary {
         return Ok(Json(
-            json!({"session":crate::shared_chat::session_row(&app, &id).await?}),
+            // `others`: somebody else is or was in it, so the row's note may be about their request.
+            json!({"session":crate::shared_chat::session_row(&app, &id).await?,
+                "others":chat_people::others_involved(&_session)}),
         ));
     }
     if args.view == SnapshotView::Work {

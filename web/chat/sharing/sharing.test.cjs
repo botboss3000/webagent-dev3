@@ -1,7 +1,7 @@
 // The state of who is in a chat (people-state.js) and what the Request help panel says for it (help-panel.js).
 const {test,before,mock}=require('node:test'),assert=require('node:assert/strict');
 let state,panel;
-before(async()=>{globalThis.document={visibilityState:'visible',addEventListener(){}};globalThis.location={origin:'https://dev.webagent.live'};
+before(async()=>{globalThis.document=Object.assign(new EventTarget(),{visibilityState:'visible'});globalThis.location={origin:'https://dev.webagent.live'};
  state=await import('./people-state.js');globalThis.window=globalThis;globalThis.addEventListener||=()=>{};panel=await import('./help-panel.js');});
 const answer=(over={})=>({policy:{shareable:true,help:true},access:{can_send:true,can_control:true,can_invite:true},help:{status:'none'},invitations:[],
  people:{revision:1,last_seq:4,unread:0,joined_can_invite:false,shown:false},...over});
@@ -52,6 +52,20 @@ test('the stream and the timer read again only when there is a reason',async()=>
   mock.timers.tick(15000);await flush();assert.equal(reads,3);
   document.visibilityState='hidden';mock.timers.tick(15000);await flush();assert.equal(reads,3);document.visibilityState='visible';
   people.destroy();mock.timers.tick(30000);await flush();assert.equal(reads,3);
+ }finally{mock.timers.reset();}
+});
+
+test('behind a closed window nothing is read; opening it reads once',async()=>{
+ mock.timers.enable({apis:['setInterval']});
+ try{
+  let reads=0;const surface={dataset:{embedVisible:'false'}},show=visible=>{surface.dataset.embedVisible=String(visible);document.dispatchEvent(new Event('v3:chat-visibility'));};
+  const people=state.createPeopleState({surface,client:{sharing:async()=>{reads++;return answer();}}});
+  await people.open('a');people.noticed({revision:2,last_seq:4});mock.timers.tick(15000);await flush();
+  assert.deepEqual([reads,people.session,people.data,state.chatShown(surface)],[0,'a',null,false]);
+  show(true);await flush();show(true);await flush();assert.equal(reads,1);assert.ok(people.data);assert.equal(state.chatShown(surface),true);
+  show(false);mock.timers.tick(15000);await flush();assert.equal(reads,1);
+  people.noticed({revision:2,last_seq:4});await flush();assert.equal(reads,2,'a change it is told of is read at once');
+  people.destroy();show(true);await flush();assert.equal(reads,2);
  }finally{mock.timers.reset();}
 });
 

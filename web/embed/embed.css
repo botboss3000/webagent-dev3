@@ -23,6 +23,9 @@ body.wa-frame-grown { position: fixed; left: var(--wa-frame-x); top: var(--wa-fr
 html.wa-frame-grown { background: transparent; }
 body.wa-frame-grown .wa-embed-root, body.wa-frame-grown .wa-wiki-reader { height: 100%; background: var(--bg-0); }
 
+/* Share, Request help and People cover the chat at every width, also while the frame is grown for a question they ask. */
+.wa-embed-root .chat-people-panel.chat-people-panel { width: 100%; border-left: 0; }
+
 /* Page-trigger suggestions above the composer (docs/widget-triggers.md): one scrolling row of
    chips; tapping one sends its text, the cross dismisses it. */
 .wa-suggestions { display: flex; gap: 6px; overflow-x: auto; padding: 0 12px 6px; scrollbar-width: none; pointer-events: auto; }

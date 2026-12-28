@@ -15,7 +15,9 @@ for (const phone of [false, true]) {
     const row = (seq, over) => ({ id: 'm' + seq, seq, role: 'user', author_id: 'bo', author_name: 'Bo <b>Berg</b>', content: 'Text ' + seq, created_at: 1766740000 + seq, ...over });
     const messages = [row(1, { author_id: 'ann', author_name: 'Ann', content: 'Can you check the order?' }), row(2, { author_guest: true, content: 'And can it come to my office instead of the shop?' }),
       { id: 'm3', seq: 3, role: 'assistant', content: 'It ships on Monday.', created_at: 1766740003 }, row(4, { author_id: 'eve', author_name: 'Eve', content: 'I will ask the warehouse.' }),
-      row(5, { author_guest: true, withdrawn: true, content: 'Never mind the office.' }), row(6, { author_id: 'ann', author_name: 'Ann', run_id: 'r6', content: 'Send it to the shop.' })];
+      row(5, { author_guest: true, withdrawn: true, content: 'Never mind the office.' }), row(6, { author_id: 'ann', author_name: 'Ann', run_id: 'r6', content: 'Send it to the shop.' }),
+      // Staff who left are in no list of people any more, and a visitor's guest account is called Guest.
+      row(7, { author_id: 'cy', author_name: 'Cy', author_staff: true, content: 'Done.' }), row(8, { author_id: 'gus', author_name: 'Guest', author_guest: true, content: 'Thanks.' })];
     await withChat({ phone, state: { messages, sharing: shared() } }, async ({ page, notify, shot }) => {
       const at = (id) => page.locator(`[data-public-id="${id}"]`);
       await page.waitForFunction(() => document.querySelector('.bubble-row-other'));
@@ -28,6 +30,8 @@ for (const phone of [false, true]) {
       assert.equal(await at('m1').locator('.turn-gutter [aria-label*="ndo"]').count(), 1);
       assert.equal(await at('m2').locator('.turn-gutter [aria-label*="ndo"]').count(), 0);
       assert.equal(await at('m4').locator('.bubble-writer').textContent(), 'Eve (staff)');
+      assert.equal(await at('m7').locator('.bubble-writer').textContent(), 'Cy (staff)');
+      assert.equal(await at('m8').locator('.bubble-writer').textContent(), 'Guest');
       assert.equal(await page.locator('#chat-messages b').count(), 0);
       const mark = 'Taken back - the agent didn\'t read it';
       assert.equal(await at('m5').getByText(mark).isVisible(), true);

@@ -195,9 +195,11 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   // Who is in the open session, for the header's Share, Request help and People buttons and their
   // panels, what is said about staff, the names on the messages and the composer's hint.
   addSharingStyles();
-  // Sharing needs the signed-in browser; the embed widget has none of it.
-  const people = transport.request ? null : createPeopleState({ client });
+  // A host with its own requests has sharing only when it says so (the embed widget does).
+  const people = transport.request && !transport.sharing ? null : createPeopleState({ client, surface });
   surface.chatPeople = people;
+  // How the People panel leaves the chat in such a host.
+  surface.chatLeaving = transport.sharing ? { request, me, after: transport.afterLeave } : undefined;
   const hint = watchComposerHint(composer);
   let known = false;
   let lost = false;

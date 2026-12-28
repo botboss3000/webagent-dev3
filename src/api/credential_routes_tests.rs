@@ -477,11 +477,12 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
+    // 50: links, people and the answer to the agent's request for help, as in the app. Before them
     // 42: Report an issue follows the member level too (the same decision). Before it 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
     // embed::website_action. Before that 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        42,
+        50,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -509,9 +510,6 @@ fn the_widget_allowlist_stays_inside_the_chat() {
             "builds",
             "background-tasks",
             "messaging-routes",
-            "invitations",
-            "people-invite",
-            "people-messages",
             "page-preview",
             "feedback",
             "file-manager",
@@ -530,6 +528,32 @@ fn the_widget_allowlist_stays_inside_the_chat() {
     }
     assert!(!widget_may(&Method::POST, Some("/api/v3/feedback")));
     assert!(!widget_may(&Method::GET, None));
+    // Sharing: exactly these, for the widget alone.
+    for (path, methods) in [
+        ("/api/v3/sessions/{sid}/help/answer", "POST"),
+        ("/api/v3/sessions/{sid}/invitations", "POST"),
+        ("/api/v3/sessions/{sid}/invitations/{id}", "DELETE"),
+        ("/api/v3/sessions/{sid}/invitations/{id}/link", "POST"),
+        ("/api/v3/sessions/{sid}/people-invite", "PUT"),
+        ("/api/v3/sessions/{sid}/people-messages", "GET POST"),
+        ("/api/v3/sessions/{sid}/people-messages/read", "POST"),
+        ("/api/v3/sessions/{sid}/people/{user}", "DELETE"),
+    ] {
+        let route = ROUTES.iter().find(|route| route.path == path).unwrap();
+        assert_eq!(route.widget, methods, "{path}");
+        assert!(!route.agent_browser && route.page.is_empty(), "{path}");
+    }
+    // Nobody comes into somebody else's chat through a widget, or sees which ones staff may join.
+    for path in [
+        "/api/v3/chat-invitations/redeem",
+        "/api/v3/sessions/{sid}/join",
+        "/api/v3/staff-requests",
+        "/api/v3/agents/{id}/shared-sessions",
+        "/api/v3/sessions/{sid}/queued/{message_id}",
+    ] {
+        let route = ROUTES.iter().find(|route| route.path == path).unwrap();
+        assert!(route.widget.is_empty(), "{path}");
+    }
     assert!(widget_may(&Method::HEAD, Some("/api/v3/sessions")));
     assert!(widget_may(&Method::PATCH, Some("/api/v3/sessions/{id}")));
     assert!(!widget_may(&Method::DELETE, Some("/api/v3/sessions/{id}")));

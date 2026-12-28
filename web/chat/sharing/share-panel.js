@@ -71,7 +71,8 @@ export function fill({ body, close, people, client }) {
   const copyButton = button('Copy link', (event) => { requestTouchVibration(event); void copy(field.value); }, 'btn');
   const actions = node('div', 'share-actions');
   actions.append(copyButton);
-  if (typeof navigator.share === 'function' && matchMedia('(pointer: coarse)').matches) {
+  // A website's frame may lack the permission: canShare knows.
+  if (navigator.canShare?.({ url: location.href }) && matchMedia('(pointer: coarse)').matches) {
     actions.append(button('Send', (event) => { requestTouchVibration(event); void navigator.share({ url: field.value }).catch(() => {}); }));
   }
   const reach = node('p', 'share-hint');

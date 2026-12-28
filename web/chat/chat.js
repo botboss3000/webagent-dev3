@@ -233,7 +233,8 @@ async function requestedSession(newest = false, only = '') {
  *
  * `transport` is for a host without the browser's sign-in cookie (the embed widget): its
  * `request`, `createStream`, `me` and `resolveAsset` replace the cookie ones, `onLogin(command)` answers
- * a typed /login or /signup ('login' or 'signup'), `keepCopy: false` leaves no copy of the chat in the browser, and `connect: false` waits for host.attachChat(row) instead of opening a
+ * a typed /login or /signup ('login' or 'signup'), `sharing: true` gives it Share, Request help and People, with
+ * `afterLeave()` opening another chat once the person left this one, `keepCopy: false` leaves no copy of the chat in the browser, and `connect: false` waits for host.attachChat(row) instead of opening a
  * session at once.
  */
 export async function mountChat(host, mount = 'desktop', agent = '', transport = null, opening = null, agentMeta = null, skipOpenSession = false) {
@@ -284,7 +285,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // Header, transcript and composer fill separate hosts, so they load together.
   await Promise.all([
     mountChatHeader(host.querySelector('.chat-panel-head'), profile, configAgent,
-      profile === 'widget' || Boolean(transport?.request && !host.dataset.chatPreview)),
+      Boolean(transport?.request && !transport.sharing && !host.dataset.chatPreview)),
     mountMessages(host.querySelector('#chat-messages'), profile, configAgent),
     mountComposer(host.querySelector('#composer'), profile, configAgent),
   ]);
