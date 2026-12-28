@@ -2,7 +2,7 @@
 
 Looks at and acts on web pages, in one of two browsers. Which one is the agent owner's choice (the Browser setting):
 
-- **Server** (the default): a private Chromium browser on the app's server. Everything below this section describes it. Until the Browser Extension ability merges into this one, the own browser opens only the sites on that ability's site list (a refusal names it), not this ability's allow and block lists.
+- **Server** (the default): a private Chromium browser on the app's server. Everything below this section describes it, except that the own browser also follows this ability's allow and block lists (Site policy); there the app's own address and private hosts stay refused even when listed, and sites a person allowed through `request_site` do not apply.
 - **Own**: the browser of the person asking in this chat, through the browser extension they installed. It shows them what you do. Only `browser_read` and `browser_input` work there for now; signing in, saved sign-ins, the app sign-in, screenshots, scripts, previews, `browser_test` and `browser_record` are server browser only. It is never used by automations, outside agents or visitors without an account. In a chat with several people it is always the browser of whoever sent the message being answered, never of the person who chose it.
 - **Both**: each chat starts with no browser. Call `browser_status` `use` with `browser` and a one-sentence `reason` the person sees; the person can switch in Chat options, and their choice wins until they let you choose again.
 
@@ -30,7 +30,7 @@ Later navigations to the site open it signed in. Captchas and push approvals on 
 
 ## Site policy
 
-The agent's Browser Control settings hold an allow list and a block list of hosts; each entry covers its subdomains. Only listed hosts open, the WebAgent app's own address included; an empty allow list opens nothing. Sites the user approves through `request_site` open for this conversation or all of that user's conversations with the agent, for at most 24 hours, while that tool stays on. `save_site` adds a site to the agent's list for every user (approval by default). Changes apply at the next browser call. `browser_read` `allowed_sites` lists them without starting a browser; check it before opening a site. A refusal lists them too. Blocked hosts are always refused. Links that lead outside the policy are refused before a click.
+The agent's Browser Control settings hold an allow list and a block list of hosts; each entry covers its subdomains. Only listed hosts open, the app's own address included; an empty allow list opens nothing. Sites the user approves through `request_site` open in the server browser only, for this conversation or all of that user's conversations with the agent, for at most 24 hours, while that tool stays on. `save_site` adds a site to the agent's list for every user (approval by default). Changes apply at the next browser call. `browser_read` `allowed_sites` lists them without starting a browser; check it before opening a site. A refusal lists them too. Blocked hosts are always refused. Links that lead outside the policy are refused before a click.
 
 ## Tools
 

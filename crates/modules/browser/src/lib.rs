@@ -277,6 +277,66 @@ pub fn extension_sites(setting: &str, blocked: &[String]) -> (Vec<String>, Vec<S
         .partition(|host| forbidden_host(host, blocked).is_none())
 }
 
+/// The own browser's sites for an agent's Browser Control settings (`allow_sites`,
+/// `block_sites`): the allowed hosts it may use, the allowed entries it refuses whatever the
+/// setting says ([`forbidden_host`]: the app's own address, private hosts), and the blocked
+/// hosts. Only the saved settings count: sites a person allowed for one conversation through
+/// `request_site` widen the server browser only.
+pub fn own_sites(settings: &Value, blocked: &[String]) -> OwnSites {
+    let text = |key: &str| settings[key].as_str().unwrap_or("");
+    let (allow, refused) = extension_sites(text("allow_sites"), blocked);
+    OwnSites {
+        allow,
+        refused,
+        block: sites(text("block_sites")),
+    }
+}
+
+/// [`own_sites`]: what the own browser may open, what it refuses from the allow list, and
+/// the agent's blocked hosts.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct OwnSites {
+    pub allow: Vec<String>,
+    pub refused: Vec<String>,
+    pub block: Vec<String>,
+}
+
+impl OwnSites {
+    /// Why `url` may not be opened in the own browser, or `None`: the block list wins over the
+    /// allow list, and an empty allow list opens nothing.
+    pub fn refusal(&self, url: &str) -> Option<String> {
+        let host = url::Url::parse(url)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))?;
+        match site_standing(&host, &self.allow, &self.block) {
+            SiteStanding::Blocked => Some(format!(
+                "{url} is on this agent's blocked sites; only the agent's owner can change that in Browser Control's settings"
+            )),
+            // The extension matches its never-list both ways (`never`), so a parent of a blocked
+            // host is closed there too: say why before it answers with a reason meant for the
+            // app's own or private addresses.
+            _ => self
+                .block
+                .iter()
+                .find(|entry| entry.ends_with(&format!(".{host}")))
+                .map(|entry| format!(
+                    "{url} is closed in the person's own browser because this agent blocks {entry}, and the person's browser extension cannot yet tell a site apart from its blocked subdomains; the agent's owner can change the blocked sites in Browser Control's settings"
+                )),
+        }
+    }
+
+    /// The hosts the extension must never act on for this call: the app's own and, until the
+    /// person's extension checks a separate block list, the agent's blocked hosts too. The
+    /// extension matches these both ways (a parent of a listed host as well), so blocking
+    /// `admin.example.com` there also closes `example.com`: too much rather than too little.
+    pub fn never(&self, app_hosts: &[String]) -> Vec<String> {
+        let mut hosts = app_hosts.to_vec();
+        hosts.extend(self.block.iter().cloned());
+        hosts.dedup();
+        hosts
+    }
+}
+
 /// Whether `url` is an http(s) address on one of `sites` or their subdomains.
 pub fn site_allowed(url: &str, sites: &[String]) -> bool {
     let Ok(parsed) = url::Url::parse(url) else {
@@ -309,7 +369,7 @@ pub fn check_action(args: &Value, sites: &[String], blocked: &[String]) -> Resul
                 bail!("{url} is {reason}; the browser extension never acts there");
             }
             if !site_allowed(url, sites) {
-                bail!("{url} is not on this agent's browser site list; an operator adds sites in the Browser Extension ability settings");
+                bail!("{url} is not on this agent's allowed sites; the agent's owner adds sites in the agent's browser settings");
             }
         }
         "click" if !has("ref") => bail!("click needs ref from your last read"),
@@ -679,6 +739,69 @@ mod tests {
             site_standing("bad.example.com", &[], &block),
             SiteStanding::Blocked
         );
+    }
+
+    /// The own browser takes Browser Control's lists: a blocked subdomain of an allowed parent
+    /// is refused when opened and, through the hosts the extension checks at every action, when
+    /// a click reaches it; the old ability's `sites` and conversation grants are not read.
+    #[test]
+    fn the_own_browser_uses_browser_controls_lists() {
+        let app = blocked_hosts("https://dev.webagent.live");
+        let settings = json!({"allow_sites":"example.com","block_sites":"admin.example.com",
+            "sites":"other.test","once_sites":["granted.test"]});
+        let own = own_sites(&settings, &app);
+        assert_eq!(own.allow, vec!["example.com"]);
+        assert_eq!(own.block, vec!["admin.example.com"]);
+        assert!(own.refusal("https://admin.example.com/x").is_some());
+        assert!(own.refusal("https://deep.admin.example.com/").is_some());
+        // The parent goes through the same steps as a real call: refused for now, with its reason.
+        let parent = own.refusal("https://example.com/").unwrap();
+        assert!(parent.contains("blocks admin.example.com"), "{parent}");
+        // The block list alone would not close it: that is how extension 0.14.0 will check.
+        assert_eq!(
+            site_standing("example.com", &own.allow, &own.block),
+            SiteStanding::Allowed
+        );
+        assert_eq!(own.refusal("https://www.example.com/"), None);
+        let never = own.never(&app);
+        assert!(never.contains(&"admin.example.com".to_owned()));
+        assert!(never.contains(&"dev.webagent.live".to_owned()));
+        // The extension refuses a tab on a host from `never` at every action, read and click too.
+        assert!(forbidden_host("admin.example.com", &never).is_some());
+        // Not the old ability's list, and not a conversation grant.
+        for url in ["https://other.test/", "https://granted.test/"] {
+            assert!(check_action(&json!({"action":"open","url":url}), &own.allow, &never).is_err());
+        }
+        // No allow list opens nothing.
+        assert!(own_sites(&json!({}), &app).allow.is_empty());
+    }
+
+    /// The app's own address and private hosts stay refused in the own browser even when the
+    /// allow list names them, as many agents do for the server browser.
+    #[test]
+    fn listed_app_and_private_hosts_stay_refused_in_the_own_browser() {
+        let app = blocked_hosts("https://dev.webagent.live");
+        let own = own_sites(
+            &json!({"allow_sites":"dev.webagent.live, webagent.live, localhost, 10.0.0.1, box.ts.net, example.com"}),
+            &app,
+        );
+        assert_eq!(own.allow, vec!["example.com"]);
+        assert_eq!(own.refused.len(), 5);
+        for url in [
+            "https://dev.webagent.live/app",
+            "http://localhost/",
+            "http://10.0.0.1/",
+        ] {
+            assert!(
+                check_action(
+                    &json!({"action":"open","url":url}),
+                    &own.allow,
+                    &own.never(&app)
+                )
+                .is_err(),
+                "{url}"
+            );
+        }
     }
 
     #[test]

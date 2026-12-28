@@ -341,7 +341,7 @@ fn offer(call: &Value) -> Value {
         _ => json!(blocked_hosts()),
     };
     json!({"id":call["id"],"args":call["args"],"sites":call["sites"],
-        "blocked_hosts":blocked,"consent":call["consent"],"session":call["session"],
+        "blocked_hosts":blocked,"blocked_sites":call["blocked_sites"],"consent":call["consent"],"session":call["session"],
         "look":call["look"],"confined":call["confined"] == true})
 }
 
@@ -672,18 +672,32 @@ fn blocked_hosts() -> Vec<String> {
     rules::blocked_hosts(&webagent_webapp::pages::public_origin())
 }
 
-/// The agent's allowlisted sites for session `sid`, and the entries refused whatever the
-/// setting says (the app itself, loopback, private and Tailscale hosts, IP literals).
+/// The agent's sites for session `sid`: Browser Control's allow and block lists for its shared
+/// tools (`rules::own_sites`), else the Browser Extension ability's `sites` with no block list.
+/// The allowed entries refused whatever the settings say (the app itself, loopback, private and
+/// Tailscale hosts, IP literals) are kept apart.
 async fn agent_sites(
     host: &tools::native_host::Host<'_>,
     sid: &str,
-) -> Result<(Vec<String>, Vec<String>)> {
+    shared: bool,
+) -> Result<rules::OwnSites> {
     use tools::native::NativeHost;
     let (_, visibility, _) = host.ability_controls(sid).await?;
+    if shared {
+        return Ok(rules::own_sites(
+            &visibility["settings"][rules::SERVER_ABILITY],
+            &blocked_hosts(),
+        ));
+    }
     let setting = visibility["settings"][rules::ABILITY]["sites"]
         .as_str()
         .unwrap_or("");
-    Ok(rules::extension_sites(setting, &blocked_hosts()))
+    let (allow, refused) = rules::extension_sites(setting, &blocked_hosts());
+    Ok(rules::OwnSites {
+        allow,
+        refused,
+        block: Vec::new(),
+    })
 }
 
 /// The agent's name and saved widget colours for the extension's on-page overlay, or null when
@@ -2193,8 +2207,11 @@ async fn extension_action(
     }
     // The person in the chat, also in a shared conversation: only their browser is used.
     let user = host.actor().to_owned();
-    let (sites, refused) = agent_sites(&host, call.sid).await?;
-    let blocked = blocked_hosts();
+    let own = agent_sites(&host, call.sid, shared).await?;
+    let (sites, refused) = (own.allow.clone(), own.refused.clone());
+    // The app's own hosts and, for now, the agent's blocked hosts: the extension checks these
+    // at every action, so a page reached by a click on a blocked site is refused too.
+    let blocked = own.never(&blocked_hosts());
     let devices = device_list(&app.store, &user).await?;
     // The shared tools need the extension whose action messages they rely on.
     let new_enough = |d: &&Value| {
@@ -2290,8 +2307,13 @@ async fn extension_action(
     };
     if sites.is_empty() {
         return Ok(
-            json!({"status":"denied","output":"No sites are allowed for this agent yet; an operator adds them in the Browser Extension ability settings"}),
+            json!({"status":"denied","output":"No sites are allowed for this agent yet; the agent's owner adds them in the agent's browser settings"}),
         );
+    }
+    if let Some(url) = args["url"].as_str() {
+        if let Some(refusal) = own.refusal(url) {
+            return Ok(json!({"status":"denied","no_effect":true,"output":refusal}));
+        }
     }
     if let Err(error) = rules::check_action(args, &sites, &blocked) {
         return Ok(json!({"status":"denied","output":error.to_string()}));
@@ -2342,7 +2364,7 @@ async fn extension_action(
         app.store
             .put(
                 &key,
-                &json!({"id":id,"session":call.sid,"args":args,"sites":sites,
+                &json!({"id":id,"session":call.sid,"args":args,"sites":sites,"blocked_sites":own.block,
                     "blocked_hosts":blocked,"consent":consent,"look":agent_look(app, &agent).await,
                     "pin":pin,"confined":!whole,"shared":shared,"state":"pending","created":now()}),
             )

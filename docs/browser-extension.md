@@ -212,7 +212,9 @@ folder `builds.js` stops with an error naming what is missing (0.13.0).
 When a Browser Control call is decided for the person's own browser (`docs/roadmap/browser-control-merge.md`,
 "Which browser a chat uses"), `execute` in `crates/modules/browser/host/browser.rs` reads the browser from the
 call's pending record, checks that the chat still uses it, and queues the call for the extension exactly as
-`browser_extension_action` does (device of the person in the chat, the agent's site list, consent, confined tabs).
+`browser_extension_action` does (device of the person in the chat, consent, confined tabs), except that its sites are Browser Control's allow and block
+lists (`rules::own_sites`; the blocked hosts also go out in `blocked_hosts` and `blocked_sites`, see
+docs/roadmap/browser-control-merge.md).
 `crates/modules/browser/src/own.rs` turns it into the extension's action: browser_read `tabs`, `open`, `navigate`,
 `read`, `scroll`, `close` and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
 0.10.0 (`own::SHARED_MIN`): the queued call is marked `shared` and `rules::offered_to` gives it only to an

@@ -97,8 +97,16 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
 - In the own browser the call becomes an extension action (`crates/modules/browser/src/own.rs`): browser_read
   tabs, open, navigate, read, scroll, close and browser_input click, type, press, by `ref`, sent as the read's number (`24`, `"24"` and `"[24]"` are all sent as 24, anything else is refused: the extension matches refs as numbers); anything else, CSS
   selectors and vault entries are refused before anything is sent. It needs extension 0.10.0; not linked, closed or
-  older is reported with the next step, never replaced by the server browser. The site list and consent are the
-  Browser Extension ability's, as for its own action tool, until part 2 moves them. A switch while the action waits
+  older is reported with the next step, never replaced by the server browser. Since part 2a (broker task
+  `browser-sites-merge`) its sites are Browser Control's `allow_sites` and `block_sites` (`rules::own_sites`); the
+  Browser Extension ability's `sites` serve only that ability's own action tool until it is removed. The app's own
+  address and private hosts stay refused when listed, and sites allowed through `request_site` (for a conversation or
+  for a person) open in the server browser only. The block list is checked when a page is opened and, because the
+  queued call also lists the blocked hosts in `blocked_hosts`, by the extension at every later action, so a click
+  onto a blocked host is refused too. `blocked_hosts` matches both ways, so a blocked subdomain also closes its parent
+  in the own browser for now; extension 0.14.0 adds `blocked_sites` (subdomains only), already sent with each call,
+  and from then the server stops adding the blocked hosts to `blocked_hosts` for that version. Consent stays per agent
+  and site. A switch while the action waits
   for the extension withdraws it; one the extension already took reports its real result.
 - In the server browser the own-browser-only arguments are refused when given (`ref`, `tab`, `clear` or `submit`
   true, `own::server_args`), and dropped when left empty (`ref` "", `clear` or `submit` false, null), so a model that
