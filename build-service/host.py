@@ -9634,6 +9634,8 @@ class Broker:
         active=[self.jobs[key]for key in self.active_jobs];reserved=set()
         for job in pending:
             if not(job.get("isolated")and job["status"]=="queued"and job.get("operation")in RELEASE_OPERATIONS and job["job_id"]not in self.active_jobs):continue
+            # A stacked release waiting for its base task's release is not due: that wait has no deadline ("Stacked tasks").
+            if self._stack_waiting(job):continue
             if self._release_held(job,owners)or self._audit_queue_wait(job):
                 if self.scheduler.execution_eligible(job,active):return True
             elif self.scheduler.queue_eligible(job,active,reserved):return True
@@ -9997,6 +9999,187 @@ class Broker:
                 path.append(dict(move))
                 before = move.get("to")
         return path if path and before == after else []
+
+    # Stacked tasks (README "Stacked tasks"): begin on=A starts task B from A's draft, one level deep. Housekeeping re-fits
+    # B when A's draft changes and moves B onto published source when A releases, is abandoned or fails for good; B's
+    # release waits for A's (never a queue move) unless B's owner releases it alone (stack_alone).
+    def _task_named(self, task_id):
+        return next((i for i in self.work.values() if i.get("task_id") == task_id), None)
+
+    def _stack_base(self, on, task_id, trusted, workspace):
+        """(A, A's draft archive, A's tree fingerprint) for a stacked begin, or ValueError naming why not."""
+        parent = next((i for i in self.work.values() if i.get("task_id") == on and i.get("status") == "open"), None)
+        if parent is None or not parent.get("workspace_path"):
+            raise ValueError("begin on: task " + on + " is not an open isolated task")
+        if not (parent.get("user_id") == trusted.get("user_id") or trusted.get("local_caller") or self.administrator(trusted)):
+            raise ValueError("begin on: task " + on + " is not an open isolated task")
+        if on == task_id:
+            raise ValueError("begin on: a task cannot stack on itself")
+        if parent.get("stacked_on"):
+            raise ValueError("begin on: task " + on + " is itself stacked on " + parent["stacked_on"]
+                             + "; stacking is one level only. Stack on " + parent["stacked_on"] + " or wait for " + on + "'s release")
+        tree = Path(parent["workspace_path"]).parent
+        fingerprint = self._draft_fingerprint(tree)
+        blob = self._tree_snapshot(tree)
+        if not self._draft_paths((tree / "baseline.tar").read_bytes(), blob):
+            raise ValueError("begin on: task " + on + " has no draft yet; begin without on, or wait until it has edits")
+        return parent, blob, fingerprint
+
+    @staticmethod
+    def _draft_paths(base, draft):
+        olds, news = release.entries(base, context_digest), release.entries(draft, context_digest)
+        return {p for p in set(olds) | set(news) if p.startswith("v3/") and not p.startswith("v3/data/")
+                and not release.inspection_path(p) and olds.get(p) != news.get(p)}
+
+    def _stack_state(self, item):
+        """'none', 'waiting' (A's release may still come), 'released' or 'ended' (abandoned or failed for good)."""
+        on = item.get("stacked_on")
+        if not on:
+            return "none"
+        parent = self._task_named(on)
+        if parent is None or parent.get("status") == "abandoned":
+            return "ended"
+        if parent.get("status") == "complete":
+            return "released"
+        if parent.get("status") == "closed" and self.scheduler.failed_release(parent):
+            grace = 60 * float(CONFIG.get("scheduler", {}).get("park_after_minutes", 15))
+            if time.time() - float(parent.get("finished_at") or 0) > grace:
+                return "ended"
+        return "waiting"
+
+    def _stack_item(self, job):
+        item = self.work.get(job.get("ownership_id") or "")
+        if item is None and job.get("task_id"):
+            item = self._task_named(job["task_id"])
+        return item
+
+    def _stack_waiting(self, job):
+        """The stacked task's item when this release must wait for the task it is stacked on, else None. No side effects."""
+        item = self._stack_item(job)
+        if not item or not item.get("stacked_on") or item.get("stack_alone") or self._stack_state(item) != "waiting":
+            return None
+        return item
+
+    def _stack_hold(self, job):
+        """Why a stacked task's release waits for the task it is stacked on, else None (under the broker lock)."""
+        item = self._stack_waiting(job)
+        if item is None:
+            return None
+        on, task = item["stacked_on"], item["task_id"]
+        job["waiting_on_base"] = on
+        parent = self._task_named(on) or {}
+        # Asked only when B's turn really came first: A open with no release of its own queued, running or parked.
+        # While A's release is on its way B just waits; the question would be false and a yes would drop A for nothing.
+        on_its_way = parent.get("status") != "open" or any(
+            j.get("task_id") == on and j.get("operation") in RELEASE_OPERATIONS and j.get("status") in ("queued", "running", "parked")
+            for j in self.jobs.values())
+        if not on_its_way and item.get("stack_asked") != job["job_id"]:
+            item["stack_asked"] = job["job_id"]
+            self._save_work()
+            self._draft_notice(item, "Automatic: your release " + job["job_id"][:8] + " reached its turn, but task " + on
+                               + " it is stacked on has not released, so it waits (it keeps its queue place). Release "
+                               + task + " alone? Yes: buildctl stack-alone " + task + " (build_work action=stack_alone): the "
+                               "release then applies only your own changes on current source and runs its full tests on them. "
+                               "No: leave it; it starts after " + on + "'s release.")
+        return ("waiting_on_base: stacked on task " + on + ", which has not released; it starts after that release (or with it "
+                "in a merged build). The task's owner can release it alone: buildctl stack-alone " + task)
+
+    def _stack_joins(self, job, head):
+        """A stacked release joins a merged build only when that build is headed by the task it is stacked on."""
+        item = self._stack_item(job)
+        if not item or not item.get("stacked_on") or item.get("stack_alone") or self._stack_state(item) != "waiting":
+            return True
+        return head.get("task_id") == item["stacked_on"]
+
+    def stack_alone(self, task_id, trusted, workspace):
+        """The owner's yes to "release B alone?": the release stops waiting for the stacked-on task. Its sealed
+        candidate merges only B's own changes (base: A's draft) onto current source, and the release runs its full tests."""
+        if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
+            raise ValueError("Bounded task ID required")
+        with self.lock:
+            item = self.work.get(hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest())
+            if not item or not self._owned(item, trusted, workspace):
+                raise ValueError("task_id not registered in this session")
+            if not item.get("stacked_on"):
+                return {"task_id": task_id, "stacked_on": None, "note": "The task is not stacked."}
+            on = item.pop("stacked_on")
+            item["stack_alone"] = on
+            for key in ("stack_onto", "stack_fingerprint", "stack_asked"):
+                item.pop(key, None)
+            self._save_work()
+            self._start_next()
+        self._post_note(task_id, "Automatic: " + task_id + " no longer waits for task " + on + "; its release applies only its "
+                        "own changes on current source. Its draft moves onto current source at the next housekeeping pass.")
+        return {"task_id": task_id, "stacked_on": None, "released_alone_from": on,
+                "note": "The release keeps its queue place and no longer waits for " + on + "."}
+
+    def stack_upkeep(self, tasks=None):
+        """Housekeeping: re-fit stacked drafts whose base task's draft changed, and move them onto published source when
+        that task released, was abandoned or failed for good (or the owner chose to release alone). Each wakes the owner."""
+        for item in list(self.work.values()):
+            if item.get("status") != "open" or not item.get("workspace_path") or not (item.get("stacked_on") or item.get("stack_alone")):
+                continue
+            task = item["task_id"]
+            # The draft is frozen while its own release is queued or running: that release merges from its sealed base.
+            if any(j.get("task_id") == task and j.get("operation") in RELEASE_OPERATIONS and j.get("status") in ("queued", "running")
+                   for j in self.jobs.values()):
+                continue
+            try:
+                state = "alone" if item.get("stack_alone") else self._stack_state(item)
+                if state == "waiting":
+                    self._stack_refit(item)
+                elif state in ("released", "ended", "alone"):
+                    self._stack_unstack(item, state)
+            except Exception as error:  # noqa: BLE001 - housekeeping keeps going; the next pass tries again
+                broker_log("stack upkeep failed for " + task + ": " + type(error).__name__)
+
+    def _stack_refit(self, item):
+        on = item["stacked_on"]
+        parent = self._task_named(on)
+        tree = Path(parent["workspace_path"]).parent
+        fingerprint = self._draft_fingerprint(tree)
+        if fingerprint == item.get("stack_fingerprint"):
+            return
+        blob = self._tree_snapshot(tree)
+        onto = context_digest(blob)[0]
+        if onto == item.get("stack_onto"):
+            item["stack_fingerprint"] = fingerprint
+            return
+        with self.lock:
+            reply = self.rebase_draft(item, onto=blob)
+            if reply.get("status") in ("rebased", "current"):
+                item.update(stack_onto=onto, stack_fingerprint=fingerprint)
+                item.pop("stack_conflict", None)
+            elif reply.get("status") == "conflict":
+                item["stack_fingerprint"] = fingerprint
+            self._save_work()
+        if reply.get("status") == "rebased":
+            self._draft_notice(item, "Automatic: task " + on + " changed its draft; your stacked draft was re-fitted onto it ("
+                               + onto[:12] + "). Earlier check results ran on the old base: check again before finish.")
+        elif reply.get("status") == "conflict" and item.get("stack_conflict") != onto:
+            item["stack_conflict"] = onto
+            self._draft_notice(item, "Automatic: task " + on + " changed its draft on the same lines as yours ("
+                               + ", ".join(reply.get("files") or [])[:300] + "); your draft stays on its earlier version. "
+                               "Edit those lines on top of " + on + "'s current draft.")
+
+    def _stack_unstack(self, item, state):
+        on = item.get("stacked_on") or item.get("stack_alone")
+        with self.lock:
+            reply = self.rebase_draft(item)
+            if reply.get("status") in ("rebased", "current", "conflict"):
+                for key in ("stacked_on", "stack_alone", "stack_onto", "stack_fingerprint", "stack_asked", "stack_conflict"):
+                    item.pop(key, None)
+                self._save_work()
+        why = {"released": "released", "ended": "ended without a release", "alone": "is no longer its base (released alone)"}[state]
+        if reply.get("status") == "rebased":
+            self._draft_notice(item, "Automatic: task " + on + " " + why + "; your draft now stands on current published source "
+                               "and no longer waits for it. Earlier check results ran on the old base: check again before finish.")
+        elif reply.get("status") == "current":
+            self._draft_notice(item, "Automatic: task " + on + " " + why + "; your draft no longer waits for it.")
+        elif reply.get("status") == "conflict":
+            self._draft_notice(item, "Automatic: task " + on + " " + why + "; your draft no longer waits for it, but moving it "
+                               "onto current source conflicts in " + ", ".join(reply.get("files") or [])[:300]
+                               + ". Run the rebase action naming those files.")
 
     def mark_abandoned(self, item):
         """Mark a task abandoned and take it out of the broker install queue at once, so the next install's turn
@@ -10755,9 +10938,10 @@ class Broker:
             if not job.get("isolated") or job["status"] != "queued":
                 continue
             if job["job_id"]in self.active_jobs or held:continue
-            reason=self._audit_queue_hold(job,owners)
+            reason=self._audit_queue_hold(job,owners) or self._stack_hold(job)
             if reason:
                 self._waiting(job,reason);continue
+            job.pop("waiting_on_base",None)
             if job.get("bump_request"):self._bump_drop(job,"the job came back to the queue another way")
             below=chain[:chain.index(job.get("task_id"))] if job.get("operation")=="host_service_deploy" and job.get("task_id") in first else ()
             clash=job.get("build_clash")
@@ -12314,6 +12498,7 @@ class Broker:
                 # A release with its own UI waivers builds alone: a merged build's UI tests honour none.
                 with self.lock:  # _prepare_group chooses without it
                     return (job.get("publication_policy_version", 0) == head.get("publication_policy_version", 0)
+                            and self._stack_joins(job, head)
                             and not self.task_ui_waivers(job)
                             and (reserved is None or self.scheduler.queue_eligible(job, active, set(reserved)))
                             and self._maintenance_allowed({"local_caller": job.get("user_id") in scheduler_module.LOCAL_OPERATORS},
@@ -14156,6 +14341,10 @@ class Broker:
         for other in list(self.work.values()):
             if other is item or other.get("status") != "open" or other.get("mode") != "isolated" or not other.get("workspace_path"):
                 continue
+            if other.get("stacked_on"):
+                # Its base is another task's draft, not published source: stack_upkeep re-fits it onto that draft (which
+                # this loop merges onto the release) or unstacks it ("Stacked tasks"). Merging it here dropped A's work.
+                continue
             tree = Path(other["workspace_path"]).parent
             try:
                 # Taken before the snapshot: any write to the draft from here on changes it (_remerge_still_open).
@@ -14554,7 +14743,7 @@ class Broker:
     # Rebase an open draft onto current source (take_over, reopen); a misfit names its files and leaves the draft unchanged.
     # keep_draft/take_live/revert (the rebase action) settle named files first: keep_draft takes the draft's file as already
     # holding the live text plus its change, take_live restarts the file from live source, revert drops the draft's change.
-    def rebase_draft(self, item, keep_draft=(), take_live=(), revert=()):
+    def rebase_draft(self, item, keep_draft=(), take_live=(), revert=(), onto=None):
         self._then_release_frozen(item, "A rebase")
         tree = Path(item["workspace_path"]).parent
         if not tree.exists():
@@ -14564,10 +14753,13 @@ class Broker:
         named = lambda paths: {"v3/" + p.removeprefix("v3/").lstrip("/") for p in paths}
         keep_draft, take_live, revert = named(keep_draft), named(take_live), named(revert)
         try:
-            live = self._current_release_blob()
+            # onto: another base than current source, the draft of the task this one is stacked on ("Stacked tasks").
+            live = self._current_release_blob() if onto is None else onto
             base = (tree / "baseline.tar").read_bytes()
-            checkout = self._checkout_live()
-            ready = self._rebase_ready(tree, base, live, checkout, (keep_draft, take_live, revert))
+            # Onto another task's draft, that draft is also the live-file side (docs, ability files, config): the
+            # published checkout's copies would replace the other task's live-file edits.
+            checkout = self._checkout_live() if onto is None else onto
+            ready = None if onto is not None else self._rebase_ready(tree, base, live, checkout, (keep_draft, take_live, revert))
             planned = ready["planned"] if ready else self._rebase_plan(lambda: self._tree_snapshot(tree), base, live, checkout,
                                                                        keep_draft, take_live, revert)
             if isinstance(planned, dict):
@@ -14582,7 +14774,14 @@ class Broker:
                                "edit) or revert (drop your change to it)."}
         except Exception as error:  # noqa: BLE001 - reported; the draft stays as it was
             return {"status": "unknown", "message": (type(error).__name__ + ": " + str(error))[:300]}
-        return self._rebased(item, tree, merged, live, checkout, dropped, ready and ready["staged"])
+        reply = self._rebased(item, tree, merged, live, checkout, dropped, ready and ready["staged"])
+        if onto is None and item.get("stacked_on"):
+            # A plain rebase (rebase action, take-over, reopen) put a stacked draft on published source: the next
+            # housekeeping pass re-fits it onto the draft of the task it is stacked on.
+            item.pop("stack_fingerprint", None)
+            item.pop("stack_onto", None)
+            self._save_work()
+        return reply
 
     def _rebased(self, item, tree, merged, live, checkout, dropped, ready=None):
         onto = context_digest(live)[0]
@@ -16569,7 +16768,7 @@ class Broker:
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
         if action == "begin":
-            allowed |= {"purpose"}  # the chat's request, sent by the app ("Overlap brief and wake")
+            allowed |= {"purpose", "on"}  # the chat's request ("Overlap brief and wake"); on: stacking ("Stacked tasks")
         if "paths" in args and action != "begin":
             raise ValueError("paths is accepted only by begin; use reserve for claims")
         if set(args) - allowed:
@@ -17716,7 +17915,7 @@ class Broker:
         if selected is not None and legacy is not None:raise ValueError("Use broker_id or legacy task_id, not both")
         # Legacy calls preserve their exact protocol and never redirect a branch's current selection.
         if selected is None and legacy is not None:return args,None
-        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
+        implicit=name in files or(name in {"build_work","v3_build_work"}and args.get("action")in {"begin","stack_alone","review","preflight","finish","decide","check","check_release_cancel","receipt","abandon","continue","acceptance","complete","heartbeat","reserve","reopen","rebase","note","notes","note_remove"})
         if selected is None and not implicit:return args,None
         if selected is not None and(not isinstance(selected,str)or(selected!="new"and not re.fullmatch(r"[A-Za-z0-9_-]{8,80}",selected))):raise ValueError("Broker ID must be new or a returned ID")
         self._incoming_lease(trusted)
@@ -17779,8 +17978,8 @@ class Broker:
                 if not isinstance(args.get("summary"),str)or not args["summary"].strip():raise ValueError("begin requires summary: one plain sentence describing the outcome")
                 if any(item.get("task_id")==label for item in self.work.values()):raise ValueError("Label "+label+" is already used by another broker task; choose another")
                 # Refuse arguments begin does not take before the task exists, so a refused begin leaves no task (#203).
-                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths","purpose"})
-                if extra:raise ValueError("begin takes label and summary (optional mode, paths, purpose); unsupported: "+", ".join(extra))
+                extra=sorted(set(args)-{"action","broker_id","label","summary","request_id","mode","paths","purpose","on"})
+                if extra:raise ValueError("begin takes label and summary (optional mode, paths, purpose, on); unsupported: "+", ".join(extra))
                 target=label;selection="created"
             else:selection="selected"if selected else"continued"
             if receipt_key:
@@ -20145,6 +20344,9 @@ class Broker:
             return self.install_release_withdraw(args,trusted,workspace)
         if name in("build_work","v3_build_work")and args.get("action")=="install_release_confirm":
             return self.install_release_confirm(args,trusted,workspace)
+        if name in("build_work","v3_build_work")and args.get("action")=="stack_alone":
+            if set(args)-{"action","task_id"}:raise ValueError("stack_alone takes only task_id")
+            return self.stack_alone(args.get("task_id"),trusted,workspace)
         if name=="build_work"and args.get("action")=="check_release_cancel":
             if set(args)-{"action","task_id"}:raise ValueError("check_release_cancel takes only task_id")
             return self.then_release_cancel(args.get("task_id"),trusted,workspace)
@@ -20827,7 +21029,7 @@ class Broker:
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
                 if args.get("action") == "begin":
-                    extra -= {"purpose"}  # the user's request, shown to overlapping tasks ("Overlap brief and wake")
+                    extra -= {"purpose", "on"}  # purpose: shown to overlapping tasks; on: stacking ("Stacked tasks")
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     # The Builds page sends a request_id with every control (#402), so a double press acts once.
                     extra -= {"task_key", "reason", "request_id"}
@@ -21092,7 +21294,10 @@ class Broker:
                     purpose = args.get("purpose")
                     if purpose is not None and (not isinstance(purpose, str) or not 1 <= len(purpose) <= 4000):
                         raise ValueError("begin purpose takes 1 to 4000 characters: the user's request in their words")
-                    if set(args) - {"purpose"} not in (
+                    on = args.get("on")
+                    if on is not None and (not isinstance(on, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", on)):
+                        raise ValueError("begin on takes the task ID of an open task to stack on")
+                    if set(args) - {"purpose", "on"} not in (
                             {"action", "task_id", "summary"},
                             {"action", "task_id", "summary", "mode"},
                             {"action", "task_id", "summary", "paths"},
@@ -21116,6 +21321,9 @@ class Broker:
                     if item:
                         if item["summary"] != summary or item.get("mode", "shared") != mode:
                             raise ValueError("task_id reused with changed summary or mode")
+                        if on is not None and on != item.get("stacked_on"):
+                            raise ValueError("begin on stacks only a new task; this task is " + (
+                                "stacked on " + item["stacked_on"] if item.get("stacked_on") else "not stacked"))
                         # A repeated begin also carries the current digest the next write expects.
                         digest = (context_digest(release.snapshot(Path(item["workspace_path"]).parent, TASK_CONTEXT, context_digest))[0]
                                   if item.get("workspace_path") and item["status"] == "open" else None)
@@ -21143,9 +21351,18 @@ class Broker:
                                 "session_id":None if trusted.get("local_caller")else workspace,
                                 "session_name":session_name(trusted)}}
                     record_owner(item, "begin", trusted, item["provenance"]["session_id"])
+                    if on is not None and mode != "isolated":
+                        raise ValueError("begin on needs an isolated task")
                     if mode == "isolated":
                         folder = self.work_dir / "trees" / key
-                        blob = self._begin_staged_take(folder, trusted, workspace)
+                        if on is not None:
+                            # Stacked: the base is the other task's draft (published source plus its edits), so this
+                            # task's draft holds only its own change on top ("Stacked tasks").
+                            parent, blob, fingerprint = self._stack_base(on, task_id, trusted, workspace)
+                            self._begin_unpack(folder, blob)
+                            item.update(stacked_on=on, stack_onto=context_digest(blob)[0], stack_fingerprint=fingerprint)
+                        else:
+                            blob = self._begin_staged_take(folder, trusted, workspace)
                         if blob is None:
                             blob = self._begin_source(trusted, workspace)[0]
                             self._begin_unpack(folder, blob)
@@ -21168,6 +21385,7 @@ class Broker:
                         audit_view = {"id": snap["id"], "state": snap["state"], "tier": snap["tier"]}
                     overlaps = self.overlap_brief(intended, key, item) if intended else []
                     return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
+                            **({"stacked_on": on} if on is not None else {}),
                             **({"overlaps": overlaps} if overlaps else {}),
                             "workspace_path": item.get("workspace_path"),
                             "workspace_inputs_sha256": item.get("base_inputs_sha256"),

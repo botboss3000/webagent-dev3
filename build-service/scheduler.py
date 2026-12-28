@@ -1391,6 +1391,8 @@ class Scheduler:
         except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running
         try:self.broker.overlap_wake_notes(tasks)
         except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running
+        try:self.broker.stack_upkeep(tasks)
+        except Exception:pass  # noqa: BLE001 - logged per task; housekeeping must keep running
     ORPHAN_GRACE=300
     def release_orphan_claims(self,tasks=None):
         """Free contested claims of an unreachable orphaned owner after the delivered notice's window. tasks: a

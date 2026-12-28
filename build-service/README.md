@@ -4549,6 +4549,32 @@ change related code without knowing. The broker tells each side:
   task begun after the release is skipped (it started on the new source). Housekeeping's one `tasks_snapshot()` read
   serves every job of the pass. The wake has no 5-task limit: every overlapping open task gets its note.
 
+## Stacked tasks
+
+Broker task `task-stacking` (2026-12-28). A task can build on another open task's unreleased work instead of redoing it:
+`begin B --on A` (`buildctl begin --on A`, `build_work` `on`) starts B's tree from A's current draft, so B's draft holds
+only B's own change on top of A, and B's checks run on A plus B.
+
+- **One level.** `on` is refused when A is itself stacked, has no draft yet, is not an open isolated task the caller may
+  read, or B already exists (only a new task stacks). The task records `stacked_on`.
+- **Re-fit.** Housekeeping watches A's tree (a stat-only fingerprint). When A's draft changes, B is rebased onto it
+  (`rebase_draft` with A's draft as the new base, for live files such as docs and ability files too); earlier check results are stale. Same-line misfits leave B unchanged
+  and name the files once. Each outcome is a waking board note to B. Other tasks' releases never merge into B
+  directly (`_remerge_open_drafts` skips stacked drafts): they reach B through A's re-merged draft. A plain rebase of B
+  (rebase action, take-over, reopen) puts B on published source, and the next pass re-fits it onto A.
+- **Unstack.** When A releases, is abandoned, or failed and stayed closed past `scheduler.park_after_minutes`, B is
+  rebased onto current published source, `stacked_on` is cleared, and B gets a waking note. Nothing changes B's draft
+  while its own release is queued or running: that release merges from the base it sealed at finish.
+- **Release.** B keeps its own queue place. A finish of B merges only B's own changes (base: A's draft) onto current
+  source; when B changes A's own lines, that finish reports a conflict until A releases. If B's turn comes while A has not
+  released, B waits with `waiting_on_base` in its reason and job (`_stack_hold`, beside the other start holds; nothing in
+  the queue moves). Only when A has no release queued, running or parked does B's chat get one waking note asking
+  "release B alone?"; while A's release is on its way B just waits. A waiting B keeps no release slot from checks
+  (`_release_wants_slot`). B joins a merged build only when A heads it.
+- **Release alone.** `build_work action=stack_alone` (`buildctl stack-alone B`, B's owner) answers yes: B's release stops
+  waiting, its candidate holds only B's changes on current source and the release runs its full test gate on them; the
+  next housekeeping pass moves B's draft onto published source. No answer means B starts after A's release.
+
 ## Docs never claim or block
 
 Claims come from `Components.scopes` in `ownership.py`. Markdown under `docs/` (except

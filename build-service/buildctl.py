@@ -1017,6 +1017,11 @@ def main():
     begin.add_argument("task_id")
     begin.add_argument("summary")
     begin.add_argument("--shared", action="store_true", help="legacy shared checkout coordination")
+    begin.add_argument("--on", metavar="TASK", help="stack on this open task: start from its draft, so this task's draft "
+                       "holds only its own change on top; its release waits for TASK's (README \"Stacked tasks\")")
+    stack_alone = commands.add_parser("stack-alone", help="release a stacked task alone: its release stops waiting for the task "
+                                      "it is stacked on and applies only its own changes")
+    stack_alone.add_argument("task_id")
     begin.add_argument("--purpose-file", help="the user's request in their own words (a file, or - for standard input); other "
                        "tasks' overlap briefs show it while this task is open")
     audit = commands.add_parser("audit", help="this operator task's build audit: verdicts, questions and missing evidence")
@@ -1251,6 +1256,8 @@ def main():
         if args.then_release:request["then_release"]=True
         if args.fmt_write:request["fmt_write"]=True
         print(json.dumps(call("build_work",request),sort_keys=True));return 0
+    if args.command=="stack-alone":
+        print(json.dumps(call("build_work",{"action":"stack_alone","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="check-release-cancel":
         print(json.dumps(call("build_work",{"action":"check_release_cancel","task_id":args.task_id}),sort_keys=True));return 0
     if args.command=="ui-waive":
@@ -1411,6 +1418,8 @@ def main():
             arguments["summary"] = args.summary
             if not args.shared:
                 arguments["mode"] = "isolated"
+            if args.on:
+                arguments["on"] = args.on
             if args.purpose_file:
                 purpose = (sys.stdin.read() if args.purpose_file == "-" else Path(args.purpose_file).read_text()).strip()[:4000]
                 if purpose:

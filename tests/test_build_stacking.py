@@ -1,0 +1,183 @@
+"""Stacked tasks (build-service/README.md "Stacked tasks", broker task task-stacking): begin on=A starts B from A's
+draft, housekeeping re-fits and unstacks B, and B's release waits for A's unless B's owner releases it alone."""
+import json
+import unittest
+from pathlib import Path
+
+import test_admin_build as fixtures
+
+PAGE = "ui/main-panel/shared/page.css"
+OTHER = "ui/main-panel/shared/other.css"
+THIRD = "ui/main-panel/shared/third.css"
+
+
+class StackingTests(unittest.TestCase):
+    setUp = fixtures.BuildTests.setUp
+    tearDown = fixtures.BuildTests.tearDown
+    call = fixtures.BuildTests.call
+
+    def begin(self, task, **extra):
+        return self.call("v3_build_work", {"action": "begin", "task_id": task, "summary": "S " + task,
+                                           "mode": "isolated", **extra})
+
+    def edit(self, task, request, path=PAGE):
+        digest = self.begin(task)["workspace_inputs_sha256"]
+        prepared = self.call("v3_source_prepare", {"task_id": task, "files": [{"path": path, "content": request + "\n"}],
+                                                   "expected_inputs_sha256": digest})
+        return self.call("v3_source_apply_prepared", {"task_id": task, "request_id": request,
+                                                      "prepared_id": prepared["prepared_id"],
+                                                      "expected_inputs_sha256": digest})
+
+    def item(self, task):
+        return next(i for i in self.broker.work.values() if i["task_id"] == task)
+
+    def read(self, task, path):
+        file = Path(self.item(task)["workspace_path"]) / path
+        return file.read_text() if file.exists() else None
+
+    def notes(self):
+        sent = []
+        self.broker._draft_notice = lambda item, text, passive=False: sent.append((item["task_id"], text))
+        self.broker._post_note = lambda task, text: sent.append((task, text))
+        return sent
+
+    def stacked(self):
+        self.begin("task-base")
+        self.edit("task-base", "base-edit-1")
+        reply = self.begin("task-top", on="task-base")
+        self.assertEqual(reply["stacked_on"], "task-base")
+        return reply
+
+    def test_begin_on_starts_from_the_other_draft(self):
+        self.stacked()
+        self.assertEqual(self.read("task-top", PAGE), "base-edit-1\n")
+        top = self.item("task-top")
+        self.assertEqual(top["stacked_on"], "task-base")
+        # The stacked draft holds only its own change: nothing yet.
+        tree = Path(top["workspace_path"]).parent
+        self.assertEqual(self.broker._draft_paths((tree / "baseline.tar").read_bytes(), self.broker._tree_snapshot(tree)), set())
+
+    def test_begin_on_refusals(self):
+        self.begin("task-empty")
+        with self.assertRaisesRegex(ValueError, "has no draft yet"):
+            self.begin("task-top", on="task-empty")
+        with self.assertRaisesRegex(ValueError, "not an open isolated task"):
+            self.begin("task-top", on="task-missing")
+        self.stacked()
+        with self.assertRaisesRegex(ValueError, "one level only"):
+            self.begin("task-third", on="task-top")
+        with self.assertRaisesRegex(ValueError, "stacks only a new task"):
+            self.begin("task-base", on="task-top")
+
+    def test_refit_when_the_base_draft_changes(self):
+        self.stacked()
+        self.edit("task-top", "top-edit-1", path=OTHER)
+        sent = self.notes()
+        self.broker.stack_upkeep()
+        self.assertEqual(sent, [])  # nothing changed
+        self.edit("task-base", "base-edit-2", path=THIRD)
+        self.broker.stack_upkeep()
+        self.assertEqual(self.read("task-top", THIRD), "base-edit-2\n")
+        self.assertEqual(self.read("task-top", PAGE), "base-edit-1\n")
+        self.assertEqual(self.read("task-top", OTHER), "top-edit-1\n")
+        self.assertEqual(len(sent), 1)
+        self.assertIn("re-fitted", sent[0][1])
+        self.broker.stack_upkeep()
+        self.assertEqual(len(sent), 1)
+
+    def test_unstack_when_the_base_task_is_abandoned(self):
+        self.stacked()
+        self.edit("task-top", "top-edit-1", path=OTHER)
+        before = self.read("task-base", PAGE)
+        self.call("v3_build_work", {"action": "abandon", "task_id": "task-base"})
+        sent = self.notes()
+        self.broker.stack_upkeep()
+        top = self.item("task-top")
+        self.assertNotIn("stacked_on", top)
+        self.assertNotEqual(self.read("task-top", PAGE), before)
+        self.assertEqual(self.read("task-top", OTHER), "top-edit-1\n")
+        self.assertIn("ended without a release", sent[0][1])
+
+    def test_release_waits_for_the_base_unless_released_alone(self):
+        self.stacked()
+        sent = self.notes()
+        job = {"job_id": "job-top-0001", "task_id": "task-top"}
+        reason = self.broker._stack_hold(job)
+        self.assertIn("waiting_on_base", reason)
+        self.assertEqual(job["waiting_on_base"], "task-base")
+        self.broker._stack_hold(job)
+        self.assertEqual(len(sent), 1)  # asked once per release
+        self.assertIn("alone?", sent[0][1])
+        self.assertTrue(self.broker._stack_joins(job, {"task_id": "task-base"}))
+        self.assertFalse(self.broker._stack_joins(job, {"task_id": "task-other"}))
+        reply = self.call("build_work", {"action": "stack_alone", "task_id": "task-top"})
+        self.assertEqual(reply["released_alone_from"], "task-base")
+        self.assertIsNone(self.broker._stack_hold(job))
+        self.assertTrue(self.broker._stack_joins(job, {"task_id": "task-other"}))
+        self.broker.stack_upkeep()
+        self.assertNotIn("stack_alone", self.item("task-top"))
+
+    def test_no_question_while_the_base_release_is_on_its_way(self):
+        self.stacked()
+        sent = self.notes()
+        self.broker.jobs["job-base-0001"] = {"job_id": "job-base-0001", "task_id": "task-base",
+                                             "operation": "build_deploy", "status": "queued"}
+        try:
+            self.assertIn("waiting_on_base", self.broker._stack_hold({"job_id": "job-top-0003", "task_id": "task-top"}))
+            self.assertEqual(sent, [])
+            self.assertIsNotNone(self.broker._stack_waiting({"job_id": "job-top-0003", "task_id": "task-top"}))
+        finally:
+            del self.broker.jobs["job-base-0001"]
+
+    def test_another_release_keeps_the_base_work_in_a_stacked_draft(self):
+        self.stacked()
+        self.edit("task-top", "top-edit-1", path=OTHER)
+        self.notes()
+        self.broker._remerge_open_drafts({"job_id": "job-c-0001", "changed_paths": ["v3/" + OTHER]},
+                                         {"task_id": "task-c"}, self.broker._current_release_blob())
+        self.assertEqual(self.read("task-top", PAGE), "base-edit-1\n")
+        self.assertEqual(self.read("task-top", OTHER), "top-edit-1\n")
+
+    def test_plain_rebase_of_a_stacked_draft_is_refitted_onto_the_base(self):
+        self.stacked()
+        self.edit("task-top", "top-edit-1", path=OTHER)
+        top = self.item("task-top")
+        with self.broker.lock:
+            self.assertEqual(self.broker.rebase_draft(top)["status"], "rebased")
+        self.assertNotEqual(self.read("task-top", PAGE), "base-edit-1\n")
+        self.notes()
+        self.broker.stack_upkeep()
+        self.assertEqual(self.read("task-top", PAGE), "base-edit-1\n")
+        self.assertEqual(self.read("task-top", OTHER), "top-edit-1\n")
+        self.assertEqual(top["stacked_on"], "task-base")
+
+    def test_refit_keeps_the_base_live_file_edits(self):
+        # docs/*.md are live files: the published checkout's copies must not replace the base task's (audit finding 3).
+        self.runner.blob = fixtures.context(extra={"v3/live-files.json": json.dumps({"version": 1, "files": ["docs/*.md"]})})
+        self.begin("task-base")
+        self.edit("task-base", "base-doc-1", path="docs/stacking-fixture.md")
+        self.begin("task-top", on="task-base")
+        self.edit("task-top", "top-edit-1", path=OTHER)
+        self.notes()
+        self.edit("task-base", "base-edit-2", path=THIRD)
+        self.broker.stack_upkeep()
+        self.assertEqual(self.read("task-top", THIRD), "base-edit-2\n")
+        self.assertEqual(self.read("task-top", "docs/stacking-fixture.md"), "base-doc-1\n")
+        self.assertEqual(self.read("task-top", OTHER), "top-edit-1\n")
+
+    def test_no_hold_once_the_base_released(self):
+        self.stacked()
+        self.item("task-base")["status"] = "complete"
+        self.assertIsNone(self.broker._stack_hold({"job_id": "job-top-0002", "task_id": "task-top"}))
+        sent = self.notes()
+        self.broker.stack_upkeep()
+        self.assertNotIn("stacked_on", self.item("task-top"))
+        self.assertIn("released", sent[0][1])
+
+    def test_stack_alone_on_an_unstacked_task(self):
+        self.begin("task-plain")
+        self.assertIsNone(self.call("build_work", {"action": "stack_alone", "task_id": "task-plain"})["stacked_on"])
+
+
+if __name__ == "__main__":
+    unittest.main()
