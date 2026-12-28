@@ -2,6 +2,7 @@
 status: spec
 summary: Browser Extension builds, linking and app sites, icons, renaming, and submitting to the Chrome and Firefox stores
 covers: crates/modules/browser/src/own.rs, web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html, web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/read.test.mjs
+---
 
 # Browser Extension
 
