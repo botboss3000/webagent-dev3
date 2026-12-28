@@ -129,7 +129,11 @@ DISPUTE_RESULTS = ("stands", "withdrawn", "unproven", "user decides")
 SETTLED_FINDINGS = ("withdrawn", "unproven", "allowed")
 GRAVE_HARMS = ("security", "data loss")
 # The status of a passed audit's small remark on a docs page; it holds nothing, the app files it as an issue.
-DOCS_REMARK = "docs remark"
+DOCS_REMARK = "docs remark"  # findings numbered before docs_follow_ups had a table of its own
+DOCS_CHECK_SECONDS = 600  # a docs check not done by then was lost in a restart; the remarks are filed without it
+DOCS_FOLLOW_UP_NEXT = ("Correct these pages now in one docs-only release: a new task, or a task of yours that is still open and "
+                       "edits them. Then close each issue with that commit; when a page is right as it is, close its issue "
+                       "and say why. Nothing waits for this.")
 DISPUTE_HOLD = "the build auditor is checking a disputed finding; deployment held"
 SENT_BACK = "pre-build audit asked for changes. "
 FOLLOW_UPS = "pre-build audit passed with follow-ups that do not hold the release:"
@@ -514,6 +518,9 @@ class AuditStore:
         self.db.executescript(SCHEMA)
         # Which questions and verdicts were already posted on a local operator task's blocker board.
         self.db.execute("CREATE TABLE IF NOT EXISTS operator_notices(key TEXT PRIMARY KEY, posted_at REAL NOT NULL)")
+        self.db.execute("CREATE TABLE IF NOT EXISTS docs_follow_ups(audit_id TEXT NOT NULL, page TEXT NOT NULL, "
+                        "remarks TEXT NOT NULL, issue_entry INTEGER, created_at REAL NOT NULL, PRIMARY KEY(audit_id,page))")
+        self.db.execute("CREATE TABLE IF NOT EXISTS docs_names(page TEXT NOT NULL, name TEXT NOT NULL, PRIMARY KEY(page,name))")
         # Each time the audits stopped holding releases (check_pause), and why.
         self.db.execute("CREATE TABLE IF NOT EXISTS audit_pauses(at REAL NOT NULL, reason TEXT NOT NULL)")
         # Added after the first release: the inputs digest the pre-build auditor was given.
@@ -1014,19 +1021,72 @@ class AuditStore:
         return self.snapshot(audit_id)
 
     def _keep_docs_remarks(self, audit_id):
-        """Number the live release's small remarks on docs pages, so pending_feedback files each as an issue: the
-        builder may leave a remark that held nothing, and the page would stay wrong unnoticed."""
-        last = self.db.execute("SELECT id,findings FROM verdicts WHERE audit_id=? AND stage='pre' "
+        """Keep the live release's small remarks on docs pages, one row per page, so pending_feedback files them as
+        issues: the builder may leave a remark that held nothing, and the page would stay wrong unnoticed."""
+        last = self.db.execute("SELECT findings FROM verdicts WHERE audit_id=? AND stage='pre' "
                                "ORDER BY created_at DESC,rowid DESC LIMIT 1", (audit_id,)).fetchone()
-        if last is None:
-            return
-        number = self.db.execute("SELECT COALESCE(MAX(number),0) FROM audit_findings WHERE audit_id=?",
-                                 (audit_id,)).fetchone()[0]
-        for position, item in enumerate(json.loads(last["findings"])):
-            if _unmet(item) and _harmless(item) and _docs_page(item["required_change"]):
-                number += 1
-                self.db.execute("INSERT INTO audit_findings(audit_id,number,verdict_id,position,status) "
-                                "VALUES(?,?,?,?,?)", (audit_id, number, last["id"], position, DOCS_REMARK))
+        for item in json.loads(last["findings"]) if last is not None else ():
+            page = _docs_page(item["required_change"]) if _unmet(item) and _harmless(item) else None
+            if page:
+                self._add_docs_remark(audit_id, page, item["required_change"], item.get("evidence") or "")
+
+    def _add_docs_remark(self, audit_id, page, change, evidence):
+        row = self.db.execute("SELECT remarks FROM docs_follow_ups WHERE audit_id=? AND page=?", (audit_id, page)).fetchone()
+        remarks = (json.loads(row["remarks"]) if row else []) + [{"change": change, "evidence": evidence}]
+        self.db.execute("INSERT INTO docs_follow_ups(audit_id,page,remarks,created_at) VALUES(?,?,?,?) "
+                        "ON CONFLICT(audit_id,page) DO UPDATE SET remarks=excluded.remarks",
+                        (audit_id, page, json.dumps(remarks), _now()))
+
+    def docs_checked(self, audit_id, found):
+        """Add what the broker's own check found on a live release's docs pages ({page: {names, size}}) and let its
+        issues be filed. A name is reported once per page, ever: closing the issue settles it."""
+        with self.db:
+            if self.db.execute("SELECT 1 FROM operator_notices WHERE key=?", ("docs-check:" + audit_id,)).fetchone():
+                return  # filed already, or checked before
+            for page, item in sorted(found.items()):
+                names = [name for name in item.get("names") or () if self.db.execute(
+                    "INSERT OR IGNORE INTO docs_names(page,name) VALUES(?,?)", (page, name)).rowcount]
+                if names:
+                    self._add_docs_remark(audit_id, page, "In " + page + ", check the text about these names, which no source "
+                                          "file has any more, and correct or remove what is outdated: " + ", ".join("`" + name + "`" for name in names) + ".",
+                                          "The broker searched the source for these names and found none. An example, or a "
+                                          "name of another product, is no fault.")
+                if item.get("size"):
+                    self._add_docs_remark(audit_id, page, item["size"], "")
+            self.db.execute("INSERT INTO operator_notices(key,posted_at) VALUES(?,?)", ("docs-check:" + audit_id, _now()))
+
+    def _docs_ready(self, audit_id, created_at):
+        """Whether an audit's docs remarks are complete: its docs check ended, or a restart lost it."""
+        return self.operator_notice_posted("docs-check:" + audit_id) or _now() - created_at > DOCS_CHECK_SECONDS
+
+    def docs_follow_ups(self, audit_id):
+        """The docs corrections a live release left, for its builder: {state: checking, filing, filed or none, text}."""
+        rows = self.db.execute("SELECT * FROM docs_follow_ups WHERE audit_id=? ORDER BY page", (audit_id,)).fetchall()
+        audit = self._audit(audit_id)
+        if audit["state"] not in ("complete", "postbuilding"):
+            return {"state": "none", "text": ""}
+        if not self._docs_ready(audit_id, audit["updated_at"]):
+            return {"state": "checking", "text": ""}
+        if not rows:
+            return {"state": "none", "text": ""}
+        if any(row["issue_entry"] is None for row in rows):
+            return {"state": "filing", "text": ""}
+        lines = ["- issue #%d, %s: %s" % (row["issue_entry"], row["page"], " ".join(
+            _clip(" ".join(item["change"].split()), 600) for item in json.loads(row["remarks"]))) for row in rows]
+        return {"state": "filed", "text": "\n".join([
+            "Your release of task " + str(audit["task_id"]) + " is live. These small docs corrections were filed as issues:",
+            *lines, DOCS_FOLLOW_UP_NEXT])}
+
+    def undelivered_docs_notes(self):
+        """(audit id, task id, chat, text) of each live release whose docs issues its builder has not been told about."""
+        notes = []
+        for row in self.db.execute(
+                "SELECT DISTINCT d.audit_id,a.task_id,a.session_id FROM docs_follow_ups d JOIN audits a ON a.id=d.audit_id "
+                "WHERE NOT EXISTS (SELECT 1 FROM operator_notices n WHERE n.key='docs-note:' || d.audit_id)").fetchall():
+            found = self.docs_follow_ups(row["audit_id"])
+            if found["state"] == "filed":
+                notes.append((row["audit_id"], row["task_id"], row["session_id"], found["text"]))
+        return notes
 
     def late_brief(self, audit_id, message):
         """Store the brief of a waiting late audit; an empty one (unreadable draft) means it is never audited."""
@@ -2851,11 +2911,11 @@ class AuditStore:
             pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + str(row["number"]),
                             "labels": [FEEDBACK_LABEL], "issue_request": _late_issue(row)})
         for row in self.db.execute(
-                "SELECT f.audit_id,f.number,f.position,v.findings,a.task_id,a.job_id FROM audit_findings f JOIN verdicts v "
-                "ON v.id=f.verdict_id JOIN audits a ON a.id=f.audit_id WHERE f.status=? AND f.issue_entry IS NULL "
-                "ORDER BY v.created_at,f.number", (DOCS_REMARK,)).fetchall():
-            pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + str(row["number"]),
-                            "labels": [FEEDBACK_LABEL], "issue_request": _docs_issue(row)})
+                "SELECT d.*,a.task_id,a.job_id FROM docs_follow_ups d JOIN audits a ON a.id=d.audit_id "
+                "WHERE d.issue_entry IS NULL ORDER BY d.created_at,d.page").fetchall():
+            if self._docs_ready(row["audit_id"], row["created_at"]):
+                pending.append({"feedback_id": None, "occurrence_id": row["audit_id"] + "#" + row["page"],
+                                "labels": [FEEDBACK_LABEL], "issue_request": _docs_issue(row)})
         return pending
 
     def _feedback_text(self, feedback_id, cause, area):
@@ -2878,6 +2938,16 @@ class AuditStore:
         on its first filing and mark the occurrence delivered. A numbered finding (AUDIT#NUMBER) keeps its entry."""
         if not isinstance(issue_entry, int) or isinstance(issue_entry, bool) or issue_entry < 1:
             raise AuditError("issue_entry must be a positive tracker entry number")
+        page = re.match(r"^(aud-[0-9a-f]+)#(docs/.+)$", occurrence_id) if isinstance(occurrence_id, str) else None
+        if page:
+            with self.db:
+                self.db.execute("UPDATE docs_follow_ups SET issue_entry=COALESCE(issue_entry,?) WHERE audit_id=? AND page=?",
+                                (issue_entry, *page.groups()))
+            stored = self.db.execute("SELECT issue_entry FROM docs_follow_ups WHERE audit_id=? AND page=?",
+                                     page.groups()).fetchone()
+            if stored is None:
+                raise AuditError("unknown audit feedback occurrence")
+            return {"id": occurrence_id, "issue_entry": stored[0]}
         late = re.match(r"^(aud-[0-9a-f]+)#([1-9][0-9]*)$", occurrence_id) if isinstance(occurrence_id, str) else None
         if late:
             key = (late.group(1), int(late.group(2)))
@@ -2909,6 +2979,10 @@ class AuditStore:
                 raise AuditError("unknown post-build verdict")
             # verdict_deliveries refers to verdicts, so an answer is remembered as a notice.
             self.record_operator_notice("card-note:" + verdict_id)
+            return {"id": verdict_id, "delivered": True}
+        if isinstance(verdict_id, str) and verdict_id.startswith("docs-aud-"):  # the note about a release's docs issues
+            self._audit(verdict_id.removeprefix("docs-"))
+            self.record_operator_notice("docs-note:" + verdict_id.removeprefix("docs-"))
             return {"id": verdict_id, "delivered": True}
         row = self._row("verdicts", "id", verdict_id)
         if row is None or row["stage"] not in ("pre", "dispute"):  # builder_notes only; post and second are retired
@@ -3888,18 +3962,18 @@ def _docs_page(change):
 
 
 def _docs_issue(row):
-    """The tracker request for one small docs remark of a passed audit, each field inside the tracker's byte limits."""
-    item = json.loads(row["findings"])[row["position"]]
-    key, change = row["audit_id"] + "#" + str(row["number"]), item["required_change"]
-    job, page = str(row["job_id"] or ""), _docs_page(change)
-    tail = "\nAudit " + key + ", release job " + job + ". If the page is right by now, close the entry and say so."
+    """The tracker request for one page's docs remarks of a live release, each field inside the tracker's byte limits.
+    The signature names the page, so a page has one open issue and later remarks are added to it."""
+    remarks, page, job = json.loads(row["remarks"]), row["page"], str(row["job_id"] or "")
+    tail = "\nAudit " + row["audit_id"] + ", release job " + job + ". If the page is right by now, close the entry and say so."
+    evidence = "\n".join("- " + item["evidence"] for item in remarks if item["evidence"])
     return {
         "action": "submit", "kind": "bug", "feature": "docs", "priority": "low",
-        "title": _cut_bytes(page + ": " + " ".join(change.split()), 200),
-        "symptom": _cut_bytes("The pre-build audit passed task " + str(row["task_id"]) + " with a remark on this page, and "
-                              "the release went live with it.\nWhat must change: " + change, 8000),
-        "evidence": _cut_bytes(item.get("evidence") or "", 8000 - len(tail.encode())) + tail,
-        "error_signature": "docs-remark:" + key,
+        "title": _cut_bytes("Docs page needs a correction: " + page, 200),
+        "symptom": _cut_bytes("Task " + str(row["task_id"]) + " went live with these remarks on the page, none of which held "
+                              "it.\nWhat must change:\n" + "\n".join("- " + item["change"] for item in remarks), 8000),
+        "evidence": _cut_bytes(evidence, 8000 - len(tail.encode())) + tail,
+        "error_signature": "docs-page:" + page,
     }
 
 

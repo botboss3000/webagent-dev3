@@ -2133,6 +2133,9 @@ ones while an auditor is assigned. They have no app chat, so `buildctl audit TAS
 - **A question or a failing post-build verdict** is posted once on the task's blocker board. Ask the user, then
   send their answer: `--answer CARD --choice "..."` or `--text "..."`. Never answer for them.
 - **After a release that nobody judged, or that passed with follow-ups**, the board says so once. A late audit of a release nobody judged posts nothing on the board; a proven fault becomes an issue-tracker entry and a Steward problem.
+- **After the release:** `docs_follow_ups` in the same output lists small docs corrections with their issue numbers
+  (`state: filed`, usually within a minute). Correct those pages in a docs-only release, then close the issues:
+  `docs/build-audit.md` "Small docs corrections".
 - `--wait` (run it in the background) exits 0 complete, 1 sent back or stopped, 2 undecided at the timeout,
   3 a question for the user, 5 the audit no longer holds the release (finish again unchanged). A broker that is silent or restarting is asked again
   until the timeout and never gives 1. Without options the command prints state and findings.

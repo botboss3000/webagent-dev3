@@ -550,11 +550,23 @@ entry with `feedback_filed`, which links the record (`link_feedback`) on its fir
 filing and marks the occurrence delivered (table `feedback_deliveries`). A filing that
 fails stays pending and is retried on the next poll.
 
-**Small docs remarks.** A passed audit may leave a remark that a docs page needs a correction. It holds nothing, so when
-the release goes live the broker numbers each such remark of the audit's last pre-build verdict (`_keep_docs_remarks`,
-status `docs remark`) and `pending_feedback` returns it as one low-priority issue of the feature `docs` (signature
-`docs-remark:AUDIT#N`), filed once like a late audit's fault. A remark counts when the first file its required change
-names is a page under `docs/` (`_docs_page`); a change that starts with code stays with the builder only.
+**Small docs corrections.** What a live release leaves to correct on docs pages is filed as issues and told to its
+builder. It never holds a release. Three sources, kept per audit and page in `docs_follow_ups`:
+
+- The auditor's remarks: harmless findings of the last pre-build verdict whose required change first names a page under
+  `docs/` (`_keep_docs_remarks`, `_docs_page`). A change that starts with code stays with the builder only.
+- Outdated names: once the release is live, the broker reads the pages it changed and the pages whose `covers` match its
+  files, and lists the files and identifiers in backquotes that no source file has any more (`docs_index.outdated_names`).
+  It skips planned pages and sections, and paragraphs that say a name is gone. Each name is reported once per page, ever
+  (`docs_names`), so closing the issue settles a false alarm.
+- Size: a page the release took past 30 KB, or made at least 1 KB longer when it was already past
+  (`docs_index.size_advice`), with advice to shorten it or split it by topic.
+
+The check runs in its own thread (`_docs_check` in `host.py`); a check lost in a restart holds the issues back for 10
+minutes at most. `pending_feedback` then returns one low-priority issue per page (feature `docs`, signature
+`docs-page:PAGE`). When every issue of the release has its number, an in-app builder gets them once in its chat, with the
+request to correct the pages in a docs-only release (8.4b, id `docs-aud-…`). A local operator reads the same text in
+`buildctl audit TASK`, field `docs_follow_ups`: `state` is `checking`, `filing`, `filed` or `none`.
 
 Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wiring.py`
 (`pending` feedback and `feedback_filed`), `tests/test_docs_remarks.py`.
@@ -562,7 +574,7 @@ Tests: `tests/test_build_audit.py` (`FeedbackTests`), `tests/test_build_audit_wi
 ### 8.4b Send-backs and dispute results in the builder chat — Current
 
 The broker's `pending` page lists `builder_notes`: one entry for a send-back or a dispute
-result (id `ver-…`) and for an answered question about a finding (id `card-…`), each with its
+result (id `ver-…`), for an answered question about a finding (id `card-…`) and for a live release's docs issues (id `docs-aud-…`), each with its
 complete text. The app watcher (`deliver_builder_note` in `audit_watch.rs`) sends it into the
 builder chat as its owner, marked `[From the build auditor, not the user.` (`AUDITOR_NOTE` in
 `crates/modules/chat/src/lib.rs`), with message id `audit-note-<id>`, then acknowledges it with
@@ -690,7 +702,7 @@ The brief's "Docs that describe the changed code" (`docs_section`) names up to 1
 
 ## Docs check before a release
 
-The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up, filed as an issue once the release is live (8.4 "Small docs remarks"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs".
+The pre-build auditor also checks the docs, so a page is corrected in the release that makes it wrong. It compares the pages the brief lists, and any doc edit, with the finished code. A page the change makes false, and a new back-end area no page describes, hold the release like any proven harm; an incomplete page or an older fault becomes a follow-up, filed as an issue once the release is live (8.4 "Small docs corrections"). No other agent reviews the docs. The rules are in the `prebuild_audit` skill, "Checking the docs".
 
 Limits: a page without `covers` is not named, so the auditor only finds it by searching. A builder who releases a doc separately, or leaves a page alone that seems to need an edit, says so in a recorded decision or the evidence. A late audit gets the same list but reports only proven harm.
 

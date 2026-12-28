@@ -2940,6 +2940,34 @@ class DisputeHostTests(unittest.TestCase):
     def pending(self):
         return host.Broker.audit_request(self.broker, {}, {"action": "pending"}, ADMIN, "ws")
 
+    def test_a_live_releases_docs_corrections_reach_its_builder(self):
+        audit_id = self.item["audit_id"]
+        self.store.db.execute("UPDATE audits SET state='complete' WHERE id=?", (audit_id,))
+        self.store.db.execute("INSERT INTO verdict_deliveries(verdict_id,delivered_at) SELECT id,0 FROM verdicts")
+        page, draft = "docs/a.md", [("v3/docs/a.md", "x", "x" * 40_000)]
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(host, "SOURCE", Path(folder)), \
+                mock.patch.object(self.broker, "_audit_read_draft", lambda _item: ("chg", draft), create=True):
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            (Path(folder) / "docs").mkdir()
+            (Path(folder) / page).write_text("`gone_name` does it")
+            host.Broker._docs_check(self.broker, {"audit_id": audit_id, "changed_paths": ["v3/docs/a.md", "v3/docs/index.md"]})
+        (filed,) = [item for item in self.pending()["feedback"] if item["occurrence_id"].endswith(page)]
+        self.assertIn("`gone_name`", filed["issue_request"]["symptom"])
+        self.assertIn("from 0 to 40 KB", filed["issue_request"]["symptom"])
+        host.Broker.audit_request(self.broker, {}, {"action": "feedback_filed", "occurrence_id": filed["occurrence_id"],
+                                                    "issue_entry": 41}, ADMIN, "ws")
+        (note,) = self.pending()["builder_notes"]
+        self.assertEqual((note["id"], note["user_id"], note["session_id"]), ("docs-" + audit_id, "builder", "ws"))
+        self.assertIn("issue #41, docs/a.md", note["text"])
+        host.Broker.audit_request(self.broker, {}, {"action": "verdict_delivered", "verdict_id": note["id"]}, ADMIN, "ws")
+        self.assertEqual(self.pending()["builder_notes"], [])
+        # A local session reads them in its audit view, never in the app's list.
+        self.store.db.execute("DELETE FROM operator_notices WHERE key LIKE 'docs-note:%'")
+        self.item["user_id"] = "t480"
+        self.assertEqual(self.pending()["builder_notes"], [])
+        self.assertEqual(host.Broker._audit_operator_view(self.broker, self.item)["docs_follow_ups"],
+                         {"state": "filed", "text": note["text"]})
+
     def test_builder_notes_reach_the_right_place(self):
         posts = []
         self.broker.scheduler = types.SimpleNamespace(board=types.SimpleNamespace(call=posts.append))

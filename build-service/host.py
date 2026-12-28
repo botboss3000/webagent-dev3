@@ -18133,6 +18133,14 @@ class Broker:
                 continue
             notes.append({"id": note["id"], "audit_id": audit_id, "session_id": note["session_id"],
                           "user_id": owners.get(audit_id) or item.get("user_id"), "text": text})
+        for audit_id, task_id, session_id, text in self.audit.undelivered_docs_notes():
+            item = next((i for i in self.work.values() if i.get("task_id") == task_id), None)
+            if item is None or not session_id or item.get("user_id") in scheduler_module.LOCAL_OPERATORS:
+                # A local session reads them in buildctl audit: its task has ended, so its board has no reader.
+                self.audit.verdict_delivered("docs-" + audit_id)
+                continue
+            notes.append({"id": "docs-" + audit_id, "audit_id": audit_id, "session_id": session_id,
+                          "user_id": item.get("user_id"), "text": text})
         return notes
 
     def _audit_dispute_request(self, name, args, trusted, workspace):
@@ -18720,8 +18728,32 @@ class Broker:
                 # The brief reads the draft and its diff, seconds of files: never under the broker lock (12-24, a diff
                 # read froze the broker for 22 s). Until it is written the late audit is not handed out.
                 self._audit_thread("late-audit-brief", self._late_audit_brief, dict(job))
+            self._audit_thread("docs-check", self._docs_check, dict(job))
         except Exception as error:
             broker_log("audit deploy record failed: " + type(error).__name__)
+
+    def _docs_check(self, job):
+        """Look for outdated names and oversized pages among the docs a live release changed or that cover its files
+        (docs/build-audit.md "Small docs corrections"). Reads files, so never under the broker lock."""
+        found = {}
+        try:
+            paths = [p.removeprefix("v3/") for p in job.get("changed_paths") or ()]
+            pages = set(audit_sibling().docs_covering(paths, SOURCE / "docs"))
+            changed = {p for p in paths if p.startswith("docs/") and p.endswith(".md") and "v3/" + p != docs_index.INDEX_PATH}
+            for page, names in docs_index.outdated_names(SOURCE, pages | changed).items():
+                found.setdefault(page, {})["names"] = names
+            if changed:
+                with self.lock:
+                    item = dict(next((i for i in self.work.values() if i.get("audit_id") == job["audit_id"]), None) or {})
+                for name, before, after in self._audit_read_draft(item)[1]:
+                    page = name.removeprefix("v3/")
+                    advice = docs_index.size_advice(page, before, after) if page in changed else None
+                    if advice:
+                        found.setdefault(page, {})["size"] = advice
+        except Exception as error:  # noqa: BLE001 - advice only; the release is live
+            broker_log("docs check failed: " + type(error).__name__)
+        with self.lock:
+            self.audit.docs_checked(job["audit_id"], found)
 
     def _late_audit_wanted(self, job):
         """{agent_id, message} for mark_deployed when this release goes live without a pre-build verdict, the message a
@@ -19140,7 +19172,8 @@ class Broker:
                 "findings": [{"number": f["number"], "status": f["status"], "criterion": f["criterion"],
                               "harm": f["harm"], "text": f["text"] + " Required change: " + f["change"]}
                              for f in (self.audit.send_back(audit_id) or {"findings": []})["findings"]],
-                "finish_again": self._audit_finish_again(audit_id), "late_audit": snap["late_audit"]}
+                "finish_again": self._audit_finish_again(audit_id), "late_audit": snap["late_audit"],
+                "docs_follow_ups": self.audit.docs_follow_ups(audit_id)}
 
     def _extend_park(self, args, trusted, workspace):
         """Give a parked release five more minutes before it expires, within the longest parking allowed."""

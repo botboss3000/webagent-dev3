@@ -1,5 +1,6 @@
 """Tests for the docs pages an audit is told about, and the small docs remarks filed as issues."""
 import importlib.util
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -19,7 +20,7 @@ def _load(name):
         sys.path.remove(str(SERVICE))
 
 
-AUDIT = _load("audit")
+AUDIT, INDEX = _load("audit"), _load("docs_index")
 
 
 def remark(change):
@@ -78,21 +79,58 @@ class DocsRemarkTests(unittest.TestCase):
     def filed(self):
         return [item for item in self.store.pending_feedback() if item["feedback_id"] is None]
 
-    def test_a_remark_is_filed_once_and_only_after_the_release(self):
+    def test_remarks_wait_for_the_docs_check_and_become_one_issue_per_page(self):
         aid = self.released([remark("In docs/a.md, name the limit"), remark("Rename x in src/a.rs"),
-                             remark("In docs/b.md, " + "é" * 5000)])
+                             remark("In docs/a.md, say minutes"), remark("In docs/b.md, " + "\u00e9" * 5000)])
+        self.assertEqual(self.filed(), [])
+        self.assertEqual(self.store.docs_follow_ups(aid)["state"], "checking")
+        self.store.docs_checked(aid, {"docs/a.md": {"names": ["old_name"], "size": "In docs/a.md, split it"}})
         first, second = self.filed()
         request = first["issue_request"]
-        self.assertEqual((request["feature"], request["priority"], request["kind"]), ("docs", "low", "bug"))
-        self.assertEqual(request["title"], "docs/a.md: In docs/a.md, name the limit")
-        self.assertIn("task-1", request["symptom"])
+        self.assertEqual((request["feature"], request["priority"], request["kind"], request["error_signature"]),
+                         ("docs", "low", "bug", "docs-page:docs/a.md"))
+        for text in ("task-1", "name the limit", "say minutes", "`old_name`", "split it"):
+            self.assertIn(text, request["symptom"])
         for key, limit in (("title", 200), ("symptom", 8000), ("evidence", 8000)):
             self.assertLessEqual(len(second["issue_request"][key].encode()), limit, key)
         self.store.feedback_filed(first["occurrence_id"], 41)
-        self.assertEqual([item["occurrence_id"] for item in self.filed()], [aid + "#2"])
+        self.assertEqual([item["occurrence_id"] for item in self.filed()], [aid + "#docs/b.md"])
+        self.assertEqual(self.store.docs_follow_ups(aid)["state"], "filing")
+        self.assertEqual(self.store.undelivered_docs_notes(), [])
+
+    def test_the_builder_is_told_once_with_the_issue_numbers(self):
+        aid = self.released([remark("In docs/a.md, name the limit")])
+        self.store.docs_checked(aid, {})
+        self.store.feedback_filed(self.filed()[0]["occurrence_id"], 41)
+        (note,) = self.store.undelivered_docs_notes()
+        self.assertEqual(note[:3], (aid, "task-1", "chat-1"))
+        self.assertIn("issue #41, docs/a.md: In docs/a.md, name the limit", note[3])
+        self.assertEqual(self.store.docs_follow_ups(aid), {"state": "filed", "text": note[3]})
+        self.store.verdict_delivered("docs-" + aid)
+        self.assertEqual(self.store.undelivered_docs_notes(), [])
+        with self.assertRaises(AUDIT.AuditError):
+            self.store.verdict_delivered("docs-aud-0000")
+        with self.assertRaises(AUDIT.AuditError):
+            self.store.feedback_filed(aid + "#docs/none.md", 3)
+
+    def test_an_outdated_name_is_reported_once_per_page(self):
+        found = {"docs/a.md": {"names": ["old_name"]}}
+        other = [remark("Rename x in src/a.rs")]
+        self.store.docs_checked(self.released(other), found)
+        self.assertEqual(len(self.filed()), 1)
+        self.store.docs_checked(self.released(other), found)
+        self.assertEqual(len(self.filed()), 1)
+
+    def test_a_check_lost_in_a_restart_holds_the_remarks_back_only_for_a_while(self):
+        aid = self.released([remark("In docs/a.md, name the limit")])
+        with self.store.db:
+            self.store.db.execute("UPDATE docs_follow_ups SET created_at=created_at-?", (AUDIT.DOCS_CHECK_SECONDS + 1,))
+            self.store.db.execute("UPDATE audits SET updated_at=updated_at-?", (AUDIT.DOCS_CHECK_SECONDS + 1,))
+        self.assertEqual(len(self.filed()), 1)
+        self.assertEqual(self.store.docs_follow_ups(aid)["state"], "filing")
 
     def test_a_remark_never_counts_as_a_finding_that_held_the_release(self):
-        aid = self.released([remark("In docs/a.md, name the limit")])
+        self.store.docs_checked(self.released([remark("In docs/a.md, name the limit")]), {})
         self.assertEqual(len(self.filed()), 1)
         self.assertEqual(self.store.metrics(30)["pipeline"]["blocking_findings"], 0)
 
@@ -107,13 +145,40 @@ class DocsRemarkTests(unittest.TestCase):
             self.store.db.execute("UPDATE audit_findings SET status='withdrawn' WHERE audit_id=?", (aid,))
             self.store.db.execute("UPDATE audits SET state='prebuild_passed' WHERE id=?", (aid,))
         self.store.mark_deployed(aid, "job-12345678")
+        self.store.docs_checked(aid, {})
         sent = self.store.send_back(aid)
         self.assertEqual(([f["number"] for f in sent["findings"]], len(sent["follow_ups"])), ([1], 1))
-        self.assertEqual([item["occurrence_id"] for item in self.filed()], [aid + "#2"])
+        self.assertEqual([item["occurrence_id"] for item in self.filed()], [aid + "#docs/a.md"])
 
     def test_a_pass_without_docs_remarks_files_nothing(self):
-        self.released([remark("Rename x in src/a.rs")])
+        aid = self.released([remark("Rename x in src/a.rs")])
+        self.store.docs_checked(aid, {})
         self.assertEqual(self.filed(), [])
+        self.assertEqual(self.store.docs_follow_ups(aid)["state"], "none")
+
+
+class PageAdviceTests(unittest.TestCase):
+    def test_only_a_release_that_makes_a_page_too_large_is_told(self):
+        guide = INDEX.SIZE_GUIDE_BYTES
+        for before, after, told in ((guide - 5, guide + 5, True), (0, guide + 5, True), (guide - 9, guide, False),
+                                    (guide + 5, guide + 5 + INDEX.SIZE_GROWTH_BYTES, True), (guide + 5, guide + 50, False),
+                                    (guide * 3, guide * 2, False)):
+            self.assertEqual(INDEX.size_advice("docs/a.md", "x" * before, "x" * after) is not None, told, (before, after))
+
+    def test_names_no_source_file_has_are_found(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for name, text in (("crates/a/src/kept.rs", "fn kept_name() {}"), ("src/big.rs", "struct KeptType;"),
+                               ("docs/other.md", "gone_name"), ("docs/planned.md", "---\nstatus: planned\n---\n`gone_name`"),
+                               ("docs/a.md", "---\nstatus: living\n---\n# A\n`kept_name()`, `x::KeptType`, `src/kept.rs`, "
+                                "`crates/a/`, `kept.rs`, `plain`, `gone_name`, `src/gone.rs`, `gone.js`\n\n"
+                                "`old_thing` was removed.\n\n```\n`in_code`\n```\n\n## Later (Planned)\n\n`new_thing`\n\n"
+                                "## Limits\n\n`gone_limit`\n")):
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            subprocess.run(["git", "init", "-q", folder], check=True)
+            found = INDEX.outdated_names(root, ["docs/a.md", "docs/planned.md", "docs/missing.md"])
+        self.assertEqual(found, {"docs/a.md": ["gone.js", "src/gone.rs", "gone_limit", "gone_name"]})
 
 
 class RetiredTimerTests(unittest.TestCase):
