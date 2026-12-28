@@ -6,18 +6,23 @@
 // what a call adds on top of the request: the output reservation (draggable) and the fixed
 // safety margin; then, up to the ceiling, the room the conversation can still grow into while the
 // background summary is written. Each region opens its settings and a one-line tooltip. The merge threshold, verbatim tail and summary trigger are shares of it, so one bar holds for every
-// model whose own limit reaches the ceiling. A model with a lower limit gets a notice: on it the
-// ceiling drops to its limit and the shares are taken of that. Markers: summary blocks (merge
-// threshold), verbatim tail, summary trigger and output reservation; the ceiling is the bar's end. Picking a marker
+// model whose own limit reaches the ceiling. On a model with a lower limit the
+// ceiling drops to its limit and the shares are taken of that; exceptions(id) says so, and the models
+// table shows it at that model's name, as it does problems(id), what would stop a publish. While
+// there are any, a green arrow at a marker says which way moving it helps, and the note's Resolve button makes the
+// smallest such moves (plan). Markers: verbatim tail, summary trigger and output
+// reservation, labelled above the bar; summary blocks (merge threshold), labelled below it on one line
+// with the ceiling, which is the bar's end. Picking a marker
 // opens its settings under the bar; at rest only the bar shows. A drag or a field edits a local
 // copy at once and saves the whole draft shortly after (draft.save).
-// API: mountCompactionCard(host, draft, {canManage}) → {refresh, tint, flush, select}.
+// API: mountCompactionCard(host, draft, {canManage, onExceptions, onRows}) → {refresh, tint, flush, select, exceptions, problems}.
+// onExceptions() is called whenever they may have changed, during a drag too; onRows() after Resolve changed a model's own trigger.
 //
 // The rules are the server's (`webagent_models::compaction::limits` and `Config::tail` /
 // `merge_threshold`): a model's ceiling is its row's, else its automatic limit, held at the agent's, its output the
 // agent's held at its maximum, its trigger a share of its ceiling stopped at its fold point,
 // and the tail and merge threshold shares of its ceiling with a token floor and no cap. This
-// card repeats them only to draw the bar and its notices; the draft view's limits are the
+// card repeats them only to draw the bar and say what differs on a model; the draft view's limits are the
 // record.
 
 import { tipAnchor } from '../../../components/tooltip/tooltip.js';
@@ -31,7 +36,7 @@ const FALLBACK = {trigger_percent: 60, tail_percent: 15, tail_floor_tokens: 8000
   ceiling_tokens: 400000, output_tokens: 64000};
 const KEEP_DEFAULT = {enabled: false, limit_minutes: 240, completed: true, needs_input: true, stopped: false, error: false};
 const SAVE_DELAY = 350;
-const LANE = 26, BAR_H = 26;
+const LANE = 26, BAR_H = 26, KNOB = 9;   // KNOB: from a marker's middle to clear of its knob
 
 const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const fmt = (n) => Math.round(n).toLocaleString();
@@ -48,7 +53,7 @@ function attachStyles() {
 }
 
 /** The slider Context compaction card. `draft` is the adapter's draft actions. */
-export function mountCompactionCard(host, draft, {canManage}) {
+export function mountCompactionCard(host, draft, {canManage, onExceptions = null, onRows = null}) {
   attachStyles();
   const disabled = !canManage;
   const el = h('section', 'mcs');
@@ -70,13 +75,31 @@ export function mountCompactionCard(host, draft, {canManage}) {
   // The room kept for a new summary: a larger block maximum with no reserve of its own raises it.
   const reserve = () => local.summary_reserve_tokens ?? Math.min(20480, Math.max(defaults().summary_reserve_tokens, local.max_summary_tokens ?? 0));
   const fixed = () => view().fixed_tokens || 0;
-  const rows = () => view().draft?.roster?.compaction || {};
+  // A model's own trigger that Resolve sets, by entry id, until it is saved.
+  let ownTriggers = {};
+  const rows = () => {
+    const saved = view().draft?.roster?.compaction || {}, next = {...saved};
+    for (const [id, trigger] of Object.entries(ownTriggers)) next[id] = {...saved[id], trigger_tokens: trigger};
+    return next;
+  };
 
   // ---- The agent's ceiling and output, the shares on the bar, and what they come to per model. ----
   const ceilingAll = () => agent('ceiling_tokens');
   // The largest output that still leaves the trigger at or below the fold point.
   const outputMax = () => { const C = ceilingAll(); return Math.max(1024, Math.min(C - 16384, Math.floor(C - C * agent('trigger_percent') / 100 / (FOLD_PERCENT / 100)))); };
   const outputAll = () => clamp(agent('output_tokens'), 1024, Math.max(1024, ceilingAll() - 16384));
+  // Under the trigger must fit the instructions, the summaries up to their merge threshold, the
+  // verbatim tail and one minimum fold. With less, a summary frees too little and the next one is
+  // due right away. The markers stop where that is reached on the bar; `problems` checks each model.
+  const shareTokens = (k) => Math.max(ceilingAll() * agent(k + '_percent') / 100, agent(k + '_floor_tokens'));
+  function shareMax(k) {
+    const C = ceilingAll(), left = C * shares().trigger / 100 - fixed() - shareTokens(k === 'tail' ? 'merge' : 'tail') - agent('min_fold_tokens');
+    return clamp(Math.floor(Math.max(left, agent(k + '_floor_tokens')) / C * 100 + 1e-6), 1, 90);
+  }
+  function triggerMin() {
+    const need = fixed() + shareTokens('merge') + shareTokens('tail') + agent('min_fold_tokens');
+    return clamp(Math.ceil(need / ceilingAll() * 100 - 1e-6), 10, Math.max(10, Math.floor(shares().fold)));
+  }
   function shares() {
     const C = ceilingAll(), O = outputAll(), out = O / C * 100, fold = (100 - out) * FOLD_PERCENT / 100;
     const trigger = Math.min(agent('trigger_percent'), fold);
@@ -114,13 +137,94 @@ export function mountCompactionCard(host, draft, {canManage}) {
   }
   // The publish checks, per model, on the proposed limits.
   function problems(id) {
-    const L = limits(id), n = name(id), out = [];
+    if (!models().includes(id)) return [];
+    const L = limits(id), out = [];
     const floor = L.tail + agent('summary_tokens');
-    if (L.trigger <= floor) out.push(`${n}: the summary trigger (${fmt(L.trigger)}) must be above the verbatim tail plus the summary allowance (${fmt(floor)}).`);
-    else if (L.trigger > L.fold) out.push(`${n}: the summary trigger (${fmt(L.trigger)}) must not be above ${fmt(L.fold)}, where the run stops to fold.`);
+    if (L.trigger <= floor) out.push(`The summary trigger (${fmt(L.trigger)}) must be above the verbatim tail plus the summary allowance (${fmt(floor)}).`);
+    else if (L.trigger > L.fold) out.push(`The summary trigger (${fmt(L.trigger)}) must not be above ${fmt(L.fold)}, where the run stops to fold.`);
     const needed = fixed() + floor + reserve() + L.output;
-    if (needed > L.ceiling) out.push(`${n}: instructions, skills and tools (${fmt(fixed())}) plus the verbatim tail, summary allowance, summary reserve and output reservation need ${fmt(needed)} tokens, more than its ${fmt(L.ceiling)}-token ceiling.`);
+    const filled = fixed() + L.merge + L.tail + agent('min_fold_tokens');
+    if (L.trigger > floor && L.trigger <= L.fold && filled > L.trigger) out.push(`Instructions, skills and tools (${fmt(fixed())}), the merge threshold (${fmt(L.merge)}), the verbatim tail (${fmt(L.tail)}) and the minimum fold (${fmt(agent('min_fold_tokens'))}) need ${fmt(filled)} tokens, more than its summary trigger of ${fmt(L.trigger)}. Lower the tail or the merge threshold, or raise ${L.ownTrigger ? 'the trigger set in this model’s own row' : 'the trigger'}.`);
+    if (needed > L.ceiling) out.push(`Instructions, skills and tools (${fmt(fixed())}) plus the verbatim tail, summary allowance, summary reserve and output reservation need ${fmt(needed)} tokens, more than its ${fmt(L.ceiling)}-token ceiling.`);
     return out;
+  }
+  /** By how many tokens the models miss those checks, all together. A trigger past the fold point is not counted:
+   *  only a model's own trigger gets there, and that is set in its row. */
+  function shortage() {
+    return models().reduce((sum, id) => { const s = lacks(id); return sum + s.trigger + s.ceiling; }, 0);
+  }
+  function lacks(id) {
+    const L = limits(id), floor = L.tail + agent('summary_tokens');
+    return {trigger: Math.max(0, floor + 1 - L.trigger, fixed() + L.merge + L.tail + agent('min_fold_tokens') - L.trigger),
+      ceiling: Math.max(0, fixed() + floor + reserve() + L.output - L.ceiling)};
+  }
+  /** The markers that help when moved, each with the way to move it: -1 left, 1 right. One that can't
+   *  (the trigger, on a model with a trigger of its own) is left out. */
+  function fixes() {
+    const now = shortage(), was = local, out = {};
+    if (!now) return out;
+    for (const [key, def] of Object.entries(MARKERS)) {
+      const {way, to} = def.fix();
+      local = {...was, ...to};
+      if (shortage() < now) out[key] = way;
+      local = was;
+    }
+    return out;
+  }
+
+  /** The smallest moves that make a model fit: {set: agent settings, trigger: its own trigger or null}, or null
+   *  when no such move does. The summaries and the tail shrink together, keeping their proportion; the output
+   *  reservation goes down only for the ceiling's sake or when they can't shrink further, and to no less than 8,000. */
+  function plan(id) {
+    const was = local, triggers = ownTriggers;
+    const step = {
+      merge: () => { local.merge_percent = agent('merge_percent') - 1; return local.merge_percent >= 1; },
+      tail: () => { local.tail_percent = agent('tail_percent') - 1; return local.tail_percent >= 1; },
+      output: () => { local.output_tokens = Math.ceil(limits(id).output / 1000 - 1) * 1000; return local.output_tokens >= 8000; },
+      trigger: () => { local.trigger_percent = agent('trigger_percent') + 1; return local.trigger_percent <= Math.floor(shares().fold); },
+      own: () => {
+        const L = limits(id);
+        if (!L.ownTrigger || L.trigger + lacks(id).trigger > L.fold) return false;
+        ownTriggers = {...ownTriggers, [id]: L.trigger + lacks(id).trigger};
+        return true;
+      },
+    };
+    const total = () => { const s = lacks(id); return s.trigger + s.ceiling; };
+    const helps = (name) => {
+      const before = total(), kept = local, own = ownTriggers;
+      local = {...local};
+      if (step[name]() && total() < before) return true;
+      local = kept; ownTriggers = own;
+      return false;
+    };
+    try {
+      const L = limits(id);
+      if (L.trigger > L.fold) ownTriggers = {...ownTriggers, [id]: L.fold};
+      const merge = agent('merge_percent'), tail = agent('tail_percent');
+      for (let left = 500; total() > 0; left--) {
+        const shrink = agent('tail_percent') / tail > agent('merge_percent') / merge ? ['tail', 'merge'] : ['merge', 'tail'];
+        if (!left || !(lacks(id).ceiling ? ['output', 'tail'] : [...shrink, 'output', 'trigger', 'own']).some(helps)) return null;
+      }
+      if (problems(id).length) return null;
+      const set = Object.fromEntries(['merge_percent', 'tail_percent', 'trigger_percent', 'output_tokens'].filter((k) => !same(local[k], was[k])).map((k) => [k, local[k]]));
+      return {set, trigger: ownTriggers[id] ?? null};
+    } finally { local = was; ownTriggers = triggers; }
+  }
+  /** What Resolve will do, in a sentence or two. */
+  function planText({set, trigger}) {
+    const parts = [set.merge_percent != null && `Summaries to ${set.merge_percent}%`, set.tail_percent != null && `Tail to ${set.tail_percent}%`,
+      set.trigger_percent != null && `Trigger to ${set.trigger_percent}%`, set.output_tokens != null && `Output to ${short(set.output_tokens)}`].filter(Boolean);
+    const list = parts.length > 1 ? parts.slice(0, -1).join(', ') + ' and ' + parts.at(-1) : parts[0];
+    return [list && `Sets ${list}, for all models.`, trigger != null && `Sets this model’s own trigger to ${fmt(trigger)}.`].filter(Boolean).join(' ');
+  }
+  function resolve(id) {
+    const p = plan(id);
+    if (!p || disabled) return;
+    local = {...local, ...p.set};
+    if (p.trigger != null) ownTriggers = {...ownTriggers, [id]: p.trigger};
+    render();
+    const saved = flush();
+    if (p.trigger != null) saved?.then(() => onRows?.());
   }
 
   // ---- Saving: edits land locally at once; the whole draft saves after a short pause. ----
@@ -130,31 +234,41 @@ export function mountCompactionCard(host, draft, {canManage}) {
   function flush() {
     clearTimeout(timer); timer = null;
     const d = view().draft;
-    if (!d || same(d.compaction, local)) return saving;
+    const triggers = Object.entries(ownTriggers);
+    if (!d || (same(d.compaction, local) && !triggers.length)) return saving;
     status.textContent = '';
     const next = structuredClone(d);
     next.compaction = clone(local);
+    if (triggers.length) next.roster.compaction = clone(rows());
     const run = saving = Promise.resolve(draft.save(next)).catch((error) => { status.textContent = error?.message || 'Could not save.'; })
-      .finally(() => { if (saving === run) { saving = null; if (!timer && !dragging) { pull(); render(); } } });
+      .finally(() => { if (saving === run) { saving = null; ownTriggers = {}; if (!timer && !dragging) { pull(); render(); } } });
     return run;
   }
   const busy = () => timer != null || saving != null || dragging;
   function setAgent(k, v) { if (v == null) delete local[k]; else local[k] = v; changed(); }
   const keep = () => ({...KEEP_DEFAULT, ...(local.keep_alive || {})});
-  const setKeep = (k, v) => { local.keep_alive = {...keep(), [k]: v}; changed(); };
+  // Back at the published values it is no change, so the draft gets the published setting (or none).
+  const setKeep = (k, v) => {
+    const next = {...keep(), [k]: v};
+    if (!same(next, publishedKeep())) local.keep_alive = next;
+    else if (publishedC().keep_alive) local.keep_alive = clone(publishedC().keep_alive);
+    else delete local.keep_alive;
+    changed();
+  };
 
   // ---- Markers: positions and drags in percent of the ceiling. ----
+  // `fix`: which way a marker moves to make room for what must fit, and its setting at the far end of that way.
   const MARKERS = {
-    merge: {label: 'Summary blocks', panel: 'merge', side: 'down', pos: (S) => S.fixed + S.merge, tag: (S) => `Summaries ${pct(S.merge)}`,
-      drag: (p, S) => setAgent('merge_percent', clamp(Math.round(p - S.fixed), 1, 90)),
-      nudge: (d) => setAgent('merge_percent', clamp(agent('merge_percent') + d, 1, 90))},
-    tail: {label: 'Verbatim tail', panel: 'conversation', side: 'down', flip: true, pos: (S) => S.trigger - S.tail, tag: (S) => `Tail ${pct(S.tail)}`,
-      drag: (p, S) => setAgent('tail_percent', clamp(Math.round(S.trigger - p), 1, 90)),
-      nudge: (d) => setAgent('tail_percent', clamp(agent('tail_percent') + d, 1, 90))},
-    trigger: {label: 'Summary trigger', panel: 'conversation', side: 'up', pos: (S) => S.trigger, tag: (S) => `Trigger ${pct(S.trigger)}`,
-      drag: (p, S) => setAgent('trigger_percent', clamp(Math.round(p), 10, Math.floor(S.fold))),
-      nudge: (d) => setAgent('trigger_percent', clamp(agent('trigger_percent') + d, 10, Math.floor(shares().fold)))},
-    output: {label: 'Output reservation', panel: 'output', side: 'up', pos: (S) => S.trigger + S.out, tag: (S) => `Output ${short(S.O)}`,
+    merge: {label: 'Summary blocks', fix: () => ({way: -1, to: {merge_percent: 1}}), panel: 'merge', side: 'down', pos: (S) => S.fixed + S.merge, tag: (S) => `Summaries ${pct(S.merge)}`,
+      drag: (p, S) => setAgent('merge_percent', clamp(Math.round(p - S.fixed), 1, shareMax('merge'))),
+      nudge: (d) => setAgent('merge_percent', clamp(agent('merge_percent') + d, 1, shareMax('merge')))},
+    tail: {label: 'Verbatim tail', fix: () => ({way: 1, to: {tail_percent: 1}}), panel: 'conversation', side: 'up', flip: true, pos: (S) => S.trigger - S.tail, tag: (S) => `Tail ${pct(S.tail)}`,
+      drag: (p, S) => setAgent('tail_percent', clamp(Math.round(S.trigger - p), 1, shareMax('tail'))),
+      nudge: (d) => setAgent('tail_percent', clamp(agent('tail_percent') + d, 1, shareMax('tail')))},
+    trigger: {label: 'Summary trigger', fix: () => ({way: 1, to: {trigger_percent: Math.max(agent('trigger_percent'), Math.floor(shares().fold))}}), panel: 'conversation', side: 'up', pos: (S) => S.trigger, tag: (S) => `Trigger ${pct(S.trigger)}`,
+      drag: (p, S) => setAgent('trigger_percent', clamp(Math.round(p), triggerMin(), Math.max(10, Math.floor(S.fold)))),
+      nudge: (d) => setAgent('trigger_percent', clamp(agent('trigger_percent') + d, triggerMin(), Math.max(10, Math.floor(shares().fold))))},
+    output: {label: 'Output reservation', fix: () => ({way: -1, to: {output_tokens: 1024}}), panel: 'output', side: 'up', pos: (S) => S.trigger + S.out, tag: (S) => `Output ${short(S.O)}`,
       drag: (p, S) => setAgent('output_tokens', clamp(round((p - S.trigger) / 100 * S.C), 1024, outputMax())),
       nudge: (d) => setAgent('output_tokens', clamp(outputAll() + d * 1000, 1024, outputMax()))},
   };
@@ -185,22 +299,13 @@ export function mountCompactionCard(host, draft, {canManage}) {
   ];
 
   // ---- Frame ----
-  const head = h('div', 'mcs-head');
-  head.append(h('h4', 'mcs-title', 'Context compaction'));
-  const cacheBtn = h('button', 'mcs-chip', 'Keep-alive'); cacheBtn.type = 'button';
-  cacheBtn.addEventListener('click', (event) => { requestTouchVibration(event); select(selected === 'cache' ? null : 'cache'); });
-  head.append(cacheBtn);
-  const hint = h('p', 'ac-hint', 'One ceiling and output reservation for every model; the other markers are shares of the ceiling. Drag a marker, or pick one to see its settings.');
-  hint.style.margin = '4px 0 0';
   const stage = h('div', 'mcs-stage'), bar = h('div', 'mcs-bar'); stage.append(bar);
-  const ends = h('div', 'mcs-ends'), ceilBtn = h('button', 'mcs-chip mcs-ceil'); ceilBtn.type = 'button';
+  const ceilBtn = h('button', 'mcs-chip mcs-ceil'); ceilBtn.type = 'button';
   ceilBtn.addEventListener('click', (event) => { requestTouchVibration(event); select(selected === 'ceiling' ? null : 'ceiling'); });
-  ends.append(h('span', null, '0'), ceilBtn);
-  const notes = h('ul', 'mcs-warn mcs-notes');
   const warn = h('ul', 'mcs-warn');
   const panelHost = h('div');
   const status = h('p', 'ac-hint'); status.setAttribute('role', 'status'); status.style.margin = '6px 0 0';
-  el.append(head, hint, stage, ends, notes, warn, panelHost, status);
+  el.append(stage, warn, panelHost, status);
 
   const markerEls = {};
   for (const [key, def] of Object.entries(MARKERS)) {
@@ -209,6 +314,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
     if (disabled) mk.style.cursor = 'pointer';
     mk.append(h('span', 'mcs-line'), h('span', 'mcs-knob'));
     const tag = h('span', 'mcs-tag'); mk.append(tag); mk._tag = tag;
+    const hint = h('span', 'mcs-hint'); hint.append(h('i')); hint.hidden = true; mk.append(hint); mk._hint = hint;
     let drag = null;
     mk.addEventListener('pointerdown', (e) => {
       if (e.button !== 0) return;
@@ -240,6 +346,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
     stage.append(mk);
     markerEls[key] = mk;
   }
+  stage.append(ceilBtn);
   const segEls = {};
   for (const r of REGIONS) {
     const seg = h('div', `mcs-seg ${r.cls}`);
@@ -251,8 +358,33 @@ export function mountCompactionCard(host, draft, {canManage}) {
     bar.append(seg); segEls[r.key] = seg;
   }
 
+  /** Sets each label's `left` and `lane` and returns the number of lines. They share one, as near their
+   *  markers (`x`) as the others let them, in the markers' order; only a bar too short to hold them side
+   *  by side stacks them. */
+  function lineUp(list, W) {
+    const GAP = 6, groups = [];
+    const at = (g) => clamp(g.sum / g.list.length, 0, Math.max(0, W - g.w));
+    for (const t of list) {
+      let g = {list: [t], w: t.w, sum: clamp(t.x - t.w / 2, 0, Math.max(0, W - t.w))};
+      for (let last = groups.at(-1); last && at(last) + last.w + GAP > at(g); last = groups.at(-1)) {
+        groups.pop();
+        g = {list: [...last.list, ...g.list], w: last.w + GAP + g.w, sum: last.sum + g.sum - g.list.length * (last.w + GAP)};
+      }
+      groups.push(g);
+    }
+    for (const g of groups) { let left = at(g); for (const t of g.list) { t.left = left; t.lane = 0; left += t.w + GAP; } }
+    if (list.reduce((sum, t) => sum + t.w, (list.length - 1) * GAP) <= W + 1) return 1;
+    const lanes = [];
+    for (const t of list) {
+      t.left = clamp(t.x - t.w / 2, 0, Math.max(0, W - t.w));
+      t.lane = lanes.findIndex((e) => t.left > e + GAP);
+      if (t.lane < 0) t.lane = lanes.push(0) - 1;
+      lanes[t.lane] = t.left + t.w;
+    }
+    return Math.max(1, lanes.length);
+  }
   function placeMarkers(S) {
-    const W = stage.clientWidth, placed = [];
+    const W = stage.clientWidth, placed = [], way = fixes();
     for (const [key, def] of Object.entries(MARKERS)) {
       markerEls[key].hidden = !!def.hide?.();
       if (markerEls[key].hidden) continue;
@@ -261,22 +393,28 @@ export function mountCompactionCard(host, draft, {canManage}) {
       mk._tag.textContent = def.tag(S);
       mk.classList.toggle('is-active', selected === def.panel);
       mk.setAttribute('aria-label', def.label);
-      mk.setAttribute('aria-valuetext', `${def.label} ${def.tag(S).replace(/^\S+ /, '')} of the ceiling`);
+      mk.setAttribute('aria-valuetext', `${def.label} ${def.tag(S).replace(/^\S+ /, '')} of the ceiling${way[key] ? `. Move it ${way[key] < 0 ? 'left' : 'right'} to fix the problem below` : ''}`);
       mk.setAttribute('aria-valuenow', String(Math.round(p))); mk.setAttribute('aria-valuemin', '0'); mk.setAttribute('aria-valuemax', '100');
-      placed.push({def, mk, x});
+      placed.push({def, mk, x, way: way[key] || 0});
     }
-    // Chips centre on their marker inside the stage and stack into lanes when they would overlap.
-    const lanes = {up: [], down: []};
+    // The labels above the bar share a line, and so do those below it, the ceiling's at the bar's end.
     placed.sort((a, b) => a.x - b.x);
-    for (const q of placed) {
-      const w = q.mk._tag.offsetWidth, left = clamp(q.x - w / 2, 0, Math.max(0, W - w));
-      const list = lanes[q.def.side]; let lane = list.findIndex((e) => left > e + 6);
-      if (lane < 0) { lane = list.length; list.push(0); }
-      list[lane] = left + w; q.lane = lane; q.tagLeft = left - q.x + 11;
-    }
-    const top = Math.max(1, lanes.up.length) * LANE + 6;
+    // The arrows reach from their knob toward the next one, and share the room with one that points back.
+    placed.forEach((q, i) => {
+      const hint = q.mk._hint, next = placed[i + q.way];
+      hint.hidden = !q.way;
+      if (!q.way) return;
+      const room = Math.abs((next ? next.x : q.way < 0 ? 0 : W) - q.x) - (next ? 2 * KNOB : KNOB);
+      hint.classList.toggle('is-left', q.way < 0);
+      hint.style.width = clamp(next?.way === -q.way ? room / 2 : room, 14, 44) + 'px';
+    });
+    const tags = placed.map((q) => ({q, x: q.x, w: q.mk._tag.offsetWidth})), end = {x: W, w: ceilBtn.offsetWidth};
+    const up = lineUp(tags.filter((t) => t.q.def.side === 'up'), W), down = lineUp([...tags.filter((t) => t.q.def.side === 'down'), end], W);
+    for (const t of tags) { t.q.lane = t.lane; t.q.tagLeft = t.left - t.x + 11; }
+    const top = up * LANE + 6;
     stage.style.paddingTop = top + 'px';
-    stage.style.paddingBottom = (Math.max(1, lanes.down.length) * LANE + 6) + 'px';
+    stage.style.paddingBottom = (down * LANE + 6) + 'px';
+    ceilBtn.style.left = end.left + 'px'; ceilBtn.style.top = (top + BAR_H + 4 + end.lane * LANE) + 'px';
     for (const q of placed) {
       q.mk.style.top = (top - 6) + 'px'; q.mk.style.height = (BAR_H + 12) + 'px';
       q.mk._tag.style.left = q.tagLeft + 'px';
@@ -288,7 +426,6 @@ export function mountCompactionCard(host, draft, {canManage}) {
 
   function render() {
     const S = shares();
-    cacheBtn.setAttribute('aria-pressed', String(selected === 'cache'));
     for (const r of REGIONS) {
       const [from, to] = r.at(S), size = Math.max(0, to - from), seg = segEls[r.key];
       seg.hidden = !(size > 0);
@@ -298,20 +435,42 @@ export function mountCompactionCard(host, draft, {canManage}) {
     }
     placeMarkers(S);
     ceilBtn.textContent = `Ceiling ${fmt(S.C)}`; ceilBtn.setAttribute('aria-pressed', String(selected === 'ceiling'));
-    const ids = models();
-    notes.replaceChildren(...ids.flatMap((id) => {
-      const L = limits(id), n = name(id), out = [];
-      if (L.inputHeld) out.push(`${n}: it accepts requests of at most ${fmt(L.input)} tokens, so when it runs the ceiling drops to ${fmt(L.ceiling)} (that plus the output reservation) and every share is taken of that.`);
-      else if (L.ceilingReduced) out.push(`${n}: its limit is ${fmt(L.window)}, so when it runs the ceiling drops to ${fmt(L.ceiling)} and every share is taken of that.`);
-      if (L.triggerLowered) out.push(`${n}: ${agent('trigger_percent')}% of its ceiling (${fmt(L.triggerShare)}) is past its fold point, so its summary starts at ${fmt(L.fold)}.`);
-      if (L.outputReduced) out.push(`${n}: it writes at most ${fmt(L.output)} tokens, so its output reservation is ${fmt(L.output)}.`);
-      return out.map((t) => h('li', 'is-note', t));
-    }));
-    warn.replaceChildren(...ids.flatMap((id) => problems(id).map((p) => h('li', null, p))));
+    paintWarnings();
     panel?.sync();
+    onExceptions?.();
+  }
+  // One note per model that doesn't fit: what is wrong, and Resolve where moving something can fix it.
+  let painted = '';
+  function paintWarnings() {
+    const notes = models().map((id) => ({id, lines: problems(id)})).filter((n) => n.lines.length)
+      .map((n) => { const p = disabled ? null : plan(n.id); return {...n, name: name(n.id), fix: p && planText(p)}; });
+    if (same(notes, painted)) return;     // a press on Resolve is not cut off by a repaint
+    painted = notes;
+    warn.replaceChildren(...notes.map((n) => {
+      const li = h('li');
+      for (const line of n.lines) li.append(h('p', null, `${n.name}: ${line[0].toLowerCase()}${line.slice(1)}`));
+      if (n.fix) {
+        const row = h('div', 'mcs-fix'), button = h('button', 'btn btn-sm btn-primary', 'Resolve');
+        button.type = 'button'; button.setAttribute('aria-label', `Resolve for ${n.name}`);
+        button.addEventListener('click', (event) => { requestTouchVibration(event); resolve(n.id); });
+        row.append(button, h('span', null, n.fix)); li.append(row);
+      }
+      return li;
+    }));
+  }
+  /** How the agent's settings work out differently on this model, one sentence each; [] when they don't. */
+  function exceptions(id) {
+    if (!models().includes(id)) return [];
+    const L = limits(id), out = [];
+    if (L.inputHeld) out.push(`It accepts requests of at most ${fmt(L.input)} tokens, so when it runs the ceiling drops to ${fmt(L.ceiling)} (that plus the output reservation) and every share is taken of that.`);
+    else if (L.ceilingReduced) out.push(`Its limit is ${fmt(L.window)} tokens, so when it runs the ceiling drops to ${fmt(L.ceiling)} and every share is taken of that.`);
+    if (L.triggerLowered) out.push(`${agent('trigger_percent')}% of its ceiling (${fmt(L.triggerShare)}) is past its fold point, so its summary starts at ${fmt(L.fold)}.`);
+    if (L.outputReduced) out.push(`It writes at most ${fmt(L.output)} tokens, so its output reservation is ${fmt(L.output)}.`);
+    return out;
   }
 
   // ---- Fields ----
+  const limitNote = (k) => ` It can go up to ${shareMax(k)}% here, so that it fits under the summary trigger with the instructions, the ${k === 'tail' ? 'summary blocks' : 'verbatim tail'} and a minimum fold.`;
   function fieldTop(label, scope = 'All models') {
     const top = h('div', 'mcs-f-top');
     top.append(h('span', 'mcs-f-label', label), h('span', 'mcs-scope', scope));
@@ -325,6 +484,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
     const lo = spec.sliderMin ?? spec.min, hi = () => Math.max(lo + 1, (typeof spec.sliderMax === 'function' ? spec.sliderMax() : spec.sliderMax) ?? spec.max);
     const toSlider = (v) => { const H = hi(); return spec.log ? Math.log(Math.max(v, lo) / lo) / Math.log(H / lo) * 1000 : (v - lo) / (H - lo) * 1000; };
     const fromSlider = (s) => { const H = hi(); return spec.log ? niceRound(lo * Math.pow(H / lo, s / 1000)) : Math.round(lo + (H - lo) * s / 1000); };
+    const least = () => spec.minNow?.() ?? spec.min;
     const box = h('label', 'mcs-num'), input = h('input'); input.inputMode = 'numeric'; input.setAttribute('aria-label', spec.label + ' value');
     box.append(input, h('span', null, spec.unit));
     ctl.append(range, box);
@@ -333,11 +493,11 @@ export function mountCompactionCard(host, draft, {canManage}) {
     const hintEl = spec.hint ? h('p', 'mcs-f-hint', typeof spec.hint === 'function' ? '' : spec.hint) : null;
     if (hintEl) f.append(hintEl);
     range.disabled = input.disabled = disabled;
-    range.addEventListener('input', () => { err.textContent = ''; spec.set(clamp(fromSlider(Number(range.value)), spec.min, typeof spec.maxNow === 'function' ? spec.maxNow() : spec.max)); });
+    range.addEventListener('input', () => { err.textContent = ''; spec.set(clamp(fromSlider(Number(range.value)), least(), typeof spec.maxNow === 'function' ? spec.maxNow() : spec.max)); });
     range.addEventListener('change', flush);
     input.addEventListener('change', () => {
       const n = Number(input.value.replace(/[,\s%]/g, '')), max = typeof spec.maxNow === 'function' ? spec.maxNow() : spec.max;
-      if (!Number.isSafeInteger(n) || n < spec.min || n > max) { err.textContent = `Enter a whole number from ${fmt(spec.min)} to ${fmt(max)}.`; sync(); return; }
+      if (!Number.isSafeInteger(n) || n < least() || n > max) { err.textContent = `Enter a whole number from ${fmt(least())} to ${fmt(max)}.`; sync(); return; }
       err.textContent = ''; spec.set(n); flush();
     });
     function sync() {
@@ -350,11 +510,11 @@ export function mountCompactionCard(host, draft, {canManage}) {
     return {el: f, sync};
   }
   // A share of the ceiling (slider and percent) with a token fallback beside it, used when the
-  // share comes to less: {label, pctKey, tokensKey, pctMin, pctMax, fallbackLabel, hint()}.
+  // share comes to less: {label, pctKey, tokensKey, pctMin, pctMax(), fallbackLabel, hint()}.
   function shareField(spec) {
     const f = h('div', 'mcs-f'), top = fieldTop(spec.label);
     const ctl = h('div', 'mcs-f-ctl');
-    const range = h('input'); range.type = 'range'; range.min = String(spec.pctMin); range.max = String(spec.pctMax); range.step = '1';
+    const range = h('input'); range.type = 'range'; range.min = String(spec.pctMin); range.step = '1';
     range.setAttribute('aria-label', spec.label + ' share of the ceiling');
     const box = h('label', 'mcs-num mcs-num-sm'), input = h('input'); input.inputMode = 'numeric'; input.setAttribute('aria-label', spec.label + ' percent');
     box.append(input, h('span', null, '%'));
@@ -366,11 +526,11 @@ export function mountCompactionCard(host, draft, {canManage}) {
     const err = h('p', 'mcs-f-err'), hint = h('p', 'mcs-f-hint');
     f.append(top, ctl, fb, err, hint);
     range.disabled = input.disabled = fbInput.disabled = disabled;
-    range.addEventListener('input', () => { err.textContent = ''; setAgent(spec.pctKey, Number(range.value)); });
+    range.addEventListener('input', () => { err.textContent = ''; setAgent(spec.pctKey, Math.min(Number(range.value), spec.pctMax())); });
     range.addEventListener('change', flush);
     input.addEventListener('change', () => {
-      const n = Number(input.value.replace(/[\s%]/g, ''));
-      if (!Number.isSafeInteger(n) || n < spec.pctMin || n > spec.pctMax) { err.textContent = `Enter a whole number from ${spec.pctMin} to ${spec.pctMax}.`; sync(); return; }
+      const n = Number(input.value.replace(/[\s%]/g, '')), max = spec.pctMax();
+      if (!Number.isSafeInteger(n) || n < spec.pctMin || n > max) { err.textContent = `Enter a whole number from ${spec.pctMin} to ${max}.`; sync(); return; }
       err.textContent = ''; setAgent(spec.pctKey, n); flush();
     });
     fbInput.addEventListener('change', () => {
@@ -379,6 +539,7 @@ export function mountCompactionCard(host, draft, {canManage}) {
       err.textContent = ''; setAgent(spec.tokensKey, n); flush();
     });
     function sync() {
+      range.max = String(Math.max(spec.pctMax(), agent(spec.pctKey)));   // a share already past the limit still shows
       if (document.activeElement !== range) range.value = String(agent(spec.pctKey));
       if (document.activeElement !== input) input.value = String(agent(spec.pctKey));
       if (document.activeElement !== fbInput) fbInput.value = fmt(agent(spec.tokensKey));
@@ -443,6 +604,21 @@ export function mountCompactionCard(host, draft, {canManage}) {
   const perModel = (fn) => models().map((id) => { const L = limits(id); return L ? `${esc(name(id))} <b>${fn(L)}</b>` : null; }).filter(Boolean).join(' · ');
   const publishedKeep = () => ({...KEEP_DEFAULT, ...(publishedC().keep_alive || {})});
 
+  // Keep-alive: one switch, and what it depends on while it is on.
+  function keepFields() {
+    const field = (key, label, hint) => toggleField({label, hint, get: () => keep()[key], set: (v) => setKeep(key, v), drafted: () => !same(keep()[key], publishedKeep()[key])});
+    const whileOn = (f) => { f.el.classList.add('is-sub'); return {el: f.el, sync() { f.el.hidden = !keep().enabled; f.sync(); }}; };
+    return [
+      field('enabled', 'Keep-alive (experimental)', 'Shortly before a model’s cache timeout, resends the last request with a one-word question so the provider keeps its prompt cache warm. Each ping is a small extra model call.'),
+      ...[numberField({label: 'Stop after', unit: 'min', min: 1, max: 240, hint: 'Stop pinging this long after the session’s last real model call.',
+        get: () => keep().limit_minutes, set: (v) => setKeep('limit_minutes', v), drafted: () => !same(keep().limit_minutes, publishedKeep().limit_minutes)}),
+      field('completed', 'While completed', 'The last run finished normally.'),
+      field('needs_input', 'While waiting for you', 'The agent asked for input or an approval.'),
+      field('stopped', 'While stopped', 'The run was stopped.'),
+      field('error', 'After an error', 'The run failed or paused on an error.')].map(whileOn),
+    ];
+  }
+
   const PANELS = {
     fixed: {title: 'Instructions, skills and tools', color: 'var(--mcs-fixed)',
       hint: 'Sent on every call ahead of the history (estimated). Compaction never folds them; trim them under Identity and Abilities.',
@@ -457,8 +633,8 @@ export function mountCompactionCard(host, draft, {canManage}) {
       readout: (S) => [`Summary blocks merge past <b>${pct(S.merge)}</b> of the ceiling, or ${fmt(agent('merge_floor_tokens'))} tokens if that comes to less:`,
         perModel((L) => fmt(L.merge) + (L.mergeRaw < agent('merge_floor_tokens') ? ' (minimum)' : ''))],
       fields: () => [
-        shareField({label: 'Total summary allowance', pctKey: 'merge_percent', tokensKey: 'merge_floor_tokens', pctMin: 1, pctMax: 90, fallbackLabel: 'Fallback',
-          hint: () => `Summary blocks add up to ${agent('merge_percent')}% of the ceiling. On smaller ceilings, the summary blocks add up to ${fmt(agent('merge_floor_tokens'))} tokens. At this point, older blocks get merged and the latest 2 blocks remain unchanged.`}),
+        shareField({label: 'Total summary allowance', pctKey: 'merge_percent', tokensKey: 'merge_floor_tokens', pctMin: 1, pctMax: () => shareMax('merge'), fallbackLabel: 'Fallback',
+          hint: () => `Summary blocks add up to ${agent('merge_percent')}% of the ceiling. On smaller ceilings, the summary blocks add up to ${fmt(agent('merge_floor_tokens'))} tokens. At this point, older blocks get merged and the latest 2 blocks remain unchanged.${limitNote('merge')}`}),
         targetField({label: 'Individual summary block', targetKey: 'summary_tokens', maxKey: 'max_summary_tokens', min: 512, maxLimit: 20000, maxLabel: 'Maximum',
           hint: () => `Each summary targets ${fmt(agent('summary_tokens'))} tokens. Summaries over ${fmt(agent('max_summary_tokens'))} tokens get rejected and retried.`}),
       ]},
@@ -470,13 +646,14 @@ export function mountCompactionCard(host, draft, {canManage}) {
         perModel((L) => fmt(L.tail) + (L.tailRaw < agent('tail_floor_tokens') ? ' (fallback)' : ''))],
       fields: () => [
         agentNum('trigger_percent', 'Summary trigger', 'Share of each model’s ceiling at which a background summary starts. On a smaller model, where that lands past its fold point (its limit minus the output reservation and the 2% margin), the summary starts at the fold point instead. A model’s own trigger in its row overrides it.', '%', 10, 95,
-          {maxNow: () => Math.floor(shares().fold)}),
-        agentNum('min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused.', 'tokens', 1, 10000000, {sliderMin: 1000, sliderMax: 100000, log: true}),
-        shareField({label: 'Verbatim tail', pctKey: 'tail_percent', tokensKey: 'tail_floor_tokens', pctMin: 1, pctMax: 90, fallbackLabel: 'Fallback',
-          hint: () => `Each fold keeps the latest ${agent('tail_percent')}% of the ceiling word for word. On smaller ceilings, it keeps the latest ${fmt(agent('tail_floor_tokens'))} tokens. Everything older is summarized, cut at a whole turn.`}),
+          {minNow: triggerMin, maxNow: () => Math.max(10, Math.floor(shares().fold))}),
+        agentNum('min_fold_tokens', 'Minimum fold', 'Smallest history a manual /compact or task fold will summarize, in tokens. Less than this and the fold is refused. The same room is kept free under the summary trigger, so every summary has enough to fold.', 'tokens', 1, 10000000, {sliderMin: 1000, sliderMax: 100000, log: true}),
+        shareField({label: 'Verbatim tail', pctKey: 'tail_percent', tokensKey: 'tail_floor_tokens', pctMin: 1, pctMax: () => shareMax('tail'), fallbackLabel: 'Fallback',
+          hint: () => `Each fold keeps the latest ${agent('tail_percent')}% of the ceiling word for word. On smaller ceilings, it keeps the latest ${fmt(agent('tail_floor_tokens'))} tokens. Everything older is summarized, cut at a whole turn.${limitNote('tail')}`}),
         toggleField({label: 'Fold when the cache is lost', hint: 'After a resume past the cache timeout, a model change, or a fork or undo, the Compaction model summarizes everything before the verbatim tail. Off: only above the trigger.',
           get: () => local.fold_when_cache_lost !== false, set: (v) => setAgent('fold_when_cache_lost', v ? undefined : false),
           drafted: () => (local.fold_when_cache_lost !== false) !== (publishedC().fold_when_cache_lost !== false)}),
+        ...keepFields(),
       ]},
     output: {title: 'Output reservation', color: 'var(--mcs-out)',
       hint: 'Room kept for the reply inside the ceiling, for every model; each call asks the provider for at most this much.',
@@ -494,21 +671,6 @@ export function mountCompactionCard(host, draft, {canManage}) {
         agentNum('ceiling_tokens', 'Token ceiling', 'The most one call may hold on any model of this agent. A model with a lower limit uses its limit.', 'tokens', 32768, 10000000,
           {sliderMin: 50000, sliderMax: () => Math.max(2000000, ...models().map((id) => info(id).context_tokens || 0)), log: true}),
       ]},
-    cache: {title: 'Keep-alive (experimental)', color: 'var(--fg-2)',
-      hint: 'Keeps the provider’s prompt cache warm between calls. Each model’s cache timeout is in its row under Models.',
-      readout: () => [],
-      fields: () => {
-        const k = (key, label, hint) => toggleField({label, hint, get: () => keep()[key], set: (v) => setKeep(key, v), drafted: () => !same(keep()[key], publishedKeep()[key])});
-        return [
-          k('enabled', 'Keep cache warm', 'Shortly before the cache timeout, resend the last request with a one-word question so the provider keeps it cached. Each ping is a small extra model call.'),
-          numberField({label: 'Stop after', unit: 'min', min: 1, max: 240, hint: 'Stop pinging this long after the session’s last real model call.',
-            get: () => keep().limit_minutes, set: (v) => setKeep('limit_minutes', v), drafted: () => !same(keep().limit_minutes, publishedKeep().limit_minutes)}),
-          k('completed', 'While completed', 'The last run finished normally.'),
-          k('needs_input', 'While waiting for you', 'The agent asked for input or an approval.'),
-          k('stopped', 'While stopped', 'The run was stopped.'),
-          k('error', 'After an error', 'The run failed or paused on an error.'),
-        ];
-      }},
   };
 
   let panel = null;
@@ -543,5 +705,5 @@ export function mountCompactionCard(host, draft, {canManage}) {
   // an edit here is still on its way.
   function tint() { if (busy()) return; pull(); render(); }
   refresh();
-  return {refresh, tint, flush, select};
+  return {refresh, tint, flush, select, exceptions, problems};
 }

@@ -1,6 +1,5 @@
 // Remote sites belong to the signed-in user; credentials never come back from the API.
 import { brand } from '../../../shared-assets/brand/brand.js';
-import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
 import { createConfigList, createTextRow, createToggleRow, createConfigForm } from '../../../components/config-rows/config-rows.js';
 const node = (tag, text = '') => { const el = document.createElement(tag); el.textContent = text; return el; };
 const fields = [
@@ -10,15 +9,17 @@ const fields = [
   ['root_directory', 'Repository root', '/'],
   ['build_command', 'Remote build command', 'npm install --prefix /tmp/webagent-wrangler --ignore-scripts --no-audit --no-fund --package-lock=false --registry=https://registry.npmjs.org wrangler@4.145.0'],
 ];
+/** What the ability's Remote sites row opens to: each site's settings, and a form for a new one. */
 export function buildSourceControlControls({ data, request, scope, enabled, status, rerender }) {
-  const content = node('div'); content.className = 'list';
+  const content = node('div'); content.className = 'ab-help';
   content.append(node('p', `Remote sites use GitHub for source and Cloudflare for builds and previews. Nothing is cloned or built on ${brand.name}. Connections belong to your user; credentials use the private vault panel. Live provider testing remains pending until configured.`));
-  if (!data || data.load_failed) { content.append(node('p', 'Remote site connections are unavailable. Reload to retry.')); return buildConfigRow({ name: 'Remote sites', control: content }); }
+  if (!data || data.load_failed) { content.append(node('p', 'Remote site connections are unavailable. Reload to retry.')); return content; }
   const sites = data.sites || [];
   const add = site => {
     const section = node('div');
     section.append(node('strong', site ? site.id : 'New remote site'));
     const list = createConfigList(section, { label: site ? site.id : 'New remote site' });
+    list.className += ' ab-rows';
     // [row, stays disabled]: the site ID is fixed once saved; the build command and a provisioned site are read-only.
     const rows = [];
     const form = createConfigForm(section, { saveLabel: site ? 'Save remote site' : 'Add remote site', onSave: async values => {
@@ -57,5 +58,5 @@ export function buildSourceControlControls({ data, request, scope, enabled, stat
   for (const site of sites) add(site);
   if (sites.length < 32) add(null);
   content.append(node('p', `One-time setup: authorize the Cloudflare GitHub App for the repository and configure a Cloudflare build token. GitHub tokens need repository Contents access; creating repositories needs additional account permission. Cloudflare tokens need the selected account’s Workers and Workers CI permissions. Public previews may remain reachable until Cloudflare deletion propagates; ${brand.name} verifies cleanup.`));
-  return buildConfigRow({ name: 'Remote sites', control: content });
+  return content;
 }

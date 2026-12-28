@@ -126,6 +126,9 @@ fn app_defaults(defaults: &crate::context_compaction::Config) -> AppDefaults {
         output_tokens: defaults.output_tokens,
         summary_reserve_tokens: defaults.summary_reserve_bytes
             / compaction::SETTING_BYTES_PER_TOKEN,
+        merge_percent: defaults.merge_percent,
+        merge_floor_tokens: defaults.merge_floor_tokens,
+        min_fold_tokens: defaults.min_fold_tokens,
     }
 }
 
@@ -140,8 +143,16 @@ async fn problems(
     let catalog = model_draft::with_details(&live.view, draft);
     let windows = model_draft::windows(&catalog, &draft.roster, live.published.as_ref());
     let fixed = fixed_tokens(app, identity, agent).await?;
-    let mut found =
-        compaction::publish_problems(draft, &windows, &app_defaults(&live.defaults), fixed);
+    let defaults = app_defaults(&live.defaults);
+    let mut found = compaction::publish_problems(draft, &windows, &defaults, fixed);
+    compaction::allow_published_fold_room(
+        &mut found,
+        draft,
+        &live.draft,
+        &windows,
+        &defaults,
+        fixed,
+    );
     found.extend(model_draft::grant_problems(&catalog, agent, &draft.roster));
     Ok(found)
 }
@@ -163,6 +174,14 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
     let fixed = fixed_tokens(app, identity, agent).await?;
     let defaults = app_defaults(&live.defaults);
     let mut problems = compaction::publish_problems(&draft, &windows, &defaults, fixed);
+    compaction::allow_published_fold_room(
+        &mut problems,
+        &draft,
+        &live.draft,
+        &windows,
+        &defaults,
+        fixed,
+    );
     problems.extend(model_draft::grant_problems(&catalog, agent, &draft.roster));
     let mut models = serde_json::Map::new();
     for (id, window) in &windows {

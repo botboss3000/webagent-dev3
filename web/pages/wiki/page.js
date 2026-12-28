@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../shell/page-assets.js';
 import { start as startWiki } from './wiki-page.js';
 
-export const meta = { title: 'Wiki' };
+export const meta = { title: 'Wiki', wide: true };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, { html: 'wiki.html', css: ['wiki.css'] });

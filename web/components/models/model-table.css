@@ -424,6 +424,14 @@
   white-space: nowrap;
 }
 .ac-saved-over[hidden] { display: none; }
+/* ROW-NOTICE: the icon after a model's name, orange for a difference and red for an error; its tooltip says what it is. */
+.ac-saved-notice { display: inline-flex; flex-shrink: 0; margin: -4px -2px -4px 2px; padding: 4px; border-radius: 6px; color: var(--warning); cursor: help; -webkit-tap-highlight-color: transparent; }
+.ac-saved-notice[hidden] { display: none; }
+.ac-saved-notice.is-error { color: var(--danger); }
+.ac-saved-notice.is-open { background: color-mix(in oklab, currentColor 16%, transparent); }
+.ac-saved-notice:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.ac-saved-notice-line { margin-top: 4px; }
+.ac-saved-notice-part + .ac-saved-notice-part { margin-top: 10px; }
 .ac-saved-cap { display: flex; align-items: center; justify-content: center; position: relative; }
 /* Save-status overlay for a saved-model box (capability checkbox / Default radio):
    the shared `.ac-save-overlay` fills its container, but a cap cell is a wide
@@ -684,33 +692,8 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .model-bridge-route-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
 .model-bridge-route-pick select { min-width: 0; max-width: 100%; }
 
-/* ── MODEL-DETAIL-COLUMNS: one column per model detail (model-table.js) ──────────
-   Narrow (the default): each row is the visible width plus the detail columns, so
-   Model, Usage and More fill the view and the list scrolls sideways to the details
-   after More, as the Sessions page does. Wide (.mt-wide, set when every column fits):
-   the details sit between the name and Usage with no scrolling. Rows' details panels
-   and the list's other rows stay pinned to the visible width while it scrolls. */
-.ac-model-saved-list.mt-has-cols {
-  overflow-x: auto;
-  overflow-y: hidden;
-  overscroll-behavior-x: contain;
-  container: mt-saved / inline-size;
-}
-.ac-model-saved-list.mt-has-cols > .ac-saved-injected {
-  box-sizing: border-box;
-  width: calc(100cqi + var(--mt-cols-w, 0px));
-}
-.ac-model-saved-list.mt-has-cols > :not(.ac-saved-injected),
-.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .list-body {
-  position: sticky;
-  left: 0;
-  box-sizing: border-box;
-  max-width: 100cqi;
-}
-.ac-model-saved-list.mt-has-cols > .ac-saved-injected > .list-body { width: 100cqi; }
-.ac-model-config.mt-has-cols .ac-saved-row {
-  grid-template-columns: 20px minmax(0, 1fr) 64px 20px var(--mt-col-tpl);
-}
+/* ── MODEL-DETAIL-COLUMNS: one column per model detail (model-table.js). The columns, their
+   widths and the sideways scroll are the shared data table's (web/components/data-table). ── */
 .ac-model-config.mt-has-cols .ac-saved-ctx { display: none; }
 .ac-saved-col {
   min-width: 0;
@@ -726,12 +709,6 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 }
 .ac-saved-col.ac-saved-th { color: var(--fg-3); font-size: 10px; font-weight: 700; }
 .ac-saved-col[data-col="provider"] { text-align: left; }
-.ac-model-saved-list.mt-wide > .ac-saved-injected { width: auto; }
-.ac-model-config.mt-has-cols.mt-wide .ac-saved-row {
-  grid-template-columns: 20px minmax(0, 1fr) var(--mt-col-tpl) 64px 20px;
-}
-.ac-model-config.mt-wide .ac-saved-row > .ac-saved-col { order: 1; }
-.ac-model-config.mt-wide .ac-saved-row > :is(.ac-saved-usage, .ac-saved-usage-th, .ac-saved-roles-cell, .ac-saved-more-th) { order: 2; }
 
 /* MODEL-ROW-MENU: the More menu's effort slider and its Remove / Delete actions. */
 .ac-pm-effort { padding: 2px 0; }
@@ -756,7 +733,10 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
   background: var(--look-card-bg, var(--bg-elev));
   box-shadow: var(--look-card-shadow, none);
 }
-.agent-look .mt-unified { --mt-bw: 0px; border: 0; }
+/* Inside a page's own card (opts.frameless) nothing here is a box: the card draws it and clips the corners. */
+.mt-unified.mt-frameless { --mt-r: 0px; --mt-bw: 0px; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.mt-frameless > .list > :is(:first-child, :last-child),
+.mt-frameless .mt-add-slide-inner > .list > :is(:first-child, :last-child) { border-radius: 0; }
 .mt-unified.mt-unified.mt-unified > .list.ac-model-config.ac-model-saved-list,
 .mt-unified.mt-unified.mt-unified .mt-add-slide-inner > .list.ac-model-config {
   border: 0; box-shadow: none; background: transparent; border-radius: var(--mt-in-r);
@@ -810,3 +790,84 @@ body.light-mode .ac-model-catalog-control:focus-within { border-color: var(--bra
 .mt-provider-meta { display: block; font-size: 11px; color: var(--fg-3); white-space: normal; overflow-wrap: anywhere; }
 .mt-provider-ok { color: var(--success); }
 .mt-provider-off { color: var(--danger); }
+
+/* PROVIDER-COMPUTERS: in the Providers view each paired computer heads its own providers, in the
+   table's columns: a line above it, its icon in the drag column, its name and state, then a row
+   per route. Its More menu revokes it. */
+.ac-model-config > .ac-saved-injected.mt-computer-row.mt-computer-row { margin-top: 6px; padding-top: 6px; border-top: var(--border-width) solid var(--border-soft, var(--border)); }
+.mt-computer-icon { display: inline-flex; align-items: center; justify-content: center; width: 18px; color: var(--fg-3); }
+.mt-computer-icon svg { display: block; }
+.mt-computer-name { font-size: 12px; font-weight: 700; color: var(--fg-1); overflow-wrap: anywhere; }
+.mt-computer-state { margin-left: 6px; font-size: 11px; color: var(--fg-3); white-space: nowrap; }
+.mt-computer-state::before { content: ''; display: inline-block; width: 6px; height: 6px; margin-right: 5px; border-radius: 50%; background: currentColor; vertical-align: 1px; }
+.mt-computer-state.is-online::before { background: var(--success); }
+.mt-computer-state.mt-provider-off { white-space: normal; color: var(--danger); }
+.mt-route-row.is-unused .ac-saved-model-name { color: var(--fg-2); }
+.mt-provider-row .ac-saved-model-name > .ac-bridge-route-warning { flex-shrink: 0; margin-left: 6px; padding: 0 6px; font-size: 10px; line-height: 15px; }
+/* A provider's badges drop below its name when they don't fit beside it. */
+.mt-provider-row .ac-saved-model-name { flex-wrap: wrap; }
+.mt-pair-toggle { margin-left: 16px; }
+:is(.ac-model-saved-list, .mt-footer):not(.mt-view-providers) .mt-pair-toggle { display: none; }
+.mt-pair-slot > .model-bridge-pairing { padding: 4px 14px 12px; }
+:is(.ac-model-saved-list, .mt-footer).mt-view-providers .ac-model-advanced-head { flex-wrap: wrap; }
+
+/* SPLIT-FOOTER (the agent's Models page): the footer is its own box under the list, so the bar of a
+   list that scrolls sideways sits right under the rows. The shared data table gives header, rows and
+   footer one height, inset and type size; second lines take the page's 12.5px. A name starts at the
+   same place in all three. */
+.datatable.mt-table { --dt-inset: 4px; --dt-end: 4px; }     /* the grips and the More buttons stand close to the edges */
+/* The grip is faint, not its cell: that one covers the columns that scroll under it. */
+.mt-table .ac-saved-drag-handle.ac-saved-drag-handle { opacity: 1; }
+.mt-table .ac-saved-drag-handle svg { opacity: 0.4; transition: opacity 0.15s; }
+.mt-table .ac-saved-row:hover .ac-saved-drag-handle svg { opacity: 0.8; }
+.mt-split.mt-split.mt-split > .list.ac-model-config.ac-model-saved-list { border-radius: var(--mt-in-r) var(--mt-in-r) 0 0; }
+.mt-split.mt-split.mt-split > .list.ac-model-config.mt-footer {
+  border: 0;
+  border-top: var(--border-width) solid var(--border);
+  border-radius: 0 0 var(--mt-in-r) var(--mt-in-r);
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;      /* the opened options, tinted under the pointer, keep the box's round corners */
+}
+.mt-split.mt-split.mt-split.is-joined > .list.ac-model-config.mt-footer { border-radius: 0; }
+/* The add panel can't clip (its model search drops below the box), so its last rows carry the corners. */
+.mt-split.is-joined .mt-add-slide-inner > .list > :is(.ac-model-cfg-model, .ac-model-cfg-status) { border-radius: 0 0 var(--mt-in-r) var(--mt-in-r); }
+.mt-split .mt-footer .ac-model-advanced-head {
+  align-items: center;
+  column-gap: 16px;
+  box-sizing: border-box;
+  min-height: var(--dt-row-h);
+  padding: 2px 6px 2px var(--dt-text-x);      /* its last button stands under the More buttons */
+  font-size: var(--dt-font);
+  line-height: 18px;
+}
+.mt-split .list.mt-footer .ac-model-advanced-head::before { display: none; }
+.mt-split.mt-split .list-row:is(.ac-saved-head, .ac-model-advanced-head):hover { background: transparent; }
+.mt-split .mt-footer .ac-model-row-actions { margin-right: -2px; }
+.mt-split .mt-footer .mt-pair-toggle { margin-left: 0; }
+.mt-split .mt-footer .mt-pair-slot > .model-bridge-pairing { padding: 4px 16px 12px var(--dt-text-x); }
+/* The opened options: titles, descriptions and what they hold start where the names do. */
+.mt-split .mt-footer > .list-item > .list-body { padding: 0; }
+.mt-split .mt-footer > .list-item > .list-body > .list-item > .list-row { padding: 8px 16px 8px var(--dt-text-x); }
+.mt-split .mt-footer.list > .list-item > .list-body > .list-item > .list-row::before { display: none; }
+.mt-split .mt-footer > .list-item > .list-body > .list-item > .list-row .list-hint { margin-left: 0; font-size: 12.5px; }
+.mt-split .mt-footer > .list-item > .list-body > .list-item > .list-row .list-title { font-size: 14px; }
+.mt-split .mt-footer > .list-item > .list-body > .list-item > .list-body { padding: 8px 16px 12px var(--dt-text-x); }
+.mt-split .mt-add-toggle { font-size: 14px; font-weight: 600; line-height: 18px; }
+.mt-split .ac-saved-model-name,
+.mt-split .mt-computer-name { font-size: 14px; font-weight: 600; line-height: 18px; }
+.mt-split .ac-saved-col { font-size: 14px; font-weight: 400; }
+.mt-split .ac-saved-row .ac-saved-th { font-size: 14px; font-weight: 600; letter-spacing: normal; text-transform: none; color: var(--fg-2); }
+.mt-split .mt-view-btn { padding: 0; line-height: 18px; }
+/* Tokens, bar and cost fit the row's height: 15 + 3 + 13px with 1px between them. */
+.mt-split .ac-saved-usage { gap: 1px; }
+.mt-split .ac-saved-usage-line { line-height: 15px; }
+.mt-split .ac-saved-usage-line.ac-saved-usage-cost { line-height: 13px; }
+.mt-split .ac-saved-usage-tokens { font-size: 14px; }
+.mt-split .ac-saved-usage-tokens .ac-saved-usage-v { font-weight: 600; }
+.mt-split :is(.ac-saved-usage-cost, .mt-provider-meta, .mt-computer-state, .ac-model-credential-email) { font-size: 12.5px; }
+.mt-split .mt-provider-meta { line-height: 1.3; }
+/* A computer that opens the list needs no line: the header has its own. */
+.ac-model-config > .ac-saved-injected.mt-computer-row.mt-computer-row:not(.mt-provider-row ~ .mt-provider-row) { border-top: 0; }
+/* A computer's heading row keeps the shared height: only its line sets it apart. */
+.mt-split .ac-model-config > .ac-saved-injected.mt-computer-row.mt-computer-row { margin-top: 0; padding-top: 0; }

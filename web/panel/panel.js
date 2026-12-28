@@ -1,7 +1,12 @@
 // The chat in the browser extension's side panel (web/browser-extension/chat.html frames this
 // page). Requests use the person's own app sign-in, as the app's Chat page does.
 import { mountChat } from '../chat/chat.js';
+import { installSelectLists } from '../components/select-list/select-list.js';
+import { installHoverTips } from '../components/tooltip/tooltip.js';
 import { api } from '../shell/api.js';
+
+installSelectLists();
+installHoverTips();
 
 const params = new URL(location.href).searchParams;
 const id = params.get('session_id');

@@ -6,7 +6,7 @@
 import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
 import {diffPaths, draftPatch, getAt, setAt} from '../../../components/appearance/appearance-model.js';
 import {above, levelEntries} from './level-rules.js';
-import {modelSection} from './pickers.js';
+import {besideRow, cardSection} from './pickers.js';
 
 const EFFORTS = [['none', 'None'], ['minimal', 'Minimal'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
 
@@ -33,7 +33,7 @@ export function createModelLevels(host, {request, agentId, draft, order, names, 
     const upper = levelEntries(record, order, order[order.indexOf(level) - 1]);
     const open = text.filter(id => !upper || upper.includes(id));
     const mine = (levelEntries(record, order, level) || open).filter(id => open.includes(id));
-    const section = modelSection(host, 'Models for ' + name(level), 'A level never has more than the one above it. The agent’s own jobs, such as naming chats, keep the setup of the Operator level.');
+    const section = cardSection(host, {title: 'Models for ' + name(level), hint: 'A level never has more than the one above it. The agent’s own jobs, such as naming chats, keep the setup of the Operator level.'});
     const list = document.createElement('div');
     list.className = 'model-level-list';
     for (const id of text) {
@@ -54,15 +54,15 @@ export function createModelLevels(host, {request, agentId, draft, order, names, 
     const note = Object.assign(document.createElement('p'), {className: 'ac-hint'});
     note.setAttribute('role', 'status');
     section.append(list, note);
-    const rows = document.createElement('div');
-    section.append(rows);
+    const rows = cardSection(host, {label: 'What ' + name(level) + ' starts on', flush: true});
     const config = createConfigList(rows, {label: 'What ' + name(level) + ' starts on'});
+    config.classList.add('mode-list');
     const row = (title, hint, key, options, inherited) => {
       const value = getAt(record.levels?.[level], key) || '';
       const choices = [['', inherited], ...options];
       if (value && !choices.some(([id]) => id === value)) choices.push([value, draft.modelName(value) + ' (not available)']);
       const made = createSelectRow(config, {title, hint, options: choices, value, disabled: false, draft: true, onSave: next => { put(level, key, next || undefined); }});
-      made.row.classList.add('cfr-stacked');
+      besideRow(made.row);
       made.control.dataset.levelSlot = key.join(':');
     };
     const models = mine.map(id => [id, draft.modelName(id)]);

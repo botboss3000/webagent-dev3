@@ -1,5 +1,6 @@
 import {createSubpage} from '../../../components/subpage-list/subpage-list.js';
 import {createConfigList,createLongTextRow,createSelectRow,createTextRow} from '../../../components/config-rows/config-rows.js';
+import {blockRow,dressSettings,CHAT_ICON} from './rows.js';
 
 /** Agent-specific coordination settings and text overrides. Config: config/configuration/prompts/main_chat.json supplies the defaults shown in grey; the host resolves effective texts. */
 export async function renderMainChat(host, request, {agentId,canManage=false}={}) {
@@ -8,11 +9,13 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
   const {section,body}=createSubpage(host,{id:'main-chat',title:'Main Chat'});
   section.classList.add('main-chat-settings');section.dataset.agentId=agentId;
   // Shown on the Main Notes ability's page; its toggle turns Main Chat on or off and the server archives or recreates it.
-  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Turning this ability off removes the notes and their guidance from every chat and archives Main Chat; the notes are kept. These settings apply to all sessions for this agent after Save.';body.append(hint);
-  const size=document.createElement('p');size.className='ac-hint main-chat-notes-size';body.append(size);
+  const about=document.createElement('div');about.className='ab-help';
+  const hint=document.createElement('p');hint.className='ac-hint';hint.textContent='Turning this ability off removes the notes and their guidance from every chat and archives Main Chat; the notes are kept. These settings apply to all sessions for this agent after Save.';about.append(hint);
   const form=document.createElement('form');body.append(form);
   // Rows only collect edits here: nothing saves until the explicit Save below, which also guards deactivation.
-  const list=createConfigList(form,{label:'Main Chat settings'});
+  const list=createConfigList(form,{label:'Main Chat settings'});list.classList.add('ab-rows');
+  const chat=blockRow({icon:CHAT_ICON,name:'Main Chat',desc:'Loading…',content:about});list.append(chat);
+  const size=chat.querySelector('.list-hint');size.classList.add('main-chat-notes-size');
   const fields=new Map(),editors=new Map(),fallbacks={};
   const text=(key,title)=>{const row=createTextRow(list,{title,maxLength:200});row.control.required=true;row.control.dataset.mainChatField=key;fields.set(key,row);};
   const choice=(key,title,options)=>{const row=createSelectRow(list,{title,options});row.control.dataset.mainChatField=key;fields.set(key,row);};
@@ -26,12 +29,13 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
     const warning=document.createElement('p');warning.className='main-chat-skill-warning';warning.style.color='var(--danger, #dc2626)';warning.setAttribute('role','alert');warning.textContent='Fallback skill is not available. Enter an agent-specific override or ask the app administrator to update main_chat.json.';warning.hidden=true;
     row.row.append(warning);editors.set(key,{row,warning});fallbacks[key]='';
   }
-  const policy=document.createElement('p');policy.className='ac-hint';policy.textContent='The notes read/write tools belong to the Main Notes ability and follow their tool permissions. Saving notes or editing skills never authorizes execution.';form.append(policy);
+  const policy=document.createElement('p');policy.className='ac-hint';policy.textContent='The notes read/write tools belong to the Main Notes ability and follow their tool permissions. Saving notes or editing skills never authorizes execution.';about.append(policy);
+  dressSettings(list.querySelectorAll(':scope > .cfr-row'));
   const status=document.createElement('p');status.className='ac-hint';status.setAttribute('role','status');status.setAttribute('aria-live','polite');
   const save=document.createElement('button');save.type='submit';save.className='btn';save.textContent='Save Main Chat';save.disabled=true;
   const reload=document.createElement('button');reload.type='button';reload.className='btn';reload.textContent='Reload settings';
   const open=document.createElement('a');open.className='btn';open.textContent='Open Main Chat';open.hidden=true;
-  form.append(save,reload,open,status);
+  const actions=document.createElement('div');actions.className='ab-form-actions cfr-actions';actions.append(save,reload,open);form.append(actions,status);
   let state=null,pending=null,busy=false,generation=0;
   const alive=()=>section.isConnected;
   const editable=()=>canManage&&state?.can_manage===true;

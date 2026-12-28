@@ -4,14 +4,16 @@ import { brand } from '../../shared-assets/brand/brand.js';
 import { makeRowsReorderable } from './ordering.js';
 import { tipBadge, tipAnchor } from '../tooltip/tooltip.js';
 import { modelAccounts, overLimit, providerTipHtml } from './provider-details.js';
+import { limitsText } from '../../chat/core/activity.js';
 import { copyText } from './clipboard.js';
 import { icon } from './icons.js';
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
 import { modelAddGuard } from './model-add-guard.js';
-import { mountBridgeComputers, routeWarningBadge, routeLabel } from './bridge-computers.js';
+import { mountBridgeComputers, createPairingPrompt, confirmRevoke, computerState, routeWarningBadge, routeLabel } from './bridge-computers.js';
 import { openPopover } from '../popover/popover.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
+import { fitDataTable } from '../data-table/data-table.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
 import { createSelectRow } from '../config-rows/config-rows.js';
 import { createSwitch } from '../config-controls/config-controls.js';
@@ -74,6 +76,8 @@ import { createSwitch } from '../config-controls/config-controls.js';
 // dom-utils.js. (dom-utils.js is the shared utility hub — importing it is the
 // sanctioned alternative to cloning these helpers, NOT a cross-page dependency.)
 import { _markSaving, _flashSaveCheck } from './dom-utils.js';
+
+const MORE_ICON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>';
 
 // ── tiny local helpers (self-contained — no cross-page imports) ──────────────
 const confirmDeleteModel = (name) => confirmDialog({
@@ -343,6 +347,12 @@ export function mountModelTable(host, opts = {}) {
   const LIST_PROVIDERS = new Set(['webagent_catalog', 'my_models']);
   const listProvider = () => LIST_PROVIDERS.has(S.currentProvider);
   const agentLocalRoster = opts.agentLocalRoster === true;
+  // PROVIDER-VIEW and PROVIDER-COMPUTERS (see _buildProviderRows): one row per provider, and the
+  // caller's paired computers among them where the page can pair and revoke.
+  const providerView = opts.providerView === true && !catalogOnly;
+  const computersInProviders = providerView && !catalogReadOnly
+    && ['bridgeClients', 'pairBridge', 'revokeBridgeClient'].every(name => typeof adapter[name] === 'function');
+  let pairing = null; // the setup prompt that "Pair a computer" opens
 
   // ── instance state ──
   const S = {
@@ -499,7 +509,8 @@ export function mountModelTable(host, opts = {}) {
   // picking a model never reads as part of the chosen list.
   const card = (title, hint) => {
     const el = document.createElement('section');
-    el.className = 'card mt-card';
+    // FRAMELESS: opts.frameless leaves the box to the card the page puts the table in.
+    el.className = (opts.frameless ? '' : 'card ') + 'mt-card';
     const head = document.createElement('div');
     head.className = 'card-head';
     const text = document.createElement('div');
@@ -523,23 +534,26 @@ export function mountModelTable(host, opts = {}) {
   saved.className = 'list ac-model-config ac-model-saved-list';
   savedCard.appendChild(saved);
   // MODEL-DETAIL-COLUMNS: opts.detailColumns [{key, label, title, width, value(p, info, ctx)}]
-  // adds a column per model detail (context, ceiling, effort...). A table wide enough for them
-  // shows them between the name and Usage; a narrower one keeps Model, Usage and More in view
-  // and scrolls sideways to the rest, as the Sessions page does.
+  // adds a column per model detail (context, ceiling, effort...) between Usage and More. The shared
+  // data table (web/components/data-table) lays them out: side by side where there is room, and
+  // otherwise scrolling between Model and More, which stay in place.
   const detailCols = Array.isArray(opts.detailColumns) ? opts.detailColumns.filter(col => col && col.key) : [];
+  // SPLIT-FOOTER: where the list can scroll sideways, the footer (Add a model, options) is its own
+  // box under it, so the list's bar sits right under the rows. Such a table also draws its header,
+  // rows and footer to one height, inset and type size, those of the shared data table.
+  const splitFooter = detailCols.length > 0 && opts.addToggle === true && !catalogReadOnly;
+  const footer = splitFooter ? document.createElement('div') : null;
+  if (footer) footer.className = 'list ac-model-config mt-footer';
   const detailCells = new Set();
-  let detailResize = null;
+  // ROW-NOTICE: opts.rowNotice(p) returns what there is to say on a model, a list of {title, lines, error}.
+  // It shows as one icon after the model's name, which opens the lines in a tooltip: a red circle with an X
+  // when any of them is an error, else an orange hazard triangle.
+  const rowNotice = typeof opts.rowNotice === 'function' ? opts.rowNotice : null;
+  const noticeIcons = new Set();
+  let dataTable = null;
   if (detailCols.length) {
-    const widths = detailCols.map(col => Math.max(48, Number(col.width) || 76));
-    const columnsWidth = widths.reduce((sum, width) => sum + width + 2, 0);   // each column and its 2px gap
     saved.classList.add('mt-has-cols');
-    saved.style.setProperty('--mt-col-tpl', widths.map(width => width + 'px').join(' '));
-    saved.style.setProperty('--mt-cols-w', columnsWidth + 'px');
-    // Wide: every column beside a readable name (grip, name, usage, more and the row's padding).
-    const wideAt = columnsWidth + 20 + 200 + 38 + 20 + 40;
-    const fit = () => saved.classList.toggle('mt-wide', saved.clientWidth >= wideAt);
-    if (typeof ResizeObserver === 'function') { detailResize = new ResizeObserver(fit); detailResize.observe(saved); }
-    fit();
+    dataTable = fitDataTable(saved, { lead: 20, min: 200, keep: [64], end: 24, extra: detailCols.map(col => Math.max(48, Number(col.width) || 76)) });
   }
   // MODEL-ROW-MENU: the More menu also sets the row's effort and removes or deletes the model;
   // a page whose viewer can't change the roster passes rowMenuActions: false.
@@ -644,6 +658,7 @@ export function mountModelTable(host, opts = {}) {
   const bridgeRoutesFor = (client, provider) => (client?.routes || []).filter(r => r.provider === provider);
   const renderBridgeClients = () => {
     if (!isBridgeProvider() || typeof adapter.bridgeClients !== 'function') {
+      if (pairing?.element.parentNode === bridgePairSlot) hidePairing();
       refreshAddPairHint();
       return bridgeClientRow.replaceChildren();
     }
@@ -675,7 +690,12 @@ export function mountModelTable(host, opts = {}) {
     if (!clients.length) {
       const hint = document.createElement('span'); hint.className = 'ac-hint';
       hint.textContent = S.bridgeClients.length ? `No paired computer has a route for ${S.presets[provider]?.name || provider} yet.` : 'No computer is paired yet.';
-      if (typeof adapter.pairBridge !== 'function' && opts.myModelsHref) {
+      if (computersInProviders) {
+        // PROVIDER-COMPUTERS: pair right here; the new computer then fills the two lists above.
+        const pair = document.createElement('button'); pair.type = 'button'; pair.className = 'mt-add-toggle'; pair.textContent = 'Pair a computer';
+        pair.addEventListener('click', event => { event.stopPropagation(); requestTouchVibration(event); showPairing(bridgePairSlot); });
+        hint.append(' ', pair);
+      } else if (typeof adapter.pairBridge !== 'function' && opts.myModelsHref) {
         const link = document.createElement('a'); link.href = opts.myModelsHref; link.textContent = 'Pair computers in My models';
         hint.append(' ', link);
       }
@@ -686,9 +706,17 @@ export function mountModelTable(host, opts = {}) {
   // The owner's computers, loaded once; the Paired computers area reloads them after a change.
   async function loadBridgeClients() {
     if (typeof adapter.bridgeClients !== 'function') return;
-    try { S.bridgeClients = (await adapter.bridgeClients()).clients || []; } catch { S.bridgeClients = null; }
+    const before = S.bridgeClients;
+    // A failed refresh keeps the computers already shown.
+    try { S.bridgeClients = (await adapter.bridgeClients()).clients || []; } catch { return; }
+    // PROVIDER-COMPUTERS: a computer that has just paired ends the setup prompt.
+    const paired = before && S.bridgeClients.find(c => !before.some(b => b.id === c.id));
+    if (paired && pairing && !pairing.element.hidden) {
+      hidePairing(`${paired.name} is paired.` + (paired.routes?.length ? '' : ' Add a route on it to use its models.'));
+    }
     renderBridgeClients();
     paintOverLimit();
+    refreshProviderRows();
   }
   // PROVIDER-DETAILS: the Over limit flag of every own row, from the limits its computers last reported.
   function paintOverLimit() {
@@ -699,6 +727,9 @@ export function mountModelTable(host, opts = {}) {
     }
   }
   table.insertBefore(bridgeClientRow, keyRow);
+  const bridgePairSlot = document.createElement('div');
+  bridgePairSlot.className = 'mt-pair-slot';
+  bridgeClientRow.after(bridgePairSlot);
 
   // Saved-key controls get their own row so the API key input keeps the full width.
   const savedKeyRow = document.createElement('div');
@@ -961,24 +992,24 @@ export function mountModelTable(host, opts = {}) {
   // ── Skeleton placeholder — shown while saved-models data loads ────────────
   // Mimics the saved-models header + 3 phantom rows with sk-shimmer so the user
   // sees structure (not just the Advanced/+ buttons) during the async fetch.
-  const GRID = '20px minmax(0, 1fr) 38px 20px';
+  const GRID = detailCols.length ? 'var(--dt-main) var(--dt-last)' : '20px minmax(0, 1fr) 38px 20px';
   const skelRoot = document.createElement('div');
   skelRoot.className = 'ac-model-skeleton';
   skelRoot.style.display = 'none';
   // Header
   const skelHead = document.createElement('div');
-  skelHead.className = 'list-row ac-saved-head ac-saved-row';
+  skelHead.className = 'list-row ac-saved-head ac-saved-row datatable-row';
   skelHead.style.gridTemplateColumns = GRID;
   skelHead.innerHTML = '<span></span><span class="list-text"><span class="ac-saved-th">Model</span></span>'
     + '<span class="ac-saved-th ac-saved-usage-th">Usage</span>'
-    + '<span class="ac-saved-cap ac-saved-th" style="font-size:10px;font-weight:700;letter-spacing:0.4px;color:var(--fg-3);">More</span>';
+    + (detailCols.length ? '<span></span>' : '<span class="ac-saved-cap ac-saved-th" style="font-size:10px;font-weight:700;letter-spacing:0.4px;color:var(--fg-3);">More</span>');
   skelRoot.appendChild(skelHead);
   // Phantom rows — variable-width shimmer lines for model names, a short line for
   // the flags, stacked short lines for usage, and a line for the More button.
   const SKEL_NAMES = ['gpt-4o', 'claude-sonnet-4', 'claude-3-haiku'];
   for (let i = 0; i < 3; i++) {
     const row = document.createElement('div');
-    row.className = 'list-row ac-saved-row';
+    row.className = 'list-row ac-saved-row datatable-row';
     row.style.gridTemplateColumns = GRID;
     const nmSpan = 50 + Math.round((SKEL_NAMES[i].length / 14) * 40);
     row.innerHTML = '<span></span>'
@@ -992,7 +1023,9 @@ export function mountModelTable(host, opts = {}) {
   }
   saved.appendChild(skelRoot);
 
-  saved.appendChild(advRow);
+  (footer || saved).appendChild(advRow);
+  // What the saved rows go in front of; null puts them at the end of the list.
+  const listEnd = footer ? null : advRow;
   if (catalogReadOnly) {
     // Keep the hidden configurator as the insertion anchor for saved rows, but
     // remove every authoring affordance from the user-facing catalog surface.
@@ -1008,6 +1041,7 @@ export function mountModelTable(host, opts = {}) {
   }
   addWrap.appendChild(table);
   root.append(savedCard, addWrap);
+  if (detailCols.length && !(opts.addToggle === true && !catalogReadOnly)) savedCard.classList.add('datatable', 'has-lead', 'mt-table');
 
   // ADD-TOGGLE: opts.addToggle (the agent Models page) puts "Add a model" at the left of the
   // table's footer. The models list and the add panel share one box (`mt-unified`): the panel
@@ -1015,11 +1049,43 @@ export function mountModelTable(host, opts = {}) {
   // box holds the panel alone. The first model added shows the list above the still open panel;
   // a page that loads with models starts with the panel closed.
   const addToggle = opts.addToggle === true && !catalogReadOnly;
+  // PROVIDER-COMPUTERS: with the Providers view on, the caller's paired computers are listed there
+  // (_buildProviderRows) instead of in an area above the table, and "Pair a computer" joins the
+  // table's footer while that view shows. The setup prompt opens below the footer, or below the
+  // add panel's "Runs on" when pressed there.
+  const pairToggleBtn = document.createElement('button');
+  pairToggleBtn.type = 'button'; pairToggleBtn.className = 'mt-add-toggle mt-pair-toggle'; pairToggleBtn.textContent = 'Pair a computer';
+  const footerPairSlot = document.createElement('div');
+  footerPairSlot.className = 'mt-pair-slot';
+  function syncPairToggle() {
+    const open = !pairing.element.hidden && pairing.element.parentNode === footerPairSlot;
+    pairToggleBtn.textContent = open ? 'Hide pairing' : 'Pair a computer';
+    pairToggleBtn.setAttribute('aria-expanded', String(open));
+  }
+  async function showPairing(slot) {
+    slot.append(pairing.element);
+    pairToggleBtn.disabled = true;
+    await pairing.start();
+    pairToggleBtn.disabled = false;
+    syncPairToggle();
+  }
+  function hidePairing(text = '') { pairing.finish(text); syncPairToggle(); }
+  if (computersInProviders) {
+    pairing = createPairingPrompt({ pair: () => adapter.pairBridge() }, { onWait: () => loadBridgeClients() });
+    syncPairToggle();
+    pairToggleBtn.addEventListener('click', event => {
+      requestTouchVibration(event);
+      if (pairing.element.hidden || pairing.element.parentNode !== footerPairSlot) showPairing(footerPairSlot);
+      else hidePairing();
+    });
+    advHead.prepend(pairToggleBtn);
+    advHead.after(footerPairSlot);
+  }
   let addOpen = false, addCount = null, unjoinTimer = null;
   const addToggleBtn = document.createElement('button');
   addToggleBtn.type = 'button'; addToggleBtn.className = 'mt-add-toggle';
   const unified = document.createElement('div');
-  unified.className = 'mt-unified';
+  unified.className = 'mt-unified' + (opts.frameless ? ' mt-frameless' : '');
   const addInner = document.createElement('div');
   addInner.className = 'mt-add-slide-inner';
   // Opens or closes the panel; `animate` false jumps straight there (first load, no models).
@@ -1048,6 +1114,7 @@ export function mountModelTable(host, opts = {}) {
     if (!addToggle) return;
     const count = S.providers.length;
     saved.style.display = count ? '' : 'none';
+    if (footer) footer.style.display = saved.style.display;
     unified.classList.toggle('mt-add-only', !count);
     if (!count) setAddOpen(true, addCount !== null && addOpen === false);
     else if (addCount === null) setAddOpen(false, false);
@@ -1065,7 +1132,9 @@ export function mountModelTable(host, opts = {}) {
     addInner.appendChild(table);
     addWrap.appendChild(addInner);
     savedCard.insertBefore(unified, saved);
-    unified.append(saved, addWrap);
+    unified.classList.toggle('mt-split', splitFooter);
+    if (detailCols.length) unified.classList.add('datatable', 'has-lead', 'mt-table');
+    unified.append(saved, ...(footer ? [footer] : []), addWrap);
     setAddOpen(false, false);
   }
 
@@ -1078,8 +1147,8 @@ export function mountModelTable(host, opts = {}) {
 
   host.appendChild(root);
   // BRIDGE-COMPUTERS: pages that own computers (Model Catalog, My models) pair and list them here;
-  // other pages only load them for the route picker.
-  const bridgeComputers = typeof adapter.pairBridge === 'function' && typeof adapter.bridgeClients === 'function'
+  // other pages load them for the route picker and the Providers view.
+  const bridgeComputers = !computersInProviders && typeof adapter.pairBridge === 'function' && typeof adapter.bridgeClients === 'function'
     ? mountBridgeComputers(root.insertBefore(document.createElement('div'), root.firstChild), {
       clients: () => adapter.bridgeClients(), pair: () => adapter.pairBridge(), revoke: id => adapter.revokeBridgeClient(id),
     }, { presets: () => S.presets, onChange: clients => { S.bridgeClients = clients; renderBridgeClients(); paintOverLimit(); } })
@@ -2697,6 +2766,22 @@ export function mountModelTable(host, opts = {}) {
       else fillDetailCells(entry);
     }
   }
+  function paintNotice({ p, mark }) {
+    const notices = rowNotice(p) || [], error = notices.some(notice => notice.error);
+    mark.hidden = !notices.length;
+    if (mark.hidden) return;
+    mark.setAttribute('aria-label', `${rowDisplayName(p)}: ${notices.map(notice => notice.title).join('. ')}`);
+    if (mark.childElementCount && mark.classList.contains('is-error') === error) return;
+    mark.classList.toggle('is-error', error);
+    mark.innerHTML = error ? ERROR_ICON : NOTICE_ICON;
+  }
+  /** Repaints the notice icons after the page's notices changed. */
+  function refreshNotices() {
+    for (const entry of noticeIcons) {
+      if (!entry.mark.isConnected) noticeIcons.delete(entry);
+      else paintNotice(entry);
+    }
+  }
   function colCells(parent, cols) {
     for (const [label, title] of cols) {
       const cell = document.createElement('span'); cell.className = 'ac-saved-cap ac-saved-th';
@@ -2711,11 +2796,10 @@ export function mountModelTable(host, opts = {}) {
   // PROVIDER-VIEW: opts.providerView (the agent Models page) lets the list show one row per
   // provider instead of one per model: its models, whether its account is connected, and the
   // usage and cost of its models added up. The header's Models / Providers switches between them.
-  const providerView = opts.providerView === true && !catalogOnly;
   let savedViewNow = 'models';
   function setSavedView(view) {
     savedViewNow = view === 'providers' ? 'providers' : 'models';
-    saved.classList.toggle('mt-view-providers', savedViewNow === 'providers');
+    for (const part of [saved, footer]) part?.classList.toggle('mt-view-providers', savedViewNow === 'providers');
     saved.querySelectorAll('.mt-view-btn').forEach(b => {
       const current = b.dataset.view === savedViewNow;
       b.classList.toggle('is-current', current);
@@ -2723,37 +2807,55 @@ export function mountModelTable(host, opts = {}) {
       b.setAttribute('aria-pressed', String(current));
       b.title = current ? '' : (b.dataset.view === 'providers' ? 'Show the providers' : 'Show the models');
     });
+    // A provider has none of the model details, so that view leaves their columns out.
+    dataTable?.showExtra(savedViewNow !== 'providers');
     if (savedViewNow === 'providers') _releaseModelFocus();
+    else if (pairing?.element.parentNode === footerPairSlot) hidePairing();
+  }
+  const NOTICE_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></svg>';
+  const ERROR_ICON = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></svg>';
+  const COMPUTER_ICON = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg>';
+  // The models only one paired computer can answer, by `computer id:route id`. A model several
+  // computers can answer, or whose computer is not in the caller's list, stays a plain provider row.
+  function modelsByRoute() {
+    const byRoute = new Map();
+    if (!computersInProviders || !S.bridgeClients) return byRoute;
+    for (const p of S.providers) {
+      if (!showsProviderDetails(p)) continue;
+      const accounts = accountsOf(p).filter(a => a.key.startsWith('route:'));
+      if (accounts.length !== 1) continue;
+      const key = accounts[0].key.slice('route:'.length);
+      if (!byRoute.has(key)) byRoute.set(key, []);
+      byRoute.get(key).push(p);
+    }
+    return byRoute;
+  }
+  function refreshProviderRows() {
+    if (!providerView || !S.providers.length || !saved.querySelector('.ac-saved-head.ac-saved-injected')) return;
+    // A More menu open on one of these rows goes with it.
+    if (document.querySelector('.popover .mt-computer-menu')) closeRolesPopover?.();
+    saved.querySelectorAll('.mt-provider-row').forEach(n => n.remove());
+    _buildProviderRows(listEnd);
   }
   function _buildProviderRows(cfgAnchor) {
-    const groups = new Map();
-    for (const p of S.providers) {
-      const name = rowProviderName(p);
-      if (!groups.has(name)) groups.set(name, []);
-      groups.get(name).push(p);
-    }
     const cells = [];
-    for (const [name, models] of groups) {
-      const wrap = document.createElement('div'); wrap.className = 'list-item ac-saved-injected mt-provider-row';
-      const row = document.createElement('div'); row.className = 'list-row ac-saved-row';
+    // One row of the view, in the table's own columns: {lead, label, end} are nodes; `models`
+    // fills Usage with their own usage added up.
+    const addRow = ({ cls = '', lead = null, label, models = [], end = null }) => {
+      const wrap = document.createElement('div'); wrap.className = 'list-item ac-saved-injected datatable-item mt-provider-row' + cls;
+      const row = document.createElement('div'); row.className = 'list-row ac-saved-row datatable-row';
       if (!detailCols.length) row.style.gridTemplateColumns = SAVED_GRID;
-      row.appendChild(document.createElement('span'));
-      const label = document.createElement('span'); label.className = 'list-text';
-      const details = models.some(showsProviderDetails);
-      const connected = models.every(m => m.credential_configured);
-      const status = !details ? '' : (connected ? 'Connected' : 'Not connected');
-      const over = details && models.some(m => showsProviderDetails(m) && overLimit(accountsOf(m)));
-      label.innerHTML = `<span class="list-title ac-saved-model-name"><span class="ac-saved-model-text"><bdi dir="ltr">${esc(name)}</bdi></span>`
-        + (over ? '<span class="ac-saved-over" title="The provider reports an account is over its usage limit.">Over limit</span>' : '') + '</span>'
-        + `<span class="mt-provider-meta">${models.length} ${models.length === 1 ? 'model' : 'models'}: ${models.map(m => esc(rowDisplayName(m))).join(', ')}`
-        + (status ? ` · <span class="${connected ? 'mt-provider-ok' : 'mt-provider-off'}">${status}</span>` : '') + '</span>';
-      row.appendChild(label);
       const { cell, stat } = usageCellParts();
-      row.appendChild(cell);
-      row.appendChild(document.createElement('span'));
-      for (const col of detailCols) { const c = document.createElement('span'); c.className = 'ac-saved-col'; c.dataset.col = col.key; row.appendChild(c); }
+      if (!models.length) cell.replaceChildren();
+      if (!end) { end = document.createElement('span'); end.className = 'ac-saved-more-th'; }
+      if (!lead) lead = document.createElement('span');
+      lead.classList.add('datatable-lead'); label.classList.add('datatable-main'); end.classList.add('datatable-end');
+      row.append(lead, label, cell);
+      for (const col of detailCols) { const c = document.createElement('span'); c.className = 'ac-saved-col datatable-extra'; c.dataset.col = col.key; row.appendChild(c); }
+      row.appendChild(end);
       wrap.appendChild(row);
       saved.insertBefore(wrap, cfgAnchor);
+      if (!models.length) return wrap;
       cells.push(cell);
       // The provider's usage: its models' own usage added up, once each has loaded.
       Promise.all(models.map(m => fillUsage(m, null, false).catch(() => {}))).then(() => {
@@ -2772,7 +2874,95 @@ export function mountModelTable(host, opts = {}) {
         const max = Math.max(0, ...cells.map(c => Number(c.dataset.providerTokens) || 0));
         cells.forEach(c => { const fill = c.querySelector('.ac-saved-usage-bar i'); if (fill) fill.style.width = `${max > 0 ? ((Number(c.dataset.providerTokens) || 0) / max * 100).toFixed(1) : 0}%`; });
       });
+      return wrap;
+    };
+    // A name with its badges, over one muted line.
+    const labelOf = (name, badges, metaHtml) => {
+      const label = document.createElement('span'); label.className = 'list-text';
+      label.innerHTML = `<span class="list-title ac-saved-model-name"><span class="ac-saved-model-text"><bdi dir="ltr">${esc(name)}</bdi></span></span><span class="mt-provider-meta">${metaHtml}</span>`;
+      label.firstElementChild.append(...badges.filter(Boolean));
+      return label;
+    };
+    const overBadge = (text, title) => {
+      const badge = document.createElement('span'); badge.className = 'ac-saved-over'; badge.textContent = text; badge.title = title; return badge;
+    };
+    const modelList = models => `${models.length} ${models.length === 1 ? 'model' : 'models'}: ${models.map(m => esc(rowDisplayName(m))).join(', ')}`;
+
+    const byRoute = modelsByRoute();
+    const onComputers = new Set([...byRoute.values()].flat());
+    const groups = new Map();
+    for (const p of S.providers) {
+      if (onComputers.has(p)) continue;
+      const name = rowProviderName(p);
+      if (!groups.has(name)) groups.set(name, []);
+      groups.get(name).push(p);
     }
+    for (const [name, models] of groups) {
+      const details = models.some(showsProviderDetails);
+      const connected = models.every(m => m.credential_configured);
+      let status = !details ? '' : (connected ? 'Connected' : 'Not connected'), ok = connected;
+      if (computersInProviders && S.bridgeClients && models.every(m => showsProviderDetails(m) && String(m.provider || '').endsWith('_bridge'))) {
+        // Bridge models left here: more than one computer answers them, or none of the caller's.
+        const ids = new Set(models.flatMap(accountsOf).filter(a => a.key.startsWith('route:')).map(a => a.key.split(':')[1]));
+        const names = S.bridgeClients.filter(c => ids.has(c.id)).map(c => c.name);
+        ok = names.length > 0;
+        status = ok ? 'Runs on ' + names.join(' or ') : 'Its computer is not paired with you';
+      }
+      const over = details && models.some(m => showsProviderDetails(m) && overLimit(accountsOf(m)));
+      addRow({ models, label: labelOf(name, [over && overBadge('Over limit', 'The provider reports an account is over its usage limit.')],
+        modelList(models) + (status ? ` · <span class="${ok ? 'mt-provider-ok' : 'mt-provider-off'}">${esc(status)}</span>` : '')) });
+    }
+    if (!computersInProviders || !S.bridgeClients) return;
+
+    // PROVIDER-COMPUTERS: each paired computer heads the providers it answers for: a row with its
+    // name, state and Revoke, then one row per route in the same columns as the other providers.
+    const clients = [...S.bridgeClients].sort((a, b) => (b.processes > 0) - (a.processes > 0));
+    for (const client of clients) {
+      const online = client.processes > 0, state = computerState(client);
+      const label = document.createElement('span'); label.className = 'list-text mt-computer-label';
+      label.innerHTML = `<span class="mt-computer-name"><bdi dir="ltr">${esc(client.name)}</bdi></span> <span class="mt-computer-state${online ? ' is-online' : ''}">${esc(state.charAt(0).toUpperCase() + state.slice(1))}</span>`;
+      const lead = document.createElement('span'); lead.className = 'mt-computer-icon'; lead.title = 'Paired computer'; lead.innerHTML = COMPUTER_ICON;
+      const head = addRow({ cls: ' mt-computer-row', lead, label, end: _computerMenu(client, label) });
+      head.dataset.computer = client.id;
+      const routes = client.routes || [];
+      const twice = provider => routes.filter(r => r.provider === provider).length > 1;
+      if (!routes.length) addRow({ cls: ' mt-route-row', label: labelOf('No routes yet', [], 'Add one on that computer with add-route.') });
+      for (const route of routes) {
+        const models = byRoute.get(`${client.id}:${route.id}`) || [];
+        const limits = route.limits, over = limits?.status === 'over';
+        const used = limits ? limitsText(limits) : '';
+        const meta = [models.length ? modelList(models) : 'No model here uses it yet',
+          route.agents?.length ? esc(`only for ${route.agents.join(', ')}`) : '',
+          !over && used ? `<span title="${esc(limitsText(limits, { long: true }).join('\n'))}">${esc('used ' + used)}</span>` : ''];
+        const name = (S.presets?.[route.provider]?.name || route.provider) + (twice(route.provider) ? ` (${route.id})` : '');
+        const row = addRow({ cls: ' mt-route-row' + (models.length ? '' : ' is-unused'), models,
+          label: labelOf(name, [over && overBadge(used.charAt(0).toUpperCase() + used.slice(1), limitsText(limits, { long: true }).join('\n')), routeWarningBadge(route)],
+            meta.filter(Boolean).join(' · ')) });
+        row.dataset.computer = client.id;
+      }
+    }
+  }
+  // A paired computer's More menu: Revoke, asked once more before it happens.
+  function _computerMenu(client, label) {
+    const cell = document.createElement('span'); cell.className = 'ac-saved-cap ac-saved-roles-cell';
+    const button = document.createElement('button'); button.type = 'button'; button.className = 'ac-saved-roles-btn';
+    button.title = `Options for ${client.name}`; button.setAttribute('aria-label', button.title); button.innerHTML = MORE_ICON;
+    const popover = document.createElement('div'); popover.className = 'ac-saved-roles-popover mt-computer-menu';
+    const revoke = document.createElement('button'); revoke.type = 'button'; revoke.className = 'popover-item is-danger'; revoke.textContent = 'Revoke this computer';
+    revoke.addEventListener('click', async event => {
+      event.stopPropagation(); requestTouchVibration(event);
+      closeRolesPopover?.();
+      if (!await confirmRevoke(client)) return;
+      button.disabled = true;
+      try { await adapter.revokeBridgeClient(client.id); await loadBridgeClients(); } catch (error) {
+        button.disabled = false;
+        const state = label.querySelector('.mt-computer-state');
+        state.textContent = error?.message || 'Revoke failed'; state.className = 'mt-computer-state mt-provider-off';
+      }
+    });
+    popover.appendChild(revoke); cell.append(button);
+    _wireMorePopover(button, popover);
+    return cell;
   }
 
   // Build + insert ONE saved-model row (just before the configurator anchor) and
@@ -2781,26 +2971,26 @@ export function mountModelTable(host, opts = {}) {
   // collapses the table or disturbs the scroll position.
   function _buildSavedRow(p, readOnly, checked, cfgAnchor, rolesEditable) {
     const isRoleAssigned = DEFAULT_ROLES.some(([role]) => hasRole(p, role));
-    const rowWrap = document.createElement('div'); rowWrap.className = 'list-item ac-saved-injected' + (readOnly ? ' ac-saved-inherited' : ' ac-saved-own') + (isRoleAssigned ? ' ac-saved-role' : '');
+    const rowWrap = document.createElement('div'); rowWrap.className = 'list-item ac-saved-injected datatable-item' + (readOnly ? ' ac-saved-inherited' : ' ac-saved-own') + (isRoleAssigned ? ' ac-saved-role' : '');
     rowWrap.dataset.mtUid = p._uid;
     rowWrap.dataset.id = String(p._uid);  // for makeRowsReorderable's rowIdList()
     rowWrap.dataset.entryId = String(p.entry_id || '');  // a page's draft tint finds its model's row
-    const row = document.createElement('div'); row.className = 'list-row ac-saved-row';
+    const row = document.createElement('div'); row.className = 'list-row ac-saved-row datatable-row';
     if (!detailCols.length) row.style.gridTemplateColumns = SAVED_GRID;
     // Every writable roster row shares one persisted order. Role assignment is
     // metadata shown beside its model name, never a separate fixed row class.
     if (!readOnly) {
       const grip = document.createElement('span');
-      grip.className = 'ac-saved-drag-handle';
+      grip.className = 'ac-saved-drag-handle datatable-lead';
       grip.title = 'Drag to reorder';
       grip.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="16" y2="6"/><line x1="8" y1="12" x2="16" y2="12"/><line x1="8" y1="18" x2="16" y2="18"/></svg>';
       row.appendChild(grip);
     } else {
-      row.appendChild(document.createElement('span')); // read-only slot
+      const slot = document.createElement('span'); slot.className = 'datatable-lead'; row.appendChild(slot); // read-only slot
     }
     // Single-line label: just the model name (the provider moved into the expanded
     // detail panel, so the row stays one line tall).
-    const label = document.createElement('span'); label.className = 'list-text ac-saved-name-click';
+    const label = document.createElement('span'); label.className = 'list-text ac-saved-name-click datatable-main';
     label.title = 'Show usage details';
     const badge = readOnly
       ? ' <span class="ac-cap-badge on" title="Inherited from the app default — read-only reference" style="margin-left:6px;">Inherited</span>'
@@ -2826,6 +3016,20 @@ export function mountModelTable(host, opts = {}) {
       flagsCell.appendChild(flag);
     });
     if (flagsCell.childElementCount) label.querySelector('.ac-saved-model-name').appendChild(flagsCell);
+    if (rowNotice) {
+      const mark = document.createElement('span');
+      mark.className = 'ac-saved-notice';
+      mark.title = '';   // keeps the name's own hover title off the icon
+      tipAnchor(mark, () => {
+        const notices = rowNotice(p) || [];
+        return notices.length ? { wide: true, html: notices.map(notice => `<div class="ac-saved-notice-part"><b>${esc(notice.title)}</b>` + notice.lines.map(line => `<div class="ac-saved-notice-line">${esc(line)}</div>`).join('') + '</div>').join('') } : null;
+      });
+      mark.addEventListener('click', event => requestTouchVibration(event));
+      label.querySelector('.ac-saved-model-name').appendChild(mark);
+      const entry = { p, mark };
+      noticeIcons.add(entry);
+      paintNotice(entry);
+    }
     // PROVIDER-DETAILS: shown while every account the model runs on reports it is over its limit.
     if (!readOnly && showsProviderDetails(p)) {
       const overFlag = document.createElement('span');
@@ -2836,10 +3040,10 @@ export function mountModelTable(host, opts = {}) {
       label.querySelector('.ac-saved-model-name').appendChild(overFlag);
     }
     // The model's context limit (its hard cap for compaction), filled once its catalog info loads.
-    // MODEL-DETAIL-COLUMNS: one cell per detail column, after More; the table's width decides
+    // MODEL-DETAIL-COLUMNS: one cell per detail column, between Usage and More; the table's width decides
     // whether they sit beside the name or scroll in from the right.
     const detailEntry = { p, wrap: rowWrap, info: null, cells: detailCols.map(col => {
-      const cell = document.createElement('span'); cell.className = 'ac-saved-col'; cell.dataset.col = col.key;
+      const cell = document.createElement('span'); cell.className = 'ac-saved-col datatable-extra'; cell.dataset.col = col.key;
       return [col, cell];
     }) };
     if (detailEntry.cells.length) { detailCells.add(detailEntry); fillDetailCells(detailEntry); }
@@ -2862,8 +3066,7 @@ export function mountModelTable(host, opts = {}) {
     // expanded detail below Display name (see loadSavedDetail), so this popover
     // stays roles-only.
     const rolesCell = document.createElement('span');
-    rolesCell.className = 'ac-saved-cap ac-saved-roles-cell';
-    rolesCell.style.position = 'relative';
+    rolesCell.className = 'ac-saved-cap ac-saved-roles-cell datatable-end';
     if (!catalogOnly) {
     // Build a badge string showing assigned roles
     const roleLabels = DEFAULT_ROLES.filter(([role]) => hasRole(p, role)).map(([, title]) => title);
@@ -2871,7 +3074,7 @@ export function mountModelTable(host, opts = {}) {
     rolesBtn.type = 'button';
     rolesBtn.className = 'ac-saved-roles-btn';
     rolesBtn.title = roleLabels.length ? roleLabels.join(' and ') : 'Not a default model';
-    rolesBtn.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="5" r="1.5"/><circle cx="12" cy="12" r="1.5"/><circle cx="12" cy="19" r="1.5"/></svg>';
+    rolesBtn.innerHTML = MORE_ICON;
     rolesCell.appendChild(rolesBtn);
     // Floating popover — section-based like the chat header more-menu,
     // so future per-model controls can be added as their own sections.
@@ -2928,30 +3131,13 @@ export function mountModelTable(host, opts = {}) {
     popover.appendChild(rolesSection);
     if (rowMenuActions && !readOnly && !catalogReadOnly) _buildRowMenuActions(popover, p);
 
-    // ── Wire popover open/close ──
-    let shown = null;
-    const openRoles = () => {
-      const close = () => shown?.close();
-      shown = openPopover({ anchor: rolesBtn, content: popover, label: 'Model actions', placement: 'auto', align: 'end', width: 260, closeOnScroll: true, onClose: () => {
-        shown = null;
-        rolesBtn.classList.remove('open');
-        if (closeRolesPopover === close) closeRolesPopover = null;
-      } });
-      rolesBtn.classList.add('open');
-      closeRolesPopover = close;
-    };
-    rolesBtn._openRoles = openRoles;
-    rolesBtn.addEventListener('click', (e) => {
-      e.stopPropagation();
-      if (shown) shown.close();
-      else openRoles();
-    });
+    _wireMorePopover(rolesBtn, popover);
     } // end !catalogOnly role-popover block
     const { cell: usageCell, stat: usageStat } = usageCellParts();
     row.appendChild(usageCell);
-    row.appendChild(rolesCell);
     for (const [, cell] of detailEntry.cells) row.appendChild(cell);
-    const body = document.createElement('div'); body.className = 'list-body';
+    row.appendChild(rolesCell);
+    const body = document.createElement('div'); body.className = 'list-body datatable-body';
     body.innerHTML = '<div class="ac-hint" style="margin:0;">Loading details…</div>';
     label.addEventListener('click', () => {
       const open = rowWrap.classList.toggle('expanded');
@@ -2969,6 +3155,27 @@ export function mountModelTable(host, opts = {}) {
     saved.insertBefore(rowWrap, cfgAnchor);
     fillUsage(p, usageStat, readOnly);
     return rowWrap;
+  }
+
+  // Opens and closes a row's More popover from its button; one is open at a time.
+  function _wireMorePopover(button, popover) {
+    let shown = null;
+    const openRoles = () => {
+      const close = () => shown?.close();
+      shown = openPopover({ anchor: button, content: popover, label: 'Model actions', placement: 'auto', align: 'end', width: 260, closeOnScroll: true, onClose: () => {
+        shown = null;
+        button.classList.remove('open');
+        if (closeRolesPopover === close) closeRolesPopover = null;
+      } });
+      button.classList.add('open');
+      closeRolesPopover = close;
+    };
+    button._openRoles = openRoles;
+    button.addEventListener('click', (e) => {
+      e.stopPropagation();
+      if (shown) shown.close();
+      else openRoles();
+    });
   }
 
   // MODEL-ROW-MENU: the More menu's Effort slider, then Remove (two presses: the first arms it)
@@ -3032,30 +3239,32 @@ export function mountModelTable(host, opts = {}) {
   // Build the saved-list header (Model · Usage · (empty for More)) once.
   function _buildSavedHead(cfgAnchor) {
     const head = document.createElement('div');
-    head.className = 'list-row ac-saved-head ac-saved-row ac-saved-injected';
+    head.className = 'list-row ac-saved-head ac-saved-row ac-saved-injected datatable-item datatable-head datatable-row';
     if (!detailCols.length) head.style.gridTemplateColumns = SAVED_GRID;
     // Empty slot for the drag-handle column
-    head.appendChild(document.createElement('span'));
-    const headName = document.createElement('span'); headName.className = 'list-text';
+    const headLead = document.createElement('span'); headLead.className = 'datatable-lead'; head.appendChild(headLead);
+    const headName = document.createElement('span'); headName.className = 'list-text datatable-main';
     if (providerView) {
       // PROVIDER-VIEW: "Models / Providers" switches the list; the view not shown is the link.
       const th = document.createElement('span'); th.className = 'ac-saved-th mt-view-switch';
       const link = (view, text) => {
         const b = document.createElement('button'); b.type = 'button'; b.className = 'mt-view-btn'; b.dataset.view = view; b.textContent = text;
-        b.addEventListener('click', (event) => { requestTouchVibration(event); setSavedView(view); }); return b;
+        b.addEventListener('click', (event) => { requestTouchVibration(event); setSavedView(view);
+          // Computers come and go: ask again each time their view opens.
+          if (view === 'providers' && computersInProviders) loadBridgeClients(); }); return b;
       };
       th.append(link('models', 'Models'), document.createTextNode(' / '), link('providers', 'Providers'));
       headName.appendChild(th); head.appendChild(headName);
     } else { headName.innerHTML = '<span class="ac-saved-th">Model</span>'; head.appendChild(headName); }
     const headUsage = document.createElement('span'); headUsage.className = 'ac-saved-th ac-saved-usage-th';
     headUsage.textContent = 'Usage'; headUsage.title = 'Total tokens in / out and provider cost'; head.appendChild(headUsage);
-    const moreHead = document.createElement('span'); moreHead.className = 'ac-saved-more-th';
-    head.appendChild(moreHead); // empty — More button has no header label
+    const moreHead = document.createElement('span'); moreHead.className = 'ac-saved-more-th datatable-end'; // empty — More button has no header label
     for (const col of detailCols) {
-      const th = document.createElement('span'); th.className = 'ac-saved-th ac-saved-col ac-saved-col-th';
+      const th = document.createElement('span'); th.className = 'ac-saved-th ac-saved-col ac-saved-col-th datatable-extra';
       th.dataset.col = col.key; th.textContent = col.label || col.key; th.title = col.title || col.label || '';
       head.appendChild(th);
     }
+    head.appendChild(moreHead);
     saved.insertBefore(head, cfgAnchor);
   }
 
@@ -3208,25 +3417,25 @@ export function mountModelTable(host, opts = {}) {
         empty.className = 'ac-model-catalog-empty ac-hint';
         empty.style.margin = '12px 0';
         empty.textContent = 'No models are available in your catalog yet. Add a BYO model or obtain an app entitlement to make models available to your agents.';
-        saved.insertBefore(empty, advRow);
+        saved.insertBefore(empty, listEnd);
       }
       if (before) _animateSavedLayout(before, enteringUids);
       return;
     }
-    // Saved rows sit above the Advanced row, which stays last in its card.
-    const cfgAnchor = advRow;
+    // Saved rows sit above the Advanced row, which stays last in its card (or in the footer's own box).
+    const cfgAnchor = listEnd;
     _buildSavedHead(cfgAnchor);
     rows.forEach(({ p, readOnly, rolesEditable }) => _buildSavedRow(p, readOnly, false, cfgAnchor, rolesEditable));
     if (providerView) { _buildProviderRows(cfgAnchor); setSavedView(savedViewNow); }
     // Bridge-sharing standing warning removed per request.
     // keep the advanced row pinned last
-    saved.appendChild(advRow);
+    (footer || saved).appendChild(advRow);
     // Wire drag-to-reorder on the agent's own rows (not inherited/read-only).
     // The handle is `.ac-saved-drag-handle`; rows are identified by `data-mt-uid`.
     if (!catalogReadOnly) makeRowsReorderable(saved, {
       rowSelector: '.ac-saved-own[data-mt-uid]',
       handleSelector: '.ac-saved-drag-handle',
-      dropBefore: advRow,
+      dropBefore: listEnd,
       onReorder: (orderedUids) => {
         // Reorder S.providers to match the new DOM order. Inherited rows are
         // read-only and never have a drag handle, so they stay put; only the
@@ -3581,10 +3790,11 @@ export function mountModelTable(host, opts = {}) {
     modelDd.remove();
     clearTimeout(credentialValidationTimer);
     bridgeComputers?.destroy();
-    detailResize?.disconnect();
+    pairing?.destroy();
+    dataTable?.destroy();
     host.innerHTML = '';
   }
 
   reload();
-  return { reload, destroy, refreshColumns, getState: () => ({ ...S }) };
+  return { reload, destroy, refreshColumns, refreshNotices, getState: () => ({ ...S }) };
 }

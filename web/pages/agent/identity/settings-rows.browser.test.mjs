@@ -60,7 +60,7 @@ try{
    };
    window.remount=async()=>{await renderIdentity(document.querySelector('#host'),request,{agentId:'one'});};await remount();
   },light);
-  const titles=['Profile','Website chat widget','Shared conversations','Duplicate tool results','Instructions','Lifetime/budget retention','Chat modes','Review incoming messages','Final response','Voice output','Welcome','Chat configurator','Chat designer'];
+  const titles=['Profile','Website chat widget','Shared conversations','Duplicate tool results','Instructions','Lifetime/budget retention','Review incoming messages','Final response','Voice output','Welcome','Chat configurator','Chat designer'];
   const rowFor=title=>page.locator('.spl-row',{hasText:title}).first();
   const openRow=async title=>{
    await rowFor(title).click();
@@ -119,7 +119,7 @@ try{
   assert.equal(await page.locator('.spl-toggle-slot .conn-toggle-wrap').count(),0);
   // Only a phone claims the back press; a desktop open leaves the page's history alone.
   if(!touch){
-   await openRow('Chat modes');
+   await openRow('Voice output');
    assert.equal(await page.evaluate(()=>Boolean(history.state&&history.state.webagentBack)),false);
    await backToList();
   }
@@ -220,16 +220,6 @@ try{
   await sharing.click();await saveSharing.click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable);
   await sharing.click();await saveSharing.click();await page.waitForFunction(()=>fixture.agent.shared_chat.shareable===false);
   await toList();
-  await openRow('Chat modes');
-  // Never chosen: the menu shows the app-wide default by its mode's name, so choosing Ask really saves Ask.
-  const modeMenu=page.locator('[data-field="default_execution_mode"]');
-  assert.equal(await modeMenu.inputValue(),'');assert.equal(await modeMenu.locator('option').first().textContent(),'App-wide default (Auto)');
-  assert.equal(await page.locator('[data-field="own_chat_default_mode"]').isHidden(),true);
-  await modeMenu.selectOption('ask');await page.waitForFunction(()=>fixture.agent.default_execution_mode==='ask'&&fixture.agent.default_execution_mode_saved===true);
-  await modeMenu.selectOption('');await page.waitForFunction(()=>fixture.agent.default_execution_mode_saved===false&&fixture.writes.at(-1).body.default_execution_mode==='');
-  await modeMenu.selectOption('ask');await page.waitForFunction(()=>fixture.agent.default_execution_mode_saved===true);
-  await page.locator('[data-mode-id="ask"] summary').click();await page.locator('[data-mode-id="ask"] [data-mode-field="prompt"]').fill('Updated prompt');await page.locator('[data-mode-id="ask"] [data-mode-card-save]').click();await page.waitForFunction(()=>fixture.agent.execution_modes[0].prompt==='Updated prompt');
-  await toList();
   await openRow('Final response');
   await page.getByLabel('Notification guidance',{exact:true}).fill('Updated closing');await page.locator('.spl-detail-body').getByRole('button',{name:'Save',exact:true}).click();await page.waitForFunction(()=>fixture.agent.closing_message.notification_guidance==='Updated closing');
   await page.locator('label:has([data-final-key="require_flag"]) .conn-toggle-track').click();await page.waitForFunction(()=>fixture.agent.closing_message.require_flag===false);
@@ -241,11 +231,6 @@ try{
   await page.locator('label:has([data-final-key="require_notification"]) .conn-toggle-track').click();await page.waitForFunction(()=>fixture.agent.closing_message.enabled===true&&fixture.agent.closing_message.require_notification===true);
   await page.evaluate(()=>remount());
   assert.equal(await page.locator('.spl-row').count(),titles.length);
-  await openRow('Chat modes');assert.equal(await page.locator('[data-field="default_execution_mode"]').inputValue(),'ask');await toList();
-  // The agent's own chat setting comes first, and the page says so.
-  await page.evaluate(()=>{fixture.agent.own_chat_default_mode='auto';return remount();});
-  await openRow('Chat modes');assert.match(await page.locator('[data-field="own_chat_default_mode"]').textContent(),/start new chats in Auto, which comes before this choice/);await toList();
-  await page.evaluate(()=>{fixture.agent.own_chat_default_mode=null;return remount();});
   await openRow('Final response');assert.equal(await page.getByLabel('Notification guidance',{exact:true}).textContent(),'Updated closing');assert.equal(await page.locator('[data-final-key="require_flag"]').isChecked(),false);await toList();
   if(touch){
    const before=await page.evaluate(()=>pulses.length);
@@ -257,7 +242,7 @@ try{
    await page.waitForFunction(()=>document.querySelector('.spl-detail').hidden&&!document.querySelector('.spl-menu').hidden);
    assert.equal(await page.evaluate(()=>pulses.length),before+2);
    // The phone's back press returns to the list instead of leaving the page.
-   await openRow('Chat modes');
+   await openRow('Voice output');
    assert.equal(await page.evaluate(()=>Boolean(history.state&&history.state.webagentBack)),true);
    await page.evaluate(()=>history.back());
    await page.waitForFunction(()=>document.querySelector('.spl-detail').hidden&&!document.querySelector('.spl-menu').hidden);
@@ -299,7 +284,7 @@ try{
   await scrollRowsTo(600);
   const beforeOpen = await scrollState();
   // A plain DOM click keeps the scroll where it is; a pointer click would scroll the row into view first.
-  await page.evaluate(() => [...document.querySelectorAll('.spl-row')].find(row => row.textContent.trim().startsWith('Chat modes')).click());
+  await page.evaluate(() => [...document.querySelectorAll('.spl-row')].find(row => row.textContent.trim().startsWith('Voice output')).click());
   await page.waitForFunction(()=>!document.querySelector('.spl-detail').hidden&&document.querySelector('.spl-menu').hidden);
   const openedPage = await scrollState();
   assert.ok(Math.abs(beforeOpen.stickTop) <= 1, JSON.stringify({beforeOpen}));
@@ -317,7 +302,6 @@ try{
   assert.equal(await page.locator('[data-register-section="website-chat-widget"]').count(),0);
   // Without manage rights the widget, Instructions and Welcome sections are not shown.
   assert.equal(await page.locator('.spl-row').count(),titles.length-3);
-  await openRow('Chat modes');assert.equal(await page.locator('[data-field="default_execution_mode"]').isDisabled(),true);await toList();
   await openRow('Review incoming messages');assert.equal(await page.getByLabel('Enable incoming-message review',{exact:true}).isDisabled(),true);await toList();
   await openRow('Final response');assert.equal(await page.getByLabel('Notification guidance',{exact:true}).getAttribute('contenteditable'),'false');await toList();
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true);
@@ -326,5 +310,5 @@ try{
   if(touch)assert.equal(await page.evaluate(()=>window.__unclaimed),0);
   assert.deepEqual(errors,[]);await context.close();
  }
- console.log('Identity settings register: twelve categories, one panel at a time, focus returns to the row, touch pulse per tap, review validation focus, explicit saves, revision fences, shared policy, modes, promotion, closing, remount persistence, read-only, both themes.');
+ console.log('Identity settings register: every category, one panel at a time, focus returns to the row, touch pulse per tap, review validation focus, explicit saves, revision fences, shared policy, promotion, closing, remount persistence, read-only, both themes.');
 }finally{await browser?.close();await new Promise(r=>server.close(r));}

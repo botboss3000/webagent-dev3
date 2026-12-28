@@ -4,10 +4,11 @@
 /* ── MODEL-ANALYTICS ───────────────────────────────────────────────────────
    Standalone Models-page comparison chart, mounted as a sibling immediately
    before #ac-model-host. This stays outside MODEL-TABLE by design. Its surface is the
-   shared card (web/components/card). */
+   shared card (web/components/card), or nothing with `frameless`, on a page that spaces it. */
 .ac-model-analytics {
   margin: 14px 0;
 }
+.ac-model-analytics.is-frameless { margin: 0; padding: 0; }
 .ac-model-analytics-head { position: relative; display: flex; justify-content: space-between; gap: 8px 14px; align-items: center; flex-wrap: wrap; }
 /* USAGE-CHART-LAYOUT: the header figure is the range total at rest and the focused
    bucket's total while one is pointed at; the other metric and the dates follow. */
@@ -24,7 +25,7 @@
   left: 0;
   top: 50%;
   transform: translateY(-50%);
-  z-index: 3;
+  z-index: 5;
   margin: 0;
   padding: 4px 10px;
   border: var(--border-width) solid var(--border);
@@ -111,9 +112,6 @@
 /* The popover's generic `label` rule lays out a grid; a checkbox needs one row. */
 .ac-model-analytics-popover .ac-model-analytics-check { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 650; }
 .ac-model-analytics-check input { margin: 0; }
-/* Keep the bar-top curve for hover-node geometry, but never draw it. Opacity
-   preserves the SVG length measurements used by the glowing node. */
-.ac-model-analytics-trend { opacity: 0; fill: none; stroke: currentColor; stroke-width: 2; pointer-events: none; }
 /* The sessions tooltip is deliberately capped, so say so instead of looking cut off. */
 .ac-model-analytics-tip-note { margin-top: 4px; padding-top: 4px; border-top: var(--border-width) solid var(--border); color: var(--fg-3); font-size: 11px; font-weight: 650; }
 .ac-model-analytics-empty { margin: 13px 0; font-size: 12px; color: var(--fg-3); }
@@ -122,7 +120,7 @@
 .ac-model-analytics-hover-layer { position: absolute; z-index: 2; cursor: crosshair; touch-action: none; }
 .ac-model-analytics-cross { position: absolute; top: 0; width: 1px; background: var(--accent); opacity: .8; pointer-events: none; }
 /* The locator's intersection with the curve: a glowing node that glides along the
-   curve. It is placed by evaluating the same spline the trend path is drawn from, so
+   curve. It is placed by evaluating the curve through the bar tops (or the drawn line), so
    it sits exactly on the line wherever the pointer goes. Its colour comes from the
    line it is riding (--node-color), so node and curve read as one thing. */
 .ac-model-analytics-node { position: absolute; z-index: 3; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: radial-gradient(circle at 50% 50%, var(--node-color, var(--accent)) 0 52%, transparent 96%); box-shadow: 0 0 4px var(--node-color, var(--accent)), 0 0 10px 1px var(--node-color, var(--accent)); pointer-events: none; }
@@ -130,14 +128,6 @@
 @media (prefers-reduced-motion: no-preference) {
   .ac-model-analytics-node { animation: ac-model-analytics-node-glow 2.4s ease-in-out infinite; }
 }
-/* The charge: a lit streak that travels the curve with the node, in that line's own
-   colour. Two stacked strokes — a wide soft halo behind a narrow core — give the glow
-   without an SVG filter, which would need re-rasterising on every pointer move. It
-   stays parked as a zero-length dash until the node picks a line to ride. */
-.ac-model-analytics-charge-glow,
-.ac-model-analytics-charge { fill: none; stroke: currentColor; stroke-dasharray: 0 100000; stroke-linecap: round; pointer-events: none; }
-.ac-model-analytics-charge-glow { stroke-width: 9; opacity: .18; }
-.ac-model-analytics-charge { stroke-width: 3.5; opacity: .9; }
 .ac-model-analytics-zoombox { position: absolute; top: 0; bottom: 0; border: 1px solid var(--accent); background: rgba(var(--brand-rgb), .14); pointer-events: none; }
 
 /* TIP-PINNED-PANEL: the info panel is pinned to the plot's top-left corner and stays
@@ -153,6 +143,15 @@
 .ac-model-analytics-tip-row b { font-variant-numeric: tabular-nums; }
 /* The Total row has no colour swatch, so its label starts in the label column. */
 .ac-model-analytics-tip-row.ac-model-analytics-tip-total { margin-top: 4px; padding-top: 4px; border-top: var(--border-width) solid var(--border); color: var(--fg-1); font-weight: 700; }
+/* LEGEND-PANEL: the total, the dates and the figure per series, always over the plot at the card's
+   left or right edge (paintPanel() in model-analytics.js picks the edge and the width). It lets the
+   bars show through, and a press goes through it to the bar behind. While it shows the whole range
+   a mouse stops on it instead, so it holds still until the mouse moves off. */
+.ac-model-analytics-tip.ac-model-analytics-panel { left: auto; box-sizing: border-box; width: max-content; min-width: 0; z-index: 4; background: color-mix(in srgb, var(--bg-1) 86%, transparent); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+@media (hover: hover) { .ac-model-analytics-panel.is-resting { pointer-events: auto; } }
+.ac-model-analytics-panel-sum b { font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.ac-model-analytics-panel-sum span { color: var(--fg-3); }
+.ac-model-analytics-picked { position: absolute; z-index: 1; border-radius: 4px; background: rgba(var(--brand-rgb), .14); pointer-events: none; }
 /* Reset-range sits in the header to the LEFT of the chart menu and is only shown
    while a range is selected, so the header stays quiet otherwise. */
 .ac-model-analytics-reset-range { display: inline-grid; width: 28px; height: 28px; place-items: center; padding: 0; border: var(--border-width) solid var(--border); border-radius: 7px; background: var(--bg-0); color: var(--accent); cursor: pointer; }
@@ -164,6 +163,23 @@
 .ac-model-analytics-reset-range svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .ac-model-analytics-reset-range:hover { border-color: var(--accent); background: rgba(var(--brand-rgb), .09); }
 .ac-model-analytics-reset-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* With the panel, the header holds only the range and the menu button, without frames. */
+.has-legend-panel .ac-model-analytics-head :is(.ac-model-analytics-toggle, .ac-model-analytics-more, .ac-model-analytics-reset-range) { border-color: transparent; background: transparent; }
+.has-legend-panel .ac-model-analytics-head :is(.ac-model-analytics-more, .ac-model-analytics-reset-range):hover { background: var(--bg-2); }
+/* Nor in its menu: only the choice in use is filled, and pointing at another tints it. */
+.has-legend-panel .ac-model-analytics-popover .ac-model-analytics-toggle { padding: 0; border: 0; background: transparent; }
+.has-legend-panel .ac-model-analytics-popover .btn:not(.btn-primary, .active) { border-color: transparent; background: transparent; color: var(--fg-2); }
+@media (hover: hover) { .has-legend-panel .ac-model-analytics-popover .btn:not(.btn-primary, .active):hover { background: var(--bg-2); color: var(--fg-1); } }
+/* Show, under the custom dates, has the same quiet fill as the choice in use. */
+.has-legend-panel .ac-model-analytics-popover .btn.btn-primary { background: rgba(var(--brand-rgb), .13); color: var(--accent); }
+/* A line of its own, so it starts where the labels above it do. */
+.has-legend-panel .ac-model-analytics-popover > .btn[data-chart-popover="models"] { padding-inline: 0; border: 0; }
+@media (hover: hover) { .has-legend-panel .ac-model-analytics-popover > .btn[data-chart-popover="models"]:not(.active):hover { background: transparent; } }
+/* A narrow chart shows only the range in use; it opens the menu, which holds them all. */
+.has-legend-panel .ac-model-analytics-range-now { display: none; }
+.ac-model-analytics-range-now .btn { padding: 4px 10px; }
+.has-legend-panel.is-narrow .ac-model-analytics-range-now { display: inline-flex; }
+.has-legend-panel.is-narrow .ac-model-analytics-range { display: none; }
 @media (max-width: 650px) {
   .ac-model-analytics { padding: 12px; }
   .ac-model-analytics-sum b { font-size: 16px; }

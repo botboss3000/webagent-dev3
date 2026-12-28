@@ -891,12 +891,27 @@ body.chat-hidden #chat-divider {
   --page-pad-bottom: var(--page-pad-y);
   padding: var(--space-2) var(--page-pad-x) var(--page-pad-bottom);
 }
+/* Where the shared scrollbar keeps its room at the right (scrollbars.css, on the same terms), the
+   padding there gives that width back, so a page stands as far from one edge as from the other. */
+@supports selector(::-webkit-scrollbar) {
+  @media (hover: hover) and (pointer: fine) {
+    .content-body.wa-scroll-y { padding-right: calc(var(--page-pad-x) - var(--wa-scrollbar-size, 0px)); }
+  }
+}
 
 @media (min-width: 801px) {
   body.chat-route .content-body {
     --page-pad-bottom: 0px;
     padding: 0;
   }
+}
+
+/* Every page is one centred column, no wider than --page-max; a page writes no width of its own.
+   Its meta can opt out: `wide: true` keeps the spacing and lifts the width, `fullBleed: true`
+   lifts both. The chat fills its body itself. */
+:where(body:not(.page-wide, .page-full-bleed, .chat-route)) .content-body > * {
+  max-width: var(--page-max);
+  margin-inline: auto;
 }
 
 /* A page whose meta sets fullBleed (sessions, file manager) runs edge to edge: the shell

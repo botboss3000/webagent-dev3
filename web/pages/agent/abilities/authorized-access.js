@@ -2,6 +2,7 @@
 // user adds, edits and removes reach here without a chat; the token value only ever goes
 // to the vault route and comes back as status.
 import { createConfigForm, createConfigList, createSelectRow, createTextRow, createToggleRow } from '../../../components/config-rows/config-rows.js';
+import { listRow, KEY_ICON } from './rows.js';
 import { credentialState, credentialWords, expiryWords, formProblem, grantChips, parseList, reachWords } from './authorized-access-rules.js';
 
 const node = (tag, className = '', text = '') => {
@@ -20,8 +21,9 @@ function button(label, className, onClick) {
 
 // One reach/access/extra-permission form, shared by Add and Edit.
 function grantEditor({ grant, credential, credentials, provider, agentId, request, onSaved, onCancel }) {
-  const wrap = node('div', 'authorized-access-editor');
+  const wrap = node('div', 'authorized-access-editor ab-row-band');
   const list = createConfigList(wrap, { label: grant ? 'Edit access' : 'Add access' });
+  list.classList.add('ab-rows');
   const form = createConfigForm(wrap, {});
   const scope = grant?.scope || {};
   const rows = {};
@@ -153,26 +155,28 @@ function tokenForm({ credentialName, provider, request, onSaved, onCancel }) {
   };
   form.addEventListener('submit', save);
   const actions = node('div', 'authorized-access-editor-actions');
-  actions.append(node('span', 'ac-hint', 'The token goes straight to your vault.'),
+  actions.append(node('span', 'ac-hint', 'The token goes straight to your vault. Agents that already have access go on with the new one.'),
     button('Save token', 'btn btn-primary', save), button('Cancel', 'btn', onCancel));
-  const wrap = node('div', 'authorized-access-editor');
+  const wrap = node('div', 'authorized-access-editor ab-row-band');
   wrap.append(form, actions);
   return wrap;
 }
 
 export function buildAuthorizedAccess({ provider = 'github', agentId, request }) {
   const providerName = provider === 'gitlab' ? 'GitLab' : 'GitHub';
-  const section = node('section', 'authorized-access');
-  const head = node('div', 'authorized-access-head');
-  head.append(node('strong', 'authorized-access-title', 'Authorized access'));
+  // Rows like the ability's others: the access as a whole, each saved token, and under it what it may reach.
+  const section = node('section', 'authorized-access ab-rows');
   const saveFirst = button('Save ' + providerName + ' token', 'btn btn-primary', () => openFirstToken());
   const add = button('Add access', 'btn btn-primary', () => openEditor(null));
-  head.append(saveFirst, add);
-  const note = node('p', 'ac-hint', '');
-  const list = node('div', 'authorized-access-list');
+  const first = node('div', 'cfr-actions');
+  first.append(saveFirst, add);
+  const head = listRow({ icon: KEY_ICON, name: 'Authorized access', desc: 'Loading…', control: first });
+  head.classList.add('ab-whole-text');
+  const note = head.querySelector('.list-hint');
+  const list = node('div', 'authorized-access-list ab-rows');
   const status = node('p', 'ac-hint authorized-access-status');
   status.setAttribute('role', 'status');
-  section.append(head, note, list, status);
+  section.append(head, list, status);
   let data = { grants: [], credentials: [] };
   let editor = null;
 
@@ -258,16 +262,7 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
   };
 
   const grantRow = (grant) => {
-    const row = node('div', 'authorized-access-grant');
-    const text = node('div', 'authorized-access-grant-text');
-    text.append(node('strong', 'authorized-access-reach', reachWords(grant)));
-    const chips = node('div', 'authorized-access-chips');
-    for (const label of grantChips(grant)) {
-      const chip = node('span', 'authorized-access-chip' + (label === 'expired' ? ' is-warn' : ''), label);
-      chips.append(chip);
-    }
-    text.append(chips);
-    const actions = node('div', 'authorized-access-grant-actions');
+    const actions = node('div', 'cfr-actions');
     actions.append(button('Edit', 'btn', () => openEditor(grant)));
     const remove = button('Remove', 'btn btn-danger', async () => {
       const confirm = node('span', 'authorized-access-confirm');
@@ -286,26 +281,18 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
       actions.replaceChildren(confirm);
     });
     actions.append(remove);
-    row.append(text, actions);
-    return row;
+    return listRow({ icon: KEY_ICON, name: reachWords(grant), desc: grantChips(grant).join(' · '), control: actions });
   };
 
   const credentialCard = (entry) => {
-    const card = node('div', 'authorized-access-card');
-    const top = node('div', 'authorized-access-credential');
-    const identity = node('div', 'authorized-access-identity');
+    const card = node('div', 'authorized-access-card ab-rows');
     const metadata = entry.metadata && typeof entry.metadata === 'object' ? entry.metadata : null;
-    identity.append(node('strong', 'authorized-access-account', providerName + ' · ' + (metadata?.login || entry.credential)),
-      node('span', 'authorized-access-sub', credentialWords(metadata)));
     const state = credentialState(metadata);
     const expiry = metadata
       ? (Number.isFinite(metadata.expires_at_unix) && metadata.expires_at_unix > 0
         ? expiryWords(metadata.expires_at_unix) : 'no expiry')
       : 'not checked';
-    const chip = node('span', 'authorized-access-chip' + (state === 'expiring' || state === 'expired' ? ' is-warn' : ''),
-      state === 'expired' ? 'token expired' : expiry);
-    identity.append(chip);
-    const actions = node('div', 'authorized-access-credential-actions');
+    const actions = node('div', 'cfr-actions');
     const check = button('Check now', 'btn', async () => {
       check.disabled = true;
       setStatus('Checking ' + entry.credential + '…');
@@ -320,12 +307,11 @@ export function buildAuthorizedAccess({ provider = 'github', agentId, request })
       await refresh();
     });
     actions.append(check, button('Replace token', 'btn', () => toggleTokenForm(card, entry.credential)));
-    top.append(identity, actions);
-    // A replaced token keeps working for every agent that has grants on it.
-    const kept = node('p', 'ac-hint', 'Replacing the token keeps its grants: agents with access go on using the new token.');
-    card.append(top, kept);
+    const top = listRow({ icon: KEY_ICON, name: providerName + ' · ' + (metadata?.login || entry.credential), control: actions,
+      desc: [credentialWords(metadata), state === 'expired' ? 'token expired' : expiry].filter(Boolean).join(' · ') });
+    if (state === 'expiring' || state === 'expired') top.classList.add('is-warn');
+    card.append(top);
     const grants = (data.grants || []).filter((grant) => grant.provider === provider && grant.credential === entry.credential);
-    if (!grants.length) card.append(node('p', 'ac-hint', 'No access granted with this token yet.'));
     for (const grant of grants) card.append(grantRow(grant));
     return card;
   };

@@ -1,7 +1,7 @@
 ---
 status: living
 summary: Agent instructions - the profile prompt made from the agent's name, short name and description, and the prompt slots: the Instructions section on the agent's Identity page, kept versions with compare and restore, who may delete history, and the New agent field.
-covers: crates/modules/storage/host/src/agent_profile.rs, crates/modules/storage/host/src/prompt_versions.rs, crates/modules/storage/host/src/prompt_slots.rs, crates/modules/storage/host/src/own_skills.rs, crates/store-host/src/store.rs, src/api/ability_admin.rs, web/pages/agent/identity/instructions.js, web/pages/new-agent/create-page.js
+covers: crates/modules/storage/host/src/agent_profile.rs, crates/modules/storage/host/src/prompt_versions.rs, crates/modules/storage/host/src/prompt_slots.rs, crates/modules/storage/host/src/own_skills.rs, crates/store-host/src/store.rs, src/api/ability_admin.rs, web/pages/agent/identity/instructions.js, web/pages/agent/abilities/prompts.js, web/pages/new-agent/create-page.js
 ---
 
 # Agent instructions
@@ -31,6 +31,8 @@ in its greeting ([protocols.md](outside-agents/protocols.md), sections 4 and 5).
 
 - **Identity → Instructions** (managers): the main text is the slot `identity` (created on the
   first save), other slots are listed below it. A locked slot is read-only on the page.
+- **Abilities → Prompts** (managers): lists the slots read-only and adds a new one; it waits in
+  the page's draft until Save.
 - **New agent**: an optional "What should this agent do?" field is saved as `identity` right
   after the agent is created.
 - Agent tools: `edit_agent_prompt` (Agent Management) and `edit_own_prompt` (Self-Editing)

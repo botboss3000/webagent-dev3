@@ -19,9 +19,12 @@
    bar appears. A vertical scroller reserves the bar's width at its side; a scroller that only
    moves sideways reserves the bar's height at its bottom.
 
-   Edge fade: a vertical scroller marked data-wa-fade fades out at its top or bottom while content
-   lies past that edge (scrollbars.js sets data-wa-above and data-wa-below). It is an alpha mask,
-   never a painted colour, so any background works; the bar's own strip stays whole. */
+   Edge fade, on by default: a vertical scroller fades out at its top or bottom while content lies
+   past that edge (scrollbars.js sets data-wa-fading, data-wa-above and data-wa-below, and says which
+   boxes it leaves whole). data-wa-fade="off" on it or around it turns the fade off. It is an alpha
+   mask, never a painted colour, so any background works; the bar's own strip stays whole.
+   A sideways scroller fades at its left and right only when it asks with data-wa-fade="on", as the
+   data table does (data-wa-fading-x, data-wa-left, data-wa-right). */
 :root {
   --wa-scrollbar-size: 8px;
   /* The thumb sits inside a transparent border of this width, so its ends are round. */
@@ -29,7 +32,7 @@
   /* Top and bottom alphas of the resting thumb's gradient. */
   --wa-scrollbar-alpha-top: 0.38;
   --wa-scrollbar-alpha-bottom: 0.18;
-  /* How far the fade of a data-wa-fade scroller reaches in from an edge. */
+  /* How far a scroller's fade reaches in from an edge (REACH in scrollbars.js). */
   --wa-fade-size: 32px;
   --wa-scrollbar-thumb-hover: linear-gradient(180deg, rgba(var(--brand-rgb), 0.62), rgba(var(--brand-rgb), 0.38));
   --wa-scrollbar-thumb-active: linear-gradient(180deg, rgba(var(--brand-rgb), 0.82), rgba(var(--brand-rgb), 0.52));
@@ -43,23 +46,43 @@ body.light-mode {
 @property --wa-scrollbar-fade { syntax: '<number>'; inherits: true; initial-value: 0; }
 @property --wa-fade-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
 @property --wa-fade-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --wa-fade-top-at { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --wa-fade-bottom-at { syntax: '<length>'; inherits: false; initial-value: 0px; }
+
+/* Where the columns end that a sideways scroller keeps in place at its left and right; it sets these itself. */
+@property --wa-fade-left-at { syntax: '<length-percentage>'; inherits: false; initial-value: 0px; }
+@property --wa-fade-right-at { syntax: '<length-percentage>'; inherits: false; initial-value: 0px; }
+/* Mask layers a sideways scroller sets for what must not fade, such as its lines. */
+@property --wa-fade-whole { syntax: '*'; inherits: false; }
+@property --wa-fade-left { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --wa-fade-right { syntax: '<length>'; inherits: false; initial-value: 0px; }
 
 @layer wa-scrollbar {
-  /* Each scroller sets its own fade, so a nested scroller never inherits its parent's. */
+  /* Each scroller sets its own fade (and where a pinned bar ends, --wa-fade-*-at), so a nested scroller never inherits its parent's. */
   :root, .wa-scroll-y, .wa-scroll-x, [data-wa-scrolling] { --wa-scrollbar-fade: 0; transition: --wa-scrollbar-fade 0.6s ease-out; }
-  [data-wa-fade] {
+  [data-wa-fading] {
     --wa-fade-top: 0px; --wa-fade-bottom: 0px; --wa-fade-strip: 0px;
     transition: --wa-scrollbar-fade 0.6s ease-out, --wa-fade-top 0.2s ease-out, --wa-fade-bottom 0.2s ease-out;
-    /* What takes the focus scrolls clear of the fade. */
-    scroll-padding-block: var(--wa-fade-size);
-    -webkit-mask: linear-gradient(to bottom, transparent, #000 var(--wa-fade-top), #000 calc(100% - var(--wa-fade-bottom)), transparent) left / calc(100% - var(--wa-fade-strip)) 100% no-repeat,
+    /* What takes the focus scrolls clear of the fade and of a bar pinned there. */
+    scroll-padding-block: calc(var(--wa-fade-size) + var(--wa-fade-top-at, 0px)) calc(var(--wa-fade-size) + var(--wa-fade-bottom-at, 0px));
+    -webkit-mask: linear-gradient(to bottom, #000 var(--wa-fade-top-at, 0px), transparent var(--wa-fade-top-at, 0px), #000 calc(var(--wa-fade-top-at, 0px) + var(--wa-fade-top)), #000 calc(100% - var(--wa-fade-bottom-at, 0px) - var(--wa-fade-bottom)), transparent calc(100% - var(--wa-fade-bottom-at, 0px)), #000 calc(100% - var(--wa-fade-bottom-at, 0px))) left / calc(100% - var(--wa-fade-strip)) 100% no-repeat,
       linear-gradient(#000, #000) right / var(--wa-fade-strip) 100% no-repeat;
-    mask: linear-gradient(to bottom, transparent, #000 var(--wa-fade-top), #000 calc(100% - var(--wa-fade-bottom)), transparent) left / calc(100% - var(--wa-fade-strip)) 100% no-repeat,
+    mask: linear-gradient(to bottom, #000 var(--wa-fade-top-at, 0px), transparent var(--wa-fade-top-at, 0px), #000 calc(var(--wa-fade-top-at, 0px) + var(--wa-fade-top)), #000 calc(100% - var(--wa-fade-bottom-at, 0px) - var(--wa-fade-bottom)), transparent calc(100% - var(--wa-fade-bottom-at, 0px)), #000 calc(100% - var(--wa-fade-bottom-at, 0px))) left / calc(100% - var(--wa-fade-strip)) 100% no-repeat,
       linear-gradient(#000, #000) right / var(--wa-fade-strip) 100% no-repeat;
   }
   [data-wa-above] { --wa-fade-top: var(--wa-fade-size); }
   [data-wa-below] { --wa-fade-bottom: var(--wa-fade-size); }
-  @media (hover: hover) and (pointer: fine) { [data-wa-fade] { --wa-fade-strip: var(--wa-scrollbar-size); } }
+  [data-wa-fading-x] {
+    --wa-fade-left: 0px; --wa-fade-right: 0px; --wa-fade-strip: 0px;
+    transition: --wa-scrollbar-fade 0.6s ease-out, --wa-fade-left 0.2s ease-out, --wa-fade-right 0.2s ease-out;
+    -webkit-mask: var(--wa-fade-whole, linear-gradient(#000, #000) 0 0 / 0 0 no-repeat), linear-gradient(to right, #000 var(--wa-fade-left-at, 0px), transparent var(--wa-fade-left-at, 0px), #000 calc(var(--wa-fade-left-at, 0px) + var(--wa-fade-left)), #000 calc(100% - var(--wa-fade-right-at, 0px) - var(--wa-fade-right)), transparent calc(100% - var(--wa-fade-right-at, 0px)), #000 calc(100% - var(--wa-fade-right-at, 0px))) top / 100% calc(100% - var(--wa-fade-strip)) no-repeat,
+      linear-gradient(#000, #000) bottom / 100% var(--wa-fade-strip) no-repeat;
+    mask: var(--wa-fade-whole, linear-gradient(#000, #000) 0 0 / 0 0 no-repeat), linear-gradient(to right, #000 var(--wa-fade-left-at, 0px), transparent var(--wa-fade-left-at, 0px), #000 calc(var(--wa-fade-left-at, 0px) + var(--wa-fade-left)), #000 calc(100% - var(--wa-fade-right-at, 0px) - var(--wa-fade-right)), transparent calc(100% - var(--wa-fade-right-at, 0px)), #000 calc(100% - var(--wa-fade-right-at, 0px))) top / 100% calc(100% - var(--wa-fade-strip)) no-repeat,
+      linear-gradient(#000, #000) bottom / 100% var(--wa-fade-strip) no-repeat;
+  }
+  [data-wa-left] { --wa-fade-left: var(--wa-fade-size); }
+  [data-wa-right] { --wa-fade-right: var(--wa-fade-size); }
+  @media (hover: hover) and (pointer: fine) { [data-wa-fading], [data-wa-fading-x] { --wa-fade-strip: var(--wa-scrollbar-size); } }
   [data-wa-scrolling] { --wa-scrollbar-fade: 1; transition-duration: 0.15s; }
   @media (hover: hover) and (pointer: fine) {
     *::-webkit-scrollbar { width: var(--wa-scrollbar-size) !important; height: var(--wa-scrollbar-size) !important; background: transparent !important; }
@@ -98,4 +121,4 @@ body.light-mode {
 .wa-scrollbar:hover, .wa-scrollbar.dragging { background: var(--wa-scrollbar-thumb-hover); background-clip: padding-box; }
 .wa-scrollbar[hidden] { display: none !important; }
 
-@media (prefers-reduced-motion: reduce) { [data-wa-fade] { transition: none; } }
+@media (prefers-reduced-motion: reduce) { [data-wa-fading], [data-wa-fading-x] { transition: none; } }

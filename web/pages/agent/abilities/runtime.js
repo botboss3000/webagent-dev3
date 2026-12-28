@@ -35,6 +35,7 @@ export function guardAbove(ladder, levelId, key) {
 
 function numberField(spec, value) {
   const label = el('label', 'v3-runtime-field');
+  label.dataset.draftKey = 'runtime/' + spec.key;
   label.append(el('span', null, spec.label));
   const input = el('input', 'ac-input');
   input.type = 'number';
@@ -51,9 +52,9 @@ function numberField(spec, value) {
 // capability-levels route and offers to carry a raise down to lower levels that kept the old value.
 // `changed()` runs after a drafted change, for what else on the page follows these settings.
 export function buildRuntimeCard({ data, levelId, scope, request, drafting = false, changed = () => {} }) {
-  const card = el('section', 'look-card v3-runtime-card');
-  card.append(el('h2', null, 'Runtime'));
-  card.append(el('p', 'look-card-hint', 'Limits and guards for this level. Lower levels follow reductions; raises stay here unless you update them. The agent owner\'s plan can also limit steps and run time; the stricter applies. Run time does not count time waiting for a person, and continuing a run starts new steps and time.'));
+  const card = el('section', 'card ab-card v3-runtime-card');
+  card.append(el('h2', 'card-title', 'Runtime'));
+  card.append(el('p', 'card-hint', 'Limits and guards for this level. Lower levels follow reductions; raises stay here unless you update them. The agent owner\'s plan can also limit steps and run time; the stricter applies. Run time does not count time waiting for a person, and continuing a run starts new steps and time.'));
   const runtime = data.capability_levels?.levels?.[levelId]?.runtime || {};
   const backup = runtime.model_backup || {};
   const readers = {};
@@ -69,6 +70,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
     card.append(field);
   }
   const delays = el('label', 'v3-runtime-field');
+  delays.dataset.draftKey = 'runtime/retry_delays_seconds';
   delays.append(el('span', null, 'Retry delays (seconds, up to 120 each)'));
   const delayInput = el('input', 'ac-input');
   delayInput.name = 'retry_delays_seconds';
@@ -79,6 +81,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
   const guards = {};
   for (const spec of GUARDS) {
     const label = el('label', 'v3-runtime-guard');
+    label.dataset.draftKey = 'runtime/' + spec.key;
     const box = el('input');
     box.type = 'checkbox';
     box.name = spec.key;
@@ -103,7 +106,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
   const collect = () => {
     const next = {};
     for (const [key, read] of Object.entries(readers)) if (read() !== null) next[key] = read();
-    for (const [key, read] of Object.entries(guards)) if (read() !== undefined) next[key] = read();
+    for (const [key, read] of Object.entries(guards)) if (read() !== undefined) next[key] = read(); else if (runtime[key] === true) next[key] = true;
     const model = {};
     for (const [key, read] of Object.entries(backupReaders)) if (read() !== null) model[key] = read();
     const list = delayInput.value.split(',').map(item => item.trim()).filter(Boolean).map(Number);
@@ -158,7 +161,7 @@ export function buildRuntimeCard({ data, levelId, scope, request, drafting = fal
       saveButton.disabled = false;
     }
   };
-  // On the Abilities page each change joins the page's draft, and its bar saves.
+  // On the Abilities page each change joins the page's draft, which its save pill saves.
   if (drafting) {
     saveButton.hidden = true;
     card.addEventListener('change', async () => {

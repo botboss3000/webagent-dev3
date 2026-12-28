@@ -1,6 +1,8 @@
 // MCP connections are agent-scoped. These controls do not grant tool permission.
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import { createTextRow } from '../../../components/config-rows/config-rows.js';
+import { buildConfigRow } from './ability-row-controls/ability-row-controls.js';
+import { blockRow, dressSettings, listRow, PLUG_ICON } from './rows.js';
 const node = (tag, cls = '', text = '') => {
   const el = document.createElement(tag); el.className = cls; el.textContent = text; return el;
 };
@@ -9,9 +11,8 @@ const input = (label, value = '', type = 'text') => {
   const el = node('input', 'ac-input'); el.type = type; el.value = value;
   el.maxLength = 2048; el.setAttribute('aria-label', label); return el;
 };
-const field = (label, control) => {
-  const el = node('label', 'ac-hint', label); el.append(control); return el;
-};
+const field = (name, control, desc = '') => buildConfigRow({ name, desc, control });
+const buttons = (...list) => { const el = node('div', 'cfr-actions'); el.append(...list); return el; };
 const output = result => {
   if (result?.status && result.status !== 'ok' && result.status !== 'success' && result.status !== 'completed') {
     throw new Error('MCP operation was not completed.');
@@ -27,14 +28,18 @@ const httpsEndpoint = value => {
 
 export function buildMcpControls({ ability, request, scope, canManage, status }) {
   if (ability.id !== 'mcp') return null;
-  const panel = node('section', 'list v3-mcp-settings');
-  const notice = node('p', 'ac-hint', 'Loading MCP connections…');
+  // Rows like the ability's others: one for the connections as a whole, one for each, then the search.
+  const panel = node('section', 'ab-rows v3-mcp-settings');
+  const reload = button('Reload');
+  reload.setAttribute('aria-label', 'Reload MCP connections');
+  const head = listRow({ icon: PLUG_ICON, name: 'MCP connections', desc: 'Loading MCP connections…', control: reload });
+  head.classList.add('ab-whole-text');
+  const notice = head.querySelector('.list-hint');
   notice.setAttribute('role', 'status');
-  const list = node('div', 'list');
-  const editor = node('div', 'list');
-  const discovery = node('div', 'list');
-  const reload = button('Reload MCP connections');
-  panel.append(node('h4', '', 'MCP connections'), notice, list, discovery, editor, reload);
+  const list = node('div', 'ab-rows');
+  const editor = node('div');
+  const discovery = node('div', 'ab-rows');
+  panel.append(head, list, discovery, editor);
   // Connections belong to the agent, not to a level: any level view edits them for its managers.
   const editable = canManage === true;
   const base = scope + '/mcp';
@@ -68,11 +73,8 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
       revision = result.revision; available = result.available === true;
       editor.replaceChildren(); list.replaceChildren();
       for (const connection of result.connections || []) {
-        const row = node('div', 'conn-card');
-        row.style.overflowWrap = 'anywhere';
-        row.append(node('strong', '', connection.name), node('p', 'ac-hint', connection.endpoint),
-          node('p', 'ac-hint', connection.enabled ? 'On' : 'Off'));
-        row.append(node('p', 'ac-hint', 'Allowed tools: ' + ((connection.allowed_tools || []).join(', ') || 'None')));
+        const content = node('div', 'ab-help');
+        content.append(node('p', 'ac-hint', 'Allowed tools: ' + ((connection.allowed_tools || []).join(', ') || 'None')));
         if (editable && available && connection.can_edit !== false) {
           const edit = button('Edit connection'); edit.onclick = () => openEditor(connection);
           const toggle = button(connection.enabled ? 'Disable connection' : 'Enable connection');
@@ -88,15 +90,16 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
           remove.onclick = async () => {
             if (await confirmDialog({title: 'Remove the MCP connection “' + connection.name + '”?', text: 'Its stored credential is removed too.', approveLabel: 'Remove', danger: true})) mutate(connection.id, 'DELETE', {});
           };
-          row.append(edit, toggle, remove);
+          content.append(buttons(edit, toggle, remove));
         } else if (editable && available) {
-          row.append(node('p', 'ac-hint', 'Only the person who added this connection can change it.'));
+          content.append(node('p', 'ac-hint', 'Only the person who added this connection can change it.'));
         }
-        list.append(row);
+        list.append(blockRow({ icon: PLUG_ICON, name: connection.name, content,
+          desc: (connection.enabled ? 'On' : 'Off') + ' · ' + connection.endpoint }));
       }
-      if (!list.childElementCount) list.append(node('p', 'ac-hint', 'No saved MCP connections.'));
       report(available ? (editable ? 'Choose the tools each connection may expose to this agent.' : 'MCP connections are read-only in this view.')
         : 'The MCP plugin is unavailable. Install and enable it to manage connections.');
+      if (available && !list.childElementCount) report('No connections yet. ' + (editable ? 'Search for a server or add one by its address.' : 'They are read-only in this view.'));
       renderDiscovery();
     });
   };
@@ -129,7 +132,7 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
     const bearer = input('Bearer credential (optional)', '', 'password');
     bearer.autocomplete = 'new-password';
     const enabled = input('Enable this connection', '', 'checkbox'); enabled.checked = connection.enabled === true;
-    const tools = node('div', 'list');
+    const tools = node('div', 'ab-rows');
     const inspect = button('Inspect server tools');
     const save = button('Save connection');
     const cancel = button('Cancel'); cancel.onclick = () => editor.replaceChildren();
@@ -141,8 +144,7 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
       for (const tool of knownTools) {
         const check = input('Allow MCP tool ' + tool.name, '', 'checkbox'); check.checked = selected.has(tool.name);
         check.onchange = () => check.checked ? selected.add(tool.name) : selected.delete(tool.name);
-        const label = field(tool.name, check); label.append(node('span', 'ac-hint', tool.description || ''));
-        tools.append(label);
+        tools.append(field(tool.name, check, tool.description || ''));
       }
       if (!knownTools.length) tools.append(node('p', 'ac-hint', 'No tools discovered. Inspect the endpoint before adding a connection.'));
       locks();
@@ -164,33 +166,36 @@ export function buildMcpControls({ ability, request, scope, canManage, status })
       bearer.value = '';
       mutate(connection.id || crypto.randomUUID(), 'PUT', body);
     };
-    editor.append(node('h4', '', connection.id ? 'Edit MCP connection' : 'Add MCP connection'),
-      field('Name', name), field('HTTPS endpoint', endpoint), field('Bearer credential (optional; stored privately)', bearer),
-      node('p', 'ac-hint', connection.id ? 'Leave the credential blank to retain it.' : 'Credentials are never shown to the agent.'),
-      field('Enabled', enabled), inspect, tools, save, cancel);
+    const fields = node('div', 'ab-rows');
+    fields.append(field('Name', name), field('HTTPS endpoint', endpoint),
+      field('Bearer credential', bearer, connection.id ? 'Leave it blank to keep the saved one.' : 'Optional. Stored privately and never shown to the agent.'),
+      field('Enabled', enabled));
+    const form = node('div', 'ab-row-band ab-help');
+    form.append(node('p', 'ab-row-label', connection.id ? 'Edit MCP connection' : 'Add MCP connection'),
+      fields, buttons(inspect), tools, buttons(save, cancel));
+    editor.append(form);
     renderTools();
   };
   const renderDiscovery = () => {
     discovery.replaceChildren();
     if (!editable || !available) return;
-    const query = createTextRow(discovery, { title: 'Search MCP servers', maxLength: 200 });
+    const query = createTextRow(discovery, { title: 'Find a server', maxLength: 200, stacked: true });
+    dressSettings([query.row], PLUG_ICON);
     const search = button('Search MCP servers');
     const add = button('Add HTTPS endpoint'); add.onclick = () => openEditor();
-    const results = node('div', 'list');
+    const results = node('div', 'ab-rows');
+    query.row.querySelector('.cfr-field').append(buttons(search, add));
     search.onclick = () => act(() => request(base + '/search', 'POST', { query: query.getValue().trim() }), result => {
       results.replaceChildren();
       for (const server of output(result).servers || []) {
-        const row = node('div', 'conn-card'); row.style.overflowWrap = 'anywhere';
-        row.append(node('strong', '', server.name), node('p', 'ac-hint', server.description || ''),
-          node('p', 'ac-hint', server.endpoint || ''));
         const choose = button('Review and add');
         choose.onclick = () => openEditor({ name: server.name, endpoint: server.endpoint });
-        row.append(choose); results.append(row);
+        results.append(listRow({ icon: PLUG_ICON, name: server.name, control: choose, desc: [server.description, server.endpoint].filter(Boolean).join('\n') }));
       }
       if (!results.childElementCount) results.append(node('p', 'ac-hint', 'No matching servers. Add a known HTTPS endpoint instead.'));
       report('Search complete. Review a server before adding it.');
     });
-    discovery.append(search, add, results);
+    discovery.append(results);
   };
   reload.onclick = load;
   // The ability body is attached synchronously after construction. All later

@@ -49,6 +49,7 @@
   overflow-y: auto;
   overscroll-behavior: none; /* the rubber band (transcript/scroll.js) replaces the browser glow */
   scrollbar-gutter: stable;
+  scroll-padding-block: 0; /* not the edge fade's: a saved place lands at the exact pixel (core/transcript-window.js) */
 }
 
 .chat-messages:focus-visible {

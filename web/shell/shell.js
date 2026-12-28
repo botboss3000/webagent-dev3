@@ -19,6 +19,8 @@ import { waveColours } from './colour-wave.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
+import { installSelectLists } from '../components/select-list/select-list.js';
+import { installHoverTips } from '../components/tooltip/tooltip.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { stampedModule } from './version.js';
 import { mountAccountPanel } from './account-panel.js';
@@ -725,10 +727,13 @@ async function renderRoute() {
     const page = await resolvePage(state.route);
     if (!current()) { finishSlide(); return; }
     // The Automations module page exports no meta, so the shell names it (#433).
-    const meta = page.meta || (state.route.startsWith('/automations') ? { title: 'Automations' } : {});
+    const meta = page.meta || (state.route.startsWith('/automations') ? { title: 'Automations', wide: true } : {});
     document.body.classList.toggle('page-full-bleed', meta.fullBleed === true);
-    // A page whose meta sets scrollFade fades at the view's top and bottom (components/scrollbars).
-    body.toggleAttribute('data-wa-fade', meta.scrollFade === true);
+    // Every page is one column of --page-max (shell.css); meta `wide: true` lifts that width for the page.
+    document.body.classList.toggle('page-wide', meta.wide === true);
+    // Every scroller fades at its edges (components/scrollbars); meta `scrollFade: false` turns that
+    // off for the page.
+    if (meta.scrollFade === false) body.dataset.waFade = 'off'; else delete body.dataset.waFade;
     if (titleHost) titleHost.textContent = meta.title || 'Page';
     if (noteHost) noteHost.textContent = meta.note || '';
     if (typeof page.start === 'function') await showMounted(body, page, current);
@@ -738,8 +743,8 @@ async function renderRoute() {
     else applyView(view);
   } catch (error) {
     if (!current()) { finishSlide(); return; }
-    document.body.classList.remove('page-full-bleed');
-    body.removeAttribute('data-wa-fade');
+    document.body.classList.remove('page-full-bleed', 'page-wide');
+    delete body.dataset.waFade;
     if (titleHost) titleHost.textContent = 'Page';
     if (noteHost) noteHost.textContent = '';
     body.append(noteLine('This page could not be loaded.'));
@@ -825,6 +830,8 @@ async function boot() {
   }
   drawLucideIcons();
   void installPress();
+  installSelectLists();
+  installHoverTips();
   // Fetch the style recipes before any surface mounts, so a recipe never lands a frame late.
   void loadSharedStyles();
   applyTheme();

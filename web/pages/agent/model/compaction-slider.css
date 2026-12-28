@@ -4,9 +4,7 @@
 .mcs { --mcs-fixed: color-mix(in oklab, var(--fg-1) 45%, transparent); --mcs-summary: oklch(0.58 0.17 320);
   --mcs-hist: var(--accent); --mcs-bg: oklch(0.74 0.14 75); --mcs-margin: oklch(0.62 0.18 30);
   --mcs-out: oklch(0.7 0.15 60);
-  display: grid; gap: 0; min-width: 0; padding: 14px 16px; -webkit-tap-highlight-color: transparent; }
-.mcs-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
-.mcs-title { margin: 0; font-size: var(--font-body, 14px); font-weight: 650; color: var(--fg-1); }
+  display: grid; gap: 0; min-width: 0; padding: 4px 16px 14px;      /* the row above brings its own space */ -webkit-tap-highlight-color: transparent; }
 .mcs-chip { border: 1px solid var(--border); background: none; border-radius: 8px; padding: 5px 10px; color: var(--fg-2); cursor: pointer; font: inherit; font-size: 12.5px; min-height: 30px; }
 .mcs-chip:hover, .mcs-chip[aria-pressed="true"] { color: var(--fg-1); border-color: color-mix(in oklab, var(--fg-1) 35%, transparent); }
 
@@ -36,13 +34,25 @@
 .mcs-mk .mcs-tag { position: absolute; white-space: nowrap; font-size: 11.5px; line-height: 20px; height: 22px; padding: 0 7px; border-radius: 6px; border: 1px solid color-mix(in oklab, var(--mk) 55%, var(--border)); background: var(--bg-elev); color: var(--fg-1); font-variant-numeric: tabular-nums; box-sizing: border-box; }
 .mcs-mk .mcs-tag::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 2px; background: var(--mk); margin-right: 6px; }
 .mcs-mk.is-active .mcs-tag { background: color-mix(in oklab, var(--mk) 22%, var(--bg-elev)); border-color: var(--mk); }
+/* Which way to move a marker while something under the bar doesn't fit. */
+.mcs-mk .mcs-hint { position: absolute; left: 20px; top: 50%; height: 16px; margin-top: -8px; pointer-events: none; filter: drop-shadow(0 0 1px var(--bg-elev)) drop-shadow(0 0 1px var(--bg-elev)); animation: mcs-nudge 1.2s ease-in-out infinite alternate; }
+.mcs-mk .mcs-hint.is-left { left: auto; right: 20px; --nudge: -3px; }
+.mcs-mk .mcs-hint[hidden] { display: none; }
+.mcs-hint i { display: block; height: 100%; background: var(--success); clip-path: polygon(0 32%, calc(100% - 11px) 32%, calc(100% - 11px) 0, 100% 50%, calc(100% - 11px) 100%, calc(100% - 11px) 68%, 0 68%); }
+.mcs-hint.is-left i { transform: scaleX(-1); }
+@keyframes mcs-nudge { to { transform: translateX(var(--nudge, 3px)); } }
 .mcs-mk-trigger { --mk: var(--mcs-bg); } .mcs-mk-tail { --mk: var(--accent); } .mcs-mk-merge { --mk: var(--mcs-summary); }
 .mcs-mk-output { --mk: var(--mcs-out); } .mcs-mk-ceiling { --mk: var(--fg-1); }
 
-.mcs-ends { display: flex; justify-content: space-between; gap: 8px; margin-top: -2px; font-size: 11px; color: var(--fg-3); }
 .mcs-warn { margin: 6px 0 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .mcs-warn:empty { display: none; }
 .mcs-warn li { font-size: 12px; color: var(--danger); padding: 6px 10px; border-radius: 8px; background: color-mix(in oklab, var(--danger) 10%, transparent); }
+
+.mcs-warn p { margin: 0; }
+.mcs-warn p + p { margin-top: 6px; }
+.mcs-fix { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 8px 0 2px; }
+.mcs-fix .btn { flex: none; -webkit-tap-highlight-color: transparent; }
+.mcs-fix span { flex: 1 1 200px; color: var(--fg-2); }
 
 .mcs-panel { margin-top: 12px; border: 1px solid var(--border); border-radius: 14px; background: var(--bg-0); animation: mcs-open .18s ease-out; }
 @keyframes mcs-open { from { opacity: 0; transform: translateY(-4px); } }
@@ -58,7 +68,10 @@
 .mcs-readout .is-ok { color: var(--success); } .mcs-readout .is-bad { color: var(--danger); }
 .mcs-fields { padding: 4px 14px 10px; }
 .mcs-f { padding: 10px 0; border-bottom: 1px solid var(--border); }
-.mcs-f:last-child { border-bottom: 0; }
+/* The last field that shows has no line under it; Keep-alive's own settings show while it is on. */
+.mcs-f:not(:has(~ .mcs-f:not([hidden]))) { border-bottom: 0; }
+.mcs-f[hidden] { display: none; }
+.mcs-f.is-sub { margin-left: 14px; }
 .mcs-f-top { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .mcs-f-label { font-weight: 600; font-size: 13px; color: var(--fg-1); }
 .mcs-scope { font-size: 10.5px; padding: 1px 6px; border-radius: 5px; background: var(--bg-1); color: var(--fg-2); }
@@ -79,9 +92,8 @@
 .mcs-f-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .mcs-f-row > div { min-width: 0; }
 @media (prefers-reduced-motion: reduce) { .mcs *, .mcs { animation: none !important; transition: none !important; } }
-.mcs-ends .mcs-ceil { padding: 1px 8px; min-height: 24px; font-size: 11.5px; font-variant-numeric: tabular-nums; }
-.mcs-ends { align-items: center; }
-.mcs-notes li.is-note { color: color-mix(in oklab, var(--warning) 80%, var(--fg-1)); background: color-mix(in oklab, var(--warning) 12%, transparent); }
+/* The ceiling's label stands on the line of those below the bar, at its end. */
+.mcs-stage > .mcs-ceil { position: absolute; box-sizing: border-box; height: 22px; min-height: 0; padding: 0 7px; border-radius: 6px; font-size: 11.5px; line-height: 20px; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .mcs-num-sm input { width: 52px; }
 .mcs-f-fallback { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 6px; }
 .mcs-f-sublabel { font-size: 12px; color: var(--fg-2); }

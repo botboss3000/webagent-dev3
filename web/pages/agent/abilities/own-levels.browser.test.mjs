@@ -46,13 +46,15 @@ try {
       const status = document.createElement('p');
       document.querySelector('#host').append(buildOwnLevels({ data: window.data, levelId: 'member', canEdit: true, request, scope: '/agents/a1', status }), status);
     });
-    const block = page.locator('#host > .ac-gate-param').first();
+    const block = page.locator('#host > .list-row');
     assert.equal(await block.isVisible(), false, name + ': hidden under the server browser');
     await page.evaluate(() => {
       window.data.settings = { browser_control: { browser: 'own' } };
       document.dispatchEvent(new CustomEvent('ability-settings-saved', { detail: { ability: 'browser_control' } }));
     });
     assert.equal(await block.isVisible(), true, name + ': shown once the setting is Own, without a reload');
+    await block.click();
+    await page.locator('select[data-own-tool]').first().waitFor();
     assert.equal(await page.locator('select[data-own-tool]').count(), 5);
     const fit = await page.evaluate(() => [...document.querySelectorAll('select[data-own-tool]')]
       .every((s) => s.getBoundingClientRect().right <= innerWidth) && document.documentElement.scrollWidth <= innerWidth);

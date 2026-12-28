@@ -81,7 +81,7 @@ export const components = [
   {
     id: 'tooltip',
     title: 'Tooltip',
-    summary: 'The circled "?" help badge beside a label: hover previews its bubble, a click or tap pins it, Escape or an outside press closes it.',
+    summary: 'The circled "?" help badge beside a label: hover previews its bubble, a click or tap pins it, Escape or an outside press closes it. Every hover text in the app, written as a title, shows in the same bubble (installHoverTips).',
     css: 'tooltip/tooltip.css',
     js: 'tooltip/tooltip.js',
     group: 'block',
@@ -207,7 +207,7 @@ export const components = [
   {
     id: 'scrollbars',
     title: 'Scrollbars',
-    summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar. A scroller marked data-wa-fade also fades at its top or bottom while content lies past that edge.',
+    summary: 'The shared rounded accent scrollbar on every scroller and device, no arrows, transparent track; it shows while its scroller moves or the pointer nears its edge, and each scroller keeps the bar\'s room before it needs the bar. It also fades at its top or bottom while content lies past that edge, unless data-wa-fade="off" is set on it or around it; a sideways scroller fades at its left or right when it sets data-wa-fade="on".',
     css: 'scrollbars/scrollbars.css',
     js: 'scrollbars/scrollbars.js',
     group: 'behaviour',
@@ -226,6 +226,13 @@ export const components = [
     summary: 'Two-stage pull to refresh or hard refresh, plus the header hard-refresh button.',
     css: 'refresh/refresh.css',
     js: 'refresh/refresh.js',
+    group: 'behaviour',
+  },
+  {
+    id: 'narrow',
+    title: 'Narrow',
+    summary: 'The one width, 500px, at which a view counts as narrow, for parts that adapt to their own width instead of the window\'s: the data table, the usage chart, the Sessions table.',
+    js: 'narrow/narrow.js',
     group: 'behaviour',
   },
   {
@@ -258,6 +265,22 @@ export const components = [
     css: 'config-rows/config-rows.css',
     js: 'config-rows/config-rows.js',
     group: 'block',
+  },
+  {
+    id: 'data-table',
+    title: 'Data table',
+    summary: 'A header, rows and footer at one height. Its columns stand side by side where there is room; where there isn\'t, they scroll between the main column and the last one, which stay in place, with a fade at each side that has more. It draws no box: put it in a card, or straight on the page. The models table is built on it.',
+    css: 'data-table/data-table.css',
+    js: 'data-table/data-table.js',
+    group: 'block',
+  },
+  {
+    id: 'select-list',
+    title: 'Select list',
+    summary: 'The list every dropdown in the app opens, joined to its field with square corners between them. Every <select> gets it by itself; data-native-list keeps the browser\'s own menu.',
+    css: 'select-list/select-list.css',
+    js: 'select-list/select-list.js',
+    group: 'behaviour',
   },
   {
     id: 'config-controls',

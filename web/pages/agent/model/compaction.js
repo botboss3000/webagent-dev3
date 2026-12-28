@@ -20,7 +20,7 @@ export const COMPACTION_TITLES = {trigger_percent: 'Summary trigger', ceiling_to
   summary_tokens: 'Individual summary block target', max_summary_tokens: 'Individual summary block maximum',
   summary_reserve_tokens: 'Summary reserve', merge_percent: 'Total summary allowance',
   merge_floor_tokens: 'Total summary allowance fallback', min_fold_tokens: 'Minimum fold',
-  fold_when_cache_lost: 'Fold when the cache is lost', keep_alive: 'Cache keep-alive'};
+  fold_when_cache_lost: 'Fold when the cache is lost', keep_alive: 'Keep-alive'};
 
 /** Per-row limits as config text: an underlined value is editable; a blank one is the
  * default the server computes for this model. On an agent, a Model Catalog model's blanks

@@ -1,36 +1,32 @@
-// Ported from legacy main-panel/agents/js/tab-abilities.js: v2 chart markup and radial interactions.
+import { esc } from '../../../components/models/chart-kit.js';
+import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
+
+// The context chart's pie (context-chart.js), ported from legacy main-panel/agents/js/tab-abilities.js:
+// v2 chart markup and radial interactions. It stands straight on the page, beside one panel that is
+// the legend at rest and the figures of the source being pointed at.
 export function buildAbilitiesOverview() {
   const overview = document.createElement('section');
-  overview.className = 'agent-abilities-overview';
-  // COMPOSITION-ONLY-SUMMARY: the chart's centre total and its breakdown legend are
-  // the single readout for base context. The old Base Context token/pricing row and
-  // the Agent Abilities inventory panel are gone — the legend carries their counts —
-  // so TIER is the only group left in the summary grid.
+  overview.className = 'agent-context-composition';
+  overview.setAttribute('aria-label', 'Base context composition');
   overview.innerHTML = `
-    <section class="agent-context-composition" aria-label="Base context composition" aria-live="polite">
-      <aside class="agent-context-composition-details" aria-label="Agent context breakdown">
-        <h4>AGENT CONTEXT</h4>
-        <div class="agent-context-composition-legend" data-context-composition-legend>
-          <span class="is-loading">Loading composition…</span>
+      <aside class="ac-model-analytics-tip ac-model-analytics-panel agent-context-composition-panel is-resting" id="agent-context-composition-tip" aria-live="polite">
+        <div data-context-composition-details>
+          <div class="ac-model-analytics-tip-date" data-context-composition-title></div>
+          <div class="agent-context-composition-legend" data-context-composition-legend></div>
         </div>
+        <div data-context-composition-tip hidden></div>
       </aside>
       <div class="agent-context-composition-primary">
         <div class="agent-context-composition-chart is-loading sk-shimmer" data-context-composition-chart role="group" tabindex="0" aria-label="Base context composition loading" aria-describedby="agent-context-composition-tip">
           <svg class="agent-context-composition-bars" data-context-composition-bars viewBox="0 0 200 200" aria-hidden="true"></svg>
           <span data-context-composition-total>—</span>
           <i class="agent-context-composition-node" data-context-composition-node hidden aria-hidden="true"></i>
-          <div class="agent-context-composition-tip" data-context-composition-tip id="agent-context-composition-tip" role="tooltip" hidden></div>
         </div>
-      </div>
-    </section>
-    <div class="agent-abilities-summary" aria-label="Agent capability summary" aria-live="polite">
-      <section class="agent-abilities-summary-group agent-abilities-tier-group">
-        <h3>CAPABILITY LEVEL <span data-stat="tier-count"></span></h3>
-        <div class="agent-abilities-tier-control" data-tier-selector></div>
-      </section>
-    </div>
-    <div class="agent-abilities-sync" aria-label="Template synchronization"></div>`;
+      </div>`;
 
+  const compositionPanel = overview.querySelector('.agent-context-composition-panel');
+  const compositionDetails = overview.querySelector('[data-context-composition-details]');
+  const compositionTitle = overview.querySelector('[data-context-composition-title]');
   const compositionChart = overview.querySelector('[data-context-composition-chart]');
   const compositionLegend = overview.querySelector('[data-context-composition-legend]');
   const compositionTotal = overview.querySelector('[data-context-composition-total]');
@@ -54,26 +50,26 @@ export function buildAbilitiesOverview() {
   // locator needle's inner anchor, so the needle starts exactly where the bars start
   // instead of at the disc's centre.
   const COMPOSITION_BAR_INNER = 68;
-  // CONTEXT-GROUP-POPOUT: how far a hovered category's whole bar set slides outward
-  // along its own bisector, in the SVG's 0 0 200 200 units. The ring's outer edge sits
-  // at 97 and the chart panel carries 24px of side padding, so this stays inside the
-  // container even at the widest point of the pop.
-  const COMPOSITION_GROUP_POP = 9;
+  // CONTEXT-GROUP-POPOUT: how far a hovered category's whole bar set slides outward along its own
+  // bisector, in the SVG's 0 0 200 200 units. The ring already fills the chart from top to bottom,
+  // so all the lifts together (this, the hot bar's and the two growths) reach about 15 units past
+  // it, which is what the page leaves free above and below the chart.
+  const COMPOSITION_GROUP_POP = 5;
   // CONTEXT-BAR-HOTPOP: how much further the single source bar under the pointer travels
   // than the rest of its group, radially along its own mid-bearing. It is added to the
   // group's own slide (which moves the set), so the highlighted bar reads as standing
   // proud of its neighbours rather than merely moving with them.
-  const COMPOSITION_BAR_POP = 8;
+  const COMPOSITION_BAR_POP = 4;
   // CONTEXT-SECTION-MAGNIFY: in addition to the slide, the hovered category's bars grow
   // radially by this factor, and the bar under the pointer grows by this second factor
   // again. The growth is radial with the inner edge pinned, so every bar keeps its
   // angular width: the section enlarges outward and can never widen into its neighbours.
   // That is also why this cannot be a CSS transform — a scale about the disc centre would
   // preserve angles but drag the inner edge off the ring, and a scale about the bar's own
-  // inner point would widen it by the same factor (a 25% widening would exceed the
-  // 86%-of-slot bar width and overlap the set).
-  const COMPOSITION_GROUP_GROW = 1.25;
-  const COMPOSITION_BAR_GROW = 1.5;
+  // inner point would widen it by the same factor (and
+  // overlap the set).
+  const COMPOSITION_GROUP_GROW = 1.1;
+  const COMPOSITION_BAR_GROW = 1.2;
   // The eased growth the animation is currently showing, per category, plus the same for
   // the highlighted bar. Eased rather than switched so a set enlarges in step with its
   // CSS slide instead of snapping a frame ahead of it.
@@ -98,7 +94,9 @@ export function buildAbilitiesOverview() {
 
   const hideCompositionFocus = () => {
     compositionNode?.setAttribute('hidden', '');
-    compositionTip?.setAttribute('hidden', '');
+    compositionTip.hidden = true;
+    compositionDetails.hidden = false;
+    compositionPanel.classList.add('is-resting');
     compositionBars?.querySelector('.agent-context-composition-cross')?.setAttribute('hidden', '');
     compositionFocusState = null;
     if (compositionRailFrame) { cancelAnimationFrame(compositionRailFrame); compositionRailFrame = null; }
@@ -275,8 +273,7 @@ export function buildAbilitiesOverview() {
   // then stop, so the loop is bounded and only runs on an actual change of category.
   // Land exactly on target. The easing approaches its target asymptotically and the loop
   // is also bounded by a deadline, so without this the bars stop a fraction of a unit
-  // short of the size they are meant to be showing (measured: ~0.2 units on a 1.25x
-  // section, ~0.8 on the 1.875x bar, because the loop's deadline arrives first).
+  // short of the size they are meant to be showing.
   const settleCompositionGrow = () => {
     compositionEntries.forEach((entry) => {
       compositionGrow.set(entry.key, entry.key === compositionPoppedKey ? COMPOSITION_GROUP_GROW : 1);
@@ -363,13 +360,9 @@ export function buildAbilitiesOverview() {
       }
     }
   };
-  const showCompositionFocus = (source, fraction, clientX, clientY, pointerRadius) => {
+  const showCompositionFocus = (source, fraction, pointerRadius) => {
     if (!compositionChart || !compositionNode || !compositionTip || !source) return;
     compositionFocusState = { source, fraction, pointerRadius };
-    // The ball is painted with the neutral text token, so this variable no longer
-    // colours it — it is the active-source key the arrow-key handler matches on, and
-    // dropping it would break keyboard navigation around the ring.
-    compositionNode.style.setProperty('--context-node-color', source.color);
     // CONTEXT-BAR-HOTPOP: the category is lifted and, with it, the single bar the pointer
     // is over. The bar's key rides on the source so the rail can pick that one knot out and
     // offset it further than the rest of the set. Both are applied before the geometry is
@@ -379,14 +372,11 @@ export function buildAbilitiesOverview() {
     popCompositionGroup(source.categoryKey, source.key);
     paintCompositionGeometry();
     const percent = Math.round((source.tokens / Math.max(1, compositionEntries.total || 1)) * 100);
-    compositionTip.innerHTML = `<strong>${_esc(source.label)}</strong><span>${_esc(source.categoryLabel)} · ${percent}% of base context</span><b>${source.tokens.toLocaleString()} tokens</b>`;
-    compositionTip.removeAttribute('hidden');
-    const tipRect = compositionTip.getBoundingClientRect();
-    const gap = 14;
-    const placeLeft = clientX < window.innerWidth / 2 ? clientX + gap : clientX - tipRect.width - gap;
-    const placeTop = clientY + gap;
-    compositionTip.style.left = `${Math.max(gap, Math.min(placeLeft, window.innerWidth - tipRect.width - gap)).toFixed(0)}px`;
-    compositionTip.style.top = `${Math.max(gap, Math.min(placeTop, window.innerHeight - tipRect.height - gap)).toFixed(0)}px`;
+    const share = percent || !source.tokens ? percent + '%' : '<1%';
+    compositionTip.innerHTML = `<div class="ac-model-analytics-panel-sum"><b>${source.tokens.toLocaleString()} tokens</b> <span>${esc(share)}</span></div><div class="ac-model-analytics-tip-date">${esc(source.label)}</div><div class="ac-model-analytics-tip-row"><i style="background:${source.color}"></i><span>${esc(source.categoryLabel)}</span></div>`;
+    compositionDetails.hidden = true;
+    compositionTip.hidden = false;
+    compositionPanel.classList.remove('is-resting');
   };
   // CONTEXT-BAR-EDGE-HIT: resolve a pointer bearing to the bar whose *signal* region owns
   // it. Regions tile each group edge to edge, so inside a group this is exact; the
@@ -426,17 +416,13 @@ export function buildAbilitiesOverview() {
     // the group's last bar. That fallback was what highlighted the end bar of a set
     // whenever the pointer sat in the drawn gap between two of its bars.
     const source = compositionSourceAtFraction(fraction);
-    showCompositionFocus(source, fraction, clientX, clientY, pointerRadius);
+    showCompositionFocus(source, fraction, pointerRadius);
   };
   const focusCompositionIndex = (index) => {
     if (!compositionChart || !compositionSources.length) return;
     const source = compositionSources[(index + compositionSources.length) % compositionSources.length];
     const fraction = (source.start + source.end) / 2;
-    const rect = compositionChart.getBoundingClientRect();
-    const angle = fraction * Math.PI * 2;
-    const clientX = rect.left + rect.width * (0.5 + Math.sin(angle) * 0.41);
-    const clientY = rect.top + rect.height * (0.5 - Math.cos(angle) * 0.41);
-    showCompositionFocus(source, fraction, clientX, clientY);
+    showCompositionFocus(source, fraction);
   };
   // RADIAL-LOCATOR-HIT: the listeners live on the chart's containing panel, not on the
   // 164px disc, so the needle and ball appear for the pointer anywhere in the graph
@@ -445,6 +431,7 @@ export function buildAbilitiesOverview() {
   const compositionHitRegion = compositionChart?.parentElement || compositionChart;
   compositionHitRegion?.addEventListener('pointerdown', (event) => {
     if (event.button !== 0) return;
+    requestTouchVibration(event);
     try { compositionHitRegion.setPointerCapture(event.pointerId); } catch (_) {}
     focusCompositionAt(event.clientX, event.clientY);
   });
@@ -455,7 +442,7 @@ export function buildAbilitiesOverview() {
   compositionHitRegion?.addEventListener('pointercancel', hideCompositionFocus);
   compositionChart?.addEventListener('keydown', (event) => {
     if (!compositionSources.length) return;
-    const current = compositionSources.findIndex((source) => !compositionNode?.hidden && source.color === compositionNode.style.getPropertyValue('--context-node-color'));
+    const current = compositionSources.indexOf(compositionFocusState?.source);
     const selected = current < 0 ? 0 : current;
     if (event.key === 'Home') { event.preventDefault(); focusCompositionIndex(0); }
     else if (event.key === 'End') { event.preventDefault(); focusCompositionIndex(-1); }
@@ -482,7 +469,7 @@ export function buildAbilitiesOverview() {
     if (compositionFocusState || compositionPoppedKey) hideCompositionFocus();
   };
   document.addEventListener('pointerdown', onCompositionOutsidePointerDown);
-  const setComposition = (parts, total, breakdown = {}, counts = {}, emptyText = 'Unavailable') => {
+  const setComposition = (parts, total, breakdown = {}, counts = {}) => {
     if (!compositionChart || !compositionLegend || !compositionTotal || !compositionBars) return;
     // Short names — the legend is a compact one-line-per-group list now, so the
     // long labels ("System prompt", "Tool documentation") became Prompt/Tools/Gates.
@@ -528,8 +515,8 @@ export function buildAbilitiesOverview() {
       compositionChart.style.background = '';
       compositionBars.replaceChildren();
       compositionChart.setAttribute('aria-label', 'Base context composition is unavailable');
-      compositionTotal.textContent = emptyText;
-      compositionLegend.innerHTML = `<span class="is-loading">${emptyText === 'Unavailable' ? 'Composition unavailable' : emptyText}</span>`;
+      compositionTotal.textContent = 'Unavailable';
+      compositionLegend.innerHTML = `<span class="is-loading">Estimate unavailable</span>`;
       return;
     }
     let position = 0;
@@ -580,9 +567,10 @@ export function buildAbilitiesOverview() {
     compositionGrow.clear();
     compositionHotGrow = 1;
     compositionChart.className = 'agent-context-composition-chart';
-    compositionChart.style.background = 'var(--bg-1)';
+    compositionChart.style.background = 'transparent';
     const barsMarkup = entries.map((entry) => {
-      const track = `<path class="agent-context-composition-track" d="${compositionArcPath(entry.start, entry.end, 66, 97)}" fill="${entry.color}" fill-opacity=".16"/>`;
+      // An arc that ends where it starts draws nothing, so a category that is the whole stops just short.
+      const track = `<path class="agent-context-composition-track" d="${compositionArcPath(entry.start, Math.min(entry.end, entry.start + 0.9995), 66, 97)}" fill="${entry.color}" fill-opacity=".16"/>`;
       const bars = entry.sources.map((source) => `<path class="agent-context-composition-bar${source.misc ? ' is-misc' : ''}" data-context-source="${source.key}" style="--context-bar-dx:${source.popDx}px;--context-bar-dy:${source.popDy}px" d="${compositionArcPath(source.start, source.end, COMPOSITION_BAR_INNER, source.outer)}" fill="${source.color}"/>`).join('');
       // CONTEXT-GROUP-POPOUT: a category is emitted as one <g> — its translucent track
       // plus all of its bars — so the whole set can lift off the ring together when the
@@ -609,10 +597,10 @@ export function buildAbilitiesOverview() {
     // count ("Tools (83-36-47)" = total-loaded-on_request) and the group's share
     // of the base context. The per-row token/source sub-line is gone: the centre
     // total and the bar sizes already carry it.
-    compositionLegend.innerHTML = entries.map((entry) => {
+    compositionLegend.innerHTML = entries.filter((entry) => entry.tokens > 0).map((entry) => {
       const percent = Math.round((entry.tokens / resolvedTotal) * 100);
       const count = counts?.[entry.key];
-      return `<span class="agent-context-composition-item"><i style="background:${entry.color}"></i><span>${entry.label}${count ? ` (${count})` : ''}</span><strong>${percent}%</strong></span>`;
+      return `<div class="ac-model-analytics-tip-row"><i style="background:${entry.color}"></i><span>${entry.label}${count ? `<span class="agent-context-composition-count"> (${count})</span>` : ''}</span><b>${percent}%</b></div>`;
     }).join('');
   };
 
@@ -642,10 +630,11 @@ export function buildAbilitiesOverview() {
     // One signature covers everything this repaint depends on: the server estimate
     // (totals, breakdown and source list) and the inventory counts from this page's
     // own ability model. An unchanged read leaves the pointer state alone.
-    const signature = JSON.stringify([composition, counts, options.emptyText]);
+    const signature = JSON.stringify([composition, counts, options.title]);
     if (options.live === true && compositionInspecting()) return 'busy';
     if (signature === compositionSignature) return false;
-    setComposition(composition.breakdown, composition.tokens, composition.sources, counts, options.emptyText);
+    compositionTitle.textContent = options.title || '';
+    setComposition(composition.breakdown, composition.tokens, composition.sources, counts);
     compositionSignature = signature;
     const heading = compositionTotal.querySelector('b');
     if (heading) heading.textContent = 'Estimated';
