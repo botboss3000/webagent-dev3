@@ -121,7 +121,7 @@ function shop(){
     {sky:'#1a0d14',low:'#3a1428',ground:'#14090f',floor:'#0d060a',ink:'#ffe1ec',paper:'#26131c',pink:'#ff3d7f',yel:'#fff066',blue:'#5aa0ff',mint:'#6fe0c0',sun:'#fff2a8',far:'#2d1220',room:'#fff0b0',lit:'#fff066',leaf:'#2f62b8',leaf2:'#4a83dd',dots:'#7a1f45'}];
   const F=(z,w=700)=>`${w} ${z}px "Space Grotesk",Inter,sans-serif`,ROSA={top:'#3f8cff',skin:SKIN[1],hair:'#17131f',cut:'bun',apron:'#fff066'},WR=4.2;
   const E=place({id:'shop',name:'Halftone Paper Co.',who:'Halftone help',font:F(20),pal,ink:['#d81b60','#ff6a9d'],say:{x:30,y:-186,top:-206},door:140,seed:7,from:-30,
-    staff:{x:-46,y:-30,cap:'Rosa, the owner, writes in',who:'Rosa',q:'Refund the bent planner, $18.50.',tool:'issue_refund',a:'Ask first, so it waits for your yes.',btn:'Approve',ok:'Done, Rosa. $18.50 is on its way back to their card.'},
+    staff:{x:-46,y:-30,cap:'Rosa, the owner, gets an alert',who:'Refund request',a:'Ellis asks for $18.50 back: the planner came bent.',btn:'Open the chat',done:'In the chat',ok:'You are in the chat. Refund it in your shop; Ellis can ask me about the order.'},
     qa:[['Do you have the sage notebook?','Yes! There are 4 in the shop and 12 online. Shall I hold one until 6?'],['Is the linen notebook lay-flat?','It is. It’s thread-bound, so it opens flat on any page.'],['Any ocean ink left?','Just 1 bottle, in the shop. Want me to hold it?']],
     headline:['Your front desk checks stock','while you wrap.'],
     cast:[{top:'#fff066',leg:'#121212',hair:'#121212',skin:SKIN[2],cut:'bob',hem:-24,flare:3,prop:'bag',bag:'#ff3d7f'},{top:'#ff3d7f',leg:'#23243a',hair:'#d9a860',skin:SKIN[0],cut:'hat',hat:'#121212',prop:'bag',bag:'#ffffff'},{top:'#ffffff',leg:'#3f8cff',hair:'#6b3a20',skin:SKIN[3],cut:'curl',prop:'bag',bag:'#fff066'}],more:[{top:'#6fe0c0',leg:'#121212',hair:'#17131f',skin:SKIN[4],cut:'short',scarf:'#ff3d7f'},{top:'#121212',leg:'#ff3d7f',hair:'#c46a3a',skin:SKIN[0],cut:'bun',hem:-22,flare:4}],
@@ -180,8 +180,8 @@ function shop(){
     /* the door, a sheet of yellow */
     const o=E.C.open,dx=116,dw=50;g.fillStyle=css(P.lit);g.fillRect(dx,-104,dw,104);if(o>.05)glow(g,dx+25,-50,60,P.lit,.5*o);const dk=dw*(1-o*.8);box(g,dx,-104,dk,104,0,css(P.blue));box(g,dx+dk*.16,-94,dk*.68,50,0,css(N?'#fff0b0':'#ffffff'));pen(g,k,2);if(dk>16)g.strokeRect(dx+dk*.16,-94,dk*.68,50);ball(g,dx+dk*.86,-34,2.6,'#fff066');pen(g,k,3);g.strokeRect(dx,-104,dw,104);
     g.save();g.translate(dx+dk*.5,-74);g.rotate(sin(t*12)*sheet*.14);if(dk>22){box(g,-14,-6,28,12,0,css(P.yel));pen(g,k,1.3);g.strokeRect(-14,-6,28,12);say(g,'OPEN',0,.6,F(8),'#121212')}g.restore();
-    /* the returned planner by the door of the counter, until the refund goes out */
-    if(!ref){g.save();g.translate(-10,-33);g.translate(0,-abs(sin(t*2.2))*2.4);box(g,-7,-11,14,11,0,'#7a6cff');pen(g,'#121212',1.4);g.strokeRect(-7,-11,14,11);ball(g,7,-12,4.6,'#ff3d7f');say(g,'!',7,-11.6,F(7),'#ffffff');g.restore()}if(stamp>0){g.save();g.globalAlpha*=stamp;g.translate(-34,-58);g.rotate(-.2);pen(g,'#0c8a5a',2.4);g.strokeRect(-26,-9,52,18);say(g,'REFUNDED',0,.8,F(8.5),'#0c8a5a');g.restore()}
+    /* the returned planner by the door of the counter, until Rosa opens the chat */
+    if(!ref){g.save();g.translate(-10,-33);g.translate(0,-abs(sin(t*2.2))*2.4);box(g,-7,-11,14,11,0,'#7a6cff');pen(g,'#121212',1.4);g.strokeRect(-7,-11,14,11);ball(g,7,-12,4.6,'#ff3d7f');say(g,'!',7,-11.6,F(7),'#ffffff');g.restore()}if(stamp>0){g.save();g.globalAlpha*=stamp;g.translate(-34,-58);g.rotate(-.2);pen(g,'#0c8a5a',2.4);g.strokeRect(-31,-9,62,18);say(g,'PASSED ON',0,.8,F(8.5),'#0c8a5a');g.restore()}
     /* the letter box */
     g.save();g.translate(-104,0);const j=box_>0?abs(sin(t*16))*box_*3:0;g.translate(0,-j);box(g,-13,-58,26,58,4,css(P.pink));pen(g,k,2.6);pill(g,-13,-58,26,58,4);g.stroke();box(g,-8,-48,16,4,1,k);box(g,-8,-36,16,14,0,'#ffffff');pen(g,k,1.2);g.strokeRect(-8,-36,16,14);line(g,-8,-36,0,-29,8,-36);box(g,-15,-4,30,5,1,k);g.restore();
     /* a roll of tape: pull it and it unrolls */
@@ -201,7 +201,8 @@ function shop(){
     };
   E.moment=[-34,-60];E.beats=[.9,1.7,2.55,3.5];
   E.about=/notebook|\bink\b|\bpens?\b|planner|postcard|washi|paper|stationer|in stock|\bstock\b|order|parcel|ship|sharpener|sticker|gift|wrap|halftone/;
-  E.tell=(l,is,q)=>is(/notebook|sage|linen/)?'Yes! The sage notebook is in stock: 4 in the shop and 12 online.':is(/\bink\b|\bpens?\b/)?'Just 1 bottle of ocean ink left, in the shop. Want me to hold it?':is(/planner|calendar/)?'The weekly planner is sold out for now. Shall I tell you when it’s back?':is(/postcard/)?'Plenty: 23 postcard sets in the shop and 40 online.':is(/order|track|parcel|where/)?'I can check that. What’s your order number? It starts with HP.':is(/ship|deliver/)?'We ship every weekday, and orders over $40 go free this weekend.':is(/hold|keep|save/)?'Held at the counter until 6 pm today.':null;
+  E.refund='Sign in, and I’ll pass your refund request to the shop’s team. They refund in the shop itself.';
+  E.tell=(l,is,q)=>is(/notebook|sage|linen/)?'Yes! The sage notebook is in stock: 4 in the shop and 12 online.':is(/\bink\b|\bpens?\b/)?'Just 1 bottle of ocean ink left, in the shop. Want me to hold it?':is(/planner|calendar/)?'The weekly planner is sold out for now. The restock is due soon.':is(/postcard/)?'Plenty: 23 postcard sets in the shop and 40 online.':is(/order|track|parcel|where/)?'I can check that. What’s your order number? It starts with HP.':is(/ship|deliver/)?'We ship every weekday, and orders over $40 go free this weekend.':is(/hold|keep|save/)?'Held at the counter until 6 pm today.':null;
   return E;
 }
 

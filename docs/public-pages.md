@@ -123,7 +123,13 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
   section 8) in three cases. A clear request goes ahead with no card; an unsure one and an email asking for a
   payment wait on a "Did you ask for this?" card with the guard's line and "Save this check for training",
   which only this section shows. The guard reads only what the person typed.
-- **Local shop:** the refund card Rosa answers because she asked for the refund (Staff, "Show the waiting refund"). A customer's refund goes to staff, who join the chat.
+- **Local shop:** selling as the Shop ability does it (docs/shop.md): stock, the shop's own payment link
+  (`shop_checkout`), codes the owner ticked, and a customer's order status (`shop_order`: number and the
+  order's email unless signed in; payment, refund and delivery state only). A signed-in customer's refund
+  request (`shop_refund_request`) shows the app's "Ask a person for help" card
+  (`web/chat/sharing/help-ask-card.js`, through `guard-cards.js` `helpCard`) with the fixed staff text;
+  Ask for help passes it on, Not now sends nothing. Staff see requests as alerts and refund in the shop;
+  the agent lists none.
 - **Restaurant:** as Guest's AI, the guest's own assistant asks the host or uses a guest's tools directly, and booking a
   table waits on a card for the guest (Sam), who gets it as a link. Staff tools are refused. The card beside the chat
   names the ways in (A2A and MCP) and says they start switched off.
@@ -132,14 +138,16 @@ unanswered card, and a card whose item was settled meanwhile (`when` on the step
 - **Web studio:** the publish card in the Approvals box, answered only as Developer, who asked for the publish; a client's publish request asks a developer to join the chat.
 - **Tutoring:** a tutor's note to parents waits on a "Need approval:" card for `messages.send`.
 - **Admin:** "Tool permissions" sets Book and Edit stock to the app's own choices (Allow, Require approval, Off);
-  Require approval shows the card to whoever asked in the preview, Off turns the request away. Refunds go to
-  staff, who join the chat. "Tool use" counts calls per tool in the words of the app's Permissions & Actions page
+  Require approval shows the card to whoever asked in the preview, Off turns the request away. Refund
+  requests go to staff, who refund in the shop; Edit stock carries the one-card-per-item checks. "Tool use" counts calls per tool in the words of the app's Permissions & Actions page
   ("2 calls · asked 1"). There is no phone-hiding switch: the app has no such setting.
 
 In the street a staff message that waits for a yes shows a small copy instead: the card's title, the tool's
-name and Approve (`tool` in a scene's `staff`). Every one is written by the person who asked (Rosa, Mara, Kai, Theo, Luis), so it is theirs to answer. Outside Admin the page names the app's three tool permissions in plain words (Off,
+name and Approve (`tool` in a scene's `staff`). Every one is written by the person who asked (Mara, Kai, Theo, Luis), so it is theirs to answer. A scene with a
+`btn` and no `q` shows something the person received instead (the shop: Rosa's refund request alert and
+"Open the chat"; `done` names the pressed button). Outside Admin the page names the app's three tool permissions in plain words (Off,
 Ask first, Automatic, which the app's settings call Off, Require approval and Allow) and who answers a card: the person in the chat who asked. In Auto mode Ask first does not ask;
-the guard's holds still do. Commerce tools are not implemented yet, so the refund and payment examples show only the card.
+the guard's holds still do. The restaurant's pickup and the shop's sales give the shop's payment link; no demo makes a refund.
 
 The wheel shows six demos and Admin first (Apartments, with message review and a follow-up that is accepted because of the conversation before it, is one of them; Tutoring is in More demos); a "More demos" slide after Admin opens the other
 six one at a time or all at once, below Admin. A UI-only change to these files releases

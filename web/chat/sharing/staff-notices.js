@@ -3,21 +3,12 @@
 // suggests asking a person, and the first-time card for staff who joined. Names, and the reason the
 // agent gives, are only ever set as text.
 
-import { createChatAction } from '../core/chat-action-panel.js';
+import { helpAskCard, staffCard as card } from './help-ask-card.js';
 import { agentName, helpError, ownerName, readerIsOwner, readerIsStaff, staffMayCome } from './help.js';
 import { node } from './panel-frame.js';
 import { chatShown, headerView } from './people-state.js';
 
 const LINE_MS = 2000;
-
-/** A card above the composer that is its text and its buttons: the title is only spoken. */
-function card({ title, message, more = '', actions }) {
-  const body = more ? node('p', 'chat-action-message', more) : null;
-  const element = createChatAction({ title, message, body, actions });
-  element.querySelector('.chat-action-heading').remove();
-  element.classList.add('staff-card');
-  return element;
-}
 
 const noteKey = (user, session) => `v3.chat.staff-note.${user}.${session}`;
 const noted = (key) => { try { return localStorage.getItem(key) === '1'; } catch { return false; } };
@@ -75,12 +66,7 @@ export function mountStaffNotices({ surface, band, client, people, user, opened 
         if (stale) await people.refresh().catch(() => {});
       } finally { for (const button of buttons) button.disabled = false; }
     };
-    return card({
-      title: 'Ask a person for help',
-      message: `${agent} suggests asking a person for help. This opens the chat to the team behind ${agent} until the request is closed.`,
-      more: reason ? `Reason: ${reason}` : '',
-      actions: [{ label: 'Not now', kind: 'neutral', run: () => answer(false) }, { label: 'Ask for help', kind: 'approve', run: () => answer(true) }],
-    });
+    return helpAskCard({ agent, reason, answer });
   }
   const stop = people.subscribe((data) => {
     if (data && first) {

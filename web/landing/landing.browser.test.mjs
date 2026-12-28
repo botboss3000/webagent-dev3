@@ -378,23 +378,23 @@ test('The approval card is the app\'s own, loads when needed, sends nothing and 
   await page.close();
 });
 
-// Asking for the same approval again replaces the unanswered card, so one refund cannot be approved twice.
-test('A demo shows one open card per approval, and an answered refund is not offered again', { timeout: 60000 }, async () => {
+// Asking for the same approval again replaces the unanswered card, so one change cannot be approved twice.
+test('A demo shows one open card per approval, and an answered change is not offered again', { timeout: 60000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  const say = (text) => page.evaluate((text) => { const s = document.querySelector('.slide[data-name="Local shop"]'); const f = s.querySelector('.comp'); f.querySelector('input').value = text; f.requestSubmit(); }, text);
-  await page.evaluate(() => document.querySelector('.slide[data-name="Local shop"] .seg button[data-role="staff"]').click());
-  await say('Show the waiting refund');
-  await say('approve');
+  const sl = '.slide[data-name="Admin"]';
+  const say = (text) => page.evaluate(([sl, text]) => { const f = document.querySelector(sl + ' .comp'); f.querySelector('input').value = text; f.requestSubmit(); }, [sl, text]);
+  await page.evaluate((sl) => document.querySelector(sl + ' .seg button[data-role="staff"]').click(), sl);
+  await say('Set notebooks to 20');
+  await say('Set notebooks to 20');
   // Both replies have played (each says why it waits) before the card is answered.
-  await page.waitForFunction(() => (document.querySelector('.slide[data-name="Local shop"] .log').textContent.match(/so it waits for your yes/g) || []).length === 2 && document.querySelector('.slide[data-name="Local shop"] .gcm .chat-action'), null, { timeout: 30000 });
-  assert.equal(await page.locator('.slide[data-name="Local shop"] .gcm').count(), 1, 'one card');
-  await page.evaluate(() => document.querySelector('.slide[data-name="Local shop"] .gcm .chat-action-approve').click());
-  await page.waitForFunction(() => /Approved\. The customer gets an email/.test(document.querySelector('.slide[data-name="Local shop"] .log').textContent), null, { timeout: 30000 });
-  await say('approve');
-  await page.waitForFunction(() => /Nothing is waiting right now\./.test(document.querySelector('.slide[data-name="Local shop"] .log').textContent), null, { timeout: 30000 });
-  assert.equal(await page.locator('.slide[data-name="Local shop"] .gcm').count(), 1, 'no new card once it is answered');
-  assert.match(await page.textContent('.slide[data-name="Local shop"] .log'), /Nothing is waiting right now\./);
+  await page.waitForFunction((sl) => (document.querySelector(sl + ' .log').textContent.match(/so it waits for your yes/g) || []).length === 2 && document.querySelector(sl + ' .gcm .chat-action'), sl, { timeout: 30000 });
+  assert.equal(await page.locator(sl + ' .gcm').count(), 1, 'one card');
+  await page.evaluate((sl) => document.querySelector(sl + ' .gcm .chat-action-approve').click(), sl);
+  await page.waitForFunction((sl) => /Updated: 20 notebooks in stock\./.test(document.querySelector(sl + ' .log').textContent), sl, { timeout: 30000 });
+  await say('Set notebooks to 20');
+  await page.waitForFunction((sl) => /Notebooks are already at 20\./.test(document.querySelector(sl + ' .log').textContent), sl, { timeout: 30000 });
+  assert.equal(await page.locator(sl + ' .gcm').count(), 1, 'no new card once it is answered');
   await page.close();
 });
 
@@ -463,16 +463,65 @@ test('Admin permissions use the app\'s choices and its approval card, and Tool u
 test('A card settled while its second request still plays is not shown again', { timeout: 60000 }, async () => {
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
-  const sl = '.slide[data-name="Local shop"]';
+  const sl = '.slide[data-name="Admin"]';
   await page.evaluate((sl) => document.querySelector(sl + ' .seg button[data-role="staff"]').click(), sl);
   const say = (text) => page.evaluate(([sl, text]) => { const f = document.querySelector(sl + ' .comp'); f.querySelector('input').value = text; f.requestSubmit(); }, [sl, text]);
-  await say('Show the waiting refund');
+  await say('Set notebooks to 20');
   await page.waitForSelector(sl + ' .gcm .chat-action-approve', { state: 'attached', timeout: 15000 });
-  await say('approve');
+  await say('Set notebooks to 20');
   await page.evaluate((sl) => document.querySelector(sl + ' .gcm .chat-action-approve').click(), sl);
-  await page.waitForFunction((sl) => /Nothing is waiting right now\./.test(document.querySelector(sl + ' .log').textContent), sl, { timeout: 30000 });
+  await page.waitForFunction((sl) => /Notebooks are already at 20\./.test(document.querySelector(sl + ' .log').textContent), sl, { timeout: 30000 });
   await page.waitForTimeout(1500);
   assert.equal(await page.locator(sl + ' .gcm').count(), 1, 'only the answered card');
+  await page.close();
+});
+
+// A signed-in customer's refund request brings up the app's Ask a person for help card before anybody is alerted.
+test('The shop demo passes a refund request on only after Ask for help, and Not now sends nothing', { timeout: 90000 }, async () => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+  await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  const sl = '.slide[data-name="Local shop"]';
+  const say = (text) => page.evaluate(([sl, text]) => { const f = document.querySelector(sl + ' .comp'); f.querySelector('input').value = text; f.requestSubmit(); }, [sl, text]);
+  const seen = (re) => page.waitForFunction(([sl, src]) => new RegExp(src).test(document.querySelector(sl + ' .log').textContent), [sl, re.source], { timeout: 30000 });
+  const cards = () => page.locator(sl + ' .gcm .staff-card').count();
+  // A sold-out item gives its restock date and offers no email.
+  await say('Is the planner back?');
+  await seen(/Sold out for now\. The restock lands/);
+  assert.doesNotMatch(await page.textContent(sl + ' .log'), /email/i);
+  await say('I want a refund');
+  await seen(/need you to sign in/);
+  await say('Sign in as Ellis');
+  // Another question while the agent waits for the details drops the refund: no card, the question answered.
+  await say('I want a refund');
+  await say('Any discount codes?');
+  await seen(/The shop offers WELCOME10/);
+  await page.waitForTimeout(800);
+  assert.equal(await cards(), 0, 'no card for a message without refund details');
+  // Part of the details: the agent asks for the rest.
+  await say('I want a refund');
+  await say('HP-20391');
+  await seen(/I still need the amount and the reason\./);
+  assert.equal(await cards(), 0);
+  // What was given is kept: the amount and reason in a second message complete the request.
+  await say('$18.50, the planner came with a bent cover');
+  await page.waitForSelector(sl + ' .gcm .staff-card', { state: 'attached', timeout: 30000 });
+  assert.doesNotMatch(await page.textContent(sl + ' .log'), /I still need the order number/);
+  assert.match(await page.textContent(sl + ' .gcm .staff-card'), /Reason: Refund request: order HP-20391, 18\.50 USD \(checked against the order\)\. Customer's own words: "the planner came with a bent cover"/);
+  // Asking again before answering replaces the card: one request, one card that can pass it on.
+  await say('I want a refund');
+  await say('HP-20391, $18.50, the planner came with a bent cover');
+  await page.waitForFunction((sl) => (document.querySelector(sl + ' .log').textContent.match(/you choose:/g) || []).length === 2 && document.querySelector(sl + ' .gcm .staff-card'), sl, { timeout: 30000 });
+  await page.waitForTimeout(800);
+  assert.equal(await cards(), 1, 'one open help card');
+  const press = (label) => page.evaluate(([sl, label]) => [...document.querySelectorAll(sl + ' .gcm .staff-card button')].find((b) => b.textContent === label && !b.disabled).click(), [sl, label]);
+  await press('Not now');
+  await seen(/nothing was sent/);
+  assert.doesNotMatch(await page.textContent(sl + ' .log'), /passed your refund request/);
+  await say('I want a refund');
+  await say('HP-20391, $18.50, the planner came with a bent cover');
+  await page.waitForFunction((sl) => [...document.querySelectorAll(sl + ' .gcm .staff-card button')].some((b) => b.textContent === 'Ask for help' && !b.disabled), sl, { timeout: 30000 });
+  await press('Ask for help');
+  await seen(/passed your refund request for HP-20391, \$18\.50, to the shop's team/);
   await page.close();
 });
 

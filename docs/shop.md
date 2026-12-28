@@ -93,6 +93,8 @@ the customer. Decided on the server (`crates/modules/shop/src/refunds.rs` and th
   told), for the team asked with nobody in yet, and for someone already joined, each saying the
   refund details were not added and should be written in the chat. After asking, the stored
   request is read back, and the request counts as passed on only when it carries this text.
+  A request past its `help_open_days` still counts as open for up to an hour, until the hourly
+  pass (`help_alerts::pass`) ends it as expired.
 - **Nothing filed** when the agent does not allow help requests or has nobody to alert, the chat
   asked too often today, there is no working connection, the connection cannot read orders, or the
   shop cannot be reached; each has its fixed answer.

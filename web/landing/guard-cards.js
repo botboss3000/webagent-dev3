@@ -3,6 +3,7 @@
 // page: decide() records the answer here and calls the demo's own callback; nothing is sent.
 // landing.js loads this module, and guard-cards.css with it, the first time a demo shows a card.
 import {buildApprovalCard} from '/web/chat/core/approval-card.js';
+import {helpAskCard} from '/web/chat/sharing/help-ask-card.js';
 
 const said={approve:'Approved',deny:'Denied'};
 // approval: the fields the app's run poll gives a pending call (docs/tool-policy.md, section 8).
@@ -22,5 +23,21 @@ export function approvalCard(approval,{onDecide,allow,note='Demo only: nothing w
     onDecide?.(decision,extra);
   };
   wrap.append(buildApprovalCard({approval,run:{id:'demo'},active:null,expanded:new Set(),decide,cancel:()=>{}}));
+  return wrap;
+}
+
+// The app's real "Ask a person for help" card (web/chat/sharing/help-ask-card.js), which the chat's
+// owner sees before anybody is alerted. onDecide gets true for Ask for help, false for Not now.
+export function helpCard({agent,reason,onDecide}) {
+  const wrap=document.createElement('div');wrap.className='gc';wrap.dataset.guardCard='';
+  let done=false;
+  const answer=(allow)=>{
+    if(done)return;done=true;const node=wrap.firstChild;node.classList.add('gc-done');node.dataset.decision=allow?'ask':'not_now';
+    node.querySelectorAll('button').forEach(button=>{button.disabled=true;});
+    const line=document.createElement('p');line.className='gc-said';line.setAttribute('role','status');
+    line.textContent=(allow?'Asked for help.':'Not now.')+' Demo only: nothing was sent.';node.append(line);
+    onDecide?.(allow);
+  };
+  wrap.append(helpAskCard({agent,reason,answer}));
   return wrap;
 }
