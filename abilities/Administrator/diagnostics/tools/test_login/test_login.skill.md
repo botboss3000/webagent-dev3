@@ -3,7 +3,8 @@
 `test_login` with `tier` (an account tier id from the access policy, such as `free`, a paid
 tier, or `anonymous`) signs this chat's Browser Control browser in to the app as that tier's
 test account. Then use `browser_read` / `browser_input` on the app (`navigate` to
-`https://dev.webagent.live/app` or one of its routes) as you would as that person.
+`https://<app host>/app` or one of its routes) as you would as that person. The app's host must
+be one of the browser's allowed sites: `browser_read` `allowed_sites` lists them.
 
 - Administrators only, in your own chat. `administrator` is never a test tier.
 - Each signed-in tier has one fixed test account (`test-<tier>`); `anonymous` gets a fresh
