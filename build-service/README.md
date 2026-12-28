@@ -4534,7 +4534,8 @@ change related code without knowing. The broker tells each side:
   count (they merge as text). At most 5 tasks, at most 4 reasons each; no `overlaps` field when none meet. Each entry
   carries the task, its session and its purpose.
 - **Purpose.** `begin` takes an optional `purpose` (1–4000 characters: the user's request in their own words);
-  `buildctl begin --purpose-file FILE|-` sends it, and the local `broker-cycle.py` sends `work/TASK/request.txt`
+  `buildctl begin --purpose-file FILE|-` sends it, in-app `build_work` (`unified_build`) accepts it on `begin`, and
+  the local `broker-cycle.py` sends `work/TASK/request.txt`
   at begin and again at the first apply (a repeated `begin` with the same summary updates it). Without one the brief
   shows the task's summary. It is kept on the task record only while the task is open: closing or abandoning the task
   removes it.

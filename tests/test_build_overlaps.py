@@ -166,6 +166,12 @@ class HandlerTests(unittest.TestCase):
         self.call("v3_build_work", {"action": "abandon", "task_id": "task-one"})
         self.assertNotIn("purpose", self.item("task-one"))
 
+    def test_in_app_begin_takes_purpose(self):
+        self.call("build_work", {"action": "begin", "task_id": "task-app", "summary": "S", "purpose": "the user's words"})
+        self.assertEqual(self.item("task-app")["purpose"], "the user's words")
+        with self.assertRaisesRegex(ValueError, "unsupported build_work argument for action status: purpose"):
+            self.call("build_work", {"action": "status", "task_id": "task-app", "purpose": "x"})
+
     def test_brief_on_begin_and_first_apply_only(self):
         one = self.begin("task-one", purpose="fix the menu")
         self.assertNotIn("overlaps", self.edit("task-one", one, "one-apply-1"))

@@ -16568,6 +16568,8 @@ class Broker:
             "expected_sync_digest", "offset", "detail", "focus", "job_id", "request_id", "reconcile", "check", "timeout_seconds", "compiler_memory_cap", "package_memory_cap", "test_filter", "feature_profile", "ui_tests", "expected_paths", "expected_operation", "source", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
         if action in ("abandon", "suspend", "reconcile", "take_over"):
             allowed |= {"task_key", "reason"}
+        if action == "begin":
+            allowed |= {"purpose"}  # the chat's request, sent by the app ("Overlap brief and wake")
         if "paths" in args and action != "begin":
             raise ValueError("paths is accepted only by begin; use reserve for claims")
         if set(args) - allowed:
