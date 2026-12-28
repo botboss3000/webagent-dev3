@@ -33,7 +33,7 @@ export const LIMITS = [
     ['Replies at once, all agents', (l) => many(l.runs_at_once)],
     ['Longest task', (l) => time(l.run_seconds)],
     ['Steps in a task', (l) => many(l.run_steps)],
-    ['Command time a day', (l) => time(l.compute_seconds_per_day)],
+    ['Command time a day, all agents and people', (l) => time(l.compute_seconds_per_day)],
     ['When the server is busy', (l, plan, plans) => { const under = plans[plans.indexOf(plan) - 1]; return under ? `Ahead of ${under.name}` : 'Waits its turn'; }],
   ]],
 ];
