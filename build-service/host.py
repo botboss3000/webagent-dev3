@@ -16643,6 +16643,12 @@ class Broker:
                  for p in release.ability_file_problems(path.removeprefix("v3/"),files[path][1])]
         if invalid and not refusal:
             refusal="Ability file is invalid: "+"; ".join(invalid[:5])+(f" (+{len(invalid)-5} more)" if len(invalid)>5 else "")
+        # A rename must stay one edit in brand/ (docs/branding.md): no release types the name or an address anew.
+        typed=release.typed_names(current_changed,files,base_files)
+        if typed and not refusal:
+            refusal=("The product name or web address is typed in "+", ".join(typed[:5])+(f" (+{len(typed)-5} more)" if len(typed)>5 else "")
+                     +". Write \"this app\" or \"the app\" where the name adds nothing; else read it from brand/ (server: webagent_configuration::brand, web: shared-assets/brand/brand.js)."
+                     +" A text that must stay typed goes into brand/typed-names.json with its reason (docs/branding.md).")
         leaked=sorted((path,found)for path in all_changed if path in files for found in [release.credential_finding(files[path][1])]if found)
         # Broker code the installer runs; docs beside it need no install.
         broker_code=[p for p in broker_paths if p.endswith(".py") or p.rsplit("/",1)[-1] in ("scheduler-defaults.json","ui-test.Dockerfile","compiler.Dockerfile")]

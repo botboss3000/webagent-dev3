@@ -1,0 +1,10 @@
+{
+  "_instructions": "Read by the release check that stops newly typed product names and addresses (docs/branding.md, The release check). names: refused besides the current name and addresses in brand.json; keep a former name here after a rename. allowed: exact texts that may stay typed, each with its reason.",
+  "names": ["WebAgent", "webagent.live"],
+  "allowed": {
+    "WebAgent-Session": "Code reads this line in commits agents make.",
+    "WebAgent Bridge": "The bridge program's folder and service name; a new one would orphan installs.",
+    "live.webagent.app": "The installed app's permanent identifier.",
+    "You are WebAgent": "Marks old stored instructions; never sent to a model."
+  }
+}

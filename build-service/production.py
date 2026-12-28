@@ -449,7 +449,8 @@ class Production:
                 target = repo / entry.name
                 shutil.copytree(entry, target) if entry.is_dir() else shutil.copy2(entry, target)
             self.git("add", "-A", cwd=repo)
-            author = ["-c", "user.name=WebAgent Release", "-c", "user.email=release@webagent.live"]
+            brand = self.brand()
+            author = ["-c", f"user.name={brand['name']} Release", "-c", "user.email=release@" + brand["site"].split("://", 1)[1]]
             message = f"Release v{record['version']}\n\n{record['notes']}".strip() + "\n"
             self.git(*author, "commit", "-q", "--allow-empty", "-m", message, cwd=repo)
             self.git(*author, "tag", "-a", f"v{record['version']}", "-m", f"Release v{record['version']}", cwd=repo)
@@ -604,6 +605,10 @@ class Production:
         archive.unlink()
         return output
 
+    def brand(self):
+        """The product's name and addresses (docs/branding.md)."""
+        return json.loads((self.checkout / "brand/brand.json").read_text())
+
     def sign_apks(self, output, image, version):
         """Sign the APK with the broker-only release key in the installer image; without the key,
         drop it (an unsigned APK cannot be installed) and say so."""
@@ -615,7 +620,7 @@ class Production:
                 path.unlink()
             return {"apk": f"not built: put the Android release key in {KEYSTORE} and its password in {KEYSTORE_PASS}"}
         source = unsigned[0]
-        name = f"WebAgent_{version}_android.apk"
+        name = f"{self.brand()['name'].replace(' ', '_')}_{version}_android.apk"
         script = ("set -e; tools=$(ls -d /opt/android/build-tools/* | sort | tail -1); "
                   f"$tools/zipalign -f -p 4 /work/{source.name} /tmp/aligned.apk; "
                   "$tools/apksigner sign --ks /keys/keystore.jks --ks-pass file:/keys/pass "
@@ -650,7 +655,7 @@ class Production:
             if error.code != 404:
                 raise
             release = self.api("POST", f"{API}/releases", json.dumps({
-                "tag_name": tag, "name": f"WebAgent {tag}", "body": record["notes"] or f"Release {tag}"}).encode())
+                "tag_name": tag, "name": f"{self.brand()['name']} {tag}", "body": record["notes"] or f"Release {tag}"}).encode())
         existing = {asset["name"]: asset["id"] for asset in release.get("assets", [])}
         names = sorted(p.name for p in output.iterdir() if p.name != "manifest.json")
         for name in names:

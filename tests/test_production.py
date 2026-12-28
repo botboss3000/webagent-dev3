@@ -19,6 +19,8 @@ AGENT = {"user_id": "admin", "session_id": "s", "administrator": True, "session_
 LOCAL = {"user_id": "t480", "session_id": "s", "local_caller": True}
 OTHER = {"user_id": "someone", "session_id": "s"}
 
+BRAND = {"name": "New Name", "site": "https://newname.example"}
+
 
 def tar_of(files):
     stream = io.BytesIO()
@@ -158,6 +160,7 @@ class InstallerTests(unittest.TestCase):
         production.TOKEN = self.root / "token"
         self.production = production.Production(None, self.root / "state", "/checkout", "rust:pinned", None,
                                                 runner=FakeGit(FILES))
+        self.production.brand = lambda: BRAND
 
     def tearDown(self):
         production.KEYSTORE, production.KEYSTORE_PASS, production.TOKEN = self.saved
@@ -184,6 +187,7 @@ class InstallerTests(unittest.TestCase):
             if method == "GET":
                 raise production.urllib.error.HTTPError(url, 404, "Not Found", None, None)
             if url.endswith("/releases"):
+                self.assertEqual(json.loads(body)["name"], "New Name v0.1.0")
                 return {"id": 7, "html_url": "https://example.test/r", "assets": [{"name": "a.deb", "id": 3}]}
             return {}
         self.production.api = api
@@ -248,6 +252,7 @@ class EventTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.production = production.Production(None, self.temp.name, "/checkout", "rust:pinned", None,
                                                 runner=FakeGit(FILES))
+        self.production.brand = lambda: BRAND
         for name in ("export", "guard", "push", "tag"):
             setattr(self.production, name, lambda *a, **k: None)
 

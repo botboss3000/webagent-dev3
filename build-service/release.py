@@ -1490,6 +1490,52 @@ TOOL_ROLES = ("operator", "member", "visitor")  # tool_definitions.rs ROLES
 SKILL_CONFIG_KEYS = ("core", "default_mode")
 
 
+# Where a typed product name counts. web/ has its own test (web/shared-assets/brand/brand.test.mjs);
+# docs/, tests/ and brand/ may name the product.
+TYPED_NAME_ROOTS = ("v3/src/", "v3/crates/", "v3/abilities/", "v3/config/", "v3/plugins/", "v3/tools/", "v3/build-service/")
+TYPED_NAME_SUFFIXES = (".rs", ".py", ".js", ".mjs", ".cjs", ".html", ".css", ".json", ".md", ".toml", ".sh", ".yml", ".yaml", ".nsh")
+_TEST_FILE = re.compile(r"/tests?/|(?:^|[/_.])tests?\.(?:rs|js|mjs|cjs)$|/test_[^/]*\.py$")
+
+
+def _brand_words(files):
+    """The words a release may not type anew, and the texts that may stay, from the candidate's brand/."""
+    try:
+        brand = json.loads(files["v3/brand/brand.json"][1])
+        rules = json.loads(files["v3/brand/typed-names.json"][1])
+        words = {brand["name"], *rules["names"], *(brand[key].split("://", 1)[1] for key in ("site", "app", "source") if key in brand)}
+        return sorted(words, key=len, reverse=True), sorted(rules["allowed"], key=len, reverse=True)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
+        return [], []
+
+
+def typed_names(changed, files, base):
+    """`<path>:<line>` for every line in `changed` that types the product's name or web address and that
+    no changed file held in `base` (so existing and moved lines pass). Comment lines and tests are skipped."""
+    words, allowed = _brand_words(files)
+    if not words:
+        return []
+    pattern = re.compile(r"(?<!\w)(?:" + "|".join(map(re.escape, words)) + r")(?!\w)")
+
+    def lines(source, path):
+        if path not in source or not path.startswith(TYPED_NAME_ROOTS) or not path.endswith(TYPED_NAME_SUFFIXES) or _TEST_FILE.search(path):
+            return
+        text = bytes(source[path][1]).decode("utf-8", "replace")
+        if path.endswith(".rs"):
+            text = re.split(r"(?m)^#\[cfg\(test\)\]\nmod \w+ \{", text)[0]
+        comment = ("//", "/*", "*", "<!--") + (() if path.endswith((".md", ".rs", ".css", ".html")) else ("#",))
+        for number, line in enumerate(text.split("\n"), 1):
+            line = line.strip()
+            shown = line
+            for kept in allowed:
+                shown = shown.replace(kept, "")
+            if pattern.search(shown) and not (line.startswith(comment) and not path.endswith(".md")):
+                yield number, line
+
+    held = {line for path in changed for _, line in lines(base, path)}
+    return [f"{path.removeprefix('v3/')}:{number}" for path in sorted(changed)
+            for number, line in lines(files, path) if line not in held]
+
+
 def ability_file_problems(path, data):
     """Problems that make the app skip ability file `path` (`abilities/<group>/<ability>/...`), each
     `<path>: <what is wrong, naming the key>`. Checks `tools/<tool>/<tool>.tool.json`, selectable

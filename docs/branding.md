@@ -18,6 +18,7 @@ end up on public pages: no secrets.
 | `icon.svg`, `icon-192.png` | The installed app's icon, also on notifications and the connect page |
 | `extension-icon.svg`, `extension-icon-16/32/48/128.png` | The browser extension's icon and its exported sizes |
 | `social-card.png` | The 1200 × 630 picture shown when someone shares a link |
+| `typed-names.json` | Former names, and the texts allowed to keep a typed name (The release check) |
 | `apply.mjs`, `render.mjs` | The step that refreshes the copies under `web/` |
 
 ## Changing it
@@ -65,11 +66,23 @@ The bridge program (`tools/harness-bridge/`) says "the app" in what it prints an
 
 `config/notifications/callbacks.json` (`allowed_hosts`) is a setting an administrator edits by hand.
 
+## Production releases
+
+`build-service/production.py` reads `brand/brand.json` for the release title, the Android file name and the commit author.
+
+## The release check
+
+Preflight and finish refuse a release that types the current name, its addresses or a former name on a new line
+(`release.typed_names`), and name the file and line. Lines that are already live or only moved pass, as do comments,
+tests, `docs/` and `brand/`; `web/` has its own test (above). `brand/typed-names.json` lists former names and the exact
+texts that must stay typed, each with its reason. In a rename, add the old name to `names` there. A name joined to
+another word (`WebAgentThing`) or misspelled is not seen.
+
 ## Not connected yet
 
 These still hold their own copy of the name or web address:
 
-- The file and page names of a production release (`build-service/production.py`).
+- The title the macOS build gives a production release (`crates/app-shell/installer/release-macos.yml`).
 - The bridge program's `DEFAULT_URL`, its server while nothing is paired.
 - The Browser Control and Browser Extension abilities and `config/browser/browser-pages.json`.
 

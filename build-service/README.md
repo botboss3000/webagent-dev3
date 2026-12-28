@@ -1354,7 +1354,10 @@ malformed `parameters` object or `required` list, or `hints` naming an argument 
 value the tool does not have (or with empty or over-1000-character text); a selectable
 `.skill.md` without valid front matter; a bad `.skill.json`. Other rules of the app's tool
 loader (tier and role lists, repeat guards) are found later by `--validate-assets` ("Ability file is invalid: ...";
-`release.ability_file_problems`). A listed file the compiler reads, or unavailable evidence, takes
+`release.ability_file_problems`). Preflight and finish also refuse a changed file that types the
+product's name or web address on a line that is not live yet ("The product name or web address is typed in ...";
+`release.typed_names`); lines already live or only moved, comments, tests, `docs/` and `web/` (which has its own test)
+pass. Exceptions with their reasons are in `brand/typed-names.json` (`docs/branding.md`). A listed file the compiler reads, or unavailable evidence, takes
 `build_deploy`, as does a task that also changes code. A new task's tree takes listed files from the checkout, so it starts from their current
 bytes. Creating a file and listing it in the same task is an ordinary change. A rebuild keeps
 the released bytes of listed files. The broker's 60-second maintenance loop commits settled edits (no
