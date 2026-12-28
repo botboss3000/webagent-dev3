@@ -3,6 +3,7 @@
 mod address;
 mod client;
 mod connection;
+mod fixed;
 mod link;
 mod proof;
 mod request;
@@ -15,6 +16,7 @@ pub use client::{
 pub use connection::{
     raised, Approved, Basis, ClientFacts, Connection, EndReason, Pause, Standing, Way,
 };
+pub use fixed::{token_client, Life, NO_END};
 pub use link::{
     hex, is_link_token, is_page_credential, link_token, LinkFacts, LinkRefusal, Who,
     LINKS_PER_REQUEST, LINK_SECONDS, PAGE_PREFIX, PAGE_SECONDS, REOPEN_AFTER,

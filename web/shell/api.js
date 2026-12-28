@@ -49,6 +49,8 @@ export async function api(path, method = 'GET', body) {
     error.code = data.code;
     // What the page can offer against the refusal, when the server names it (a chat message: add_credit).
     error.action = data.action;
+    // The whole answer, such as `reauth`: the server first wants a fresh proof that it is the person.
+    error.data = data;
     throw error;
   }
   return data;

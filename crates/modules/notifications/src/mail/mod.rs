@@ -245,9 +245,9 @@ pub fn outside_agent_connected_message(to: &str) -> Message {
         to: to.to_owned(),
         subject: format!("An outside agent was connected to your {app} account"),
         body: format!(
-            "An outside agent was connected to your {app} account. It can use one of your \
-             agents as you for up to 30 days. You can cancel it any time in {app} under \
-             Manage account, Connected agents.\n\nIf this was not you, change or reset your \
+            "An outside agent was connected to your {app} account, or got a token for it. It can \
+             use one of your agents as you. You can see until when, and cancel it any time, in \
+             {app} under Manage account, Connected agents.\n\nIf this was not you, change or reset your \
              password; that ends the connection.\n"
         ),
     }

@@ -77,7 +77,7 @@ Until one of these exists, **give the Visitor level no tool whose approval matte
 
 ### S5. An administrator's connection reaches the server for 30 days
 
-**Issue.** With direct tool use, the holder of an administrator's connection has source edits, commands, builds and host requests. With a shell, "the outside agent can never approve" is a rule of the app's interface, not a guarantee.
+**Issue.** A fixed token ([tokens.md](tokens.md)) may even last forever: the user decided on 2026-12-28 that administrators get no shorter limit. With direct tool use, the holder of an administrator's connection has source edits, commands, builds and host requests. With a shell, "the outside agent can never approve" is a rule of the app's interface, not a guarantee.
 While a window that allows all host requests is open for everyone, `host_admin` changes from an outside agent run at once.
 
 **Plan.** The administrator confirms "it is you" when connecting, or has signed in within the last 10 minutes. Rights are read again at every step. A raised level or new administrator rights end the connection.
@@ -102,10 +102,10 @@ There is no complete technical protection against this. Plan levels as if the ou
 
 ### S7. A stolen connection token works from anywhere
 
-**Issue.** Tokens are bearer tokens: whoever has one can use it. Refresh tokens live in the client's storage for up to 30 days.
+**Issue.** Tokens are bearer tokens: whoever has one can use it. Refresh tokens live in the client's storage for up to 30 days. A fixed token is copied by hand, does not change, and works until the end its maker chose.
 
 **Plan.** Random tokens stored only as digests, one hour of life, refresh tokens that change at each use, detection when a retired one is used, one agent and one way per token, immediate cancel, end at password change.
-Left over: a thief who refreshes within a minute of the real client is noticed only at the client's next refresh, at most about an hour later.
+Left over: a thief who refreshes within a minute of the real client is noticed only at the client's next refresh, at most about an hour later. Nothing notices a stolen fixed token by itself: the person sees "last used" in the lists, is told when one is made, and can cancel or replace it at once; "cancel if unused" ends forgotten ones.
 
 **Stronger.** Tokens bound to a key that the client holds (DPoP, RFC 9449), offered where a client supports it. Whether Claude or ChatGPT support it was not checked. Until then: notify the person when a connection is used from a new network after a long pause, and keep administrator connections short (S5).
 

@@ -56,8 +56,12 @@ pub enum EndReason {
     LevelRaised,
     /// A sign-in code or renewal token was used by two holders.
     TokenReuse,
-    /// Its 30 days are over.
+    /// Its time is over.
     Expired,
+    /// A fixed token was not used for as long as its person chose.
+    Unused,
+    /// Somebody who manages the agent cancelled it.
+    Manager,
     /// The visitor it belonged to was removed.
     GuestRemoved,
     /// The agent has another short name now, so the address it was made at leads nowhere.
@@ -65,13 +69,15 @@ pub enum EndReason {
 }
 
 impl EndReason {
-    const ALL: [Self; 8] = [
+    const ALL: [Self; 10] = [
         Self::Person,
         Self::Client,
         Self::AccountChanged,
         Self::LevelRaised,
         Self::TokenReuse,
         Self::Expired,
+        Self::Unused,
+        Self::Manager,
         Self::GuestRemoved,
         Self::AddressChanged,
     ];
@@ -85,6 +91,8 @@ impl EndReason {
             Self::LevelRaised => "level_raised",
             Self::TokenReuse => "token_reuse",
             Self::Expired => "expired",
+            Self::Unused => "unused",
+            Self::Manager => "manager",
             Self::GuestRemoved => "guest_removed",
             Self::AddressChanged => "address_changed",
         }
@@ -159,6 +167,8 @@ pub struct Connection {
     /// Never moves: using or renewing a connection does not make it longer.
     pub expires_at: i64,
     pub last_used_at: Option<i64>,
+    /// Seconds without use after which it ends; only a fixed token has one.
+    pub unused_after: Option<i64>,
     pub ended: Option<(i64, EndReason)>,
     /// The address the tokens are for.
     pub resource: String,
@@ -172,8 +182,16 @@ impl Connection {
     pub fn over(&self, now: i64) -> Option<EndReason> {
         match self.ended {
             Some((_, reason)) => Some(reason),
-            None => (self.expires_at <= now).then_some(EndReason::Expired),
+            None if self.expires_at <= now => Some(EndReason::Expired),
+            None => (self.unused_end()? <= now).then_some(EndReason::Unused),
         }
+    }
+
+    /// When it ends unless it is used before; none when it may stay unused.
+    #[must_use]
+    pub fn unused_end(&self) -> Option<i64> {
+        let used = self.last_used_at.unwrap_or(self.created_at);
+        self.unused_after.map(|after| used + after)
     }
 }
 

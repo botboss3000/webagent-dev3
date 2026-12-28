@@ -5,7 +5,7 @@
 //! given; giving a connection up always works.
 use crate::clients::{admit_setup, register};
 use crate::tokens::{exchange, refresh, revoke, Exchange, Refresh, Refusal};
-use crate::{connections, consent};
+use crate::{connections, consent, fixed};
 use anyhow::Result;
 use axum::body::Bytes;
 use axum::extract::{DefaultBodyLimit, Path};
@@ -109,14 +109,32 @@ impl<'a> Door<'a> {
         let sent = serde_json::from_slice(body).unwrap_or(Value::Null);
         let registration = match Registration::read(&sent) {
             Ok(registration) => registration,
-            Err(RegistrationFault::Metadata) => {
-                let text = "Send a JSON object; client_name is a text";
-                return Ok(refused("invalid_client_metadata", text));
-            }
-            Err(RegistrationFault::ReturnAddress) => {
-                let text = "redirect_uris takes 1 to 5 addresses: https with a host name, \
-                            or http on localhost, 127.0.0.1 or [::1]";
-                return Ok(refused("invalid_redirect_uri", text));
+            Err(fault) => {
+                // Says why without the app's own words. The cap above bounds these lines.
+                tracing::warn!(
+                    ?fault,
+                    "The registration of an outside agent's app was refused"
+                );
+                let (error, text) = match fault {
+                    RegistrationFault::Metadata => (
+                        "invalid_client_metadata",
+                        "Send a JSON object; client_name is a text",
+                    ),
+                    RegistrationFault::NoAddresses => (
+                        "invalid_redirect_uri",
+                        "redirect_uris is missing or not a list of addresses",
+                    ),
+                    RegistrationFault::TooManyAddresses(_) => (
+                        "invalid_redirect_uri",
+                        "redirect_uris takes at most 20 addresses, 3072 bytes together",
+                    ),
+                    RegistrationFault::NoUsableAddress(_) => (
+                        "invalid_redirect_uri",
+                        "No address in redirect_uris can be used: send https with a host name, \
+                         or http on localhost, 127.0.0.1 or [::1]",
+                    ),
+                };
+                return Ok(refused(error, text));
             }
         };
         let answer = json!({
@@ -323,7 +341,7 @@ pub fn public_router() -> Router<App> {
         .merge(crate::handover::router())
 }
 
-/// The routes behind the ordinary sign-in: the person's Allow, their list with Cancel, and "Let it
+/// The routes behind the ordinary sign-in: the person's Allow, their fixed tokens, the lists with Cancel, and "Let it
 /// continue" after a Stop and the asking app's picture, which the page a link opened for a visitor
 /// may use too.
 pub fn signed_in_router() -> Router<App> {
@@ -331,6 +349,17 @@ pub fn signed_in_router() -> Router<App> {
         .route("/oauth/consent/approve", post(consent::approve))
         .route("/outside-connections", get(connections::list))
         .route("/outside-connections/{id}", delete(connections::cancel))
+        .route("/outside-tokens", post(fixed::create))
+        .route("/outside-tokens/ways/{agent}", get(fixed::ways))
+        .route("/outside-tokens/{id}/replace", post(fixed::replace))
+        .route(
+            "/outside-agents/agents/{agent}/connections",
+            get(connections::list_of),
+        )
+        .route(
+            "/outside-agents/agents/{agent}/connections/{id}",
+            delete(connections::cancel_of),
+        )
         .route(
             "/outside-agents/chats/{sid}/continue",
             post(crate::hold::continue_client),

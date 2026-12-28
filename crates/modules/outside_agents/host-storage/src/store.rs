@@ -45,7 +45,26 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
     )
     .execute(pool)
     .await?;
+    unused_column(pool).await?;
     crate::handover::schema(pool).await
+}
+
+/// The column a table made by an older release does not have. One write transaction, so two
+/// processes that start together add it once.
+async fn unused_column(pool: &SqlitePool) -> Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let there: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('outside_connections') \
+         WHERE name='unused_after')",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if !there {
+        sqlx::query("ALTER TABLE outside_connections ADD COLUMN unused_after INTEGER")
+            .execute(&mut *tx)
+            .await?;
+    }
+    Ok(tx.commit().await?)
 }
 
 /// Only this digest of a token is stored.
@@ -83,6 +102,8 @@ pub fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Connection
         created_at: row.get("created_at"),
         expires_at: row.get("expires_at"),
         last_used_at: row.get("last_used_at"),
+        // Not there until the API of this release made its tables; the loop may read before that.
+        unused_after: row.try_get("unused_after").ok().flatten(),
         ended,
         resource: sealed.resource,
         client: sealed.client,
@@ -163,6 +184,19 @@ pub struct Unstopped {
     pub end_reason: String,
 }
 
+impl Unstopped {
+    /// `connection`, which ended just now for `reason`.
+    #[must_use]
+    pub fn by(connection: Connection, reason: EndReason) -> Self {
+        Self {
+            id: connection.id,
+            line_id: connection.line_id,
+            user_id: connection.user_id,
+            end_reason: reason.as_str().into(),
+        }
+    }
+}
+
 /// The connections whose work still has to be stopped, a bounded number each time.
 pub async fn unstopped(store: &StorageStore) -> Result<Vec<Unstopped>> {
     let rows: Vec<(String, String, String, String)> = sqlx::query_as(
@@ -200,15 +234,19 @@ pub async fn mark_stopped(store: &StorageStore, id: &str, now: i64) -> Result<()
 /// number each time. A visitor's ended connection stays until its guest is removed, because it
 /// is the visitor's way back to its chats; and none goes before its work is known to be stopped.
 pub async fn pass(store: &StorageStore, now: i64) -> Result<()> {
-    let over: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM outside_connections WHERE ended_at IS NULL AND expires_at<=? LIMIT ?",
+    let over = sqlx::query(
+        "SELECT * FROM outside_connections WHERE ended_at IS NULL AND (expires_at<=?1 \
+         OR COALESCE(last_used_at,created_at)+unused_after<=?1) LIMIT ?2",
     )
     .bind(now)
     .bind(PASS_ROWS)
     .fetch_all(&store.app_pool)
     .await?;
-    for id in over {
-        end(store, &id, EndReason::Expired, now).await?;
+    for row in &over {
+        let connection = connection_of(store, row)?;
+        if let Some(reason) = connection.over(now) {
+            end(store, &connection.id, reason, now).await?;
+        }
     }
     sqlx::query(
         "DELETE FROM outside_tokens WHERE token_hash IN (SELECT token_hash FROM outside_tokens \

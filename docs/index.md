@@ -161,6 +161,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Design: the MCP and A2A endpoints](outside-agents/protocols.md) | The MCP endpoints of outside agents - addresses, ask the agent, act as the agent | current |
 | [Outside agents: releases, clients and questions](outside-agents/releases.md) | Outside agents - what was released, the clients tried and what they do, questions and review record | current |
 | [Outside agents: security issues](outside-agents/security.md) | Security issues of outside-agent access - what the plan covers, what is weak, the stronger method for each, and what must be settled before switching on | planned |
+| [Fixed tokens and the lists of connections](outside-agents/tokens.md) | Fixed tokens for outside agents without a sign-in of their own, and the list of an agent's connections - life, cancel if unused, replace, who sees and cancels what | current |
 | [Outside agents over MCP: waiting for the person](outside-agents/waiting.md) | How an outside agent hears over MCP that its person must act - text, form, link, task | current |
 
 ## roadmap/

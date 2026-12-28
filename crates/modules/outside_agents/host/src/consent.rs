@@ -279,17 +279,8 @@ impl Door<'_> {
             let text = "Your access to this agent has changed. Reload this page.";
             return Ok(refused(StatusCode::CONFLICT, text));
         }
-        if standing.administrator {
-            let accounts = self.store.accounts_repository();
-            if !accounts
-                .confirmed_recently(person, sign_in, self.now)
-                .await?
-            {
-                let body = json!({"error": "Confirm it is you first", "reauth": true});
-                return Ok(uncached(
-                    (StatusCode::FORBIDDEN, Json(body)).into_response(),
-                ));
-            }
+        if let Some(refusal) = self.confirm_first(&standing, person, sign_in).await? {
+            return Ok(refusal);
         }
         let code = issue_code(self.store, &approved, self.time()).await?;
         let state = shown.state.as_deref();
@@ -297,6 +288,27 @@ impl Door<'_> {
         Ok(uncached(
             Json(json!({"redirect": redirect})).into_response(),
         ))
+    }
+
+    /// The refusal for an administrator who did not show lately that it is them.
+    pub(crate) async fn confirm_first(
+        &self,
+        standing: &Stands,
+        person: &str,
+        sign_in: &str,
+    ) -> Result<Option<Response>> {
+        let accounts = self.store.accounts_repository();
+        if !standing.administrator
+            || accounts
+                .confirmed_recently(person, sign_in, self.now)
+                .await?
+        {
+            return Ok(None);
+        }
+        let body = json!({"error": "Confirm it is you first", "reauth": true});
+        Ok(Some(uncached(
+            (StatusCode::FORBIDDEN, Json(body)).into_response(),
+        )))
     }
 
     /// What a page was shown, while it may still be allowed.

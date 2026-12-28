@@ -262,6 +262,25 @@ const SPECIMENS = {
     <p class="card-note">On a phone (or at phone width), swipe in from the left edge: the sidebar follows your finger.
       Swipe back toward the edge before letting go to cancel. Swipe anywhere on an open drawer to push it closed.</p>`,
   // The form itself, out of reach: a real sign-in would leave this administrator's own.
+  'connected-agents': (body) => live(body, '../../components/connected-agents/connected-agents.js', ({ mountConnectedAgents }) => {
+    // Samples only: Cancel and Create a token change this list and nothing else.
+    const now = Math.floor(Date.now() / 1000), day = 86400;
+    const one = (id, over) => ({ id, name: 'Claude', host: 'claude.ai', checked: true, token: false, agent_name: 'Workshop helper', way: 'mcp_agent',
+      created_at: now - 12 * day, last_used_at: now - 7200, expires_at: now + 18 * day, unused_ends_at: null, paused: null, held: null, ...over });
+    const token = (id, name, end, after) => one(id, { name, host: name, token: true, way: 'mcp_tools', created_at: now, last_used_at: null, expires_at: end, unused_ends_at: after ? now + after : null });
+    let list = [one('1', {}), token('2', 'Sample app', null, 30 * day)];
+    let count = 2;
+    const give = (name, end, after) => { const id = String(++count); list = [token(id, name, end, after), ...list]; return { id, name, token: 'wat_sample', address: 'https://app.example/a/workshop-helper/mcp', expires_at: end }; };
+    return mountConnectedAgents(body, async (path, method = 'GET', sent) => {
+      const id = path.split('/')[2];
+      if (method === 'DELETE') { list = list.filter((entry) => entry.id !== path.split('/').pop()); return { ended: true, stopping: false }; }
+      if (path.endsWith('/agents')) return { agents: [{ name: 'Workshop helper', short_name: 'workshop-helper' }] };
+      if (path.startsWith('/outside-tokens/ways/')) return { ways: ['mcp_tools', 'mcp_agent'] };
+      if (path.endsWith('/replace')) { const old = list.find((entry) => entry.id === id); list = list.filter((entry) => entry !== old); return give(old.name, old.expires_at, 30 * day); }
+      if (path === '/outside-tokens') return give(sent.name, sent.seconds && now + sent.seconds, sent.unused_after);
+      return { available: true, more: false, connections: list };
+    });
+  }),
   'account-sign-in': (body) => live(body, '../../components/account-sign-in/account-sign-in.js', ({ createAccountSignIn }) => {
     const form = createAccountSignIn({ register: true }).element;
     form.inert = true;

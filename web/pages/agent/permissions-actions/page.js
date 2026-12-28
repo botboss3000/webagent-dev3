@@ -20,7 +20,9 @@ export async function renderPermissionsActions(host,request,{agentId}) {
   host.replaceChildren(node('h2','Permissions & Actions'),node('p','Your saved approvals for this agent, the actions it recorded for you and how often it used each tool. Only you see these.','ac-hint'));
   // Where this person's own assistant can connect; nothing while no way is open to them.
   const connect=node('div');host.append(connect);
-  void request('/agents/'+encodeURIComponent(agentId)+'/access-summary').then(summary=>{const block=buildConnectBlock(summary.outside_access?.addresses);if(block&&current())connect.append(block);},()=>{});
+  void request('/agents/'+encodeURIComponent(agentId)+'/access-summary').then(summary=>{const block=buildConnectBlock(summary.outside_access?.addresses);if(!current())return;if(block)connect.append(block);
+    // Their own connections with this agent; nothing while there is none and none can be made.
+    void import('../../../components/connected-agents/connected-agents.js').then(({mountConnectedAgents})=>mountConnectedAgents(block||connect,request,{agent:agentId,quiet:true})).catch(()=>{});},()=>{});
   const approvals=section('Saved approvals');host.append(approvals.box);
   const actions=section('Actions');host.append(actions.box);
   actions.box.append(node('p','Your recorded actions with this agent: publishing, pushing and other tool calls that must not happen twice. Mark an uncertain one done or failed after checking what really happened.','ac-hint'));

@@ -54,6 +54,14 @@ export const components = [
     group: 'behaviour',
   },
   {
+    id: 'connected-agents',
+    title: 'Connected agents',
+    summary: 'The outside agents connected to a person’s agents, or to one agent, with Cancel, and Create a token for an app that has no sign-in of its own.',
+    css: 'connected-agents/connected-agents.css',
+    js: 'connected-agents/connected-agents.js',
+    group: 'feature',
+  },
+  {
     id: 'control-box',
     title: 'Control box',
     summary: 'Size, surrounding space and touch target shared by every chat control (size_px, space_px, hit_px).',

@@ -9,13 +9,16 @@ use std::fmt::Write as _;
 use webagent_access::outside_access::Settings;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_outside_agents::{
-    client_key, pkce_matches, same_resource, Approved, EndReason, Pause, Standing,
+    client_key, pkce_matches, same_resource, Approved, Basis, ClientFacts, EndReason, Pause,
+    Standing, Way,
 };
 use webagent_storage_host::StorageStore;
 
 const CODE: &str = "code";
 const ACCESS: &str = "access";
 const REFRESH: &str = "refresh";
+/// Only how a fixed token begins; it is stored as an access token.
+const FIXED: &str = "fixed";
 
 /// A code is collected at once by the app the browser returns to.
 const CODE_SECONDS: i64 = 60;
@@ -70,6 +73,7 @@ fn new_token(kind: &str) -> String {
     let prefix = match kind {
         CODE => "wac_",
         ACCESS => "waa_",
+        FIXED => "wat_",
         _ => "war_",
     };
     bytes.iter().fold(prefix.to_owned(), |mut token, byte| {
@@ -144,14 +148,7 @@ pub async fn exchange(
     let key = client_key(&approved.client, &approved.redirect_uri);
 
     let mut tx = store.app_pool.begin_with("BEGIN IMMEDIATE").await?;
-    let open: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM outside_connections \
-         WHERE user_id=? AND ended_at IS NULL AND expires_at>?",
-    )
-    .bind(user)
-    .bind(now)
-    .fetch_one(&mut *tx)
-    .await?;
+    let full = open_of(&mut tx, user, now).await? >= i64::from(most);
     let id = uuid::Uuid::new_v4().to_string();
     let spent = sqlx::query(
         "UPDATE outside_tokens SET used_at=?,connection_id=? WHERE token_hash=? AND used_at IS NULL",
@@ -168,46 +165,26 @@ pub async fn exchange(
         end_of_code(store, &hash, now).await?;
         return Ok(Err(Refusal::InvalidGrant));
     }
-    if open >= i64::from(most) {
+    if full {
         // The dropped transaction leaves the code unused.
         return Ok(Err(Refusal::TooMany(most)));
     }
-    let line: Option<String> = sqlx::query_scalar(
-        "SELECT line_id FROM outside_connections \
-         WHERE user_id=? AND agent_id=? AND way=? AND client_key=? \
-         ORDER BY created_at DESC,rowid DESC LIMIT 1",
-    )
-    .bind(user)
-    .bind(agent)
-    .bind(way.as_str())
-    .bind(&key)
-    .fetch_optional(&mut *tx)
-    .await?;
     let expires_at = now + CONNECTION_SECONDS;
-    let sealed = Sealed {
-        resource: approved.resource.clone(),
-        client: approved.client.clone(),
-        basis: approved.basis.clone(),
+    let made = New {
+        id: &id,
+        user,
+        agent,
+        way,
+        expires_at,
+        unused_after: None,
+        client_key: key,
+        visitor_proof: approved.visitor_proof.as_deref(),
+        resource: &approved.resource,
+        client: &approved.client,
+        basis: &approved.basis,
     };
-    sqlx::query(
-        "INSERT INTO outside_connections(id,line_id,user_id,agent_id,way,created_at,expires_at,\
-         client_key,visitor_proof,value) VALUES(?,?,?,?,?,?,?,?,?,?)",
-    )
-    .bind(&id)
-    .bind(line.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()))
-    .bind(user)
-    .bind(agent)
-    .bind(way.as_str())
-    .bind(now)
-    .bind(expires_at)
-    .bind(key)
-    .bind(&approved.visitor_proof)
-    .bind(store.seal(&serde_json::to_value(sealed)?)?)
-    .execute(&mut *tx)
-    .await?;
+    open_in(store, &mut tx, made, now).await?;
     let tokens = new_pair(&mut tx, &id, user, None, expires_at, now).await?;
-    let detail = json!({"connection_id":id,"user_id":user,"agent_id":agent,"way":way});
-    audit(store, &mut tx, "outside_connection_created", &detail).await?;
     tx.commit().await?;
     if approved.visitor_proof.is_none() {
         announce(store, user, now).await;
@@ -215,9 +192,104 @@ pub async fn exchange(
     Ok(Ok(tokens))
 }
 
+/// The open connections of `user`.
+pub(crate) async fn open_of(conn: &mut SqliteConnection, user: &str, now: i64) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM outside_connections \
+         WHERE user_id=? AND ended_at IS NULL AND expires_at>?",
+    )
+    .bind(user)
+    .bind(now)
+    .fetch_one(conn)
+    .await?)
+}
+
+/// A connection to be written down.
+pub(crate) struct New<'a> {
+    pub id: &'a str,
+    pub user: &'a str,
+    pub agent: &'a str,
+    pub way: Way,
+    pub expires_at: i64,
+    pub unused_after: Option<i64>,
+    pub client_key: Vec<u8>,
+    pub visitor_proof: Option<&'a [u8]>,
+    pub resource: &'a str,
+    pub client: &'a ClientFacts,
+    pub basis: &'a Basis,
+}
+
+/// Write `new` down, on the line of the person's last connection with the same app, agent and way.
+pub(crate) async fn open_in(
+    store: &StorageStore,
+    conn: &mut SqliteConnection,
+    new: New<'_>,
+    now: i64,
+) -> Result<()> {
+    let line: Option<String> = sqlx::query_scalar(
+        "SELECT line_id FROM outside_connections \
+         WHERE user_id=? AND agent_id=? AND way=? AND client_key=? \
+         ORDER BY created_at DESC,rowid DESC LIMIT 1",
+    )
+    .bind(new.user)
+    .bind(new.agent)
+    .bind(new.way.as_str())
+    .bind(&new.client_key)
+    .fetch_optional(&mut *conn)
+    .await?;
+    let sealed = Sealed {
+        resource: new.resource.to_owned(),
+        client: new.client.clone(),
+        basis: new.basis.clone(),
+    };
+    sqlx::query(
+        "INSERT INTO outside_connections(id,line_id,user_id,agent_id,way,created_at,expires_at,\
+         unused_after,client_key,visitor_proof,value) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
+    )
+    .bind(new.id)
+    .bind(line.unwrap_or_else(|| uuid::Uuid::new_v4().to_string()))
+    .bind(new.user)
+    .bind(new.agent)
+    .bind(new.way.as_str())
+    .bind(now)
+    .bind(new.expires_at)
+    .bind(new.unused_after)
+    .bind(new.client_key)
+    .bind(new.visitor_proof)
+    .bind(store.seal(&serde_json::to_value(sealed)?)?)
+    .execute(&mut *conn)
+    .await?;
+    let detail = json!({"connection_id":new.id,"user_id":new.user,"agent_id":new.agent,
+        "way":new.way,"fixed_token":new.client.by_token()});
+    audit(store, conn, "outside_connection_created", &detail).await
+}
+
+/// The one token of a fixed-token connection: an access token that works as long as the
+/// connection and is never renewed.
+pub(crate) async fn fixed_token(
+    conn: &mut SqliteConnection,
+    connection_id: &str,
+    user: &str,
+    expires_at: i64,
+    now: i64,
+) -> Result<String> {
+    let token = new_token(FIXED);
+    insert_token(
+        conn,
+        (ACCESS, &token),
+        connection_id,
+        user,
+        None,
+        expires_at,
+        now,
+    )
+    .await?;
+    Ok(token)
+}
+
 /// Tell the person that something was connected, in case it was not them. The connection
 /// stands already, so a failure is only logged.
-async fn announce(store: &StorageStore, user: &str, now: i64) {
+pub(crate) async fn announce(store: &StorageStore, user: &str, now: i64) {
     use webagent_accounts_host::AccountsStore as _;
     use webagent_notifications_host_storage::UserNotices as _;
     let told: Result<()> = async {
@@ -371,19 +443,32 @@ async fn new_pair(
         (ACCESS, &tokens.access, access_end),
         (REFRESH, &tokens.refresh, connection_end),
     ] {
-        sqlx::query(
-            "INSERT INTO outside_tokens(token_hash,kind,connection_id,user_id,created_at,\
-             expires_at,parent_hash,value) VALUES(?,?,?,?,?,?,?,x'')",
-        )
-        .bind(digest(token))
-        .bind(kind)
-        .bind(connection_id)
-        .bind(user)
-        .bind(now)
-        .bind(end)
-        .bind(parent)
-        .execute(&mut *conn)
-        .await?;
+        insert_token(conn, (kind, token), connection_id, user, parent, end, now).await?;
     }
     Ok(tokens)
+}
+
+async fn insert_token(
+    conn: &mut SqliteConnection,
+    (kind, token): (&str, &str),
+    connection_id: &str,
+    user: &str,
+    parent: Option<&[u8]>,
+    end: i64,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO outside_tokens(token_hash,kind,connection_id,user_id,created_at,\
+         expires_at,parent_hash,value) VALUES(?,?,?,?,?,?,?,x'')",
+    )
+    .bind(digest(token))
+    .bind(kind)
+    .bind(connection_id)
+    .bind(user)
+    .bind(now)
+    .bind(end)
+    .bind(parent)
+    .execute(conn)
+    .await?;
+    Ok(())
 }

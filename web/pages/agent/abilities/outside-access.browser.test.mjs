@@ -9,7 +9,7 @@ import http from 'node:http';
 const root = new URL('../../../../', import.meta.url);
 const css = ['shell/tokens.css', 'shared-assets/shared/css/design-system.css', ...['agent-page.css', 'agents.css', 'abilities/ability-table.css',
   'settings-look/settings-look.css'].map(name => 'pages/agent/' + name), ...['button/button.css', 'config-controls/config-controls.css', 'config-rows/config-rows.css',
-  'subpage-list/subpage-list.css', 'list/list.css', 'popover/popover.css', 'save-pill/save-pill.css', 'models/models-base.css', 'models/save-indicator.css'].map(name => 'components/' + name)];
+  'connected-agents/connected-agents.css', 'confirm-dialog/confirm-dialog.css', 'subpage-list/subpage-list.css', 'list/list.css', 'popover/popover.css', 'save-pill/save-pill.css', 'models/models-base.css', 'models/save-indicator.css'].map(name => 'components/' + name)];
 const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' + css.map(name => `<link rel="stylesheet" href="/web/${name}">`).join('')
   + '<body style="background:var(--bg-0);margin:0"><div id="tab-agents" style="padding:12px"><div id="agents-detail-panel"><section class="agent-page-body agent-detail-body" id="host"></section></div></div>'
   + '<script type="module" src="/fixture.js"></script>';
@@ -38,6 +38,9 @@ const request = async (url, method = 'GET', body) => {
     revision += 1;
     return {capability_levels: ladder()};
   }
+  if (path === '/outside-agents/agents/a/connections') return {available: !params.has('app_off'), manage: !params.has('person'), short_name: 'basil-ember', more: false,
+    ways: params.has('open') ? ['mcp_agent'] : [], connections: clone(connections)};
+  if (method === 'DELETE') { puts.push({url}); connections = connections.filter(one => !path.endsWith('/' + one.id)); return {ended: true, stopping: false}; }
   if (path.endsWith('/access-summary')) return params.has('open') ? {outside_access: {addresses: {mcp: addresses.mcp}}} : {};
   if (path.endsWith('/saved-approvals')) return {enabled: true, revision: 1, entries: []};
   if (path.endsWith('/actions')) return {actions: []};
@@ -48,6 +51,10 @@ const request = async (url, method = 'GET', body) => {
   if (/abilities(\\/effective)?$/.test(path)) return page();
   return {load_failed: true};
 };
+const now = Math.floor(Date.now() / 1000);
+const connection = (id, over) => ({id, name: 'Claude', host: 'claude.ai', checked: true, token: false, agent_name: 'Basil', way: 'mcp_agent', created_at: now, last_used_at: now - 7300,
+  expires_at: now + 86400, unused_ends_at: null, paused: null, held: null, ...over});
+let connections = params.has('connections') ? [connection('c1', {person: {username: 'mira'}}), connection('c2', {name: 'ChatGPT', person: {visitor: true}}), connection('c3', {name: 'Mine'})] : [];
 const host = document.getElementById('host');
 window.fixture = {puts};
 window.fixture.ready = (params.has('person') ? renderPermissionsActions(host, request, {agentId: 'a'})
@@ -207,4 +214,24 @@ test('a person sees this agent’s address while a way is open to them, and noth
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
   });
   await withPage({}, 'person', async page => assert.equal(await page.locator('.oa-connect').count(), 0));
+});
+
+for (const [label, options] of [['desktop', {}], ['phone', phone]]) {
+  test('Connected now: who manages the agent sees everybody and cancels at once: ' + label, () => withPage(options, 'connections&open', async page => {
+    const list = card(page).locator('.connected-agents');
+    for (const text of ['mira’s connection', 'A visitor’s connection', 'Your connection', 'last used 2 hours ago']) await list.getByText(text).first().waitFor();
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true, 'no sideways scroll');
+    if (process.env.SHOTS) await list.screenshot({ path: `${process.env.SHOTS}/agent-list-${label}.png` });
+    await list.getByRole('button', { name: /^Cancel: Claude/ }).click();
+    await page.getByRole('dialog').getByText('This connection belongs to somebody else.').waitFor();
+    await page.getByRole('dialog').getByRole('button', { name: 'Cancel connection' }).click();
+    await list.getByText('Claude is cancelled.').waitFor();
+    assert.deepEqual(await puts(page), [{ url: '/outside-agents/agents/a/connections/c1' }]);
+    await list.getByRole('button', { name: 'Create a token' }).waitFor();
+  }));
+}
+
+test('a person sees Create a token only while a way is open to them', async () => {
+  await withPage({}, 'person&open', page => page.locator('.oa-connect').getByRole('button', { name: 'Create a token' }).waitFor());
+  await withPage({}, 'person', async page => { await page.waitForTimeout(300); assert.equal(await page.getByRole('button', { name: 'Create a token' }).count(), 0); });
 });

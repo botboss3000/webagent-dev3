@@ -13,6 +13,7 @@ Clients that work: [releases.md](outside-agents/releases.md), section 7.1. State
 | --- | --- |
 | [security.md](outside-agents/security.md) | **Read first.** Every known security issue, how the plan handles it, the stronger method where that is not enough, and what must be settled before switching on |
 | [access.md](outside-agents/access.md) | sign-in, consent page, connections, visitors, switches per level |
+| [tokens.md](outside-agents/tokens.md) | fixed tokens for apps without a sign-in, and the lists of connections |
 | [direct-tools.md](outside-agents/direct-tools.md) | running the agent's tools for an outside caller, with the table of every writing tool |
 | [handover.md](outside-agents/handover.md) | requests to the person and how the work goes on |
 | [handover-page.md](outside-agents/handover-page.md), [handover-cases.md](outside-agents/handover-cases.md) | the page behind the link, typed messages and Stop; special situations |
@@ -36,7 +37,7 @@ help request finishes the waiting action like a background task: the agent is to
 2. **Ask this agent (A2A)**: the same, for software that speaks A2A, with call-backs.
 3. **Use this agent's tools directly (MCP)**: the outside agent does the thinking and runs the tools the level has, with their guidance. The app's own model is not used.
 
-The person connects once in the browser: signs in (or presses "Continue as visitor"), sees what is allowed, presses Allow. A connection lasts 30 days and can be cancelled at any time. It also ends when the person's rights on that agent are raised, so more power always needs a new Allow. Each visitor connection is one guest, whatever addresses the outside agent
+The person connects once in the browser: signs in (or presses "Continue as visitor"), sees what is allowed, presses Allow. A connection lasts 30 days and can be cancelled at any time. For an app that only takes a token, a signed-in person makes one and chooses how long it works ([tokens.md](outside-agents/tokens.md)). It also ends when the person's rights on that agent are raised, so more power always needs a new Allow. Each visitor connection is one guest, whatever addresses the outside agent
 calls from, and the same browser gets the same guest back after a reconnect.
 
 **When a person is needed**, the outside agent gets a link to hand over. It opens a small page with the approval, credential or form ready, and from there the whole chat. A form or choice is shown inside the outside agent itself where it can do that. The person can read, answer, type and stop; Stop ends this outside agent's open work for that person with this agent, in all its chats, and refuses new work from it until the person lets it continue. The link works once, for an hour. A member's or operator's link asks for their own
@@ -61,6 +62,7 @@ Chats of outside agents are in your normal chat list with the agent's name on th
 | Link life | one hour, one use; a new one can be asked for while the request waits |
 | Page behind the link | only what waits, in the look of the connect page, and a link to the full chat, where the person can read, type and stop |
 | Connection | 30 days, then reconnect; the person can cancel it at any time |
+| Fixed token (2026-12-28) | for apps that only take a token: 1 hour to forever as the person chooses, with "cancel if unused"; signed-in accounts only; no special limit for administrators |
 | Call-back address (A2A) | must return a code first; private networks blocked; the final answer is included |
 | Discovery | public only when the agent allows visitors, otherwise after sign-in |
 | Limits | the person's own allowance and payer, plus a cap on calls per minute |
@@ -108,12 +110,12 @@ Corrections by the user (they win over everything else):
 ### 2.3 Provisional, by the planning session
 
 - Every plan may use the feature. A lower level may have a way that a higher one lacks. App-specific return addresses (`something://`) are refused in the first version.
-- **A2A is served in version 1.0 only, and the app gives out no client ID and secret.** Gemini Enterprise speaks 0.3 and asks for a client ID and secret; Copilot Studio asks for both and documents the 0.3 method name. Neither can connect (question 9).
+- **A2A is served in version 1.0 only, and the app gives out no client ID and secret.** A fixed token is not a client ID and secret. Gemini Enterprise speaks 0.3 and asks for a client ID and secret; Copilot Studio asks for both and documents the 0.3 method name. Neither can connect (question 9).
 - **Visitors can connect only to an agent that its shared app link opens to them** (Members and access: Visitors chosen and Share a WebAgent link on; the app's own agent needs no link). An agent that takes visitors only through its website widget does not qualify. The Abilities card names the setting.
 - **Short names (user, 2026-12-26).** Every agent has a unique short name in its links, made from its name when it is created and changeable under Identity, Profile. The addresses with the agent's id and the separate address for tools are gone. After a change the links with the old name lead nowhere at once and their connections end; a name an agent once had is never given to another agent.
 - **One common address (user, 2026-12-26).** `/mcp` names no agent: the person looks for it on the connect page. An agent is found there by strangers only when its owner switched on **Can be found by name** (Abilities page, off at first), and by people who are not signed in only while it also takes visitors. Whoever already belongs to an agent finds it after signing in.
 - **Ask or tools is chosen on the page (user, 2026-12-26)**, not by the address, and only when both MCP ways are open to that person; **Ask this agent** is preselected. The choice is part of the connection. A2A has its own address and no common one.
-- **Only the person sees and cancels their connections** (Account page). An agent's owner uses the level switch, or removes the member; an administrator uses the app-wide switch. The lists for owners and administrators in the first draft were not agreed, so they are left out.
+- **Who sees connections (user, 2026-12-28).** The person sees and cancels their own. Whoever manages an agent sees everybody's connections with that agent on its Abilities page and can cancel each ([tokens.md](outside-agents/tokens.md), section 4). There is no list of the whole app.
 
 ## 4. The parts
 

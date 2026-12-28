@@ -94,7 +94,7 @@ const ROWS = {
       if (held) return { text: `${held} stopped`, warn: true };
       return connections.length ? connections.length + (more ? '+' : '') + (connections.length === 1 ? ' connection' : ' connections') : 'None';
     },
-    mount: (host, page) => import('./connected-agents.js').then((m) => m.mountConnectedAgents(host, page.request)) },
+    mount: (host, page) => import('../../components/connected-agents/connected-agents.js').then((m) => m.mountConnectedAgents(host, page.request)) },
   own: { icon: 'server', title: 'My models', watch: /^\/models\/(me|bridge)/,
     state: async (read) => { const n = Object.keys((await read('/models/me/models')).entries).length; return n ? count(n, 'model') : 'None'; },
     mount: (host, page) => import('./my-models.js').then((m) => m.mountMyModels(host, page.request)) },

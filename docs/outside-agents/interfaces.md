@@ -17,7 +17,7 @@ Section 3 of the overview. `ENG` = `crates/modules/engine/src`, `CHAT` = `crates
 | Name | Exactly |
 | --- | --- |
 | way | `a2a`, `mcp_agent`, `mcp_tools` |
-| connection | one saved permission: person or guest, agent, way, client, 30 days |
+| connection | one saved permission: person or guest, agent, way, client; 30 days, or as chosen for a fixed token |
 | line | stays the same across a renewed connection: same person or guest, agent, way and client. `line_id` |
 | ask chat / direct chat | a chat of the ways `a2a` and `mcp_agent` / of the way `mcp_tools` |
 | `session.outside_agent` | `{connection_id, line_id, way, name}`, set by the server when the chat is made. `connection_id` moves to the connection of the newest ask or call in that chat; the rest never changes |
@@ -58,7 +58,7 @@ A missing or unreadable section means off. Goes live without a release.
 | `outside_messages` | the person's own | H1 | `handover.md` 3.4 |
 | `outside_calls` | the person's own | R5 | `direct-tools.md` 4.2 |
 
-All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. One existing table gets one column with a default: `requester_run_slots.outside`, added like `page_event` was (`requester_quota.rs:208`). Tokens are stored as SHA-256 only. No chat text, link or key is readable in `app.db`.
+All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. `outside_connections.unused_after` was added on 2026-12-28 and is empty on older rows. One existing table gets one column with a default: `requester_run_slots.outside`, added like `page_event` was (`requester_quota.rs:208`). Tokens are stored as SHA-256 only. No chat text, link or key is readable in `app.db`.
 
 ### 3.4 Addresses
 
@@ -71,6 +71,7 @@ All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. One existin
 | `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/app#/chat/{short name}`; it opens the person’s newest chat with that agent, or an empty one): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
 | `PUT /api/v3/models/agents/{id}/short-name`, `POST …/short-name/check`, `PUT …/findable` | whoever manages the agent | 2026-12-26 |
 | `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
+| `/api/v3/outside-tokens`, `…/ways/{short name}`, `…/{id}/replace`; `/api/v3/outside-agents/agents/{agent}/connections` (list of one agent, cancel) | the person's sign-in; `tokens.md` 5 | 2026-12-28 |
 | `/handover`, `/api/v3/handover/{inspect,visit,open,waiting}` | holder of a link | H3, H4 |
 | `/api/v3/outside-agents/chats/{sid}/continue` | the person | H5b |
 | `/api/v3/outside-agents/chats/{sid}/icon`: the picture of the chat's app, for the page behind a link | the person | after P8 |

@@ -4,6 +4,7 @@
 import { brand } from '../../../shared-assets/brand/brand.js';
 import { createConfigList, createToggleRow } from '../../../components/config-rows/config-rows.js';
 import { lookCard } from '../settings-look/settings-look.js';
+import { mountConnectedAgents } from '../../../components/connected-agents/connected-agents.js';
 import { WAYS, addressList, ownAddresses } from './connect-assistant.js';
 
 const node = (tag, className = '', text = '') => {
@@ -78,6 +79,15 @@ export function buildOutsideAccess({ data, levelId, scope, request }) {
 
   const connect = node('div', 'oa-connect');
   card.body.append(connect);
+  // Who is connected is the same at every level too. It acts at once, apart from the page's draft.
+  const connected = node('div', 'oa-connected');
+  card.body.append(connected);
+  connected.append(node('h3', 'oa-connect-title', 'Connected now'),
+    node('p', 'oa-note', 'Every assistant connected to this agent, at any level. Cancel and Create a token take effect at once.'));
+  const said = node('p', 'oa-note');
+  said.setAttribute('role', 'status');
+  connected.append(said);
+  mountConnectedAgents(connected, request, { agent: data.agent_id }).then(() => said.remove(), error => { said.textContent = 'The list could not be loaded: ' + error.message; });
   function refresh() {
     const state = toolGuard(data, levelId);
     guard.textContent = guardText(state);

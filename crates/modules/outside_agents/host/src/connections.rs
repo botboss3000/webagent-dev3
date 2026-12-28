@@ -1,7 +1,9 @@
 //! The person's own list of connected outside agents, Cancel, and stopping what an ended
 //! connection left going (docs/outside-agents/access.md, section 10).
 use crate::consent::own_sign_in;
+use crate::fixed::shown_end;
 use crate::hold::hold_key;
+use crate::routes::Door;
 use crate::standing::standing;
 use crate::store::{connection, connection_of, end, mark_stopped, unstopped, Unstopped};
 use anyhow::Result;
@@ -9,26 +11,28 @@ use axum::extract::{Extension, Path};
 use axum::http::StatusCode;
 use axum::Json;
 use serde_json::{json, Value};
+use sqlx::sqlite::SqliteRow;
 use std::collections::HashMap;
 use webagent_access::outside_access::Settings;
+use webagent_access::valid_agent_id;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
 use webagent_accounts_host::AccountsStore;
 use webagent_app_runs::{stop_connection_runs, stop_session_runs, UNFINISHED};
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
-use webagent_outside_agents::{EndReason, Pause, Standing};
+use webagent_outside_agents::{Connection, EndReason, Pause, Standing};
 use webagent_person_requests::{close_panel, hold, requests, Outcome};
 use webagent_store_host::{store::StoreExt, Store};
 
 /// Connections listed at most, the newest first.
 const LISTED: usize = 100;
 
-fn time() -> Result<i64> {
+pub(crate) fn time() -> Result<i64> {
     Ok(i64::try_from(webagent_host_core::now())?)
 }
 
-/// The open and paused connections of the person of `store`. Reading them ends those whose basis
-/// is gone, as any use of them would.
+/// The open and paused connections of the person of `store`, with every agent. Reading them ends
+/// those whose basis is gone, as any use of them would.
 pub(crate) async fn listed(store: &Store, now: i64) -> Result<Value> {
     let user = store.current_user_id();
     let rows = sqlx::query(
@@ -40,6 +44,39 @@ pub(crate) async fn listed(store: &Store, now: i64) -> Result<Value> {
     .bind(i64::try_from(LISTED + 1)?)
     .fetch_all(&store.app_pool)
     .await?;
+    let mut list = shown(store, &rows, now).await?;
+    list["available"] = Settings::live(&store.read_access_policy()?).enabled.into();
+    Ok(list)
+}
+
+/// The same with one agent: everybody's for a person who manages it, otherwise only their own.
+pub(crate) async fn listed_of(store: &Store, agent: &str, now: i64) -> Result<Value> {
+    let manage = manages(store, agent).await;
+    let rows = sqlx::query(
+        "SELECT * FROM outside_connections WHERE agent_id=? AND (?2 OR user_id=?3) \
+         AND ended_at IS NULL AND expires_at>?4 ORDER BY created_at DESC,rowid DESC LIMIT ?5",
+    )
+    .bind(agent)
+    .bind(manage)
+    .bind(store.current_user_id())
+    .bind(now)
+    .bind(i64::try_from(LISTED + 1)?)
+    .fetch_all(&store.app_pool)
+    .await?;
+    let mut list = shown(store, &rows, now).await?;
+    list["available"] = Settings::live(&store.read_access_policy()?).enabled.into();
+    list["manage"] = manage.into();
+    Ok(list)
+}
+
+/// Whether the person of `store` manages `agent` now; no for an agent that cannot be asked.
+async fn manages(store: &Store, agent: &str) -> bool {
+    let rights = store.agent_authority(store.current_user_id(), agent).await;
+    rights.is_ok_and(|rights| rights["can_manage"] == true)
+}
+
+async fn shown(store: &Store, rows: &[SqliteRow], now: i64) -> Result<Value> {
+    let user = store.current_user_id();
     let holds: HashMap<String, hold::Hold> = hold::standing(store)
         .await?
         .into_iter()
@@ -53,35 +90,52 @@ pub(crate) async fn listed(store: &Store, now: i64) -> Result<Value> {
             Standing::Paused(pause) => Some(pause),
             Standing::Ended(_) => continue,
         };
+        let mine = connection.user_id == user;
         // An agent the person may not use now has no name here.
-        let agent_name = if paused == Some(Pause::NoAccess) {
+        let agent_name = if mine && paused == Some(Pause::NoAccess) {
             None
         } else {
             agent_name(store, user, &connection.agent_id).await?
         };
-        let held = hold_key(store, &connection)
-            .await?
-            .and_then(|key| holds.get(&key))
-            .map(|hold| json!({"session_id":hold.session_id,"request_id":hold.request_id}));
-        connections.push(json!({
+        let held = if mine {
+            hold_key(store, &connection)
+                .await?
+                .and_then(|key| holds.get(&key))
+                .map(|hold| json!({"session_id":hold.session_id,"request_id":hold.request_id}))
+        } else {
+            None
+        };
+        let mut one = json!({
             "id": connection.id,
             "name": connection.client.name,
             "host": connection.client.host,
             "checked": connection.client.checked,
+            "token": connection.client.by_token(),
             "agent_name": agent_name,
             "way": connection.way,
             "created_at": connection.created_at,
             "last_used_at": connection.last_used_at,
-            "expires_at": connection.expires_at,
+            "expires_at": shown_end(connection.expires_at),
+            "unused_ends_at": connection.unused_end(),
             "paused": paused,
             "held": held,
-        }));
+        });
+        if !mine {
+            one["person"] = person(store, &connection.user_id).await?;
+        }
+        connections.push(one);
     }
-    Ok(json!({
-        "available": Settings::live(&store.read_access_policy()?).enabled,
-        "more": rows.len() > LISTED,
-        "connections": connections,
-    }))
+    Ok(json!({"more": rows.len() > LISTED, "connections": connections}))
+}
+
+/// Whose connection it is, for somebody who manages its agent.
+async fn person(store: &Store, user: &str) -> Result<Value> {
+    let account = store.account_by_id(user).await?.unwrap_or_default();
+    Ok(if account["role"] == "guest" {
+        json!({"visitor": true})
+    } else {
+        json!({"username": account["username"]})
+    })
 }
 
 /// The name of `agent` while `user` may use it. Asked for itself, because the app-wide switch
@@ -107,37 +161,82 @@ pub(crate) async fn list(
     Ok(Json(listed(&app.store, time()?).await?))
 }
 
+pub(crate) async fn list_of(
+    Extension(app): Extension<App>,
+    Extension(identity): Extension<Value>,
+    Path(agent): Path<String>,
+) -> Result<Json<Value>, ApiError> {
+    own_sign_in(&identity)?;
+    if !valid_agent_id(&agent) {
+        return Err(not_found());
+    }
+    let mut list = listed_of(&app.store, &agent, time()?).await?;
+    // What the person may make a token for here.
+    let door = Door::live(&app);
+    let name = door.short_name(&agent).await?;
+    list["ways"] = json!(door.token_ways(&name, app.store.current_user_id()).await?);
+    list["short_name"] = name.into();
+    Ok(Json(list))
+}
+
+fn not_found() -> ApiError {
+    ApiError(StatusCode::NOT_FOUND, "Connection not found".into())
+}
+
 /// End one connection of the person for good. One that ended meanwhile answers the same;
-/// somebody else's answers like one that does not exist. `stopping`: it can start nothing any
-/// more, but its running work could not be stopped yet, and the minute pass tries again.
+/// somebody else's answers like one that does not exist.
 pub(crate) async fn cancel(
     Extension(app): Extension<App>,
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Result<Json<Value>, ApiError> {
     own_sign_in(&identity)?;
-    let user = app.store.current_user_id();
     let found = connection(&app.store, &id).await?;
-    let Some(found) = found.filter(|connection| connection.user_id == user) else {
-        let error = "Connection not found";
-        return Err(ApiError(StatusCode::NOT_FOUND, error.into()));
+    let found = found.filter(|found| found.user_id == app.store.current_user_id());
+    end_one(&app, found.ok_or_else(not_found)?, EndReason::Person).await
+}
+
+/// End anybody's connection with an agent, for a person who manages it.
+pub(crate) async fn cancel_of(
+    Extension(app): Extension<App>,
+    Extension(identity): Extension<Value>,
+    Path((agent, id)): Path<(String, String)>,
+) -> Result<Json<Value>, ApiError> {
+    own_sign_in(&identity)?;
+    let found = connection(&app.store, &id).await?;
+    let found = found
+        .filter(|found| found.agent_id == agent)
+        .ok_or_else(not_found)?;
+    let reason = if found.user_id == app.store.current_user_id() {
+        EndReason::Person
+    } else if manages(&app.store, &agent).await {
+        EndReason::Manager
+    } else {
+        return Err(not_found());
     };
+    end_one(&app, found, reason).await
+}
+
+/// `stopping` in the answer: it can start nothing any more, but its running work could not be
+/// stopped yet, and the minute pass tries again.
+async fn end_one(app: &App, found: Connection, reason: EndReason) -> Result<Json<Value>, ApiError> {
     let mut stopping = false;
-    if end(&app.store, &id, EndReason::Person, time()?).await? {
-        let ended = Unstopped {
-            id,
-            line_id: found.line_id,
-            user_id: found.user_id,
-            end_reason: EndReason::Person.as_str().into(),
-        };
-        if let Err(error) = stop_work(&app, &ended).await {
-            tracing::warn!(error = %error.1, "Work of a cancelled connection is not stopped yet");
-            stopping = true;
-        }
-        // Closing what its chats hold open can wait seconds for the host or the tool worker.
-        tokio::spawn(async move { finish(&app, &ended).await });
+    if end(&app.store, &found.id, reason, time()?).await? {
+        stopping = !ended_now(app, Unstopped::by(found, reason)).await;
     }
     Ok(Json(json!({"ended": true, "stopping": stopping})))
+}
+
+/// Stop the work of a connection that ended just now; `false` when it is not stopped yet.
+pub(crate) async fn ended_now(app: &App, ended: Unstopped) -> bool {
+    let stopped = stop_work(app, &ended).await;
+    if let Err(error) = &stopped {
+        tracing::warn!(error = %error.1, "Work of a cancelled connection is not stopped yet");
+    }
+    // Closing what its chats hold open can wait seconds for the host or the tool worker.
+    let app = app.clone();
+    tokio::spawn(async move { finish(&app, &ended).await });
+    stopped.is_ok()
 }
 
 /// Stop the work of every connection that ended, whatever ended it, also when a restart cut its

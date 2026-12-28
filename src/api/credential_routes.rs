@@ -430,6 +430,12 @@ pub(crate) const ROUTES: &[Route] = &[
     // The person's own connections of outside agents, and cancelling one.
     none("/api/v3/outside-connections"),
     none("/api/v3/outside-connections/{id}"),
+    // Fixed tokens of the person, and the connections with one agent (docs/outside-agents/tokens.md).
+    none("/api/v3/outside-tokens"),
+    none("/api/v3/outside-tokens/ways/{agent}"),
+    none("/api/v3/outside-tokens/{id}/replace"),
+    none("/api/v3/outside-agents/agents/{agent}/connections"),
+    none("/api/v3/outside-agents/agents/{agent}/connections/{id}"),
     none("/api/v3/git-hosts/access"),
     none("/api/v3/git-hosts/credentials/{name}/check"),
     none("/api/v3/git-hosts/credentials/{name}"),

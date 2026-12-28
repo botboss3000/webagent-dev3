@@ -35,7 +35,7 @@ Nothing here is built. "P" = provisional choice; its alternative is given in one
 5. **Allow** creates a one-minute code and sends the browser to the client's return address. **Cancel** sends it back with `access_denied`.
 6. The client exchanges the code for a one-hour access token and a refresh token. **The connection exists from this moment.** The person
    gets an entry on the Notifications page and, with a confirmed address, a fixed-text mail.
-7. Every call is checked again (section 5). After 30 days the connection ends whatever the client does, and it signs in again at step 2.
+7. Every call is checked again (section 5). After 30 days the connection ends whatever the client does, and it signs in again at step 2. A connection made with a fixed token skips steps 1-6 and ends when its maker chose ([tokens.md](tokens.md)).
 
 ### 1.2 A visitor connects
 
@@ -77,6 +77,7 @@ Agent ids are already safe path parts (`valid_agent_id`, `crates/modules/access/
 | `POST /api/v3/oauth/consent/visitor` | anyone, same-origin | Continue as visitor, the earlier one or a new one |
 | `POST /api/v3/oauth/consent/approve` | a person's sign-in | Allow |
 | `GET /api/v3/outside-connections`, `DELETE .../{id}` | a person's sign-in | own list, cancel |
+| `/api/v3/outside-tokens...`, `/api/v3/outside-agents/agents/{agent}/connections...` | a person's sign-in | fixed tokens, the list of one agent: [tokens.md](tokens.md) |
 
 **Resource document** (identical in form for any well-formed short name; no database read, so it reveals neither existence nor name):
 ```json
@@ -139,7 +140,7 @@ A different signed-in user: 409 `{"error":"You are signed in as someone else now
 
 `POST /oauth/revoke` (`token`): always 200. A known refresh or access token ends its connection (reason `client`).
 
-`POST /oauth/register` (JSON): accepts `client_name` (≤ 80 characters), `redirect_uris` (1-5, ≤ 512 characters each); ignores the rest. 201:
+`POST /oauth/register` (JSON): accepts `client_name` (≤ 80 characters), `redirect_uris` (up to 20, 3,072 bytes together); ignores the rest. Addresses that cannot be used (section 2.3) are left out, and the answer lists the kept ones; it is refused only when none is left. So an app such as Gemini may send the addresses of all its environments at once. A refusal says why in its answer and writes one warning to the log: the kind of fault and a number, never an address or a name. 201:
 `{"client_id":"dcr.<sealed>","client_name":…,"redirect_uris":[…],"token_endpoint_auth_method":"none","grant_types":[…],"response_types":["code"]}`.
 **Stateless**: the client id is itself the sealed registration (RFC 7591 appendix A.5.2), so there is no table, no clean-up and nothing to flood.
 
@@ -189,8 +190,8 @@ One column at phone width, 44 px controls, existing button and tap-highlight com
 ### 4.1 Types (`crates/modules/outside_agents/src`)
 ```rust
 pub enum Way { A2a, McpAgent, McpTools }                        // "a2a" | "mcp_agent" | "mcp_tools"
-pub enum EndReason { Person, Client, AccountChanged, LevelRaised, TokenReuse, Expired, GuestRemoved, AddressChanged }
-pub struct Connection { id, line_id, user_id, agent_id, way, created_at, expires_at, last_used_at, ended_at, end_reason, client: ClientFacts }
+pub enum EndReason { Person, Client, AccountChanged, LevelRaised, TokenReuse, Expired, GuestRemoved, AddressChanged, Unused, Manager }
+pub struct Connection { id, line_id, user_id, agent_id, way, created_at, expires_at, last_used_at, unused_after, ended_at, end_reason, client: ClientFacts }
 pub struct ClientFacts { client_id, name, host, return_host, checked: bool }   // sealed
 pub enum Standing { Open(Connection), Paused(Pause), Ended(EndReason) }
 pub enum Pause { AppOff, LevelOff, NoAccess }
@@ -201,8 +202,9 @@ pub enum Pause { AppOff, LevelOff, NoAccess }
 CREATE TABLE outside_connections(
   id TEXT PRIMARY KEY, line_id TEXT NOT NULL,
   user_id TEXT NOT NULL, agent_id TEXT NOT NULL, way TEXT NOT NULL,
-  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,      -- created_at + 30 days, never updated
+  created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,      -- created_at + 30 days (a fixed token: as chosen), never updated
   last_used_at INTEGER, ended_at INTEGER, end_reason TEXT,
+  unused_after INTEGER,                                           -- ends after this many seconds without use; added to older tables at start
   stopped_at INTEGER,                                             -- work of an ended connection is confirmed stopped
   client_key BLOB NOT NULL,                                       -- digest: client document address, or claimed name + return address without port
   visitor_proof BLOB,                                             -- digest of the browser's return cookie; visitors only
@@ -224,7 +226,7 @@ CREATE INDEX outside_tokens_parent     ON outside_tokens(parent_hash) WHERE pare
 CREATE INDEX outside_tokens_user       ON outside_tokens(user_id);
 CREATE INDEX outside_tokens_end        ON outside_tokens(expires_at);
 ```
-Tokens are 32 system-random bytes as hex with a prefix (`wac_` code, `waa_` access, `war_` refresh); only SHA-256 is stored, as in
+Tokens are 32 system-random bytes as hex with a prefix (`wac_` code, `waa_` access, `war_` refresh, `wat_` fixed, stored as kind `access`); only SHA-256 is stored, as in
 `crates/modules/accounts/src/account_tokens.rs:62`. At 68 characters they can never be taken for a 72-character widget token (`src/api/auth.rs:95`).
 
 Built (A3, moved in R3): `crates/modules/outside_agents/host-storage/src`: `store.rs` (tables, `end`, `pass`), `standing.rs` (`check`, `still_open`, `carried_on`),
@@ -244,7 +246,9 @@ An ended connection's row is deleted only after `stopped_at` is set.
 | refresh with `superseded_at` | refresh | connection ended `token_reuse`; `invalid_grant`. Two holders were using one connection |
 | refresh used > 60 s ago, or one of its new pairs was refreshed since | refresh again | connection ended `token_reuse`; `invalid_grant` |
 | open | cancel, client revoke, account changed, level raised, guest removed | `ended_at`, `end_reason`; its token rows deleted (used refresh rows too: any later use is simply `invalid_grant`) |
-| open | `expires_at` passed | refused by time at once; the minute pass writes `expired` |
+| open | `expires_at` passed, or unused for `unused_after` seconds | refused by time at once; the minute pass writes `expired` or `unused` |
+| nothing, or a fixed token replaced | Create a token, Replace | connection row and one access row with the connection's own end; a replaced one ends in the same transaction |
+| open | cancel by a person who manages the agent | as cancel, with the reason `manager` |
 | ended | stop confirmed | `stopped_at` |
 
 Exchange and refresh repeat steps 2-4 of section 5 first. A failed step 2 ends the connection. A paused connection may still refresh, so it survives the pause.
@@ -353,7 +357,7 @@ The guest's account record carries the mark (`LiveAccess::outside_visitor`), so 
 
 The guest's chats follow the agent's guest retention (30 days without use, by default). A direct tool call counts as use of its chat, though it writes no chat message (`direct-tools.md` 4.2). A guest is not removed while one of its connections is open, or ended less than 7 days ago, so renewing on day 30 finds the same guest. The guest clean-up (`src/api/accounts/guest_retention.rs:336`, next to `forget_visitor`) also ends the guest's connections and deletes their rows, tokens, links and pages (`kept_until` and `forget_guest` in `crates/modules/outside_agents/host/src/visitor.rs`).
 A visitor who later registers in that browser does not take this guest over, since the browser never signs in as it.
-**Consequence**: an outside agent running without any person needs a person once, in a browser, to press a button, and again every 30 days (same visitor, by the return cookie). Hand-made client secrets are out.
+**Consequence**: an outside agent running without any person needs a person once, in a browser, to press a button, and again every 30 days (same visitor, by the return cookie). Only a signed-in account can make a token that works longer ([tokens.md](tokens.md)).
 
 ## 8. The switches
 
@@ -421,11 +425,11 @@ Body size (2 MB) and the 30-second body timeout already cover all routes; regist
 
 Built (A7): `crates/modules/outside_agents/host/src/connections.rs`.
 
-- **Manage account, "Connected agents"**: `web/pages/account/connected-agents.js`, a row in the group Account of `account-page.js`. Each entry: name, host, "(not checked)" when self-registered, way in words with the agent's name, connected, last used, ends on, **Cancel**. Paused entries say why (outside agents off, way off for the level, no access to the agent; in the last case the agent has no name in the list).
+- **Manage account, "Connected agents"**: the component `web/components/connected-agents/`, also on the agent's own pages ([tokens.md](tokens.md), section 4), as a row in the group Account of `account-page.js`. Each entry: name, host, "(not checked)" when self-registered, way in words with the agent's name, connected, last used, ends on, **Cancel**. Paused entries say why (outside agents off, way off for the level, no access to the agent; in the last case the agent has no name in the list).
   Left out for guests, and while outside agents are switched off and none is connected.
 - A client the person stopped ([handover.md](handover.md), Stop) says so and has **Let it continue**, which uses the route of the chat in which Stop was pressed. It lets go every connection of that client with that agent.
 - `GET` answers `{available, more, connections}` with the open and paused ones only, newest first, 100 at most (`more` says that there are older ones). Reading the list checks each one, so one whose basis is gone ends here too.
-- `DELETE` answers `{"ended":true,"stopping":false}`, also when it had already ended; `stopping` is true when its running work could not be stopped at once and the minute pass tries again. Someone else's id is 404 "Connection not found", for an administrator too. Both routes take a person's own sign-in only: guests, widgets, agent browsers and handover pages are refused.
+- `DELETE` answers `{"ended":true,"stopping":false}`, also when it had already ended; `stopping` is true when its running work could not be stopped at once and the minute pass tries again. Someone else's id is 404 "Connection not found", for an administrator too; whoever manages the agent cancels on the agent's page, by its own route. Both routes take a person's own sign-in only: guests, widgets, agent browsers and handover pages are refused.
 - Confirm text: "Cancel <name>? It loses access now. Its running work and the automations it made stop. Chats stay." with **Keep it** and **Cancel connection**.
 - Audit events `outside_connection_created` and `outside_connection_ended` (ids, way, reason, who; never a token) are added to `access_audit` (`crates/modules/access/src/repository.rs:127`).
 - Connect notice: `Change::OutsideAgentConnected` (`crates/modules/accounts/src/sign_in_changes.rs:12`), written by the exchange. Its text is fixed, because the client's name is unverified; the name appears in the list.
@@ -472,7 +476,7 @@ A write in progress goes to `recovery` as it does today, and is never repeated. 
 | A visitor's chats never reach a stranger (C4) | `v3_outside` digest, client and guest all match | other browser, other client, other agent, deleted or upgraded guest: no earlier visitor offered, and a forged `line` is refused; one connection from three addresses is one guest |
 | AUTH-16 | connect notice | entry and mail queued once per connection |
 | ANON-1 | public route rows and inventory | `every_route_is_classified` |
-| new AUTH-19: an outside connection reaches one agent, one way, for at most 30 days, is rechecked at each call, and can approve nothing | sections 5, 6 | below |
+| new AUTH-19: an outside connection reaches one agent, one way, for 30 days or as long as the maker of a fixed token chose, is rechecked at each call, and can approve nothing | sections 5, 6 | below |
 
 Named tests: every kind against every route row; wrong audience for all agent and way pairs; PKCE missing, `plain`, wrong; code replay ends the connection; refresh race, 60 s and older, and both chains used afterwards; level raised, lowered and removed, account made administrator; end date never moves; each step of section 5 failing alone, on a request, a stream and `still_open`;
 unknown and real agent give byte-equal 401, resource document and preview refusal; return-address cases (port, path, user info, `#`, look-alike hosts); client document: private and mixed addresses, redirect, oversize, slow, wrong `client_id`, ChatGPT's shape with `none` only in the list;

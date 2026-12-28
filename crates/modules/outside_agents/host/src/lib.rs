@@ -6,6 +6,7 @@ mod clients;
 mod connections;
 mod consent;
 mod find;
+mod fixed;
 mod following;
 mod handover;
 mod handover_page;
@@ -43,6 +44,8 @@ mod card_tests;
 mod connections_tests;
 #[cfg(test)]
 mod consent_tests;
+#[cfg(test)]
+mod fixed_tests;
 #[cfg(test)]
 mod links_tests;
 #[cfg(test)]

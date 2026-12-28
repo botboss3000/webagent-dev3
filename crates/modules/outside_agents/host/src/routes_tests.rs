@@ -252,6 +252,7 @@ async fn faulty_requests_are_refused_in_the_words_apps_know() {
             r#"{"redirect_uris":["app://back"]}"#,
             "invalid_redirect_uri",
         ),
+        (r#"{"client_name":"Tool"}"#, "invalid_redirect_uri"),
     ] {
         let answer = site.door().register(sent.as_bytes()).await.unwrap();
         let (status, body) = read(answer).await;

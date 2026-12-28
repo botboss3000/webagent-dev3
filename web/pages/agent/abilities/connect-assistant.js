@@ -59,6 +59,6 @@ export function buildConnectBlock(addresses) {
   const head = node('div', 'members-section-header');
   head.append(node('span', 'members-section-title', 'Connect your assistant'));
   block.append(head, node('p', 'ac-hint', 'Use this agent from your own assistant. Add its address there (in Claude and ChatGPT, as a custom connector). '
-    + 'It then opens a page of this app where you sign in and press Allow. After 30 days you allow it again.'), ownAddresses(addresses));
+    + 'It then opens a page of this app where you sign in and press Allow. After 30 days you allow it again. An app that asks for a token instead gets one from Create a token.'), ownAddresses(addresses));
   return block;
 }

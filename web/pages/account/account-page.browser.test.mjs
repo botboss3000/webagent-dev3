@@ -53,6 +53,14 @@ const connected = () => {
     one('c2', { name: 'ChatGPT', host: 'chatgpt.com', held: held() }), one('c3', { name: 'ChatGPT', host: 'chatgpt.com', way: 'mcp_tools', held: held(), paused: 'level_off' }),
     one('c4', { name: '<b>Bank</b>'.padEnd(80, 'x'), host: 'localhost', checked: false, way: 'a2a', agent_name: null, last_used_at: null, paused: 'no_access' })] };
 };
+/** Chooses `option` in the dropdown `name`. */
+const pick = async (p, name, option) => {
+  await p.page.locator('.connected-agents').getByRole('combobox', { name }).last().click();
+  await p.page.locator('.ctl-select-option', { hasText: option }).last().click();
+};
+/** A connection made with a token, without an end. */
+const byToken = (id, over) => ({ id, name: 'Freebuff', host: 'Freebuff', checked: true, token: true, agent_name: 'Helper', way: 'mcp_tools',
+  created_at: NOW, last_used_at: null, expires_at: null, unused_ends_at: null, paused: null, held: null, ...over });
 /** What an owner on Plus with some credit reads while billing is connected. */
 const billing = (over = {}, summary = {}) => ({ configured: true, connected: true, test_mode: false,
   offers: [{ code: 'plus_month', kind: 'plus', label: 'Plus, $20.00 a month' }, { code: 'credit_10', kind: 'credit', label: '$10.00' }, { code: 'credit_50', kind: 'credit', label: '$50.00' }],
@@ -90,7 +98,7 @@ function answer(s, method, route, body) {
       return ok({ user: s.me.user, display_name: s.me.display_name });
     case 'GET /auth/second-factors': return ok(s.factors);
     case 'GET /auth/passkeys': return ok({ passkeys: s.passkeys });
-    case 'POST /auth/reauth': return body.password === 'right' ? ok() : no(403, 'Current password is incorrect');
+    case 'POST /auth/reauth': s.confirmed = body.password === 'right'; return s.confirmed ? ok() : no(403, 'Current password is incorrect');
     case 'DELETE /auth/totp': s.factors = { ...s.factors, totp: false }; return ok({ csrf_token: 'second' });
     case 'GET /auth/sessions': return ok({ sessions: s.sessions });
     case 'GET /auth/session-policy': return ok({ days: s.days });
@@ -101,6 +109,14 @@ function answer(s, method, route, body) {
     case 'GET /browser/devices': return ok({ devices: [] });
     case 'GET /browser/consents': return ok({ consents: [] });
     case 'GET /outside-connections': return ok(s.outside);
+    case 'POST /oauth/consent/agents': return ok({ agents: [{ name: 'Helper', short_name: 'helper' }, { name: 'Second', short_name: 'second' }] });
+    case 'GET /outside-tokens/ways/helper': return ok({ ways: ['mcp_tools', 'mcp_agent'] });
+    case 'GET /outside-tokens/ways/second': return ok({ ways: ['mcp_agent'] });
+    case 'POST /outside-tokens':
+      if (s.reauth && !s.confirmed) return { status: 403, body: { error: 'Confirm it is you first', reauth: true } };
+      s.outside.connections.unshift(byToken('t' + (s.outside.connections.length + 1), { name: body.name, expires_at: body.seconds && NOW + body.seconds, unused_ends_at: body.unused_after && NOW + body.unused_after }));
+      return ok({ id: 't', name: body.name, token: 'wat_shown_once', address: 'https://dev.webagent.example/a/helper/mcp', expires_at: body.seconds && NOW + body.seconds });
+    case 'POST /outside-tokens/t1/replace': return ok({ id: 't2', name: 'Freebuff', token: 'wat_the_new_one', address: 'https://dev.webagent.example/a/helper/mcp', expires_at: null });
     case 'GET /models/me/models': return ok({ revision: 1, connections: {}, entries: {} });
     default: return no(404, 'Not in this fixture: ' + method + ' ' + route);
   }
@@ -295,6 +311,62 @@ test('Connected agents: one that was stopped is let go on, with all its connecti
   assert.deepEqual(p.writes().map((c) => [c.key, c.body]), [['POST /outside-agents/chats/chat/continue', { request_id: 'stop' }]]);
   assert.equal(await body.getByRole('button', { name: /^Let it continue/ }).count(), 0);
   await p.page.waitForFunction(() => document.querySelector('[data-row="connected"] .account-state').textContent === '4 connections');
+  await p.done();
+});
+
+for (const width of [PHONE, COMPUTER]) {
+  test(`Connected agents: a token is made, shown once, and listed with its end at ${width}px`, { timeout: 30000 }, async () => {
+    const p = await open(width, { outside: { available: true, more: false, connections: [] } }), body = p.row('connected').locator('.account-body');
+    await p.toggle('connected'); await p.says('connected', 'None yet.');
+    await body.getByRole('button', { name: 'Create a token' }).click();
+    await p.says('connected', 'What the app does');
+    assert.equal(await body.locator('select[aria-label="Works for"], select').evaluateAll((all) => all.map((one) => one.value).includes(String(7 * 86400))), true, 'a week is preselected');
+    await body.getByRole('button', { name: 'Create token' }).click();
+    await p.says('connected', 'Give the token a name first.');
+    assert.deepEqual(p.writes().filter((c) => c.key === 'POST /outside-tokens'), []);
+    await body.getByRole('textbox', { name: 'Name of the app' }).fill('Freebuff');
+    await pick(p, 'Works for', 'Custom');
+    await body.getByText('Hours', { exact: true }).waitFor();
+    if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/token-form-${width}.png`, fullPage: true });
+    const wide = await p.page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    assert.ok(wide[0] <= wide[1], `nothing sticks out sideways (${wide})`);
+    if (width === PHONE) assert.deepEqual(await body.locator('button.btn:visible').evaluateAll((all) => all.map((b) => b.getBoundingClientRect().height).filter((h) => h < 43.9)), []);
+    await body.getByRole('button', { name: 'Create token' }).click();
+    await p.says('connected', 'wat_shown_once');
+    assert.deepEqual(p.writes().find((c) => c.key === 'POST /outside-tokens').body, { agent: 'helper', way: 'mcp_tools', name: 'Freebuff', seconds: 2 * DAY, unused_after: 30 * DAY });
+    if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/token-made-${width}.png`, fullPage: true });
+    await body.getByRole('button', { name: 'Done' }).click();
+    await p.says('connected', 'By token');
+    await p.says('connected', /Cancels itself on .+ if it is not used before/);
+    assert.ok(!(await body.textContent()).includes('wat_'), 'never shown again');
+    if (process.env.SHOTS) await p.page.screenshot({ path: `${process.env.SHOTS}/token-list-${width}.png`, fullPage: true });
+    await p.done();
+  });
+}
+
+test('Connected agents: an administrator confirms first, and forever has no end', { timeout: 30000 }, async () => {
+  const p = await open(PHONE, { reauth: true, outside: { available: true, more: false, connections: [] } }), body = p.row('connected').locator('.account-body');
+  await p.toggle('connected'); await p.says('connected', 'None yet.');
+  await body.getByRole('button', { name: 'Create a token' }).click();
+  await body.getByRole('textbox', { name: 'Name of the app' }).fill('Freebuff');
+  await pick(p, 'Works for', 'Forever');
+  await p.says('connected', 'A token without an end date works until you cancel it');
+  await body.getByRole('button', { name: 'Create token' }).click();
+  await p.says('connected', 'Confirm it is you before you get a token.');
+  await body.locator('input[type=password]').fill('right');
+  await body.getByRole('button', { name: 'Get the token' }).click();
+  await p.says('connected', 'wat_shown_once');
+  await p.says('connected', 'It has no end date.');
+  await p.done();
+});
+
+test('Connected agents: replacing a token asks first and shows the new one', { timeout: 30000 }, async () => {
+  const p = await open(COMPUTER, { outside: { available: true, more: false, connections: [byToken('t1', {})] } }), body = p.row('connected').locator('.account-body');
+  await p.toggle('connected'); await p.says('connected', 'no end date');
+  await body.getByRole('button', { name: /^Replace: Freebuff/ }).click();
+  await p.page.getByRole('dialog').getByRole('button', { name: 'Replace token' }).click();
+  await p.says('connected', 'wat_the_new_one');
+  assert.deepEqual(p.writes().map((c) => c.key), ['POST /outside-tokens/t1/replace']);
   await p.done();
 });
 

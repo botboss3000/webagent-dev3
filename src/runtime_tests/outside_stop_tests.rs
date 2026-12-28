@@ -415,11 +415,15 @@ async fn signed_in(app: &App, user: &str) -> String {
     format!("v3_session={token}")
 }
 
-/// Sends one request of `user` through the whole router.
+/// Sends one request of `user` about their own connections through the whole router.
 async fn as_person(app: &App, user: &str, method: &str, path: &str) -> (StatusCode, Value) {
+    routed(app, user, method, &format!("/outside-connections{path}")).await
+}
+
+async fn routed(app: &App, user: &str, method: &str, path: &str) -> (StatusCode, Value) {
     let sent = Request::builder()
         .method(method)
-        .uri(format!("/api/v3/outside-connections{path}"))
+        .uri(format!("/api/v3{path}"))
         .header("cookie", signed_in(app, user).await)
         .header("x-csrf-token", "fixture")
         .body(Body::empty())
@@ -488,6 +492,70 @@ async fn cancel_ends_one_connection_with_its_work_and_spares_the_persons_own_run
     assert_eq!(status, StatusCode::OK);
     let left = list["connections"].as_array().unwrap();
     assert!(left.iter().all(|one| one["id"] != "tools"));
+}
+
+#[tokio::test]
+async fn who_manages_the_agent_cancels_there_and_nobody_else_touches_a_token() {
+    let (_root, app) = desk().await;
+    connection(&app, "fixed", "token:1", "mcp_tools").await;
+    let member = app
+        .store
+        .create_user_account("member", "fixture-only-password-hash")
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    let on_agent = |id: &str| format!("/outside-agents/agents/{AGENT}/connections/{id}");
+    let (status, _) = routed(&app, &member, "DELETE", &on_agent("fixed")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let replace = "/outside-tokens/fixed/replace";
+    let (status, _) = routed(&app, &member, "POST", replace).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    // Neither attempt ended a connection or made one.
+    let rows = "SELECT COUNT(*),COUNT(ended_at) FROM outside_connections";
+    let count: (i64, i64) = sqlx::query_as(rows)
+        .fetch_one(&app.store.app_pool)
+        .await
+        .unwrap();
+    assert_eq!(count, (3, 0));
+
+    let sid = chat_of(&app, "tools", "mcp_tools").await;
+    // One of the member's own, cancelled by the agent's owner.
+    sqlx::query("UPDATE outside_connections SET user_id=? WHERE id='asks'")
+        .bind(&member)
+        .execute(&app.store.app_pool)
+        .await
+        .unwrap();
+    let elsewhere = "/outside-agents/agents/another/connections/asks";
+    let (status, _) = routed(&app, "admin", "DELETE", elsewhere).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let ended = (StatusCode::OK, json!({"ended":true,"stopping":false}));
+    let cancelled = routed(&app, "admin", "DELETE", &on_agent("asks")).await;
+    assert_eq!(cancelled, ended);
+    // The owner's own, on the same page: its running call stops.
+    let call = run(&app, &sid, Some("tools"), "call", "running").await;
+    let cancelled = routed(&app, "admin", "DELETE", &on_agent("tools")).await;
+    assert_eq!(cancelled, ended);
+    assert_eq!(status_of(&app, &call).await, "cancelled");
+    let reasons: Vec<(String, Option<String>)> =
+        sqlx::query_as("SELECT id,end_reason FROM outside_connections ORDER BY id")
+            .fetch_all(&app.store.app_pool)
+            .await
+            .unwrap();
+    let reason = |text: &str| Some(text.to_owned());
+    assert_eq!(
+        reasons,
+        [
+            ("asks".into(), reason("manager")),
+            ("fixed".into(), None),
+            ("tools".into(), reason("person")),
+        ]
+    );
 }
 
 #[tokio::test]

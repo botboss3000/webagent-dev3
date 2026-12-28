@@ -8,8 +8,11 @@ use url::{Host, Url};
 const MAX_NAME: usize = 80;
 /// Longest return address, in bytes.
 const MAX_RETURN_ADDRESS: usize = 512;
-/// Most return addresses of one app.
-const MAX_RETURN_ADDRESSES: usize = 5;
+/// Most return addresses of one app that registers itself. Google names one for each of its
+/// environments (docs/outside-agents/access.md, 1.3).
+const MAX_RETURN_ADDRESSES: usize = 20;
+/// Bytes of all of them together: they travel sealed inside the client id, in a web address.
+const MAX_RETURN_BYTES: usize = 3 * 1024;
 
 /// An outside agent's app, from its published document or its own registration.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -52,32 +55,43 @@ pub struct Registration {
     pub return_addresses: Vec<String>,
 }
 
-/// Why a registration is refused, in the words of RFC 7591.
+/// Why a registration is refused.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum RegistrationFault {
+    /// Not an object, or its name is not a text.
     Metadata,
-    ReturnAddress,
+    /// No list of return addresses.
+    NoAddresses,
+    /// More addresses than are taken, or longer ones: their number.
+    TooManyAddresses(usize),
+    /// None of this many addresses is one a browser can safely return to.
+    NoUsableAddress(usize),
 }
 
 impl Registration {
+    /// Addresses of a kind not accepted here are left out, as RFC 7591 allows; the answer names
+    /// the ones that were taken.
     pub fn read(sent: &Value) -> Result<Self, RegistrationFault> {
         if !sent.is_object() {
             return Err(RegistrationFault::Metadata);
         }
         let listed = sent["redirect_uris"]
             .as_array()
-            .filter(|listed| (1..=MAX_RETURN_ADDRESSES).contains(&listed.len()))
-            .ok_or(RegistrationFault::ReturnAddress)?;
+            .filter(|listed| !listed.is_empty())
+            .ok_or(RegistrationFault::NoAddresses)?;
         let return_addresses: Vec<String> = listed
             .iter()
-            .map(|address| {
-                let address = address
-                    .as_str()
-                    .filter(|text| return_address(text).is_some());
-                address.map(str::to_owned)
-            })
-            .collect::<Option<_>>()
-            .ok_or(RegistrationFault::ReturnAddress)?;
+            .filter_map(Value::as_str)
+            .filter(|text| return_address(text).is_some())
+            .map(str::to_owned)
+            .collect();
+        if return_addresses.is_empty() {
+            return Err(RegistrationFault::NoUsableAddress(listed.len()));
+        }
+        let bytes: usize = return_addresses.iter().map(String::len).sum();
+        if return_addresses.len() > MAX_RETURN_ADDRESSES || bytes > MAX_RETURN_BYTES {
+            return Err(RegistrationFault::TooManyAddresses(listed.len()));
+        }
         let name = match &sent["client_name"] {
             Value::Null => String::new(),
             Value::String(name) => shown_name(name),
@@ -210,7 +224,7 @@ fn same_return(listed: &str, sent: &str, sent_url: &Url) -> bool {
 }
 
 /// An app's claimed name as one short line, without characters that hide or reorder text.
-fn shown_name(claimed: &str) -> String {
+pub(crate) fn shown_name(claimed: &str) -> String {
     let hidden = |c: char| {
         c.is_control()
             || matches!(c, '\u{ad}' | '\u{61c}' | '\u{180e}' | '\u{200b}'..='\u{200f}'
@@ -302,30 +316,60 @@ mod tests {
             "https://client.example/ba\nck",
             "https://client.example/ back",
         ] {
-            let sent = json!({"redirect_uris":["https://client.example/back",address]});
+            let sent = json!({"redirect_uris":[address]});
             assert_eq!(
                 Registration::read(&sent),
-                Err(RegistrationFault::ReturnAddress),
+                Err(RegistrationFault::NoUsableAddress(1)),
                 "{address}"
             );
+            // Beside a usable one it is left out, and nothing returns to it.
+            let client = registered(&["https://client.example/ok", address]);
+            assert_eq!(client.return_addresses, ["https://client.example/ok"]);
+            assert_eq!(client.facts(address), None, "{address}");
         }
         let long = format!("https://client.example/{}", "a".repeat(MAX_RETURN_ADDRESS));
-        for sent in [
-            json!({}),
-            json!({"redirect_uris":[]}),
-            json!({"redirect_uris":"https://client.example/back"}),
-            json!({"redirect_uris":[7]}),
-            json!({"redirect_uris":[long]}),
-            json!({"redirect_uris":vec!["https://client.example/back"; 6]}),
+        let wide = format!("https://client.example/{}", "a".repeat(400));
+        let (none, unusable) = (
+            RegistrationFault::NoAddresses,
+            RegistrationFault::NoUsableAddress(1),
+        );
+        for (sent, fault) in [
+            (json!({}), none),
+            (json!({"redirect_uris":[]}), none),
+            (json!({"redirect_uris":"https://client.example/back"}), none),
+            (json!({"redirect_uris":[7]}), unusable),
+            (json!({"redirect_uris":[long]}), unusable),
+            (
+                json!({"redirect_uris":vec!["https://client.example/back"; 21]}),
+                RegistrationFault::TooManyAddresses(21),
+            ),
+            (
+                json!({"redirect_uris":vec![wide; 10]}),
+                RegistrationFault::TooManyAddresses(10),
+            ),
         ] {
-            assert_eq!(
-                Registration::read(&sent),
-                Err(RegistrationFault::ReturnAddress)
-            );
+            assert_eq!(Registration::read(&sent), Err(fault));
         }
         let named = json!({"client_name":7,"redirect_uris":["https://client.example/back"]});
         for sent in [json!([]), json!("x"), named] {
             assert_eq!(Registration::read(&sent), Err(RegistrationFault::Metadata));
+        }
+    }
+
+    #[test]
+    fn google_registers_all_its_environments_at_once() {
+        let addresses: Vec<String> = ["r", "a"]
+            .iter()
+            .flat_map(|kind| {
+                ["", "-sandbox", "-test"].map(|place| {
+                    format!("https://oauth-redirect{place}.googleusercontent.com/{kind}/user_bound_custom-mcp-1")
+                })
+            })
+            .collect();
+        let listed: Vec<&str> = addresses.iter().map(String::as_str).collect();
+        let client = registered(&listed);
+        for address in listed {
+            assert!(client.facts(address).is_some(), "{address}");
         }
     }
 

@@ -35,6 +35,7 @@ DELETE /api/v3/models/bridge/{provider}/clients/{client}
 DELETE /api/v3/models/me/catalog/entries/{entry}
 DELETE /api/v3/models/me/connections/{id}/key
 DELETE /api/v3/models/me/credentials
+DELETE /api/v3/outside-agents/agents/{agent}/connections/{id}
 DELETE /api/v3/outside-connections/{id}
 DELETE /api/v3/push/devices/{id}
 DELETE /api/v3/sessions/{id}
@@ -187,8 +188,10 @@ GET /api/v3/models/providers
 GET /api/v3/modules/{id}/assets/{asset}
 GET /api/v3/modules/{id}/status
 GET /api/v3/notices
+GET /api/v3/outside-agents/agents/{agent}/connections
 GET /api/v3/outside-agents/chats/{sid}/icon
 GET /api/v3/outside-connections
+GET /api/v3/outside-tokens/ways/{agent}
 GET /api/v3/plan
 GET /api/v3/push
 GET /api/v3/sessions
@@ -369,6 +372,8 @@ POST /api/v3/modules/{id}/call
 POST /api/v3/notices/read
 POST /api/v3/oauth/consent/approve
 POST /api/v3/outside-agents/chats/{sid}/continue
+POST /api/v3/outside-tokens
+POST /api/v3/outside-tokens/{id}/replace
 POST /api/v3/provider/login
 POST /api/v3/provider/logout
 POST /api/v3/push/devices

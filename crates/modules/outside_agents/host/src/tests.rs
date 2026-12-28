@@ -22,7 +22,7 @@ pub(crate) const T0: i64 = 1_800_000_000;
 const DAY: i64 = 24 * 60 * 60;
 
 pub(crate) struct Fixture {
-    root: tempfile::TempDir,
+    pub(crate) root: tempfile::TempDir,
     pub(crate) store: Store,
     /// An ordinary member of the agent.
     pub(crate) user: String,
@@ -176,7 +176,7 @@ impl Fixture {
         }
     }
 
-    async fn ended(&self, id: &str) -> Option<EndReason> {
+    pub(crate) async fn ended(&self, id: &str) -> Option<EndReason> {
         let connection = connection(&self.store, id).await.unwrap().unwrap();
         connection.ended.map(|(_, reason)| reason)
     }

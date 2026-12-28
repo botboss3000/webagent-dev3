@@ -12,6 +12,7 @@ fn connection() -> Connection {
         created_at: 0,
         expires_at: 1,
         last_used_at: None,
+        unused_after: None,
         ended: None,
         resource: String::new(),
         client: ClientFacts {
