@@ -54,8 +54,8 @@
 {"id": "t54", "kind": "tool", "query": "fill in the login form", "expect": ["browser_input", "browser_sign_in"]}
 {"id": "t55", "kind": "tool", "query": "record a video of the animation", "expect": ["browser_record"]}
 {"id": "t56", "kind": "tool", "query": "read the text on this website", "expect": ["browser_read", "web_read"]}
-{"id": "t57", "kind": "tool", "query": "open a tab in my own browser", "expect": ["browser_extension_action"]}
-{"id": "t58", "kind": "tool", "query": "is my browser extension online", "expect": ["browser_extension_status"]}
+{"id": "t57", "kind": "tool", "query": "open a tab in my own browser", "expect": ["browser_read"]}
+{"id": "t58", "kind": "tool", "query": "is my browser extension online", "expect": ["browser_status"]}
 {"id": "t59", "kind": "tool", "query": "search the internet for rust async tutorials", "expect": ["web_search"]}
 {"id": "t60", "kind": "tool", "query": "look up today's news", "expect": ["web_search"]}
 {"id": "t61", "kind": "tool", "query": "google the error message", "expect": ["web_search"]}

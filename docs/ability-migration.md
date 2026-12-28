@@ -139,7 +139,7 @@ migration does not deploy or activate new functionality.
 
 ### Web
 
-- `browser_extension`: ability; ready. Compiled module `crates/modules/browser` drives the user's own Chrome or Firefox through the WebAgent extension (`web/browser-extension`: shared core, one page driver per browser).
+- `browser_extension`: removed 2026-12-28 (broker task `browser-extension-removal`). Browser Control drives the person's own Chrome or Firefox through the app's browser extension (`web/browser-extension`: shared core, one page driver per browser), compiled in `crates/modules/browser`.
 - `ssh_control`: ability; pending. Adapt independently in a later functional wave.
 - `web_access`: ability; pending. Adapt independently in a later functional wave.
 - `web_scraper`: ability; pending. Adapt independently in a later functional wave.

@@ -6,7 +6,10 @@ browser_record) drive.
 - `status`: the agent's `browser` setting (`server`, `own` or `both`), this chat's browser
   (`server`, `own` or `unknown`), who chose it (`person` or `agent`) and their reason, and whether
   the person's own browser is ready (`own_browser`: `ready`, `not_linked`, `offline`, `outdated`)
-  with the next step to tell them.
+  with the next step to tell them. While the chat uses the own browser, `sites` lists its
+  `allowed` hosts, the `refused` ones with each `reason` (the app's own address, private hosts),
+  the `blocked` ones and the allowed hosts a blocked subdomain `closed` for now; check it before
+  opening a site there. On the server browser, `browser_read` `allowed_sites` lists them.
 - `use` with `browser` and `reason`: choose this chat's browser. Only under the `both` setting, and
   only until the person chooses it themselves in the chat; then it is refused until they pick
   "let the agent choose". The person sees your reason.

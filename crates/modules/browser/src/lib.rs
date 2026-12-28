@@ -1,8 +1,8 @@
-//! Browsers the agent drives: the user's own Chrome or Firefox through the WebAgent extension
-//! (Browser Extension), and a private server browser (Browser Control).
+//! Browsers the agent drives through Browser Control: a private server browser, or the person's
+//! own Chrome or Firefox through the app's browser extension.
 //!
-//! The extension links to one WebAgent account and long-polls for queued actions; the
-//! agent's `browser_extension_action` tool queues one action and waits for its result. This crate
+//! The extension links to one account and long-polls for queued actions; a Browser Control
+//! call decided for the own browser queues one action and waits for its result. This crate
 //! holds the pure rules: which sites an agent may control, action admission, link codes
 //! and the queued call's lifecycle. Browser Control runs in the worker's browser package;
 //! this crate holds its site-policy parsing. The root adapter (`host/browser.rs`) owns
@@ -16,10 +16,8 @@ pub mod split;
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
 
-/// Tools served by this module: the extension's, then Browser Control's.
+/// Tools served by this module: Browser Control's.
 pub const TOOLS: &[&str] = &[
-    "browser_extension_status",
-    "browser_extension_action",
     "browser_read",
     "browser_input",
     "browser_test",
@@ -39,8 +37,6 @@ pub const SERVER_TOOLS: &[&str] = &[
     "browser_sign_in",
     "browser_record",
 ];
-/// The ability whose per-agent settings hold the extension's site allowlist.
-pub const ABILITY: &str = "browser_extension";
 /// The ability whose per-agent settings hold Browser Control's allow and block lists.
 pub const SERVER_ABILITY: &str = "browser_control";
 /// Most hosts in one Browser Control site list.
@@ -230,7 +226,7 @@ const PRIVATE_SUFFIXES: &[&str] = &[
     "tailscale.net",
 ];
 
-/// Hosts the Browser Extension never acts on, listed or not: the app's own host, taken from
+/// Hosts the browser extension never acts on, listed or not: the app's own host, taken from
 /// its public `origin`. The queued call carries them to the extension, which checks them too.
 pub fn blocked_hosts(origin: &str) -> Vec<String> {
     url::Url::parse(origin)
@@ -269,7 +265,7 @@ pub fn forbidden_host(host: &str, blocked: &[String]) -> Option<&'static str> {
     None
 }
 
-/// The Browser Extension's site list from the agent's `sites` setting, split into the hosts
+/// A site list setting (Browser Control's `allow_sites`), split into the hosts
 /// it may use and the entries it refuses whatever the setting says ([`forbidden_host`]).
 pub fn extension_sites(setting: &str, blocked: &[String]) -> (Vec<String>, Vec<String>) {
     sites(setting)
@@ -335,6 +331,31 @@ impl OwnSites {
         hosts.dedup();
         hosts
     }
+
+    /// What `browser_status` tells the agent about the own browser's sites: the hosts it may
+    /// open, the listed hosts it refuses with each reason ([`forbidden_host`] against
+    /// `app_hosts`), the blocked hosts, and the allowed hosts a blocked subdomain closes for now
+    /// ([`OwnSites::refusal`]).
+    pub fn view(&self, app_hosts: &[String]) -> Value {
+        let refused: Vec<Value> = self
+            .refused
+            .iter()
+            .map(|host| {
+                let why =
+                    forbidden_host(host, app_hosts).unwrap_or("never opened in the own browser");
+                json!({"site": host, "reason": why})
+            })
+            .collect();
+        let closed: Vec<Value> = self
+            .allow
+            .iter()
+            .filter_map(|host| {
+                let entry = self.block.iter().find(|entry| entry.ends_with(&format!(".{host}")))?;
+                Some(json!({"site": host, "reason": format!("closed for now because this agent blocks {entry}; the person's browser extension cannot yet tell a site apart from its blocked subdomains")}))
+            })
+            .collect();
+        json!({"allowed": self.allow, "refused": refused, "blocked": self.block, "closed": closed})
+    }
 }
 
 /// Whether `url` is an http(s) address on one of `sites` or their subdomains.
@@ -353,7 +374,7 @@ pub fn site_allowed(url: &str, sites: &[String]) -> bool {
         .any(|site| host == *site || host.ends_with(&format!(".{site}")))
 }
 
-/// Admit one `browser_extension_action` call: required fields per action and, for actions that
+/// Admit one own-browser extension action: required fields per action and, for actions that
 /// load a page, an allowlisted address that is not `blocked` or private. The extension checks
 /// the tab's current site again at every action, since a page can redirect anywhere.
 pub fn check_action(args: &Value, sites: &[String], blocked: &[String]) -> Result<()> {
@@ -383,27 +404,6 @@ pub fn check_action(args: &Value, sites: &[String], blocked: &[String]) -> Resul
     Ok(())
 }
 
-/// What `browser_extension_status` says on an agent: the status word for `devices`, the
-/// agent's `sites` and, only when `whole` (the person's own agents and the app's), the devices
-/// themselves. On another owner's agent the person's devices stay hers (PERSONAL-REACH).
-pub fn extension_status(devices: &[Value], sites: &[String], whole: bool) -> Value {
-    let online = devices
-        .iter()
-        .any(|d| d["online"] == true && d["outdated"] != true);
-    let outdated = !online && devices.iter().any(|d| d["online"] == true);
-    let status = match (devices.is_empty(), online, outdated) {
-        (true, _, _) => "not_linked",
-        (false, true, _) => "online",
-        (false, false, true) => "outdated",
-        (false, false, false) => "offline",
-    };
-    let mut output = serde_json::json!({"status":status,"sites":sites});
-    if whole {
-        output["devices"] = serde_json::json!(devices);
-    }
-    output
-}
-
 /// The oldest extension that takes another owner's agent's calls: it sends a run id and keeps
 /// those tabs apart from the person's own agents (0.7.2).
 pub const CONFINED_MIN: (u32, u32, u32) = (0, 7, 2);
@@ -423,7 +423,7 @@ pub fn offered_to(call: &Value, device: &str, boot: Option<&str>, version: Optio
 /// Refusal of `tabs` and `close` on another owner's agent.
 pub const OTHER_OWNER_TABS: &str = "Listing and closing the browser's agent tabs works only on the person's own agents and the app's; open a site's page with another action instead";
 
-/// One `browser_extension_action` on another owner's agent (PERSONAL-REACH). The extension's
+/// One own-browser action on another owner's agent (PERSONAL-REACH). The extension's
 /// agent tabs are shared by all the person's agents; it tells apart only tabs opened by
 /// `confined` calls (0.7.2), not which agent opened one, so a page action here reaches only a
 /// tab this chat's own `open` returned or that the extension adopted for it from that chat's own
@@ -497,7 +497,7 @@ pub fn site_entry<'a>(url: &str, sites: &'a [String]) -> Option<&'a str> {
         .map(String::as_str)
 }
 
-/// The member-consent check for one `browser_extension_action` (D3), given the entries of
+/// The member-consent check for one own-browser action (D3), given the entries of
 /// `sites` the user agreed to for this agent: `Err(entry)` names the listed site an open or
 /// navigate needs consent for; `Err("")` refuses any other page action while the user has
 /// agreed to no site at all. `tabs` and `close` never need consent. The extension checks the
@@ -776,6 +776,30 @@ mod tests {
         assert!(own_sites(&json!({}), &app).allow.is_empty());
     }
 
+    #[test]
+    fn browser_status_lists_the_own_browsers_sites_with_reasons() {
+        let app = vec!["dev.example.org".to_owned()];
+        let own = own_sites(
+            &json!({"allow_sites": "example.com, localhost, dev.example.org, iana.org",
+                "block_sites": "www.iana.org"}),
+            &app,
+        );
+        let view = own.view(&app);
+        assert_eq!(view["allowed"], json!(["example.com", "iana.org"]));
+        assert_eq!(view["blocked"], json!(["www.iana.org"]));
+        let refused = view["refused"].as_array().unwrap();
+        assert_eq!(refused.len(), 2);
+        assert!(refused
+            .iter()
+            .all(|r| r["reason"].as_str().is_some_and(|w| !w.is_empty())));
+        assert_eq!(view["closed"][0]["site"], "iana.org");
+        assert!(view["closed"][0]["reason"]
+            .as_str()
+            .unwrap()
+            .contains("www.iana.org"));
+        assert_eq!(view["closed"].as_array().unwrap().len(), 1);
+    }
+
     /// The app's own address and private hosts stay refused in the own browser even when the
     /// allow list names them, as many agents do for the server browser.
     #[test]
@@ -1004,22 +1028,6 @@ mod tests {
     }
 
     #[test]
-    fn status_on_another_owners_agent_shows_no_devices() {
-        let devices = vec![json!({"online":true,"name":"Her laptop","last_seen":5})];
-        let sites = vec!["crm.test".to_owned()];
-        let own = extension_status(&devices, &sites, true);
-        assert_eq!(
-            (own["status"].as_str(), own["devices"][0]["name"].as_str()),
-            (Some("online"), Some("Her laptop"))
-        );
-        let other = extension_status(&devices, &sites, false);
-        assert_eq!(other["status"], "online");
-        assert!(other.get("devices").is_none());
-        assert!(!other.to_string().contains("Her laptop"));
-        assert_eq!(extension_status(&[], &sites, false)["status"], "not_linked");
-    }
-
-    #[test]
     fn another_owners_agent_reaches_only_tabs_its_chat_opened() {
         for action in ["tabs", "close"] {
             assert_eq!(
@@ -1072,7 +1080,7 @@ mod tests {
         assert!(!offered_to(&shared, "old", None, Some("0.2.0")));
         assert!(!offered_to(&shared, "old", None, None));
         assert!(offered_to(&shared, "new", None, Some("0.10.0")));
-        // Browser Extension calls still go to 0.2.0.
+        // A call queued before the old Browser Extension ability was removed still goes to 0.2.0.
         assert!(offered_to(
             &json!({"confined": false}),
             "old",

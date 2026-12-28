@@ -161,8 +161,6 @@ mod definition_tests {
         "agent_review",
         "broker_events",    // Broker passthrough.
         "broker_incidents", // Broker passthrough.
-        "browser_extension_action",
-        "browser_extension_status",
         "browser_input",
         "browser_read",
         "browser_record",

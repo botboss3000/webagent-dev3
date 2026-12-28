@@ -1,6 +1,6 @@
 {
   "name": "browser_status",
-  "description": "See which browser this chat's browser tools drive (the private server browser or the person's own browser through the browser extension) and whether the person's extension is ready; under the agent's both setting, choose one with use.",
+  "description": "See which browser this chat's browser tools drive (the private server browser or the person's own browser through the browser extension), whether the person's extension is ready and, in the own browser, which sites it may open; under the agent's both setting, choose one with use.",
   "effect": "read",
   "default_policy": {
     "operator": "allow",

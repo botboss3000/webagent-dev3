@@ -99,15 +99,27 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   selectors and vault entries are refused before anything is sent. It needs extension 0.10.0; not linked, closed or
   older is reported with the next step, never replaced by the server browser. Since part 2a (broker task
   `browser-sites-merge`) its sites are Browser Control's `allow_sites` and `block_sites` (`rules::own_sites`); the
-  Browser Extension ability's `sites` serve only that ability's own action tool until it is removed. The app's own
+  Browser Extension ability's `sites` are no longer read anywhere (the ability was removed in part 2b). The app's own
   address and private hosts stay refused when listed, and sites allowed through `request_site` (for a conversation or
   for a person) open in the server browser only. The block list is checked when a page is opened and, because the
   queued call also lists the blocked hosts in `blocked_hosts`, by the extension at every later action, so a click
   onto a blocked host is refused too. `blocked_hosts` matches both ways, so a blocked subdomain also closes its parent
-  in the own browser for now; extension 0.14.0 adds `blocked_sites` (subdomains only), already sent with each call,
-  and from then the server stops adding the blocked hosts to `blocked_hosts` for that version. Consent stays per agent
-  and site. A switch while the action waits
-  for the extension withdraws it; one the extension already took reports its real result.
+  in the own browser for now. `blocked_sites` (subdomains only) is sent with each call as well. Per extension version:
+  below 0.14.0, `blocked_sites` is ignored, a frame from a blocked host inside an allowed page is not checked against
+  the block list, and a click onto a blocked host is refused with the reason meant for the app's own address; from
+  0.14.0 (live), the extension refuses blocked hosts and frames from them with their own reason, but still also gets
+  them in `blocked_hosts`, so parents stay closed. In progress: the server sends the blocked hosts in `blocked_hosts`
+  to every version until the `offer()` release, which decides it by the version of the device that polls (one queued
+  call can reach linked browsers of different versions). Consent stays per agent and site. A switch while the action
+  waits for the extension withdraws it; one the extension already took reports its real result.
+- Part 2b (broker task `browser-extension-removal`): the Browser Extension ability and its `browser_extension_status`
+  and `browser_extension_action` tools are removed; Browser Control is the only way to the extension. `browser_status`
+  lists the own browser's `sites` (allowed, refused with the reason, blocked, and allowed hosts a blocked subdomain
+  closes for now), since `browser_read` `allowed_sites` answers for the server browser only. What the ability left
+  on an agent (its `sites` setting, levels that load it, tool permissions and saved approvals for its tools) still
+  loads and gives nothing: its tools are no longer in the catalog, so they are never offered or allowed. Linked
+  devices, consents, the install page and the Manage account page never depended on the ability. The main agent and
+  Browser Bot moved to Browser Control set to Own before the removal (part 2a's settings change).
 - In the server browser the own-browser-only arguments are refused when given (`ref`, `tab`, `clear` or `submit`
   true, `own::server_args`), and dropped when left empty (`ref` "", `clear` or `submit` false, null), so a model that
   fills optional arguments still works there. Server typing always adds to the field's text.

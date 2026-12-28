@@ -441,3 +441,76 @@ async fn the_chat_controls_show_the_browser_only_under_both() {
     assert_eq!(chosen["chosen_by"], "person");
     assert!(save("elsewhere").await.is_err(), "only the offered values");
 }
+
+/// What the removed Browser Extension ability left on an agent (its settings, a level that loads
+/// it, a tool permission and a saved approval for its action tool) still loads, and gives
+/// nothing: neither of its tools is available or allowed, and the own browser reads only
+/// Browser Control's sites.
+#[tokio::test]
+async fn leftovers_of_the_removed_browser_extension_give_nothing() {
+    let (_root, app) = fixture().await;
+    enable_ability(&app, "browser_extension").await;
+    set_tool_permission(&app, "browser_extension_action", access::Permission::Auto).await;
+    let mut stored = app.store.agent_abilities().await.unwrap();
+    let revision = stored["revision"].as_u64().unwrap();
+    stored["settings"]["browser_extension"] = json!({"sites": "example.com"});
+    app.store
+        .save_agent_abilities(&stored, revision)
+        .await
+        .unwrap();
+    let args = json!({"action": "open", "url": "https://example.com/"});
+    let entry = access::saved_approvals::NewEntry {
+        id: "leftover-entry",
+        choice: access::saved_approvals::Choice::parse(&json!({"match":"any","reach":"agent"}))
+            .unwrap(),
+        tool: "browser_extension_action",
+        args: &args,
+        session_id: "any",
+        agent_id: "shared_default",
+        owner: "admin",
+        fingerprint: "leftover",
+        browser: None,
+        created_ms: 1,
+        always_free: &[],
+    }
+    .to_value();
+    app.store
+        .put(
+            &access::saved_approvals::key("shared_default"),
+            &access::saved_approvals::add(&Value::Null, entry),
+        )
+        .await
+        .unwrap();
+    let sid = conversation(&app).await;
+    let engine = app.engine();
+    let (_, visibility, state) = engine.ability_controls(&sid).await.unwrap();
+    assert_eq!(
+        visibility["settings"]["browser_extension"]["sites"],
+        "example.com"
+    );
+    let access = app
+        .store
+        .live_access("admin", "shared_default")
+        .await
+        .unwrap();
+    let loaded = json!(["browser_extension"]);
+    for tool in ["browser_extension_action", "browser_extension_status"] {
+        assert!(
+            !app.abilities
+                .tool_available(tool, &visibility, &state, &loaded),
+            "{tool}"
+        );
+        assert_eq!(
+            engine
+                .live_tool_decision(&access, tool, &visibility, &state, &loaded)
+                .permission,
+            access::Permission::Off,
+            "{tool}"
+        );
+    }
+    assert!(
+        webagent_browser::own_sites(&visibility["settings"]["browser_control"], &[])
+            .allow
+            .is_empty()
+    );
+}

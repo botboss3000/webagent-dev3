@@ -52,6 +52,9 @@ pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
         ("browser_input", "click") => &["ref"],
         ("browser_input", "type") => &["ref", "text", "clear", "submit"],
         ("browser_input", "press") => &["key", "ref"],
+        ("browser_read", "allowed_sites") => {
+            return Err("In the person's own browser, browser_status lists the sites it may open, refuses and blocks; nothing was done.".into());
+        }
         ("browser_read" | "browser_input", _) => {
             return Err(format!(
                 "{tool} {action} is not available in the person's own browser yet. There: browser_read tabs, open, navigate, read, scroll, close; browser_input click, type, press."
@@ -167,6 +170,12 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn allowed_sites_in_the_own_browser_points_to_browser_status() {
+        let why = extension_call("browser_read", &json!({"action": "allowed_sites"})).unwrap_err();
+        assert!(why.contains("browser_status"), "{why}");
+    }
 
     #[test]
     fn supported_calls_become_extension_actions_with_only_their_fields() {

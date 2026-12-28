@@ -249,16 +249,18 @@ folder `builds.js` stops with an error naming what is missing (0.13.0).
 
 When a Browser Control call is decided for the person's own browser (`docs/roadmap/browser-control-merge.md`,
 "Which browser a chat uses"), `execute` in `crates/modules/browser/host/browser.rs` reads the browser from the
-call's pending record, checks that the chat still uses it, and queues the call for the extension exactly as
-`browser_extension_action` does (device of the person in the chat, consent, confined tabs), except that its sites are Browser Control's allow and block
-lists (`rules::own_sites`; the blocked hosts also go out in `blocked_hosts` and `blocked_sites`, see
+call's pending record, checks that the chat still uses it, and queues the call for the extension (device of the person in the chat, consent, confined tabs), with
+Browser Control's allow and block lists as its sites (`rules::own_sites`; the blocked hosts also go out in `blocked_hosts` and `blocked_sites`, see
 docs/roadmap/browser-control-merge.md).
 `crates/modules/browser/src/own.rs` turns it into the extension's action: browser_read `tabs`, `open`, `navigate`,
 `read`, `scroll`, `close` and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
 0.10.0 (`own::SHARED_MIN`): the queued call is marked `shared` and `rules::offered_to` gives it only to an
 extension that new, also after `forget` returns it to the queue, so an older linked browser never takes it. Everything else is refused before it is queued, with the reason; nothing falls back to
 the server browser. A switch away from the own browser withdraws an action the extension has not taken yet (under
-the same gate as `ack`); one it took reports its result. The old ability's tools are unchanged.
+the same gate as `ack`); one it took reports its result. Since broker task `browser-extension-removal` this is the
+only way an agent reaches the extension: the Browser Extension ability and its `browser_extension_status` and
+`browser_extension_action` tools are gone (see docs/roadmap/browser-control-merge.md, part 2b). Linked devices,
+consents, the install page and the Manage account page did not depend on the ability and are unchanged.
 
 ## Packaging
 
@@ -353,7 +355,7 @@ extension reads, sends or keeps something new.
   characters, at most 12, in any language, headings left out) get refs as
   `[ref] may be clickable "text"`, since such boxes often draw their Close as plain text with a
   script handler the extension cannot see. Only real dialogs (as in 0.10.0) narrow a read.
-- Reaching them (In progress): the server's `browser_extension_action` admits only the 0.10.0
+- Reaching them (In progress): the server admits only the 0.10.0
   actions; `wait_for`, `hover` and `wheel` reach the extension once Browser Control maps
   `browser_read` and `browser_input` onto the person's own browser, in a later release. The
   take-over, failed-load and cover changes apply to the existing actions at once.
@@ -466,8 +468,9 @@ list marked with `=` (`BLOCKED_MARK`), so every check that reads that list sees 
   blocked host gets no picture.
 - The overlay and the take-over watch still run there, as on pages off the list.
 
-The server decides the `blocked_hosts` fallback for older extensions by the polling device's version
-(below 0.14.0 the blocked sites are added to `blocked_hosts`, which blocks parents too).
+In progress (lane B's `offer()` release): the server will decide the `blocked_hosts` fallback by the polling
+device's version (below 0.14.0 the blocked sites are added to `blocked_hosts`, which blocks parents too). Until it
+ships, every version gets the blocked sites in `blocked_hosts` as well as in `blocked_sites`.
 
 ## Version, updates and unknown actions (0.13.0)
 

@@ -74,7 +74,7 @@ gl_releases_write, gl_repo_create, gl_repos_read
 ### Web (2)
 browser_read, browser_input
 
-## Not yet converted (32) — still carry property descriptions
+## Not yet converted (31) — still carry property descriptions
 
 abilities/Administrator/codebase_admin: checkout_edit, file_edit, file_list, file_write
 abilities/Administrator/diagnostics: agent_review, read_diagnostics, test_login
@@ -89,10 +89,12 @@ abilities/Core/main_notes: main_notes_write
 abilities/Core/task_progress: task_list_write
 abilities/Memory/wiki_context: wiki_backlinks, wiki_create, wiki_delete, wiki_get,
 wiki_get_revision, wiki_history, wiki_restore, wiki_search, wiki_set_status, wiki_update
-abilities/Web/browser_extension: browser_extension_action
 
 ## Update log
 
+- 2026-12-28: the Browser Extension ability and its two tools were removed (broker task
+  `browser-extension-removal`); `browser_extension_action` left the not-converted list. The tally
+  above was not recomputed.
 - 2026-11-29: `build_work` — bare schema (hints and consolidated skill next).
 - 2026-11-29: `config_controller` (`find_setting`, `change_user_setting`,
   `change_agent_setting`, `change_app_setting`) — bare schemas, `usage_hint` with

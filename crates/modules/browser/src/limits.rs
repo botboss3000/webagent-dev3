@@ -16,7 +16,7 @@ pub struct Limits {
     pub queued_idle_seconds: u64,
     /// How long a tool call waits in the queue before it answers that the browser is busy.
     pub max_wait_seconds: u64,
-    /// The oldest Browser Extension version that may take actions (D4); older installs are
+    /// The oldest browser extension version that may take actions (D4); older installs are
     /// told to update.
     pub min_extension_version: (u32, u32, u32),
 }

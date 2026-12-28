@@ -1,11 +1,11 @@
-//! Root adapter for the browser abilities. Browser Extension: device linking, the extension's
-//! action queue and the `browser_extension_status`/`browser_extension_action` tools. Browser
-//! Control: authority for the worker's private browser, the user's vault values and saved site
+//! Root adapter for Browser Control. The person's own browser: device linking, the extension's
+//! action queue for calls decided for it, and its sites and consents. The server browser:
+//! authority for the worker's private browser, the user's vault values and saved site
 //! sign-ins for it, and reply attachments for its screenshots. Rules live in `webagent_browser`.
 //!
 //! The API (extension endpoints) and the loop (tools) are separate processes; both read the
 //! shared application store, the same way the harness bridge does. A device belongs to one
-//! WebAgent account and only ever receives that account's actions.
+//! account and only ever receives that account's actions.
 use crate::store::StoreRootExt;
 use crate::*;
 use axum::{http::HeaderMap, Extension};
@@ -672,32 +672,15 @@ fn blocked_hosts() -> Vec<String> {
     rules::blocked_hosts(&webagent_webapp::pages::public_origin())
 }
 
-/// The agent's sites for session `sid`: Browser Control's allow and block lists for its shared
-/// tools (`rules::own_sites`), else the Browser Extension ability's `sites` with no block list.
-/// The allowed entries refused whatever the settings say (the app itself, loopback, private and
-/// Tailscale hosts, IP literals) are kept apart.
-async fn agent_sites(
-    host: &tools::native_host::Host<'_>,
-    sid: &str,
-    shared: bool,
-) -> Result<rules::OwnSites> {
-    use tools::native::NativeHost;
-    let (_, visibility, _) = host.ability_controls(sid).await?;
-    if shared {
-        return Ok(rules::own_sites(
-            &visibility["settings"][rules::SERVER_ABILITY],
-            &blocked_hosts(),
-        ));
-    }
-    let setting = visibility["settings"][rules::ABILITY]["sites"]
-        .as_str()
-        .unwrap_or("");
-    let (allow, refused) = rules::extension_sites(setting, &blocked_hosts());
-    Ok(rules::OwnSites {
-        allow,
-        refused,
-        block: Vec::new(),
-    })
+/// The agent's sites in the person's own browser: Browser Control's allow and block lists
+/// (`rules::own_sites`). The allowed entries refused whatever the settings say (the app itself,
+/// loopback, private and Tailscale hosts, IP literals) are kept apart. Settings left by the
+/// retired Browser Extension ability are never read.
+fn agent_sites(visibility: &Value) -> rules::OwnSites {
+    rules::own_sites(
+        &visibility["settings"][rules::SERVER_ABILITY],
+        &blocked_hosts(),
+    )
 }
 
 /// The agent's name and saved widget colours for the extension's on-page overlay, or null when
@@ -2072,16 +2055,14 @@ pub(crate) async fn execute(
                     .authorize(call, name, args, &cancel)
                     .await?;
                 match rules::own::extension_call(name, args) {
-                    Ok(action) => {
-                        Box::pin(extension_action(app, call, name, &action, cancel, true)).await
-                    }
+                    Ok(action) => Box::pin(extension_action(app, call, &action, cancel)).await,
                     Err(why) => Ok(refused(&why)),
                 }
             }
             Ok(_) => execute_server(app, call, name, args, cancel).await,
         };
     }
-    Box::pin(extension_action(app, call, name, args, cancel, false)).await
+    Ok(json!({"status":"failed","no_effect":true,"output":format!("{name} is not a browser tool")}))
 }
 
 /// `browser_status`: which browser this chat's Browser Control calls drive and whether the
@@ -2145,9 +2126,17 @@ async fn browser_status(
     } else {
         ("ready", String::new())
     };
+    let in_use = choice::effective(&visibility);
     let mut output = json!({"setting":setting,
-        "browser":choice::label(choice::effective(&visibility)),
+        "browser":choice::label(in_use),
         "chosen_by":record["set_by"],"reason":record["reason"],"own_browser":own_browser});
+    // The sites of the browser in use: the own browser's here, as `browser_read`
+    // `allowed_sites` cannot ask the extension; the server browser's through that action.
+    if in_use == choice::Browser::Own {
+        output["sites"] = agent_sites(&visibility).view(&blocked_hosts());
+    } else if in_use == choice::Browser::Server {
+        output["sites"] = json!("browser_read allowed_sites lists the server browser's sites");
+    }
     if !next_step.is_empty() {
         output["next_step"] = json!(next_step);
     }
@@ -2188,41 +2177,34 @@ async fn chat_browser(app: &App, sid: &str) -> Result<access::browser_choice::Br
     ))
 }
 
-/// The person's browser extension runs `args`: a Browser Extension call, or (`shared`) a Browser
-/// Control call decided for the own browser, already turned into its extension action
-/// (`rules::own::extension_call`).
+/// The person's browser extension runs `args`: a Browser Control call decided for the own
+/// browser and already authorized as the model made it (`execute`), turned into its extension
+/// action (`rules::own::extension_call`).
 async fn extension_action(
     app: &App,
     call: tools::native::Call<'_>,
-    name: &str,
     args: &Value,
     cancel: CancellationToken,
-    shared: bool,
 ) -> Result<Value> {
     use tools::native::NativeHost;
     let host = tools::native_host::Host(app);
-    // A shared-tool call was authorized as the model made it (`execute`).
-    if !shared {
-        host.authorize(call, name, args, &cancel).await?;
-    }
     // The person in the chat, also in a shared conversation: only their browser is used.
     let user = host.actor().to_owned();
-    let own = agent_sites(&host, call.sid, shared).await?;
-    let (sites, refused) = (own.allow.clone(), own.refused.clone());
+    let own = agent_sites(&host.ability_controls(call.sid).await?.1);
+    let sites = own.allow.clone();
     // The app's own hosts and, for now, the agent's blocked hosts: the extension checks these
     // at every action, so a page reached by a click on a blocked site is refused too.
     let blocked = own.never(&blocked_hosts());
     let devices = device_list(&app.store, &user).await?;
     // The shared tools need the extension whose action messages they rely on.
-    let new_enough = |d: &&Value| {
-        !shared || rules::extension_supported(d["version"].as_str(), rules::own::SHARED_MIN)
-    };
+    let new_enough =
+        |d: &&Value| rules::extension_supported(d["version"].as_str(), rules::own::SHARED_MIN);
     let online = devices
         .iter()
         .filter(new_enough)
         .any(|d| d["online"] == true && d["outdated"] != true);
     let outdated = !online && devices.iter().any(|d| d["online"] == true);
-    if shared && !online {
+    if !online {
         // Never the server browser instead: the person sets up or opens their own.
         let output = if outdated {
             format!("The person's {} browser extension is too old for this; ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again). Nothing was done.", webagent_configuration::brand::name(), install_url())
@@ -2234,33 +2216,13 @@ async fn extension_action(
         return Ok(json!({"status":"failed","no_effect":true,"output":output}));
     }
     // PERSONAL-REACH: on another owner's agent the person's devices and the tabs their other
-    // agents opened stay theirs: status gives only its word, sites and next step, the shared
-    // tab list and close are not offered, and page actions reach only tabs this chat opened
+    // agents opened stay theirs: the shared tab list and close are not offered, and page actions reach only tabs this chat opened
     // (the server pins each to its browser run; extension 0.7.2 keeps such calls, marked
     // `confined`, off the person's own agents' tabs and theirs off these).
     let whole = tools::native::personal_reach(&host, call.sid)
         .await?
         .0
         .all();
-    if name == "browser_extension_status" {
-        let mut output = rules::extension_status(&devices, &sites, whole);
-        let status = output["status"].as_str().unwrap_or("offline").to_owned();
-        if !refused.is_empty() {
-            output["refused_sites"] = json!(refused);
-            output["refused_reason"] = json!("The extension never acts on this app's own address, loopback, private-network or Tailscale hosts, or IP addresses, even when an operator lists them.");
-        }
-        if status == "not_linked" {
-            output["install_url"] = json!(install_url());
-            output["next_step"] = json!(format!("Give the user install_url: it explains installing the {} browser extension in Chrome or Firefox (desktop or Android). Once installed it links to their account by itself while they are signed in here.", webagent_configuration::brand::name()));
-        } else if status == "outdated" {
-            output["install_url"] = json!(install_url());
-            output["next_step"] = json!("The user's extension is too old to take actions. Ask them to download it again from install_url and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again).");
-        } else if status == "offline" {
-            output["next_step"] =
-                json!(format!("Ask the user to open the browser (Chrome or Firefox) where they installed the {} extension.", webagent_configuration::brand::name()));
-        }
-        return Ok(json!({"status":"success","output":output}));
-    }
     // On another owner's agent a page action reaches only tabs this chat opened.
     let opened_key = format!("{OPENED}{}", call.sid);
     let confined;
@@ -2343,7 +2305,8 @@ async fn extension_action(
         None
     };
     // One document per tool call: a retried call finds its earlier action instead of
-    // queuing it again.
+    // queuing it again. The seed keeps the retired tool's name so a call retried across the
+    // ability's removal still finds its action.
     let id = digest(&json!([
         "browser_extension_action",
         call.sid,
@@ -2351,22 +2314,12 @@ async fn extension_action(
     ]));
     let key = format!("{CALLS}{user}:{id}");
     if app.store.get(&key).await?.is_none() {
-        if outdated {
-            return Ok(
-                json!({"status":"failed","output":format!("The user's browser extension is out of date and refuses actions; ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again)", install_url())}),
-            );
-        }
-        if !online {
-            return Ok(
-                json!({"status":"failed","output":"The user's browser extension is not connected; call browser_extension_status for setup steps"}),
-            );
-        }
         app.store
             .put(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,"blocked_sites":own.block,
                     "blocked_hosts":blocked,"consent":consent,"look":agent_look(app, &agent).await,
-                    "pin":pin,"confined":!whole,"shared":shared,"state":"pending","created":now()}),
+                    "pin":pin,"confined":!whole,"shared":true,"state":"pending","created":now()}),
             )
             .await?;
     }
@@ -2387,8 +2340,7 @@ async fn extension_action(
         // A switch to another browser stops an action the extension has not picked up yet;
         // one it took reports its real result.
         ticks += 1;
-        if shared
-            && ticks % RECHECK_TICKS == 0
+        if ticks % RECHECK_TICKS == 0
             && matches!(doc["state"].as_str(), Some("pending" | "offered"))
             // A failed read or withdraw is tried again next tick, the action still queued.
             && matches!(chat_browser(app, call.sid).await,

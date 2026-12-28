@@ -168,8 +168,6 @@ pub const EARLIER_PART_TOOLS: &[&str] = &[
     "agent_review",
     "background_calls_cancel",
     "background_calls_read",
-    "browser_extension_action",
-    "browser_extension_status",
     "browser_input",
     "browser_read",
     "browser_record",

@@ -484,7 +484,6 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 | wiki_restore | wiki_context | runs / asks / asks | **RUNS UNASKED** | no (ability off) |
 | wiki_set_status | wiki_context | runs / asks / asks | **RUNS UNASKED** | no (ability off) |
 | wiki_update | wiki_context | runs / asks / asks | **RUNS UNASKED** | no (ability off) |
-| browser_extension_action | browser_extension | asks / asks / asks | **RUNS UNASKED** | yes |
 | browser_input | browser_control | asks / asks / off | **RUNS UNASKED** | no (ability off) |
 | browser_sign_in | browser_control | asks / asks / off | **RUNS UNASKED** | no (ability off) |
 | ssh_cancel_job | ssh_control | asks / asks / asks | **RUNS UNASKED** | no (ability off) |
@@ -566,7 +565,7 @@ Writing tools that run without asking in Auto: guard on 83 (27 administrator + 5
 
 What the table does not show: a tool can lead to another. `shell` and `python` can do almost anything the worker account can, so "source_publish asks" is weaker than it sounds. Outside agents have no second list of their own (C1);
 a tool that should ask gets `critical` in its `tool.json`, for the app's own agent too (question 2 of the overview). `ssh_run_command` and `ssh_start_job` are not implemented yet, and `host_admin` changes wait for an administrator **unless an allow-all window is open** for the chat or for everyone (`build-service/host_helper.py:326, 1849`); then they run at once (risk 11 and question 2 of the overview). Those with the widest reach outside the app: `run_on_device`, `browser_input`,
-`browser_extension_action`, `mcp_call_tool`, `sql_query`, `cf_workers_write`, `cf_pages_write`, `cf_d1_write`, `cf_r2_write`, `cf_kv_write`, `gh_pr_write`, `gl_pipeline_write`.
+`mcp_call_tool`, `sql_query`, `cf_workers_write`, `cf_pages_write`, `cf_d1_write`, `cf_r2_write`, `cf_kv_write`, `gh_pr_write`, `gl_pipeline_write`.
 
 ## 15. Things that happen in the chat by themselves
 
