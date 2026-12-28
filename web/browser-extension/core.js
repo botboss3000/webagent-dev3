@@ -308,7 +308,13 @@ async function showsOverlay(tabId) {
   const link = await local.get('link');
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !/^https?:/.test(tab.url || '') || !await isAgentTab(tabId)) return false;
-  return forbiddenHost(hostOf(tab.url), [...APP_HOSTS, hostOf(link?.origin)].filter(Boolean)) === null;
+  return forbiddenHost(hostOf(tab.url), await overlayBlocked(link)) === null;
+}
+
+// The hosts the overlay never shows on: this app's own and the linked address's.
+async function overlayBlocked(link) {
+  link ??= await local.get('link');
+  return [...APP_HOSTS, hostOf(link?.origin)].filter(Boolean);
 }
 
 // The rules of the last call that acted in each tab, for pageWorld.
@@ -643,6 +649,46 @@ async function afterAction(tabId, rules, before, what, typing = false) {
   return {...result, changes, ...(opened.length ? {new_tabs: opened} : {})};
 }
 
+// ---- Screenshot (0.12.0) ---------------------------------------------------------------
+
+// What a picture may show: frames on the sites this call may use and was agreed to; everything
+// else, and every secret field, is covered first (overlay.js mask).
+function shotRules(rules) {
+  const sites = Array.isArray(rules.consent) ? rules.sites.filter(site => rules.consent.includes(site)) : rules.sites;
+  return {sites, blocked: rules.blocked};
+}
+
+// The server refuses a result over 200 KB of JSON, so the image's base64 stays under 180,000
+// bytes: first made at most 1280 px wide, then JPEG, then smaller. Never stored here.
+const SHOT_MAX = 180000;
+const SHOT_STEPS = [[1280, 'image/png'], [1280, 'image/jpeg', 0.8], [1280, 'image/jpeg', 0.6], [960, 'image/jpeg', 0.6], [640, 'image/jpeg', 0.6]];
+
+async function toBase64(blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let binary = '';
+  for (let at = 0; at < bytes.length; at += 0x8000) binary += String.fromCharCode(...bytes.subarray(at, at + 0x8000));
+  return btoa(binary);
+}
+
+async function fitImage(data) {
+  const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(data), c => c.charCodeAt(0))], {type: 'image/png'}));
+  try {
+    const {width, height} = bitmap;
+    if (data.length <= SHOT_MAX && width <= SHOT_STEPS[0][0]) return {image: data, mime: 'image/png', width, height};
+    for (const [most, type, quality] of SHOT_STEPS) {
+      const scale = Math.min(1, most / width), w = Math.max(1, Math.round(width * scale)), h = Math.max(1, Math.round(height * scale));
+      const canvas = new OffscreenCanvas(w, h), paint = canvas.getContext('2d');
+      if (type === 'image/jpeg') { paint.fillStyle = '#fff'; paint.fillRect(0, 0, w, h); }
+      paint.drawImage(bitmap, 0, 0, w, h);
+      const image = await toBase64(await canvas.convertToBlob({type, quality}));
+      if (image.length <= SHOT_MAX) return {image, mime: type, width: w, height: h};
+    }
+  } finally {
+    bitmap.close();
+  }
+  throw failure('The picture of the page is too large to send even when made smaller; read the page instead');
+}
+
 // Chrome names a window's shown tab, not the tab whose page called window.open, as a new tab's
 // opener (tested), so a tab the page opens is tied to this action only if the tab acted on is
 // shown. Done before any aim: showing a tab can resize it and fire visibilitychange, and the aim
@@ -795,7 +841,7 @@ async function actIn(args, rules) {
   if (action === 'open') {
     const tab = await openTab(args.url, rules.look.name, rules.confined);
     rememberRules(tab.id, rules);
-    await driver.attach(tab.id);
+    await driver.attach(tab.id, await overlayBlocked());
     const loaded = await driver.settle(tab.id);
     await refuseIfTaken();
     if (loaded === 'old') throw failure(NOT_STARTED);
@@ -820,10 +866,10 @@ async function actIn(args, rules) {
   // taken over (during the pointer animation, between typed chunks): nothing more is sent then.
   const still = async () => { await refuseIfTaken(); return guard(tab.id, action, rules); };
   const overlay = (...call) => driver.overlay(tab.id, ...call);
-  await driver.attach(tab.id);
+  await driver.attach(tab.id, await overlayBlocked());
   await dress(tab.id, rules.look);
   // Real input to a tab in the background may hang or do nothing in Chrome.
-  if (['click', 'type', 'press', 'hover', 'wheel'].includes(action)) await showTab(tab);
+  if (['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot'].includes(action)) await showTab(tab);
   // A take-over while the tab came to the front: the person's bar stays.
   await refuseIfTaken();
   // Navigate also leads away from a page the extension's scripts do not run on (about:blank),
@@ -864,6 +910,18 @@ async function actIn(args, rules) {
     if (after.url !== before.url) throw failure('The page changed while it was read; read again');
     const dialogs = await answeredDialogs(tab.id, rules);
     return loading(dialogs.length ? {...text, dialogs} : text, loaded);
+  }
+  if (action === 'screenshot') {
+    await overlay('caption', 'Taking a picture of the page');
+    const loaded = await driver.settle(tab.id);
+    if (loaded !== 'old') await refuseIfFailed(tab.id, rules);
+    const before = await still();
+    const taken = await driver.shot(tab.id, shotRules(rules));
+    if (taken.refused) throw failure(`No picture was taken: ${taken.refused}; read the page instead, or try again`);
+    // The picture is dropped when the person took over or the page left the site meanwhile.
+    const after = await still();
+    if (after.url !== before.url) throw failure('The page changed while the picture was taken; try again');
+    return {...await fitImage(taken.data), covered: taken.covered, url: after.url.slice(0, 2048), title: (after.title || '').slice(0, 300), tab: tab.id};
   }
   // A ref names a control of the agent's latest read of this tab, and nothing else: an older
   // read's ref may name another element now (Chrome reuses node ids across pages).

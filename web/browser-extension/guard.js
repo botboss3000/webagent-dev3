@@ -12,6 +12,9 @@ export const COMMANDS = new Set([
   'DOM.getDocument', 'DOM.scrollIntoViewIfNeeded', 'DOM.getBoxModel', 'DOM.focus', 'DOM.resolveNode',
   'DOM.getNodeForLocation', 'DOM.describeNode',
   'Input.dispatchMouseEvent', 'Input.dispatchKeyEvent', 'Input.insertText',
+  // Screenshot (0.12.0): the visible part of the agent's own tab only, taken after the overlay
+  // covered other sites' frames and secret fields and the cover was confirmed (driver-cdp.js shot).
+  'Page.captureScreenshot',
   // Answers a dialog the page opened (driver-cdp.js does so only in an agent tab, never during
   // a take-over).
   'Page.handleJavaScriptDialog',
@@ -38,6 +41,22 @@ export function forbiddenHost(host, blocked) {
   if (host.includes(':') || host.includes('[') || /^(\d|0x)/.test(last)) return 'an IP address';
   if (PRIVATE_SUFFIXES.some(suffix => related(host, suffix))) return 'a private-network address';
   return null;
+}
+
+// The start of the Chrome overlay script for a tab: it stops before showing anything on a page
+// that is not http(s) or is on a forbidden host (forbiddenHost with the same `blocked`), as the
+// overlay script runs again in every new document of the tab, wherever a page leads it.
+export function overlayGate(blocked) {
+  return `if (!(${forbiddenHostIn.toString()})(location, ${JSON.stringify(blocked)}, ${JSON.stringify(PRIVATE_SUFFIXES)})) `;
+}
+function forbiddenHostIn(where, blocked, suffixes) {
+  if (!/^https?:$/.test(where.protocol)) return true;
+  const host = String(where.hostname || '').toLowerCase().replace(/\.$/, '');
+  const related = (a, b) => a === b || a.endsWith('.' + b);
+  if (blocked.some(app => app && (related(host, app) || related(app, host)))) return true;
+  const last = host.split('.').at(-1);
+  if (host.includes(':') || host.includes('[') || /^(\d|0x)/.test(last)) return true;
+  return suffixes.some(suffix => related(host, suffix));
 }
 
 // Whether the agent may load `url`: http(s), on the list, and not forbidden.

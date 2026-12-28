@@ -58,3 +58,48 @@ test('a clickable that is in the tree is read as before', async () => {
   const {driver} = await import('./driver-cdp.js?kept');
   assert.deepEqual((await driver.read(7)).lines, ['[30] clickable "More"']);
 });
+
+test('a clickable inside a named heading keeps its ref; the heading text is not repeated', async () => {
+  fakeChrome({clickables: [{id: 41, name: 'Shipping', texts: [42]}],
+    ax: [root(['h', 'p']),
+      {nodeId: 'h', backendDOMNodeId: 40, parentId: 'r', role: {value: 'heading'}, name: {value: 'Shipping'}, childIds: ['s']},
+      {nodeId: 's', backendDOMNodeId: 41, parentId: 'h', role: {value: 'generic'}, childIds: ['t']},
+      text('t', 42, 'Shipping', 's'), text('p', 43, 'Free over 50', 'r')]});
+  const {driver} = await import('./driver-cdp.js?heading');
+  assert.deepEqual((await driver.read(7)).lines, ['# Shipping', '[41] clickable "Shipping"', 'Free over 50']);
+});
+
+test('a named heading with only text reads as one line', async () => {
+  fakeChrome({clickables: [],
+    ax: [root(['h']), {nodeId: 'h', backendDOMNodeId: 50, parentId: 'r', role: {value: 'heading'}, name: {value: 'Prices'}, childIds: ['t']},
+      text('t', 51, 'Prices', 'h')]});
+  const {driver} = await import('./driver-cdp.js?plainheading');
+  assert.deepEqual((await driver.read(7)).lines, ['# Prices']);
+});
+
+// closedRefusal (screenshot) against a fake whole-tree read.
+async function closedVerdict(tree, tag) {
+  globalThis.chrome = {debugger: {sendCommand: async (_t, method) => method === 'DOM.getDocument' ? {root: tree} : {}}};
+  const {closedRefusal} = await import(`./driver-cdp.js?${tag}`);
+  return closedRefusal(7);
+}
+const el = (nodeName, extra = {}) => ({nodeType: 1, nodeName, attributes: [], children: [], ...extra});
+const page = body => ({nodeType: 9, nodeName: '#document', children: [el('HTML', {children: [el('BODY', {children: body})]})]});
+
+test('a closed root holding a frame refuses, also on an element named like the overlay', async () => {
+  const fake = el('WEBAGENT-OVERLAY', {shadowRoots: [{nodeType: 11, nodeName: '#document-fragment', shadowRootType: 'closed', children: [el('IFRAME')]}]});
+  assert.match(await closedVerdict(page([fake]), 'named'), /closed to the extension/);
+});
+
+test('an ordinary page and the overlay\'s own closed root pass', async () => {
+  const own = el('WEBAGENT-OVERLAY', {shadowRoots: [{nodeType: 11, nodeName: '#document-fragment', shadowRootType: 'closed',
+    children: [el('DIV'), el('BUTTON')]}]});
+  const date = el('INPUT', {attributes: ['type', 'date'], shadowRoots: [{nodeType: 11, shadowRootType: 'user-agent', children: [el('DIV')]}]});
+  assert.equal(await closedVerdict(page([el('P'), date, own]), 'plain'), null);
+});
+
+test('a closed root whose host has a secret field as its own child refuses (shown through a slot)', async () => {
+  const host = el('DIV', {children: [el('INPUT', {attributes: ['type', 'password']})],
+    shadowRoots: [{nodeType: 11, shadowRootType: 'closed', children: [el('SLOT')]}]});
+  assert.match(await closedVerdict(page([host]), 'slot'), /closed to the extension/);
+});

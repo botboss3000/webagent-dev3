@@ -1,8 +1,7 @@
 ---
 status: spec
 summary: Browser Extension builds, linking and app sites, icons, renaming, and submitting to the Chrome and Firefox stores
-covers: crates/modules/browser/src/own.rs, web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
----
+covers: crates/modules/browser/src/own.rs, web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html, web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/read.test.mjs
 
 # Browser Extension
 
@@ -15,6 +14,11 @@ download's files; the install page and `build.mjs` pack the same bytes.
 - `probe.js` runs in the extension's own script world of each agent tab (Chrome: the overlay world;
   Firefox: the content-script world), so page scripts cannot fake its answers. It runs only where the
   overlay may (`showsOverlay`: an agent tab on http(s), off the app's and private hosts).
+- Chrome registers the overlay for every new document of an agent tab (`Page.addScriptToEvaluateOnNewDocument`),
+  wherever its pages lead. Since 0.12.0 that script starts with a gate (`overlayGate` in `guard.js`,
+  the same rule as `forbiddenHost` with the app's and the linked address's hosts) and stops before
+  showing anything on a page that is not http(s) or is on a forbidden host, so the overlay never
+  appears there even before the next action lets go of the tab.
 - Covered controls: before a click both drivers look for a point where the control itself is topmost
   (`elementFromPoint`, open shadow roots included). The hit counts when it is the control, inside it or
   inside its own label, with no other control in between (a link, button, field, drop-down, summary or
@@ -135,6 +139,9 @@ download's files; the install page and `build.mjs` pack the same bytes.
   cover leaf is found by its text nodes (`DOM.describeNode`) and listed once, with its ref, in place
   of its text. This works in the top document only, as the clickables are found there; in a frame
   such an element is still read as plain text. A list of options (`listbox`) lists its options as well.
+  A heading with a name reads as `# name`; since 0.12.0 controls and clickables inside it (an
+  accordion's `<h3><span>Shipping</span></h3>` with a script handler) are listed after it with their
+  refs, in both browsers, while its plain text is not repeated.
 - While a modal dialog is open, a read lists only the dialog and ends with a line saying the rest of
   the page is hidden behind it until it closes (`modal()` in `probe.js`). A `<dialog>` opened with
   `showModal()` counts as is. An `aria-modal=true` element counts only when it is really on top:
@@ -256,7 +263,7 @@ extension reads, sends or keeps something new.
   alone: `peek`), so read again to act on what appeared.
 - `hover` moves the pointer onto a control of the latest read; `wheel` turns the wheel by `dx`/`dy`
   pixels over one (or over the middle of the window without `ref`). Both bring the tab to the front
-  first and are aimed and checked as a click is (covered, moved, a frame from another site: the
+  first (in Chrome, as click, type and press do; since 0.12.0 `scroll` and `screenshot` do too) and are aimed and checked as a click is (covered, moved, a frame from another site: the
   refusal names the pointer or the wheel); in Chrome a wheel without `ref` is checked against the
   frame at the middle of the window. They return `changes` as a click does. Chrome
   sends real input (`Input.dispatchMouseEvent` `mouseMoved` and `mouseWheel`, already allowed).
@@ -278,4 +285,48 @@ extension reads, sends or keeps something new.
   actions; `wait_for`, `hover` and `wheel` reach the extension once Browser Control maps
   `browser_read` and `browser_input` onto the person's own browser, in a later release. The
   take-over, failed-load and cover changes apply to the existing actions at once.
-- Planned: `screenshot` (its own release, 0.12.0), then touch and pinch.
+- `screenshot` (0.12.0) returns a picture of the visible part of the agent's own tab: Chrome
+  `Page.captureScreenshot` (added to `COMMANDS` for this alone), Firefox `tabs.captureTab(tabId)`
+  (never `captureVisibleTab`, which takes whatever tab the window shows; `<all_urls>` was already
+  granted). It is refused where a read is (`tabRefusal`). Before the capture the overlay draws grey
+  boxes in its closed shadow root over every frame the call may not see (another site, a listed site
+  the person has not agreed to, this app's own or a private host, a frame it cannot look into, and a
+  frame that it or anything above it scales, turns, skews or zooms, since its inside cannot then be
+  mapped onto the window) and over every secret field (`type=password`, or any element whose
+  `autocomplete` is current-password, new-password, one-time-code or `cc-*`), in child frames and
+  shadow roots too, and hides its own bar and pointer (`mask()` in `overlay.js`). It moves the
+  overlay to the end of the page, and its host's styles are `!important`, so page CSS cannot make
+  it see-through. Closed shadow roots: Firefox's script sees into them and covers what they hold;
+  Chrome's cannot, so a closed root (child frames included) holding a frame or a secret field, or
+  whose host has one among its own children (shown through a slot whose turn the extension cannot
+  see), refuses the picture (`closedRefusal` in `driver-cdp.js`, `DOM.getDocument` with `pierce`,
+  within 10 s; no element is skipped by its name). Above a frame, the slot it is shown in counts
+  before its parent, so a turned box around a slot covers the frame whole. The
+  cover is confirmed (`masked()`, which only `true` passes): the boxes still match a fresh scan, the
+  overlay is still last in the page and drawn plainly (opacity, visibility, filter, clip, mask,
+  transform and blend mode of it and of `<html>`), and it is the topmost element at the corners and
+  middle of each box's part inside the window. A secret field or frame in the page's top layer, a
+  top-layer element (dialog, popover) over a box, full screen, a page element drawn over the cover
+  or a cover that moved refuses the picture. The page must draw twice with the cover up within 8 s
+  (a minimised or hidden window draws nothing: refused), and the capture itself must finish within
+  10 s. Firefox does not bring the agent's tab to the front (on Android it would cover the person's
+  own tab): for a tab behind another one (`document.hidden`) it waits 120 ms instead, since
+  `captureTab` draws the tab anew for the picture; tested with the tab behind another agent tab,
+  the boxes were in every picture and the tab stayed behind. Chrome brings the tab to the front
+  first (`showTab`). The cover is confirmed again after the capture (Chrome also checks closed roots again), the
+  site and take-over are checked again (`still()`), and any change drops the picture; `unmask()`
+  always runs, and should it never come (the background stopped), the cover takes itself away
+  after 15 s, so the second check refuses. No vault fill exists in the extension yet, so there is no
+  vault-filled field to mark; a later vault fill must add its fields to the cover. A password the
+  site itself shows in plain text (its own "show password" button turns the field into a text field
+  without an `autocomplete` mark) is visible in the picture, as it is in a read.
+  The result is `{image, mime, width, height, covered, url, title, tab}`: the image's base64 stays
+  under 180,000 bytes (the server refuses results over 200 KB), made at most 1280 px wide first, then
+  JPEG at quality 0.8, then 0.6, then 960 and 640 px wide, else refused; `url` is cut to 2048 and
+  `title` to 300 characters. The extension keeps nothing of it. The server (Browser Control) turns
+  the image into an attachment of the agent's reply (`publish_reply_file`) and gives the model only
+  `{attached, width, height, url, title}`; the base64 is never stored in the action record. The
+  attachment belongs to the chat: deleting the chat deletes it, and it counts against the chat
+  owner's file quota (a quota refusal comes back as a failed action with the reason). In progress:
+  the server admits `screenshot` once Browser Control's release adds it to its actions.
+- Planned: touch and pinch (0.13.0).

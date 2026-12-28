@@ -46,7 +46,8 @@ async function inPage(tabId, method, ...args) {
       let timer;
       const [first] = await Promise.race([
         chrome.scripting.executeScript({injectImmediately: true, target: {tabId},
-          func: (name, list) => window.__webagentPage ? {value: window.__webagentPage[name](...list)} : {missing: true},
+          // Awaited, so a method may answer later (overlay painted, screenshot).
+          func: async (name, list) => window.__webagentPage ? {value: await window.__webagentPage[name](...list)} : {missing: true},
           args: [method, args]}),
         new Promise((resolve, reject) => {
           timer = setTimeout(async () => {
@@ -121,6 +122,40 @@ function settle(tabId, from) {
     state: () => inPage(tabId, 'loadState')}, waited, from);
 }
 
+// Screenshot (0.12.0): the overlay covers what the agent may not see (overlay.js mask), the
+// cover is confirmed, the visible part of the tab is captured, the cover is confirmed again, and
+// it is always taken away. Returns {data: base64 PNG} or {refused: why}.
+async function shot(tabId, allowed) {
+  const cover = (method, ...args) => inPage(tabId, 'overlay', method, args);
+  // Only true means the cover holds; anything else, nothing back included, is a refusal.
+  const check = async () => {
+    const holds = await cover('masked', allowed);
+    return holds === true ? null : typeof holds === 'string' ? holds : 'the cover is gone';
+  };
+  try {
+    const put = await cover('mask', allowed);
+    if (!put || put.refused) return {refused: put?.refused || 'the cover cannot be drawn on this page'};
+    // A tab that is not in front draws no animation frames; the capture draws it anew for the
+    // picture, so a short wait is enough there (tested: the boxes are in it).
+    if (await cover('hidden') === true) await sleep(120);
+    else if (await cover('painted') !== true) return {refused: SHOT_HIDDEN};
+    let wrong = await check();
+    if (wrong) return {refused: wrong};
+    // tabs.captureTab names the tab itself (captureVisibleTab would take the window's shown tab).
+    let timer;
+    const url = await Promise.race([(globalThis.browser ?? chrome).tabs.captureTab(tabId, {format: 'png'}),
+      new Promise(done => { timer = setTimeout(() => done(null), SHOT_WAIT_MS); })]).finally(() => clearTimeout(timer));
+    if (!url) return {refused: 'the browser did not take the picture within 10 s'};
+    wrong = await check();
+    if (wrong) return {refused: wrong};
+    return {data: url.slice(url.indexOf(',') + 1), covered: put.boxes};
+  } finally {
+    await cover('unmask').catch(() => {});
+  }
+}
+const SHOT_WAIT_MS = 10000;
+const SHOT_HIDDEN = 'the window is minimised or hidden, so the page is not drawn; ask the person to show it';
+
 export const driver = {
   name: 'Firefox',
   init({showsOverlay, pageWorld, paused}) {
@@ -167,6 +202,7 @@ export const driver = {
   async attach(tabId) { attached.add(tabId); },
   async detach(tabId) { attached.delete(tabId); },
   overlay: (tabId, method, ...args) => inPage(tabId, 'overlay', method, args),
+  shot,
   settle, loadError, documentId,
   watch: tabId => inPage(tabId, 'watch'),
   changes: tabId => inPage(tabId, 'changes'),

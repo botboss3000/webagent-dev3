@@ -1,7 +1,7 @@
 // Chrome's page driver: the agent's tab is read and acted on with the debugger (DevTools
 // Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
 // from the user's own mouse and keyboard.
-import {COMMANDS, dialogAnswer} from './guard.js';
+import {COMMANDS, dialogAnswer, overlayGate} from './guard.js';
 import {settleLoad} from './settle.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
@@ -25,6 +25,8 @@ const attached = new Set();
 // Dialogs answered in each tab since its last action result (A2).
 const dialogs = new Map();
 let overlaySource, probeSource;
+// Per tab: the overlay script behind its forbidden-host gate (overlayGate in guard.js).
+const gated = new Map();
 
 async function cdp(tabId, method, params = {}) {
   if (!COMMANDS.has(method)) throw failure(`DevTools command ${method} is not allowed`);
@@ -33,10 +35,11 @@ async function cdp(tabId, method, params = {}) {
 
 async function detach(tabId) {
   attached.delete(tabId);
+  gated.delete(tabId);
   await chrome.debugger.detach({tabId}).catch(() => {});
 }
 
-async function attach(tabId) {
+async function attach(tabId, blocked = []) {
   if (attached.has(tabId)) return;
   try {
     await chrome.debugger.attach({tabId}, '1.3');
@@ -51,8 +54,9 @@ async function attach(tabId) {
   // Only the overlay's own world sees the take-over signal and the overlay controls, so page
   // scripts can neither hand control back nor silence the user's take-over.
   await cdp(tabId, 'Runtime.addBinding', {name: '__webagentUser', executionContextName: WORLD});
-  await cdp(tabId, 'Page.addScriptToEvaluateOnNewDocument', {source: overlaySource, worldName: WORLD});
-  await inWorld(tabId, overlaySource).catch(() => {});
+  gated.set(tabId, `${overlayGate(blocked)}{\n${overlaySource}\n}`);
+  await cdp(tabId, 'Page.addScriptToEvaluateOnNewDocument', {source: gated.get(tabId), worldName: WORLD});
+  await inWorld(tabId, gated.get(tabId)).catch(() => {});
 }
 
 // The overlay world of the tab's current document (created once per document, then reused).
@@ -64,10 +68,10 @@ async function world(tabId) {
 }
 
 // A document that is still loading may replace the world between the two calls: try again.
-async function inWorld(tabId, expression) {
+async function inWorld(tabId, expression, awaitPromise = false) {
   for (let attempt = 1; ; attempt += 1) {
     try {
-      return await cdp(tabId, 'Runtime.evaluate', {expression, contextId: await world(tabId), returnByValue: true});
+      return await cdp(tabId, 'Runtime.evaluate', {expression, contextId: await world(tabId), returnByValue: true, awaitPromise});
     } catch (error) {
       if (attempt >= 3 || !/context/i.test(String(error.message))) throw error;
       await sleep(150);
@@ -75,9 +79,85 @@ async function inWorld(tabId, expression) {
   }
 }
 
+// Screenshot (0.12.0): the overlay covers what the agent may not see (overlay.js mask), the
+// cover is confirmed, the visible part of the tab is captured, the cover is confirmed again, and
+// it is always taken away. Returns {data: base64 PNG} or {refused: why}.
+async function shot(tabId, allowed) {
+  const call = async (expression, awaitPromise = false) => (await inWorld(tabId, `${gated.get(tabId) ?? ''}\n${expression}`, awaitPromise)).result?.value;
+  const rules = JSON.stringify(allowed);
+  // Only true means the cover holds; anything else, nothing back included, is a refusal.
+  const check = async () => {
+    const holds = await call(`window.__webagentOverlay?.masked(${rules})`);
+    return holds === true ? null : typeof holds === 'string' ? holds : 'the cover is gone';
+  };
+  try {
+    let wrong = await closedRefusal(tabId);
+    if (wrong) return {refused: wrong};
+    const put = await call(`window.__webagentOverlay?.mask(${rules}) ?? null`);
+    if (!put || put.refused) return {refused: put?.refused || 'the cover cannot be drawn on this page'};
+    if (await call('window.__webagentOverlay?.painted()', true) !== true) return {refused: SHOT_HIDDEN};
+    wrong = await check();
+    if (wrong) return {refused: wrong};
+    const {data} = await limited(cdp(tabId, 'Page.captureScreenshot', {format: 'png'}), SHOT_WAIT_MS, SHOT_SLOW);
+    wrong = await check() || await closedRefusal(tabId);
+    if (wrong) return {refused: wrong};
+    return {data, covered: put.boxes};
+  } catch (error) {
+    if (error.refusal) return {refused: error.refusal};
+    throw error;
+  } finally {
+    await call('window.__webagentOverlay?.unmask()').catch(() => {});
+  }
+}
+
+const SHOT_WAIT_MS = 10000;
+const SHOT_SLOW = 'the browser did not take the picture within 10 s';
+const SHOT_HIDDEN = 'the window is minimised or hidden, so the page is not drawn; ask the person to show it';
+const limited = (promise, ms, why) => {
+  let timer;
+  return Promise.race([promise, new Promise((_, reject) => {
+    timer = setTimeout(() => reject(Object.assign(new Error(why), {refusal: why})), ms);
+  })])
+    .finally(() => clearTimeout(timer));
+};
+
+// The overlay's script world cannot see into closed shadow roots, so it cannot cover what they
+// hold: a frame or a secret field (overlay.js SECRET) in one, child frames included, refuses the
+// picture. Read with the whole tree (DOM.getDocument, pierce), within SHOT_WAIT_MS; user-agent
+// roots do not count. The overlay's own closed root holds neither, so it passes like any other.
+const SECRET_TOKENS = ['current-password', 'new-password', 'one-time-code'];
+export async function closedRefusal(tabId) {
+  const {root} = await limited(cdp(tabId, 'DOM.getDocument', {depth: -1, pierce: true}), SHOT_WAIT_MS,
+    'the page is too large to check within 10 s');
+  const attributes = node => {
+    const list = node.attributes || [], found = {};
+    for (let at = 0; at < list.length; at += 2) found[list[at].toLowerCase()] = list[at + 1];
+    return found;
+  };
+  const hidden = node => {
+    if (node.nodeType !== 1) return false;
+    if (/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(node.nodeName)) return true;
+    const own = attributes(node);
+    if (node.nodeName === 'INPUT' && (own.type || '').toLowerCase() === 'password') return true;
+    return (own.autocomplete || '').toLowerCase().split(/\s+/).some(token => SECRET_TOKENS.includes(token) || token.includes('cc-'));
+  };
+  const holds = node => hidden(node) || (node.children || []).some(holds) || (node.shadowRoots || []).some(holds)
+    || (node.contentDocument ? holds(node.contentDocument) : false);
+  const closed = node => {
+    for (const shadow of node.shadowRoots || []) {
+      // Its host's own children count too: they may be shown through a slot whose turn or scale
+      // inside the closed root cannot be seen.
+      if (shadow.shadowRootType === 'closed' && (holds(shadow) || (node.children || []).some(holds))) return true;
+      if (closed(shadow)) return true;
+    }
+    return (node.children || []).some(closed) || (node.contentDocument ? closed(node.contentDocument) : false);
+  };
+  return closed(root) ? 'part of the page is closed to the extension and holds a frame or a secret field it cannot cover' : null;
+}
+
 // The overlay script returns at once where it already runs, so a new world gets it here too.
 async function overlay(tabId, method, ...args) {
-  await inWorld(tabId, `${overlaySource}\nwindow.__webagentOverlay?.${method}(${args.map(a => JSON.stringify(a)).join(',')})`);
+  await inWorld(tabId, `${gated.get(tabId) ?? ''}\nwindow.__webagentOverlay?.${method}(${args.map(a => JSON.stringify(a)).join(',')})`);
 }
 
 // probe.js in the overlay world (it returns at once where it already runs).
@@ -403,7 +483,12 @@ async function read(tabId, {peek = false} = {}) {
           lines.push(`[${node.backendDOMNodeId}] ${role} "${name}"` + (value != null && value !== '' ? ` value="${value}"` : '')
             + (state.length ? ` (${state.join(', ')})` : ''));
         } else if (role === 'heading' && name) {
+          // Its text is the name; only the controls inside it (an accordion's button) are kept.
           lines.push('# ' + name);
+          const at = lines.length;
+          for (const child of node.childIds || []) await walk(byId.get(child), depth + 1);
+          lines.splice(at, Infinity, ...lines.slice(at).filter(line => /^\[\d+\] /.test(line)));
+          return;
         } else if ((role === 'StaticText' || role === 'image') && name) {
           lines.push(role === 'image' ? `[image] ${name}` : name);
         } else if (role === 'Iframe' && node.backendDOMNodeId && depth < 200) {
@@ -412,7 +497,7 @@ async function read(tabId, {peek = false} = {}) {
         }
         // A heading without a computed name keeps its text in its children; a list of options or
         // a tree lists its items as well.
-        if ((INTERACTIVE.has(role) && !CONTAINERS.has(role)) || (role === 'heading' && name)) return;
+        if (INTERACTIVE.has(role) && !CONTAINERS.has(role)) return;
       }
       for (const child of node.childIds || []) await walk(byId.get(child), depth + 1);
     };
@@ -481,5 +566,5 @@ export const driver = {
   },
   attached: tabId => attached.has(tabId),
   attach, detach, overlay, settle, loadError, documentId, watch, changes, navigate, read, point, frameAt, click, hover, wheel, focus,
-  scrollY: tabId => evaluate(tabId, 'scrollY'), middle, prepareType, insertText, key, scroll,
+  scrollY: tabId => evaluate(tabId, 'scrollY'), middle, prepareType, insertText, key, scroll, shot,
 };

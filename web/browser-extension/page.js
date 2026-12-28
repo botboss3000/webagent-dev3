@@ -150,7 +150,14 @@
         return;
       } else if (kind === 'heading') {
         const label = name(node, kind);
-        if (label) { lines.push('# ' + label); return; }
+        if (label) {
+          // Its text is the name; only the controls inside it (an accordion's button) are kept.
+          lines.push('# ' + label);
+          const at = lines.length;
+          for (const child of node.childNodes) walk(child, depth + 1);
+          lines.splice(at, Infinity, ...lines.slice(at).filter(line => /^\[\d+\] /.test(line)));
+          return;
+        }
       } else if (kind === 'image' || kind === 'img') {
         const label = name(node, 'image');
         if (label) lines.push(`[image] ${label}`);
@@ -411,7 +418,7 @@
           rootWatch.observe(document, {childList: true});
         }
       }
-      window.__webagentOverlay?.[method]?.(...args);
+      return window.__webagentOverlay?.[method]?.(...args);
     },
     takeDialogs: () => { const taken = dialogs; dialogs = []; return taken; },
     takePopups: () => { const taken = popups; popups = 0; return taken; },

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import {COMMANDS, consentRefusal, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
-  siteAllowed, tabRefusal} from './guard.js';
+  overlayGate, siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
 const rules = {sites: ['example.com'], blocked: APP, group: 7};
@@ -73,7 +73,7 @@ test('only a fixed set of DevTools commands is sent, none reading cookies, stora
   for (const method of ['Network.getCookies', 'Network.getAllCookies', 'Storage.getCookies',
     'DOMStorage.getDOMStorageItems', 'IndexedDB.requestData', 'Target.attachToTarget',
     'Target.setAutoAttach', 'Target.createTarget', 'Browser.getVersion', 'Browser.setDownloadBehavior',
-    'Network.enable', 'Fetch.enable', 'Page.captureScreenshot']) {
+    'Network.enable', 'Fetch.enable']) {
     assert.equal(COMMANDS.has(method), false, method);
   }
   assert.ok([...COMMANDS].every(m => /^(Page|Runtime|Accessibility|DOM|Input)\./.test(m)));
@@ -96,7 +96,7 @@ test('tabs the agent may not act on show only their host', () => {
 test('the overlay runs in its own script world, out of the page scripts reach', () => {
   const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
   assert.match(source, /'Runtime\.addBinding', \{name: '__webagentUser', executionContextName: WORLD\}/);
-  assert.match(source, /'Page\.addScriptToEvaluateOnNewDocument', \{source: overlaySource, worldName: WORLD\}/);
+  assert.match(source, /'Page\.addScriptToEvaluateOnNewDocument', \{source: gated\.get\(tabId\), worldName: WORLD\}/);
   assert.doesNotMatch(source, /expression: `window\.__webagentOverlay/);
 });
 
@@ -142,7 +142,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.11.1', browser);
+    assert.equal(manifest.version, '0.12.0', browser);
   }
   assert.match(source, /'x-webagent-extension': VERSION/);
   assert.match(source, /response\.status === 426/);
@@ -253,7 +253,7 @@ test('the acted-on tab is shown before aiming, in Chrome only, never inside star
   const watch = core.slice(core.indexOf('async function startWatch'), core.indexOf('async function startWatch') + 400);
   assert.doesNotMatch(watch, /tabs\.update/);
   assert.match(core, /if \(driver\.name !== 'Chrome' \|\| tab\.active\) return;/);
-  before(core, "if (['click', 'type', 'press', 'hover', 'wheel'].includes(action)) await showTab(tab);", "await pointAt(tab.id, args.ref, 'Clicking '");
+  before(core, "if (['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot'].includes(action)) await showTab(tab);", "await pointAt(tab.id, args.ref, 'Clicking '");
 });
 
 test('a page loading during the take-over is marked before dialogs.js goes in', () => {
@@ -296,7 +296,7 @@ test('reads and opens wait for loading and say when it did not finish', () => {
   }
   // Every input checks for a take-over first; hover and wheel bring the tab to the front.
   assert.match(core, /const still = async \(\) => \{ await refuseIfTaken\(\); return guard\(tab\.id, action, rules\); \};/);
-  assert.match(core, /\['click', 'type', 'press', 'hover', 'wheel'\]\.includes\(action\)\) await showTab\(tab\);\n.*\n  await refuseIfTaken\(\);/);
+  assert.match(core, /\['click', 'type', 'press', 'hover', 'wheel', 'scroll', 'screenshot'\]\.includes\(action\)\) await showTab\(tab\);\n.*\n  await refuseIfTaken\(\);/);
   // Firefox asks before every offer while a page loads.
   const ffLoop = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
   assert.match(ffLoop, /if \(!attached\.has\(tabId\) \|\| !await showsOverlay\(tabId\)\) break;\n          await injectAll\(tabId\)/);
@@ -316,4 +316,82 @@ test('both reads list unmarked clickables and limit a read to an open modal (pro
   // No new debugger command: the elements are fetched with Runtime.evaluate (guard.js COMMANDS).
   assert.doesNotMatch(cdp, /Runtime\.getProperties/);
   assert.match(cdp, /delete window\.__webagentMarked/);
+});
+
+test('the Chrome overlay script stops on the hosts it never shows on', () => {
+  const runs = href => {
+    const where = new URL(href);
+    let ran = false;
+    new Function('location', 'mark', `${overlayGate(APP)}{ mark(); }`)(where, () => { ran = true; });
+    return ran;
+  };
+  assert.equal(runs('https://example.com/a'), true);
+  assert.equal(runs('https://dev.webagent.live/app'), false);
+  assert.equal(runs('https://api.dev.webagent.live/'), false);
+  assert.equal(runs('http://127.0.0.1:8080/'), false);
+  assert.equal(runs('http://[::1]/'), false);
+  assert.equal(runs('http://printer.local/'), false);
+  assert.equal(runs('http://box.ts.net/'), false);
+  assert.equal(runs('file:///etc/hosts'), false);
+  assert.equal(runs('about:blank'), false);
+  // Same verdict as forbiddenHost for web pages.
+  for (const host of ['example.com', 'dev.webagent.live', '10.0.0.1', 'a.lan']) {
+    assert.equal(runs(`https://${host}/`), forbiddenHost(host, APP) === null, host);
+  }
+});
+
+test('the Chrome driver registers only the gated overlay script', () => {
+  const source = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  assert.ok(source.includes('overlayGate(blocked)'));
+  assert.equal((source.match(/source: overlaySource/g) || []).length, 0);
+  assert.equal((source.match(/inWorld\(tabId, overlaySource/g) || []).length, 0);
+  assert.equal((source.match(/\$\{overlaySource\}\\nwindow/g) || []).length, 0);
+});
+
+test('Page.captureScreenshot is allowed, with its reason, and used only between two cover checks', () => {
+  assert.ok(COMMANDS.has('Page.captureScreenshot'));
+  const guard = readFileSync(new URL('./guard.js', import.meta.url), 'utf8');
+  before(guard, 'the visible part of the agent\'s own tab only', "'Page.captureScreenshot'");
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  assert.equal(cdp.split("'Page.captureScreenshot'").length - 1, 1);
+  const shot = cdp.slice(cdp.indexOf('async function shot'), cdp.indexOf('// The overlay script returns at once'));
+  before(shot, 'await closedRefusal(tabId)', '.mask(${rules})');
+  before(shot, '.mask(${rules})', '.painted()');
+  before(shot, '.painted()', 'wrong = await check()');
+  before(shot, 'wrong = await check()', "'Page.captureScreenshot'");
+  assert.match(shot, /wrong = await check\(\) \|\| await closedRefusal\(tabId\);/);
+  assert.match(shot, /limited\(cdp\(tabId, 'Page\.captureScreenshot'/);
+  // The whole-tree read has a time limit too, and no element is skipped by its name: a page may
+  // call its own element webagent-overlay.
+  assert.match(cdp, /limited\(cdp\(tabId, 'DOM\.getDocument', \{depth: -1, pierce: true\}\)/);
+  const closed = cdp.slice(cdp.indexOf('async function closedRefusal'), cdp.indexOf('async function closedRefusal') + 2000);
+  assert.doesNotMatch(closed, /WEBAGENT-OVERLAY|webagent-overlay/i);
+  // Fail closed: only true passes, in both drivers.
+  assert.match(shot, /return holds === true \? null :/);
+  assert.match(cdp, /returnByValue: true, awaitPromise\}/);
+  assert.ok(shot.lastIndexOf('await check()') > shot.indexOf("'Page.captureScreenshot'"), 'checked again after the capture');
+  before(shot, '} finally {', '.unmask()');
+  // Firefox names the tab itself; captureVisibleTab would take whatever tab the window shows.
+  const dom = readFileSync(new URL('./driver-dom.js', import.meta.url), 'utf8');
+  assert.match(dom, /tabs\.captureTab\(tabId, /);
+  assert.doesNotMatch(dom, /captureVisibleTab\(/);
+  const fire = dom.slice(dom.indexOf('async function shot'), dom.indexOf('export const driver'));
+  before(fire, 'await check()', 'captureTab');
+  assert.ok(fire.lastIndexOf('await check()') > fire.indexOf('captureTab'), 'checked again after the capture');
+  before(fire, '} finally {', "cover('unmask')");
+  assert.match(fire, /return holds === true \? null :/);
+  before(fire, "cover('painted')", 'captureTab');
+  assert.match(fire, /setTimeout\(\(\) => done\(null\), SHOT_WAIT_MS\)/);
+  assert.match(dom, /func: async \(name, list\) => window\.__webagentPage \? \{value: await window\.__webagentPage\[name\]/);
+});
+
+test('a screenshot is refused like a read off the list, and the result is checked again after the capture', () => {
+  assert.match(tabRefusal('screenshot', tab('https://other.test/'), rules), /not on this agent's site list/);
+  assert.match(tabRefusal('screenshot', tab('https://dev.webagent.live/app'), rules), /never acts there/);
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  const shot = core.slice(core.indexOf("if (action === 'screenshot')"), core.indexOf("if (action === 'screenshot')") + 1200);
+  before(shot, 'const before = await still();', 'driver.shot(');
+  before(shot, 'driver.shot(', 'const after = await still();');
+  before(shot, 'const after = await still();', 'fitImage(');
+  assert.match(core, /const SHOT_MAX = 180000;/);
 });
