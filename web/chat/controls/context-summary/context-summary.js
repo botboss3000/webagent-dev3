@@ -1,7 +1,8 @@
-// Context summary: the ring around the Chat options avatar, filled with the share of the model's
-// context the session has used, and the context row the Chat options panel opens into details.
-// Used comes from the newest run's context_summary (envelope_bytes) and the total from its
-// model's ceiling (context_controls.context_tokens), which the session snapshot carries on every
+// Context summary: the ring around the Chat options avatar, filled with the share of the
+// compaction trigger the session has used, and the context row the Chat options panel opens into
+// details. Used comes from the newest run's context_summary (envelope_bytes) and the total from
+// that call's resolved trigger (context_controls.trigger_tokens: the actual model's trigger,
+// recalculated for a model with a lower limit), which the session snapshot carries on every
 // chat:runs event. The composer rebuilds
 // its buttons when it switches idle/active, so the last runs are kept at module level and read
 // only when a ring is on screen.
@@ -66,13 +67,15 @@ function readingOf(session) {
   const run = runsOf(session).find((candidate) => candidate?.context_summary?.max_bytes > 0);
   const context = run?.context_summary;
   if (!context) return null;
-  // Against the model's ceiling, the most one call may hold.
-  const ceiling = contextCeiling(run);
+  // Against the call's compaction trigger: where a background summary starts. The run's stored
+  // trigger is already resolved for its model (a lower model limit pulls it down), so it is used
+  // rather than the Model page setting; older runs without it fall back to the ceiling.
+  const trigger = run?.context_controls?.trigger_tokens || contextCeiling(run);
   const usedTokens = contextTokens(context.envelope_bytes, run);
-  const fraction = Math.min(1, usedTokens / Math.max(1, ceiling));
+  const fraction = Math.min(1, usedTokens / Math.max(1, trigger));
   const used = usedTokens.toLocaleString();
-  const total = ceiling.toLocaleString();
-  return { fraction, text: `Context used: ${Math.round(fraction * 100)}% (${used} of ${total} tokens)` };
+  const total = trigger.toLocaleString();
+  return { fraction, text: `Context used: ${Math.round(fraction * 100)}% of the compaction trigger (${used} of ${total} tokens)` };
 }
 
 /** Paints one Chat options button's context ring and its accessible wording. */

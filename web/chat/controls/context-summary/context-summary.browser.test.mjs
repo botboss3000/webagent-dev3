@@ -34,7 +34,19 @@ const PAGE = `<!doctype html><meta charset="utf-8"><meta name="viewport" content
 <link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/components/button/button.css">
 <body><div id="host" style="height:440px;display:flex;flex-direction:column;box-sizing:border-box;padding:8px"></div>
 <script type="module">
-import { panelItem } from '/web/chat/controls/context-summary/context-summary.js';
+import { panelItem, contextRing } from '/web/chat/controls/context-summary/context-summary.js';
+window.mountRing = () => {
+  const host = document.getElementById('host');
+  const scope = document.createElement('div');
+  scope.dataset.session = 'fixture-session';
+  const button = document.createElement('button');
+  button.className = 'composer-btn-chat-options';
+  button.append(contextRing());
+  scope.append(button);
+  host.replaceChildren(scope);
+  window.ringButton = button;
+  window.ringRuns = (run) => scope.dispatchEvent(new CustomEvent('chat:runs', { detail: { runs: [run] }, bubbles: true }));
+};
 window.mount = async (usage) => {
   const host = document.getElementById('host');
   const context = {
@@ -147,6 +159,39 @@ for (const viewport of [{ width: 390, height: 844 }, { width: 1280, height: 900 
     });
   }
 }
+
+test('context ring fills against the resolved compaction trigger, not the model ceiling', async () => {
+  await withPage({ width: 390, height: 844 }, 'dark', async (page) => {
+    await page.evaluate(() => window.mountRing());
+    // A lower-limit model: ceiling 200,000, but the trigger resolved for this call is 40,000.
+    await page.evaluate(() => window.ringRuns({
+      context_summary: { max_bytes: 400000, envelope_bytes: 60000 },
+      context_controls: { trigger_tokens: 40000, context_tokens: 200000, bytes_per_token: 4 },
+    }));
+    const ring = await page.evaluate(() => {
+      const button = window.ringButton;
+      const fill = button.querySelector('.context-ring-fill');
+      return {
+        offset: Number(fill.style.strokeDashoffset),
+        total: Number(fill.getAttribute('stroke-dasharray')),
+        high: button.classList.contains('is-high'),
+        empty: button.classList.contains('is-empty'),
+        label: button.getAttribute('aria-label'),
+      };
+    });
+    // 60,000 bytes / 4 = 15,000 tokens: 37.5% of the 40,000 trigger, not 7.5% of the 200,000 ceiling.
+    assert.ok(Math.abs(ring.offset - ring.total * (1 - 0.375)) < 0.01, JSON.stringify(ring));
+    assert.equal(ring.high, false);
+    assert.equal(ring.empty, false);
+    assert.match(ring.label, /38% of the compaction trigger \(15,000 of 40,000 tokens\)/);
+    // At 90% of the trigger the ring takes the high state.
+    await page.evaluate(() => window.ringRuns({
+      context_summary: { max_bytes: 400000, envelope_bytes: 360000 },
+      context_controls: { trigger_tokens: 40000, context_tokens: 200000, bytes_per_token: 4 },
+    }));
+    assert.equal(await page.$eval('.composer-btn-chat-options', (b) => b.classList.contains('is-high')), true);
+  });
+});
 
 test('context panel: bar label lists drawn segments, not the response reserve', async () => {
   await withPage({ width: 1280, height: 900 }, 'dark', async (page) => {

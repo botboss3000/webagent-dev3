@@ -178,8 +178,10 @@ tail). `context_controls` holds the call's `trigger_tokens`, `tail_tokens` (the 
 `ceiling_tokens` (fold point), `merge_tokens` (the resolved merge threshold),
 `merge_percent`, `merge_floor_tokens`, `min_fold_tokens`, `summary_tokens`,
 `summarizer`, `output_reserve_tokens`, `bytes_per_token`, and `context_tokens` (the model
-ceiling, else provider window, else 1,048,576), which the context ring and summary panel
-use as denominator. Only `GET /sessions/{id}/usage` returns the layout
+ceiling, else provider window, else 1,048,576), which the summary panel uses as its
+denominator. The context ring uses `trigger_tokens`, the trigger resolved for the running
+model (a model with a lower limit has its trigger recalculated there), so it fills to full at
+the point a background summary starts. Only `GET /sessions/{id}/usage` returns the layout
 (`latest.context_layout`) and `latest.compact` (`command_estimate`: `history_tokens`,
 `fold_tokens`, `kept_tokens` at the cut Compact now would use, the resolved tail and
 `min_fold_tokens`). The panel's bar hatches the kept tail and lists it as "(verbatim
