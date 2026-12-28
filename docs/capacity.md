@@ -472,6 +472,14 @@ the database is locked or fails. It also deletes old rows. The limits are consta
 - **Stopping:** a process that ends normally writes what is waiting for at most 5 s. A killed process
   loses the rows of about the last 250 ms and of the calls still going.
 
+### The connection to billing
+
+Only while `socket_path` in `config/access/billing.json` names a billing program ([billing.md](billing.md)): the API
+process keeps one connection to it, with at most 32 requests open in each direction (links use at most 16
+of them, prices at most 12). Every 5 s it reads the newest recorded call and the oldest waiting tier change by index.
+Model calls never wait for it; each reads at most one more row while billing charges. Without a path the only
+work is a look at the settings file's date each second.
+
 ## 4b. When run slots are recounted (admission-lock R5)
 
 A full recount (`reconcile_requester_slots`, every account changed since the last one) runs once

@@ -449,6 +449,18 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
         // Per-account app notifications (storage warnings, automatic cleanups).
         sqlx::query("CREATE TABLE IF NOT EXISTS user_notices(id INTEGER PRIMARY KEY AUTOINCREMENT,kind TEXT NOT NULL,severity TEXT NOT NULL,body BLOB NOT NULL,created_at INTEGER NOT NULL,read_at INTEGER)")
             .execute(&pool).await?;
+        // Names a notification whose sender may repeat itself (billing), so it is added once.
+        let notice_columns = sqlx::query("PRAGMA table_info(user_notices)")
+            .fetch_all(&pool)
+            .await?;
+        if !notice_columns
+            .iter()
+            .any(|row| row.get::<String, _>("name") == "reference")
+        {
+            add_column(&pool, "user_notices", "reference", "TEXT").await?;
+        }
+        sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS user_notices_reference ON user_notices(reference) WHERE reference IS NOT NULL")
+            .execute(&pool).await?;
         // Which dictionary and row each idle session was last repacked with.
         sqlx::query("CREATE TABLE IF NOT EXISTS compress_marks(session_id TEXT PRIMARY KEY,dictionary TEXT NOT NULL,through INTEGER NOT NULL)")
             .execute(&pool).await?;

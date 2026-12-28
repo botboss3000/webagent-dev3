@@ -64,8 +64,8 @@ The effective 24-hour limit is the lower of the level's own and the ceiling; a l
 of its own gets the ceiling. **The Visitor level of a paying owner's agent** is the exception: there
 `visitor_daily_turns` is only where it starts, and the level's own number counts, higher or lower
 (`run_limits::turn_windows`; paying is `owner_catalog.paying`, `docs/billing.md`). A higher number stays
-saved when the owner stops paying and is capped again. No owner is paying until the billing connection is
-released (planned). `visitor_messages` in `GET /models/agents/{id}/identity` holds the
+saved when the owner stops paying and is capped again. No owner is paying unless billing is
+connected and charging. `visitor_messages` in `GET /models/agents/{id}/identity` holds the
 number that counts `now` and, for the owner and app administrators only, `paying`. Absent means no ceiling. A tier's value is capped by every tier ranked
 above it, like the other owner limits. Administrator-owned agents have no owner ceilings.
 
@@ -79,7 +79,7 @@ owner is neither refused nor counted, whoever caused it. Each call is judged by 
 that moves to an own model is checked and counted again. With a charged chat model, a summary that an
 uncharged model writes is counted but not refused at the limit. Admission looks at the run's first model, after
 it was chosen. Calls to own and Local models, calls on administrators' agents, and every call while
-billing charges nobody count as before; so does every call until the billing connection is released (planned).
+billing charges nobody (it is not set up, or connected but not charging yet) count as before.
 
 ## People at once: a queue, not a refusal (2026-12-14)
 

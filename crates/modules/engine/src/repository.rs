@@ -111,7 +111,7 @@ mod usage_resume_tests {
 }
 
 /// The session flag a settled run leaves: the closing status after a normal finish,
-/// `error` or `stopped` otherwise. Live and approval states return `None`; the session
+/// `waiting` while it waits for its payer's balance, `error` or `stopped` otherwise. Live and approval states return `None`; the session
 /// lists read those from the run itself.
 /// Whether `run` was published with its status (flag and note) still to come.
 pub(crate) fn closing_left_pending(run: &Value) -> bool {
@@ -162,6 +162,8 @@ fn session_flag(run: &Value) -> Option<Value> {
         {
             system("error", json!(UNCERTAIN_NOTE))
         }
+        // It waits for its payer's balance or plan; nothing went wrong.
+        "paused" if crate::balance_wait::waiting(run).is_some() => system("waiting", error()),
         "failed" | "paused" | "rejected" | "unavailable" => system("error", error()),
         // A stop keeps its reason (user interrupt, access change) as the notification.
         "stopped" | "cancelled" => system("stopped", error()),
@@ -196,6 +198,21 @@ mod session_flag_tests {
             "error":"Paused after 3 failed attempts: socket closed"}))
         .unwrap();
         assert!(!paused.to_string().contains("socket closed"));
+        // A run that waits for its payer's balance is no error, until something else is unclear.
+        let mut waits = json!({"id":"r","status":"paused",
+            "error":webagent_models::catalog_switch::READER_TEXT,
+            "balance_wait":{"wait":1,"since":1,"reason":"UsedUp","owner":true}});
+        let flag = session_flag(&waits).unwrap();
+        assert_eq!(
+            (&flag["flag"], &flag["flag_source"], &flag["notification"]),
+            (&json!("waiting"), &json!("system"), &waits["error"])
+        );
+        waits["uncertain"] = json!(true);
+        assert_eq!(session_flag(&waits).unwrap()["flag"], "error");
+        waits["uncertain"] = json!(false);
+        // Continued, then paused for something else before a model answered.
+        waits["balance_wait"]["resumed"] = json!(true);
+        assert_eq!(session_flag(&waits).unwrap()["flag"], "error");
         let stop = session_flag(&json!({"id":"r","status":"stopped",
             "error":"Provider request interrupted"}))
         .unwrap();

@@ -34,10 +34,15 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
         CREATE TABLE IF NOT EXISTS billing_catalog_access(
             user_id TEXT PRIMARY KEY, allowed INTEGER NOT NULL, reason TEXT NOT NULL,
             updated_at INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS billing_purchases_blocked(user_id TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS tier_changes(
             change INTEGER PRIMARY KEY, user_id TEXT NOT NULL, tier TEXT NOT NULL,
             source TEXT NOT NULL, grant_until INTEGER, paid_until INTEGER,
-            since INTEGER NOT NULL);",
+            since INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS billing_applied(
+            reference TEXT PRIMARY KEY, kind TEXT NOT NULL, user_id TEXT NOT NULL,
+            digest TEXT NOT NULL, applied_at INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS billing_applied_at ON billing_applied(applied_at);",
     )
     .execute(pool)
     .await?;
@@ -55,7 +60,7 @@ pub enum CatalogReason {
     UsedUp,
     /// Billing has not answered, or has not read the calls, for too long.
     BillingAway,
-    /// The model is for administrators' agents only. Nothing gives this reason yet.
+    /// The model is for administrators' agents only.
     AdminsOnly,
 }
 
@@ -65,6 +70,24 @@ pub enum State {
     Waiting,
     Charging,
     CheckNeeded,
+}
+
+impl State {
+    /// The state billing calls `name`.
+    #[must_use]
+    pub fn named(name: &str) -> Option<Self> {
+        [Self::Waiting, Self::Charging, Self::CheckNeeded]
+            .into_iter()
+            .find(|state| state.name() == name)
+    }
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Waiting => "waiting",
+            Self::Charging => "charging",
+            Self::CheckNeeded => "check_needed",
+        }
+    }
 }
 
 /// Where the connection to billing stands.
@@ -90,6 +113,8 @@ pub struct Link {
     pub check_needed_at: Option<i64>,
     /// Calls that finished before this count from it ([`Self::clock_start`]).
     pub clock_floor: Option<i64>,
+    /// The last recorded call billing has confirmed.
+    pub read_seq: i64,
 }
 
 /// Billing's own switch for one payer (`billing_catalog_access`).
@@ -103,7 +128,7 @@ pub struct Switch {
 /// The columns [`Link::of`] and [`Switch::of`] read, of `billing_link` as `l` and
 /// `billing_catalog_access` as `b`.
 pub(crate) const COLUMNS: &str = "l.switched_on,l.pause_after,l.first_connected_at,l.state,
-    l.lost_at,l.check_needed_at,l.clock_floor,b.allowed AS switch_allowed,b.reason AS switch_reason";
+    l.lost_at,l.check_needed_at,l.clock_floor,l.read_seq,b.allowed AS switch_allowed,b.reason AS switch_reason";
 
 impl Link {
     pub(crate) fn of(row: &SqliteRow) -> Result<Self> {
@@ -111,16 +136,14 @@ impl Link {
             switched_on: row.try_get::<i64, _>("switched_on")? != 0,
             pause_after: row.try_get("pause_after")?,
             first_connected_at: row.try_get("first_connected_at")?,
-            state: match row.try_get::<Option<&str>, _>("state")? {
-                None => None,
-                Some("waiting") => Some(State::Waiting),
-                Some("charging") => Some(State::Charging),
-                Some("check_needed") => Some(State::CheckNeeded),
-                Some(_) => bail!("Unknown billing state"),
-            },
+            state: row
+                .try_get::<Option<&str>, _>("state")?
+                .map(|name| State::named(name).ok_or_else(|| anyhow!("Unknown billing state")))
+                .transpose()?,
             lost_at: row.try_get("lost_at")?,
             check_needed_at: row.try_get("check_needed_at")?,
             clock_floor: row.try_get("clock_floor")?,
+            read_seq: row.try_get("read_seq")?,
         })
     }
 
@@ -305,6 +328,24 @@ pub(crate) fn owner_catalog(
     }
 }
 
+/// [`owner_catalog`] with the oldest billable call billing has not confirmed. That is one more
+/// read, made only where it can change the answer: calls are charged to the payer and would
+/// start now.
+pub(crate) async fn owner_catalog_now(
+    pool: &SqlitePool,
+    payer: PayerAccount<'_>,
+    link: &Link,
+    switch: Option<Switch>,
+    now: u64,
+) -> Result<OwnerCatalog> {
+    let answer = owner_catalog(payer, link, switch, now, None);
+    if !answer.allowed || !answer.charged {
+        return Ok(answer);
+    }
+    let unconfirmed = webagent_usage::catalog_calls::first_unconfirmed(pool, link.read_seq).await?;
+    Ok(owner_catalog(payer, link, switch, now, unconfirmed))
+}
+
 /// An account's tier as billing hears it, for one moment.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Reported {
@@ -396,7 +437,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         .fetch_one(self.app_pool)
         .await?;
         let (own, paid_until) = account_values(&account);
-        Ok(owner_catalog(
+        owner_catalog_now(
+            self.app_pool,
             PayerAccount {
                 tier_id: &tier_id,
                 tiers: &crate::account_ladder::inherited(&policy, &tier_id),
@@ -409,16 +451,19 @@ impl<C: RecordCodec> Repository<'_, C> {
             &Link::of(&row)?,
             Switch::of(&row)?,
             crate::repository::unix_now(),
-            None,
-        ))
+        )
+        .await
     }
     /// Whether `user` can buy something from billing now. Never says who else can.
     pub async fn can_buy(&self, user: &str) -> Result<bool> {
-        let offers: Option<String> =
-            sqlx::query_scalar("SELECT offers FROM billing_link WHERE id=1")
-                .fetch_one(self.app_pool)
-                .await?;
-        Ok(offered(offers.as_deref(), user))
+        let (offers, blocked): (Option<String>, bool) = sqlx::query_as(
+            "SELECT offers,EXISTS(SELECT 1 FROM billing_purchases_blocked WHERE user_id=?)
+            FROM billing_link WHERE id=1",
+        )
+        .bind(user)
+        .fetch_one(self.app_pool)
+        .await?;
+        Ok(!blocked && offered(offers.as_deref(), user))
     }
 }
 

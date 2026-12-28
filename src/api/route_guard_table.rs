@@ -148,6 +148,7 @@ GET /api/v3/auth/session-policy
 GET /api/v3/auth/sessions
 GET /api/v3/auth/ui-config
 GET /api/v3/billing
+GET /api/v3/billing/rates
 GET /api/v3/browser/consents
 GET /api/v3/browser/devices
 GET /api/v3/browser/sites

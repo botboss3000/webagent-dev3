@@ -50,7 +50,7 @@ Calls to catalog models that are charged to the agent's owner do not count towar
 the person who caused them (`usage_daily`, scope requester; `paid_call` in `usage_ledger.rs`,
 [person-limits.md](person-limits.md#model-calls-a-day)): they add tokens and cost there but no turn.
 The agent's own count includes them. The blocks of one long summary count as one call, left out only
-when charged models wrote all of them. Nothing is charged until the billing connection is released (planned).
+when charged models wrote all of them. Nothing is charged unless billing is connected and charging ([billing.md](billing.md)).
 
 Run status calls are normally made after the run is saved as `completed` and are added to it by a
 second save, so a reader right at the run's end may briefly see a total without them. Every call
@@ -109,7 +109,7 @@ remain on interface version 1 for compatibility; the routes no longer call them.
 ## One record per Model catalog call
 
 Every call to a model of the installation's Model catalog leaves one row in `catalog_calls`
-(`app.db`), so that a later release can bill agent owners for them. Calls to owners' own models
+(`app.db`), from which a connected billing program charges for them ([billing.md](billing.md)). Calls to owners' own models
 and to self-hosted Local models leave none. The numbers above come from runs and are not made from
 this table: `usage_turns` holds what a run used, this table holds single calls, also of work that
 belongs to no run (chat names, picture requests, safety checks, files read for an upload).
@@ -119,13 +119,13 @@ A row holds ids, counts and times, never text, a chat or a run:
 | Column | Meaning |
 | --- | --- |
 | `seq`, `call_id` | Order of writing, and the call's own random id |
-| `owner_id`, `agent_id`, `requester_id` | The agent's owner (who pays), the agent, and who caused the call |
+| `owner_id`, `agent_id`, `requester_id` | Who pays (the agent's owner; on the built-in Designer the person it works for, [billing.md](billing.md#who-pays)), the agent, and who caused the call |
 | `entry_id`, `model` | The catalog's own id of the model, and the provider's name for it |
 | `kind` | `reply`, `summary`, `status`, `naming`, `safety_check`, `decision`, `helper`, `image`; `other` is the call that keeps a chat's cache warm |
 | `input`, `cached_input`, `cache_write`, `output` | Tokens; input includes both cache counts |
 | `estimated`, `cost_micros` | Whether a count is estimated, and the cost when the provider names one |
 | `outcome` | `completed`, `stopped` or `failed` |
-| `billable` | Always 0 for now. Planned: whether billing is on for the owner |
+| `billable` | Whether billing charged when the call was allowed ([billing.md](billing.md#three-cases)); always 0 without billing. From the same access answer as `owner_id` |
 | `started_at`, `finished_at` | Unix seconds |
 
 - **Outcome:** `completed` only when the call returned a usable answer. `stopped` when a person's
@@ -143,8 +143,8 @@ A row holds ids, counts and times, never text, a chat or a run:
   `Recorder`, which writes it a moment later
   ([capacity.md](capacity.md#the-writer-of-catalog-calls)). A catalog call in a process without a
   recorder is refused before it is sent.
-- **Kept for:** 35 days while nobody reads the table. Planned (billing): rows stay until billing
-  confirmed them and for 7 days after that, read through `page`. The newest row always stays, so
+- **Kept for:** 35 days while billing is off ([billing.md](billing.md#three-cases)). While it is on,
+  until billing confirmed them, and at least 7 days; billing reads them through `page`. The newest row always stays, so
   `seq` never starts again; `catalog_feed` holds a random name of this list, which shows a reader
   that the database was replaced.
 - **Can be missing:** the calls of a process that was killed, or that were still going when a

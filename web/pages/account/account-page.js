@@ -46,9 +46,9 @@ const ROWS = {
   plan: { icon: 'gauge', title: 'Plan', watch: /^\/billing/,
     state: async (read, me) => {
       if (me.role === 'guest') return 'Guest';
-      const { plan, billing } = await loadOwnPlan(read), sum = billing?.configured ? billing.summary?.summary : null;
+      const { plan, billing } = await loadOwnPlan(read), sum = billing?.configured ? billing.summary : null;
       const name = plan.name || plan.tier;
-      return sum?.allowance_cents != null ? `${name}, ${dollars(sum.allowance_used_cents || 0)} of ${dollars(sum.allowance_cents)}` : name;
+      return sum?.allowance_cents > 0 ? `${name}, ${dollars(sum.allowance_used_cents)} of ${dollars(sum.allowance_cents)}` : name;
     },
     mount: async (host, page) => {
       // The server gives a guest no plan to read.
@@ -128,7 +128,7 @@ export function mountAccount(mount) {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) {
       const error = Error(data.error || data.message || 'Request failed (' + response.status + ')');
-      error.status = response.status;
+      Object.assign(error, { status: response.status, data });
       // The tenth wrong password or code ended this sign-in: leave the page signed out.
       if (response.status === 401 && data.error === SIGNED_OUT) signal('v3-account-signed-out', { message: data.error });
       throw error;

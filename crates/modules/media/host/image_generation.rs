@@ -11,6 +11,7 @@ use serde_json::{json, Value};
 use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
 use webagent_media::image;
+use webagent_models::catalog_switch::neutral;
 
 use crate::api::designer::PaidPicture;
 use crate::store::StoreRootExt;
@@ -108,11 +109,11 @@ async fn entered(
         Err(ApiError(StatusCode::CONFLICT, _)) if api::designer::is_hidden(app, sid).await? => {
             return Ok(image::not_sent(NO_MODEL_HERE));
         }
-        Err(error) => return Ok(image::not_sent(&error.1.to_string())),
+        Err(error) => return Ok(image::not_sent(neutral(&error.1))),
     };
     let (selection, tokens) = match api::media_lane::lane_selection(app, &lane).await {
         Ok(selected) => selected,
-        Err(error) => return Ok(image::not_sent(&error.1.to_string())),
+        Err(error) => return Ok(image::not_sent(neutral(&error.1))),
     };
     if !webagent_models::transport::image_transport(selection.provider) {
         return Ok(image::not_sent(
@@ -133,7 +134,7 @@ async fn entered(
     .await?;
     let (current, _) = api::media_lane::lane_selection(app, &lane)
         .await
-        .map_err(|e| anyhow!(e.1))?;
+        .map_err(|e| anyhow!("{}", neutral(&e.1)))?;
     if current != selection {
         return Err(anyhow!("Image model authority changed"));
     }

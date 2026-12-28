@@ -21,6 +21,7 @@ use webagent_context_contracts::context_compaction::Config as CompactionConfig;
 use webagent_files::uploads::AttachmentLimits;
 use webagent_host_core::StoreCore;
 use webagent_models::account_catalog::PlatformPin;
+use webagent_models::catalog_switch::neutral;
 use webagent_models::decision::Decide;
 use webagent_models::model_selection::{Catalog, ModelRole, SelectionPlan};
 use webagent_models::provider::ProviderId;
@@ -226,7 +227,7 @@ impl NativeHost for Host<'_> {
         Box::pin(async move {
             api::media_lane::lane_run(self.0, sid, role)
                 .await
-                .map_err(|e| anyhow!(e.1))
+                .map_err(|e| anyhow!("{}", neutral(&e.1)))
         })
     }
     fn media_answer<'a>(
@@ -238,7 +239,7 @@ impl NativeHost for Host<'_> {
         Box::pin(async move {
             api::media_lane::lane_answer(self.0, lane, input, instructions)
                 .await
-                .map_err(|e| anyhow!(e.1))
+                .map_err(|e| anyhow!("{}", neutral(&e.1)))
         })
     }
     fn session_agent_id<'a>(&'a self, sid: &'a str) -> Pending<'a, Result<String>> {

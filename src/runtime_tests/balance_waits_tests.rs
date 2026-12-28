@@ -1,6 +1,6 @@
 //! A run waits while its payer's catalog models are refused and goes on by itself once
-//! (docs/model-assignment.md, "The owner's catalog switch"). The billing cases write the
-//! connection's tables, which nothing else fills yet.
+//! (docs/model-assignment.md, "The owner's catalog switch"). Most billing cases
+//! write the connection's tables; one is told by a pretend billing program.
 use super::*;
 use crate::store::shared_chat::{PersonChange, SharedSessionStoreExt};
 use webagent_access::chat_people;
@@ -95,6 +95,9 @@ async fn a_waiting_run_goes_on_once_when_the_switch_is_on_again() {
     assert_eq!(run["balance_wait"]["reason"], "NotIncluded");
     assert_eq!(run["balance_wait"]["owner"], true);
     assert_eq!(w.listed().await, [1]);
+    // The chat list names it like other waiting chats, not as an error.
+    let session = w.mine.store.get(&key("session", &w.sid)).await.unwrap();
+    assert_eq!(session.unwrap()["flag"], "waiting");
     let notice = w.notice_row(&w.owner).await;
     assert_eq!(notice["waits"], true);
     assert_eq!(notice["resumable"], true);
@@ -681,5 +684,176 @@ async fn a_tool_result_never_holds_the_payers_reason() {
         let refused = call(mine, &sid, &id, "calls", &pending, name, &args, cancel).await;
         assert_eq!(refused.unwrap_err().to_string(), READER_TEXT, "{name}");
     }
+    w.server.abort();
+}
+
+/// Tools that ask a model of their own through a media lane answer with the neutral sentence too,
+/// while the same person's own request to a media lane is told the reason.
+#[tokio::test]
+async fn a_media_lane_tool_result_never_holds_the_payers_reason() {
+    use crate::api::media_lane::{lane_answer, lane_run};
+    use crate::model_selection::ModelRole;
+    use crate::tools::native::{orchestration, Call};
+    let w = waiting().await;
+    let mine = &w.mine;
+    w.billing(Ok(())).await;
+    let (ability, name) = ("agent_management", "run_optimizer");
+    crate::personal_reach_moved_tests::allow(&w.app, &w.agent, ability, &[name]).await;
+    // A new agent starts with this tool off; its owner switches it on.
+    let store = mine.store.for_agent(&w.agent).await.unwrap();
+    let mut abilities = store.agent_abilities().await.unwrap();
+    abilities["tool_modes"][name] = json!("loaded");
+    let revision = abilities["revision"].as_u64().unwrap();
+    let saved = store.save_agent_abilities(&abilities, revision).await;
+    saved.unwrap();
+    // Scout has no decision model, so it asks the Helper: the catalog model.
+    let mut catalog = w.app.store.model_catalog_of(&w.owner).await.unwrap();
+    let models = catalog.agent_models.get_mut(&w.agent).unwrap();
+    let standard = models.roles[&ModelRole::Standard].clone();
+    models.roles.insert(ModelRole::Helper, standard);
+    let revision = catalog.revision;
+    let saved = w.app.store.save_model_catalog(&catalog, revision).await;
+    saved.unwrap();
+
+    let sid = chat(mine, &w.agent).await;
+    let state = json!({"revision":1,"active":["base",ability],"suppressed":[]});
+    let active = key("session_ability_state", &sid);
+    mine.store.put(&active, &state).await.unwrap();
+    let id = queued(mine, &sid).await;
+    running(mine, &id, "calls").await;
+    let args = json!({"prompt":"Answer the question.","purpose":"Short answers"});
+    let pending = uuid();
+    let mut run = mine.run(&id).await.unwrap();
+    run["loaded_abilities"] = json!(["base", ability]);
+    run["pending"] = json!({"id":pending,"call_id":uuid(),"name":name,"arguments":args,
+        "state":"executing","human_approved":true});
+    mine.save(&mut run).await.unwrap();
+    w.billing_says(Err("used_up")).await;
+
+    let reader = Reader::Payer {
+        can_buy: false,
+        given_plus: false,
+    };
+    let reason = text(CatalogReason::UsedUp, Stage::Refused, reader);
+    let direct = match lane_run(mine, &sid, ModelRole::Standard).await {
+        Ok(lane) => {
+            let input = vec![json!({"role":"user","content":"hello"})];
+            lane_answer(mine, &lane, input, "Answer briefly.")
+                .await
+                .map(|_| ())
+        }
+        Err(error) => Err(error),
+    };
+    assert_eq!(direct.unwrap_err().1, reason);
+
+    let call = Call {
+        sid: &sid,
+        run_id: &id,
+        generation: "calls",
+        pending_id: &pending,
+    };
+    let host = crate::tools::native_host::Host(mine);
+    let refused = orchestration::execute(&host, call, name, &args, CancellationToken::new()).await;
+    assert_eq!(refused.unwrap_err().to_string(), READER_TEXT);
+
+    let output: Vec<String> = (1..=200).map(|line| format!("entry {line}")).collect();
+    let mut content = json!({"status":"success","output":output.join("\n")});
+    let engine = mine.engine();
+    engine
+        .scout(&id, "shell", "refund policy", &mut content)
+        .await;
+    assert_eq!(content["scout"]["picked_by"], "none");
+    let why = content["scout"]["reason"].as_str().unwrap();
+    assert!(why.contains(READER_TEXT), "{why}");
+    assert!(!why.contains(reason), "{why}");
+    w.server.abort();
+}
+
+/// The whole wait as billing causes it: its messages refuse the run, offer credit to the payer
+/// once they are a listed buyer whose buying is not paused, and let the run go on once.
+#[cfg(feature = "server-bins")]
+#[tokio::test]
+async fn billings_own_messages_pause_a_run_and_continue_it_once() {
+    use crate::billing_moved_tests::{pretend::Pretend, World};
+    let w = waiting().await;
+    let guest = reader(&w.app, "waits-reader", &w.agent).await;
+    let root = tempfile::tempdir().unwrap();
+    let mut world = World::over(root, w.app.clone(), w.owner.clone()).await;
+    // The runs read the real clock, so the connection does too.
+    world.hub.set_clock(None);
+    let billing = Pretend::bind(&world.socket());
+    world.start();
+    let mut conn = world.connect(&billing, "charging").await;
+    let store = &w.app.store;
+    store.set_catalog_models(&w.owner, None).await.unwrap();
+    let now = i64::try_from(crate::now()).unwrap();
+    let switch =
+        |allowed, reason| json!({"user":w.owner.clone(),"allowed":allowed,"reason":reason});
+    let sale = |buyers: Vec<&String>| {
+        json!({"test_mode":true,"buyers":buyers,"offers":[{"code":"credit_5","kind":"credit",
+            "label":"$5 credit","renews":false}]})
+    };
+    let summary = |as_of: i64, blocked: bool| {
+        json!({"user":w.owner.clone(),"as_of":as_of,"source":"none","allowance_cents":0,
+            "allowance_used_cents":0,"credit_cents":0,"owed_cents":0,"period_ends":null,
+            "renewal":"none","renewal_at":null,"purchases_blocked":blocked})
+    };
+    let says = |can_buy| {
+        let reader = Reader::Payer {
+            can_buy,
+            given_plus: false,
+        };
+        text(CatalogReason::UsedUp, Stage::Paused, reader)
+    };
+
+    let set = conn
+        .request("set_catalog_access", switch(false, "used_up"))
+        .await;
+    assert_eq!(set["result"], "applied", "{set}");
+    w.approve().await;
+    let run = execute(&w.mine, w.id(), "second").await;
+    assert_eq!(run["status"], "paused", "{}", run["error"]);
+    assert_eq!(run["error"], READER_TEXT);
+    assert_eq!(run["balance_wait"]["reason"], "UsedUp");
+    assert_eq!(w.listed().await, [1]);
+
+    // Who may buy, whether their buying is paused, and whether the payer is offered credit.
+    for (step, (buyers, blocked, offered)) in [
+        (vec![&guest], false, false),
+        (vec![&guest, &w.owner], false, true),
+        (vec![&guest, &w.owner], true, false),
+        (vec![&guest, &w.owner], false, true),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let sold = conn.request("offers", sale(buyers)).await;
+        assert_eq!(sold["ok"], true, "{sold}");
+        let as_of = now + i64::try_from(step).unwrap();
+        let told = conn
+            .request("set_plan_summary", summary(as_of, blocked))
+            .await;
+        assert_eq!(told["ok"], true, "{told}");
+        let notice = w.notice_row(&w.owner).await;
+        assert_eq!(notice["error"], says(offered), "step {step}");
+        assert_eq!(notice["add_credit"] == true, offered, "step {step}");
+        let theirs = w.notice_row(&guest).await;
+        assert_eq!(theirs["error"], READER_TEXT);
+        assert!(theirs.get("add_credit").is_none());
+    }
+
+    assert_eq!(w.pass().await, 0, "still refused");
+    let set = conn
+        .request("set_catalog_access", switch(true, "none"))
+        .await;
+    assert_eq!(set["result"], "applied", "{set}");
+    assert_eq!(w.pass().await, 1);
+    assert_eq!(w.pass().await, 0);
+    let done = execute(&w.mine, w.id(), "third").await;
+    assert_eq!(done["status"], "completed", "{}", done["error"]);
+    assert_eq!(w.pass().await, 0);
+    assert!(w.listed().await.is_empty());
+    // One answer before the wait, one after it, and the approved tool ran once.
+    assert_eq!((w.webhooks().await, w.sent()), (1, 2));
     w.server.abort();
 }

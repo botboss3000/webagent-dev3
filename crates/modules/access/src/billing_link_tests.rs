@@ -1,6 +1,6 @@
 //! Whose balance pays, when catalog models may start, and what billing hears of a tier change.
 use super::*;
-use crate::repository::PaidSource;
+use crate::repository::{unix_now, PaidResult, PaidSource};
 use crate::storage::integration_tests::{Codec, Fixture};
 use crate::{AccountStatus, ADMINISTRATOR_TIER, FREE_TIER};
 use serde_json::json;
@@ -561,6 +561,15 @@ async fn changes(f: &Fixture) -> Vec<Change> {
     .unwrap()
 }
 
+/// Paid Plus until `until`, named `reference`.
+fn plus(until: u64, reference: &str) -> PaidSource {
+    PaidSource {
+        tier: "plus".into(),
+        until,
+        reference: reference.into(),
+    }
+}
+
 async fn newest_change(f: &Fixture) -> i64 {
     sqlx::query_scalar("SELECT newest_change FROM billing_link")
         .fetch_one(&f.app)
@@ -581,13 +590,13 @@ async fn written(f: &Fixture) -> (i64, i64, Value) {
 async fn ended_grants_are_changes_of_their_own_with_their_own_ends_and_only_once() {
     let f = store("free").await;
     set_link(&f, "first_connected_at=1").await;
-    let start = crate::repository::unix_now();
+    let start = unix_now();
     let (first, second) = (start + 1_000, start + 2_000);
     let repo = f.repo();
     repo.update_account_tier("alice", 1, AccountStatus::Active, "max", Some(first))
         .await
         .unwrap();
-    repo.apply_paid_grant("alice", "plus", second, "g1")
+    repo.apply_paid_grant("alice", &plus(second, "g1"), unix_now())
         .await
         .unwrap();
     // The API was down while both ended; nothing else is written for them later.
@@ -627,8 +636,8 @@ async fn a_change_over_an_ended_grant_notes_the_end_first() {
     let f = store("free").await;
     set_link(&f, "first_connected_at=1").await;
     let repo = f.repo();
-    let end = crate::repository::unix_now() + 1_000;
-    repo.apply_paid_grant("alice", "plus", end, "g1")
+    let end = unix_now() + 1_000;
+    repo.apply_paid_grant("alice", &plus(end, "g1"), unix_now())
         .await
         .unwrap();
     let revision = || async {
@@ -661,26 +670,39 @@ async fn a_change_over_an_ended_grant_notes_the_end_first() {
     assert_eq!((row.tier_id.as_str(), row.paid_tier), ("max", None));
     assert_eq!(row.since, u64::try_from(rows[2].6).ok());
     // An ended grant that is named by its reference is ended, not an error.
-    repo.apply_paid_grant("alice", "plus", end, "g2")
+    repo.apply_paid_grant("alice", &plus(end, "g2"), unix_now())
         .await
         .unwrap();
-    assert!(repo.end_paid_grant("alice", "g1").await.unwrap().is_none());
-    assert!(repo.end_paid_grant("alice", "g2").await.unwrap().is_some());
+    for (reference, result, left) in [
+        ("g1", PaidResult::Unchanged, Some("g2")),
+        ("g2", PaidResult::Applied, None),
+        ("g2", PaidResult::Unchanged, None),
+    ] {
+        let ended = repo
+            .end_paid_grant("alice", reference, unix_now())
+            .await
+            .unwrap();
+        assert_eq!((ended.result, ended.tier.as_str()), (result, "max"));
+        assert_eq!(
+            ended.paid.as_ref().map(|paid| paid.reference.as_str()),
+            left
+        );
+    }
 }
 
 #[tokio::test]
 async fn an_unchanged_write_leaves_no_trace_and_the_catalog_setting_is_no_tier_change() {
     let f = store("free").await;
     let repo = f.repo();
-    let end = crate::repository::unix_now() + 1_000;
-    repo.apply_paid_grant("alice", "plus", end, "g1")
+    let end = unix_now() + 1_000;
+    repo.apply_paid_grant("alice", &plus(end, "g1"), unix_now())
         .await
         .unwrap();
     // Never connected: the number rises, no row is kept.
     assert_eq!(newest_change(&f).await, 1);
     assert!(changes(&f).await.is_empty());
     let before = written(&f).await;
-    repo.apply_paid_grant("alice", "plus", end, "g1")
+    repo.apply_paid_grant("alice", &plus(end, "g1"), unix_now())
         .await
         .unwrap();
     repo.set_catalog_models("alice", None).await.unwrap();
@@ -694,7 +716,7 @@ async fn an_unchanged_write_leaves_no_trace_and_the_catalog_setting_is_no_tier_c
     }
     assert_eq!(newest_change(&f).await, 1);
     // The same tier under another reference is stored, but nothing billing hears changed.
-    repo.apply_paid_grant("alice", "plus", end, "g2")
+    repo.apply_paid_grant("alice", &plus(end, "g2"), unix_now())
         .await
         .unwrap();
     assert_eq!(newest_change(&f).await, 1);
@@ -707,8 +729,8 @@ async fn an_unchanged_write_leaves_no_trace_and_the_catalog_setting_is_no_tier_c
 async fn the_tier_index_is_brought_in_line_or_left_alone() {
     let f = store("free").await;
     let repo = f.repo();
-    let end = crate::repository::unix_now() + 1_000;
-    repo.apply_paid_grant("alice", "plus", end, "g1")
+    let end = unix_now() + 1_000;
+    repo.apply_paid_grant("alice", &plus(end, "g1"), unix_now())
         .await
         .unwrap();
     let right = repo.accounts_above_free().await.unwrap();
@@ -773,4 +795,22 @@ async fn starting_again_keeps_what_billing_left() {
         .unwrap();
     assert!(f.repo().can_buy("alice").await.unwrap());
     assert!(!f.repo().can_buy("admin").await.unwrap());
+}
+
+#[tokio::test]
+async fn nobody_buys_while_billing_paused_their_buying() {
+    use crate::billing_store::set_purchases_blocked;
+    let f = store("free").await;
+    sqlx::query("UPDATE billing_link SET offers=?")
+        .bind(json!({"offers":[{"code":"plus"}]}).to_string())
+        .execute(&f.app)
+        .await
+        .unwrap();
+    for blocked in [true, true, false, false] {
+        set_purchases_blocked(&f.app, "alice", blocked)
+            .await
+            .unwrap();
+        assert_eq!(f.repo().can_buy("alice").await.unwrap(), !blocked);
+        assert!(f.repo().can_buy("admin").await.unwrap());
+    }
 }

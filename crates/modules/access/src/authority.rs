@@ -1052,19 +1052,22 @@ impl<C: RecordCodec> Repository<'_, C> {
         };
         let owner_catalog = match payer {
             None => OwnerCatalog::nobody(&link),
-            Some((tier_id, tiers, tier, (own, paid_until))) => billing_link::owner_catalog(
-                billing_link::PayerAccount {
-                    tier_id,
-                    tiers,
-                    tier,
-                    own,
-                    paid_until,
-                },
-                &link,
-                billing_link::Switch::of(&first)?,
-                crate::repository::unix_now(),
-                None,
-            ),
+            Some((tier_id, tiers, tier, (own, paid_until))) => {
+                billing_link::owner_catalog_now(
+                    self.app_pool,
+                    billing_link::PayerAccount {
+                        tier_id,
+                        tiers,
+                        tier,
+                        own,
+                        paid_until,
+                    },
+                    &link,
+                    billing_link::Switch::of(&first)?,
+                    crate::repository::unix_now(),
+                )
+                .await?
+            }
         };
         let member_access = crate::membership::MemberAccess::from_metadata(agent_id, &metadata)?;
         // `agent_membership`'s checks: the identity (valid at the top) and the agent scope

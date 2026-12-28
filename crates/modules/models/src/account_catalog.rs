@@ -867,9 +867,9 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .platform_tokens_pinned(&pin.entry, &pin.credential_generation)
             .await?;
         if covers(&pin.entry.transport) {
-            tokens[crate::transport::meter::FACTS] = json!({"owner":access.agent_owner_id,"agent":access.agent_id,
+            tokens[crate::transport::meter::FACTS] = json!({"owner":access.payer_id,"agent":access.agent_id,
                 "requester":user,"entry_id":pin.entry.id,"model":pin.entry.upstream_model,
-                "billable":false});
+                "billable":access.owner_catalog.billable});
         }
         Ok(tokens)
     }

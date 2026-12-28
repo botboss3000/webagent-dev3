@@ -154,6 +154,9 @@ mod access_test_prelude;
 #[cfg(test)]
 #[path = "access_moved_tests/account_management.rs"]
 mod account_management_moved_tests;
+#[cfg(all(test, unix, feature = "server-bins"))]
+#[path = "access_moved_tests/billing/mod.rs"]
+mod billing_moved_tests;
 #[cfg(test)]
 #[path = "access_moved_tests/owner_dashboard.rs"]
 mod owner_dashboard_moved_tests;

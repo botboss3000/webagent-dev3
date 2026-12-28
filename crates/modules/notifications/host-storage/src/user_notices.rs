@@ -20,6 +20,15 @@ pub trait UserNotices {
         severity: &'a str,
         message: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
+    /// [`Self::add_notice`] for a sender that may repeat itself: a notification that carries the
+    /// same `reference` is already there and stays the only one.
+    fn add_notice_once<'a>(
+        &'a self,
+        reference: &'a str,
+        kind: &'a str,
+        severity: &'a str,
+        message: &'a str,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
     /// Newest notifications first, with the unread count.
     fn notices<'a>(&'a self) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
     /// Mark one notification, or every unread one when `id` is `None`, as read.
@@ -29,6 +38,43 @@ pub trait UserNotices {
     ) -> impl std::future::Future<Output = Result<u64>> + Send + 'a;
 }
 
+/// Adds one notification and drops the old ones; one whose `reference` is stored adds nothing.
+async fn add(
+    store: &StorageStore,
+    reference: Option<&str>,
+    kind: &str,
+    severity: &str,
+    message: &str,
+) -> Result<()> {
+    if !SEVERITIES.contains(&severity) || kind.is_empty() || kind.len() > 64 {
+        bail!("Invalid notification");
+    }
+    let message: String = message.chars().take(MAX_MESSAGE_CHARS).collect();
+    let now = webagent_host_core::now() as i64;
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "INSERT INTO user_notices(kind,severity,body,created_at,reference) VALUES(?,?,?,?,?)
+        ON CONFLICT(reference) WHERE reference IS NOT NULL DO NOTHING",
+    )
+    .bind(kind)
+    .bind(severity)
+    .bind(store.encode_user_record(&json!({"message": message}))?)
+    .bind(now)
+    .bind(reference)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM user_notices WHERE created_at<? OR id NOT IN
+             (SELECT id FROM user_notices ORDER BY id DESC LIMIT ?)",
+    )
+    .bind(now - KEEP_SECONDS)
+    .bind(KEEP_ROWS)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 impl UserNotices for StorageStore {
     fn add_notice<'a>(
         &'a self,
@@ -36,31 +82,16 @@ impl UserNotices for StorageStore {
         severity: &'a str,
         message: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
-        webagent_boundary::future(async move {
-            if !SEVERITIES.contains(&severity) || kind.is_empty() || kind.len() > 64 {
-                bail!("Invalid notification");
-            }
-            let message: String = message.chars().take(MAX_MESSAGE_CHARS).collect();
-            let now = webagent_host_core::now() as i64;
-            let mut tx = self.pool.begin_with("BEGIN IMMEDIATE").await?;
-            sqlx::query("INSERT INTO user_notices(kind,severity,body,created_at) VALUES(?,?,?,?)")
-                .bind(kind)
-                .bind(severity)
-                .bind(self.encode_user_record(&json!({"message": message}))?)
-                .bind(now)
-                .execute(&mut *tx)
-                .await?;
-            sqlx::query(
-                "DELETE FROM user_notices WHERE created_at<? OR id NOT IN
-             (SELECT id FROM user_notices ORDER BY id DESC LIMIT ?)",
-            )
-            .bind(now - KEEP_SECONDS)
-            .bind(KEEP_ROWS)
-            .execute(&mut *tx)
-            .await?;
-            tx.commit().await?;
-            Ok(())
-        })
+        webagent_boundary::future(add(self, None, kind, severity, message))
+    }
+    fn add_notice_once<'a>(
+        &'a self,
+        reference: &'a str,
+        kind: &'a str,
+        severity: &'a str,
+        message: &'a str,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        webagent_boundary::future(add(self, Some(reference), kind, severity, message))
     }
     fn notices<'a>(&'a self) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         webagent_boundary::future(async move {

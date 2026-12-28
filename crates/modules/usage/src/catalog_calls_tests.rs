@@ -388,6 +388,25 @@ async fn a_locked_database_is_tried_again_without_duplicates() {
     assert_eq!(calls(&pool).await, ["c_1", "c_2"]);
 }
 
+/// A batch comes again when nobody knows whether it was committed.
+#[tokio::test]
+async fn a_repeated_batch_leaves_no_gap_in_the_numbers() {
+    let (_dir, pool) = database(20).await;
+    let mut db = pool.acquire().await.unwrap();
+    insert(&mut db, &[row("c_a")]).await.unwrap();
+    insert(&mut db, &[row("c_a"), row("c_b")]).await.unwrap();
+    insert(&mut db, &[row("c_a"), row("c_b"), row("c_c")])
+        .await
+        .unwrap();
+    let numbers: Vec<(i64, String)> =
+        sqlx::query_as("SELECT seq,call_id FROM catalog_calls ORDER BY seq")
+            .fetch_all(&mut *db)
+            .await
+            .unwrap();
+    let wanted = [(1, "c_a"), (2, "c_b"), (3, "c_c")].map(|(seq, id)| (seq, id.to_owned()));
+    assert_eq!(numbers, wanted);
+}
+
 #[tokio::test]
 async fn rows_left_at_the_limit_and_past_a_full_queue_are_counted() {
     let (_dir, pool) = database(20).await;
@@ -513,4 +532,29 @@ async fn the_writer_cleans_at_its_start() {
     .await
     .unwrap();
     assert_eq!(calls(&pool).await, ["c_2499"]);
+}
+
+/// What the billing connection asks besides pages: the list's name, one position, and since when
+/// calls wait.
+#[tokio::test]
+async fn positions_and_waiting_calls_are_found() {
+    let (_dir, pool) = database(1_000).await;
+    let (name, newest) = feed(&pool).await.unwrap();
+    assert_eq!((name.len(), newest), (32, 0));
+    assert_eq!(first_unread(&pool, 0).await.unwrap(), None);
+    let mut free = row("c_1");
+    free.billable = false;
+    free.finished_at = 100;
+    let mut charged = row("c_2");
+    charged.finished_at = 200;
+    let mut db = pool.acquire().await.unwrap();
+    insert(&mut db, &[free, charged]).await.unwrap();
+    drop(db);
+    assert_eq!(feed(&pool).await.unwrap(), (name, 2));
+    assert!(is_at(&pool, 1, "c_1").await.unwrap());
+    assert!(!is_at(&pool, 1, "c_2").await.unwrap());
+    assert!(!is_at(&pool, 3, "c_3").await.unwrap());
+    assert_eq!(first_unread(&pool, 0).await.unwrap(), Some(100));
+    assert_eq!(first_unconfirmed(&pool, 0).await.unwrap(), Some(200));
+    assert_eq!(first_unconfirmed(&pool, 2).await.unwrap(), None);
 }

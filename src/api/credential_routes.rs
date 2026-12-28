@@ -183,6 +183,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/access/accounts/{id}/catalog-models"),
     none("/api/v3/billing"),
     none("/api/v3/billing/link"),
+    none("/api/v3/billing/rates"),
     // The agent owner's Dashboard and the Plan panel's tier: people only.
     none("/api/v3/agents/{id}/dashboard"),
     none("/api/v3/plan"),

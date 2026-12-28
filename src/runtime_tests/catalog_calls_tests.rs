@@ -126,7 +126,11 @@ async fn serve(app: &mut App, script: &Arc<Script>) -> tokio::task::JoinHandle<(
 
 /// Publishes three catalog models (chat, decisions and pictures), adds them to `owner`'s `agent`
 /// and gives them every role. Returns the agent's own id of each.
-async fn catalog_models(app: &App, owner: &str, agent: &str) -> BTreeMap<&'static str, String> {
+pub(crate) async fn catalog_models(
+    app: &App,
+    owner: &str,
+    agent: &str,
+) -> BTreeMap<&'static str, String> {
     let entry = |id: &str, transport, capability: &str| Entry {
         id: id.into(),
         display_name: id.into(),
@@ -422,6 +426,29 @@ async fn a_members_calls_are_recorded_for_the_agents_owner() {
         assert_eq!(rows.len(), before + 1, "{role:?}");
         let row = rows.last().unwrap();
         assert_eq!((row.kind, row.outcome), (kind, Outcome::Completed));
+        assert_eq!((&row.owner, &row.requester), (&d.owner, &d.guest));
+    }
+
+    // While billing is connected and charges, each call is marked for it, and still belongs to the
+    // agent's owner. Switched off again, it is not.
+    for (on, state) in [(1, "charging"), (1, "waiting"), (0, "charging")] {
+        sqlx::query(
+            "UPDATE billing_link SET switched_on=?,first_connected_at=1,state=? WHERE id=1",
+        )
+        .bind(on)
+        .bind(state)
+        .execute(&d.app.store.app_pool)
+        .await
+        .unwrap();
+        let lane = engine.lane_run(&sid, ModelRole::Standard).await.unwrap();
+        let input = vec![json!({"role":"user","content":"hello"})];
+        engine
+            .lane_answer(&lane, input, "Answer briefly.")
+            .await
+            .unwrap();
+        let rows = d.rows();
+        let row = rows.last().unwrap();
+        assert_eq!(row.billable, on == 1 && state == "charging", "{on} {state}");
         assert_eq!((&row.owner, &row.requester), (&d.owner, &d.guest));
     }
 

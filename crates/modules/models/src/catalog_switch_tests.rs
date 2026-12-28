@@ -751,11 +751,22 @@ async fn a_member_never_reaches_the_designer_owners_own_model_once_billing_charg
         async move { runtime.tokens_for(&selection, &run, access).await }
     };
 
+    // A catalog call is recorded for whoever pays, who here is the member and not the owner.
+    let recorded = |tokens: &Value| {
+        let facts = &tokens[crate::transport::meter::FACTS];
+        (
+            facts["owner"].clone(),
+            facts["requester"].clone(),
+            facts["billable"].clone(),
+        )
+    };
     // Billing charges nobody: the owner's own model answers a member, first or as the backup.
     let before = pinned(CLOUD, "alice").await.unwrap();
     assert_eq!(entries(&before), [CLOUD, OWN]);
     for index in [0, 1] {
-        assert!(call(&before, index, "alice").await.is_ok(), "{index}");
+        let tokens = call(&before, index, "alice").await.unwrap();
+        let expected = (json!("alice"), json!("alice"), json!(false));
+        assert!(index == 1 || recorded(&tokens) == expected);
     }
     let own_before = pinned(OWN, "alice").await.unwrap();
 
@@ -768,7 +779,14 @@ async fn a_member_never_reaches_the_designer_owners_own_model_once_billing_charg
     .unwrap();
     // Her balance pays the catalog model. The backup is refused, also in the plan pinned before.
     assert_eq!(entries(&pinned(CLOUD, "alice").await.unwrap()), [CLOUD]);
-    assert!(call(&before, 0, "alice").await.is_ok());
+    assert_eq!(
+        recorded(&call(&before, 0, "alice").await.unwrap()),
+        (json!("alice"), json!("alice"), json!(true))
+    );
+    assert_eq!(
+        recorded(&call(&before, 0, "admin").await.unwrap()).0,
+        "admin"
+    );
     let error = call(&before, 1, "alice").await.unwrap_err();
     // She pays, and no credit opens a model its owner connected, so nothing waits for one.
     let blocked = CatalogBlocked::in_error(&error).unwrap();

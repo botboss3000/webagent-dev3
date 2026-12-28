@@ -4,7 +4,7 @@
 //! Counts live in process memory per event kind; only a raised alert is written.
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use sqlx::{Row, SqlitePool};
+use sqlx::{Row, SqliteConnection, SqlitePool};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Mutex, OnceLock};
 
@@ -426,6 +426,27 @@ pub async fn record(pool: &SqlitePool, alert: &Raised, now: i64) -> Result<()> {
     .bind(i64::from(alert.count))
     .bind(now)
     .execute(pool)
+    .await?;
+    Ok(())
+}
+
+/// Store one alert that has its own sentence (billing's), which no rule of the live file counts,
+/// on the caller's connection, so it can be part of a transaction.
+pub async fn insert(
+    db: &mut SqliteConnection,
+    kind: &str,
+    severity: &str,
+    message: &str,
+    now: i64,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO admin_alerts(kind,severity,message,count,created_at) VALUES(?,?,?,1,?)",
+    )
+    .bind(kind)
+    .bind(severity)
+    .bind(message)
+    .bind(now)
+    .execute(db)
     .await?;
     Ok(())
 }

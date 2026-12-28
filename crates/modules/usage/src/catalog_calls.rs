@@ -6,7 +6,7 @@ use anyhow::Result;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::sqlite::SqliteConnectOptions;
-use sqlx::{Connection, Row as _, SqliteConnection, SqlitePool};
+use sqlx::{Connection, Row as _, SqliteConnection, SqliteExecutor, SqlitePool};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::pin::Pin;
@@ -50,7 +50,9 @@ const KINDS: [&str; 9] = [
     "other",
 ];
 
-/// Who pays for a call and what it was made for, as attached to the catalog's key.
+/// Who pays for a call and what it was made for, as attached to the catalog's key. `owner` is the
+/// payer (`LiveAccess::payer_id`): the agent's owner, and on the built-in Designer the person it
+/// works for.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Facts {
@@ -467,6 +469,8 @@ fn refused(error: &sqlx::Error) -> bool {
 }
 
 /// Insert `rows` in one transaction; a row already there, after an unclear commit, is skipped.
+/// It is looked for first: `ON CONFLICT DO NOTHING` would use up a `seq`, and billing takes a
+/// missing number for a deleted call.
 async fn insert(db: &mut SqliteConnection, rows: &[Row]) -> Result<(), sqlx::Error> {
     let mut tx = db.begin_with("BEGIN IMMEDIATE").await?;
     for row in rows {
@@ -474,7 +478,8 @@ async fn insert(db: &mut SqliteConnection, rows: &[Row]) -> Result<(), sqlx::Err
             "INSERT INTO catalog_calls(call_id,owner_id,agent_id,requester_id,entry_id,model,kind,
                input,cached_input,cache_write,output,outcome,estimated,cost_micros,billable,
                started_at,finished_at)
-             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(call_id) DO NOTHING",
+             SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17
+             WHERE NOT EXISTS(SELECT 1 FROM catalog_calls WHERE call_id=?1)",
         )
         .bind(&row.call_id)
         .bind(&row.owner)
@@ -579,8 +584,8 @@ pub async fn page(pool: &SqlitePool, after: i64, after_call_id: Option<&str>) ->
         .await?;
     let mut rows: Vec<Value> = Vec::with_capacity(found.len());
     let mut last = after;
-    // The two brackets, and a comma for each row.
-    let mut bytes = 2;
+    // The answer's other fields and the brackets, then each row with its comma.
+    let mut bytes = 200;
     for row in &found {
         let seq: i64 = row.try_get("seq")?;
         let value = json!({
@@ -615,6 +620,49 @@ pub async fn page(pool: &SqlitePool, after: i64, after_call_id: Option<&str>) ->
         more: last < newest_seq,
         newest_seq,
     })
+}
+
+/// The random name of this list of calls, and its newest `seq` (0: no call yet).
+pub async fn feed(pool: &SqlitePool) -> Result<(String, i64)> {
+    Ok(sqlx::query_as(
+        "SELECT feed_id,(SELECT coalesce(max(seq),0) FROM catalog_calls) FROM catalog_feed
+        WHERE id=1",
+    )
+    .fetch_one(pool)
+    .await?)
+}
+
+/// Whether the call at `seq` is still there and is `call_id`.
+pub async fn is_at(db: impl SqliteExecutor<'_>, seq: i64, call_id: &str) -> Result<bool> {
+    Ok(
+        sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM catalog_calls WHERE seq=? AND call_id=?)")
+            .bind(seq)
+            .bind(call_id)
+            .fetch_one(db)
+            .await?,
+    )
+}
+
+/// When the oldest billable call after `confirmed` finished: billing owes an answer since then.
+pub async fn first_unconfirmed(db: impl SqliteExecutor<'_>, confirmed: i64) -> Result<Option<i64>> {
+    Ok(sqlx::query_scalar(
+        "SELECT finished_at FROM catalog_calls WHERE billable=1 AND seq>? ORDER BY seq LIMIT 1",
+    )
+    .bind(confirmed)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// When the oldest call after `confirmed` finished, billable or not.
+pub async fn first_unread(db: impl SqliteExecutor<'_>, confirmed: i64) -> Result<Option<i64>> {
+    Ok(
+        sqlx::query_scalar(
+            "SELECT finished_at FROM catalog_calls WHERE seq>? ORDER BY seq LIMIT 1",
+        )
+        .bind(confirmed)
+        .fetch_optional(db)
+        .await?,
+    )
 }
 
 #[cfg(test)]

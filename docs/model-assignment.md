@@ -210,7 +210,8 @@ retried. Session naming does the same on its own pinned plan; only blank titles 
   changed) is dropped from the plan, as selection drops unusable aliases; only a primary
   that no longer pins fails, with `Model "<name>" is no longer available in the Model
   Catalog`, which message admission returns as its 409 text.
-- A catalog model's key also carries who pays for its calls: the agent's owner, the agent, who asked,
+- A catalog model's key also carries who pays for its calls (the agent's owner; on the
+  built-in Designer the person it works for, [billing.md](billing.md#who-pays)), the agent, who asked,
   the model and what the call is for (`catalog_call`, never sent to a provider). Every such call is
   recorded from it ([model-usage.md](model-usage.md#one-record-per-model-catalog-call)); a key of an
   own or Local model carries nothing. A new kind of call whose role does not say what it is for sets
@@ -314,11 +315,11 @@ agent can't reply right now. Please try again later."
 | --- | --- |
 | `NotIncluded` | Catalog models aren't included in your plan. Connect your own model on the agent's Model page. |
 | `BillingAway` | Catalog models are temporarily unavailable, then: This chat continues by itself. / Press Resume to try again. (after 24 hours) / Please try again later. (a refused message) |
-| `UsedUp`, `NoBalance` | That the usage and credit are used up, or that catalog models need Plus or credit. It offers credit only while it is for sale to this person (`can_buy`) |
+| `UsedUp`, `NoBalance` | That the usage and credit are used up, or that catalog models need Plus or credit. It offers credit only while it is for sale to this person and their buying is not paused (`can_buy`) |
 | `AdminsOnly` | This model isn't available for your account. Choose another model. |
 
-- **Planned** (the billing connection): until it is released every refusal is `NotIncluded`, except on the
-  Designer once billing charges; no installation shows the other sentences or the button.
+- `NoBalance`, `UsedUp`, `BillingAway` and the button need billing connected and charging
+  ([billing.md](billing.md)). Without it every refusal is `NotIncluded`.
 - A run, its notice row, the chat list and every error or log line hold the neutral sentence, since
   everyone in a chat reads them. The payer's sentence is made when they read the chat
   (`refusals` in `crates/modules/chat/host/api/sessions.rs`, `shared_projection::runs_with`), so it changes by itself

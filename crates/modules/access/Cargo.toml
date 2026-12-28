@@ -13,7 +13,9 @@ sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio",
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 webagent-configuration = { path = "../configuration" }
+webagent-usage = { path = "../usage" }
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }
 tempfile = "3"
 aes-gcm = "0.10"
+sha2 = "0.10"

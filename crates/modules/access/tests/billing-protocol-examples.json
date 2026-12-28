@@ -1,0 +1,4955 @@
+{
+ "about": "Examples of billing protocol 2 for the tests of the app and of the billing program. The rules are in billing-protocol.md. All names, ids, prices and addresses are invented. Each request and reply is one line on the wire. \"given\" says what must be true before the request; \"repeat\" is the same request sent a second time. Ids only show the form: a test may use its own as long as \"re\" matches \"id\". In a sequence, \"note\" explains or stands for messages left out, and \"new_connection\" means that the old connection ended there.",
+ "protocol": 2,
+ "written": "2026-12-26",
+ "limits": {
+  "line_bytes": 65536,
+  "page_bytes": 48000,
+  "id_chars": 64,
+  "unanswered_requests": 32,
+  "offers": 8,
+  "buyers": 200,
+  "open_models": 200,
+  "gift_users": 200,
+  "status_list_items": 40,
+  "set_prices_entries": 100,
+  "start_charging_wait_seconds": 60,
+  "usage_ready_repeat_seconds": 60,
+  "pause_after_minutes": 60
+ },
+ "error_codes": {
+  "already_settled": "final",
+  "already_subscribed": "final",
+  "bad_request": "final",
+  "bad_until": "final",
+  "confirm_large_change": "final",
+  "link_refused": "final",
+  "no_allowance_period": "final",
+  "no_billing_account": "final",
+  "not_a_test_buyer": "final",
+  "not_administrator": "final",
+  "not_charging": "final",
+  "not_enough": "final",
+  "not_ready": "temporary",
+  "position_lost": "final",
+  "protocol_mismatch": "final",
+  "purchases_blocked": "final",
+  "reference_conflict": "final",
+  "revision_conflict": "final",
+  "tier_not_grantable": "final",
+  "too_many_requests": "temporary",
+  "unavailable": "temporary",
+  "unknown_held_payment": "final",
+  "unknown_kind": "final",
+  "unknown_offer": "final",
+  "unknown_type": "final",
+  "unknown_user": "final",
+  "unpriced_models": "final"
+ },
+ "notice_kinds": {
+  "allowance_80": {"severity": "info", "text": "You have used 80% of this period's included usage."},
+  "allowance_used_credit": {"severity": "info", "text": "Your included usage is used up; your credit is being used now."},
+  "allowance_used_paused": {"severity": "warning", "text": "Your included usage is used up, and catalog models are paused. Add credit to continue."},
+  "credit_low": {"severity": "info", "text": "Your credit is running low."},
+  "credit_empty": {"severity": "warning", "text": "Your credit is used up, and catalog models are paused."},
+  "renewal_failed": {"severity": "warning", "text": "A payment for your plan failed. Your plan stays active for a short time; update your billing details."},
+  "plus_ended": {"severity": "info", "text": "Your Plus plan has ended; your account is on Free. Your settings are kept."},
+  "paid_plus_ended": {"severity": "info", "text": "Your paid plan has ended. You still have Plus from the administrator."},
+  "payment_held": {"severity": "info", "text": "We received your payment and are checking it."},
+  "payment_refunded": {"severity": "warning", "text": "A payment was refunded; what it bought has been removed."},
+  "payment_disputed": {"severity": "warning", "text": "A payment is disputed; what it bought is on hold."},
+  "dispute_won": {"severity": "info", "text": "A disputed payment was settled; what it bought is back."},
+  "dispute_lost": {
+   "severity": "warning",
+   "text": "A disputed payment was taken back. What you had already used is owed, and buying is paused. Contact the administrator."
+  }
+ },
+ "admin_alert_kinds": {
+  "unpriced_model": {"severity": "warning", "details": ["entry_id", "model"], "text": "A catalog model was used without a price. Nobody was charged."},
+  "estimated_usage": {"severity": "info", "details": ["entry_id", "model", "count"], "text": "A model did not report its usage. These calls were estimated."},
+  "usage_gap": {"severity": "critical", "details": ["count"], "text": "Some recorded calls were deleted before billing read them."},
+  "bad_usage_row": {"severity": "critical", "details": ["count"], "text": "Some recorded calls could not be read by billing. Nobody was charged for them."},
+  "bad_account_entry": {
+   "severity": "warning",
+   "details": ["user", "count"],
+   "text": "The app sent an account entry that billing could not use. The account keeps its last state in billing."
+  },
+  "payment_held": {"severity": "warning", "details": ["held_id", "user"], "text": "A payment needs your decision."},
+  "late_payment": {
+   "severity": "info",
+   "details": ["user"],
+   "text": "A payment was credited late. Plus was given for the rest of the paid period; add credit if that is fair."
+  },
+  "second_plan": {"severity": "warning", "details": ["user"], "text": "An account has a second renewing plan. Cancel one at the payment provider."},
+  "plus_refunded": {"severity": "warning", "details": ["user"], "text": "A Plus payment was fully refunded. Cancel the plan at the payment provider."},
+  "dispute_opened": {"severity": "warning", "details": ["user"], "text": "A payment is disputed."},
+  "inquiry_opened": {"severity": "info", "details": ["user"], "text": "The payment provider asks about a payment. No money was taken."},
+  "dispute_won": {"severity": "info", "details": ["user"], "text": "A dispute was won. What the payment bought is back."},
+  "dispute_lost": {"severity": "warning", "details": ["user"], "text": "A dispute was lost. The spent part is owed and buying is blocked for this account."},
+  "message_refused": {"severity": "warning", "details": ["code", "user"], "text": "The app refused a message from billing."},
+  "check_needed": {
+   "severity": "critical",
+   "details": [],
+   "text": "Billing stopped charging after a restored database. Check the prices, then press Start charging."
+  },
+  "app_too_old": {"severity": "critical", "details": [], "text": "An older app version tried to connect. It records no usage for billing."},
+  "provider_unreachable": {"severity": "warning", "details": [], "text": "The payment provider could not be reached. Payments may arrive late."}
+ },
+ "messages": [
+  {
+   "name": "hello",
+   "type": "hello",
+   "from": "app",
+   "given": "First line of a connection. Both sides remember the same position and prices.",
+   "request": {
+    "v": 2,
+    "id": "a1",
+    "type": "hello",
+    "protocol": 2,
+    "app_version": "25b47e392",
+    "feed_id": "f_5d20b8e4c1a7",
+    "newest_seq": 12347,
+    "newest_change": 41,
+    "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+   },
+   "reply": {
+    "v": 2,
+    "re": "a1",
+    "ok": true,
+    "protocol": 2,
+    "billing_version": "example-build",
+    "billing_id": "b_7f3a9c2e51d0",
+    "state": "charging",
+    "check_reason": null,
+    "charging_since": 1798189200,
+    "test_mode": true,
+    "prices_revision": 4
+   }
+  },
+  {
+   "name": "hello_first_contact",
+   "type": "hello",
+   "from": "app",
+   "given": "First contact of a new installation; no prices saved yet.",
+   "request": {
+    "v": 2,
+    "id": "a2",
+    "type": "hello",
+    "protocol": 2,
+    "app_version": "25b47e392",
+    "feed_id": "f_5d20b8e4c1a7",
+    "newest_seq": 0,
+    "newest_change": 0,
+    "confirmed": null
+   },
+   "reply": {
+    "v": 2,
+    "re": "a2",
+    "ok": true,
+    "protocol": 2,
+    "billing_version": "example-build",
+    "billing_id": "b_7f3a9c2e51d0",
+    "state": "waiting",
+    "check_reason": null,
+    "charging_since": null,
+    "test_mode": true,
+    "prices_revision": 0
+   }
+  },
+  {
+   "name": "owner_tier",
+   "type": "owner_tier",
+   "from": "app",
+   "given": "The account became Plus through a payment.",
+   "request": {
+    "v": 2,
+    "id": "a3",
+    "type": "owner_tier",
+    "change": 40,
+    "user": "u_owner_example",
+    "tier": "plus",
+    "source": "paid",
+    "grant_until": null,
+    "paid_until": 1801126800,
+    "since": 1798275600
+   },
+   "reply": {"v": 2, "re": "a3", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a4",
+     "type": "owner_tier",
+     "change": 40,
+     "user": "u_owner_example",
+     "tier": "plus",
+     "source": "paid",
+     "grant_until": null,
+     "paid_until": 1801126800,
+     "since": 1798275600
+    },
+    "reply": {"v": 2, "re": "a4", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "owner_tier_gift_ended",
+   "type": "owner_tier",
+   "from": "app",
+   "given": "An administrator ended a gift.",
+   "request": {
+    "v": 2,
+    "id": "a5",
+    "type": "owner_tier",
+    "change": 41,
+    "user": "u_gift_example",
+    "tier": "free",
+    "source": "none",
+    "grant_until": null,
+    "paid_until": null,
+    "since": 1798275660
+   },
+   "reply": {"v": 2, "re": "a5", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a6",
+     "type": "owner_tier",
+     "change": 41,
+     "user": "u_gift_example",
+     "tier": "free",
+     "source": "none",
+     "grant_until": null,
+     "paid_until": null,
+     "since": 1798275660
+    },
+    "reply": {"v": 2, "re": "a6", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "owner_tier_stale",
+   "type": "owner_tier",
+   "from": "app",
+   "given": "Billing already holds change 41 for this account.",
+   "request": {
+    "v": 2,
+    "id": "a111",
+    "type": "owner_tier",
+    "change": 39,
+    "user": "u_owner_example",
+    "tier": "free",
+    "source": "none",
+    "grant_until": null,
+    "paid_until": null,
+    "since": 1798275500
+   },
+   "reply": {"v": 2, "re": "a111", "ok": true, "result": "stale"}
+  },
+  {
+   "name": "owner_tier_paid_beside_gift",
+   "type": "owner_tier",
+   "from": "app",
+   "given": "A gifted account also paid.",
+   "request": {
+    "v": 2,
+    "id": "a112",
+    "type": "owner_tier",
+    "change": 42,
+    "user": "u_gift_example",
+    "tier": "plus",
+    "source": "both",
+    "grant_until": null,
+    "paid_until": 1801126800,
+    "since": 1798275600
+   },
+   "reply": {"v": 2, "re": "a112", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "owner_tiers",
+   "type": "owner_tiers",
+   "from": "app",
+   "given": "First of two pages.",
+   "request": {
+    "v": 2,
+    "id": "a7",
+    "type": "owner_tiers",
+    "list_id": "l_1",
+    "page": 1,
+    "as_of": 1798275600,
+    "list_change": 41,
+    "accounts": [
+     {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+     {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+    ],
+    "more": true
+   },
+   "reply": {"v": 2, "re": "a7", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "owner_tiers_last_page",
+   "type": "owner_tiers",
+   "from": "app",
+   "given": "Last page, after the page of the example owner_tiers on the same connection. Accounts billing holds as above Free that were on neither page are Free from as_of. The same page again changes nothing.",
+   "request": {
+    "v": 2,
+    "id": "a8",
+    "type": "owner_tiers",
+    "list_id": "l_1",
+    "page": 2,
+    "as_of": 1798275600,
+    "list_change": 41,
+    "accounts": [{"user": "u_gift_example", "tier": "plus", "source": "grant", "grant_until": null, "paid_until": null, "since": 1797411600}],
+    "more": false
+   },
+   "reply": {"v": 2, "re": "a8", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a118",
+     "type": "owner_tiers",
+     "list_id": "l_1",
+     "page": 2,
+     "as_of": 1798275600,
+     "list_change": 41,
+     "accounts": [{"user": "u_gift_example", "tier": "plus", "source": "grant", "grant_until": null, "paid_until": null, "since": 1797411600}],
+     "more": false
+    },
+    "reply": {"v": 2, "re": "a118", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "owner_tiers_empty",
+   "type": "owner_tiers",
+   "from": "app",
+   "given": "No account is above Free.",
+   "request": {"v": 2, "id": "a9", "type": "owner_tiers", "list_id": "l_2", "page": 1, "as_of": 1798275600, "list_change": 0, "accounts": [], "more": false},
+   "reply": {"v": 2, "re": "a9", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "owner_tiers_bad_entry_skipped",
+   "type": "owner_tiers",
+   "from": "app",
+   "given": "The first entry cannot be used (Plus without a source). It is skipped and raises bad_account_entry; the second is accepted.",
+   "request": {
+    "v": 2,
+    "id": "a113",
+    "type": "owner_tiers",
+    "list_id": "l_4",
+    "page": 1,
+    "as_of": 1798275600,
+    "list_change": 41,
+    "accounts": [
+     {"user": "u_gift_example", "tier": "plus", "source": "none", "grant_until": null, "paid_until": null, "since": null},
+     {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null}
+    ],
+    "more": false
+   },
+   "reply": {"v": 2, "re": "a113", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "usage_ready",
+   "type": "usage_ready",
+   "from": "app",
+   "given": "A call was recorded.",
+   "request": {"v": 2, "id": "a10", "type": "usage_ready", "newest_seq": 12347},
+   "reply": {"v": 2, "re": "a10", "ok": true},
+   "repeat": {"request": {"v": 2, "id": "a11", "type": "usage_ready", "newest_seq": 12347}, "reply": {"v": 2, "re": "a11", "ok": true}}
+  },
+  {
+   "name": "read_usage",
+   "type": "read_usage",
+   "from": "billing",
+   "given": "Two calls after the position 12345. This also confirms every call up to 12345.",
+   "request": {"v": 2, "id": "b1", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"},
+   "reply": {
+    "v": 2,
+    "re": "b1",
+    "ok": true,
+    "rows": [
+     {
+      "seq": 12346,
+      "call_id": "c_3dec843b02245b0c1005929a",
+      "owner": "u_owner_example",
+      "agent": "agent-example",
+      "requester": "u_visitor_example",
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "kind": "reply",
+      "input": 101000,
+      "cached_input": 0,
+      "cache_write": 100000,
+      "output": 500,
+      "outcome": "completed",
+      "estimated": false,
+      "cost_micros": null,
+      "billable": true,
+      "started_at": 1798275580,
+      "finished_at": 1798275595
+     },
+     {
+      "seq": 12347,
+      "call_id": "c_d5bd45688fd1df0e2a46804a",
+      "owner": "u_owner_example",
+      "agent": "agent-example",
+      "requester": "u_visitor_example",
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "kind": "safety_check",
+      "input": 900,
+      "cached_input": 600,
+      "cache_write": 0,
+      "output": 12,
+      "outcome": "stopped",
+      "estimated": true,
+      "cost_micros": 410,
+      "billable": true,
+      "started_at": 1798275596,
+      "finished_at": 1798275598
+     }
+    ],
+    "more": false,
+    "newest_seq": 12347
+   },
+   "repeat": {
+    "request": {"v": 2, "id": "b2", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"},
+    "reply": {
+     "v": 2,
+     "re": "b2",
+     "ok": true,
+     "rows": [
+      {
+       "seq": 12346,
+       "call_id": "c_3dec843b02245b0c1005929a",
+       "owner": "u_owner_example",
+       "agent": "agent-example",
+       "requester": "u_visitor_example",
+       "entry_id": "example_text",
+       "model": "example-text-1",
+       "kind": "reply",
+       "input": 101000,
+       "cached_input": 0,
+       "cache_write": 100000,
+       "output": 500,
+       "outcome": "completed",
+       "estimated": false,
+       "cost_micros": null,
+       "billable": true,
+       "started_at": 1798275580,
+       "finished_at": 1798275595
+      },
+      {
+       "seq": 12347,
+       "call_id": "c_d5bd45688fd1df0e2a46804a",
+       "owner": "u_owner_example",
+       "agent": "agent-example",
+       "requester": "u_visitor_example",
+       "entry_id": "example_text",
+       "model": "example-text-1",
+       "kind": "safety_check",
+       "input": 900,
+       "cached_input": 600,
+       "cache_write": 0,
+       "output": 12,
+       "outcome": "stopped",
+       "estimated": true,
+       "cost_micros": 410,
+       "billable": true,
+       "started_at": 1798275596,
+       "finished_at": 1798275598
+      }
+     ],
+     "more": false,
+     "newest_seq": 12347
+    }
+   }
+  },
+  {
+   "name": "read_usage_nothing_new",
+   "type": "read_usage",
+   "from": "billing",
+   "given": "Nothing new.",
+   "request": {"v": 2, "id": "b3", "type": "read_usage", "after": 12347, "after_call_id": "c_d5bd45688fd1df0e2a46804a"},
+   "reply": {"v": 2, "re": "b3", "ok": true, "rows": [], "more": false, "newest_seq": 12347},
+   "repeat": {
+    "request": {"v": 2, "id": "b4", "type": "read_usage", "after": 12347, "after_call_id": "c_d5bd45688fd1df0e2a46804a"},
+    "reply": {"v": 2, "re": "b4", "ok": true, "rows": [], "more": false, "newest_seq": 12347}
+   }
+  },
+  {
+   "name": "read_usage_from_start",
+   "type": "read_usage",
+   "from": "billing",
+   "given": "From the start; the first page ended before 48,000 bytes were passed.",
+   "request": {"v": 2, "id": "b5", "type": "read_usage", "after": 0, "after_call_id": null},
+   "reply": {
+    "v": 2,
+    "re": "b5",
+    "ok": true,
+    "rows": [
+     {
+      "seq": 1,
+      "call_id": "c_7d1d501157b858f7be4c765f",
+      "owner": "u_owner_example",
+      "agent": "agent-example",
+      "requester": "u_visitor_example",
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "kind": "reply",
+      "input": 101000,
+      "cached_input": 0,
+      "cache_write": 100000,
+      "output": 0,
+      "outcome": "failed",
+      "estimated": false,
+      "cost_micros": null,
+      "billable": false,
+      "started_at": 1798275580,
+      "finished_at": 1798275595
+     }
+    ],
+    "more": true,
+    "newest_seq": 12347
+   }
+  },
+  {
+   "name": "service_status",
+   "type": "service_status",
+   "from": "app",
+   "given": "The Model catalog page is opened.",
+   "request": {"v": 2, "id": "a12", "type": "service_status"},
+   "reply": {
+    "v": 2,
+    "re": "a12",
+    "ok": true,
+    "state": "charging",
+    "check_reason": null,
+    "charging_since": 1798189200,
+    "test_mode": true,
+    "billing_version": "example-build",
+    "prices_revision": 4,
+    "markup_bp": 3000,
+    "position": 12347,
+    "last_read_at": 1798275600,
+    "waiting_messages": 0,
+    "refused_messages_total": 1,
+    "refused_messages": [{"type": "set_catalog_access", "user": "u_gone_example", "error": "unknown_user", "at": 1798275000}],
+    "held_payments_total": 1,
+    "held_payments": [
+     {
+      "held_id": "h_1",
+      "amount_minor": 2000,
+      "currency": "usd",
+      "received_at": 1798272000,
+      "kind": "credit",
+      "user": null,
+      "other_user": null,
+      "needs_credit_cents": false,
+      "payment_ref": "example-payment-1",
+      "method": "Test payments",
+      "reason": "unknown_account"
+     }
+    ],
+    "unpriced_models_total": 1,
+    "unpriced_models": [{"entry_id": "example_large", "model": "example/large:2", "calls": 3, "last_at": 1798274700}],
+    "disputes_total": 1,
+    "disputes": [{"user": "u_owner_example", "amount_cents": 500, "opened_at": 1798268400, "status": "lost", "purchases_blocked": true}],
+    "debts_total": 1,
+    "debts": [{"user": "u_owner_example", "owed_cents": 410, "since": 1798268600}]
+   },
+   "repeat": {
+    "request": {"v": 2, "id": "a13", "type": "service_status"},
+    "reply": {
+     "v": 2,
+     "re": "a13",
+     "ok": true,
+     "state": "charging",
+     "check_reason": null,
+     "charging_since": 1798189200,
+     "test_mode": true,
+     "billing_version": "example-build",
+     "prices_revision": 4,
+     "markup_bp": 3000,
+     "position": 12347,
+     "last_read_at": 1798275600,
+     "waiting_messages": 0,
+     "refused_messages_total": 1,
+     "refused_messages": [{"type": "set_catalog_access", "user": "u_gone_example", "error": "unknown_user", "at": 1798275000}],
+     "held_payments_total": 1,
+     "held_payments": [
+      {
+       "held_id": "h_1",
+       "amount_minor": 2000,
+       "currency": "usd",
+       "received_at": 1798272000,
+       "kind": "credit",
+       "user": null,
+       "other_user": null,
+       "needs_credit_cents": false,
+       "payment_ref": "example-payment-1",
+       "method": "Test payments",
+       "reason": "unknown_account"
+      }
+     ],
+     "unpriced_models_total": 1,
+     "unpriced_models": [{"entry_id": "example_large", "model": "example/large:2", "calls": 3, "last_at": 1798274700}],
+     "disputes_total": 1,
+     "disputes": [{"user": "u_owner_example", "amount_cents": 500, "opened_at": 1798268400, "status": "lost", "purchases_blocked": true}],
+     "debts_total": 1,
+     "debts": [{"user": "u_owner_example", "owed_cents": 410, "since": 1798268600}]
+    }
+   }
+  },
+  {
+   "name": "get_prices",
+   "type": "get_prices",
+   "from": "app",
+   "given": "First page, everything fits.",
+   "request": {"v": 2, "id": "a14", "type": "get_prices", "after": null},
+   "reply": {
+    "v": 2,
+    "re": "a14",
+    "ok": true,
+    "revision": 5,
+    "markup_bp": 3000,
+    "saved_at": 1798275600,
+    "entries": [
+     {
+      "entry_id": "example_large",
+      "model": "example/large:2",
+      "input": 5000000,
+      "cached_input": 500000,
+      "cache_write": null,
+      "output": 25000000,
+      "long_context": {"above_input_tokens": 200000, "input": 10000000, "cached_input": 1000000, "cache_write": null, "output": 37500000},
+      "markup_bp": 2500
+     },
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 15000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "more": false
+   },
+   "repeat": {
+    "request": {"v": 2, "id": "a15", "type": "get_prices", "after": null},
+    "reply": {
+     "v": 2,
+     "re": "a15",
+     "ok": true,
+     "revision": 5,
+     "markup_bp": 3000,
+     "saved_at": 1798275600,
+     "entries": [
+      {
+       "entry_id": "example_large",
+       "model": "example/large:2",
+       "input": 5000000,
+       "cached_input": 500000,
+       "cache_write": null,
+       "output": 25000000,
+       "long_context": {"above_input_tokens": 200000, "input": 10000000, "cached_input": 1000000, "cache_write": null, "output": 37500000},
+       "markup_bp": 2500
+      },
+      {
+       "entry_id": "example_text",
+       "model": "example-text-1",
+       "input": 3000000,
+       "cached_input": 300000,
+       "cache_write": 3750000,
+       "output": 15000000,
+       "long_context": null,
+       "markup_bp": null
+      }
+     ],
+     "more": false
+    }
+   }
+  },
+  {
+   "name": "get_prices_next_page",
+   "type": "get_prices",
+   "from": "app",
+   "given": "Next page after the last pair received.",
+   "request": {"v": 2, "id": "a16", "type": "get_prices", "after": {"entry_id": "example_large", "model": "example/large:2"}},
+   "reply": {
+    "v": 2,
+    "re": "a16",
+    "ok": true,
+    "revision": 5,
+    "markup_bp": 3000,
+    "saved_at": 1798275600,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 15000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "more": false
+   }
+  },
+  {
+   "name": "set_prices",
+   "type": "set_prices",
+   "from": "app",
+   "given": "Revision 4 is current.",
+   "request": {
+    "v": 2,
+    "id": "a17",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 4,
+    "markup_bp": 3000,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 15000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a17", "ok": true, "result": "applied", "revision": 5, "saved_at": 1798275600},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a18",
+     "type": "set_prices",
+     "by": "u_admin_example",
+     "revision": 4,
+     "markup_bp": 3000,
+     "entries": [
+      {
+       "entry_id": "example_text",
+       "model": "example-text-1",
+       "input": 3000000,
+       "cached_input": 300000,
+       "cache_write": 3750000,
+       "output": 15000000,
+       "long_context": null,
+       "markup_bp": null
+      }
+     ],
+     "confirm_large_change": false
+    },
+    "reply": {"v": 2, "re": "a18", "ok": true, "result": "unchanged", "revision": 5, "saved_at": 1798275600}
+   }
+  },
+  {
+   "name": "set_prices_markup_only",
+   "type": "set_prices",
+   "from": "app",
+   "given": "Only the general markup changes.",
+   "request": {
+    "v": 2,
+    "id": "a19",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 5,
+    "markup_bp": 3500,
+    "entries": [],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a19", "ok": true, "result": "applied", "revision": 6, "saved_at": 1798275660}
+  },
+  {
+   "name": "get_rates",
+   "type": "get_rates",
+   "from": "app",
+   "given": "Prices of revision 5 with 30% general markup and 25% for the second pair.",
+   "request": {"v": 2, "id": "a20", "type": "get_rates", "after": null},
+   "reply": {
+    "v": 2,
+    "re": "a20",
+    "ok": true,
+    "prices_revision": 5,
+    "rates": [
+     {
+      "entry_id": "example_large",
+      "model": "example/large:2",
+      "input": 6250000,
+      "cached_input": 625000,
+      "cache_write": 6250000,
+      "output": 31250000,
+      "long_context": {"above_input_tokens": 200000, "input": 12500000, "cached_input": 1250000, "cache_write": 12500000, "output": 46875000}
+     },
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3900000,
+      "cached_input": 390000,
+      "cache_write": 4875000,
+      "output": 19500000,
+      "long_context": null
+     }
+    ],
+    "more": false
+   },
+   "repeat": {
+    "request": {"v": 2, "id": "a21", "type": "get_rates", "after": null},
+    "reply": {
+     "v": 2,
+     "re": "a21",
+     "ok": true,
+     "prices_revision": 5,
+     "rates": [
+      {
+       "entry_id": "example_large",
+       "model": "example/large:2",
+       "input": 6250000,
+       "cached_input": 625000,
+       "cache_write": 6250000,
+       "output": 31250000,
+       "long_context": {"above_input_tokens": 200000, "input": 12500000, "cached_input": 1250000, "cache_write": 12500000, "output": 46875000}
+      },
+      {
+       "entry_id": "example_text",
+       "model": "example-text-1",
+       "input": 3900000,
+       "cached_input": 390000,
+       "cache_write": 4875000,
+       "output": 19500000,
+       "long_context": null
+      }
+     ],
+     "more": false
+    }
+   }
+  },
+  {
+   "name": "start_charging",
+   "type": "start_charging",
+   "from": "app",
+   "given": "State waiting; every open model has a price.",
+   "request": {
+    "v": 2,
+    "id": "a22",
+    "type": "start_charging",
+    "by": "u_admin_example",
+    "prices_revision": 5,
+    "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+   },
+   "reply": {"v": 2, "re": "a22", "ok": true, "result": "applied", "state": "charging", "charging_since": 1798275600},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a23",
+     "type": "start_charging",
+     "by": "u_admin_example",
+     "prices_revision": 5,
+     "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+    },
+    "reply": {"v": 2, "re": "a23", "ok": true, "result": "unchanged", "state": "charging", "charging_since": 1798275600}
+   }
+  },
+  {
+   "name": "set_gift_allowance",
+   "type": "set_gift_allowance",
+   "from": "app",
+   "given": "The person has gifted Plus and $0 a month so far.",
+   "request": {"v": 2, "id": "a24", "type": "set_gift_allowance", "by": "u_admin_example", "user": "u_gift_example", "monthly_cents": 1500},
+   "reply": {"v": 2, "re": "a24", "ok": true, "result": "applied", "monthly_cents": 1500, "gift_active": true},
+   "repeat": {
+    "request": {"v": 2, "id": "a25", "type": "set_gift_allowance", "by": "u_admin_example", "user": "u_gift_example", "monthly_cents": 1500},
+    "reply": {"v": 2, "re": "a25", "ok": true, "result": "unchanged", "monthly_cents": 1500, "gift_active": true}
+   }
+  },
+  {
+   "name": "get_gift_allowances",
+   "type": "get_gift_allowances",
+   "from": "app",
+   "given": "The Users page is opened. The second account never had an amount.",
+   "request": {"v": 2, "id": "a26", "type": "get_gift_allowances", "users": ["u_gift_example", "u_owner_example"]},
+   "reply": {
+    "v": 2,
+    "re": "a26",
+    "ok": true,
+    "allowances": [
+     {"user": "u_gift_example", "monthly_cents": 1500, "used_cents": 120, "month_ends": 1798761600, "gift_active": true},
+     {"user": "u_owner_example", "monthly_cents": 0, "used_cents": 0, "month_ends": 1798761600, "gift_active": false}
+    ]
+   },
+   "repeat": {
+    "request": {"v": 2, "id": "a27", "type": "get_gift_allowances", "users": ["u_gift_example", "u_owner_example"]},
+    "reply": {
+     "v": 2,
+     "re": "a27",
+     "ok": true,
+     "allowances": [
+      {"user": "u_gift_example", "monthly_cents": 1500, "used_cents": 120, "month_ends": 1798761600, "gift_active": true},
+      {"user": "u_owner_example", "monthly_cents": 0, "used_cents": 0, "month_ends": 1798761600, "gift_active": false}
+     ]
+    }
+   }
+  },
+  {
+   "name": "adjust_owner",
+   "type": "adjust_owner",
+   "from": "app",
+   "given": "The owner has $5.00 of credit and owes nothing.",
+   "request": {
+    "v": 2,
+    "id": "a28",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "credit",
+    "amount_cents": -497,
+    "reference": "adj-0001"
+   },
+   "reply": {"v": 2, "re": "a28", "ok": true, "result": "applied", "credit_cents": 3, "allowance_left_cents": 0, "owed_cents": 0},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a29",
+     "type": "adjust_owner",
+     "by": "u_admin_example",
+     "reason": "Bring the test balance down to a few cents",
+     "user": "u_owner_example",
+     "what": "credit",
+     "amount_cents": -497,
+     "reference": "adj-0001"
+    },
+    "reply": {"v": 2, "re": "a29", "ok": true, "result": "duplicate", "credit_cents": 3, "allowance_left_cents": 0, "owed_cents": 0}
+   }
+  },
+  {
+   "name": "settle_held_payment",
+   "type": "settle_held_payment",
+   "from": "app",
+   "given": "The held payment has kind credit and is in US dollars.",
+   "request": {
+    "v": 2,
+    "id": "a30",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Buyer confirmed the account",
+    "held_id": "h_1",
+    "decision": "assign",
+    "user": "u_owner_example"
+   },
+   "reply": {"v": 2, "re": "a30", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a31",
+     "type": "settle_held_payment",
+     "by": "u_admin_example",
+     "reason": "Buyer confirmed the account",
+     "held_id": "h_1",
+     "decision": "assign",
+     "user": "u_owner_example"
+    },
+    "reply": {"v": 2, "re": "a31", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "settle_held_payment_with_amount",
+   "type": "settle_held_payment",
+   "from": "app",
+   "given": "The held payment is in another currency, so the credit is given by hand.",
+   "request": {
+    "v": 2,
+    "id": "a32",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Paid in another currency",
+    "held_id": "h_2",
+    "decision": "assign",
+    "user": "u_owner_example",
+    "credit_cents": 2100
+   },
+   "reply": {"v": 2, "re": "a32", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "settle_held_payment_refunded",
+   "type": "settle_held_payment",
+   "from": "app",
+   "given": "The administrator already gave the money back at the payment provider.",
+   "request": {
+    "v": 2,
+    "id": "a33",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Returned at the payment provider",
+    "held_id": "h_3",
+    "decision": "refunded"
+   },
+   "reply": {"v": 2, "re": "a33", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "a34",
+     "type": "settle_held_payment",
+     "by": "u_admin_example",
+     "reason": "Returned at the payment provider",
+     "held_id": "h_3",
+     "decision": "refunded"
+    },
+    "reply": {"v": 2, "re": "a34", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "clear_purchase_block",
+   "type": "clear_purchase_block",
+   "from": "app",
+   "given": "The account is blocked after a lost dispute.",
+   "request": {"v": 2, "id": "a35", "type": "clear_purchase_block", "by": "u_admin_example", "reason": "Settled with the buyer", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a35", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {"v": 2, "id": "a36", "type": "clear_purchase_block", "by": "u_admin_example", "reason": "Settled with the buyer", "user": "u_owner_example"},
+    "reply": {"v": 2, "re": "a36", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "payment_link",
+   "type": "payment_link",
+   "from": "app",
+   "given": "The signed-in owner presses a buy button.",
+   "request": {"v": 2, "id": "a37", "type": "payment_link", "user": "u_owner_example", "offer": "credit_other"},
+   "reply": {"v": 2, "re": "a37", "ok": true, "url": "https://pay.example.test/session/1", "expires_at": 1798279200}
+  },
+  {
+   "name": "billing_details_link",
+   "type": "billing_details_link",
+   "from": "app",
+   "given": "The owner has bought something before.",
+   "request": {"v": 2, "id": "a38", "type": "billing_details_link", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a38", "ok": true, "url": "https://pay.example.test/details/1", "expires_at": 1798275900}
+  },
+  {
+   "name": "offers",
+   "type": "offers",
+   "from": "billing",
+   "given": "Test mode: only the listed account may buy.",
+   "request": {
+    "v": 2,
+    "id": "b6",
+    "type": "offers",
+    "test_mode": true,
+    "offers": [
+     {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+     {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+     {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+     {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+    ],
+    "buyers": ["u_owner_example"]
+   },
+   "reply": {"v": 2, "re": "b6", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "b7",
+     "type": "offers",
+     "test_mode": true,
+     "offers": [
+      {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+      {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+      {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+      {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+     ],
+     "buyers": ["u_owner_example"]
+    },
+    "reply": {"v": 2, "re": "b7", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "offers_none",
+   "type": "offers",
+   "from": "billing",
+   "given": "State waiting or check_needed: nothing can be bought.",
+   "request": {"v": 2, "id": "b8", "type": "offers", "test_mode": true, "offers": [], "buyers": []},
+   "reply": {"v": 2, "re": "b8", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "offers_one_time_plus",
+   "type": "offers",
+   "from": "billing",
+   "given": "A later one-time payment method, open to everyone. Nothing in the app changes for it.",
+   "request": {
+    "v": 2,
+    "id": "b9",
+    "type": "offers",
+    "test_mode": false,
+    "offers": [{"code": "plus_once", "kind": "plus", "label": "Plus for one month", "renews": false}],
+    "buyers": null
+   },
+   "reply": {"v": 2, "re": "b9", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "set_catalog_access",
+   "type": "set_catalog_access",
+   "from": "billing",
+   "given": "The allowance and credit are used up.",
+   "request": {"v": 2, "id": "b10", "type": "set_catalog_access", "user": "u_owner_example", "allowed": false, "reason": "used_up"},
+   "reply": {"v": 2, "re": "b10", "ok": true, "result": "applied", "allowed": false},
+   "repeat": {
+    "request": {"v": 2, "id": "b11", "type": "set_catalog_access", "user": "u_owner_example", "allowed": false, "reason": "used_up"},
+    "reply": {"v": 2, "re": "b11", "ok": true, "result": "unchanged", "allowed": false}
+   }
+  },
+  {
+   "name": "set_catalog_access_on",
+   "type": "set_catalog_access",
+   "from": "billing",
+   "given": "Credit was bought.",
+   "request": {"v": 2, "id": "b12", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"},
+   "reply": {"v": 2, "re": "b12", "ok": true, "result": "applied", "allowed": true},
+   "repeat": {
+    "request": {"v": 2, "id": "b13", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"},
+    "reply": {"v": 2, "re": "b13", "ok": true, "result": "unchanged", "allowed": true}
+   }
+  },
+  {
+   "name": "set_catalog_access_no_balance",
+   "type": "set_catalog_access",
+   "from": "billing",
+   "given": "Gifted Plus with $0 a month and no credit.",
+   "request": {"v": 2, "id": "b14", "type": "set_catalog_access", "user": "u_gift_example", "allowed": false, "reason": "no_balance"},
+   "reply": {"v": 2, "re": "b14", "ok": true, "result": "applied", "allowed": false}
+  },
+  {
+   "name": "grant_tier",
+   "type": "grant_tier",
+   "from": "billing",
+   "given": "A paid period started. until is the period end plus 48 hours.",
+   "request": {"v": 2, "id": "b15", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b15", "ok": true, "result": "applied", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "b16",
+     "type": "grant_tier",
+     "user": "u_owner_example",
+     "tier": "plus",
+     "until": 1801126800,
+     "reference": "b_7f3a9c2e51d0:grant:17"
+    },
+    "reply": {"v": 2, "re": "b16", "ok": true, "result": "unchanged", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+   }
+  },
+  {
+   "name": "end_grant",
+   "type": "end_grant",
+   "from": "billing",
+   "given": "The current paid grant has this reference and there is no other grant.",
+   "request": {"v": 2, "id": "b17", "type": "end_grant", "user": "u_owner_example", "grant_reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b17", "ok": true, "result": "applied", "tier": "free", "paid_reference": null},
+   "repeat": {
+    "request": {"v": 2, "id": "b18", "type": "end_grant", "user": "u_owner_example", "grant_reference": "b_7f3a9c2e51d0:grant:17"},
+    "reply": {"v": 2, "re": "b18", "ok": true, "result": "unchanged", "tier": "free", "paid_reference": null}
+   }
+  },
+  {
+   "name": "end_grant_older_one_runs",
+   "type": "end_grant",
+   "from": "billing",
+   "given": "Grant 18 never arrived; the app still has grant 17. Billing then ends grant 17.",
+   "request": {"v": 2, "id": "b114", "type": "end_grant", "user": "u_owner_example", "grant_reference": "b_7f3a9c2e51d0:grant:18"},
+   "reply": {"v": 2, "re": "b114", "ok": true, "result": "unchanged", "tier": "plus", "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+  },
+  {
+   "name": "set_plan_summary",
+   "type": "set_plan_summary",
+   "from": "billing",
+   "given": "A paid period with some credit.",
+   "request": {
+    "v": 2,
+    "id": "b19",
+    "type": "set_plan_summary",
+    "user": "u_owner_example",
+    "as_of": 1798275600,
+    "source": "paid",
+    "allowance_cents": 1500,
+    "allowance_used_cents": 421,
+    "credit_cents": 500,
+    "owed_cents": 0,
+    "period_ends": 1800954000,
+    "renewal": "renews",
+    "renewal_at": 1800954000,
+    "purchases_blocked": false
+   },
+   "reply": {"v": 2, "re": "b19", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "b20",
+     "type": "set_plan_summary",
+     "user": "u_owner_example",
+     "as_of": 1798275600,
+     "source": "paid",
+     "allowance_cents": 1500,
+     "allowance_used_cents": 421,
+     "credit_cents": 500,
+     "owed_cents": 0,
+     "period_ends": 1800954000,
+     "renewal": "renews",
+     "renewal_at": 1800954000,
+     "purchases_blocked": false
+    },
+    "reply": {"v": 2, "re": "b20", "ok": true, "result": "unchanged"}
+   }
+  },
+  {
+   "name": "set_plan_summary_stale",
+   "type": "set_plan_summary",
+   "from": "billing",
+   "given": "A newer summary is already stored.",
+   "request": {
+    "v": 2,
+    "id": "b21",
+    "type": "set_plan_summary",
+    "user": "u_owner_example",
+    "as_of": 1798275540,
+    "source": "paid",
+    "allowance_cents": 1500,
+    "allowance_used_cents": 421,
+    "credit_cents": 700,
+    "owed_cents": 0,
+    "period_ends": 1800954000,
+    "renewal": "renews",
+    "renewal_at": 1800954000,
+    "purchases_blocked": false
+   },
+   "reply": {"v": 2, "re": "b21", "ok": true, "result": "stale"}
+  },
+  {
+   "name": "set_plan_summary_owes",
+   "type": "set_plan_summary",
+   "from": "billing",
+   "given": "A Free owner who owes money after a lost dispute.",
+   "request": {
+    "v": 2,
+    "id": "b22",
+    "type": "set_plan_summary",
+    "user": "u_owner_example",
+    "as_of": 1798275660,
+    "source": "none",
+    "allowance_cents": 0,
+    "allowance_used_cents": 0,
+    "credit_cents": 0,
+    "owed_cents": 410,
+    "period_ends": null,
+    "renewal": "none",
+    "renewal_at": null,
+    "purchases_blocked": true
+   },
+   "reply": {"v": 2, "re": "b22", "ok": true, "result": "applied"}
+  },
+  {
+   "name": "add_notice",
+   "type": "add_notice",
+   "from": "billing",
+   "given": "The allowance ended and credit is left.",
+   "request": {
+    "v": 2,
+    "id": "b23",
+    "type": "add_notice",
+    "user": "u_owner_example",
+    "kind": "allowance_used_credit",
+    "severity": "info",
+    "reference": "b_7f3a9c2e51d0:notice:88"
+   },
+   "reply": {"v": 2, "re": "b23", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "b24",
+     "type": "add_notice",
+     "user": "u_owner_example",
+     "kind": "allowance_used_credit",
+     "severity": "info",
+     "reference": "b_7f3a9c2e51d0:notice:88"
+    },
+    "reply": {"v": 2, "re": "b24", "ok": true, "result": "duplicate"}
+   }
+  },
+  {
+   "name": "add_admin_alert",
+   "type": "add_admin_alert",
+   "from": "billing",
+   "given": "A call used a pair without a price.",
+   "request": {
+    "v": 2,
+    "id": "b25",
+    "type": "add_admin_alert",
+    "kind": "unpriced_model",
+    "severity": "warning",
+    "reference": "b_7f3a9c2e51d0:unpriced_model:5d1f0c7e9a42:20813",
+    "user": null,
+    "entry_id": "example_large",
+    "model": "example/large:2",
+    "held_id": null,
+    "count": null,
+    "code": null
+   },
+   "reply": {"v": 2, "re": "b25", "ok": true, "result": "applied"},
+   "repeat": {
+    "request": {
+     "v": 2,
+     "id": "b26",
+     "type": "add_admin_alert",
+     "kind": "unpriced_model",
+     "severity": "warning",
+     "reference": "b_7f3a9c2e51d0:unpriced_model:5d1f0c7e9a42:20813",
+     "user": null,
+     "entry_id": "example_large",
+     "model": "example/large:2",
+     "held_id": null,
+     "count": null,
+     "code": null
+    },
+    "reply": {"v": 2, "re": "b26", "ok": true, "result": "duplicate"}
+   }
+  }
+ ],
+ "errors": [
+  {
+   "name": "hello:bad_request",
+   "type": "hello",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "a39",
+    "type": "hello",
+    "protocol": 2,
+    "app_version": "25b47e392",
+    "feed_id": "bad id",
+    "newest_seq": 12347,
+    "newest_change": 41,
+    "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+   },
+   "reply": {"v": 2, "re": "a39", "ok": false, "error": "bad_request", "field": "feed_id"}
+  },
+  {
+   "name": "hello:unavailable",
+   "type": "hello",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "a40",
+    "type": "hello",
+    "protocol": 2,
+    "app_version": "25b47e392",
+    "feed_id": "f_5d20b8e4c1a7",
+    "newest_seq": 12347,
+    "newest_change": 41,
+    "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+   },
+   "reply": {"v": 2, "re": "a40", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "owner_tier:bad_request",
+   "type": "owner_tier",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "a41",
+    "type": "owner_tier",
+    "change": 40,
+    "user": "u_owner_example",
+    "tier": "plus",
+    "source": "gift",
+    "grant_until": null,
+    "paid_until": 1801126800,
+    "since": 1798275600
+   },
+   "reply": {"v": 2, "re": "a41", "ok": false, "error": "bad_request", "field": "source"}
+  },
+  {
+   "name": "owner_tier:unavailable",
+   "type": "owner_tier",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "a42",
+    "type": "owner_tier",
+    "change": 40,
+    "user": "u_owner_example",
+    "tier": "plus",
+    "source": "paid",
+    "grant_until": null,
+    "paid_until": 1801126800,
+    "since": 1798275600
+   },
+   "reply": {"v": 2, "re": "a42", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "owner_tiers:bad_request",
+   "type": "owner_tiers",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a43", "type": "owner_tiers", "list_id": "l_3", "page": 1, "as_of": 1798275600, "list_change": 41, "accounts": null, "more": false},
+   "reply": {"v": 2, "re": "a43", "ok": false, "error": "bad_request", "field": "accounts"}
+  },
+  {
+   "name": "owner_tiers:bad_request_page_missing",
+   "type": "owner_tiers",
+   "error": "bad_request",
+   "from": "app",
+   "given": "The last page of a list whose first page did not arrive on this connection.",
+   "request": {"v": 2, "id": "a119", "type": "owner_tiers", "list_id": "l_5", "page": 2, "as_of": 1798275600, "list_change": 41, "accounts": [], "more": false},
+   "reply": {"v": 2, "re": "a119", "ok": false, "error": "bad_request", "field": "page"}
+  },
+  {
+   "name": "owner_tiers:unavailable",
+   "type": "owner_tiers",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a44", "type": "owner_tiers", "list_id": "l_3", "page": 1, "as_of": 1798275600, "list_change": 0, "accounts": [], "more": false},
+   "reply": {"v": 2, "re": "a44", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "usage_ready:bad_request",
+   "type": "usage_ready",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a45", "type": "usage_ready", "newest_seq": -1},
+   "reply": {"v": 2, "re": "a45", "ok": false, "error": "bad_request", "field": "newest_seq"}
+  },
+  {
+   "name": "usage_ready:unavailable",
+   "type": "usage_ready",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a46", "type": "usage_ready", "newest_seq": 12348},
+   "reply": {"v": 2, "re": "a46", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "service_status:unavailable",
+   "type": "service_status",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a47", "type": "service_status"},
+   "reply": {"v": 2, "re": "a47", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "get_prices:bad_request",
+   "type": "get_prices",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a48", "type": "get_prices", "after": {"entry_id": "example_text"}},
+   "reply": {"v": 2, "re": "a48", "ok": false, "error": "bad_request", "field": "after"}
+  },
+  {
+   "name": "get_prices:unavailable",
+   "type": "get_prices",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a49", "type": "get_prices", "after": null},
+   "reply": {"v": 2, "re": "a49", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "set_prices:bad_request",
+   "type": "set_prices",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "a50",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 4,
+    "markup_bp": -1,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 15000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a50", "ok": false, "error": "bad_request", "field": "markup_bp"}
+  },
+  {
+   "name": "set_prices:unavailable",
+   "type": "set_prices",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "a51",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 4,
+    "markup_bp": 3000,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 15000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a51", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "get_rates:bad_request",
+   "type": "get_rates",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a52", "type": "get_rates", "after": 7},
+   "reply": {"v": 2, "re": "a52", "ok": false, "error": "bad_request", "field": "after"}
+  },
+  {
+   "name": "get_rates:unavailable",
+   "type": "get_rates",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a53", "type": "get_rates", "after": null},
+   "reply": {"v": 2, "re": "a53", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "start_charging:bad_request",
+   "type": "start_charging",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a54", "type": "start_charging", "by": "u_admin_example", "prices_revision": 5},
+   "reply": {"v": 2, "re": "a54", "ok": false, "error": "bad_request", "field": "open_models"}
+  },
+  {
+   "name": "start_charging:unavailable",
+   "type": "start_charging",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "a55",
+    "type": "start_charging",
+    "by": "u_admin_example",
+    "prices_revision": 5,
+    "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+   },
+   "reply": {"v": 2, "re": "a55", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "set_gift_allowance:bad_request",
+   "type": "set_gift_allowance",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a56", "type": "set_gift_allowance", "by": "u_admin_example", "user": "u_gift_example", "monthly_cents": 1000001},
+   "reply": {"v": 2, "re": "a56", "ok": false, "error": "bad_request", "field": "monthly_cents"}
+  },
+  {
+   "name": "set_gift_allowance:unavailable",
+   "type": "set_gift_allowance",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a57", "type": "set_gift_allowance", "by": "u_admin_example", "user": "u_gift_example", "monthly_cents": 1500},
+   "reply": {"v": 2, "re": "a57", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "get_gift_allowances:bad_request",
+   "type": "get_gift_allowances",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a58", "type": "get_gift_allowances", "users": []},
+   "reply": {"v": 2, "re": "a58", "ok": false, "error": "bad_request", "field": "users"}
+  },
+  {
+   "name": "get_gift_allowances:unavailable",
+   "type": "get_gift_allowances",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a59", "type": "get_gift_allowances", "users": ["u_gift_example"]},
+   "reply": {"v": 2, "re": "a59", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "adjust_owner:bad_request",
+   "type": "adjust_owner",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "a60",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "credit",
+    "amount_cents": 0,
+    "reference": "adj-0001"
+   },
+   "reply": {"v": 2, "re": "a60", "ok": false, "error": "bad_request", "field": "amount_cents"}
+  },
+  {
+   "name": "adjust_owner:unavailable",
+   "type": "adjust_owner",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "a61",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "credit",
+    "amount_cents": -497,
+    "reference": "adj-0001"
+   },
+   "reply": {"v": 2, "re": "a61", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "settle_held_payment:bad_request",
+   "type": "settle_held_payment",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a62", "type": "settle_held_payment", "by": "u_admin_example", "reason": "Example", "held_id": "h_1", "decision": "assign"},
+   "reply": {"v": 2, "re": "a62", "ok": false, "error": "bad_request", "field": "user"}
+  },
+  {
+   "name": "settle_held_payment:unavailable",
+   "type": "settle_held_payment",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "a63",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Example",
+    "held_id": "h_1",
+    "decision": "assign",
+    "user": "u_owner_example"
+   },
+   "reply": {"v": 2, "re": "a63", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "clear_purchase_block:bad_request",
+   "type": "clear_purchase_block",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a64", "type": "clear_purchase_block", "by": "u_admin_example", "reason": "", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a64", "ok": false, "error": "bad_request", "field": "reason"}
+  },
+  {
+   "name": "clear_purchase_block:unavailable",
+   "type": "clear_purchase_block",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a65", "type": "clear_purchase_block", "by": "u_admin_example", "reason": "Example", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a65", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "payment_link:bad_request",
+   "type": "payment_link",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a66", "type": "payment_link", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a66", "ok": false, "error": "bad_request", "field": "offer"}
+  },
+  {
+   "name": "payment_link:unavailable",
+   "type": "payment_link",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a67", "type": "payment_link", "user": "u_owner_example", "offer": "credit_5"},
+   "reply": {"v": 2, "re": "a67", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "billing_details_link:bad_request",
+   "type": "billing_details_link",
+   "error": "bad_request",
+   "from": "app",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "a68", "type": "billing_details_link", "user": "Not An Id"},
+   "reply": {"v": 2, "re": "a68", "ok": false, "error": "bad_request", "field": "user"}
+  },
+  {
+   "name": "billing_details_link:unavailable",
+   "type": "billing_details_link",
+   "error": "unavailable",
+   "from": "app",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "a69", "type": "billing_details_link", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a69", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "read_usage:bad_request",
+   "type": "read_usage",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "b27", "type": "read_usage", "after": 12345, "after_call_id": null},
+   "reply": {"v": 2, "re": "b27", "ok": false, "error": "bad_request", "field": "after_call_id"}
+  },
+  {
+   "name": "read_usage:unavailable",
+   "type": "read_usage",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "b28", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"},
+   "reply": {"v": 2, "re": "b28", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "offers:bad_request",
+   "type": "offers",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "b29",
+    "type": "offers",
+    "test_mode": true,
+    "offers": [{"code": "plus_month", "kind": "plan", "label": "Plus", "renews": true}],
+    "buyers": ["u_owner_example"]
+   },
+   "reply": {"v": 2, "re": "b29", "ok": false, "error": "bad_request", "field": "offers"}
+  },
+  {
+   "name": "offers:unavailable",
+   "type": "offers",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "b30",
+    "type": "offers",
+    "test_mode": true,
+    "offers": [
+     {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+     {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+     {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+     {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+    ],
+    "buyers": ["u_owner_example"]
+   },
+   "reply": {"v": 2, "re": "b30", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "set_catalog_access:bad_request",
+   "type": "set_catalog_access",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "b31", "type": "set_catalog_access", "user": "u_owner_example", "allowed": "no", "reason": "used_up"},
+   "reply": {"v": 2, "re": "b31", "ok": false, "error": "bad_request", "field": "allowed"}
+  },
+  {
+   "name": "set_catalog_access:unavailable",
+   "type": "set_catalog_access",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "b32", "type": "set_catalog_access", "user": "u_owner_example", "allowed": false, "reason": "used_up"},
+   "reply": {"v": 2, "re": "b32", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "grant_tier:bad_request",
+   "type": "grant_tier",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "b33", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": "soon", "reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b33", "ok": false, "error": "bad_request", "field": "until"}
+  },
+  {
+   "name": "grant_tier:unavailable",
+   "type": "grant_tier",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "b34", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b34", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "end_grant:bad_request",
+   "type": "end_grant",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {"v": 2, "id": "b35", "type": "end_grant", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "b35", "ok": false, "error": "bad_request", "field": "grant_reference"}
+  },
+  {
+   "name": "end_grant:unavailable",
+   "type": "end_grant",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {"v": 2, "id": "b36", "type": "end_grant", "user": "u_owner_example", "grant_reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b36", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "set_plan_summary:bad_request",
+   "type": "set_plan_summary",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "b37",
+    "type": "set_plan_summary",
+    "user": "u_owner_example",
+    "as_of": 1798275600,
+    "source": "paid",
+    "allowance_cents": 1500,
+    "allowance_used_cents": 421,
+    "credit_cents": -1,
+    "owed_cents": 0,
+    "period_ends": 1800954000,
+    "renewal": "renews",
+    "renewal_at": 1800954000,
+    "purchases_blocked": false
+   },
+   "reply": {"v": 2, "re": "b37", "ok": false, "error": "bad_request", "field": "credit_cents"}
+  },
+  {
+   "name": "set_plan_summary:unavailable",
+   "type": "set_plan_summary",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "b38",
+    "type": "set_plan_summary",
+    "user": "u_owner_example",
+    "as_of": 1798275600,
+    "source": "paid",
+    "allowance_cents": 1500,
+    "allowance_used_cents": 421,
+    "credit_cents": 500,
+    "owed_cents": 0,
+    "period_ends": 1800954000,
+    "renewal": "renews",
+    "renewal_at": 1800954000,
+    "purchases_blocked": false
+   },
+   "reply": {"v": 2, "re": "b38", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "add_notice:bad_request",
+   "type": "add_notice",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "b39",
+    "type": "add_notice",
+    "user": "u_owner_example",
+    "kind": "allowance_used_credit",
+    "severity": "loud",
+    "reference": "b_7f3a9c2e51d0:notice:88"
+   },
+   "reply": {"v": 2, "re": "b39", "ok": false, "error": "bad_request", "field": "severity"}
+  },
+  {
+   "name": "add_notice:unavailable",
+   "type": "add_notice",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "b40",
+    "type": "add_notice",
+    "user": "u_owner_example",
+    "kind": "allowance_used_credit",
+    "severity": "info",
+    "reference": "b_7f3a9c2e51d0:notice:88"
+   },
+   "reply": {"v": 2, "re": "b40", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "add_admin_alert:bad_request",
+   "type": "add_admin_alert",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "One field is missing or has the wrong form.",
+   "request": {
+    "v": 2,
+    "id": "b41",
+    "type": "add_admin_alert",
+    "kind": "unpriced_model",
+    "severity": "warning",
+    "reference": "b_7f3a9c2e51d0:alert:9",
+    "user": null,
+    "entry_id": "example_large",
+    "model": "example/large:2",
+    "held_id": null,
+    "count": null
+   },
+   "reply": {"v": 2, "re": "b41", "ok": false, "error": "bad_request", "field": "code"}
+  },
+  {
+   "name": "add_admin_alert:unavailable",
+   "type": "add_admin_alert",
+   "error": "unavailable",
+   "from": "billing",
+   "given": "The receiver cannot use its storage now. Nothing was changed.",
+   "request": {
+    "v": 2,
+    "id": "b42",
+    "type": "add_admin_alert",
+    "kind": "unpriced_model",
+    "severity": "warning",
+    "reference": "b_7f3a9c2e51d0:alert:9",
+    "user": null,
+    "entry_id": "example_large",
+    "model": "example/large:2",
+    "held_id": null,
+    "count": null,
+    "code": null
+   },
+   "reply": {"v": 2, "re": "b42", "ok": false, "error": "unavailable"}
+  },
+  {
+   "name": "adjust_owner:bad_request_administrator",
+   "type": "adjust_owner",
+   "error": "bad_request",
+   "from": "app",
+   "given": "The account belongs to an administrator, who is never charged.",
+   "request": {
+    "v": 2,
+    "id": "a70",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_admin_example",
+    "what": "credit",
+    "amount_cents": -497,
+    "reference": "adj-0001"
+   },
+   "reply": {"v": 2, "re": "a70", "ok": false, "error": "bad_request", "field": "user"}
+  },
+  {
+   "name": "hello:bad_request_second",
+   "type": "hello",
+   "error": "bad_request",
+   "from": "app",
+   "given": "A second hello on the same connection.",
+   "request": {
+    "v": 2,
+    "id": "a71",
+    "type": "hello",
+    "protocol": 2,
+    "app_version": "25b47e392",
+    "feed_id": "f_5d20b8e4c1a7",
+    "newest_seq": 12347,
+    "newest_change": 41,
+    "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+   },
+   "reply": {"v": 2, "re": "a71", "ok": false, "error": "bad_request", "field": null}
+  },
+  {
+   "name": "unknown_type_from_app",
+   "type": "no_such_message",
+   "error": "unknown_type",
+   "from": "app",
+   "given": "Billing does not know this type. The connection stays open.",
+   "request": {"v": 2, "id": "a72", "type": "no_such_message"},
+   "reply": {"v": 2, "re": "a72", "ok": false, "error": "unknown_type"}
+  },
+  {
+   "name": "unknown_type_from_billing",
+   "type": "no_such_message",
+   "error": "unknown_type",
+   "from": "billing",
+   "given": "The app does not know this type. The connection stays open.",
+   "request": {"v": 2, "id": "b43", "type": "no_such_message"},
+   "reply": {"v": 2, "re": "b43", "ok": false, "error": "unknown_type"}
+  },
+  {
+   "name": "hello:protocol_mismatch",
+   "type": "hello",
+   "error": "protocol_mismatch",
+   "from": "app",
+   "given": "The app speaks protocol 3, billing speaks 2. Billing closes after this answer.",
+   "request": {
+    "v": 3,
+    "id": "a73",
+    "type": "hello",
+    "protocol": 3,
+    "app_version": "25b47e392",
+    "feed_id": "f_5d20b8e4c1a7",
+    "newest_seq": 12347,
+    "newest_change": 41,
+    "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+   },
+   "reply": {"v": 2, "re": "a73", "ok": false, "error": "protocol_mismatch", "protocol": 2}
+  },
+  {
+   "name": "read_usage:position_lost",
+   "type": "read_usage",
+   "error": "position_lost",
+   "from": "billing",
+   "given": "The call at 12345 is missing or has another call_id.",
+   "request": {"v": 2, "id": "b44", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"},
+   "reply": {"v": 2, "re": "b44", "ok": false, "error": "position_lost"}
+  },
+  {
+   "name": "set_catalog_access:unknown_user",
+   "type": "set_catalog_access",
+   "error": "unknown_user",
+   "from": "billing",
+   "given": "The app has no such account.",
+   "request": {"v": 2, "id": "b45", "type": "set_catalog_access", "user": "u_gone_example", "allowed": false, "reason": "used_up"},
+   "reply": {"v": 2, "re": "b45", "ok": false, "error": "unknown_user"}
+  },
+  {
+   "name": "grant_tier:unknown_user",
+   "type": "grant_tier",
+   "error": "unknown_user",
+   "from": "billing",
+   "given": "The app has no such account.",
+   "request": {"v": 2, "id": "b46", "type": "grant_tier", "user": "u_gone_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b46", "ok": false, "error": "unknown_user"}
+  },
+  {
+   "name": "end_grant:unknown_user",
+   "type": "end_grant",
+   "error": "unknown_user",
+   "from": "billing",
+   "given": "The app has no such account.",
+   "request": {"v": 2, "id": "b47", "type": "end_grant", "user": "u_gone_example", "grant_reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b47", "ok": false, "error": "unknown_user"}
+  },
+  {
+   "name": "set_plan_summary:unknown_user",
+   "type": "set_plan_summary",
+   "error": "unknown_user",
+   "from": "billing",
+   "given": "The app has no such account.",
+   "request": {
+    "v": 2,
+    "id": "b48",
+    "type": "set_plan_summary",
+    "user": "u_gone_example",
+    "as_of": 1798275600,
+    "source": "paid",
+    "allowance_cents": 1500,
+    "allowance_used_cents": 421,
+    "credit_cents": 500,
+    "owed_cents": 0,
+    "period_ends": 1800954000,
+    "renewal": "renews",
+    "renewal_at": 1800954000,
+    "purchases_blocked": false
+   },
+   "reply": {"v": 2, "re": "b48", "ok": false, "error": "unknown_user"}
+  },
+  {
+   "name": "add_notice:unknown_user",
+   "type": "add_notice",
+   "error": "unknown_user",
+   "from": "billing",
+   "given": "The app has no such account.",
+   "request": {
+    "v": 2,
+    "id": "b49",
+    "type": "add_notice",
+    "user": "u_gone_example",
+    "kind": "allowance_used_credit",
+    "severity": "info",
+    "reference": "b_7f3a9c2e51d0:notice:88"
+   },
+   "reply": {"v": 2, "re": "b49", "ok": false, "error": "unknown_user"}
+  },
+  {
+   "name": "grant_tier:tier_not_grantable",
+   "type": "grant_tier",
+   "error": "tier_not_grantable",
+   "from": "billing",
+   "given": "Administrator can never be granted here.",
+   "request": {
+    "v": 2,
+    "id": "b50",
+    "type": "grant_tier",
+    "user": "u_owner_example",
+    "tier": "administrator",
+    "until": 1801126800,
+    "reference": "b_7f3a9c2e51d0:grant:18"
+   },
+   "reply": {"v": 2, "re": "b50", "ok": false, "error": "tier_not_grantable"}
+  },
+  {
+   "name": "grant_tier:bad_until",
+   "type": "grant_tier",
+   "error": "bad_until",
+   "from": "billing",
+   "given": "The time has passed.",
+   "request": {"v": 2, "id": "b51", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1798275599, "reference": "b_7f3a9c2e51d0:grant:19"},
+   "reply": {"v": 2, "re": "b51", "ok": false, "error": "bad_until"}
+  },
+  {
+   "name": "grant_tier:reference_conflict",
+   "type": "grant_tier",
+   "error": "reference_conflict",
+   "from": "billing",
+   "given": "The current paid grant has this reference with a later end.",
+   "request": {"v": 2, "id": "b52", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1800954000, "reference": "b_7f3a9c2e51d0:grant:17"},
+   "reply": {"v": 2, "re": "b52", "ok": false, "error": "reference_conflict"}
+  },
+  {
+   "name": "add_notice:unknown_kind",
+   "type": "add_notice",
+   "error": "unknown_kind",
+   "from": "billing",
+   "given": "The app has no sentence for this kind.",
+   "request": {
+    "v": 2,
+    "id": "b53",
+    "type": "add_notice",
+    "user": "u_owner_example",
+    "kind": "something_else",
+    "severity": "info",
+    "reference": "b_7f3a9c2e51d0:notice:89"
+   },
+   "reply": {"v": 2, "re": "b53", "ok": false, "error": "unknown_kind"}
+  },
+  {
+   "name": "add_admin_alert:unknown_kind",
+   "type": "add_admin_alert",
+   "error": "unknown_kind",
+   "from": "billing",
+   "given": "The app has no sentence for this kind.",
+   "request": {
+    "v": 2,
+    "id": "b54",
+    "type": "add_admin_alert",
+    "kind": "something_else",
+    "severity": "warning",
+    "reference": "b_7f3a9c2e51d0:alert:10",
+    "user": null,
+    "entry_id": "example_large",
+    "model": "example/large:2",
+    "held_id": null,
+    "count": null,
+    "code": null
+   },
+   "reply": {"v": 2, "re": "b54", "ok": false, "error": "unknown_kind"}
+  },
+  {
+   "name": "add_notice:reference_conflict",
+   "type": "add_notice",
+   "error": "reference_conflict",
+   "from": "billing",
+   "given": "This reference was used with kind allowance_used_credit.",
+   "request": {
+    "v": 2,
+    "id": "b55",
+    "type": "add_notice",
+    "user": "u_owner_example",
+    "kind": "credit_empty",
+    "severity": "warning",
+    "reference": "b_7f3a9c2e51d0:notice:88"
+   },
+   "reply": {"v": 2, "re": "b55", "ok": false, "error": "reference_conflict"}
+  },
+  {
+   "name": "add_admin_alert:reference_conflict",
+   "type": "add_admin_alert",
+   "error": "reference_conflict",
+   "from": "billing",
+   "given": "This reference was used for another pair.",
+   "request": {
+    "v": 2,
+    "id": "b56",
+    "type": "add_admin_alert",
+    "kind": "unpriced_model",
+    "severity": "warning",
+    "reference": "b_7f3a9c2e51d0:alert:9",
+    "user": null,
+    "entry_id": "example_text",
+    "model": "example-text-1",
+    "held_id": null,
+    "count": null,
+    "code": null
+   },
+   "reply": {"v": 2, "re": "b56", "ok": false, "error": "reference_conflict"}
+  },
+  {
+   "name": "set_prices:not_administrator",
+   "type": "set_prices",
+   "error": "not_administrator",
+   "from": "app",
+   "given": "The app did not report this account as administrator.",
+   "request": {
+    "v": 2,
+    "id": "a74",
+    "type": "set_prices",
+    "by": "u_owner_example",
+    "revision": 4,
+    "markup_bp": 3000,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 15000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a74", "ok": false, "error": "not_administrator"}
+  },
+  {
+   "name": "set_prices:not_ready",
+   "type": "set_prices",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {
+    "v": 2,
+    "id": "a75",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 4,
+    "markup_bp": 3000,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 15000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a75", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "start_charging:not_administrator",
+   "type": "start_charging",
+   "error": "not_administrator",
+   "from": "app",
+   "given": "The app did not report this account as administrator.",
+   "request": {
+    "v": 2,
+    "id": "a76",
+    "type": "start_charging",
+    "by": "u_owner_example",
+    "prices_revision": 5,
+    "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+   },
+   "reply": {"v": 2, "re": "a76", "ok": false, "error": "not_administrator"}
+  },
+  {
+   "name": "start_charging:not_ready",
+   "type": "start_charging",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {
+    "v": 2,
+    "id": "a77",
+    "type": "start_charging",
+    "by": "u_admin_example",
+    "prices_revision": 5,
+    "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+   },
+   "reply": {"v": 2, "re": "a77", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "set_gift_allowance:not_administrator",
+   "type": "set_gift_allowance",
+   "error": "not_administrator",
+   "from": "app",
+   "given": "The app did not report this account as administrator.",
+   "request": {"v": 2, "id": "a78", "type": "set_gift_allowance", "by": "u_owner_example", "user": "u_gift_example", "monthly_cents": 1500},
+   "reply": {"v": 2, "re": "a78", "ok": false, "error": "not_administrator"}
+  },
+  {
+   "name": "set_gift_allowance:not_ready",
+   "type": "set_gift_allowance",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {"v": 2, "id": "a79", "type": "set_gift_allowance", "by": "u_admin_example", "user": "u_gift_example", "monthly_cents": 1500},
+   "reply": {"v": 2, "re": "a79", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "adjust_owner:not_administrator",
+   "type": "adjust_owner",
+   "error": "not_administrator",
+   "from": "app",
+   "given": "The app did not report this account as administrator.",
+   "request": {
+    "v": 2,
+    "id": "a80",
+    "type": "adjust_owner",
+    "by": "u_owner_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "credit",
+    "amount_cents": -497,
+    "reference": "adj-0001"
+   },
+   "reply": {"v": 2, "re": "a80", "ok": false, "error": "not_administrator"}
+  },
+  {
+   "name": "adjust_owner:not_ready",
+   "type": "adjust_owner",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {
+    "v": 2,
+    "id": "a81",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "credit",
+    "amount_cents": -497,
+    "reference": "adj-0001"
+   },
+   "reply": {"v": 2, "re": "a81", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "settle_held_payment:not_administrator",
+   "type": "settle_held_payment",
+   "error": "not_administrator",
+   "from": "app",
+   "given": "The app did not report this account as administrator.",
+   "request": {
+    "v": 2,
+    "id": "a82",
+    "type": "settle_held_payment",
+    "by": "u_owner_example",
+    "reason": "Example",
+    "held_id": "h_1",
+    "decision": "assign",
+    "user": "u_owner_example"
+   },
+   "reply": {"v": 2, "re": "a82", "ok": false, "error": "not_administrator"}
+  },
+  {
+   "name": "settle_held_payment:not_ready",
+   "type": "settle_held_payment",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {
+    "v": 2,
+    "id": "a83",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Example",
+    "held_id": "h_1",
+    "decision": "assign",
+    "user": "u_owner_example"
+   },
+   "reply": {"v": 2, "re": "a83", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "clear_purchase_block:not_administrator",
+   "type": "clear_purchase_block",
+   "error": "not_administrator",
+   "from": "app",
+   "given": "The app did not report this account as administrator.",
+   "request": {"v": 2, "id": "a84", "type": "clear_purchase_block", "by": "u_owner_example", "reason": "Example", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a84", "ok": false, "error": "not_administrator"}
+  },
+  {
+   "name": "clear_purchase_block:not_ready",
+   "type": "clear_purchase_block",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {"v": 2, "id": "a85", "type": "clear_purchase_block", "by": "u_admin_example", "reason": "Example", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a85", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "payment_link:not_ready",
+   "type": "payment_link",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {"v": 2, "id": "a86", "type": "payment_link", "user": "u_owner_example", "offer": "credit_5"},
+   "reply": {"v": 2, "re": "a86", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "payment_link:too_many_requests",
+   "type": "payment_link",
+   "error": "too_many_requests",
+   "from": "app",
+   "given": "The account asked for more than 5 links within a minute.",
+   "request": {"v": 2, "id": "a87", "type": "payment_link", "user": "u_owner_example", "offer": "credit_5"},
+   "reply": {"v": 2, "re": "a87", "ok": false, "error": "too_many_requests", "retry_after_seconds": 42}
+  },
+  {
+   "name": "payment_link:link_refused",
+   "type": "payment_link",
+   "error": "link_refused",
+   "from": "app",
+   "given": "The payment provider refused; trying again will not help.",
+   "request": {"v": 2, "id": "a88", "type": "payment_link", "user": "u_owner_example", "offer": "credit_5"},
+   "reply": {"v": 2, "re": "a88", "ok": false, "error": "link_refused"}
+  },
+  {
+   "name": "billing_details_link:not_ready",
+   "type": "billing_details_link",
+   "error": "not_ready",
+   "from": "app",
+   "given": "The complete account list has not arrived on this connection yet.",
+   "request": {"v": 2, "id": "a89", "type": "billing_details_link", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a89", "ok": false, "error": "not_ready"}
+  },
+  {
+   "name": "billing_details_link:too_many_requests",
+   "type": "billing_details_link",
+   "error": "too_many_requests",
+   "from": "app",
+   "given": "The account asked for more than 5 links within a minute.",
+   "request": {"v": 2, "id": "a90", "type": "billing_details_link", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a90", "ok": false, "error": "too_many_requests", "retry_after_seconds": 42}
+  },
+  {
+   "name": "billing_details_link:link_refused",
+   "type": "billing_details_link",
+   "error": "link_refused",
+   "from": "app",
+   "given": "The payment provider refused; trying again will not help.",
+   "request": {"v": 2, "id": "a91", "type": "billing_details_link", "user": "u_owner_example"},
+   "reply": {"v": 2, "re": "a91", "ok": false, "error": "link_refused"}
+  },
+  {
+   "name": "set_prices:revision_conflict",
+   "type": "set_prices",
+   "error": "revision_conflict",
+   "from": "app",
+   "given": "Someone else saved revision 6 first.",
+   "request": {
+    "v": 2,
+    "id": "a92",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 4,
+    "markup_bp": 3000,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 16000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a92", "ok": false, "error": "revision_conflict", "revision": 6}
+  },
+  {
+   "name": "set_prices:confirm_large_change",
+   "type": "set_prices",
+   "error": "confirm_large_change",
+   "from": "app",
+   "given": "The output price goes from 15000000 to 75000000.",
+   "request": {
+    "v": 2,
+    "id": "a93",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 5,
+    "markup_bp": 3000,
+    "entries": [
+     {
+      "entry_id": "example_text",
+      "model": "example-text-1",
+      "input": 3000000,
+      "cached_input": 300000,
+      "cache_write": 3750000,
+      "output": 75000000,
+      "long_context": null,
+      "markup_bp": null
+     }
+    ],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a93", "ok": false, "error": "confirm_large_change", "models": [{"entry_id": "example_text", "model": "example-text-1"}]}
+  },
+  {
+   "name": "start_charging:revision_conflict",
+   "type": "start_charging",
+   "error": "revision_conflict",
+   "from": "app",
+   "given": "The administrator looked at revision 5; revision 6 is current.",
+   "request": {
+    "v": 2,
+    "id": "a94",
+    "type": "start_charging",
+    "by": "u_admin_example",
+    "prices_revision": 5,
+    "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+   },
+   "reply": {"v": 2, "re": "a94", "ok": false, "error": "revision_conflict", "revision": 6}
+  },
+  {
+   "name": "start_charging:unpriced_models",
+   "type": "start_charging",
+   "error": "unpriced_models",
+   "from": "app",
+   "given": "One open pair has no price.",
+   "request": {
+    "v": 2,
+    "id": "a95",
+    "type": "start_charging",
+    "by": "u_admin_example",
+    "prices_revision": 5,
+    "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+   },
+   "reply": {"v": 2, "re": "a95", "ok": false, "error": "unpriced_models", "models": [{"entry_id": "example_large", "model": "example/large:2"}]}
+  },
+  {
+   "name": "adjust_owner:not_enough",
+   "type": "adjust_owner",
+   "error": "not_enough",
+   "from": "app",
+   "given": "The owner has only $0.03 of credit.",
+   "request": {
+    "v": 2,
+    "id": "a96",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "credit",
+    "amount_cents": -497,
+    "reference": "adj-0002"
+   },
+   "reply": {"v": 2, "re": "a96", "ok": false, "error": "not_enough", "available_cents": 3}
+  },
+  {
+   "name": "adjust_owner:no_allowance_period",
+   "type": "adjust_owner",
+   "error": "no_allowance_period",
+   "from": "app",
+   "given": "A Free owner without a running period.",
+   "request": {
+    "v": 2,
+    "id": "a97",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "allowance",
+    "amount_cents": 100,
+    "reference": "adj-0003"
+   },
+   "reply": {"v": 2, "re": "a97", "ok": false, "error": "no_allowance_period"}
+  },
+  {
+   "name": "adjust_owner:reference_conflict",
+   "type": "adjust_owner",
+   "error": "reference_conflict",
+   "from": "app",
+   "given": "This reference was used with another amount.",
+   "request": {
+    "v": 2,
+    "id": "a98",
+    "type": "adjust_owner",
+    "by": "u_admin_example",
+    "reason": "Bring the test balance down to a few cents",
+    "user": "u_owner_example",
+    "what": "credit",
+    "amount_cents": -100,
+    "reference": "adj-0001"
+   },
+   "reply": {"v": 2, "re": "a98", "ok": false, "error": "reference_conflict"}
+  },
+  {
+   "name": "settle_held_payment:unknown_held_payment",
+   "type": "settle_held_payment",
+   "error": "unknown_held_payment",
+   "from": "app",
+   "given": "There is no such held payment.",
+   "request": {
+    "v": 2,
+    "id": "a99",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Example",
+    "held_id": "h_9",
+    "decision": "assign",
+    "user": "u_owner_example"
+   },
+   "reply": {"v": 2, "re": "a99", "ok": false, "error": "unknown_held_payment"}
+  },
+  {
+   "name": "settle_held_payment:already_settled",
+   "type": "settle_held_payment",
+   "error": "already_settled",
+   "from": "app",
+   "given": "It was marked as refunded before.",
+   "request": {
+    "v": 2,
+    "id": "a100",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Example",
+    "held_id": "h_3",
+    "decision": "assign",
+    "user": "u_owner_example"
+   },
+   "reply": {"v": 2, "re": "a100", "ok": false, "error": "already_settled"}
+  },
+  {
+   "name": "settle_held_payment:not_a_test_buyer",
+   "type": "settle_held_payment",
+   "error": "not_a_test_buyer",
+   "from": "app",
+   "given": "Test mode, and the account is not on the list.",
+   "request": {
+    "v": 2,
+    "id": "a101",
+    "type": "settle_held_payment",
+    "by": "u_admin_example",
+    "reason": "Example",
+    "held_id": "h_1",
+    "decision": "assign",
+    "user": "u_gift_example"
+   },
+   "reply": {"v": 2, "re": "a101", "ok": false, "error": "not_a_test_buyer"}
+  },
+  {
+   "name": "payment_link:unknown_offer",
+   "type": "payment_link",
+   "error": "unknown_offer",
+   "from": "app",
+   "given": "No such offer now.",
+   "request": {"v": 2, "id": "a102", "type": "payment_link", "user": "u_owner_example", "offer": "credit_50"},
+   "reply": {"v": 2, "re": "a102", "ok": false, "error": "unknown_offer"}
+  },
+  {
+   "name": "payment_link:already_subscribed",
+   "type": "payment_link",
+   "error": "already_subscribed",
+   "from": "app",
+   "given": "The account has a Plus plan that renews.",
+   "request": {"v": 2, "id": "a103", "type": "payment_link", "user": "u_owner_example", "offer": "plus_month"},
+   "reply": {"v": 2, "re": "a103", "ok": false, "error": "already_subscribed"}
+  },
+  {
+   "name": "payment_link:purchases_blocked",
+   "type": "payment_link",
+   "error": "purchases_blocked",
+   "from": "app",
+   "given": "A dispute was lost and not cleared.",
+   "request": {"v": 2, "id": "a104", "type": "payment_link", "user": "u_owner_example", "offer": "credit_5"},
+   "reply": {"v": 2, "re": "a104", "ok": false, "error": "purchases_blocked"}
+  },
+  {
+   "name": "payment_link:not_a_test_buyer",
+   "type": "payment_link",
+   "error": "not_a_test_buyer",
+   "from": "app",
+   "given": "Test mode, and the account is not on the list.",
+   "request": {"v": 2, "id": "a105", "type": "payment_link", "user": "u_gift_example", "offer": "credit_5"},
+   "reply": {"v": 2, "re": "a105", "ok": false, "error": "not_a_test_buyer"}
+  },
+  {
+   "name": "payment_link:not_charging",
+   "type": "payment_link",
+   "error": "not_charging",
+   "from": "app",
+   "given": "State waiting or check_needed.",
+   "request": {"v": 2, "id": "a106", "type": "payment_link", "user": "u_owner_example", "offer": "credit_5"},
+   "reply": {"v": 2, "re": "a106", "ok": false, "error": "not_charging"}
+  },
+  {
+   "name": "billing_details_link:no_billing_account",
+   "type": "billing_details_link",
+   "error": "no_billing_account",
+   "from": "app",
+   "given": "The account never bought anything.",
+   "request": {"v": 2, "id": "a107", "type": "billing_details_link", "user": "u_gift_example"},
+   "reply": {"v": 2, "re": "a107", "ok": false, "error": "no_billing_account"}
+  },
+  {
+   "name": "owner_tier:source_none_above_free",
+   "type": "owner_tier",
+   "error": "bad_request",
+   "from": "app",
+   "given": "Plus without a source. The app logs it, deletes the change and sends the list again.",
+   "request": {
+    "v": 2,
+    "id": "a115",
+    "type": "owner_tier",
+    "change": 43,
+    "user": "u_owner_example",
+    "tier": "plus",
+    "source": "none",
+    "grant_until": null,
+    "paid_until": null,
+    "since": 1798275600
+   },
+   "reply": {"v": 2, "re": "a115", "ok": false, "error": "bad_request", "field": "source"}
+  },
+  {
+   "name": "offers:test_mode_without_buyers",
+   "type": "offers",
+   "error": "bad_request",
+   "from": "billing",
+   "given": "In test mode the list of buyers is required.",
+   "request": {
+    "v": 2,
+    "id": "b116",
+    "type": "offers",
+    "test_mode": true,
+    "offers": [{"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false}],
+    "buyers": null
+   },
+   "reply": {"v": 2, "re": "b116", "ok": false, "error": "bad_request", "field": "buyers"}
+  },
+  {
+   "name": "set_prices:confirm_large_markup",
+   "type": "set_prices",
+   "error": "confirm_large_change",
+   "from": "app",
+   "given": "The general markup goes from 30% to 300%: owners would pay 3.08 times as much for every pair that uses it.",
+   "request": {
+    "v": 2,
+    "id": "a117",
+    "type": "set_prices",
+    "by": "u_admin_example",
+    "revision": 5,
+    "markup_bp": 30000,
+    "entries": [],
+    "confirm_large_change": false
+   },
+   "reply": {"v": 2, "re": "a117", "ok": false, "error": "confirm_large_change", "models": [{"entry_id": "example_text", "model": "example-text-1"}]}
+  }
+ ],
+ "closes": [
+  {"reason": "line_too_long", "after_hello": true, "line_repeat": {"text": "x", "times": 65536}, "note": "With its line break the line has 65,537 bytes."},
+  {"reason": "not_utf8", "after_hello": true, "line_hex": "fffe"},
+  {"reason": "not_json_object", "after_hello": true, "line": "[1,2]"},
+  {"reason": "not_json_object", "after_hello": true, "line": "not json"},
+  {"reason": "wrong_version", "after_hello": true, "line": "{\"v\":1,\"id\":\"x1\",\"type\":\"usage_ready\",\"newest_seq\":1}"},
+  {"reason": "wrong_version", "after_hello": true, "line": "{\"id\":\"x1\",\"type\":\"usage_ready\",\"newest_seq\":1}"},
+  {"reason": "bad_id", "after_hello": true, "line": "{\"v\":2,\"id\":\"a b\",\"type\":\"usage_ready\",\"newest_seq\":1}"},
+  {"reason": "bad_id", "after_hello": true, "line": "{\"v\":2,\"id\":\"x1\"}"},
+  {"reason": "bad_id", "after_hello": true, "line": "{\"v\":2,\"re\":\"x1\"}"},
+  {"reason": "hello_expected", "after_hello": false, "line": "{\"v\":2,\"id\":\"x1\",\"type\":\"usage_ready\",\"newest_seq\":1}"}
+ ],
+ "sequences": [
+  {
+   "name": "first_contact_waiting",
+   "given": "A new installation of both programs. No price exists.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 0,
+      "newest_change": 0,
+      "confirmed": null
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "waiting",
+      "check_reason": null,
+      "charging_since": null,
+      "test_mode": true,
+      "prices_revision": 0
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 0,
+      "accounts": [{"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null}],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b1", "type": "offers", "test_mode": true, "offers": [], "buyers": []}},
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "read_usage", "after": 0, "after_call_id": null}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "rows": [], "more": false, "newest_seq": 0}},
+    {"note": "Nothing else is sent: no switch, no grant, no balance."}
+   ]
+  },
+  {
+   "name": "normal_reconnect",
+   "given": "Charging. Nothing changed while the connection was down. Before it the owner had used exactly $4.21.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12347,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b1",
+      "type": "offers",
+      "test_mode": true,
+      "offers": [
+       {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+       {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+       {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+       {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+      ],
+      "buyers": ["u_owner_example"]
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "result": "unchanged", "allowed": true}},
+    {
+     "from": "billing",
+     "line": {"v": 2, "id": "b3", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "app",
+     "line": {"v": 2, "re": "b3", "ok": true, "result": "unchanged", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b4",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798275600,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 421,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b4", "ok": true, "result": "unchanged"}},
+    {"from": "billing", "line": {"v": 2, "id": "b5", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "re": "b5",
+      "ok": true,
+      "rows": [
+       {
+        "seq": 12346,
+        "call_id": "c_3dec843b02245b0c1005929a",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 12347,
+        "call_id": "c_d5bd45688fd1df0e2a46804a",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "safety_check",
+        "input": 900,
+        "cached_input": 600,
+        "cache_write": 0,
+        "output": 12,
+        "outcome": "stopped",
+        "estimated": true,
+        "cost_micros": 410,
+        "billable": true,
+        "started_at": 1798275596,
+        "finished_at": 1798275598
+       }
+      ],
+      "more": false,
+      "newest_seq": 12347
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "id": "b6", "type": "read_usage", "after": 12347, "after_call_id": "c_d5bd45688fd1df0e2a46804a"}},
+    {"from": "app", "line": {"v": 2, "re": "b6", "ok": true, "rows": [], "more": false, "newest_seq": 12347}},
+    {"note": "The two calls cost $0.501150 and $0.001638 at example_text prices with 30% markup. The changed numbers follow after the last page."},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b7",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798275601,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 472,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b7", "ok": true, "result": "applied"}}
+   ]
+  },
+  {
+   "name": "app_database_restored",
+   "given": "The app came back from an older copy: it remembers less than billing. Billing stays charging.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12000,
+      "newest_change": 38,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 11990, "call_id": "c_cd58211658da06f1ec163a1f", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {"note": "newest_change is lower than billing remembers, so billing forgets the stored change numbers; the list decides."},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 38,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b1",
+      "type": "offers",
+      "test_mode": true,
+      "offers": [
+       {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+       {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+       {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+       {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+      ],
+      "buyers": ["u_owner_example"]
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "result": "unchanged", "allowed": true}},
+    {
+     "from": "billing",
+     "line": {"v": 2, "id": "b3", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "app",
+     "line": {"v": 2, "re": "b3", "ok": true, "result": "unchanged", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b4",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798275600,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 421,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b4", "ok": true, "result": "unchanged"}},
+    {"from": "billing", "line": {"v": 2, "id": "b5", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"}},
+    {"from": "app", "line": {"v": 2, "re": "b5", "ok": false, "error": "position_lost"}},
+    {"from": "billing", "line": {"v": 2, "id": "b6", "type": "read_usage", "after": 0, "after_call_id": null}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "re": "b6",
+      "ok": true,
+      "rows": [
+       {
+        "seq": 11990,
+        "call_id": "c_cd58211658da06f1ec163a1f",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11991,
+        "call_id": "c_9652e866666c33f6e0d20e92",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11992,
+        "call_id": "c_d4da4a75293cff4a6261cd0e",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11993,
+        "call_id": "c_c76794a2e22d25c10b5d166f",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11994,
+        "call_id": "c_c96e9c34830e187301363e09",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11995,
+        "call_id": "c_25e71c4933aaf56917f55ac2",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11996,
+        "call_id": "c_327d46af38d0ff1f55c7ee5b",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11997,
+        "call_id": "c_71e5820b6427eafd399b5bf6",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11998,
+        "call_id": "c_ee5515bb8ef7887a81db2032",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11999,
+        "call_id": "c_e2f0cde7272567ab8d1c0e94",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 12000,
+        "call_id": "c_a2c5b75b0e716b06e6458180",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       }
+      ],
+      "more": false,
+      "newest_seq": 12000
+     }
+    },
+    {
+     "note": "The call at the confirmed position and the ten unread ones were never deleted. Billing knows all eleven call_ids, skips them, and charges nothing. No plan summary follows, because no number changed."
+    },
+    {"from": "billing", "line": {"v": 2, "id": "b7", "type": "read_usage", "after": 12000, "after_call_id": "c_a2c5b75b0e716b06e6458180"}},
+    {"from": "app", "line": {"v": 2, "re": "b7", "ok": true, "rows": [], "more": false, "newest_seq": 12000}}
+   ]
+  },
+  {
+   "name": "app_restored_and_past_the_position",
+   "given": "The app came back from a copy that ended at 12000 and recorded 400 new calls before it connected again. The numbers fit, the call_id does not.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12400,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 11990, "call_id": "c_cd58211658da06f1ec163a1f", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b1",
+      "type": "offers",
+      "test_mode": true,
+      "offers": [
+       {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+       {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+       {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+       {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+      ],
+      "buyers": ["u_owner_example"]
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "result": "unchanged", "allowed": true}},
+    {
+     "from": "billing",
+     "line": {"v": 2, "id": "b3", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "app",
+     "line": {"v": 2, "re": "b3", "ok": true, "result": "unchanged", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b4",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798275600,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 421,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b4", "ok": true, "result": "unchanged"}},
+    {"from": "billing", "line": {"v": 2, "id": "b5", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"}},
+    {"from": "app", "line": {"v": 2, "re": "b5", "ok": false, "error": "position_lost"}},
+    {"from": "billing", "line": {"v": 2, "id": "b6", "type": "read_usage", "after": 0, "after_call_id": null}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "re": "b6",
+      "ok": true,
+      "rows": [
+       {
+        "seq": 11990,
+        "call_id": "c_cd58211658da06f1ec163a1f",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11991,
+        "call_id": "c_9652e866666c33f6e0d20e92",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11992,
+        "call_id": "c_d4da4a75293cff4a6261cd0e",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11993,
+        "call_id": "c_c76794a2e22d25c10b5d166f",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11994,
+        "call_id": "c_c96e9c34830e187301363e09",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11995,
+        "call_id": "c_25e71c4933aaf56917f55ac2",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11996,
+        "call_id": "c_327d46af38d0ff1f55c7ee5b",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11997,
+        "call_id": "c_71e5820b6427eafd399b5bf6",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11998,
+        "call_id": "c_ee5515bb8ef7887a81db2032",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 11999,
+        "call_id": "c_e2f0cde7272567ab8d1c0e94",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 12000,
+        "call_id": "c_a2c5b75b0e716b06e6458180",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 12001,
+        "call_id": "c_00e78d37738301aef23db6f8",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       },
+       {
+        "seq": 12002,
+        "call_id": "c_2bda179ec5142cabe5e1f79a",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       }
+      ],
+      "more": true,
+      "newest_seq": 12400
+     }
+    },
+    {
+     "note": "11990 to 12000 are known and skipped. 12001 and 12002 have other call_ids than the calls billing charged under the same numbers, so they are charged. The remaining pages are left out."
+    }
+   ]
+  },
+  {
+   "name": "billing_database_restored",
+   "given": "Billing came back from an older copy: position 12000, prices revision 3. The app remembers 12345 and 4.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12347,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_0c94d1e6a7b8",
+      "state": "check_needed",
+      "check_reason": "billing_restored",
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 5
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b1", "type": "offers", "test_mode": true, "offers": [], "buyers": []}},
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b2",
+      "type": "add_admin_alert",
+      "kind": "check_needed",
+      "severity": "critical",
+      "reference": "b_0c94d1e6a7b8:check_needed::20813",
+      "user": null,
+      "entry_id": null,
+      "model": null,
+      "held_id": null,
+      "count": null,
+      "code": null
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "result": "applied"}},
+    {"note": "No read_usage before an administrator checks the prices."},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "start_charging",
+      "by": "u_admin_example",
+      "prices_revision": 5,
+      "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true, "result": "applied", "state": "charging", "charging_since": 1798189200}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b3",
+      "type": "offers",
+      "test_mode": true,
+      "offers": [
+       {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+       {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+       {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+       {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+      ],
+      "buyers": ["u_owner_example"]
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b3", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b4", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"}},
+    {"from": "app", "line": {"v": 2, "re": "b4", "ok": true, "result": "unchanged", "allowed": true}},
+    {
+     "from": "billing",
+     "line": {"v": 2, "id": "b5", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "app",
+     "line": {"v": 2, "re": "b5", "ok": true, "result": "unchanged", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b6",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798275600,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 421,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b6", "ok": true, "result": "unchanged"}},
+    {"from": "billing", "line": {"v": 2, "id": "b7", "type": "read_usage", "after": 12000, "after_call_id": "c_a2c5b75b0e716b06e6458180"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "re": "b7",
+      "ok": true,
+      "rows": [
+       {
+        "seq": 12001,
+        "call_id": "c_f4dbc8f3375f3eb6f5b6456b",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       }
+      ],
+      "more": true,
+      "newest_seq": 12347
+     }
+    },
+    {"note": "First everything in the usual order, then the calls. The remaining pages are left out."}
+   ]
+  },
+  {
+   "name": "prices_saved_then_billing_restored",
+   "given": "Greeted at revision 4. Prices are saved as revision 5 during the connection and no call is read. Then billing is restored to its copy with revision 4.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b1",
+      "type": "offers",
+      "test_mode": true,
+      "offers": [
+       {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+       {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+       {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+       {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+      ],
+      "buyers": ["u_owner_example"]
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "result": "unchanged", "allowed": true}},
+    {
+     "from": "billing",
+     "line": {"v": 2, "id": "b3", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "app",
+     "line": {"v": 2, "re": "b3", "ok": true, "result": "unchanged", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b4",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798275600,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 421,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b4", "ok": true, "result": "unchanged"}},
+    {"from": "billing", "line": {"v": 2, "id": "b5", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"}},
+    {"from": "app", "line": {"v": 2, "re": "b5", "ok": true, "rows": [], "more": false, "newest_seq": 12345}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "set_prices",
+      "by": "u_admin_example",
+      "revision": 4,
+      "markup_bp": 3500,
+      "entries": [
+       {
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "input": 3000000,
+        "cached_input": 300000,
+        "cache_write": 3750000,
+        "output": 15000000,
+        "long_context": null,
+        "markup_bp": null
+       }
+      ],
+      "confirm_large_change": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true, "result": "applied", "revision": 5, "saved_at": 1798275600}},
+    {"note": "The app stores 5 in app.db before it shows the page the result."},
+    {"note": "Billing is restored and the app connects again.", "new_connection": true},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 5, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_0c94d1e6a7b8",
+      "state": "check_needed",
+      "check_reason": "billing_restored",
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 6
+     }
+    }
+   ]
+  },
+  {
+   "name": "started_then_billing_replaced",
+   "given": "Charging begins during the connection. Then the billing database is lost and an empty one takes its place.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 0,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 0, "call_id": null, "prices_revision": 5, "charging_since": null}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "waiting",
+      "check_reason": null,
+      "charging_since": null,
+      "test_mode": true,
+      "prices_revision": 5
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b1", "type": "offers", "test_mode": true, "offers": [], "buyers": []}},
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "read_usage", "after": 0, "after_call_id": null}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "rows": [], "more": false, "newest_seq": 0}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "start_charging",
+      "by": "u_admin_example",
+      "prices_revision": 5,
+      "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true, "result": "applied", "state": "charging", "charging_since": 1798275600}},
+    {"note": "The app stores charging_since. The state messages are left out here."},
+    {"note": "Billing starts with an empty database.", "new_connection": true},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 0,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 0, "call_id": null, "prices_revision": 5, "charging_since": 1798275600}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_0c94d1e6a7b8",
+      "state": "check_needed",
+      "check_reason": "billing_restored",
+      "charging_since": null,
+      "test_mode": true,
+      "prices_revision": 6
+     }
+    },
+    {"note": "Not waiting: the app keeps its switches and pauses catalog models after 60 minutes."}
+   ]
+  },
+  {
+   "name": "start_charging_answer_lost",
+   "given": "State waiting. The answer to Start charging never arrives.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 0,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 0, "call_id": null, "prices_revision": 5, "charging_since": null}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "waiting",
+      "check_reason": null,
+      "charging_since": null,
+      "test_mode": true,
+      "prices_revision": 5
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b1", "type": "offers", "test_mode": true, "offers": [], "buyers": []}},
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "read_usage", "after": 0, "after_call_id": null}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "rows": [], "more": false, "newest_seq": 0}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "start_charging",
+      "by": "u_admin_example",
+      "prices_revision": 5,
+      "open_models": [{"entry_id": "example_text", "model": "example-text-1"}, {"entry_id": "example_large", "model": "example/large:2"}]
+     }
+    },
+    {"note": "Billing saved the start, but no answer comes within 60 seconds. The page says that the result is unknown."},
+    {"note": "The app closes the connection and greets again.", "new_connection": true},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 0,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 0, "call_id": null, "prices_revision": 5, "charging_since": null}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798275600,
+      "test_mode": true,
+      "prices_revision": 5
+     }
+    },
+    {"note": "The app now knows that billing charges, and records calls as billable."}
+   ]
+  },
+  {
+   "name": "stuck_billing_pauses_and_continues",
+   "given": "Connected and charging, but billing does not read. Call 12346 finished at 1798275595.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b1",
+      "type": "offers",
+      "test_mode": true,
+      "offers": [
+       {"code": "plus_month", "kind": "plus", "label": "Plus, $20 a month", "renews": true},
+       {"code": "credit_5", "kind": "credit", "label": "$5 credit", "renews": false},
+       {"code": "credit_20", "kind": "credit", "label": "$20 credit", "renews": false},
+       {"code": "credit_other", "kind": "credit", "label": "Other amount, $5 to $500", "renews": false}
+      ],
+      "buyers": ["u_owner_example"]
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b2", "type": "set_catalog_access", "user": "u_owner_example", "allowed": true, "reason": "none"}},
+    {"from": "app", "line": {"v": 2, "re": "b2", "ok": true, "result": "unchanged", "allowed": true}},
+    {
+     "from": "billing",
+     "line": {"v": 2, "id": "b3", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1801126800, "reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "app",
+     "line": {"v": 2, "re": "b3", "ok": true, "result": "unchanged", "tier": "plus", "until": 1801126800, "paid_reference": "b_7f3a9c2e51d0:grant:17"}
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b4",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798275600,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 421,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b4", "ok": true, "result": "unchanged"}},
+    {"from": "billing", "line": {"v": 2, "id": "b5", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"}},
+    {"from": "app", "line": {"v": 2, "re": "b5", "ok": true, "rows": [], "more": false, "newest_seq": 12345}},
+    {"from": "app", "line": {"v": 2, "id": "a3", "type": "usage_ready", "newest_seq": 12346}},
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true}},
+    {"note": "No read_usage follows. After a minute the app sends the hint again, and then about once a minute."},
+    {"from": "app", "line": {"v": 2, "id": "a4", "type": "usage_ready", "newest_seq": 12346}},
+    {"from": "billing", "line": {"v": 2, "re": "a4", "ok": false, "error": "unavailable"}},
+    {
+     "note": "1798276195 (10 minutes after the call finished): administrators are told. 1798279195 (60 minutes): catalog models pause for all owners except administrators, although the connection is open."
+    },
+    {"from": "app", "line": {"v": 2, "id": "a5", "type": "usage_ready", "newest_seq": 12346}},
+    {"from": "billing", "line": {"v": 2, "re": "a5", "ok": true}},
+    {"from": "billing", "line": {"v": 2, "id": "b6", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "re": "b6",
+      "ok": true,
+      "rows": [
+       {
+        "seq": 12346,
+        "call_id": "c_3dec843b02245b0c1005929a",
+        "owner": "u_owner_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798275580,
+        "finished_at": 1798275595
+       }
+      ],
+      "more": false,
+      "newest_seq": 12346
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "id": "b7", "type": "read_usage", "after": 12346, "after_call_id": "c_3dec843b02245b0c1005929a"}},
+    {"from": "app", "line": {"v": 2, "re": "b7", "ok": true, "rows": [], "more": false, "newest_seq": 12346}},
+    {"note": "The call is confirmed: catalog models continue at once."},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "id": "b8",
+      "type": "set_plan_summary",
+      "user": "u_owner_example",
+      "as_of": 1798279300,
+      "source": "paid",
+      "allowance_cents": 1500,
+      "allowance_used_cents": 472,
+      "credit_cents": 500,
+      "owed_cents": 0,
+      "period_ends": 1800954000,
+      "renewal": "renews",
+      "renewal_at": 1800954000,
+      "purchases_blocked": false
+     }
+    },
+    {"from": "app", "line": {"v": 2, "re": "b8", "ok": true, "result": "applied"}}
+   ]
+  },
+  {
+   "name": "tier_change_during_the_list",
+   "given": "The app reads its list at change 41. Before the last page is sent, an administrator gives u_gift_example Plus: change 42.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [{"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null}],
+      "more": true
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "owner_tier",
+      "change": 42,
+      "user": "u_gift_example",
+      "tier": "plus",
+      "source": "grant",
+      "grant_until": null,
+      "paid_until": null,
+      "since": 1798275600
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true, "result": "applied"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a4",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 2,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [{"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a4", "ok": true, "result": "applied"}},
+    {"note": "u_gift_example is not in the list but keeps Plus and its amount, because 42 is above 41. Billing's messages are left out here."}
+   ]
+  },
+  {
+   "name": "two_changes_in_one_second",
+   "given": "An administrator makes an account administrator and takes it back in the same second. The first answer is lost.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"note": "Billing's messages are left out here."},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "owner_tier",
+      "change": 42,
+      "user": "u_gift_example",
+      "tier": "administrator",
+      "source": "grant",
+      "grant_until": null,
+      "paid_until": null,
+      "since": 1798275600
+     }
+    },
+    {"note": "No answer. The app keeps the change and does not send change 43 yet."},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a4",
+      "type": "owner_tier",
+      "change": 42,
+      "user": "u_gift_example",
+      "tier": "administrator",
+      "source": "grant",
+      "grant_until": null,
+      "paid_until": null,
+      "since": 1798275600
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a4", "ok": true, "result": "unchanged"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a5",
+      "type": "owner_tier",
+      "change": 43,
+      "user": "u_gift_example",
+      "tier": "free",
+      "source": "none",
+      "grant_until": null,
+      "paid_until": null,
+      "since": 1798275600
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a5", "ok": true, "result": "applied"}},
+    {"note": "The number decides, not the equal since: the account is Free."}
+   ]
+  },
+  {
+   "name": "gift_ends_with_unread_calls",
+   "given": "u_gift_example has a gift with $15.00 a month and has used nothing. A call finishes at 1798761590, the gift ends at 1798761600, and the change arrives before the call is read.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12346,
+      "newest_change": 42,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tier",
+      "change": 42,
+      "user": "u_gift_example",
+      "tier": "free",
+      "source": "none",
+      "grant_until": null,
+      "paid_until": null,
+      "since": 1798761600
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798761660,
+      "list_change": 42,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true, "result": "applied"}},
+    {"note": "The other state messages are left out here."},
+    {"from": "billing", "line": {"v": 2, "id": "b1", "type": "read_usage", "after": 12345, "after_call_id": "c_b0a3581d58160531a44e1423"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "re": "b1",
+      "ok": true,
+      "rows": [
+       {
+        "seq": 12346,
+        "call_id": "c_3dec843b02245b0c1005929a",
+        "owner": "u_gift_example",
+        "agent": "agent-example",
+        "requester": "u_visitor_example",
+        "entry_id": "example_text",
+        "model": "example-text-1",
+        "kind": "reply",
+        "input": 101000,
+        "cached_input": 0,
+        "cache_write": 100000,
+        "output": 500,
+        "outcome": "completed",
+        "estimated": false,
+        "cost_micros": null,
+        "billable": true,
+        "started_at": 1798761575,
+        "finished_at": 1798761590
+       }
+      ],
+      "more": false,
+      "newest_seq": 12346
+     }
+    },
+    {"note": "The call finished during the gift, so the $15.00 pays it and nothing is owed. The amount is $0 from 1798761600 on."}
+   ]
+  },
+  {
+   "name": "gift_extended_while_disconnected",
+   "given": "u_gift_example has a gift until 1798761600 with $15.00 a month. The connection is down from before that moment. The administrator extends the gift in time, and the app connects a day later.",
+   "steps": [
+    {"note": "At 1798761600 billing pauses the gift but keeps the amount."},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 42,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tier",
+      "change": 42,
+      "user": "u_gift_example",
+      "tier": "plus",
+      "source": "grant",
+      "grant_until": 1801440000,
+      "paid_until": null,
+      "since": 1798675200
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a3",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798848000,
+      "list_change": 42,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600},
+       {"user": "u_gift_example", "tier": "plus", "source": "grant", "grant_until": 1801440000, "paid_until": null, "since": 1798675200}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a3", "ok": true, "result": "applied"}},
+    {"note": "Billing's messages are left out here."},
+    {"from": "app", "line": {"v": 2, "id": "a4", "type": "get_gift_allowances", "users": ["u_gift_example"]}},
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a4",
+      "ok": true,
+      "allowances": [{"user": "u_gift_example", "monthly_cents": 1500, "used_cents": 0, "month_ends": 1801440000, "gift_active": true}]
+     }
+    }
+   ]
+  },
+  {
+   "name": "grant_answer_lost_then_refund",
+   "given": "Grant 17 runs. Billing sends grant 18, the connection drops before the answer, and both payments are refunded.",
+   "steps": [
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"note": "Other messages are left out here."},
+    {
+     "from": "billing",
+     "line": {"v": 2, "id": "b1", "type": "grant_tier", "user": "u_owner_example", "tier": "plus", "until": 1803805200, "reference": "b_7f3a9c2e51d0:grant:18"}
+    },
+    {"note": "The answer is lost. Billing saved the reference before it sent the grant.", "new_connection": true},
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a1",
+      "type": "hello",
+      "protocol": 2,
+      "app_version": "25b47e392",
+      "feed_id": "f_5d20b8e4c1a7",
+      "newest_seq": 12345,
+      "newest_change": 41,
+      "confirmed": {"billing_id": "b_7f3a9c2e51d0", "seq": 12345, "call_id": "c_b0a3581d58160531a44e1423", "prices_revision": 4, "charging_since": 1798189200}
+     }
+    },
+    {
+     "from": "billing",
+     "line": {
+      "v": 2,
+      "re": "a1",
+      "ok": true,
+      "protocol": 2,
+      "billing_version": "example-build",
+      "billing_id": "b_7f3a9c2e51d0",
+      "state": "charging",
+      "check_reason": null,
+      "charging_since": 1798189200,
+      "test_mode": true,
+      "prices_revision": 4
+     }
+    },
+    {
+     "from": "app",
+     "line": {
+      "v": 2,
+      "id": "a2",
+      "type": "owner_tiers",
+      "list_id": "l_1",
+      "page": 1,
+      "as_of": 1798275600,
+      "list_change": 41,
+      "accounts": [
+       {"user": "u_admin_example", "tier": "administrator", "source": "grant", "grant_until": null, "paid_until": null, "since": null},
+       {"user": "u_owner_example", "tier": "plus", "source": "paid", "grant_until": null, "paid_until": 1801126800, "since": 1798275600}
+      ],
+      "more": false
+     }
+    },
+    {"from": "billing", "line": {"v": 2, "re": "a2", "ok": true, "result": "applied"}},
+    {"from": "billing", "line": {"v": 2, "id": "b1", "type": "end_grant", "user": "u_owner_example", "grant_reference": "b_7f3a9c2e51d0:grant:18"}},
+    {"from": "app", "line": {"v": 2, "re": "b1", "ok": true, "result": "applied", "tier": "free", "paid_reference": null}},
+    {"note": "If grant 18 had never arrived, the answer would be as in end_grant_older_one_runs, and billing would end grant 17 next."}
+   ]
+  },
+  {
+   "name": "older_app_refused",
+   "given": "An app of an earlier protocol connects. Billing closes after its answer.",
+   "steps": [
+    {"from": "app", "line": {"v": 1, "id": "h1", "type": "hello", "app": "webagent", "protocol": 1}},
+    {"from": "billing", "line": {"v": 2, "re": "h1", "ok": false, "error": "protocol_mismatch", "protocol": 2}}
+   ]
+  }
+ ]
+}

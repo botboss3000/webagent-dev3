@@ -161,6 +161,19 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await?;
         Ok(rows.into_iter().map(from_stored).collect())
     }
+    /// The whole index by account id, and the newest change number, both of one moment.
+    pub async fn tier_rows_and_change(&self) -> Result<(Vec<TierRow>, i64)> {
+        let mut tx = self.app_pool.begin().await?;
+        let rows: Vec<StoredRow> = sqlx::query_as(&format!(
+            "SELECT {COLUMNS} FROM account_tiers ORDER BY user_id"
+        ))
+        .fetch_all(&mut *tx)
+        .await?;
+        let newest = sqlx::query_scalar("SELECT newest_change FROM billing_link WHERE id=1")
+            .fetch_one(&mut *tx)
+            .await?;
+        Ok((rows.into_iter().map(from_stored).collect(), newest))
+    }
     /// Accounts above Free (no account record is decrypted). An account changed before this
     /// index existed appears at its next tier change.
     pub async fn accounts_above_free(&self) -> Result<Vec<TierRow>> {

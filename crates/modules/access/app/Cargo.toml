@@ -13,6 +13,7 @@ serde_json = "1"
 sha2 = "0.10"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
 tokio = { version = "1", features = ["full"] }
+tokio-util = "0.7"
 tracing = "0.1"
 webagent-access = { path = "../" }
 webagent-accounts = { path = "../../accounts" }
@@ -26,10 +27,12 @@ webagent-files = { path = "../../files" }
 webagent-files-host-storage = { path = "../../files/host-storage" }
 webagent-gate = { path = "../../../gate" }
 webagent-host-core = { path = "../../../host-core" }
+webagent-models = { path = "../../models" }
 webagent-notifications = { path = "../../notifications" }
 webagent-notifications-host-storage = { path = "../../notifications/host-storage" }
 webagent-storage-host = { path = "../../storage/host" }
 webagent-store-host = { path = "../../../store-host" }
+webagent-usage = { path = "../../usage" }
 
 [features]
 # The root's `server-bins` (Linux server builds): the billing routes.

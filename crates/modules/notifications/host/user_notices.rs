@@ -32,4 +32,29 @@ mod tests {
         assert_eq!(store.mark_notices_read(None).await.unwrap(), 1);
         assert_eq!(store.notices().await.unwrap()["unread"], 0);
     }
+
+    /// A sender that repeats itself after a crash adds nothing, also once the notification is
+    /// read; the others keep their own.
+    #[tokio::test]
+    async fn a_notice_with_a_reference_is_added_once() {
+        let root = tempfile::tempdir().unwrap();
+        let store = Store::open(root.path()).await.unwrap();
+        for reference in ["b:1", "b:1", "b:2"] {
+            store
+                .add_notice_once(reference, "billing_credit_low", "info", "Low")
+                .await
+                .unwrap();
+        }
+        store.mark_notices_read(None).await.unwrap();
+        store
+            .add_notice_once("b:1", "billing_credit_low", "info", "Low")
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            store.add_notice("storage", "info", "Same").await.unwrap();
+        }
+        let page = store.notices().await.unwrap();
+        assert_eq!(page["notices"].as_array().unwrap().len(), 4);
+        assert_eq!(page["unread"], 2);
+    }
 }

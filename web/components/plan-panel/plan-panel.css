@@ -8,7 +8,9 @@
 .plan-row .list-hint { display: block; -webkit-line-clamp: unset; overflow: visible; white-space: normal; margin-left: 0; }
 .plan-value { margin-left: auto; color: var(--fg-1); font-variant-numeric: tabular-nums; text-align: right; }
 .plan-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.plan-actions[hidden] { display: none; }
 .plan-status:empty { display: none; }
 @media (max-width: 480px) {
   .plan-value { flex: 0 0 100%; text-align: left; margin-left: 0; }
+  .plan-actions .btn { min-height: 44px; }
 }

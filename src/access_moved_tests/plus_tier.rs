@@ -12,6 +12,7 @@ use crate::*;
 use axum::body::Body;
 use axum::http::Request;
 use tower::ServiceExt;
+use webagent_access::repository::{PaidResult, PaidSource};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
@@ -90,7 +91,7 @@ fn revision(account: &Value) -> u64 {
     account["access_revision"].as_u64().unwrap()
 }
 
-async fn account(app: &App, id: &str) -> Value {
+pub(crate) async fn account(app: &App, id: &str) -> Value {
     app.store.account_by_id(id).await.unwrap().unwrap()
 }
 
@@ -706,33 +707,60 @@ async fn a_paid_grant_and_the_administrators_choice_hold_an_account_together() {
     let payer = member(&app, "payer", "free").await;
     let until = crate::now() + 30 * 86_400;
     let before = epoch(&app, &payer).await;
-    for (tier, end, user) in [
-        ("administrator", until, payer.as_str()),
-        ("free", until, payer.as_str()),
-        ("gold", until, payer.as_str()),
-        ("plus", 1, payer.as_str()),
-        ("plus", until, "nobody"),
+    let now = crate::now();
+    let grant = |tier: &str, until, reference: &str| PaidSource {
+        tier: tier.into(),
+        until,
+        reference: reference.into(),
+    };
+    for (tier, end, refusal) in [
+        ("administrator", until, PaidResult::TierNotGrantable),
+        ("free", until, PaidResult::TierNotGrantable),
+        ("gold", until, PaidResult::TierNotGrantable),
+        ("plus", 1, PaidResult::BadUntil),
     ] {
-        assert!(app
+        let refused = app
             .store
-            .apply_paid_grant(user, tier, end, "grant:refused")
+            .apply_paid_grant(&payer, &grant(tier, end, "grant:refused"), now)
             .await
-            .is_err());
+            .unwrap();
+        assert_eq!((refused.result, refused.paid), (refusal, None), "{tier}");
     }
+    assert!(app
+        .store
+        .apply_paid_grant("nobody", &grant("plus", until, "grant:refused"), now)
+        .await
+        .is_err());
     assert_eq!(epoch(&app, &payer).await, before);
 
-    app.store
-        .apply_paid_grant(&payer, "plus", until, "grant:1")
+    let first = grant("plus", until, "grant:1");
+    let given = app
+        .store
+        .apply_paid_grant(&payer, &first, now)
         .await
         .unwrap();
-    assert_eq!(account(&app, &payer).await["tier_id"], "plus");
+    assert_eq!(
+        (given.result, given.tier.as_str()),
+        (PaidResult::Applied, "plus")
+    );
     let granted = epoch(&app, &payer).await;
     assert!(granted > before);
     // The same grant again changes nothing, not even the account's version.
-    app.store
-        .apply_paid_grant(&payer, "plus", until, "grant:1")
+    let again = app
+        .store
+        .apply_paid_grant(&payer, &first, now)
         .await
         .unwrap();
+    assert_eq!(
+        (again.result, again.paid),
+        (PaidResult::Unchanged, Some(first.clone()))
+    );
+    let other = app
+        .store
+        .apply_paid_grant(&payer, &grant("plus", until - 1, "grant:1"), now)
+        .await
+        .unwrap();
+    assert_eq!(other.result, PaidResult::ReferenceConflict);
     assert_eq!(epoch(&app, &payer).await, granted);
 
     // The administrator chooses Free: the paid grant still holds Plus. Then he grants Plus with
@@ -755,20 +783,18 @@ async fn a_paid_grant_and_the_administrators_choice_hold_an_account_together() {
         )
         .await
         .unwrap();
-    assert!(app
-        .store
-        .end_paid_grant(&payer, "grant:other")
-        .await
-        .unwrap()
-        .is_none());
-    let (ended, sources) = app
-        .store
-        .end_paid_grant(&payer, "grant:1")
-        .await
-        .unwrap()
-        .unwrap();
-    assert_eq!(ended["tier_id"], "plus");
-    assert!(sources.paid.is_none());
+    for (reference, result, left) in [
+        ("grant:other", PaidResult::Unchanged, Some(first)),
+        ("grant:1", PaidResult::Applied, None),
+    ] {
+        let ended = app
+            .store
+            .end_paid_grant(&payer, reference, crate::now())
+            .await
+            .unwrap();
+        assert_eq!((ended.result, ended.tier.as_str()), (result, "plus"));
+        assert_eq!(ended.paid, left);
+    }
     assert!(app
         .store
         .end_passed_grants(&payer, admin_end + 1)
@@ -827,12 +853,14 @@ async fn the_billing_routes_say_that_billing_is_not_set_up() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({"configured":false,"connected":false,"offers":[],"summary":null})
+        json!({"configured":false,"connected":false,"test_mode":false,"offers":[],"summary":null})
     );
-    let buy = json!({"what":"plus_subscription"});
-    let (status, body) = call(&app, "POST", "/api/v3/billing/link", &token, buy).await;
-    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
-    assert!(body.to_string().contains("Billing unavailable"), "{body}");
+    for (method, path) in [("POST", "/billing/link"), ("GET", "/billing/rates")] {
+        let buy = json!({"offer":"plus_month"});
+        let (status, body) = call(&app, method, &format!("/api/v3{path}"), &token, buy).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(body["error"], "unavailable");
+    }
 }
 
 #[tokio::test]

@@ -14,12 +14,14 @@ use crate::tools::scout::{self as rules, Source, Step};
 use anyhow::{anyhow, Result};
 use serde_json::{json, Value};
 use std::time::Duration;
+use webagent_models::catalog_switch::neutral;
 use webagent_models::model_selection::{Catalog, FailoverState, ModelRole, SelectionPlan};
 use webagent_models::provider::{ProviderId, ProviderSelection};
 
 pub(super) fn lane_error(error: LaneError) -> anyhow::Error {
     match error {
-        LaneError::Rejected(_, message) => anyhow!(message),
+        // A tool result holds it, so it never says the payer's reason.
+        LaneError::Rejected(_, message) => anyhow!("{}", neutral(message)),
         LaneError::Dispatch(error) | LaneError::Internal(error) => error,
     }
 }

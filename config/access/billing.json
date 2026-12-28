@@ -1,4 +1,6 @@
 {
+  "alert_after_minutes": 10,
+  "pause_after_minutes": 60,
   "request_timeout_seconds": 10,
   "service_uid": null,
   "socket_path": null

@@ -1,5 +1,6 @@
 use anyhow::Result;
 use serde_json::Value;
+use webagent_access::repository::{PaidAnswer, PaidSource};
 use webagent_access::{AccountStatus, Relationship, Tier};
 use webagent_storage_host::StorageStore;
 
@@ -24,25 +25,20 @@ pub trait AccessRepositoryStore {
         tier_id: &'a str,
         tier_until: Option<u64>,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
-    /// Apply a paid grant (billing service), once per reference; see the access repository.
+    /// Apply a paid grant (billing service); see the access repository.
     fn apply_paid_grant<'a>(
         &'a self,
         id: &'a str,
-        tier: &'a str,
-        until: u64,
-        reference: &'a str,
-    ) -> impl std::future::Future<Output = Result<(Value, webagent_access::repository::TierSources)>>
-           + Send
-           + 'a;
-    /// End the paid grant applied with `grant_reference` (none: nothing to end).
+        grant: &'a PaidSource,
+        now: u64,
+    ) -> impl std::future::Future<Output = Result<PaidAnswer>> + Send + 'a;
+    /// End the paid grant applied with `reference`, if it is the one in force.
     fn end_paid_grant<'a>(
         &'a self,
         id: &'a str,
-        grant_reference: &'a str,
-    ) -> impl std::future::Future<
-        Output = Result<Option<(Value, webagent_access::repository::TierSources)>>,
-    > + Send
-           + 'a;
+        reference: &'a str,
+        now: u64,
+    ) -> impl std::future::Future<Output = Result<PaidAnswer>> + Send + 'a;
     /// End an account's grants whose end has passed by `now`.
     fn end_passed_grants<'a>(
         &'a self,
@@ -170,29 +166,24 @@ impl AccessRepositoryStore for StorageStore {
     fn apply_paid_grant<'a>(
         &'a self,
         id: &'a str,
-        tier: &'a str,
-        until: u64,
-        reference: &'a str,
-    ) -> impl std::future::Future<Output = Result<(Value, webagent_access::repository::TierSources)>>
-           + Send
-           + 'a {
+        grant: &'a PaidSource,
+        now: u64,
+    ) -> impl std::future::Future<Output = Result<PaidAnswer>> + Send + 'a {
         webagent_boundary::future(async move {
             self.access_repository()
-                .apply_paid_grant(id, tier, until, reference)
+                .apply_paid_grant(id, grant, now)
                 .await
         })
     }
     fn end_paid_grant<'a>(
         &'a self,
         id: &'a str,
-        grant_reference: &'a str,
-    ) -> impl std::future::Future<
-        Output = Result<Option<(Value, webagent_access::repository::TierSources)>>,
-    > + Send
-           + 'a {
+        reference: &'a str,
+        now: u64,
+    ) -> impl std::future::Future<Output = Result<PaidAnswer>> + Send + 'a {
         webagent_boundary::future(async move {
             self.access_repository()
-                .end_paid_grant(id, grant_reference)
+                .end_paid_grant(id, reference, now)
                 .await
         })
     }

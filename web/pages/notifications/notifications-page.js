@@ -19,6 +19,8 @@ const NOTICE_LABELS = {
   account_security: 'Account security',
   device: 'Device',
 };
+// Every notice about a plan, credit or payment (docs/billing.md).
+const noticeLabel = kind => NOTICE_LABELS[kind] || (kind.startsWith('billing_') ? 'Plan and billing' : kind);
 
 function el(tag, className, text) {
   const node = document.createElement(tag);
@@ -182,7 +184,7 @@ export function start(mount) {
     section.append(header('Your notifications', page.unread, '/api/v3/notices/read'));
     section.append(chatNews());
     section.append(page.notices.length
-      ? list(page.notices, '/api/v3/notices/read', item => NOTICE_LABELS[item.kind] || item.kind)
+      ? list(page.notices, '/api/v3/notices/read', item => noticeLabel(item.kind))
       : el('p', 'alerts-empty', 'Nothing new. Security warnings about your account, storage warnings, automatic cleanups and changes to your devices appear here.'));
     return section;
   }

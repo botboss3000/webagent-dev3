@@ -127,6 +127,8 @@ pub fn plane_for(key: &str) -> Plane {
         || key.starts_with("attachment:")
         || key == "storage_state"
         || key == "storage_cleanup_policy"
+        // The owner's plan summary from billing (docs/billing.md).
+        || key == "billing_plan_summary"
         || key.starts_with("session_usage:")
         || key == "attachment_quota"
         || key.starts_with("attachment_quota:")
@@ -208,6 +210,12 @@ mod tests {
         assert_eq!(plane_for("guard_examples:s"), Plane::User);
         assert_eq!(plane_for("session_mode:s"), Plane::User);
         assert_eq!(plane_for("outside_chat:d"), Plane::User);
+    }
+
+    /// One key for everybody, so in the shared database each owner's would replace the last one's.
+    #[test]
+    fn a_plan_summary_is_user_owned() {
+        assert_eq!(plane_for("billing_plan_summary"), Plane::User);
     }
 
     /// Fold requests, compaction panels and panel notes belong to the conversation's owner.

@@ -95,6 +95,82 @@ impl TierSources {
     }
 }
 
+/// The accounts above Free at one moment ([`Repository::reported_accounts`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReportedAccounts {
+    pub as_of: u64,
+    pub newest_change: i64,
+    /// The account, what holds it, and since when (`None`: not known).
+    pub accounts: Vec<(String, crate::billing_link::Reported, Option<u64>)>,
+}
+
+/// What becomes of a paid grant billing sends, or of its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PaidResult {
+    Applied,
+    /// The account already holds exactly this.
+    Unchanged,
+    TierNotGrantable,
+    BadUntil,
+    /// The grant in force has this reference with another tier or end.
+    ReferenceConflict,
+}
+
+/// The answer to a paid grant or its end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PaidAnswer {
+    pub result: PaidResult,
+    /// The account's tier now; empty for a refusal, which reads and changes nothing.
+    pub tier: String,
+    /// The paid grant in force now.
+    pub paid: Option<PaidSource>,
+}
+
+impl PaidAnswer {
+    fn of(result: PaidResult, written: Result<(Value, TierSources)>, now: u64) -> Result<Self> {
+        if !matches!(result, PaidResult::Applied | PaidResult::Unchanged) {
+            return Ok(Self {
+                result,
+                tier: String::new(),
+                paid: None,
+            });
+        }
+        let (account, sources) = written?;
+        Ok(Self {
+            result,
+            tier: account["tier_id"].as_str().unwrap_or_default().to_owned(),
+            paid: sources.paid.filter(|paid| paid.until > now),
+        })
+    }
+}
+
+/// `grant` against the sources in force. The same grant again comes first: it stays what it is
+/// even when the tiers were changed since.
+fn judged(
+    policy: &Value,
+    sources: &TierSources,
+    grant: &PaidSource,
+    now: u64,
+) -> Result<PaidResult> {
+    let same = sources
+        .paid
+        .as_ref()
+        .filter(|paid| paid.reference == grant.reference);
+    // A broken ladder is a fault of storage, not a tier that cannot be given.
+    access::account_ladder::order(policy)?;
+    Ok(if same == Some(grant) {
+        PaidResult::Unchanged
+    } else if access::account_ladder::grantable(policy, &grant.tier).is_err() {
+        PaidResult::TierNotGrantable
+    } else if grant.until <= now || grant.until > access::account_ladder::LATEST_TIER_END {
+        PaidResult::BadUntil
+    } else if same.is_some() {
+        PaidResult::ReferenceConflict
+    } else {
+        PaidResult::Applied
+    })
+}
+
 /// The plain index row of an account on `tier_id` with `sources` (`None`: Free or lower, which is
 /// not indexed), without a time of change.
 fn tier_row(
@@ -209,60 +285,63 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await?;
         Ok(account)
     }
-    /// Apply a paid grant (billing service): `tier` until `until`, once per `reference`. Only a
-    /// tier between Free and Administrator; never creates an account or touches a role but
-    /// through the tier. Returns the account view and the tier sources as now stored.
-    pub async fn apply_paid_grant(
+    /// What [`Self::apply_paid_grant`] would do now, without writing: the caller stores the
+    /// `account_due` row for the grant's end between the two.
+    pub async fn judge_paid_grant(
         &self,
         id: &str,
-        tier: &str,
-        until: u64,
-        reference: &str,
-    ) -> Result<(Value, TierSources)> {
-        crate::account_ladder::grantable(&self.read_access_policy()?, tier)?;
-        let now = unix_now();
-        if until <= now || until > crate::account_ladder::LATEST_TIER_END {
-            bail!("A grant's end must be in the future");
-        }
-        self.write_tier_sources(id, None, now, |sources| {
-            sources.paid = Some(PaidSource {
-                tier: tier.to_owned(),
-                until,
-                reference: reference.to_owned(),
-            });
-            Ok(())
-        })
-        .await
-    }
-    /// End the paid grant now if it is the one applied with `grant_reference`; `None` when
-    /// there was nothing to end (already ended or replaced).
-    pub async fn end_paid_grant(
-        &self,
-        id: &str,
-        grant_reference: &str,
-    ) -> Result<Option<(Value, TierSources)>> {
-        let state = self
+        grant: &PaidSource,
+        now: u64,
+    ) -> Result<PaidResult> {
+        let account = self
             .accounts()
             .account_state(id)
             .await?
             .ok_or_else(|| anyhow!("Account not found"))?;
-        if state["paid"]["reference"].as_str() != Some(grant_reference) {
-            return Ok(None);
-        }
-        // A grant whose end has passed is already gone here, and another one stays.
-        let ended = self
-            .write_tier_sources(id, None, unix_now(), |sources| {
-                if sources
-                    .paid
-                    .as_ref()
-                    .is_some_and(|paid| paid.reference == grant_reference)
-                {
-                    sources.paid = None;
+        let mut sources = TierSources::of(&account)?;
+        sources.end_by(now);
+        judged(&self.read_access_policy()?, &sources, grant, now)
+    }
+    /// Apply a paid grant (billing service). Only a tier between Free and Administrator, only
+    /// for a time to come; never creates an account or touches a role but through the tier. It is
+    /// compared with the grant in force: the same one changes nothing.
+    pub async fn apply_paid_grant(
+        &self,
+        id: &str,
+        grant: &PaidSource,
+        now: u64,
+    ) -> Result<PaidAnswer> {
+        let policy = self.read_access_policy()?;
+        let mut result = PaidResult::Applied;
+        let written = self
+            .write_tier_sources(id, None, now, |sources| {
+                result = judged(&policy, sources, grant, now)?;
+                match result {
+                    PaidResult::Applied => sources.paid = Some(grant.clone()),
+                    PaidResult::Unchanged => {}
+                    // Undoes the transaction.
+                    _ => bail!("Paid grant refused"),
                 }
                 Ok(())
             })
-            .await?;
-        Ok(ended.1.paid.is_none().then_some(ended))
+            .await;
+        PaidAnswer::of(result, written, now)
+    }
+    /// End the paid grant now if the one in force was applied with `reference`.
+    pub async fn end_paid_grant(&self, id: &str, reference: &str, now: u64) -> Result<PaidAnswer> {
+        let mut result = PaidResult::Unchanged;
+        let written = self
+            .write_tier_sources(id, None, now, |sources| {
+                // A grant whose end has passed is already gone here, and another one stays.
+                let named = |paid: &PaidSource| paid.reference == reference;
+                if sources.paid.as_ref().is_some_and(named) {
+                    sources.paid = None;
+                    result = PaidResult::Applied;
+                }
+                Ok(())
+            })
+            .await;
+        PaidAnswer::of(result, written, now)
     }
     /// End what has ended by `now`: the administrator's grant (back to Free) and the paid
     /// grant. Returns the new state, or `None` when nothing had ended.
@@ -416,6 +495,44 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// or [`Self::reconcile_account_tiers`].
     pub async fn accounts_above_free(&self) -> Result<Vec<TierRow>> {
         self.accounts().accounts_above_free().await
+    }
+    /// Every account above Free as billing hears it at `now()`, by account id, with the newest
+    /// change number of the same moment. `now` is asked after the read, so no change is newer
+    /// than the time given with the list. A grant that ended and was not noticed yet counts as
+    /// ended, at its own end. One row that cannot be judged is an error: billing takes an account
+    /// that is missing for Free.
+    pub async fn reported_accounts(&self, now: impl FnOnce() -> u64) -> Result<ReportedAccounts> {
+        let policy = self.read_access_policy()?;
+        let (rows, newest_change) = self.accounts().tier_rows_and_change().await?;
+        let as_of = now();
+        let mut accounts = Vec::with_capacity(rows.len());
+        for row in rows {
+            let mut sources = TierSources {
+                status: AccountStatus::Active,
+                admin_tier: row.admin_tier,
+                admin_until: row.grant_until,
+                paid: match (row.paid_tier, row.paid_until) {
+                    (Some(tier), Some(until)) => Some(PaidSource {
+                        tier,
+                        until,
+                        reference: String::new(),
+                    }),
+                    _ => None,
+                },
+                catalog_models: None,
+            };
+            let ended = sources.passed_ends(as_of).pop();
+            sources.end_by(as_of);
+            let reported = crate::billing_link::reported(&sources, &policy, as_of)?;
+            if reported.tier != access::FREE_TIER {
+                accounts.push((row.user_id, reported, ended.or(row.since)));
+            }
+        }
+        Ok(ReportedAccounts {
+            as_of,
+            newest_change,
+            accounts,
+        })
     }
     /// Brings the plain `account_tiers` index in line with the account records, which it can
     /// differ from: records written before it existed, administrators made at installation and

@@ -1038,6 +1038,7 @@ mod tests {
 pub mod authority;
 pub mod billing;
 pub mod billing_link;
+pub mod billing_store;
 pub mod browser_choice;
 pub mod capabilities;
 pub mod chat_people;

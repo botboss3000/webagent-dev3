@@ -364,7 +364,7 @@ export const components = [
   {
     id: 'plan-panel',
     title: 'Plan panel',
-    summary: 'The owner\'s plan tier, end date and, when billing is connected, allowance and purchase actions.',
+    summary: 'The owner\'s plan tier, end date and, when billing is connected, allowance, credit, renewal and purchase actions.',
     css: 'plan-panel/plan-panel.css',
     js: 'plan-panel/plan-panel.js',
     group: 'feature',

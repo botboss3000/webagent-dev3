@@ -2666,6 +2666,7 @@ dependencies = [
  "anyhow",
  "serde",
  "serde_json",
+ "sha2",
  "sqlx",
  "tempfile",
  "tokio",
@@ -2674,6 +2675,7 @@ dependencies = [
  "webagent-accounts",
  "webagent-configuration",
  "webagent-platform",
+ "webagent-usage",
 ]
 
 [[package]]
@@ -2854,6 +2856,7 @@ dependencies = [
  "sha2",
  "sqlx",
  "tokio",
+ "tokio-util",
  "tracing",
  "webagent-access",
  "webagent-access-host-storage",
@@ -2867,10 +2870,12 @@ dependencies = [
  "webagent-files-host-storage",
  "webagent-gate",
  "webagent-host-core",
+ "webagent-models",
  "webagent-notifications",
  "webagent-notifications-host-storage",
  "webagent-storage-host",
  "webagent-store-host",
+ "webagent-usage",
 ]
 
 [[package]]

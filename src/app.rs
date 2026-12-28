@@ -13,7 +13,7 @@ use webagent_host_core::key;
 pub(crate) use webagent_host_core::{bad, conflict, now, uuid, Api, ApiError};
 // The public run projection is pure and lives in its own small crate (root split run presentation).
 use webagent_run_presentation::{public_context_summary, public_run};
-use webagent_usage::catalog_calls::{unread, Recorder};
+use webagent_usage::catalog_calls::Recorder;
 // Shared handler helpers live below the root (root split T3.3).
 use webagent_app_chat_access::session_agent_id;
 use webagent_app_state::{
@@ -686,6 +686,9 @@ pub(crate) async fn run_process() -> Result<()> {
     // Each loop counts for itself: one that is ready does not make this version known to another.
     let part = member.map_or_else(|| role.clone(), |member| format!("{role}{}", member.index));
     let program = crate::agent_storage::start::program(&part).await?;
+    // The release and the start of this program's digest, for billing's log.
+    let digest = program.rsplit(':').next().unwrap_or_default();
+    let version = format!("{}+{digest:.12}", env!("CARGO_PKG_VERSION"));
     let checking = std::time::Instant::now();
     let stopped_agents = crate::agent_storage::start::check(&store, &program).await?;
     tracing::info!(
@@ -744,8 +747,11 @@ pub(crate) async fn run_process() -> Result<()> {
     let catalog = abilities::Catalog::load(&PathBuf::from(abilities_root))?;
     store.ensure_agent_connections(&catalog.ids()).await?;
     let bridge = Arc::new(harness_bridge::Queue(store.clone()));
-    // Model catalog calls; nobody reads them yet.
-    let recorder = Recorder::start(&store.app_pool, unread());
+    // Model catalog calls; billing reads them while it is on (docs/billing.md).
+    let recorder = Recorder::start(
+        &store.app_pool,
+        webagent_access::billing_store::confirmed(&store.app_pool),
+    );
     warn_retired_environment(|name| std::env::var_os(name).is_some());
     let step_parallelism = runtime.scheduler.step_parallelism;
     let app = App {
@@ -822,12 +828,12 @@ pub(crate) async fn run_process() -> Result<()> {
     });
     match role.as_str() {
         "loop" => serve_loop(app, lock, stop).await,
-        "api" => serve_api(app, true, stop).await,
+        "api" => serve_api(app, true, stop, version).await,
         _ => {
             // The loop drains its runs after the API stops taking requests, then closes
             // the shared database pools.
             let worker = tokio::spawn(serve_loop(app.clone(), lock, stop.clone()));
-            let api = serve_api(app, false, stop.clone()).await;
+            let api = serve_api(app, false, stop.clone(), version).await;
             stop.cancel();
             worker.await??;
             api
@@ -1008,7 +1014,17 @@ fn slot_reconcile_interval(path: &std::path::Path) -> Duration {
 }
 
 /// The HTTP API; `close_pools` is false when a loop in this process still needs them.
-async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Result<()> {
+/// `version` names this program to the billing service.
+async fn serve_api(
+    app: App,
+    close_pools: bool,
+    stop: CancellationToken,
+    #[cfg_attr(
+        not(all(unix, feature = "server-bins")),
+        expect(unused_variables, reason = "Only server builds connect to billing")
+    )]
+    version: String,
+) -> Result<()> {
     restore_worker_control(&app).await?;
     app.ready.store(true, Ordering::Release);
     let listener = tokio::net::TcpListener::bind(
@@ -1093,6 +1109,11 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     tokio::spawn(webagent_issue_reporting::system::system_task(
         api::release_memory_automatically(app.stop.clone()),
     ));
+    #[cfg(all(unix, feature = "server-bins"))]
+    let billing = tokio::spawn(futures_util::FutureExt::boxed(billing::service(
+        app.clone(),
+        version,
+    )));
     let shutdown = app.clone();
     serve_http(listener, router(app.clone()), async move {
         let mut signal = webagent_platform::signal::terminate().expect("signal handler");
@@ -1105,6 +1126,9 @@ async fn serve_api(app: App, close_pools: bool, stop: CancellationToken) -> Resu
     #[cfg(feature = "administrator")]
     let _ = administrator_watch.await;
     let _ = notification_relay.await;
+    // It answers what it is handling and clears the offers before the databases close.
+    #[cfg(all(unix, feature = "server-bins"))]
+    let _ = billing.await;
     if close_pools {
         app.store.pool.close().await;
         app.store.agent_pool.close().await;

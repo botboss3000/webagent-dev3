@@ -164,7 +164,7 @@ async fn allow_webhooks(app: &App, agent: &str) {
 }
 
 /// Turns `ability` on at every level of `agent` and lets `tools` run without asking.
-async fn allow(app: &App, agent: &str, ability: &str, tools: &[&str]) {
+pub(crate) async fn allow(app: &App, agent: &str, ability: &str, tools: &[&str]) {
     let mut levels = app.store.capability_levels(agent).await.unwrap();
     for id in ["operator", "member", "visitor"] {
         let mut level = levels.levels[id].clone();

@@ -3,14 +3,14 @@
   "settings": [
     {
       "id": "access.billing.socket_path",
-      "description": "Socket file of the private billing service the app connects to; empty turns billing off and every account keeps what it has.",
+      "description": "Socket file of the private billing program the app connects to; empty switches billing off.",
       "type": "string",
       "pointer": "/socket_path",
       "layers": [
         "app"
       ],
       "examples": [
-        "connect billing at /run/webagent-billing/billing.sock",
+        "connect billing at /runtime/billing/billing.sock",
         "turn billing off",
         "where is the billing service"
       ],
@@ -21,11 +21,11 @@
       "max_length": 107,
       "bounds": "validator",
       "nullable": true,
-      "notes": "Absolute path; read when the API starts. The folder must be mounted into the API container. Set to null to turn billing off."
+      "notes": "Absolute path, read live: a new path connects and null switches billing off within seconds. The folder must be reachable inside the API container. While it is off nothing is charged, nothing pauses and everybody has what their plan gives, except that Free has no catalog models once billing was ever connected. A billing program that is only away does not switch billing off (docs/billing.md)."
     },
     {
       "id": "access.billing.service_uid",
-      "description": "System account id that must own the billing service's socket; any other peer is refused.",
+      "description": "System account id that must own the billing program's socket; any other peer is refused.",
       "type": "integer",
       "pointer": "/service_uid",
       "layers": [
@@ -43,11 +43,11 @@
       "max": 4294967295,
       "bounds": "validator",
       "nullable": true,
-      "notes": "Required with a socket path; read when the API starts."
+      "notes": "Required with a socket path; read live. Changing it reconnects."
     },
     {
       "id": "access.billing.request_timeout_seconds",
-      "description": "Seconds the app waits for the billing service to answer a request, such as a payment link, before showing Billing unavailable.",
+      "description": "Seconds the app waits for the billing program to answer a request, such as a payment link, before showing that billing is unavailable.",
       "type": "integer",
       "pointer": "/request_timeout_seconds",
       "layers": [
@@ -64,7 +64,52 @@
       "unit": "seconds",
       "min": 1,
       "max": 60,
-      "bounds": "validator"
+      "bounds": "validator",
+      "notes": "Read live. Changing it reconnects."
+    },
+    {
+      "id": "access.billing.alert_after_minutes",
+      "description": "Minutes billing may make no progress before administrators get an alert.",
+      "type": "integer",
+      "pointer": "/alert_after_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "alert me when billing is away for 5 minutes",
+        "billing alert after half an hour"
+      ],
+      "areas": [
+        "billing",
+        "limits"
+      ],
+      "unit": "minutes",
+      "min": 1,
+      "max": 1440,
+      "bounds": "validator",
+      "notes": "Read live. Useful only below pause_after_minutes."
+    },
+    {
+      "id": "access.billing.pause_after_minutes",
+      "description": "Minutes billing may make no progress, once it charges, before catalog models pause for everybody but administrators.",
+      "type": "integer",
+      "pointer": "/pause_after_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "pause catalog models after 2 hours without billing",
+        "how long do models go on while billing is away"
+      ],
+      "areas": [
+        "billing",
+        "limits"
+      ],
+      "unit": "minutes",
+      "min": 1,
+      "max": 1440,
+      "bounds": "validator",
+      "notes": "Read live. Running calls, own models and local models go on."
     }
   ],
   "excluded": {}
