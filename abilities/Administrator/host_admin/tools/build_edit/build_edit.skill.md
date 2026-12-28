@@ -29,5 +29,9 @@ with a one-line `warning` instead of refused.
   line. A "Search incomplete" result or 200 matches is not proof of none: narrow with
   `file_glob` and repeat. Update the tool's `.tool.json` hints, its skill and every caller in
   the same task.
+- `overlaps` in a `begin` (with `paths`) or first-edit result lists other open tasks whose work meets yours
+  (same file, an import, a crate dependency), each with its session and purpose. Read each purpose; when your change
+  affects theirs, leave a `note` on that task. When one of them releases, a board note names its landed files and
+  commit: reread those files before your next edit.
 - A Cargo.toml edit may add only crates already in Cargo.lock.
 - When you name another session's task, link it as `[<session name>](/app?session_id=<id>)`.
