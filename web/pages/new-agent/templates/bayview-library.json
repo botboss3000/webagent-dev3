@@ -493,7 +493,22 @@
             "dot": false,
             "subtitle": "Ask a librarian, any time"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "rgba(245, 234, 214, 0.2)",
+                "light": "rgba(245, 234, 214, 0.2)"
+              },
+              "ink": {
+                "dark": "#f5ead6",
+                "light": "#f5ead6"
+              },
+              "radius_px": "pill",
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -577,7 +592,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -613,7 +628,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -643,7 +658,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

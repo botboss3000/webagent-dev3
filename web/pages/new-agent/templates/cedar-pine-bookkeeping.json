@@ -445,7 +445,22 @@
             "dot": false,
             "subtitle": "Month-end, receipts and tasks"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#1d3428",
+                "light": "#edf4e6"
+              },
+              "ink": {
+                "dark": "#4cc27e",
+                "light": "#2b7a4b"
+              },
+              "radius_px": 6,
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -536,7 +551,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -572,7 +587,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -602,7 +617,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

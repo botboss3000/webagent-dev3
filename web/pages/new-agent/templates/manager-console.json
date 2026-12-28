@@ -442,7 +442,22 @@
             "dot": false,
             "subtitle": "Changes and approvals"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#1c2750",
+                "light": "#eef3ff"
+              },
+              "ink": {
+                "dark": "#8ea6ff",
+                "light": "#2f5bff"
+              },
+              "radius_px": "pill",
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -533,7 +548,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -569,7 +584,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -599,7 +614,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

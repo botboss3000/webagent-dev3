@@ -457,7 +457,22 @@
             "dot": false,
             "subtitle": "Tours, leases and residents"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "rgba(255, 255, 255, 0.22)",
+                "light": "rgba(255, 255, 255, 0.22)"
+              },
+              "ink": {
+                "dark": "#ffffff",
+                "light": "#ffffff"
+              },
+              "radius_px": 6,
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -541,7 +556,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -577,7 +592,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -607,7 +622,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

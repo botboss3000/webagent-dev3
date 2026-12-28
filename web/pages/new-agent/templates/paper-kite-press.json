@@ -491,7 +491,22 @@
             "dot": false,
             "subtitle": "Quotes, papers and quick mockups"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#ebe7df",
+                "light": "#1d1b18"
+              },
+              "ink": {
+                "dark": "#1a1917",
+                "light": "#ffffff"
+              },
+              "radius_px": 0,
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -582,7 +597,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -619,7 +634,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -649,7 +664,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

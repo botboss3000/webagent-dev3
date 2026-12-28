@@ -348,7 +348,7 @@ for (const [name, viewport, mountName] of [['desktop', { width: 620, height: 800
           return {
             inset, border, shape: document.querySelector('.composer-surface').dataset.shape,
             head: sides('.chat-panel-head'), headLine: sides('.chat-head-divider'), messages: sides('.chat-messages'), bar: sides('.composer-surface'),
-            barLine: sides('.composer-divider'), user: sides('.bubble-user'), shelf: sides('[data-chat-control="session-shelf"]'), send: sides('.composer-btn-send'),
+            barLine: sides('.composer-divider'), user: sides('.bubble-user'), shelf: sides('[data-chat-control="session-title"]'), send: sides('.composer-btn-send'),
             headFill: getComputedStyle(document.querySelector('.chat-panel-head')).backgroundColor, ink: card.hasAttribute('data-card-ink'),
           };
         });

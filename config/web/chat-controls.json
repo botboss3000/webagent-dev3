@@ -119,8 +119,8 @@
         "title": "Session title",
         "fixed": true
       },
-      "session-shelf": {
-        "title": "Session list",
+      "session-button": {
+        "title": "Session button",
         "fixed": true
       },
       "share": {

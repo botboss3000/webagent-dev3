@@ -26,10 +26,10 @@ const LISTS = [
 /** Rows only a More menu can draw, and buttons only the row can. */
 const MORE_ONLY = new Set(['context', 'cost', 'model', 'message_id', 'refresh', 'report']);
 /** Chat controls no list lays out as a Chat options row, and rows with no button. */
-const NO_ROW = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options', 'sidebar', 'session-title', 'session-shelf',
+const NO_ROW = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options', 'sidebar', 'session-title', 'session-button',
   'agent-name', 'agent-avatar', 'new-session', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
 const NO_BUTTON = new Set(['context-summary', 'chat-configurator', 'details']);
-const HEADER_ONLY = new Set(['sidebar', 'session-title', 'agent-name', 'agent-avatar', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
+const HEADER_ONLY = new Set(['sidebar', 'session-title', 'session-button', 'agent-name', 'agent-avatar', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
 const COMPOSER_ONLY = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options']);
 /** Controls that must stay placed: without them the chat, or the way between chats, is gone. */
 const KEPT = new Set(['input', 'send', 'stop', 'run-activity', ...HEADER_KEPT]);
@@ -77,8 +77,8 @@ export function accepts(place, id, group = place.group) {
 export function removable(all, id, group, view) {
   if (group !== 'chat') return true;
   if (KEPT.has(id)) return false;
-  if (view === 'widget' || (id !== 'session-title' && id !== 'session-shelf')) return true;
-  const other = id === 'session-title' ? 'session-shelf' : 'session-title';
+  if (view === 'widget' || (id !== 'session-title' && id !== 'session-button')) return true;
+  const other = id === 'session-title' ? 'session-button' : 'session-title';
   return all.some(place => place.group === 'chat' && place.ids.includes(other));
 }
 

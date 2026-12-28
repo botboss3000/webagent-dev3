@@ -5,6 +5,9 @@
   align-items: center;
   gap: var(--space-2);
   width: min(70vw, 320px);
+  max-width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
   min-height: var(--control-size, 34px);
   padding: var(--space-1) var(--space-2) var(--space-1) var(--space-3);
   border: none;
@@ -24,14 +27,33 @@
   border-radius: 50%;
 }
 
+/* The bar's own ink comes from its painted surface (template header bands, looks); its rows and
+   list icon follow that ink instead of the page's text colours. */
+.chat-session-title .srow-bottom,
+.chat-session-title .srow-flag,
+.chat-session-title .srow-shared,
+.chat-session-title .srow-outside {
+  color: inherit;
+  opacity: 0.85;
+}
+
 .chat-session-title-list {
   display: inline-flex;
   flex-shrink: 0;
-  color: var(--fg-2);
+  color: inherit;
+  opacity: 0.8;
 }
 
 .chat-session-title-list svg {
   display: block;
+}
+
+/* A header that also names the agent on the left keeps the session bar narrower on a phone, so
+   the agent name and the session bar share one row. */
+@media (max-width: 600px) {
+  .chat-head-row:has(.chat-head-cell-left [data-chat-control="agent-name"], .chat-head-cell-left [data-chat-control="agent-avatar"]) .chat-session-title {
+    width: min(38vw, 320px);
+  }
 }
 
 .chat-session-title:focus-visible {

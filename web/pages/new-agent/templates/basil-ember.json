@@ -446,7 +446,23 @@
             "dot": false,
             "subtitle": "Tables, menu and pickup"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_style": "solid",
+              "border_tone": {
+                "dark": "#ffe2d3",
+                "light": "#1e3a2a"
+              },
+              "border_width_px": 1.5,
+              "ink": {
+                "dark": "#ffe2d3",
+                "light": "#1e3a2a"
+              },
+              "radius_px": 4,
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_style": "solid",
               "border_tone": {
@@ -537,7 +553,7 @@
             ],
             "left": [],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -574,7 +590,7 @@
               "sidebar"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -604,7 +620,7 @@
               "window-grip"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

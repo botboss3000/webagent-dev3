@@ -28,7 +28,9 @@ const CONTROLS = {
   'main-notes': () => import('./details/details.js').then((m) => m.sectionControl('main-notes')),
   'agent-name': () => import('./agent-name/agent-name.js'),
   'new-session': () => import('./new-session/new-session.js'),
-  'session-shelf': () => import('./session-shelf/session-shelf.js'),
+  'session-button': () => import('./session-button/session-button.js'),
+  // Old id of session-button, kept so saved overlays that name it still get the button.
+  'session-shelf': () => import('./session-button/session-button.js'),
   share: () => import('./share/share.js'),
   'request-help': () => import('./request-help/request-help.js'),
   people: () => import('./people/people.js'),

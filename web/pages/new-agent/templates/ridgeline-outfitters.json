@@ -462,7 +462,22 @@
             "dot": false,
             "subtitle": "Gear, rentals and trail questions"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#d9622b",
+                "light": "#d9622b"
+              },
+              "ink": {
+                "dark": "#1f3a2c",
+                "light": "#1f3a2c"
+              },
+              "radius_px": 8,
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -557,7 +572,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -595,7 +610,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -625,7 +640,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

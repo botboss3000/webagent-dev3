@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live and how a template is written into the new agent's web chat overlay
+summary: Chat style templates on the Create agent page and Identity → Profile — the Chat style picker (No template, WebAgent default, saved looks), where the template files live, their template-styled session bar in desktop and phone headers, their compact Session button in the widget header, and how a template is written into the new agent's web chat overlay
 covers: web/pages/new-agent/create-page.js, web/pages/new-agent/templates.js, web/pages/new-agent/templates/*, web/pages/agent/identity/page.js
 ---
 
@@ -60,7 +60,7 @@ border, corners and shadow, header band and divider, avatar, bubbles, suggestion
 Send, and the website button: its shape, pictures, movements, message and count, and how its window opens
 (docs/chat-widget.md, "The button's look"). What differs from the demo on purpose:
 
-- the header's button opens the session list, and on a phone the sidebar button stands before the avatar;
+- the header keeps the session bar (`session-title`) in its desktop and phone layouts, styled with the template's own surface, and its website widget header uses the compact Session button (`session-button`); on a phone the sidebar button stands before the avatar;
 - the message box also has the Chat options button (`chat-options`);
 - on a phone a soft shadow is left out and the card fills the screen; a hard offset shadow keeps its room;
 - drawings a chat style cannot make are left out: the tutor's and bookkeeper's ruled paper, the lofts'

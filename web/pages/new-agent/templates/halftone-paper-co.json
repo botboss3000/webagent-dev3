@@ -482,7 +482,22 @@
             "dot": false,
             "subtitle": "Stock, holds and orders"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#121212",
+                "light": "#121212"
+              },
+              "ink": {
+                "dark": "#ff3d7f",
+                "light": "#ff3d7f"
+              },
+              "radius_px": 2,
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -577,7 +592,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -613,7 +628,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -643,7 +658,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

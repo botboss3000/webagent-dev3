@@ -440,7 +440,22 @@
             "dot": false,
             "subtitle": "Cuts, color and booking"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "rgba(14, 124, 102, 0.14)",
+                "light": "rgba(14, 124, 102, 0.14)"
+              },
+              "ink": {
+                "dark": "#7fd6c0",
+                "light": "#0e7c66"
+              },
+              "radius_px": "pill",
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -531,7 +546,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -567,7 +582,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -597,7 +612,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

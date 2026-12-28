@@ -463,7 +463,34 @@
             "dot": false,
             "subtitle": "Lessons, interviews and shows"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#ffd84d",
+                "light": "#ffd84d"
+              },
+              "ink": {
+                "dark": "#27235f",
+                "light": "#27235f"
+              },
+              "radius_px": "pill",
+              "shadows": [
+                {
+                  "blur_px": 0,
+                  "colour": {
+                    "dark": "#0b0a22",
+                    "light": "#27235f"
+                  },
+                  "spread_px": 0,
+                  "x_px": 2,
+                  "y_px": 2
+                }
+              ],
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -566,7 +593,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -602,7 +629,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -632,7 +659,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]

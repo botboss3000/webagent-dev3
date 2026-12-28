@@ -580,14 +580,14 @@ export const STAGES = [['idle', 'Idle'], ['compact', 'Compact'], ['primary', 'Pr
 export const LAYOUT_IDS = {
   composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'run-activity', 'progress', 'tasks', 'artifacts',
     'actions', 'main-notes', 'sub-agents', 'builds', 'issues', 'new-session'],
-  header: ['agent-avatar', 'agent-name', 'session-title', 'session-shelf', 'share', 'request-help', 'people', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
+  header: ['agent-avatar', 'agent-name', 'session-title', 'session-button', 'share', 'request-help', 'people', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
     'window-close'],
 };
 export const CONTROL_TITLES = {input: 'Message field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode', browser: 'Browser',
   models: 'Models', 'chat-options': 'Chat options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
   'chat-configurator': 'Chat designer', tasks: 'Tasks', artifacts: 'Artifacts', actions: 'Actions', 'main-notes': 'Main Notes',
   'sub-agents': 'Sub-agents', builds: 'Builds', issues: 'Issues', 'new-session': 'New session', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
-  'session-shelf': 'Sessions', share: 'Share', 'request-help': 'Request help', people: 'People', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
+  'session-button': 'Session button', share: 'Share', 'request-help': 'Request help', people: 'People', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
   'window-close': 'Close'};
 /** Header buttons that can be moved but not removed (chat-header.json `rows_keep`). */
 export const HEADER_KEPT = ['share', 'request-help', 'people'];

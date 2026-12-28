@@ -457,7 +457,22 @@
             "dot": false,
             "subtitle": "Site checks and fixes"
           },
-          "session-shelf": {
+          "session-button": {
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#17241d",
+                "light": "#17241d"
+              },
+              "ink": {
+                "dark": "#3ddc84",
+                "light": "#3ddc84"
+              },
+              "radius_px": 4,
+              "style": "flat"
+            }
+          },
+          "session-title": {
             "surface": {
               "border_width_px": 0,
               "fill": {
@@ -552,7 +567,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -588,7 +603,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf"
+              "session-title"
             ]
           },
           {
@@ -618,7 +633,7 @@
               "agent-name"
             ],
             "right": [
-              "session-shelf",
+              "session-button",
               "window-minimize",
               "window-close"
             ]
