@@ -57,6 +57,27 @@ class TracedFixtureReuseTests(unittest.TestCase):
         with patch.object(host, "CONFIG", self.config):
             return host.Runner.validate_selected_tests(self.runner, "job-" + str(len(self.calls)), self.root, evidence)
 
+    def test_trimming_survives_a_record_another_job_removed(self):
+        """A full store is trimmed by every job at once, so a listed file may be gone (issue 792)."""
+        store = self.root / "records"
+        store.mkdir()
+        for age, name in enumerate(("newest", "middle", "oldest")):
+            (store / (name + ".json")).write_text("{}")
+            os.utime(store / (name + ".json"), (1000 - age, 1000 - age))
+        (store / "gone.json").symlink_to(store / "missing")  # Listed, but reading its age fails.
+        with patch.object(host, "UI_TEST_EVIDENCE_KEEP", 3):
+            host.Runner.record_ui_test(store, "a", "v3/ui/a.test.mjs", "job", 1.0)
+            self.assertEqual({"a.json", "newest.json", "middle.json"}, {p.name for p in store.glob("*.json")} - {"gone.json"})
+            host.Runner.record_ui_trace(store, "b", "v3/ui/b.test.mjs", "job", 1.0, {})
+            self.assertEqual({"a.json", "b.json", "newest.json"}, {p.name for p in store.glob("*.json")} - {"gone.json"})
+
+    def test_a_record_removed_while_read_counts_as_read_or_absent(self):
+        store = self.root / "records"
+        host.Runner.record_ui_test(store, "a", "v3/ui/a.test.mjs", "job", 1.0)
+        with patch.object(host.os, "utime", side_effect=FileNotFoundError):
+            self.assertEqual("job", host.Runner.ui_test_record(store, "a")["verified_job_id"])
+        self.assertIsNone(host.Runner.ui_test_record(store, "b"))
+
     def test_unread_change_reuses_the_traced_pass(self):
         first = self.run_tests()
         self.assertIn("v3/ui/b.test.mjs", first["executed_tests"])

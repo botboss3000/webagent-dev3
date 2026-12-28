@@ -3744,12 +3744,23 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def ui_test_record(store,key):
         """A broker-written passed fixture record for this exact reuse key, or None."""
         path=store/(key+".json")
-        if store.is_symlink()or path.is_symlink()or not path.is_file()or path.stat().st_size>4096:return None
-        try:value=json.loads(path.read_bytes())
+        try:
+            if store.is_symlink()or path.is_symlink()or not path.is_file()or path.stat().st_size>4096:return None
+            value=json.loads(path.read_bytes())
         except (OSError,ValueError):return None
         if value.get("reuse_key")!=key or value.get("status")!="passed"or not isinstance(value.get("verified_job_id"),str):return None
-        os.utime(path)
+        try:os.utime(path)
+        except FileNotFoundError:pass  # Another job trimmed it just now; what was read still holds.
         return value
+
+    @staticmethod
+    def trim_ui_records(store):
+        """Drop all but the most recent records. Other jobs trim the same folder, so a file may vanish at any moment."""
+        aged=[]
+        for path in store.glob("*.json"):
+            try:aged.append((path.stat().st_mtime,path))
+            except FileNotFoundError:continue
+        for _,path in sorted(aged)[:-UI_TEST_EVIDENCE_KEEP]:path.unlink(missing_ok=True)
 
     @staticmethod
     def record_ui_test(store,key,test,job_id,verified_at):
@@ -3759,7 +3770,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         temporary=store/(key+".tmp-"+uuid.uuid4().hex)
         temporary.write_text(json.dumps({"reuse_key":key,"test":test,"status":"passed","verified_job_id":job_id,"verified_at":verified_at},sort_keys=True))
         os.replace(temporary,store/(key+".json"))
-        for old in sorted(store.glob("*.json"),key=lambda p:p.stat().st_mtime)[:-UI_TEST_EVIDENCE_KEEP]:old.unlink(missing_ok=True)
+        Runner.trim_ui_records(store)
 
     @staticmethod
     def ui_trace_inventory(root,paths,folders):
@@ -3787,8 +3798,9 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
     def ui_trace_record(store,key):
         """A broker-written traced pass for this exact fixture key, or None."""
         path=store/(key+".json")
-        if store.is_symlink()or path.is_symlink()or not path.is_file()or path.stat().st_size>UI_TRACE_LIMIT:return None
-        try:value=json.loads(path.read_bytes())
+        try:
+            if store.is_symlink()or path.is_symlink()or not path.is_file()or path.stat().st_size>UI_TRACE_LIMIT:return None
+            value=json.loads(path.read_bytes())
         except (OSError,ValueError):return None
         if value.get("trace_key")!=key or value.get("status")!="passed"or not isinstance(value.get("inventory"),dict):return None
         return value
@@ -3803,7 +3815,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         temporary=store/(key+".tmp-"+uuid.uuid4().hex)
         temporary.write_text(body)
         os.replace(temporary,store/(key+".json"))
-        for old in sorted(store.glob("*.json"),key=lambda p:p.stat().st_mtime)[:-UI_TEST_EVIDENCE_KEEP]:old.unlink(missing_ok=True)
+        Runner.trim_ui_records(store)
 
     def validate_selected_tests(self,job_id,root,evidence):
         """Execute dependency-selected frontend fixtures in one isolated browser-capable worker."""
