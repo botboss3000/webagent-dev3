@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Browser Extension builds, linking and app sites, icons, renaming, and submitting to the Chrome and Firefox stores
-covers: web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
+covers: crates/modules/browser/src/own.rs, web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html
 ---
 
 # Browser Extension
@@ -167,6 +167,19 @@ name from there too. The store listings are edited separately. Each change needs
 
 Never change `browser_specific_settings.gecko.id`: Firefox would treat it as another extension.
 It is a random ID, so it survives a rename or a new domain. Chrome assigns its own permanent ID.
+
+## Browser Control in the person's own browser (server side, B2b-2a)
+
+When a Browser Control call is decided for the person's own browser (`docs/roadmap/browser-control-merge.md`,
+"Which browser a chat uses"), `execute` in `crates/modules/browser/host/browser.rs` reads the browser from the
+call's pending record, checks that the chat still uses it, and queues the call for the extension exactly as
+`browser_extension_action` does (device of the person in the chat, the agent's site list, consent, confined tabs).
+`crates/modules/browser/src/own.rs` turns it into the extension's action: browser_read `tabs`, `open`, `navigate`,
+`read`, `scroll`, `close` and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
+0.10.0 (`own::SHARED_MIN`): the queued call is marked `shared` and `rules::offered_to` gives it only to an
+extension that new, also after `forget` returns it to the queue, so an older linked browser never takes it. Everything else is refused before it is queued, with the reason; nothing falls back to
+the server browser. A switch away from the own browser withdraws an action the extension has not taken yet (under
+the same gate as `ack`); one it took reports its result. The old ability's tools are unchanged.
 
 ## Packaging
 

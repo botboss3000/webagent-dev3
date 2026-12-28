@@ -13,6 +13,19 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sqlx::Row;
 
+/// An own-browser permission may not go above its cap (`browser_choice::own_level_cap`):
+/// sign-in in the person's own browser stays off until it exists there.
+fn own_level_allowed(name: &str, mode: Permission) -> Result<()> {
+    if crate::browser_choice::own_names().any(|own| own == name)
+        && crate::browser_choice::stricter(mode, crate::browser_choice::own_level_cap(name)) != mode
+    {
+        return Err(anyhow!(
+            "{name} cannot be raised yet: signing in is not available in the person's own browser"
+        ));
+    }
+    Ok(())
+}
+
 pub fn permission_map(value: &Value) -> Result<()> {
     if value.is_null() {
         return Ok(());
@@ -27,11 +40,12 @@ pub fn permission_map(value: &Value) -> Result<()> {
         if name != "*" && !access::valid_id(name) {
             return Err(anyhow!("Invalid permission name: {}", shown(name)));
         }
-        Permission::from_policy(
+        let mode = Permission::from_policy(
             mode.as_str()
                 .ok_or_else(|| anyhow!("Invalid permission mode for {}", shown(name)))?,
         )
         .map_err(|_| anyhow!("Invalid permission mode for {}", shown(name)))?;
+        own_level_allowed(name, mode)?;
     }
     Ok(())
 }
@@ -160,6 +174,7 @@ pub const EARLIER_PART_TOOLS: &[&str] = &[
     "browser_read",
     "browser_record",
     "browser_sign_in",
+    "browser_status",
     "browser_test",
     "build_edit",
     "build_release",
@@ -500,6 +515,42 @@ impl LiveAccess {
             );
         }
         self.permission_inputs(name, ability_ids)
+    }
+
+    /// The own browser's permission for shared tool `tool` when one was set for this caller's
+    /// level (`own_<tool>` saved on the agent's capability levels, by those who may edit them):
+    /// `tool` decided with that permission in place of the level's own for `tool`, so the tier,
+    /// role, ability and chat gates still apply. `None` while neither a level nor the agent's permission map sets one, when the own browser
+    /// takes `browser_choice::own_ceiling`. Each level that set none keeps the stricter of its
+    /// own `tool` permission and that ceiling. An `own_<tool>` in the agent's permission map
+    /// caps that map's `tool`, never loosening it.
+    pub fn own_browser_decision(
+        &self,
+        tool: &str,
+        ability_ids: &[String],
+        available: bool,
+        visible: bool,
+    ) -> Option<Permission> {
+        let own = crate::browser_choice::own_name(tool)?;
+        let in_map = self.tool_permissions.get(&own).is_some();
+        if self.capability_level.saved_tool_permission(&own).is_none() && !in_map {
+            return None;
+        }
+        let mut access = self.clone();
+        access.capability_level = self.capability_level.for_own_browser(tool, &own);
+        if in_map {
+            // The map's own value only ever tightens what the map gives `tool`.
+            let agent = crate::browser_choice::stricter(
+                self.agent_tool_permission(tool),
+                self.agent_tool_permission(&own),
+            );
+            access.tool_permissions[tool] = serde_json::to_value(agent).ok()?;
+        }
+        Some(
+            access
+                .tool_decision_for_abilities(tool, ability_ids, available, visible)
+                .permission,
+        )
     }
 
     fn permission_inputs(&self, name: &str, ability_ids: &[String]) -> String {
@@ -1573,6 +1624,9 @@ pub fn validate_set_agent_tool_permissions(
             .any(|name| name != "*" && !access::valid_id(name))
     {
         return Err(anyhow!("Invalid agent permission update"));
+    }
+    for (name, mode) in permissions {
+        own_level_allowed(name, *mode)?;
     }
     Ok(())
 }

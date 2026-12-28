@@ -97,7 +97,8 @@ occurrences by the argument and rule rather than by the tool name.
   ([shared-conversations.md](shared-conversations.md)), or a Browser Control call while the chat's browser is
   unknown. A Browser Control approval counts only in the browser it was given for: an own-browser
   entry records `browser: own` and an `own:` fingerprint, an entry without it is a server entry, and a
-  call asked about in one browser never runs in the other
+  call decided for one browser (recorded when it is first decided, Auto calls too) never runs in the other, nor
+  while the chat's browser is unknown, when it is refused with nothing done
   ([roadmap/browser-control-merge.md](roadmap/browser-control-merge.md)). Repeat,
   separate-action and guard confirmations still ask, but may offer Remember. An Off permission is never
   changed.

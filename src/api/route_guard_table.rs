@@ -467,6 +467,7 @@ PUT /api/v3/models/me/credentials
 PUT /api/v3/models/me/models
 PUT /api/v3/push/device
 PUT /api/v3/sessions/{id}/abilities/{ability_id}
+PUT /api/v3/sessions/{id}/browser
 PUT /api/v3/sessions/{id}/mode
 PUT /api/v3/sessions/{id}/model
 PUT /api/v3/sessions/{sid}/people-invite

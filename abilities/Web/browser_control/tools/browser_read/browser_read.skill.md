@@ -2,7 +2,9 @@
 
 A private Chromium browser on the server for looking at web pages: read rendered text,
 wait for conditions, scroll, and screenshot into the reply.
-It is not the user's own browser (that is the Browser Extension ability). Input (click,
+It drives the person's own browser instead only when the agent's Browser setting chooses it:
+then only tabs, open, navigate, read, scroll and close work, with `tab` (see `browser_status`).
+Input (click,
 type, press, touch, wheel, pinch, hover) is `browser_input`; signing in from the vault is
 `browser_sign_in`; page testing (screen sizes, keyboard, dark mode, measuring, colours,
 timing, DOM changes, animations, previews) is `browser_test`, a development tool the agent's

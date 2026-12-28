@@ -1,0 +1,20 @@
+# browser_status
+
+Which browser this chat's browser tools (browser_read, browser_input, browser_sign_in, browser_test,
+browser_record) drive.
+
+- `status`: the agent's `browser` setting (`server`, `own` or `both`), this chat's browser
+  (`server`, `own` or `unknown`), who chose it (`person` or `agent`) and their reason, and whether
+  the person's own browser is ready (`own_browser`: `ready`, `not_linked`, `offline`, `outdated`)
+  with the next step to tell them.
+- `use` with `browser` and `reason`: choose this chat's browser. Only under the `both` setting, and
+  only until the person chooses it themselves in the chat; then it is refused until they pick
+  "let the agent choose". The person sees your reason.
+- Under `both`, every browser call is refused, with nothing done, until a browser is chosen.
+- A call decided for one browser never runs in the other: after a switch, call the tool again.
+- In the person's own browser: browser_read tabs, open, navigate, read, scroll, close and
+  browser_input click, type, press work, targeting elements by `ref` from the last read (no CSS
+  selectors). Sign-in, vault entries, browser_test and browser_record are not available there yet.
+  Automations, outside agents and visitors without an account never use the own browser.
+- browser_status itself works only in the person's own chat, for people with an account: it is
+  refused in automations, webhooks, agent messages, for outside agents and for visitors.

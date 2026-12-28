@@ -557,6 +557,16 @@ impl<
             let policy_asks = effective.permission == access::Permission::Ask;
             let mut result = if args.get("invalid_arguments").is_some() {
                 Some(unparseable(&denial_message(effective.reason, true)))
+            } else if let Some(why) = super::policy::browser_call(
+                access,
+                super::policy::attended(&run),
+                &name,
+                &mut pending,
+                &visibility,
+                effective.permission,
+            ) {
+                // Recorded or refused for its browser before anything else (`browser_call`).
+                Some(json!({"status":"denied","no_effect":true,"output":why}))
             } else if effective.permission == access::Permission::Off {
                 Some(denied(&denial_message(effective.reason, false)))
             } else if let Err(message) = tools::automation_approval::check(&name, &args) {

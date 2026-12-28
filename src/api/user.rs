@@ -5,7 +5,7 @@ use crate::store::session::ChatSessionStoreExt;
 use crate::store::session::FollowupQueueStoreExt;
 use crate::store::StoreRootExt;
 use crate::State;
-use crate::{App, InspectArgs, SessionAbilityBody, SessionModeBody};
+use crate::{App, ChatBrowserBody, InspectArgs, SessionAbilityBody, SessionModeBody};
 use axum::{
     extract::{Path, Query},
     http::HeaderMap,
@@ -800,6 +800,7 @@ path_json!(chat_model => chat_model_set, String, crate::api::ChatModelBody);
 path_arg!(mode_get => session_mode_get, String);
 path_arg!(visit => session_visit, String);
 path_json!(mode_set => session_mode_set, String, SessionModeBody);
+path_json!(browser_set => session_browser_set, String, ChatBrowserBody);
 path_arg!(abilities => session_abilities, String);
 path_json!(ability_set => session_ability_set, (String, String), SessionAbilityBody);
 path_json!(send => send_route, String, Value);
@@ -1360,6 +1361,7 @@ pub(crate) fn router() -> Router<App> {
         .route("/sessions/{id}/usage", get(chat_usage))
         .route("/sessions/{id}/model", axum::routing::put(chat_model))
         .route("/sessions/{id}/mode", get(mode_get).put(mode_set))
+        .route("/sessions/{id}/browser", axum::routing::put(browser_set))
         .route("/sessions/{id}/visit", post(visit))
         .route("/sessions/{id}/first-message", get(first_message))
         .route("/sessions/{id}/tree", get(session_tree))

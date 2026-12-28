@@ -512,6 +512,8 @@ pub(crate) const ROUTES: &[Route] = &[
     // Who waits for the caller as staff: their own sign-in only.
     none("/api/v3/staff-requests"),
     none("/api/v3/sessions/{id}/abilities/{ability_id}"),
+    // The person's browser choice for the chat (Browser Control's `both`); signed-in people only.
+    none("/api/v3/sessions/{id}/browser"),
     read("/api/v3/sessions/{id}/abilities"),
     read("/api/v3/sessions/{id}/activity"),
     none("/api/v3/sessions/{id}/callback"),

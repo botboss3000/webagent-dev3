@@ -1,0 +1,44 @@
+{
+  "name": "browser_status",
+  "description": "See which browser this chat's browser tools drive (the private server browser or the person's own browser through the browser extension) and whether the person's extension is ready; under the agent's both setting, choose one with use.",
+  "effect": "read",
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "off"
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "action": {
+        "type": "string",
+        "enum": ["status", "use"]
+      },
+      "browser": {
+        "type": "string",
+        "enum": ["server", "own"]
+      },
+      "reason": {
+        "type": "string"
+      }
+    },
+    "required": ["action"],
+    "additionalProperties": false
+  },
+  "usage_hint": "Call status before the first browser call in a chat whose agent can use both browsers. use works only under the both setting and only until the person chooses the browser themselves.",
+  "hints": {
+    "arguments": {
+      "action": "status: the agent's browser setting, this chat's browser, who chose it and why, and whether the person's own browser is ready. use: choose this chat's browser.",
+      "browser": "For use: server (the app's private browser) or own (the person's browser, through the browser extension).",
+      "reason": "For use: one sentence the person sees, saying why this browser fits the task (for example: the site needs your own sign-in)."
+    }
+  },
+  "match": {
+    "examples": [
+      "which browser are you using",
+      "use my own browser",
+      "use the server browser"
+    ],
+    "keywords": ["browser", "extension", "own browser", "server browser"]
+  }
+}

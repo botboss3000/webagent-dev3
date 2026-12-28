@@ -58,6 +58,7 @@
     "browser_sign_in",
     "browser_test",
     "browser_record",
+    "browser_status",
     "request_site",
     "save_site"
   ]

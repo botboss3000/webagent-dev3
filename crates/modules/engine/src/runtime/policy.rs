@@ -323,15 +323,16 @@ impl<
             .chat
             .live_access(self.store.records(), self.caller(), sid, agent)
             .await?;
-        // A call asked about in one browser never runs in the other: the chat's browser must
-        // still be the one its card was shown for.
-        if !access::browser_choice::same_browser(
-            name,
-            pending["browser"].as_str(),
-            access::browser_choice::effective(&visibility),
-        ) && pending.get("browser").is_some()
-        {
-            return Ok(false);
+        // A call decided for one browser never runs in the other, nor while it is unknown: the
+        // chat's browser must still be exactly the one it was decided for (a call without a
+        // record is from before calls recorded one, which was the server browser).
+        if access::browser_choice::own_name(name).is_some() {
+            let now = access::browser_choice::effective(&visibility);
+            if access::browser_choice::recorded(pending) != Some(now)
+                || now == access::browser_choice::Browser::Unknown
+            {
+                return Ok(false);
+            }
         }
         let decision = self
             .live_tool_decision(&access, name, &visibility, &state, &run["loaded_abilities"])
@@ -362,12 +363,9 @@ impl<
     ) -> Result<Option<Value>> {
         use access::saved_approvals as saved;
         let name = pending["name"].as_str().unwrap_or("").to_owned();
-        // A Browser Control call about to ask records the browser it is asked for, so its
-        // approval never runs in the other browser (`live_tool_allowed`).
+        // A Browser Control call recorded its browser when it was decided (`browser_call`), so
+        // its approval never runs in the other browser (`live_tool_allowed`).
         let browser = access::browser_choice::effective(visibility);
-        if access::browser_choice::own_name(&name).is_some() {
-            pending["browser"] = json!(access::browser_choice::label(browser));
-        }
         let settings = access.saved_approvals;
         let owner = self.store.current_user_id();
         let critical =
@@ -505,15 +503,20 @@ impl<
         let (available, visible, ability_ids) = (gate.available, gate.visible, &gate.abilities);
         let mut decision =
             access.tool_decision_for_abilities(name, ability_ids, available, visible);
-        // A Browser Control call is decided for the browser the chat uses (never looser than
-        // the server browser's decision).
-        let permission = access::browser_choice::decide(name, browser, decision.permission);
+        // A Browser Control call is decided for the browser the chat uses: the own browser by
+        // its own permission when the owner set one, else never looser than the server's.
+        let own_set = (browser != access::browser_choice::Browser::Server)
+            .then(|| access.own_browser_decision(name, ability_ids, available, visible))
+            .flatten();
+        let permission =
+            access::browser_choice::decide(name, browser, decision.permission, own_set);
         if permission != decision.permission {
             decision = access::ToolDecision {
                 permission,
                 reason: match permission {
                     access::Permission::Off => access::Reason::Unavailable,
-                    _ => access::Reason::ApprovalRequired,
+                    access::Permission::Ask => access::Reason::ApprovalRequired,
+                    access::Permission::Auto => access::Reason::Allowed,
                 },
             };
         }
@@ -565,7 +568,8 @@ impl<
                 .abilities
                 .tool_abilities(name, visibility, state, loaded);
             let decision = access.tool_decision_for_abilities(name, &ability_ids, available, true);
-            listed_for_browser(name, visibility, decision)
+            let own_set = access.own_browser_decision(name, &ability_ids, available, true);
+            listed_for_browser(name, visibility, decision, own_set)
         });
         !tools.is_empty()
     }
@@ -594,7 +598,8 @@ impl<
             let gate = gates.get(name).cloned().unwrap_or_default();
             let decision =
                 access.tool_decision_for_abilities(name, &gate.abilities, gate.available, true);
-            listed_for_browser(name, visibility, decision)
+            let own_set = access.own_browser_decision(name, &gate.abilities, gate.available, true);
+            listed_for_browser(name, visibility, decision, own_set)
         });
         !tools.is_empty()
     }
@@ -668,11 +673,65 @@ pub fn count_tool_use(run: &mut Value, tool: &str, field: &str) {
     *slot = json!(slot.as_u64().unwrap_or(0) + 1);
 }
 
+/// Whether `run` is the person's own chat run: not an automation or webhook
+/// (`module_binding`), an outside agent's, or one an agent message started.
+pub fn attended(run: &Value) -> bool {
+    run["outside"].is_null()
+        && !run["module_binding"].is_object()
+        && run["received_agent_message"] != true
+        && !run["origin_agent_message"].is_object()
+}
+
+/// The browser step of every Browser Control call when it is decided, Auto ones too: records on
+/// `pending` the browser it is decided for (`browser_choice::record`; the action runs only
+/// there) and returns why it must not run at all, with nothing done
+/// (`browser_choice::call_refusal`). `None` for every other tool.
+pub fn browser_call(
+    access: &LiveAccess,
+    attended: bool,
+    name: &str,
+    pending: &mut Value,
+    visibility: &Value,
+    permission: access::Permission,
+) -> Option<String> {
+    use access::browser_choice as choice;
+    let caller = choice::Caller {
+        signed_in: access.principal.role != access::Role::Guest
+            && access.principal.tier_id != access::ANONYMOUS_TIER,
+        attended,
+    };
+    if name == choice::STATUS_TOOL {
+        return choice::status_refusal(caller).map(Into::into);
+    }
+    choice::own_name(name)?;
+    let browser = choice::effective(visibility);
+    if let Err(why) = choice::record(name, pending, browser) {
+        return Some(why.into());
+    }
+    choice::call_refusal(
+        name,
+        browser,
+        choice::reads_chat_record(visibility),
+        permission,
+        caller,
+    )
+}
+
 /// Whether a listed tool stays in an ability entry: offered, and for a Browser Control tool
-/// not off for the browser the list is offered for (`browser_choice::listing`).
-fn listed_for_browser(name: &str, visibility: &Value, decision: access::ToolDecision) -> bool {
-    let browser = access::browser_choice::listing(visibility);
+/// not off for the browser the list is offered for (`browser_choice::listing`). On the own
+/// browser an own permission the owner set (`own_set`) decides by itself.
+fn listed_for_browser(
+    name: &str,
+    visibility: &Value,
+    decision: access::ToolDecision,
+    own_set: Option<access::Permission>,
+) -> bool {
+    use access::browser_choice::{decide, listing, Browser};
+    let browser = listing(visibility);
+    if browser == Browser::Own && own_set.is_some() {
+        return decide(name, browser, decision.permission, own_set) != access::Permission::Off;
+    }
+    let own_set = own_set.filter(|_| browser != Browser::Server);
     decision.offered()
-        && access::browser_choice::decide(name, browser, decision.permission)
-            != access::Permission::Off
+        && decide(name, browser, decision.permission, own_set) != access::Permission::Off
 }

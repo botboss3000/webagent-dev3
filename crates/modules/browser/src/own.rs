@@ -1,0 +1,247 @@
+//! Browser Control's shared tools in the person's own browser (docs/browser-extension.md,
+//! "Browser Control in your own browser"): which pending call a tool call is, the browser it was
+//! decided for, and the extension action each supported call becomes. An action the extension
+//! has no counterpart for is refused with its reason; nothing falls back to the server browser.
+
+use serde_json::{json, Map, Value};
+
+/// The oldest extension whose action messages the shared tools rely on (0.10.0: `ref` targets,
+/// `still_loading` reads, `open` results with the tab).
+pub const SHARED_MIN: (u32, u32, u32) = (0, 10, 0);
+
+/// Actions the server browser has no counterpart for: only the own browser lists and opens tabs.
+pub const OWN_ONLY_READS: [&str; 2] = ["open", "tabs"];
+
+/// The pending call `pending_id` of `run`: the run's own, or one of its batch.
+pub fn pending<'a>(run: &'a Value, pending_id: &str) -> Option<&'a Value> {
+    let batch = run["batch"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    std::iter::once(&run["pending"])
+        .chain(batch.iter().map(|entry| &entry["pending"]))
+        .find(|pending| !pending_id.is_empty() && pending["id"] == pending_id)
+}
+
+/// Whether `args` name a vault entry or one-time code anywhere (a field or a script step).
+/// None is read or sent to the extension (vault fill in the own browser comes with B4).
+pub fn names_vault(args: &Value) -> bool {
+    match args {
+        Value::Object(map) => map.iter().any(|(key, value)| {
+            matches!(key.as_str(), "vault" | "totp" | "vault_entry") && !value.is_null()
+                || names_vault(value)
+        }),
+        Value::Array(items) => items.iter().any(names_vault),
+        _ => false,
+    }
+}
+
+/// The extension action for a call of shared tool `tool` with `args` in the own browser, or the
+/// reason it cannot run there.
+pub fn extension_call(tool: &str, args: &Value) -> Result<Value, String> {
+    let action = args["action"].as_str().unwrap_or("");
+    if names_vault(args) {
+        return Err("Vault entries are not typed in the person's own browser yet; the person can sign in there themselves.".into());
+    }
+    if !args["selector"].is_null() {
+        return Err("In the person's own browser, target an element by its ref from the last read, not a CSS selector.".into());
+    }
+    let keep: &[&str] = match (tool, action) {
+        ("browser_read", "tabs") => &[],
+        ("browser_read", "open" | "navigate") => &["url"],
+        ("browser_read", "read") => &["offset"],
+        ("browser_read", "scroll") => &["dy"],
+        ("browser_read", "close") => &[],
+        ("browser_input", "click") => &["ref"],
+        ("browser_input", "type") => &["ref", "text", "clear", "submit"],
+        ("browser_input", "press") => &["key", "ref"],
+        ("browser_read" | "browser_input", _) => {
+            return Err(format!(
+                "{tool} {action} is not available in the person's own browser yet. There: browser_read tabs, open, navigate, read, scroll, close; browser_input click, type, press."
+            ))
+        }
+        // The engine refuses it first (`access::browser_choice::OWN_SIGN_IN_REFUSAL`, same words).
+        ("browser_sign_in", _) => {
+            return Err("browser_sign_in is not available in your own browser yet; the person can sign in there themselves.".into());
+        }
+        _ => {
+            return Err(format!(
+                "{tool} is not available in the person's own browser yet."
+            ))
+        }
+    };
+    if matches!(action, "click" | "type") && args["ref"].as_str().is_none_or(str::is_empty) {
+        return Err(format!(
+            "{action} in the person's own browser needs ref, from the last browser_read read."
+        ));
+    }
+    if matches!(action, "open" | "navigate") && args["url"].as_str().is_none_or(str::is_empty) {
+        return Err(format!("{action} needs url."));
+    }
+    let mut call = Map::new();
+    call.insert("action".into(), json!(action));
+    for key in keep.iter().chain(&["tab"]) {
+        if let Some(value) = args.get(*key).filter(|value| !value.is_null()) {
+            call.insert((*key).into(), value.clone());
+        }
+    }
+    Ok(Value::Object(call))
+}
+
+/// Why the server browser refuses a call that only the own browser can run: listing or opening
+/// tabs, or the own browser's `ref`, `tab`, `clear` and `submit` arguments.
+pub fn server_refusal(tool: &str, args: &Value) -> Option<String> {
+    server_args(tool, args).err()
+}
+
+/// `args` for the server browser: an own-browser-only argument left empty (`ref` "", `clear` or
+/// `submit` false, any of them null) is removed, since models fill optional arguments and the
+/// worker refuses names it does not know; a real one, or an own-browser-only action, is refused.
+pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
+    let action = args["action"].as_str().unwrap_or("");
+    if tool == "browser_read" && OWN_ONLY_READS.contains(&action) {
+        return Err(format!("browser_read {action} works only in the person's own browser; in the server browser use navigate."));
+    }
+    // Only the names these two tools added for the own browser; browser_sign_in keeps its own
+    // `submit` selector and every other tool its arguments.
+    let keys: &[&str] = match tool {
+        "browser_read" => &["tab"],
+        "browser_input" => &["ref", "tab", "clear", "submit"],
+        _ => return Ok(args.clone()),
+    };
+    let mut args = args.clone();
+    for &key in keys {
+        let empty = match &args[key] {
+            Value::Null | Value::Bool(false) => true,
+            Value::String(text) => key == "ref" && text.is_empty(),
+            _ => false,
+        };
+        if !empty {
+            return Err(format!("{key} works only in the person's own browser; in the server browser target elements with selector."));
+        }
+        if let Some(map) = args.as_object_mut() {
+            map.remove(key);
+        }
+    }
+    Ok(args)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn supported_calls_become_extension_actions_with_only_their_fields() {
+        assert_eq!(
+            extension_call(
+                "browser_read",
+                &json!({"action":"open","url":"https://a.test","tab":3,"timeout_ms":9})
+            ),
+            Ok(json!({"action":"open","url":"https://a.test","tab":3}))
+        );
+        assert_eq!(
+            extension_call(
+                "browser_input",
+                &json!({"action":"type","ref":"e4","text":"hi","submit":true})
+            ),
+            Ok(json!({"action":"type","ref":"e4","text":"hi","submit":true}))
+        );
+        assert_eq!(
+            extension_call("browser_read", &json!({"action":"tabs"})),
+            Ok(json!({"action":"tabs"}))
+        );
+        assert_eq!(
+            extension_call("browser_input", &json!({"action":"press","key":"Enter"})),
+            Ok(json!({"action":"press","key":"Enter"}))
+        );
+    }
+
+    #[test]
+    fn what_the_extension_lacks_is_refused_with_the_reason() {
+        for (tool, args) in [
+            ("browser_read", json!({"action":"screenshot"})),
+            ("browser_input", json!({"action":"hover","ref":"e1"})),
+            ("browser_input", json!({"action":"click","selector":"#go"})),
+            ("browser_input", json!({"action":"click"})),
+            ("browser_read", json!({"action":"navigate"})),
+            ("browser_test", json!({"action":"measure"})),
+            ("browser_record", json!({"action":"start"})),
+            ("browser_sign_in", json!({"action":"fill"})),
+        ] {
+            assert!(extension_call(tool, &args).is_err(), "{tool} {args}");
+        }
+    }
+
+    #[test]
+    fn the_server_browser_refuses_what_only_the_own_browser_has() {
+        assert!(server_refusal("browser_read", &json!({"action":"tabs"})).is_some());
+        assert!(server_refusal(
+            "browser_read",
+            &json!({"action":"open","url":"https://a.test"})
+        )
+        .is_some());
+        assert!(server_refusal("browser_input", &json!({"action":"click","ref":"e1"})).is_some());
+        assert!(server_refusal("browser_read", &json!({"action":"read","tab":2})).is_some());
+        assert_eq!(
+            server_refusal(
+                "browser_read",
+                &json!({"action":"navigate","url":"https://a.test"})
+            ),
+            None
+        );
+        assert_eq!(
+            server_refusal("browser_input", &json!({"action":"click","selector":"#go"})),
+            None
+        );
+    }
+
+    #[test]
+    fn other_tools_keep_their_own_arguments_on_the_server_browser() {
+        let fill =
+            json!({"action":"fill","fields":[{"selector":"#u","vault":"v"}],"submit":"#login"});
+        assert_eq!(server_args("browser_sign_in", &fill), Ok(fill.clone()));
+        let test = json!({"action":"screenshot","tab":1});
+        assert_eq!(server_args("browser_test", &test), Ok(test.clone()));
+    }
+
+    #[test]
+    fn empty_own_arguments_are_dropped_for_the_server_browser() {
+        assert_eq!(
+            server_args(
+                "browser_input",
+                &json!({"action":"click","selector":"#go","ref":"","submit":false,"clear":false,"tab":null})
+            ),
+            Ok(json!({"action":"click","selector":"#go"}))
+        );
+        for (key, value) in [
+            ("ref", json!("e1")),
+            ("tab", json!(2)),
+            ("clear", json!(true)),
+            ("submit", json!(true)),
+        ] {
+            let mut args = json!({"action":"type","selector":"#q","text":"x"});
+            args[key] = value;
+            assert!(server_args("browser_input", &args).is_err(), "{key}");
+        }
+    }
+
+    #[test]
+    fn vault_values_are_refused_before_anything_is_sent() {
+        for args in [
+            json!({"action":"type","ref":"e1","vault":"bank"}),
+            json!({"action":"script","steps":[{"action":"type","vault":"bank"}]}),
+            json!({"action":"type","ref":"e1","totp":"bank"}),
+        ] {
+            let why = extension_call("browser_input", &args).unwrap_err();
+            assert!(why.contains("Vault"), "{why}");
+        }
+        assert!(!names_vault(&json!({"action":"type","text":"vault"})));
+    }
+
+    #[test]
+    fn a_pending_call_is_found_in_the_run_or_its_batch() {
+        let run = json!({"pending":{"id":"a","browser":"own"},
+            "batch":[{"pending":{"id":"b","browser":"server"}}]});
+        assert_eq!(pending(&run, "a").unwrap()["browser"], "own");
+        assert_eq!(pending(&run, "b").unwrap()["browser"], "server");
+        assert!(pending(&run, "").is_none());
+        assert!(pending(&run, "c").is_none());
+    }
+}

@@ -120,6 +120,32 @@ fn level_tool_permission(
         .or_else(|| TOOL_DEFAULTS.get().and_then(|defaults| defaults(id, rungs)))
         .unwrap_or(Permission::Auto)
 }
+/// A level's own-browser permission `own` (`own_<tool>`): the one it saved, else the stricter
+/// of that level's own permission for `tool` and `browser_choice::own_ceiling`, so a level that
+/// saved none never gains from one saved above it. `None` for a name that is not own-browser.
+fn level_own_permission(
+    saved: &BTreeMap<String, Permission>,
+    rungs: &[String],
+    own: &str,
+) -> Option<Permission> {
+    let tool = own.strip_prefix("own_")?;
+    crate::browser_choice::own_name(tool)?;
+    Some(saved.get(own).copied().unwrap_or_else(|| {
+        crate::browser_choice::stricter(
+            level_tool_permission(saved, rungs, tool),
+            crate::browser_choice::own_ceiling(tool),
+        )
+    }))
+}
+/// `level_tool_permission`, with an own-browser name's per-level default.
+fn level_permission(
+    saved: &BTreeMap<String, Permission>,
+    rungs: &[String],
+    id: &str,
+) -> Permission {
+    level_own_permission(saved, rungs, id)
+        .unwrap_or_else(|| level_tool_permission(saved, rungs, id))
+}
 impl CapabilityLevel {
     pub fn validate(&self) -> Result<()> {
         if !access::valid_id(&self.id)
@@ -141,6 +167,17 @@ impl CapabilityLevel {
                 .any(|id| id != "*" && !access::valid_id(id))
         {
             bail!("Invalid capability level");
+        }
+        // Sign-in in the person's own browser cannot be raised until it exists there.
+        for (id, permission) in &self.tool_permissions {
+            if crate::browser_choice::own_names().any(|own| own == *id)
+                && crate::browser_choice::stricter(
+                    *permission,
+                    crate::browser_choice::own_level_cap(id),
+                ) != *permission
+            {
+                bail!("{id} cannot be raised yet: signing in is not available in the person's own browser");
+            }
         }
         for map in [
             &self.ability_exposure,
@@ -225,6 +262,33 @@ impl CapabilityLevel {
             .fold(Permission::Auto, |permission, (_, saved)| {
                 permission.meet(level_ability_permission(saved, id))
             })
+    }
+    /// The permission a level of this chain saved for `id`, the strictest of them; `None` when
+    /// none saved one (no tool default counts). An own-browser permission is set only then.
+    pub fn saved_tool_permission(&self, id: &str) -> Option<Permission> {
+        if self.chain.is_empty() {
+            return self.tool_permissions.get(id).copied();
+        }
+        self.chain
+            .iter()
+            .filter_map(|(_, saved)| saved.get(id).copied())
+            .reduce(Permission::meet)
+    }
+    /// This level with `tool` decided as in the own browser: each level of the chain gets its
+    /// own `own_<tool>` permission (`level_own_permission`) in place of its `tool` one, so the
+    /// strictest level still wins and an unsaved level keeps its own server limit.
+    pub fn for_own_browser(&self, tool: &str, own: &str) -> Self {
+        let mut level = self.clone();
+        let rungs = std::slice::from_ref(&self.id);
+        if let Some(permission) = level_own_permission(&self.tool_permissions, rungs, own) {
+            level.tool_permissions.insert(tool.into(), permission);
+        }
+        for (rungs, saved) in &mut level.chain {
+            if let Some(permission) = level_own_permission(saved, rungs, own) {
+                saved.insert(tool.into(), permission);
+            }
+        }
+        level
     }
     pub fn tool_permission(&self, id: &str) -> Permission {
         if self.chain.is_empty() {
@@ -468,8 +532,8 @@ impl CapabilityLevels {
                 .keys()
                 .chain(upper.tool_permissions.keys())
             {
-                let low = level_tool_permission(&lower.tool_permissions, &lower_rungs, key);
-                let high = level_tool_permission(&upper.tool_permissions, &upper_rungs, key);
+                let low = level_permission(&lower.tool_permissions, &lower_rungs, key);
+                let high = level_permission(&upper.tool_permissions, &upper_rungs, key);
                 if low.meet(high) != low {
                     above("access to tool", key);
                 }

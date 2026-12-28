@@ -46,6 +46,9 @@ const BOOT_HEADER: &str = "x-webagent-extension-boot";
 const LIVE_CODES: usize = 3;
 /// How often a waiting side re-reads the call document.
 const TICK: Duration = Duration::from_millis(250);
+/// How often (in [`TICK`]s) a shared-tool action waiting for the extension checks that the chat
+/// still uses the own browser.
+const RECHECK_TICKS: u32 = 4;
 
 fn now() -> u64 {
     std::time::SystemTime::now()
@@ -1435,6 +1438,12 @@ async fn execute_server(
         .await?;
     let refused =
         |why: String| json!({"status":"error","error_kind":"browser_tool_split","output":why});
+    // An action or argument only the person's own browser has; empty ones are dropped.
+    let cleaned = match rules::own::server_args(name, args) {
+        Ok(cleaned) => cleaned,
+        Err(why) => return Ok(refused(why)),
+    };
+    let args = &cleaned;
     // An action another browser tool now owns answers with that tool (saved scripts too).
     if let Some(why) = rules::split::moved(name, args) {
         return Ok(refused(why));
@@ -2032,20 +2041,181 @@ pub(crate) async fn execute(
     if name == "save_site" {
         return save_site_tool(app, call, args, cancel).await;
     }
-    if rules::SERVER_TOOLS.contains(&name) {
-        return execute_server(app, call, name, args, cancel).await;
+    if name == "browser_status" {
+        return browser_status(app, call, args, cancel).await;
     }
+    if rules::SERVER_TOOLS.contains(&name) {
+        // The browser this call was decided for (`pending.browser`), never worked out again:
+        // it runs there only while the chat still uses that browser, and never while unknown.
+        let refused = |why: &str| json!({"status":"denied","no_effect":true,"output":why});
+        return match decided_browser(app, call).await? {
+            Err(why) => Ok(refused(why)),
+            Ok(access::browser_choice::Browser::Own) => {
+                // The run's authority covers the call as the model made it, before it becomes
+                // the extension's action.
+                use tools::native::NativeHost;
+                tools::native_host::Host(app)
+                    .authorize(call, name, args, &cancel)
+                    .await?;
+                match rules::own::extension_call(name, args) {
+                    Ok(action) => {
+                        Box::pin(extension_action(app, call, name, &action, cancel, true)).await
+                    }
+                    Err(why) => Ok(refused(&why)),
+                }
+            }
+            Ok(_) => execute_server(app, call, name, args, cancel).await,
+        };
+    }
+    Box::pin(extension_action(app, call, name, args, cancel, false)).await
+}
+
+/// `browser_status`: which browser this chat's Browser Control calls drive and whether the
+/// person's own browser is ready (`status`), or the agent's choice under `both` (`use`), which
+/// the person's own choice outranks (`browser_choice::person_chose`).
+async fn browser_status(
+    app: &App,
+    call: tools::native::Call<'_>,
+    args: &Value,
+    cancel: CancellationToken,
+) -> Result<Value> {
+    use access::browser_choice as choice;
+    use tools::native::NativeHost;
     let host = tools::native_host::Host(app);
-    host.authorize(call, name, args, &cancel).await?;
+    host.authorize(call, "browser_status", args, &cancel)
+        .await?;
+    let visibility = crate::session_agent_abilities(app, call.sid).await?;
+    let setting = visibility["settings"][choice::ABILITY]["browser"]
+        .as_str()
+        .unwrap_or("server")
+        .to_owned();
+    let key = format!("{}{}", choice::CHAT_RECORD, call.sid);
+    if args["action"] == "use" {
+        let _guard = app.gate.lock().await;
+        let record = app.store.get(&key).await?;
+        return match choice::agent_choice(
+            &setting,
+            record.as_ref(),
+            args["browser"].as_str(),
+            args["reason"].as_str().unwrap_or(""),
+            now(),
+        ) {
+            Err(why) => Ok(json!({"status":"denied","no_effect":true,"output":why})),
+            Ok(record) => {
+                app.store.put(&key, &record).await?;
+                Ok(
+                    json!({"status":"success","output":{"browser":record["browser"],
+                    "chosen_by":"agent","reason":record["reason"]}}),
+                )
+            }
+        };
+    }
+    let record = app.store.get(&key).await?.unwrap_or(Value::Null);
+    let devices = device_list(&app.store, host.actor()).await?;
+    let online: Vec<&Value> = devices.iter().filter(|d| d["online"] == true).collect();
+    let (own_browser, next_step) = if devices.is_empty() {
+        ("not_linked", format!("Give the person {}: it explains installing the {} browser extension in Chrome or Firefox.", install_url(), webagent_configuration::brand::name()))
+    } else if online.is_empty() {
+        (
+            "offline",
+            format!(
+                "Ask the person to open the browser where they installed the {} extension.",
+                webagent_configuration::brand::name()
+            ),
+        )
+    } else if !online
+        .iter()
+        .any(|d| rules::extension_supported(d["version"].as_str(), rules::own::SHARED_MIN))
+    {
+        ("outdated", format!("Ask the person to download the extension again from {} and reload it in the browser's extensions page.", install_url()))
+    } else {
+        ("ready", String::new())
+    };
+    let mut output = json!({"setting":setting,
+        "browser":choice::label(choice::effective(&visibility)),
+        "chosen_by":record["set_by"],"reason":record["reason"],"own_browser":own_browser});
+    if !next_step.is_empty() {
+        output["next_step"] = json!(next_step);
+    }
+    Ok(json!({"status":"success","output":output}))
+}
+
+/// The browser `call` was decided for, when the chat still uses exactly that one: `server` or
+/// `own` on its pending call (`browser_choice::recorded`), else why it must not run. A call with no
+/// pending record (a script step) runs only on the server browser, and only while the chat
+/// uses it.
+async fn decided_browser(
+    app: &App,
+    call: tools::native::Call<'_>,
+) -> Result<std::result::Result<access::browser_choice::Browser, &'static str>> {
+    use access::browser_choice as choice;
+    let run = app
+        .store
+        .get(&key("run", call.run_id))
+        .await?
+        .unwrap_or(Value::Null);
+    let recorded = match rules::own::pending(&run, call.pending_id) {
+        Some(pending) => choice::recorded(pending),
+        None => Some(choice::Browser::Server),
+    };
+    let now = chat_browser(app, call.sid).await?;
+    Ok(match recorded {
+        None => Err(choice::UNKNOWN_REFUSAL),
+        Some(_) if now == choice::Browser::Unknown => Err(choice::UNKNOWN_REFUSAL),
+        Some(browser) if browser != now => Err(choice::CHANGED_REFUSAL),
+        Some(browser) => Ok(browser),
+    })
+}
+
+/// The browser the chat uses now: the agent's setting and, under `both`, the chat's record.
+async fn chat_browser(app: &App, sid: &str) -> Result<access::browser_choice::Browser> {
+    Ok(access::browser_choice::effective(
+        &crate::session_agent_abilities(app, sid).await?,
+    ))
+}
+
+/// The person's browser extension runs `args`: a Browser Extension call, or (`shared`) a Browser
+/// Control call decided for the own browser, already turned into its extension action
+/// (`rules::own::extension_call`).
+async fn extension_action(
+    app: &App,
+    call: tools::native::Call<'_>,
+    name: &str,
+    args: &Value,
+    cancel: CancellationToken,
+    shared: bool,
+) -> Result<Value> {
+    use tools::native::NativeHost;
+    let host = tools::native_host::Host(app);
+    // A shared-tool call was authorized as the model made it (`execute`).
+    if !shared {
+        host.authorize(call, name, args, &cancel).await?;
+    }
     // The person in the chat, also in a shared conversation: only their browser is used.
     let user = host.actor().to_owned();
     let (sites, refused) = agent_sites(&host, call.sid).await?;
     let blocked = blocked_hosts();
     let devices = device_list(&app.store, &user).await?;
+    // The shared tools need the extension whose action messages they rely on.
+    let new_enough = |d: &&Value| {
+        !shared || rules::extension_supported(d["version"].as_str(), rules::own::SHARED_MIN)
+    };
     let online = devices
         .iter()
+        .filter(new_enough)
         .any(|d| d["online"] == true && d["outdated"] != true);
     let outdated = !online && devices.iter().any(|d| d["online"] == true);
+    if shared && !online {
+        // Never the server browser instead: the person sets up or opens their own.
+        let output = if outdated {
+            format!("The person's {} browser extension is too old for this; ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again). Nothing was done.", webagent_configuration::brand::name(), install_url())
+        } else if devices.is_empty() {
+            format!("The person has no {} browser extension linked. Give them {}: it explains installing it in Chrome or Firefox; it links to their account by itself while they are signed in. Nothing was done.", webagent_configuration::brand::name(), install_url())
+        } else {
+            format!("The person's browser with the {} extension is not open; ask them to open it (Chrome or Firefox). Nothing was done.", webagent_configuration::brand::name())
+        };
+        return Ok(json!({"status":"failed","no_effect":true,"output":output}));
+    }
     // PERSONAL-REACH: on another owner's agent the person's devices and the tabs their other
     // agents opened stay theirs: status gives only its word, sites and next step, the shared
     // tab list and close are not offered, and page actions reach only tabs this chat opened
@@ -2174,10 +2344,11 @@ pub(crate) async fn execute(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,
                     "blocked_hosts":blocked,"consent":consent,"look":agent_look(app, &agent).await,
-                    "pin":pin,"confined":!whole,"state":"pending","created":now()}),
+                    "pin":pin,"confined":!whole,"shared":shared,"state":"pending","created":now()}),
             )
             .await?;
     }
+    let mut ticks: u32 = 0;
     loop {
         tokio::select! {
             _ = cancel.cancelled() => {
@@ -2191,26 +2362,27 @@ pub(crate) async fn execute(
                 json!({"status":"failed","output":"Browser action was dropped before it ran"}),
             );
         };
+        // A switch to another browser stops an action the extension has not picked up yet;
+        // one it took reports its real result.
+        ticks += 1;
+        if shared
+            && ticks % RECHECK_TICKS == 0
+            && matches!(doc["state"].as_str(), Some("pending" | "offered"))
+            // A failed read or withdraw is tried again next tick, the action still queued.
+            && matches!(chat_browser(app, call.sid).await,
+                Ok(browser) if browser != access::browser_choice::Browser::Own)
+            && withdraw_unclaimed(app, &key).await.unwrap_or(false)
+        {
+            return Ok(json!({"status":"denied","no_effect":true,
+                "output":access::browser_choice::CHANGED_REFUSAL}));
+        }
         let at = now();
         match doc["state"].as_str() {
             // Page text, titles and addresses come from outside: labelled like Browser
             // Control's results.
             Some("replied") => {
                 if !whole {
-                    // A confined chat may use the tabs it opened and the ones its clicks opened
-                    // that the extension gave it (`adopted`); never a tab the person kept.
-                    let mut tabs = rules::adopted_tabs(&doc["output"]);
-                    if args["action"] == "open" {
-                        tabs.extend(doc["output"]["tab"].as_i64());
-                    }
-                    if let (Some(device), Some(boot)) =
-                        (doc["device"].as_str(), doc["boot"].as_str())
-                    {
-                        for tab in tabs {
-                            let entry = json!({"tab":tab,"device":device,"boot":boot});
-                            remember_opened(app, &user, &opened_key, entry).await?;
-                        }
-                    }
+                    remember_replied(app, &user, &opened_key, args, &doc).await?;
                 }
                 return Ok(json!({"status":"success","output":doc["output"],
                     "source_kind":"untrusted_browser_observation"}));
@@ -2244,6 +2416,29 @@ pub(crate) async fn execute(
     }
 }
 
+/// In a confined chat, record the tabs a replied action `doc` for `args` gave it: the one its
+/// `open` returned and the ones its clicks opened that the extension gave it (`adopted`), never
+/// a tab the person kept (`rules::adopted_tabs`).
+async fn remember_replied(
+    app: &App,
+    user: &str,
+    opened_key: &str,
+    args: &Value,
+    doc: &Value,
+) -> Result<()> {
+    let mut tabs = rules::adopted_tabs(&doc["output"]);
+    if args["action"] == "open" {
+        tabs.extend(doc["output"]["tab"].as_i64());
+    }
+    if let (Some(device), Some(boot)) = (doc["device"].as_str(), doc["boot"].as_str()) {
+        for tab in tabs {
+            let entry = json!({"tab":tab,"device":device,"boot":boot});
+            remember_opened(app, user, opened_key, entry).await?;
+        }
+    }
+    Ok(())
+}
+
 /// Per chat on another owner's agent: the extension tabs its `open` calls returned.
 const OPENED: &str = "browser_opened_tabs:";
 
@@ -2270,6 +2465,21 @@ async fn remember_opened(app: &App, user: &str, key: &str, entry: Value) -> Resu
     Ok(())
 }
 
+/// [`withdraw`] under the gate the extension takes an action under (`ack`): true when the action
+/// was still unclaimed and is gone, false when a device took it first.
+async fn withdraw_unclaimed(app: &App, key: &str) -> Result<bool> {
+    let _guard = app.gate.lock().await;
+    let unclaimed = app
+        .store
+        .get(key)
+        .await?
+        .is_some_and(|c| matches!(c["state"].as_str(), Some("pending" | "offered")));
+    if unclaimed {
+        app.store.delete(key).await?;
+    }
+    Ok(unclaimed)
+}
+
 /// Remove an action no device has taken yet; a taken one stays for its result.
 async fn withdraw(store: &Store, key: &str) -> Result<()> {
     if store
@@ -2285,6 +2495,53 @@ async fn withdraw(store: &Store, key: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// In a chat on another owner's agent, a replied action keeps the tabs the extension gave
+    /// the chat (`adopted: true`) and its `open` result, never a tab the person kept.
+    #[tokio::test]
+    async fn a_confined_chat_keeps_only_the_tabs_it_was_given() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let key = format!("{OPENED}confined-chat");
+        let click = json!({"action":"click","ref":"e1"});
+        let reply = |new_tabs: Value| json!({"device":"dev-1","boot":"boot-1","output":{"new_tabs":new_tabs}});
+        remember_replied(
+            &app,
+            "admin",
+            &key,
+            &click,
+            &reply(json!([{"tab":7,"adopted":true},{"tab":8,"adopted":false}])),
+        )
+        .await
+        .unwrap();
+        let open = json!({"action":"open","url":"https://a.test"});
+        let opened = json!({"device":"dev-1","boot":"boot-1","output":{"tab":9}});
+        remember_replied(&app, "admin", &key, &open, &opened)
+            .await
+            .unwrap();
+        let tabs: Vec<i64> = opened_tabs(&app, "admin", &key)
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["tab"].as_i64())
+            .collect();
+        assert_eq!(
+            tabs,
+            vec![7, 9],
+            "adopted and opened tabs only, never the person's"
+        );
+        // Without the device's run id nothing is recorded.
+        let key = format!("{OPENED}other-chat");
+        remember_replied(
+            &app,
+            "admin",
+            &key,
+            &click,
+            &json!({"output":{"new_tabs":[{"tab":3,"adopted":true}]}}),
+        )
+        .await
+        .unwrap();
+        assert!(opened_tabs(&app, "admin", &key).await.unwrap().is_empty());
+    }
 
     /// A browser sign-in for the fixture administrator and the identity its requests carry.
     async fn sign_in(app: &App) -> (String, Value) {

@@ -1,7 +1,7 @@
 ---
 status: wip
-covers: crates/modules/browser/src/split.rs, crates/modules/access/src/browser_choice.rs, crates/modules/access/src/saved_approvals.rs
-summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split and the per-browser decision and approvals are live; the browser setting offers only the server browser yet
+covers: crates/modules/browser/src/split.rs, crates/modules/browser/src/own.rs, crates/modules/access/src/browser_choice.rs, crates/modules/access/src/saved_approvals.rs
+summary: One Browser Control ability for both the server browser and the person's own browser, with development tools split out, vault sign-ins, scripts and CAPTCHA hand-over; being built in small releases, the server-browser tool split, the per-browser decision and approvals, and the shared tools driving the extension are live; the browser setting offers only the server browser yet
 ---
 
 # One Browser Control for both browsers (in progress)
@@ -9,8 +9,11 @@ summary: One Browser Control ability for both the server browser and the person'
 Being built since 2026-12-27 in small releases. Live so far: release B1 (broker task `browser-split-b1`), the tool
 split below for the server browser only, and release B2a (broker task `browser-choice-b2a`), the
 per-browser decision below, and release B2b-1 (broker task `browser-server-side-b2b1`), the browser setting
-(live with only `server` offered), approvals kept per browser and the fill of missing settings; so every chat
-still uses the server browser. Everything about the person's own browser is still planned. Today there are two abilities: Browser Control (a private
+(live with only `server` offered), approvals kept per browser and the fill of missing settings, and release
+B2b-2a (broker task `browser-own-both-b2b2a`), the shared tools driving the person's own browser, `browser_status`,
+the person's browser choice for a chat and own-browser permissions, all behind the setting; so every chat still uses
+the server browser until B2b-2b offers `own` and `both`. Vault, recording and the rest of the own browser are still
+planned. Today there are two abilities: Browser Control (a private
 browser on the server) and Browser Extension (the person's own Chrome or Firefox).
 
 ## Decided by the user
@@ -49,29 +52,59 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   `browser_sign_in` calls as `browser_input`, after the permission of the called tool was decided.
 - Agents' existing settings are not changed; tools without a saved level permission follow the new defaults.
 
-## Which browser a chat uses (live since B2a and B2b-1; only the server browser offered)
+## Which browser a chat uses (live since B2a, B2b-1 and B2b-2a; `own` and `both` not offered yet)
 
-- Browser Control's setting `browser` chooses it (`crates/modules/access/src/browser_choice.rs`). Since B2b-1 it
-  offers only `server`; `own` and `both` come with B2b-2. A missing setting means the server browser. Settings saved
-  before a newer setting was declared get its default when they are saved again (`fill_missing_settings` in
+- Browser Control's setting `browser` chooses it (`crates/modules/access/src/browser_choice.rs`). It still offers
+  only `server`; the rules for `own` and `both` are live, and the options come with the chat switch and the
+  own-browser permission rows (B2b-2b). A missing setting means the server browser. Settings saved before a newer
+  setting was declared get its default when they are saved again (`fill_missing_settings` in
   `crates/modules/abilities/src/catalog.rs`, called by `settings_write`, the one writer; adding an allowed site goes
   through it too). A stored value is never replaced and an unknown key is still refused.
+- Planned (B2b-2 part 2): new agents get `own`, set when the agent is created, not by changing the declared
+  default, so existing agents keep the server browser when their settings are saved.
 - Under `both` a chat's own record `browser_control_chat:<sid>` picks one, read only under `both`; with no record
-  the browser is unknown.
+  the browser is unknown. The record says who chose: the person (`PUT /api/v3/sessions/{id}/browser` with
+  `server`, `own` or `agent`, which removes the choice; anyone who may write in the chat) or the agent
+  (`browser_status use` with its reason, refused once the person chose until they pick `agent`).
 - The engine decides each shared tool (`browser_read`, `browser_input`, `browser_sign_in`, `browser_test`,
-  `browser_record`) for that browser in `live_tool_decision_gated`: unchanged on the server browser; on the own
-  browser never looser than the server browser and at most Auto for reading, Ask for input and sign-in, Off for the
-  developer tools until own-browser permissions exist (B2b-2); unknown takes the stricter of the two.
+  `browser_record`) for that browser in `live_tool_decision_gated`: unchanged on the server browser. On the own
+  browser by its own permission when the agent's owner set one (`own_browser_read`, ... saved on the agent's
+  capability levels or in its permission map, `LiveAccess::own_browser_decision`, still through the tier, role and
+  ability gates). It is worked out per level (`CapabilityLevel::for_own_browser`): a level that saved one uses it, a
+  level that saved none keeps the stricter of its own server permission and the ceiling below, and the strictest
+  level of the chain wins, so a level never gains from an own permission saved above it. The ladder order check
+  (`order_problems`) uses the same per-level value. An `own_<tool>` in the permission map holds with no level saving
+  one and only ever tightens that map's `<tool>`. With none set anywhere the own browser is never looser than the
+  server browser and at most Auto for reading, Ask for input, Off for sign-in and the developer tools.
+  `own_browser_sign_in` cannot be raised (refused on save) until vault fill in the own browser exists (B4).
+  Unknown takes the stricter of the two.
+- `browser_status` (both actions) is refused with nothing done for visitors without an account and for automations,
+  webhooks, agent messages and outside agents (`browser_choice::status_refusal`), so only the person's own chat run
+  sees their extension or switches their chat's browser.
+- Every shared-tool call records the browser it is decided for when it is first decided, Auto ones too
+  (`pending.browser`, `policy::browser_call` in the single-call and batch paths). It is refused with nothing done
+  while the browser is unknown (the agent is told to call `browser_status use` or that the person can switch),
+  when the chat's browser changed since, and on the own browser for visitors without an account, automations,
+  webhooks, agent messages and outside agents, for `browser_sign_in`, and under `both` for a tool that is off there
+  (named). It runs only while the chat still uses exactly that browser (`live_tool_allowed`, and again in the
+  browser host just before it runs); a record that is not exactly `server` or `own` never runs.
+- In the own browser the call becomes an extension action (`crates/modules/browser/src/own.rs`): browser_read
+  tabs, open, navigate, read, scroll, close and browser_input click, type, press, by `ref`; anything else, CSS
+  selectors and vault entries are refused before anything is sent. It needs extension 0.10.0; not linked, closed or
+  older is reported with the next step, never replaced by the server browser. The site list and consent are the
+  Browser Extension ability's, as for its own action tool, until part 2 moves them. A switch while the action waits
+  for the extension withdraws it; one the extension already took reports its real result.
+- In the server browser the own-browser-only arguments are refused when given (`ref`, `tab`, `clear` or `submit`
+  true, `own::server_args`), and dropped when left empty (`ref` "", `clear` or `submit` false, null), so a model that
+  fills optional arguments still works there. Server typing always adds to the field's text.
 - Tool lists (`offered_tools`, `filter_ability_entry` and its gated form) use the setting alone
   (`browser_choice::listing`), so the offered tools do not change during a chat: under `own` an off tool is not
   listed, under `both` a tool the server browser has is listed and each call is decided for its browser.
-- Approvals: a call about to ask records the browser it is asked for (`pending.browser`), and it runs only while
-  the chat still uses that browser (`live_tool_allowed`). A saved approval for the own browser records `browser:
-  own` and an `own:` fingerprint; one without it is a server entry, so approvals saved earlier keep working; one
-  browser's never matches the other's. None is saved or used while the browser is unknown. Ask does not stop a call
-  in Auto-mode chats or unattended runs; that is B4's check.
+- Approvals: a call's approval runs only in the browser it was recorded for. A saved approval for the own browser
+  records `browser: own` and an `own:` fingerprint; one without it is a server entry, so approvals saved earlier keep
+  working; one browser's never matches the other's. None is saved or used while the browser is unknown. Ask does not
+  stop a call in Auto-mode chats or unattended runs; that is B4's check.
 - Outside agents: a browser tool is off for them unless the agent uses the server browser (until B5).
-- Nothing is decided differently yet: with the server browser every call keeps its tool's own permission.
 
 ## Design points
 

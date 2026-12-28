@@ -1274,7 +1274,7 @@ mod tests {
     ];
     /// Known differences: (tool, name, why). Each must still differ, so a fixed one is
     /// removed here.
-    const DRIFT: [(&str, &str, &str); 12] = [
+    const DRIFT: [(&str, &str, &str); 17] = [
         ("browser_read", "variant", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
         ("browser_read", "preview_session", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
         ("browser_read", "duration_ms", "reached through browser_test, which runs as browser_read (crates/modules/browser/src/split.rs)"),
@@ -1287,6 +1287,11 @@ mod tests {
         ("browser_input", "vault", "reached through browser_sign_in, which runs as browser_input (crates/modules/browser/src/split.rs)"),
         ("browser_input", "totp", "reached through browser_sign_in, which runs as browser_input (crates/modules/browser/src/split.rs)"),
         ("browser_input", "origin", "reached through browser_sign_in, which runs as browser_input (crates/modules/browser/src/split.rs)"),
+        ("browser_input", "ref", "own browser only; the host refuses it for the server browser (crates/modules/browser/src/own.rs)"),
+        ("browser_input", "tab", "own browser only; the host refuses it for the server browser (crates/modules/browser/src/own.rs)"),
+        ("browser_input", "clear", "own browser only; the host refuses it for the server browser (crates/modules/browser/src/own.rs)"),
+        ("browser_input", "submit", "own browser only; the host refuses it for the server browser (crates/modules/browser/src/own.rs)"),
+        ("browser_read", "tab", "own browser only; the host refuses it for the server browser (crates/modules/browser/src/own.rs)"),
     ];
 
     /// The `parameters.properties` names of `tool`'s tool.json under `root`.

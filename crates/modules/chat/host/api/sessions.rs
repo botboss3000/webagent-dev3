@@ -1366,6 +1366,50 @@ pub(crate) async fn session_mode_set(
     )
     .await
 }
+/// The person's choice of browser for this chat: `server`, `own`, or `agent` (let the agent
+/// choose again, which removes the choice).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct ChatBrowserBody {
+    pub(crate) browser: String,
+}
+
+/// Choose which browser this chat's Browser Control calls use, under the agent's `both` setting
+/// (`access::browser_choice`). Anyone who may write in the chat may choose; their choice
+/// outranks the agent's (`browser_status use` is refused until they pick `agent`). A call decided
+/// for the other browser no longer runs (`browser_choice::record`).
+pub(crate) async fn session_browser_set(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    Json(body): Json<ChatBrowserBody>,
+) -> Api {
+    use webagent_access::browser_choice as choice;
+    let _guard = app.gate.lock().await;
+    // The same admission as writing in the chat.
+    crate::shared_chat::active_session(&app.store, &id).await?;
+    let visibility = crate::session_agent_abilities(&app, &id).await?;
+    if !choice::reads_chat_record(&visibility) {
+        return Err(bad(
+            "This agent uses one browser only; its owner chooses it in Browser Control's settings",
+        ));
+    }
+    let key = format!("{}{id}", choice::CHAT_RECORD);
+    match body.browser.as_str() {
+        "agent" => app.store.delete(&key).await?,
+        browser @ ("server" | "own") => {
+            app.store
+                .put(
+                    &key,
+                    &json!({"browser":browser,"set_by":"person",
+                        "by":crate::shared_chat::actor(&app),"at":now()}),
+                )
+                .await?;
+        }
+        _ => return Err(bad("browser must be server, own or agent")),
+    }
+    Ok(Json(json!({"browser":body.browser})))
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct ModeCall<'a> {
     pub run_id: &'a str,

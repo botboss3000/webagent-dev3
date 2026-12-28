@@ -167,6 +167,7 @@ mod definition_tests {
         "browser_read",
         "browser_record",
         "browser_sign_in",
+        "browser_status",
         "browser_test",
         "build_edit",    // Broker passthrough, run as build_work.
         "build_release", // Broker passthrough, run as build_work.

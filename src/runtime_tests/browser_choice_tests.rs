@@ -1,7 +1,7 @@
 //! Browser Control calls are decided, approved and remembered for the browser the chat uses
 //! (docs/roadmap/browser-control-merge.md, "Which browser a chat uses").
 use super::*;
-use webagent_access_host_storage::AccessPolicyStore;
+use webagent_access_host_storage::{AccessPolicyStore, CapabilityStore};
 
 /// `visibility` with the Browser Control `browser` setting and, under `both`, the chat's record.
 fn with_browser(visibility: &Value, setting: &str, chat: Option<&str>) -> Value {
@@ -42,8 +42,13 @@ async fn a_browser_call_is_decided_for_the_chats_browser() {
             decide(&with_browser(&visibility, "both", Some("server")), tool),
             server
         );
-        let own =
-            access::browser_choice::decide(tool, access::browser_choice::Browser::Own, server);
+        // No own-browser permission is set here, so the own browser takes the ceiling.
+        let own = access::browser_choice::decide(
+            tool,
+            access::browser_choice::Browser::Own,
+            server,
+            None,
+        );
         assert_eq!(
             decide(&with_browser(&visibility, "own", None), tool),
             own,
@@ -91,6 +96,9 @@ async fn an_approval_counts_only_in_its_browser() {
         async move {
             let mut pending =
                 json!({"id":"next","call_id":"next","name":"browser_input","arguments":args});
+            // Recorded when the call is decided (`policy::browser_call`), before any card.
+            let now = access::browser_choice::effective(&visibility);
+            access::browser_choice::record("browser_input", &mut pending, now).unwrap();
             let answered = engine
                 .saved_approval(owner, run, &mut pending, mode, &visibility, state)
                 .await
@@ -147,4 +155,231 @@ async fn an_approval_counts_only_in_its_browser() {
         "an own approval never answers a server call"
     );
     assert!(!offer(unknown).await.0);
+}
+
+/// Every Browser Control call records the browser it is decided for, Auto ones too, and is
+/// refused with nothing done while the browser is unknown, after a switch, for a visitor without
+/// an account, in a run without the person, and for sign-in in the own browser.
+#[tokio::test]
+async fn every_browser_call_records_its_browser_or_does_nothing() {
+    use access::browser_choice as choice;
+    use access::Permission::{Ask, Auto, Off};
+    use webagent_engine::runtime::policy::{attended, browser_call};
+    let (_root, app) = fixture().await;
+    enable_ability(&app, "browser_control").await;
+    let sid = conversation(&app).await;
+    let access = app
+        .store
+        .live_access("admin", "shared_default")
+        .await
+        .unwrap();
+    let (_, server, _) = app.engine().ability_controls(&sid).await.unwrap();
+    let own = with_browser(&server, "own", None);
+    let unknown = with_browser(&server, "both", None);
+    let both_own = with_browser(&server, "both", Some("own"));
+    let call = |access: &access::authority::LiveAccess,
+                visibility: &Value,
+                name: &str,
+                pending: &mut Value,
+                attended: bool,
+                permission| {
+        browser_call(access, attended, name, pending, visibility, permission)
+    };
+    let mut pending = json!({"id":"a"});
+    assert_eq!(
+        call(&access, &server, "browser_read", &mut pending, true, Auto),
+        None
+    );
+    assert_eq!(pending["browser"], "server", "an Auto call records it too");
+    let mut pending = json!({"id":"b"});
+    assert_eq!(
+        call(&access, &unknown, "browser_read", &mut pending, true, Auto).as_deref(),
+        Some(choice::UNKNOWN_REFUSAL)
+    );
+    // live_tool_allowed and the browser host refuse such a record too.
+    assert_eq!(choice::recorded(&pending), None);
+    let mut pending = json!({"id":"c"});
+    assert_eq!(
+        call(&access, &own, "browser_input", &mut pending, true, Ask),
+        None
+    );
+    assert_eq!(pending["browser"], "own");
+    assert_eq!(
+        call(&access, &server, "browser_input", &mut pending, true, Ask).as_deref(),
+        Some(choice::CHANGED_REFUSAL),
+        "a call decided for the own browser never runs on the server"
+    );
+    assert_eq!(pending["browser"], "own");
+    let mut pending = json!({"id":"d"});
+    assert_eq!(
+        call(&access, &own, "browser_sign_in", &mut pending, true, Ask).as_deref(),
+        Some(choice::OWN_SIGN_IN_REFUSAL)
+    );
+    let mut pending = json!({"id":"e"});
+    assert!(
+        call(&access, &own, "browser_read", &mut pending, false, Auto)
+            .unwrap()
+            .contains("automations")
+    );
+    let mut visitor = access.clone();
+    visitor.principal.role = access::Role::Guest;
+    let mut pending = json!({"id":"f"});
+    assert!(
+        call(&visitor, &own, "browser_read", &mut pending, true, Auto)
+            .unwrap()
+            .contains("signed in")
+    );
+    let mut pending = json!({"id":"g"});
+    assert!(
+        call(&access, &both_own, "browser_test", &mut pending, true, Off)
+            .unwrap()
+            .contains("browser_test is off for the person's own browser")
+    );
+    // Other tools are untouched.
+    let mut pending = json!({"id":"h"});
+    assert_eq!(
+        call(&access, &unknown, "file_read", &mut pending, true, Auto),
+        None
+    );
+    assert!(pending.get("browser").is_none());
+    // Who is in the run.
+    assert!(attended(&json!({"requester_user_id":"admin"})));
+    for run in [
+        json!({"module_binding":{"id":"automation","automation_id":"job"}}),
+        json!({"module_binding":{"id":"webhooks"}}),
+        json!({"outside":{"connection":"c"}}),
+        json!({"received_agent_message":true}),
+        json!({"origin_agent_message":{"from":"other"}}),
+    ] {
+        assert!(!attended(&run), "{run}");
+    }
+}
+
+/// An own-browser permission set on the agent's levels decides the own browser by itself
+/// (still Auto-mode waived for Ask, which B4's check replaces), a change stops a call decided
+/// under the old one, and own-browser sign-in cannot be raised.
+#[tokio::test]
+async fn an_own_level_decides_the_own_browser() {
+    use access::Permission::{Ask, Auto, Off};
+    let (_root, app) = fixture().await;
+    enable_ability(&app, "browser_control").await;
+    set_tool_permission(&app, "browser_input", Ask).await;
+    let sid = conversation(&app).await;
+    let engine = app.engine();
+    let loaded = json!(["browser_control"]);
+    let decide = |tool: &'static str, setting: &'static str| {
+        let (app, engine, sid, loaded) = (&app, &engine, &sid, &loaded);
+        async move {
+            let access = app
+                .store
+                .live_access("admin", "shared_default")
+                .await
+                .unwrap();
+            let (_, visibility, state) = engine.ability_controls(sid).await.unwrap();
+            let visibility = with_browser(&visibility, setting, None);
+            engine.live_tool_decision(&access, tool, &visibility, &state, loaded)
+        }
+    };
+    // Not set: the ceiling (input asks).
+    assert_eq!(decide("browser_input", "own").await.permission, Ask);
+    set_tool_permission(&app, "own_browser_input", Auto).await;
+    assert_eq!(decide("browser_input", "own").await.permission, Auto);
+    assert_eq!(
+        decide("browser_input", "server").await.permission,
+        Ask,
+        "the server browser keeps its own"
+    );
+    set_tool_permission(&app, "own_browser_input", Off).await;
+    let off = decide("browser_input", "own").await;
+    assert_eq!(off.permission, Off);
+    // Auto mode waives Ask but never Off.
+    let auto = json!({"execution_mode":"auto"});
+    assert_eq!(off.for_execution_mode(&auto).permission, Off);
+    set_tool_permission(&app, "own_browser_input", Ask).await;
+    let ask = decide("browser_input", "own").await;
+    assert_eq!(ask.permission, Ask);
+    assert_eq!(ask.for_execution_mode(&auto).permission, Auto);
+    // The fingerprint follows the own level, so a saved approval lapses when it changes.
+    let fingerprint = |app: &App| {
+        let app = app.clone();
+        async move {
+            app.store
+                .live_access("admin", "shared_default")
+                .await
+                .unwrap()
+                .tool_permission_fingerprint("own_browser_input", &["browser_control".into()])
+        }
+    };
+    let before = fingerprint(&app).await;
+    set_tool_permission(&app, "own_browser_input", Auto).await;
+    assert_ne!(before, fingerprint(&app).await);
+    // Sign-in in the own browser stays off: a raise is refused when saved.
+    let levels = app.store.capability_levels("shared_default").await.unwrap();
+    let mut level = levels.levels["operator"].clone();
+    level
+        .tool_permissions
+        .insert("own_browser_sign_in".into(), Ask);
+    assert!(app
+        .store
+        .save_capability_level("shared_default", level, levels.revision)
+        .await
+        .is_err());
+    assert_eq!(decide("browser_sign_in", "own").await.permission, Off);
+}
+
+/// An `own_<tool>` in the agent's permission map holds with no level saving one, and only ever
+/// tightens.
+#[tokio::test]
+async fn the_agent_maps_own_permission_holds_without_a_level() {
+    use access::Permission::{Ask, Auto, Off};
+    let (_root, app) = fixture().await;
+    enable_ability(&app, "browser_control").await;
+    set_tool_permission(&app, "browser_read", Auto).await;
+    set_tool_permission(&app, "browser_input", Auto).await;
+    let sid = conversation(&app).await;
+    let engine = app.engine();
+    let loaded = json!(["browser_control"]);
+    let map = |entries: Vec<(&'static str, access::Permission)>| {
+        let app = app.clone();
+        async move {
+            let current = app
+                .store
+                .agent_tool_permissions("shared_default")
+                .await
+                .unwrap();
+            app.store
+                .set_agent_tool_permissions(
+                    "shared_default",
+                    current["revision"].as_u64().unwrap(),
+                    entries
+                        .into_iter()
+                        .map(|(k, v)| (k.to_owned(), v))
+                        .collect(),
+                )
+                .await
+                .unwrap();
+        }
+    };
+    let decide = |tool: &'static str| {
+        let (app, engine, sid, loaded) = (&app, &engine, &sid, &loaded);
+        async move {
+            let access = app
+                .store
+                .live_access("admin", "shared_default")
+                .await
+                .unwrap();
+            let (_, visibility, state) = engine.ability_controls(sid).await.unwrap();
+            let visibility = with_browser(&visibility, "own", None);
+            engine
+                .live_tool_decision(&access, tool, &visibility, &state, loaded)
+                .permission
+        }
+    };
+    assert_eq!(decide("browser_read").await, Auto);
+    map(vec![("own_browser_read", Off), ("own_browser_input", Ask)]).await;
+    assert_eq!(decide("browser_read").await, Off);
+    assert_eq!(decide("browser_input").await, Ask);
+    // A looser own value never lifts the map's own `tool`.
+    map(vec![("browser_read", Ask), ("own_browser_read", Auto)]).await;
+    assert_eq!(decide("browser_read").await, Ask);
 }

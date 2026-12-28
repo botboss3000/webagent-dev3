@@ -2770,6 +2770,31 @@ impl<
                 return Ok(std::ops::ControlFlow::Continue(None));
             }
         }
+        // A Browser Control call records the browser it is decided for, and is refused with
+        // nothing done when it may not run there (`policy::browser_call`).
+        let attended = super::policy::attended(&run);
+        if let Some(why) = super::policy::browser_call(
+            &access,
+            attended,
+            &name,
+            &mut run["pending"],
+            &visibility,
+            effective.permission,
+        ) {
+            app.actions
+                .not_dispatched(app.store.records(), &run, &run["pending"])
+                .await?;
+            let result = json!({"status":"denied","no_effect":true,"output":why});
+            Self::append_tool(&mut run, &result)?;
+            app.store
+                .save_run_observed(
+                    &mut run,
+                    "tool_result",
+                    &json!({"run_id":id,"name":name,"result":result}),
+                )
+                .await?;
+            return Ok(std::ops::ControlFlow::Continue(None));
+        }
         // Entering Auto waives later approvals, so the switch itself crosses a human
         // checkpoint even when the level otherwise allows the call automatically.
         if name == "set_execution_mode"

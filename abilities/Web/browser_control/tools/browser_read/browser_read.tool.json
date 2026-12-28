@@ -29,7 +29,9 @@
           "scroll",
           "screenshot",
           "close",
-          "script"
+          "script",
+          "open",
+          "tabs"
         ]
       },
       "url": {
@@ -96,6 +98,9 @@
       "label": {
         "type": "string",
         "maxLength": 80
+      },
+      "tab": {
+        "type": "integer"
       }
     },
     "required": [
@@ -118,7 +123,9 @@
       "dx": "scroll: horizontal pixels.",
       "dy": "scroll: vertical pixels.",
       "steps": "script: up to 20 read steps run in order in one call, each an object of this tool's fields. Add \"screenshot\": true to a step for an image. browser_test steps run here when browser_test would run without asking, or when it asks and the person approved this script call (never when it is off); input steps use browser_input, sign-in steps browser_sign_in.",
-      "label": "screenshot or a screenshot step: short name shown under the image; always label screenshots the user will compare."
+      "label": "screenshot or a screenshot step: short name shown under the image; always label screenshots the user will compare.",
+      "tab": "Own browser only: the tab id from tabs or open; without it the agent's current tab.",
+      "action": "In the person's own browser only tabs, open, navigate, read, scroll and close work; tabs and open work only there."
     },
     "actions": {
       "allowed_sites": "List the sites this browser may open (saved and approved for this chat) or, signed in, the app pages; starts no browser. Check before the first navigate.",

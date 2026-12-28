@@ -8,6 +8,7 @@
 //! this crate holds its site-policy parsing. The root adapter (`host/browser.rs`) owns
 //! storage, routes, authority and tool dispatch.
 pub mod limits;
+pub mod own;
 pub mod pages;
 pub mod queue;
 pub mod split;
@@ -24,6 +25,7 @@ pub const TOOLS: &[&str] = &[
     "browser_test",
     "browser_sign_in",
     "browser_record",
+    "browser_status",
     "request_site",
     "save_site",
 ];
@@ -349,11 +351,13 @@ pub const CONFINED_MIN: (u32, u32, u32) = (0, 7, 2);
 /// Whether a pending call may be offered to this browser run: a pinned call only to the run
 /// that opened its tab, and another owner's agent's call (`confined`) only to an extension
 /// that sends a run id and is at least [`CONFINED_MIN`], which keeps its tabs apart from the
-/// person's own agents.
+/// person's own agents. A Browser Control call (`shared`) goes only to an extension at least
+/// [`own::SHARED_MIN`], whose action messages it relies on, also after `forget` requeues it.
 pub fn offered_to(call: &Value, device: &str, boot: Option<&str>, version: Option<&str>) -> bool {
     pin_admits(&call["pin"], device, boot)
         && (call["confined"] != true
             || (boot.is_some() && extension_supported(version, CONFINED_MIN)))
+        && (call["shared"] != true || extension_supported(version, own::SHARED_MIN))
 }
 
 /// Refusal of `tabs` and `close` on another owner's agent.
@@ -935,6 +939,23 @@ mod tests {
         assert!(offered_to(&pinned, "d1", Some("b1"), Some("0.7.2")));
         assert!(!offered_to(&pinned, "d1", Some("b2"), Some("0.7.2")));
         assert!(!offered_to(&pinned, "d2", Some("b1"), Some("0.7.2")));
+    }
+
+    #[test]
+    fn a_browser_control_call_goes_only_to_a_new_enough_extension() {
+        let shared = json!({"confined": false, "shared": true});
+        // An old browser polling first is passed over; the new one gets it.
+        assert!(!offered_to(&shared, "old", None, Some("0.9.9")));
+        assert!(!offered_to(&shared, "old", None, Some("0.2.0")));
+        assert!(!offered_to(&shared, "old", None, None));
+        assert!(offered_to(&shared, "new", None, Some("0.10.0")));
+        // Browser Extension calls still go to 0.2.0.
+        assert!(offered_to(
+            &json!({"confined": false}),
+            "old",
+            None,
+            Some("0.2.0")
+        ));
     }
 
     #[test]

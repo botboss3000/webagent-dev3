@@ -1071,6 +1071,8 @@ pub fn validate_self_administration(
 
 #[cfg(test)]
 mod ladder_tests;
+#[cfg(test)]
+mod own_level_tests;
 
 pub mod membership;
 
