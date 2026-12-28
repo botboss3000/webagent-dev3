@@ -632,6 +632,35 @@ async fn a_form_not_filled_in_gives_way_to_the_link() {
     }
 }
 
+/// Clients drop a question nobody answers. Asked again, the form comes back once, then the link.
+#[tokio::test]
+async fn a_form_nobody_answered_is_shown_once_more_and_then_gives_way_to_the_link() {
+    let (desk, case) = question("operator").await;
+    desk.execute(&case.id).await;
+    let time_passes = || async {
+        sqlx::query("UPDATE outside_task SET updated_at=updated_at-60001")
+            .execute(&case.app.store.app_pool)
+            .await
+            .unwrap();
+    };
+    shown_form(&case.again(TEXT).await);
+    // The same call sent again at once does not show it a second time.
+    let (words, _) = text(&case.again(TEXT).await);
+    assert!(words.contains(LINK), "{words}");
+    time_passes().await;
+    let asked = case.again(TEXT).await;
+    let form = &asked["inputRequests"]["open-2"]["params"];
+    assert_eq!(form["message"], "Colour: Which one?", "{asked}");
+    time_passes().await;
+    let (words, _) = text(&case.again(TEXT).await);
+    assert!(words.contains(LINK), "{words}");
+    // An answer to the first showing still counts.
+    let answer = json!({"action":"accept","content":{"choice":"Red"}});
+    let (words, error) = case.filled_in(answer).await;
+    assert!(!error && words.contains("Red"), "{words}");
+    assert_eq!(case.card().await["lifecycle"]["user_state"], "answered");
+}
+
 /// Where the call goes on as a task, the task asks and then brings the answer by itself.
 #[tokio::test]
 async fn a_task_asks_with_the_form_and_brings_the_answer() {

@@ -1,23 +1,29 @@
 ---
 status: current
-summary: Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, releases
-covers: crates/modules/outside_agents/src/*, crates/modules/outside_agents/host/src/lib.rs, crates/modules/outside_agents/host/src/service.rs, crates/modules/outside_agents/host-storage/src/store.rs, crates/modules/outside_agents/host-storage/src/standing.rs, crates/modules/access/src/outside_access.rs, config/access/policy.json
+summary: Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, risks
+covers: crates/modules/outside_agents/host/src/lib.rs, crates/modules/outside_agents/host/src/service.rs, crates/modules/access/src/outside_access.rs, config/access/policy.json
 ---
 
 # Build plan: outside agents use a WebAgent agent (MCP and A2A)
 
-Approved by the user on 2026-12-24 for building in small releases. **All parts are live. The switch for the whole app is off until the user turns it on**, except while a test runs. Each release marked its row in section 6 when it was done.
-Clients that work: section 7.1. Statements about the app were checked by reading source at `9deb54c68` and `30a753214`, not by running it.
+Approved by the user on 2026-12-24 for building in small releases. **All parts are live. The switch for the whole app is off until the user turns it on**, except while a test runs. Each release marked its row in the [release list](outside-agents/releases.md) when it was done.
+Clients that work: [releases.md](outside-agents/releases.md), section 7.1. Statements about the app were checked by reading source at `9deb54c68` and `30a753214`, not by running it.
 
 | Document | Holds |
 | --- | --- |
 | [security.md](outside-agents/security.md) | **Read first.** Every known security issue, how the plan handles it, the stronger method where that is not enough, and what must be settled before switching on |
 | [access.md](outside-agents/access.md) | sign-in, consent page, connections, visitors, switches per level |
 | [direct-tools.md](outside-agents/direct-tools.md) | running the agent's tools for an outside caller, with the table of every writing tool |
-| [handover.md](outside-agents/handover.md) | requests to the person, the link, its page, typed messages, stop |
-| [protocols.md](outside-agents/protocols.md) | the MCP and A2A endpoints and call-backs |
+| [handover.md](outside-agents/handover.md) | requests to the person and how the work goes on |
+| [handover-page.md](outside-agents/handover-page.md), [handover-cases.md](outside-agents/handover-cases.md) | the page behind the link, typed messages and Stop; special situations |
+| [protocols.md](outside-agents/protocols.md) | the MCP endpoints |
+| [waiting.md](outside-agents/waiting.md) | what a client gets while the person must act: form, link, text or task |
+| [a2a.md](outside-agents/a2a.md) | the A2A endpoint and its call-backs |
+| [protocols-build.md](outside-agents/protocols-build.md) | limits, code, tables and tests of the endpoints |
+| [interfaces.md](outside-agents/interfaces.md) | shared names, settings, tables and addresses |
+| [releases.md](outside-agents/releases.md) | releases, clients that work, questions and answers |
 
-Where they differ, this overview wins over the four parts. Folders: `ENG` = `crates/modules/engine/src`, `CHAT` = `crates/modules/chat/host`.
+Where they differ, this overview wins over the other pages. Folders: `ENG` = `crates/modules/engine/src`, `CHAT` = `crates/modules/chat/host`.
 
 ## 1. What gets built
 
@@ -109,120 +115,6 @@ Corrections by the user (they win over everything else):
 - **Ask or tools is chosen on the page (user, 2026-12-26)**, not by the address, and only when both MCP ways are open to that person; **Ask this agent** is preselected. The choice is part of the connection. A2A has its own address and no common one.
 - **Only the person sees and cancels their connections** (Account page). An agent's owner uses the level switch, or removes the member; an administrator uses the app-wide switch. The lists for owners and administrators in the first draft were not agreed, so they are left out.
 
-## 3. Shared data model and interfaces
-
-### 3.1 Names and types
-
-| Name | Exactly |
-| --- | --- |
-| way | `a2a`, `mcp_agent`, `mcp_tools` |
-| connection | one saved permission: person or guest, agent, way, client, 30 days |
-| line | stays the same across a renewed connection: same person or guest, agent, way and client. `line_id` |
-| ask chat / direct chat | a chat of the ways `a2a` and `mcp_agent` / of the way `mcp_tools` |
-| `session.outside_agent` | `{connection_id, line_id, way, name}`, set by the server when the chat is made. `connection_id` moves to the connection of the newest ask or call in that chat; the rest never changes |
-| `session.outside_origin` | the same fields, on a chat that a run with `run.outside` opened (`start_session`, `start_spawn`). Server only, no label |
-| `run.outside` | `{kind, connection_id, line_id, way, client_name, client_host, journaled?, answers?}`, server only. `kind`: `ask`, `call` (one direct call), `child` (work such a run caused: sub-agents, opened chats, sent messages, automations, runs started by a notice in an ask chat). `way` is the way of the connection, also for `child` |
-| `Connection`, `Standing` | `access.md` 4.1, with `line_id`. `Caller` = `Connection` + chat id, built in one place |
-
-Level field (`crates/modules/access/src/capabilities.rs`): `outside_access: {a2a, mcp_agent, mcp_tools}`, all false, not written while all are false.
-
-### 3.2 Settings: `outside_agents` in `config/access/policy.json`
-
-A missing or unreadable section means off. Goes live without a release.
-
-| Key | Start | Meaning |
-| --- | --- | --- |
-| `enabled` | false | app-wide switch |
-| `connections_per_person` | 20 | open connections |
-| `calls_per_minute` | 60 | started work, per connection |
-| `requests_per_minute` | 120 | any request, per connection |
-| `setups_per_minute` | 60 | registrations and client document fetches, all callers together |
-| `visitors_per_agent_per_day` | 50 | new outside guests; the plan's ceiling and the agent's own cap still apply |
-| `max_open_calls` | 10 | unfinished direct calls per connection |
-| `answer_wait_seconds` | 45 | how long a call waits before "still working" |
-| `resend_seconds` | 60 | a repeated writing call gets the stored result |
-| `burst_gap_minutes`, `burst_max_minutes` | 10, 60 | direct calls that count as one message (question 6) |
-| `burst_max_calls` | 100 | calls in one such message where neither the level nor the owner's plan sets a step limit; where one does (Free 100, Plus 500), that number counts |
-| `result_max_chars` | 45000 | longer results come in parts. Claude Code puts a result over 50,000 characters into a file |
-
-### 3.3 Tables
-
-| Table | Database | Release | Detail |
-| --- | --- | --- | --- |
-| `outside_connections`, `outside_tokens` | `app.db` | A3 | `access.md` 4.2 |
-| `handover_links`, `handover_pages` | `app.db` | H3 | `handover.md` 3.3 |
-| `outside_ask` | `app.db` | P1 | `protocols.md` 10.2 |
-| `outside_task` / `outside_callback`, `outside_delivery` (exist) | `app.db` | P4 / P7 | same |
-| `person_requests` | the person's own | H1 | `handover.md` 3.1 |
-| `outside_messages` | the person's own | H1 | `handover.md` 3.4 |
-| `outside_calls` | the person's own | R5 | `direct-tools.md` 4.2 |
-
-All are `CREATE TABLE IF NOT EXISTS`, so older releases ignore them. One existing table gets one column with a default: `requester_run_slots.outside`, added like `page_event` was (`requester_quota.rs:208`). Tokens are stored as SHA-256 only. No chat text, link or key is readable in `app.db`.
-
-### 3.4 Addresses
-
-| Address | For | Release |
-| --- | --- | --- |
-| `/mcp`, `/a/{short name}/mcp`, `/a/{short name}/a2a` | a connection made at that address; for MCP it says whether it asks the agent or uses its tools | P2, P3, P5; short names and `/mcp` 2026-12-26 |
-| `/a/{short name}/a2a/.well-known/agent-card.json` | public; the agent's name and description are in it only when visitors may use A2A there, otherwise after sign-in | P5 |
-| `/.well-known/oauth-protected-resource/{path}`, `/.well-known/oauth-authorization-server`, `/oauth/{token,revoke,register}` | anyone | A4 |
-| `/oauth/authorize`, `/api/v3/oauth/consent/{preview,agents,icon,approve,visitor}` | the person's browser | A5, A6 |
-| `/api/v3/agent-names/{short name}` | the agent of a shared chat link (`/app#/chat/{short name}`; it opens the person’s newest chat with that agent, or an empty one): anyone, for agents that take visitors; otherwise anyone signed in (the chat itself decides who may use the agent) | 2026-12-26 |
-| `PUT /api/v3/models/agents/{id}/short-name`, `POST …/short-name/check`, `PUT …/findable` | whoever manages the agent | 2026-12-26 |
-| `/api/v3/outside-connections` (own list, cancel) | the person's sign-in | A7 |
-| `/handover`, `/api/v3/handover/{inspect,visit,open,waiting}` | holder of a link | H3, H4 |
-| `/api/v3/outside-agents/chats/{sid}/continue` | the person | H5b |
-| `/api/v3/outside-agents/chats/{sid}/icon`: the picture of the chat's app, for the page behind a link | the person | after P8 |
-
-Every address gets its row in `src/api/credential_routes.rs`. An outside connection is accepted on `/mcp` and `/a/...` only.
-Short names live in `agent_short_names` and the search switch in `agent_findable`, both in `app.db` (`crates/modules/storage/src/agent_short_names.rs`): 3 to 40 characters, lowercase letters, digits and single hyphens, at least one letter; some names are reserved; 20 names in all per agent. Deleting an agent frees none of its names.
-
-### 3.5 Completion of a request to the person (F1, all chats)
-
-One small new crate, `crates/modules/chat/person_requests` (package `webagent-person-requests`), owned by chat. It depends only on `webagent-host-core` and `webagent-chat`; credentials, Git, browser and storage code call it.
-It is not put into `webagent-host-core`, whose own rule is "No module host code lives here" and which nearly every host crate is rebuilt from. H1 later adds its tables to the same crate.
-
-```rust
-/// Put a panel in the chat's one slot, in the caller's transaction. `state` names the run that asked.
-pub async fn open_panel_in(tx, store, sid, state: &Value) -> Result<Opened>;   // Opened | Kept (a waiting request was left in place)
-/// The same in a transaction of its own, for callers that have none.
-pub async fn open_panel(store, sid, state: &Value) -> Result<Opened>;
-/// Clear the slot when it still holds `request_id`, and stage the outcome notice, in the caller's transaction.
-pub async fn close_panel(tx, store, sid, request_id, outcome: Outcome, reply: &str) -> Result<bool>;
-```
-
-- **What counts as waiting:** only the panels `credential`, `access_grant` and `site_allow`. A new one of these replaces a waiting one, which ends as "replaced" with its notice, in the same transaction. The slot's other users, `set_app_view` (a page request, 120 s) and `delegate_to_agent`
-  (the card "handoff"), overwrite the slot silently today. From F1 on they leave a waiting request in place: `set_app_view` answers "The person has an open request in this chat; the page was not changed.", and the delegation itself goes ahead without the card. Replacing one of *them* is silent.
-  `delegate_to_agent` writes inside an open transaction (`crates/store-host/src/session_messaging.rs:215-262`), so it uses `open_panel_in`.
-- The notice is an ordinary document `background_notice:{sid}:request:{request_id}` with the fields finished host requests use (`crates/modules/administration/host/api/host_admin.rs:313`), plus the id of the run that asked. `deliver_notices` (`CHAT/session_messaging.rs:862`) already
-  delivers such a document once, starts an idle agent or joins a running one, survives a crash, and tries again when admission is refused. No new table or delivery code. After the commit the handler calls the existing wake.
-- Outcomes and their text; the value is never in it:
-  "The person entered the credential NAME. It is stored; its value is not shown to you." / "The person allowed Git access to REPOSITORY." / "The person allowed HOST." / "NAME was already saved." / "The person removed the access." /
-  "The person closed the request for NAME without answering. Do not ask again unless they bring it up." / "Another request took its place. Ask again after that one is answered, if you still need it."
-- **Messages left.** The run that goes on belongs to the message that led to the request. So for these notices the message count is not checked (`enforce_turn_limits`, `CHAT/api/message_admission.rs:722`) and nothing is counted; access, plan and daily usage are still checked. Otherwise a person who used
-  their last message would save a credential and nothing would happen, which C2 forbids. **So that this is no free loop** (ask, close, ask again), the new run starts with the step count of the run that asked: together they get the steps of one message (`run_limit_pause`, `ENG/workflow.rs:116`). The person can press Continue after that, as today.
-- Forms: an answer already starts the agent, as the person's own message. A dismissed form stages the notice instead of the note that waits for the next message. Dismissed choice buttons stay as today: they are suggestions the agent does not wait for.
-- Help requests: taking or ending one (`crates/modules/chat/host/storage/staff.rs`) stages the notice next to the person's notification.
-- Git and website: the grant is saved first, then the panel is closed. A crash between leaves the panel open; pressing again gives the same result. "Remove access" (`DELETE /git-hosts/grants/{id}`) does not close its panel today: the card sends its chat and request id along, and the route closes that panel when its grant is the one removed.
-- In a direct chat (H2) no notice is staged, because no model reads it: the outcome becomes the result of the waiting call.
-
-### 3.6 Interfaces between the crates
-
-| Function | Given by | Used by |
-| --- | --- | --- |
-| `outside::bearer`, `still_open(app, connection_id)`, `carried_on(app, connection_id)` (row 26 of 2.2), `admit_call(app, connection)`, `visitors_allowed(app, agent, way)`, `end(app, id, reason)` | access | protocols, run, handover |
-| `outside_allowed(run, access)`: the live check of a run with `run.outside`, by its kind and its own `way` (R3) | run | engine, approval route |
-| `outside_tools(app, caller)`, `start_call`, `wait_call` | run | protocols (P3), access (A7) |
-| `open_in`, `settle_in`, `sync_run_in`, `approval_outcome` | requests | engine storage, chat, panels |
-| `task_view(store, run_id)`, `open_request(run_id)`, `link_for(request, new)`, `open_continue(connection)`, `end_for_connection(id)` | handover | protocols, access |
-| `ChatPort` (`open_chat`, `send`, `admitted`, `stop_run`, `store_file`) | protocols defines it, root implements it in `CHAT/api/outside_port.rs`, because the chat code is not a crate | protocols |
-| `stop_connection_runs(caller, connections, cause)` in `crates/app-runs`: cancels every unfinished run with one of those connections in `run.outside`; `stop_ended` uses it when a connection ends. `held(store, tx, connection)` in `/host`: the request that holds a stopped client. `messages::take(store, sid, answer)` in `person_requests`: what the person typed | handover (H5b) | access (A7), run (R5) |
-| `start_call(app, tools, from, chat, tool, args)`, `wait_call(app, from, run, seconds, offset, answer)`, `cancel(app, tools, from, run, answer)` in `/run`; the list of tools is `Tools.offered(app, from, chat)`, the chat of a conversation label `Tools.chat` and `Tools.open_chat`, all in `CHAT/api/outside_calls_port.rs` | run (R5) | protocols (P3) |
-| Removing the call-backs of a connection that ends: two triggers on `outside_connections` (`protocols.md` 10.2), so nobody calls anything | protocols (P7) | access |
-| `https::read` and `https::post`: one https request to a checked, pinned public address | `/host`, so that the crates below `platform` do not wait for an https library | client documents (A4), call-backs (P7), session call-backs |
-
-New crates: `crates/modules/chat/person_requests` (F1), and `crates/modules/outside_agents` (rules) with its `/host-storage` (connection records and the live check, which the chat and automation code also use), `/host` (sign-in, handover pages), `/run` and `/protocols`. Root only merges routers, implements `ChatPort` and starts two services.
-
 ## 4. The parts
 
 - **Requests to the person (F1).** Section 3.5. No design file.
@@ -269,82 +161,6 @@ Each is a test in the build unless stated. Full lists: `access.md` 12.1, `direct
 
 `docs/security-spec.md` gets the new rules and the accepted risks of section 9, in the releases that make them true.
 
-## 6. Releases
-
-Each is one broker task, reviewed, with its checks passed on unchanged inputs. All of them except F1 change nothing for users until the app-wide switch and a level switch are on. "Rollback: plain" = the older release ignores what was added.
-No release waits for a live test, and none needs an idle app or a place ahead of others in the queue. New crates add one line each to the root `Cargo.toml`; when two tasks collide there, only those lines are redone.
-
-| # | Scope | Main files | Tests | Finished when | Needs | Rollback |
-| --- | --- | --- | --- | --- | --- | --- |
-| **F1** ✅ done | Requests to the person finish by themselves, in the app's own chats | new `crates/modules/chat/person_requests`; `crates/modules/abilities/host/{vault.rs,storage/src/vault.rs}`; `request_credential.rs`, `set_app_view.rs`; `src/api/git_hosts.rs`; `git_hosts/host`; `browser/host/browser.rs`; `storage/host/src/base_task.rs`; `crates/store-host/src/{session_messaging,followup_queue}.rs`; `CHAT/session_messaging.rs`, `CHAT/api/message_admission.rs`; `CHAT/storage/shared_chat.rs`; `web/chat/core/chat-action-panel.js:197, 233, 311`; the request tools' skills; docs | per kind: save, refuse, replaced, already saved, pressed twice, crash after commit, restart; agent idle and running; **guest with no messages left: delivered**; ask-close-ask ends at one message's step limit; `set_app_view` twice, before and after a credential request: no notice, the open form stays; `delegate_to_agent` still commits; no secret in the notice | in a test chat, saving a credential starts the agent's next step without a message | - | plain; staged notices are ordinary ones |
-| **F2** | Dropped: the user wants no further `critical` marks for now (question 2) | - | - | - | - | - |
-| **A1** ✅ done | Level field and settings section, no reader. **Alone and early.** The section is not written to `policy.json` and not offered in All Settings until something reads it | `crates/modules/access/src/{outside_access,capabilities,configuration}.rs`, `config/access/policy.settings.json` | saved levels byte-equal; missing or broken section is off | live, levels unchanged | - | plain while no switch is on; **once one is on, switch all ways off first**: older code refuses the unknown field and that agent's levels would not load |
-| **A2** ✅ done | Credential kind of a connection; five handlers refuse it | `crates/modules/access/src/identity.rs`, the five handlers | kind against every route | existing sign-in tests unchanged | - | plain |
-| **R1** ✅ done | Two moves without behaviour change: list of offered tools, message-count functions | `ENG/runtime/offered.rs`, `webagent-app-access` | tool list byte-equal over levels and modes | a normal chat shows the same tools | - | plain |
-| **R2** ✅ done | Engine rules for outside runs, **by kind**. `call`: never a model, stopped means cancelled. All kinds: critical by the guard, ledger origin, the live check beside or in place of the model grant; without R3 that check says no (design R2 and R3) | `ENG/runtime/{outside,run,batch,mod,policy,ports}.rs`, `ENG/tools/dispatch.rs`, `crates/modules/actions`, `crates/store-host` | `direct-tools.md` 13, rows 1-3; a run of kind `ask` or `child` keeps its model steps and its ordinary model grant | nothing can create such a run yet; tests pass | - | plain |
-| **H1** ✅ done | Tables `person_requests` and `outside_messages` with their functions; stored requests for approvals; an outside run that waits is not parked and gives its slot back | `/person_requests`; `ENG/ports.rs`; `ENG/runtime/scheduler.rs`; `store-host/src/engine.rs`; `storage/host/src/requester_quota.rs` | outcome table; two at once; ordinary runs gain no statement; the slot row of section 5 | one row per question, settled in the same commit | F1 | plain; an approval decided by the older release is settled at the next read, and an older release holds the slot while a card waits, as today |
-| **A3** ✅ done | Connections, tokens, lines, refresh, cancel, live check, end when the level is raised. Nothing mounted | new rules and `/host` crates | two at once, restart, replay, line kept on renewal, level raised, both chains of a double refresh | store tests pass | A1, A2 | plain |
-| **H2** ✅ done | Requests for panels, forms and help; which run received the answer; `task_view` | F1's functions, `base_task.rs`, `CHAT/session_messaging.rs`, `crates/store-host/src/followup_queue.rs` | per kind; crash; two accounts; the person answers before the asking run ends (the finished reply is reported); a typed message waiting beside the notice | an answer in a test ask chat starts one run and `task_view` follows it | F1, H1 | plain |
-| **R3** ✅ done | The live check of outside runs, and work they cause: `outside_allowed` for every kind and way; marks on opened chats, sub-agents, sent messages, automations, and on every run a notice starts in an ask chat | `crates/modules/chat/access`; `CHAT/session_messaging.rs`; `store-host/src/session_messaging.rs`; `crates/modules/extensions/host/modules.rs`; `abilities/Core/automation/service/engine.rs`; `/host` (`carried_on`) | section 5's rows "Rights are live", "Work caused earlier" and the watch in "Critical tools"; one test per notice source | tests pass, with whole direct calls run through the loop, also over a restart (before R3 every one is refused); nothing can create such a run yet | A3, R2, H2, H5a | plain while nothing is on; an older automation service drops the mark from an automation it changes, so cancel the connections first |
-| **H5a** ✅ done | Label: chat field, list, chip; empty direct chats are listed | `CHAT/api/sessions.rs`, `store-host/src/session.rs`, session row | a client cannot set it; markup stays text; phone and desktop | a labelled test chat shows at both widths | - | plain; the label is not drawn |
-| **R4** ✅ done | Notices and builds in a direct chat never start a model; a notice in the person's own chat for work an outside agent caused keeps its mark | `CHAT/session_messaging.rs`, `CHAT/api/message_admission.rs`, `person_requests/src/messages.rs`, `store-host/src/{followup_queue,actions_ledger}.rs`, `ENG/runtime/recovery.rs` | each notice source: stored, 0 model calls; a build result lands in the call; the person's own notice beside an outside agent's | tests pass | R2, H1, H5a | plain |
-| **A4** ✅ done | Sign-in documents, registration, token addresses, shared https request | rules, `/host`, `request_limits.rs`, route table | switch off: 404 or 503; a scripted client registers | documents served in tests | A3 | plain |
-| **A5** ✅ done | Consent page for signed-in people | `web/connect/`, `web/shell/sign-in/sign-in.js`, `/host` | connect, call, refresh, cancel; phone and desktop | a scripted client completes it | A4 | plain |
-| **A6** ✅ done | Visitors: return cookie, own cap, clean-up. Outside guests neither use nor need one of the agent's 30-day people places | `/host`, `accounts/src/guest_log.rs`, `guest_retention.rs`, `requester_quota.rs` (`agent_admission`) | C4 rows of section 5; app and widget caps unchanged; 20 outside guests on a Free owner's agent leave its 20 people places free; no guest is removed while its connection is open | reconnect returns the same guest | A5, H5a | plain; outside guests stay ordinary guests |
-| **H3** ✅ done | Links, page credential, allowed routes | `/host`, `src/api/{auth,chat,credential_routes}.rs`, `access/src/identity.rs` | one use under 20 tries; exact route list; other chats 404; "Remove access" only for the grant this chat's open request names | only the listed routes open | A3, H1 | plain |
-| **H4** ✅ done | Handover page, visitor and account | `web/handover/` | every state at 390 px and desktop, light and dark; reload; other account; the sentence above a credential field | page tests pass at both widths (by hand on dev in P4, when a connection can make a link) | H2, H3 | plain |
-| **H5b** ✅ done | Typed messages to the outside agent; Stop for the whole client and "Let NAME continue"; `stop_connection_runs` | `CHAT/api/message_admission.rs`, `session_stop.rs`, composer, `crates/app-runs` | delivered once; the Stop row of section 5; the person's own runs go on | "Not read yet" turns to read | A3, H1, H5a | plain |
-| **R5** ✅ done | Direct calls: start, repeat, bursts, limits, waiting, parts, tool list; full text from `load_skill`; a direct call counts as use of a guest's chat | new `/run` crate; `skills_adapter.rs`; `src/api/accounts/guest_retention.rs` | rest of `direct-tools.md` 13; cancel during a write, and just after the result was saved; a guest with daily direct calls for 31 days keeps chat and guest; time per call recorded | tests pass; no route calls it | R1, R3, R4 | `direct-tools.md` 12: nothing runs, a call shows as "not run" |
-| **P1** ✅ done | Asks: crate, `outside_ask`, `ChatPort` | new `/protocols` crate, `CHAT/api/outside_port.rs`, `send_message` | "stop" is asked, busy refused, repeat gives one run; an agent with only one way on still answers asks of that way; connection ended in the middle of an ask stops it | a test ask runs and is read back | R3 | plain; running asks finish as ordinary runs |
-| **P2** ✅ done | `/a/{agent}/mcp`, text form | `/protocols` | `protocols.md` 2-4, 9, 11 | Inspector and Claude Code get an answer on dev | A5, P1, H5b | plain |
-| **P3** ✅ done | `/a/{agent}/mcp-tools`, text form (the address of its own went on 2026-12-26: 3.4) | `/protocols` | `protocols.md` 5, per level | Claude Code loads a guide and runs a reading tool | A5, R5, H5b | plain |
-| **P4** ✅ done | Waiting for the person over MCP: text, URL elicitation, tasks | `/protocols`, `outside_task`; tools refuse `/handover` | all capability combinations, visitor and account; a `decline` leaves the request open | an approval and a credential request finished by the person, as visitor and as account, at phone and desktop width; the caller gets the result | A6, H4, P2, P3 | plain; ids stay readable later |
-| **P5** ✅ done | A2A: card, tasks, streaming, files | `/protocols` | `protocols.md` 7 | `a2a-sdk` script and required compatibility rows pass | A6, P1, H5b | plain |
-| **P6** ✅ done | A2A waiting for the person | `/protocols` | 7.4 there; renewed links; a link opened and its page lost: a new one after 5 minutes | the same approval through `a2a-sdk` | H4, P5 | plain |
-| **P7** ✅ done | A2A call-backs | `/protocols` | sections 8 and 12 there | the test receiver gets the final answer; without the code, nothing | P5 | plain; waiting deliveries go out later |
-| **A7** ✅ done | The person's list and cancel on the Account page; the work of every ended connection is stopped; restore step | `/host` (`connections.rs`, `service.rs`), `person_requests/src/requests.rs`, `web/pages/account/connected-agents.js`, `docs/restore-development.md` | cancel stops that connection's run and not the person's own | done at both widths | H3, H5b (R5's calls stop as runs) | plain |
-| **A8** ✅ done | Card on the Abilities page; address block ("How people connect" since 2026-12-26); the app-wide switch in All Settings | `web/pages/agent/abilities/{outside-access,connect-assistant}.js`, `/host` `card.rs`, `config/access/` | save, draft, both widths; guard text follows the setting | a level without the way gets 403 | A1, P2, P3, P5 | plain |
-| **P8** | Real-client acceptance (section 7), docs current, list of clients that work | `docs/outside-agents.md`, recorded requests in tests | section 7 | the user has the list and decides on the switch | all | - |
-
-**In parallel:**
-
-1. F1 first. A1 beside it (they share no file).
-2. Four lanes: **access** A2, A3, A4, A5, A6 · **run** R1, R2, then R3 and R4, then R5 · **handover** H1, H2, H3, H4 · **chat** H5a, H5b. The lanes meet at R3 (needs A3, H2 and H5a) and at A6 and H5b (need H5a).
-3. After P1: **MCP** P2, P3, P4 beside **A2A** P5, P6, P7 (question 9). A7 and A8 beside them. P8 last.
-
-R2 and R4 both edit `run.rs`; F1, R4, H5b and P1 edit `message_admission.rs`; F1, H2, R3 and R4 edit `CHAT/session_messaging.rs`; H1 and A6 edit `requester_quota.rs`: within each group, one after another.
-
-## 7. Live test plan
-
-On the development app, with two test agents made for this: one owned by the shared test account (steps 1-3, 5-7), and one owned by the development administrator login (step 4), because an ordinary user's agent has no administrator tools. Levels and Tool guard are changed only on these two; the default agent is not touched. The test session removes the second agent at the end. All in chats made by the test. No existing chat is opened, no in-app agent does the work, and nothing needs an idle app. The app-wide switch is one yes/no, so during the test only the two test agents
-have a level switch on. The sidekick's test app is not used, except that a small call-back receiver may run on that computer.
-
-| Step | What is seen once |
-| --- | --- |
-| 1. After F1 | in a test chat: credential saved, refused and replaced; Git and website access allowed; a form dismissed. The agent goes on by itself each time |
-| 2. Visitor | connect, ask, visitor link, approval, credential, typed message, stop (a new chat is refused too), continue; reconnect returns the same chats; a second browser does not see them |
-| 3. Member | connect with sign-in, account link signed out and signed in, cancel from the Account page |
-| 4. Administrator, on the administrator's test agent | the warning on the consent page of an "Ask" way and of direct use; a reading administrator tool; a harmless critical tool with the Tool guard on (asks) and off (does not ask) |
-| 5. Direct calls | guide loaded, long result in parts, same call sent twice, switch off during a call, an app restart by an ordinary release while a card waits |
-| 6. Clients | MCP conformance suite, MCP Inspector, Claude Code, `a2a-sdk`, A2A compatibility kit, call-back receiver. **By the user in their own accounts:** claude.ai and ChatGPT |
-| 7. Pages | consent, handover, lists, Abilities card, chip: phone width and desktop |
-
-### 7.1 Clients tried on the development app (2026-12-25)
-
-| Client | Way | Seen |
-| --- | --- | --- |
-| Claude Code (`claude -p`, address and token in an MCP configuration file) | both MCP ways | asks and gets the answer in the call; loads a guide, reads, corrects a refused form, hands the person the link |
-| MCP Inspector 2.20.0, command line | tools directly | lists and calls tools |
-| MCP conformance suite 0.2.0, versions 2026-07-28 and 2025-11-25 | tools directly | every failed scenario needs a sample tool, prompt or resource of the suite's own test server, which this app does not have. `resources/*` and `prompts/*` answer "Method not found" on purpose |
-| `a2a-sdk` 1.4.1 (Python) | A2A | card, send, stream, get, list, the signed-in card |
-| A2A test kit (`a2a-tck` at `5e6f37c`), rules marked "must", JSON-RPC | A2A | 51 passed, 12 failed: five need the kit's own sample agent, four send one `messageId` for different messages, which this app refuses; one reports the refused unknown `contextId` that its own text asks for; one stream timed out behind the test's buffering stand-in for sign-in, and streams were seen working with `a2a-sdk`. The last, the error code for a wrong `Content-Type`, was corrected to `-32005` |
-| A receiver made for the test | A2A call-backs | refused without the code; then "working" and "completed", signed |
-| claude.ai (2026-12-27, added by the user) | tools directly, signed in and as a visitor | connects, loads guides, calls tools, hands over the link; the person answers behind it. It keeps its own copy of the tool list: an ability switched on later stays unseen until Claude refreshes the list (`protocols.md` 3.2) |
-| ChatGPT (2026-12-28, Free plan, added by the user) | tools directly, signed in | connects, lists and calls the tools, gets one refusal for every skill it may not see. The link is clickable, also while ChatGPT still works, and opens in the tab of the last link. Told to go on checking, it gets the answer without a message from the person. It keeps its own copy of the tool list, also in new chats, and cannot refresh it itself: the person presses "Refresh tools" in the plugin's settings, which then counts for open chats too |
-
-Seen by hand, at phone width: a visitor connects, answers over the link in another browser, writes a message, says "stop"; the same browser comes back as the same visitor and another one cannot; an account link signed out and
-signed in; the list under Manage account with Cancel. Also renewing, revoking, one level's switch off, five equal writes at once (one ran). Pressing Approve, entering a credential and "Let NAME continue" are left to the user, as only a person may decide those.
-
 ## 8. Switching everything off
 
 - **App-wide:** `outside_agents.enabled` = false (All Settings). New requests are refused, streams close within 3 seconds, runs stop at their next step, automations it made start nothing, links and handover pages stop, call-backs wait. No release or restart. Switching on again resumes; nobody reconnects.
@@ -370,61 +186,13 @@ signed in; the list under Manage account with Cancel. Also renewing, revoking, o
 13. Whoever steals a refresh token and uses it within a minute of the real client has access until the real client next refreshes, at most about an hour; then the connection ends.
 14. A repeated ask without a chat id starts a second chat. Critical and duplicate-protected tools are still held by the action ledger.
 
-**Unknown until tried:** how claude.ai shows a form (6.2 of `protocols.md`) in each of its plans; how Claude and ChatGPT react to a paused connection (403) and a rate limit (429); whether Cloudflare passes vendor servers and long waits; whether a client that starts several programs at once refreshes from each and so ends its own connection (risk 13's rule). P2 and P8 answer these.
+**Unknown until tried:** how claude.ai shows a form (6.2 of `protocols.md`) in plans other than the one tried; how Claude and ChatGPT react to a paused connection (403) and a rate limit (429); whether Cloudflare passes vendor servers and long waits; whether a client that starts several programs at once refreshes from each and so ends its own connection (risk 13's rule). P2 and P8 answer these.
 
-## 10. Questions and their answers
+## Where the other sections are
 
-Answered by the user on 2026-12-24, or decided by the planning session and shown to the user without objection ("planning").
+The section numbers did not change when this page was split.
 
-1. **Tool guard on for operators of the default agent?** User: **leave it off**. The owner's outside agent in Auto mode is then asked nothing; the consent page says so ([security.md](outside-agents/security.md), S1).
-2. **More `critical` marks?** Planning: **none for now** (S1). A window that allows all host requests should be opened for one chat, not for everyone, while an outside agent of the owner is connected (S5).
-3. **What a visitor connection is for:** planning: **one person's assistant**, with today's visitor limits.
-4. **Administrator confirms "it is you" when connecting:** planning: **yes**, password or passkey, once per connection, all three ways. User, 2026-12-26: a sign-in from the last 10 minutes counts, so nobody types the password twice.
-5. **A visitor presses a button in a browser every 30 days:** planning: enough for the first version.
-6. **Counting direct calls:** planning: calls less than 10 minutes apart are one message, for at most an hour and at most as many calls as one message may take steps (100 on Free, 500 on Plus).
-7. **An outside agent that controls the person's own signed-in browser can press Approve:** planning: accepted for the first version (S2).
-8. **Credentials through a visitor's link:** user: **yes, with a warning** (S4).
-9. **A2A:** user: **build version 1.0 as agreed**; Gemini Enterprise and Copilot Studio when there is a use for one.
-
-## 11. Review record
-
-36 findings of the review, each checked against the code or the product's own documentation. "Fixed" = the plan was wrong and is corrected; "question" = also put to the user.
-
-| # | Finding | Outcome |
-| --- | --- | --- |
-| 1 | `watch_sessions`: an outside agent writes the text the Tool guard later takes for the person's request | Fixed. Automations carry the mark of the outside agent and end with its connection: 2.2 rows 25-26, R3, section 5 |
-| 2 | Runs started by ordinary notices in an ask chat carry no connection | Fixed. Every run a notice starts there is marked and checked: 3.1, R3 |
-| 3 | "Ask this agent" shows an administrator no warning, guard statement or confirmation | Fixed for all three ways: section 4, question 4 |
-| 4 | A connection gains power when the account is raised later | Fixed. It ends and needs a new Allow: section 1, section 5, A3 |
-| 5 | Stop is bypassed with a new chat or label | Fixed. Stop holds the client in all chats and ways: 2.2 row 24, H5b |
-| 6 | Closed or answered panels give free model runs without end | Fixed. The continued run shares the steps of the message it belongs to: 3.5 |
-| 7 | Waiting visitor asks fill the owner's runs at once, outside guests the 30-day people limit | Fixed. A waiting ask gives its slot back; outside guests take no people place: 2.2 row 12, H1, A6 |
-| 8 | One message buys up to 3,600 direct calls | Fixed. A burst also ends at the step limit: 3.2, question 6 |
-| 9 | The visitor link can be used to collect a stranger's credential | Fixed with a warning above the field; question 8, risk 10 |
-| 10 | A client document may call itself "Claude" without a warning | Fixed. The proven address leads, the sentence is on every page: risk 6, `access.md` 3 |
-| 11 | A stolen refresh token used within 60 seconds gives a second, unseen chain | Fixed. The other chain is retired and its use ends the connection: A3, risk 13 |
-| 12 | Waiting asks hold shared slots; the "runs at once - 1" rule limits a number that no longer exists | Fixed, rule dropped: `account_run_limit` serves test accounts only (`crates/modules/access/src/authority.rs:317`) |
-| 13 | No release implements the live check for asks | Fixed. New release R3, rules by kind |
-| 14 | `task_view` follows a request back to the same run | Fixed. It follows only a different run: H2 |
-| 15 | The run is stamped in a function that never sees it | Fixed. It is stamped where the run is made, in `followup_consume`: H2 |
-| 16 | Page requests share the panel slot and would start runs | Fixed. Only the three request panels count: 3.5 |
-| 17 | `open_panel` has no transaction argument | Fixed. `open_panel_in`: 3.5 |
-| 18 | An answered request is not continued when no messages are left | Fixed. The message count is not checked for it: 3.5 |
-| 19 | State `recovery` is covered by no rule | Fixed. "Outcome unknown", kept for repeats, not counted as open: `direct-tools.md` 5, 7, 8 |
-| 20 | `outside_messages` is created after its first use | Fixed. Made in H1 |
-| 21 | A cancel that lands after the result was saved | Fixed. The saved result wins: `direct-tools.md` 7 |
-| 22 | `person_panel.rs` in a crate that excludes module code | Fixed. Own small crate: 3.5 |
-| 23 | No examined ready-made A2A product can connect | Confirmed in both products' documentation. Question 9 |
-| 24 | A visitor's chat and guest are deleted after 30 days of daily direct use | Fixed. A direct call counts as use; no guest goes while its connection is open: R5, A6 |
-| 25 | `visitor_chats` is in no release | Fixed. Setting dropped, see 26 |
-| 26 | Question 3 leaves out the message limit | Fixed. Question 3 rewritten with the numbers |
-| 27 | A lost page locks an A2A visitor out for an hour | Fixed. New link 5 minutes after the last was opened: 2.2 row 16, P6 |
-| 28 | Claude can answer `decline` by itself | Fixed. `decline` ends nothing: 2.2 row 27, P4 |
-| 29 | Missing dependencies in the release table | Fixed. Table and lanes redrawn |
-| 30 | `host_admin` runs unasked while an allow-all window is open | Fixed. Risk 11, question 2 |
-| 31 | The administrator test cannot use the ordinary account's agent | Fixed. Second test agent: section 7 |
-| 32 | An app page ends a waiting request; an old one causes a false "replaced" | Fixed with 16 |
-| 33 | "Remove access" cannot be answered on the visitor's page | Fixed. Allowed for the grant the open request names: H3; F1 closes the panel |
-| 34 | Agents with only a website widget are closed to outside visitors | Fixed. Stated in 2.3 and on the Abilities card |
-| 35 | Result size above Claude Code's limit | Fixed. 45,000; its documentation says 50,000 |
-| 36 | The administrator's list is not a decision | Fixed. Dropped, and the owner's list with it: 2.3 |
+| Sections | Page |
+| --- | --- |
+| 3 (names, settings, tables, addresses, interfaces) | [interfaces.md](outside-agents/interfaces.md) |
+| 6, 7, 10, 11 (releases, live tests and clients that work, questions, review record) | [releases.md](outside-agents/releases.md) |

@@ -44,6 +44,55 @@ async fn a_form_is_asked_until_it_is_answered_or_a_link_took_its_place() {
     assert!(!may("person-2").await.unwrap());
 }
 
+#[tokio::test]
+async fn an_unanswered_form_is_shown_once_more_and_a_late_answer_counts() {
+    let (_root, store) = tables().await;
+    let pool = &store.app_pool;
+    let show = |since| show_form_in(pool, "line", "r", ("person-1", "form"), since);
+    let shown = |number, fresh| Shown {
+        number,
+        fresh,
+        answered: false,
+    };
+    let later = Some(millis() + 1000);
+    assert_eq!(show(later).await.unwrap(), shown(1, true));
+    // Sent again at once, or only looked at as a task: still the first showing.
+    assert_eq!(show(Some(0)).await.unwrap(), shown(1, false));
+    assert_eq!(show(None).await.unwrap(), shown(1, false));
+    assert_eq!(show(later).await.unwrap(), shown(2, true));
+    for since in [later, None] {
+        assert_eq!(show(since).await.unwrap(), shown(2, false));
+    }
+    let may = || may_ask_in(pool, "line", "r", ("person-1", "form"));
+    assert!(may().await.unwrap());
+    for name in ["open-1", "open-2"] {
+        let filled = json!({name:{"action":"accept"}});
+        let (answered, _) = read_in(pool, "line", "r", &filled).await.unwrap().unwrap();
+        assert_eq!((answered.number, answered.link.as_str()), (2, "form"));
+    }
+    let cancel = json!({"open-2":{"action":"cancel"}});
+    answer_in(pool, "line", "r", &cancel).await.unwrap();
+    assert!(!may().await.unwrap());
+}
+
+#[tokio::test]
+async fn an_answered_form_is_not_shown_again() {
+    let (_root, store) = tables().await;
+    let pool = &store.app_pool;
+    let show = || {
+        let later = Some(millis() + 1000);
+        show_form_in(pool, "line", "r", ("person-1", "form"), later)
+    };
+    show().await.unwrap();
+    let cancel = json!({"open-1":{"action":"cancel"}});
+    answer_in(pool, "line", "r", &cancel).await.unwrap();
+    let again = show().await.unwrap();
+    assert_eq!(
+        (again.number, again.fresh, again.answered),
+        (1, false, true)
+    );
+}
+
 async fn tables() -> (tempfile::TempDir, StoreCore) {
     let root = tempfile::tempdir().unwrap();
     let store = store_core(root.path(), "admin").await;

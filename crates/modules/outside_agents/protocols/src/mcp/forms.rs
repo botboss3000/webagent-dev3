@@ -57,7 +57,8 @@ pub(super) async fn open(from: &Caller, waiting: &str) -> Result<Option<Form>> {
     Ok(None)
 }
 
-/// The form that request `id` may show its person now: once, and not after an answer to it.
+/// The form that request `id` may show its person now: not after an answer to it, nor after a
+/// link for the same.
 pub(super) async fn askable(from: &Caller, id: &str, waiting: &Waiting) -> Result<Option<Value>> {
     if waiting.kind != FORM || !links::may_ask(from, id, &waiting.id, &named(&waiting.id)).await? {
         return Ok(None);

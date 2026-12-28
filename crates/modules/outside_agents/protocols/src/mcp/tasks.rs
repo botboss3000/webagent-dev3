@@ -152,7 +152,7 @@ pub(super) async fn form(
     }
 }
 
-/// `form` as a question, once.
+/// `form` as a question: once, and once more when nobody answered it.
 async fn show_form(
     from: &Caller,
     stand: &Stand,
@@ -160,7 +160,7 @@ async fn show_form(
     form: &Value,
 ) -> Result<Option<Reply>> {
     let name = forms::named(&waiting.id);
-    let shown = links::show(from, &stand.id, &waiting.id, &name).await?;
+    let shown = links::show_form(from, &stand.id, (&waiting.id, &name), true).await?;
     Ok(shown
         .fresh
         .then(|| required(stand, asked(shown.number, form))))
@@ -294,16 +294,19 @@ pub(super) async fn view(
         (Progress::Cancelled, _) => Ok(Some(fields(stand, "cancelled", None))),
         (Progress::Open, None) => working(WORKING),
         (Progress::Open, Some(waiting)) => {
-            let (name, question) = if let Some(form) = form {
-                (forms::named(&waiting.id), form)
+            let (shown, question) = if let Some(form) = form {
+                // The same question on every look, so it keeps its key.
+                let name = forms::named(&waiting.id);
+                let shown = links::show_form(from, id, (&waiting.id, &name), false).await?;
+                (shown, form)
             } else {
                 let link = person::handed(from, &waiting.id, Renew::Expired).await?;
                 let Handed::Link { token, .. } = link else {
                     return working(PERSON);
                 };
-                (named(&token), url_question(from, waiting, &token))
+                let shown = links::show(from, id, &waiting.id, &named(&token)).await?;
+                (shown, url_question(from, waiting, &token))
             };
-            let shown = links::show(from, id, &waiting.id, &name).await?;
             if shown.answered {
                 return working(PERSON);
             }

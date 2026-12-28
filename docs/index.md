@@ -52,7 +52,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time, one record per Model catalog call | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
-| [Build plan: outside agents use a WebAgent agent (MCP and A2A)](outside-agents.md) | Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, releases | current |
+| [Build plan: outside agents use a WebAgent agent (MCP and A2A)](outside-agents.md) | Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, risks | current |
 | [Page previews at their own address](page-previews.md) | The separate web address for page previews (built, switched off - no address connected) — what it answers, how a preview is opened, its sample data and its settings. | current |
 | [Per-person message limits with an agent](person-limits.md) | Who can use an agent (Registered or Visitors) and per-person message limits: operator levels, owner plan ceilings, the people-at-once queue, who pays for guests, guest limits and retention (enforced) and the creation log settings | spec |
 | [Plans page and pricing](plans-page.md) | The Plans page and the landing page's pricing - where words, limits and prices come from, what is only mock data (the Pro plan), and what Pro and top-ups need to become real | living |
@@ -149,11 +149,18 @@ instead; the title is its front-matter title or first heading. `README.md`,
 
 | Document | Summary | Status |
 | --- | --- | --- |
+| [Outside agents over A2A](outside-agents/a2a.md) | The A2A 1.0 endpoint of outside agents - card, messages, states, streaming, call-backs | current |
 | [Design, part ACCESS: signing in, connections, visitors, the credential kind and the switches](outside-agents/access.md) | Sign-in, connections, visitors, per-level switches (outside agents, part of the plan) | planned |
 | [Design: direct tool use ("act as the agent"), the run part](outside-agents/direct-tools.md) | Running the agent's tools for an outside caller (outside agents, part of the plan) | planned |
-| [Design, part "handover": everything that needs the person](outside-agents/handover.md) | Approvals, credentials and messages of the person - the requests, the link and the page (outside agents, part of the plan) | planned |
-| [Design: the MCP and A2A endpoints](outside-agents/protocols.md) | MCP and A2A endpoints, waiting, call-backs (outside agents, part of the plan) | planned |
+| [Outside agents: special situations of the handover](outside-agents/handover-cases.md) | Special situations, label, files, tests and releases of the handover to the person | current |
+| [Outside agents: the link, its page, messages and Stop](outside-agents/handover-page.md) | The page behind an outside agent's link, the person's messages and Stop, and why the agent cannot answer itself | current |
+| [Design, part "handover": everything that needs the person](outside-agents/handover.md) | Requests to the person of an outside agent - records, states, how the work goes on | current |
+| [Outside agents: shared data model and interfaces](outside-agents/interfaces.md) | Shared names, settings, tables, addresses and crate interfaces of outside-agent access | current |
+| [Outside-agent endpoints: limits, code and tests](outside-agents/protocols-build.md) | Limits, code, tables, special situations, tests and releases of the MCP and A2A endpoints | current |
+| [Design: the MCP and A2A endpoints](outside-agents/protocols.md) | The MCP endpoints of outside agents - addresses, ask the agent, act as the agent | current |
+| [Outside agents: releases, clients and questions](outside-agents/releases.md) | Outside agents - what was released, the clients tried and what they do, questions and review record | current |
 | [Outside agents: security issues](outside-agents/security.md) | Security issues of outside-agent access - what the plan covers, what is weak, the stronger method for each, and what must be settled before switching on | planned |
+| [Outside agents over MCP: waiting for the person](outside-agents/waiting.md) | How an outside agent hears over MCP that its person must act - text, form, link, task | current |
 
 ## roadmap/
 

@@ -12,6 +12,12 @@ use sqlx::SqlitePool;
 const KEPT: i64 = 30 * 86_400_000;
 /// Old rows deleted by one insert at most.
 const CLEANED: i64 = 500;
+/// A form that got no answer for this long, in milliseconds, is shown once more to a client that
+/// asks again: clients give up on a question after a minute or two and then drop it. Sooner, the
+/// same call is only one sent again, and the form is still in front of the person.
+const UNANSWERED: i64 = 60_000;
+/// What the name of a form ends with when it is shown the second time.
+const AGAIN: &str = ":again";
 
 /// Make the table. It goes with the line of its connection, like the asks.
 pub(crate) async fn schema(pool: &SqlitePool) -> Result<()> {
@@ -77,7 +83,7 @@ pub(super) struct Answered {
     number: i64,
     /// The request to the person that the question was for.
     pub asked: String,
-    /// The digest of the link, or the name of the form.
+    /// The digest of the link, or the name of the form, the same both times it is shown.
     pub link: String,
     pub action: Action,
     /// Why the app did not take a filled-in form.
@@ -102,6 +108,50 @@ pub(super) fn name(number: i64) -> String {
 pub(super) async fn show(from: &Caller, id: &str, asked: &str, link: &str) -> Result<Shown> {
     let line = &from.connection.line_id;
     show_in(&from.app.store.app_pool, line, id, (asked, link)).await
+}
+
+/// Show `form`, by its name, for what request `id` asks as `asked`. With `repeat` one that got no
+/// answer is shown a second time; never a third.
+pub(super) async fn show_form(
+    from: &Caller,
+    id: &str,
+    (asked, form): (&str, &str),
+    repeat: bool,
+) -> Result<Shown> {
+    let line = &from.connection.line_id;
+    let unanswered_since = repeat.then(|| millis() - UNANSWERED);
+    show_form_in(
+        &from.app.store.app_pool,
+        line,
+        id,
+        (asked, form),
+        unanswered_since,
+    )
+    .await
+}
+
+async fn show_form_in(
+    pool: &SqlitePool,
+    line: &str,
+    id: &str,
+    (asked, form): (&str, &str),
+    unanswered_since: Option<i64>,
+) -> Result<Shown> {
+    let again = format!("{form}{AGAIN}");
+    let second: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM outside_task WHERE request_id=? AND line_id=? AND asked=? \
+         AND (link=? OR (link=? AND answered IS NULL AND updated_at<=?)))",
+    )
+    .bind(id)
+    .bind(line)
+    .bind(asked)
+    .bind(&again)
+    .bind(form)
+    .bind(unanswered_since)
+    .fetch_one(pool)
+    .await?;
+    let name: &str = if second { &again } else { form };
+    show_in(pool, line, id, (asked, name)).await
 }
 
 async fn show_in(
@@ -201,12 +251,13 @@ async fn may_ask_in(
 ) -> Result<bool> {
     let over: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM outside_task WHERE request_id=? AND line_id=? AND asked=? \
-         AND (link<>? OR answered IS NOT NULL))",
+         AND (link NOT IN (?,?) OR answered IS NOT NULL))",
     )
     .bind(id)
     .bind(line)
     .bind(asked)
     .bind(form)
+    .bind(format!("{form}{AGAIN}"))
     .fetch_one(pool)
     .await?;
     Ok(!over)
@@ -240,7 +291,17 @@ async fn read_in(
     let Some((number, asked, link)) = present else {
         return Ok(None);
     };
-    let response = &responses[name(number)];
+    let mut response = &responses[name(number)];
+    let link = match link.strip_suffix(AGAIN) {
+        // A late answer to the first showing is one to the same form.
+        Some(form) => {
+            if response.is_null() {
+                response = &responses[name(number - 1)];
+            }
+            form.to_owned()
+        }
+        None => link,
+    };
     Ok(Action::of(response).map(|action| {
         let answered = Answered {
             number,
