@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {ACTIONS, COMMANDS, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
+import {ACTIONS, BLOCKED_MARK, COMMANDS, addWindow, agentWindow, pinchWay, blockedSite, blockedSites, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
   overlayGate, siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
@@ -133,7 +133,7 @@ test('a click into a frame from another site is refused, the page and its own fr
     assert.equal(frameRefusal(same, page, sites), null, same);
   }
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
-  assert.match(source, /frameRefusal\(await driver\.frameAt\(tab\.id, args\.ref, target\), here\.url, rules\.sites\)/);
+  assert.match(source, /frameRefusal\(await driver\.frameAt\(tab\.id, args\.ref, target\), here\.url, rules\.sites, 'click', rules\.blocked\)/);
   // The check runs before any input reaches the page, whichever driver clicks.
   before(source, 'driver.frameAt(', 'driver.click(');
 });
@@ -142,8 +142,8 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.13.0', browser);
-    // The version the server is told is this code's own, equal to both manifests (0.13.0).
+    assert.equal(manifest.version, '0.14.0', browser);
+    // The version the server is told is this code's own, equal to both manifests (0.14.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
   assert.doesNotMatch(source, /VERSION = chrome\.runtime\.getManifest/);
@@ -519,7 +519,7 @@ test('a pinch is checked along its fingers\' whole path, which reaches past what
   before(core, 'await refusePinchPath(tab, target, Number(args.scale), rules);', 'await driver.pinch(');
   const check = core.slice(core.indexOf('async function refusePinchPath('), core.indexOf('async function pointAt('));
   assert.match(check, /for \(const point of pinchPath\(at, scale\)\)/);
-  assert.match(check, /frameRefusal\(await driver\.frameAt\(tab\.id, null, point, 'pinch'\)/);
+  assert.match(check, /frameRefusal\(await driver\.frameAt\(tab\.id, null, point, 'pinch', pinchWay\(at, scale\)\)/);
   assert.match(check, /outside the control/);
   assert.match(check, /past the edge of the window/);
 });
@@ -536,13 +536,15 @@ test('a child frame only watches for the person\'s input and reports it with its
   const frame = watch('https://shop.example/pay', false);
   assert.deepEqual(Object.keys(frame.listeners).sort(), ['keydown', 'pointerdown', 'wheel']);
   assert.ok(Object.values(frame.listeners).every(l => l.capture === true));
-  frame.listeners.pointerdown.fn({isTrusted: false});
+  frame.listeners.pointerdown.fn({isTrusted: false, timeStamp: performance.now()});
   assert.deepEqual(frame.sent, []);
   const now = Date.now();
-  frame.listeners.keydown.fn({isTrusted: true});
+  // Stamped 1.5 s before it is handled (a busy page): the report says when it happened.
+  frame.listeners.keydown.fn({isTrusted: true, timeStamp: performance.now() - 1500});
   assert.equal(frame.sent.length, 1);
   assert.match(frame.sent[0], /^frame-input:\d+$/);
-  assert.ok(Number(frame.sent[0].split(':')[1]) >= now);
+  const at = Number(frame.sent[0].split(':')[1]);
+  assert.ok(at >= now - 1510 && at <= now - 1490, String(at - now));
   // The app's own pages and private hosts get no watch either.
   assert.deepEqual(Object.keys(watch('https://dev.webagent.live/app', false).listeners), []);
   assert.deepEqual(Object.keys(watch('http://127.0.0.1/', false).listeners), []);
@@ -553,19 +555,29 @@ test('a child frame only watches for the person\'s input and reports it with its
 });
 
 test('a frame report inside the input the agent announced is the agent\'s; any other is the person\'s', () => {
-  const until = 1_000_000;
-  assert.equal(frameInputIsPerson('frame-input:999999', until), false);
-  assert.equal(frameInputIsPerson('frame-input:1000000', until), false);
-  assert.equal(frameInputIsPerson('frame-input:1000001', until), true);
+  const windows = [[1_000_000, 1_000_800], [1_001_500, 1_002_300]];
+  assert.equal(frameInputIsPerson('frame-input:1000400', windows), false);
+  assert.equal(frameInputIsPerson('frame-input:1001600', windows), false);
+  // Between the two announcements: the person's, though a later window ends after it (0.14.0).
+  assert.equal(frameInputIsPerson('frame-input:1001000', windows), true);
+  assert.equal(frameInputIsPerson('frame-input:999000', windows), true);
+  assert.equal(frameInputIsPerson('frame-input:1002400', windows), true);
   assert.equal(frameInputIsPerson('frame-input:5', undefined), true);
-  assert.equal(frameInputIsPerson('frame-input:x', until), false);
-  assert.equal(frameInputIsPerson('took-over', until), false);
+  assert.equal(frameInputIsPerson('frame-input:x', windows), false);
+  assert.equal(frameInputIsPerson('took-over', windows), false);
+  assert.equal(agentWindow(1_000_000 - 3, windows), true, 'a few ms of rounding');
+  const kept = addWindow([[1, 2], [5000, 9000]], 20000, 20800, 15000);
+  assert.deepEqual(kept, [[5000, 9000], [20000, 20800]]);
   const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
   // Every 'expect' is remembered, frame reports go through the check, and every real input is
   // announced again right before it is sent.
-  assert.match(cdp, /if \(method === 'expect'\) announced\.set\(tabId, Date\.now\(\) \+ \(args\[0\] \?\? 800\)\)/);
+  // The window starts once the page has run the announcement (it may wait on a busy page).
+  const expect = cdp.slice(cdp.indexOf("if (method === 'expect') {"));
+  // The window starts once the page has run the announcement, not before the wait (0.14.0 review).
+  before(expect, 'try { await inWorld(', 'finally { const from = Date.now(); announced.set(tabId, addWindow(announced.get(tabId), from, from + (args[0] ?? 800))); }');
+  assert.doesNotMatch(expect, /const from = Date\.now\(\);\s*try/);
   assert.match(cdp, /frameInputIsPerson\(params\.payload, announced\.get\(source\.tabId\)\)\) userSignal\(source\.tabId, 'took-over'\)/);
-  for (const input of ["'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});\n  await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mousePressed'",
+  for (const input of ["'Input.dispatchMouseEvent', {type: 'mousePressed'",
     "'Input.dispatchTouchEvent', {type: 'touchStart'", "'Input.synthesizePinchGesture'", "'Input.insertText'",
     "'Input.dispatchKeyEvent', {type: text ? 'keyDown'", "{type: 'mouseWheel', x, y,", "{type: 'mouseWheel', x: width / 2"]) {
     const at = cdp.indexOf(input);
@@ -594,4 +606,121 @@ test('frames already loaded when a Chrome tab is attached get the take-over watc
   assert.match(loaded, /childFrames/);
   assert.match(loaded, /'Page\.createIsolatedWorld', \{frameId, worldName: WORLD\}/);
   assert.match(loaded, /expression: gated\.get\(tabId\), contextId: executionContextId/);
+});
+
+test('blocked_sites closes a host and its subdomains, never a parent, and bad input means none', () => {
+  const blocked = ['app.example', ...blockedSites(['Admin.Shop.test.', 'ads.shop.test', 7, 'not a host', 'x', ''])];
+  assert.deepEqual(blocked.filter(b => b.startsWith(BLOCKED_MARK)), ['=admin.shop.test', '=ads.shop.test']);
+  for (const value of [undefined, null, 'admin.shop.test', {}, 3]) assert.deepEqual(blockedSites(value), [], String(value));
+  assert.equal(blockedSite('admin.shop.test', blocked), true);
+  assert.equal(blockedSite('eu.admin.shop.test', blocked), true);
+  assert.equal(blockedSite('shop.test', blocked), false);
+  assert.equal(blockedSite('www.shop.test', blocked), false);
+  assert.equal(blockedSite('badmin.shop.test', blocked), false);
+  const sites = ['shop.test'];
+  assert.equal(siteAllowed('https://www.shop.test/', sites, blocked), true);
+  assert.equal(siteAllowed('https://admin.shop.test/x', sites, blocked), false);
+  assert.equal(siteAllowed('https://eu.admin.shop.test/x', sites, blocked), false);
+  // A marked entry never acts as one of the app's own hosts (those close parents too).
+  assert.equal(forbiddenHost('shop.test', blocked), null);
+  assert.equal(forbiddenHost('api.app.example', blocked), "this app's own address");
+  // Missing or bad blocked_sites never weakens the site list or the app's own hosts.
+  assert.equal(siteAllowed('https://other.test/', sites, ['app.example', ...blockedSites('junk')]), false);
+  assert.equal(siteAllowed('https://app.example/', ['app.example'], ['app.example', ...blockedSites(null)]), false);
+});
+
+test('a blocked site is treated like one off the list: tabs, new tabs, dialogs and frames', () => {
+  const rules = {sites: ['shop.test'], blocked: ['app.example', ...blockedSites(['admin.shop.test'])], group: 5};
+  const tab = {id: 9, groupId: 5, url: 'https://admin.shop.test/orders?id=1', title: 'Orders'};
+  assert.match(tabRefusal('read', tab, rules), /a site this agent is blocked from/);
+  assert.match(tabRefusal('wait_for', tab, rules), /blocked from/);
+  assert.match(tabRefusal('click', tab, rules), /blocked from/);
+  // A redirect while leaving is judged by where it goes.
+  assert.match(tabRefusal('read', {...tab, url: 'https://www.shop.test/', pendingUrl: 'https://admin.shop.test/'}, rules), /blocked from/);
+  assert.equal(tabRefusal('navigate', tab, rules), null);
+  assert.equal(tabRefusal('close', tab, rules), null);
+  assert.deepEqual(describeTab(tab, rules), {tab: 9, host: 'admin.shop.test', not_allowed: true});
+  assert.equal(newTabVerdict('https://admin.shop.test/login', rules), 'leave');
+  assert.equal(newTabVerdict('https://www.shop.test/', rules), 'adopt');
+  assert.deepEqual(shownDialogs([{type: 'alert', text: 'secret', answered: 'closed', host: 'admin.shop.test'}], rules),
+    [{type: 'alert', answered: 'closed'}]);
+  assert.match(frameRefusal('https://admin.shop.test/w', 'https://www.shop.test/', rules.sites, 'click', rules.blocked), /blocked from/);
+  assert.equal(frameRefusal('https://cdn.shop.test/w', 'https://www.shop.test/', rules.sites, 'click', rules.blocked), null);
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(core, /\.\.\.blockedSites\(call\.blocked_sites\)\]/);
+  assert.equal((core.match(/frameRefusal\([^;]*rules\.blocked\)/g) || []).length, 5, "click, hover/tap, wheel without a ref, pinch path, scroll");
+  assert.equal((core.match(/driver\.read\([^)]*blocked: tabRules\.get/g) || []).length, 3);
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  before(cdp, 'if (blockedSite(host, blocked)) { lines.push(', 'await walkFrame(node.frameId, depth + 1);');
+  const overlay = readFileSync(new URL('./overlay.js', import.meta.url), 'utf8');
+  assert.match(overlay, /app\.startsWith\('='\) \? related\(name, app\.slice\(1\)\)/);
+});
+
+test('the person takes over from the bar or the popup; only the popup may send it', () => {
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(core, /if \(message\.type === 'take-over' && fromPopup\) \{ await setPaused\(true\); return \{paused: true\}; \}/);
+  const overlay = readFileSync(new URL('./overlay.js', import.meta.url), 'utf8');
+  assert.match(overlay, /if \(event\.isTrusted && !userControl\) \{ setUser\(true\); notify\('took-over'\); \}/);
+  // The bar lets clicks through except on its buttons.
+  assert.match(overlay, /\.bar\{[^}]*pointer-events:none\}/);
+  assert.match(overlay, /\.bar button\{pointer-events:auto\}/);
+  assert.doesNotMatch(overlay, /\.bar\.user\{pointer-events:auto\}/);
+  // Judged by when the input happened.
+  assert.match(overlay, /const at = Date\.now\(\) - \(performance\.now\(\) - event\.timeStamp\);/);
+  assert.match(overlay, /windows\.some\(\(\[from, until\]\) => at >= from - 5 && at <= until\)/);
+  const popup = readFileSync(new URL('./popup.js', import.meta.url), 'utf8');
+  assert.match(popup, /type: 'take-over'/);
+  assert.match(popup, /'take-over': 'Take over: /);
+});
+
+test('blocked-site entries never stop the overlay or the take-over watch', () => {
+  const gate = overlayGate(['app.example', BLOCKED_MARK + 'admin.shop.example']);
+  assert.doesNotMatch(gate, /admin\.shop\.example/);
+  assert.match(gate, /app\.example/);
+  const run = host => { const win = {}; win.top = win;
+    return new Function('location', 'window', `let shown = false; ${gate}{ shown = true; } return shown;`)({hostname: host, protocol: 'https:'}, win); };
+  assert.equal(run('shop.example'), true);
+  assert.equal(run('admin.shop.example'), true);
+  assert.equal(run('app.example'), false);
+});
+
+test('the bar makes way before every hit test that decides where input lands, and never counts as the page', () => {
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  const body = name => cdp.slice(cdp.indexOf(`async function ${name}(`), cdp.indexOf('\n}\n', cdp.indexOf(`async function ${name}(`)));
+  for (const name of ['frameAt', 'pointInFrame']) {
+    const b = body(name);
+    assert.ok(b.indexOf('await makeWay(tabId') >= 0 && b.indexOf('await makeWay(tabId') < b.indexOf("'DOM.getNodeForLocation'"), name);
+    assert.ok(b.indexOf('await ownOverlay(tabId, hit.backendNodeId)') > b.indexOf("'DOM.getNodeForLocation'"), name);
+  }
+  assert.match(body('frameAt'), /if \(await ownOverlay\(tabId, hit\.backendNodeId\)\) throw failure\(/);
+  assert.match(body('pointInFrame'), /if \(await ownOverlay\(tabId, hit\.backendNodeId\)\) return \{covered: OWN_BAR, rect\}/);
+  // Right before the input the bar may only stay put; moving there refuses the input.
+  for (const name of ['click', 'hover', 'touch', 'wheel', 'pinch', 'scroll']) {
+    const b = body(name);
+    assert.ok(b.includes('await barStays(tabId'), name);
+    assert.ok(b.indexOf('await barStays(tabId') < b.indexOf("'Input."), name);
+  }
+  assert.match(cdp, /const barStays = async \(tabId, rect\) => \{\s*if \(await makeWay\(tabId, rect\)\) throw failure/);
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  assert.match(core, /driver\.frameAt\(tab\.id, null, point, 'pinch', pinchWay\(at, scale\)\)/);
+  assert.match(readFileSync(new URL('./probe.js', import.meta.url), 'utf8'), /window\.__webagentOverlay\?\.clear\?\.\(rect\);\s*chosen\.delete/);
+  assert.deepEqual(pinchWay({x: 100, y: 300}, 2), {x: 80, y: 300 - pinchReach(2), width: 40, height: 2 * pinchReach(2)});
+});
+
+test('a take-over while an announcement waits stops the input it was for; never between press and release', () => {
+  const cdp = readFileSync(new URL('./driver-cdp.js', import.meta.url), 'utf8');
+  assert.match(cdp, /const announce = async tabId => \{\s*await overlay\(tabId, 'expect', 800\)\.catch\(\(\) => \{\}\);\s*if \(await isPaused\?\.\(\)\) throw failure\('The user took over this browser window/);
+  const click = cdp.slice(cdp.indexOf('async function click('), cdp.indexOf('\n}\n', cdp.indexOf('async function click(')));
+  const pressed = click.indexOf("type: 'mousePressed'");
+  assert.ok(click.lastIndexOf('await announce(tabId)') < pressed, 'announced before the press');
+  assert.equal(click.slice(pressed).includes('announce('), false, 'nothing between press and release');
+  const touch = cdp.slice(cdp.indexOf('async function touch('), cdp.indexOf('\n}\n', cdp.indexOf('async function touch(')));
+  assert.equal(touch.slice(touch.indexOf("'touchStart'")).includes('announce('), false);
+});
+
+test('scroll is checked for a frame at the window middle, as a wheel without a ref', () => {
+  const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
+  const scroll = core.slice(core.indexOf("if (action === 'scroll')"));
+  assert.ok(scroll.indexOf("frameRefusal(await driver.frameAt(tab.id, null, at, 'wheel'), here.url, rules.sites, 'wheel', rules.blocked)") >= 0);
+  assert.ok(scroll.indexOf('frameRefusal(') < scroll.indexOf('driver.scroll('));
 });

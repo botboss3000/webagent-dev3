@@ -1,7 +1,7 @@
 ---
 status: spec
 summary: Browser Extension builds, linking and app sites, icons, renaming, and submitting to the Chrome and Firefox stores
-covers: crates/modules/browser/src/own.rs, web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html, web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/read.test.mjs
+covers: crates/modules/browser/src/own.rs, web/browser-extension/core.js, web/browser-extension/probe.browser.test.mjs, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/dialogs.js, web/browser-extension/guard.js, web/browser-extension/builds.js, web/browser-extension/build.mjs, web/browser-extension/install.*, web/browser-extension/manifest.*.json, web/browser-extension/updates.json, web/browser-extension/privacy.html, web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/popup.*, web/browser-extension/read.test.mjs
 ---
 
 # Browser Extension
@@ -24,11 +24,24 @@ download's files; the install page and `build.mjs` pack the same bytes.
   click into that frame for the person's input and took over. A child frame on an allowed host gets
   only a watch instead (`frameWatch` in guard.js): the person's trusted pointer, key and wheel input
   there is reported with its time through the same `__webagentUser` signal. The background remembers
-  per tab until when the agent announced its input (every `expect`, `announced` in driver-cdp.js)
-  and drops a report from inside that time (`frameInputIsPerson`); any other report takes over as
-  the bar's own watch does, and the bar in the top page shows it. Every real input (click, hover,
-  wheel, scroll, tap, pinch, typed text, key) is announced again right before it is sent, as
-  aiming into a frame takes many debugger calls after the action's first announcement.
+  per tab the windows in which the agent announced its input (every `expect`, `announced` in
+  driver-cdp.js) and drops a report from inside one (`frameInputIsPerson`); any other report takes
+  over as the bar's own watch does, and the bar in the top page shows it. Every real input (click,
+  hover, wheel, scroll, tap, pinch, typed text, key) is announced again right before it is sent, as
+  aiming into a frame takes many debugger calls after the action's first announcement; a click is
+  announced once more between its pointer move and its press, because Chrome sends the press only
+  once the page has handled the move.
+
+  When the input happened, not when the page handled it (0.14.0): a busy page can handle input
+  seconds after it was sent. The frame watch and the bar both judge an event by its own stamp,
+  turned into wall time as `Date.now() - (performance.now() - event.timeStamp)` (how long ago it
+  happened), so a clock that drifted after sleep does not shift it. Measured in Chrome 159: debugger
+  input is stamped when it is sent (1 to 2 ms after the send, also with the page blocked 1.5 s), and
+  page and background clocks agreed within 1 ms. A window has a start as well as an end (`addWindow`,
+  `agentWindow` in guard.js): it opens once the page has run the announcement (the person's input
+  while the call waited on a busy page stays theirs) and ends 800 ms later, so the agent's input sent in time counts as the agent's however late the page handles it,
+  and the person's input from between two announcements stays the person's even when a later window
+  ends after it. The window is not made longer, which would also hide the person's own input.
 
   Frames already loaded when the extension attaches to the tab (the first page the agent opens)
   get the watch at attach (`watchLoadedFrames`); later ones get it from the new-document script.
@@ -36,9 +49,34 @@ download's files; the install page and `build.mjs` pack the same bytes.
   Known limit: these frames do not notice the person's input, as there is no watch in them: in
   Chrome a frame drawn by another process (usually one from another site) and a frame without a web
   address of its own (about:blank, srcdoc, data:, blob:, which the gate stops as not http(s)); in
-  Firefox every child frame (it puts the overlay into the top document only). The person takes over by clicking, typing or
-  turning the wheel anywhere in the page outside the frame (not on the bar, which only hands back).
-  A take-over button of its own, for pages a frame fills, is a follow-up.
+  Firefox every child frame (it puts the overlay into the top document only). The person takes over
+  with the Take over button on the bar or in the extension's popup (0.14.0), or by clicking, typing
+  or turning the wheel anywhere in the page outside the frame.
+- Take over (0.14.0): the bar shows a Take over button while the agent works and Hand back while the
+  person has control; the extension's popup shows the same pair, with a line in plain words saying
+  what each shown button does. Only the person's own click on the bar counts (`isTrusted`), and the
+  popup's `take-over` message is accepted only from the popup page, as `hand-back` is. Both take the
+  same path as the person's own input (`setPaused`), so the action under way stops before its next
+  input: every real input in Chrome checks for a take-over right after its announcement, which on a
+  busy page may wait (a click between its move and its press; never between a press and its
+  release), and typing checks before every few characters. The next action is refused until hand-back,
+  also when the agent has no tab open yet. The bar lets clicks through to the page everywhere except
+  on its buttons (`pointer-events` only on them); at phone width or with a touch pointer its buttons
+  are at least 44 px high and the bar sits closer to the edge, and in the popup they stack full
+  width. Buttons have no native tap wash, a pressed state and a keyboard focus outline.
+  The bar makes way for the agent: it moves to the top edge when it would lie over the box about
+  to be used (`clear` in overlay.js), and back when the next one is under it there. That happens
+  before every hit test that decides where input lands, so the test sees the page and not the bar:
+  in `aim` (probe.js), in `pointInFrame` for a control in a same-process frame, and in `frameAt`
+  for every Chrome input point (a frame in another process aimed at by its box centre, a wheel or
+  pinch at the window's middle, and a pinch's whole finger path at once). A hit that is still the
+  bar's own (`ownOverlay`) is never read as the top page: the input is refused, naming the agent's
+  own bar. Right before the input the bar is asked again and must stay put; if it would move there,
+  nothing is sent. Its buttons are never switched off, so the person's click on them never reaches
+  the page. `scroll` gets the same frame check at the window's middle as a wheel without a ref
+  (0.14.0; before, a frame there got its wheel unchecked).
+  Firefox has no real pointer input (page events go straight to the element), so the bar is never
+  in its way.
 - Covered controls: before a click both drivers look for a point where the control itself is topmost
   (`elementFromPoint`, open shadow roots included). The hit counts when it is the control, inside it or
   inside its own label, with no other control in between (a link, button, field, drop-down, summary or
@@ -384,6 +422,32 @@ extension reads, sends or keeps something new.
   a click does, with `tapped` or `pinched` and `scale`. In progress: the server admits them once
   Browser Control's release adds them to its actions.
 
+## Blocked sites (0.14.0)
+
+Each call may carry `blocked_sites`, the hosts the agent is blocked from (the `blocked_sites` field of the queued
+call, set by the server in `crates/modules/browser`; see `docs/roadmap/browser-control-merge.md`). A host is blocked when it equals an entry or is a
+subdomain of one, never a parent: blocking `admin.example.com` leaves `example.com` usable, unlike
+`blocked_hosts` (the app's own and private hosts), which also closes parents. Anything but an array
+of plain host names counts as none, and an entry that is not one is skipped (`blockedSites` in
+guard.js); it never changes `sites` or `blocked_hosts`. The entries ride in the call's `blocked`
+list marked with `=` (`BLOCKED_MARK`), so every check that reads that list sees them:
+
+- `open` and `navigate` to a blocked host are refused like an address off the list.
+- A tab on a blocked host, reached by a redirect, a clicked link or a page leaving for it, is
+  refused for every action but `close` and `navigate` ("a site this agent is blocked from"); this
+  covers `wait_for`, which ends with that refusal. A page that is leaving is judged by where it goes.
+- `tabs` and action results show such a tab by its host only. A new tab or popup that lands there
+  is left to the person (`newTabVerdict`). A dialog from it shows its kind and answer, not its text.
+- Frames: aiming into a frame on a blocked host is refused before the same-site shortcut
+  (`frameRefusal`), and a Chrome read names such a frame by its host only, without its contents.
+  Firefox reads never go into a frame from another origin, a subdomain included.
+- Screenshots cover such a frame as one off the list (`mayShow` in overlay.js), and a tab on a
+  blocked host gets no picture.
+- The overlay and the take-over watch still run there, as on pages off the list.
+
+The server decides the `blocked_hosts` fallback for older extensions by the polling device's version
+(below 0.14.0 the blocked sites are added to `blocked_hosts`, which blocks parents too).
+
 ## Version, updates and unknown actions (0.13.0)
 
 - The version the extension tells the server (`x-webagent-extension`) is written in `core.js`
@@ -421,3 +485,17 @@ extension reads, sends or keeps something new.
   Live check on dev not done in Firefox: its site access to the app's page needs a person's click,
   which a test browser does not give (the extension never links there); Firefox is covered by the
   harness runs.
+- Tested (0.14.0): node suites; page tests for the bar (Take over and Hand back by a real click at
+  1280 and 390 px, clicks passing through the bar, button height, a busy page) and the popup (both
+  buttons, the plain-words lines, 44 px buttons at 390 px). On the sidekick in Chrome and Firefox:
+  blocked sites (open, a redirect with wait_for, read, tabs, a blocked frame in a read and a
+  screenshot, a link opening a new tab there, a string instead of a list meaning none); Take over
+  on the bar on a page a frame fills; busy pages (the agent's click does not take over; the person's
+  click 1 s after the agent's move reached the page, while it was still busy, does). In Chrome: the
+  popup's Take over with no agent tab and during typing (stopped after 96 to 108 of 240 characters).
+  Not run: the popup in Firefox (its test driver cannot open extension pages; the popup's code is
+  the same in both and is covered by the page test), and a busy frame in Firefox (no frame watch). Also not run live:
+  an off-list or blocked frame under the bar, and a control under the bar at both edges (no live
+  way was found to aim an input through the bar into such a frame; covered by unit tests of the
+  check order and a page test of the refusal's wording). Run: a same-site frame's small buttons
+  under the bar (clicked, no take-over).

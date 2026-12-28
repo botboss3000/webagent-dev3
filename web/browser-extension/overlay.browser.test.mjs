@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const overlay = await fs.readFile(new URL('./overlay.js', import.meta.url), 'utf8');
+const probeSource = await fs.readFile(new URL('./probe.js', import.meta.url), 'utf8');
 
 const ALLOWED = {sites: ['shop.test'], blocked: ['app.test']};
 const PAGES = {
@@ -29,6 +30,7 @@ const PAGES = {
   'http://shop.test/tall': '<input type=password style="position:absolute;left:0;top:0;width:100px;height:3000px">',
   'http://shop.test/slotted': `<style>body{margin:0}</style><div id=wrap style="position:absolute;left:0;top:0"><iframe id=slot src="http://shop.test/card" style="width:200px;height:100px;border:0;display:block"></iframe></div>
     <script>wrap.attachShadow({mode:'open'}).innerHTML='<div style="transform:rotate(180deg)"><slot></slot></div>'</script>`,
+  'http://shop.test/plain': '<style>body{margin:0}</style><div id=under style="position:fixed;inset:0;background:#eee"></div>',
   'http://shop.test/modal': '<dialog id=d><input type=password></dialog><script>d.showModal()</script>',
   'http://shop.test/above': `<input type=password style="position:absolute;left:20px;top:20px">
     <script>const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;z-index:2147483647';
@@ -174,6 +176,129 @@ for (const [width, height] of [[1280, 800], [390, 844]]) {
   await check(`${tag} painted answers false when the page draws nothing (a minimised window)`, async () => {
     await load('http://shop.test/page');
     assert.equal(await page.evaluate(() => { window.requestAnimationFrame = () => 0; return window.__webagentOverlay.painted(300); }), false);
+  });
+  // ---- The bar's buttons and take-over (0.14.0) ----
+  // The bar is in a closed shadow root: its buttons are found through the debugger, as a person sees them.
+  const cdp = await page.context().newCDPSession(page);
+  const box = async cls => {
+    const {root} = await cdp.send('DOM.getDocument', {depth: -1, pierce: true});
+    const find = node => (node.attributes || []).join(' ').includes(`class ${cls}`) ? node
+      : [...(node.children || []), ...(node.shadowRoots || [])].map(find).find(Boolean);
+    const node = find(root);
+    const model = await cdp.send('DOM.getBoxModel', {backendNodeId: node.backendNodeId}).catch(() => null);
+    if (!model) return null;
+    const [x1, y1, x2, , , y3] = model.model.border;
+    return {x: x1, y: y1, width: x2 - x1, height: y3 - y1, cx: (x1 + x2) / 2, cy: (y1 + y3) / 2};
+  };
+  const loadBar = async () => {
+    await page.goto('http://shop.test/plain', {waitUntil: 'load'});
+    await page.evaluate(() => { window.sent = []; window.__webagentUser = p => window.sent.push(p); });
+    await page.addScriptTag({content: overlay});
+    await page.evaluate(() => window.__webagentOverlay.agent({name: 'Ada', initial: 'A', accent: '#7c5cff', onAccent: '#fff', background: '#1f1d2b', ink: '#fff'}));
+    await page.waitForTimeout(100);
+  };
+  const sent = () => page.evaluate(() => window.sent.splice(0));
+  await check(`${tag} Take over on the bar hands control to the person; Hand back returns it`, async () => {
+    await loadBar();
+    const take = await box('take');
+    assert.ok(take && take.width > 0, 'Take over shown');
+    await page.mouse.click(take.cx, take.cy);
+    assert.deepEqual(await sent(), ['took-over']);
+    assert.equal(await box('take'), null, 'Take over hidden while the person has control');
+    const back = await box('back');
+    assert.ok(back && back.width > 0, 'Hand back shown');
+    await page.mouse.click(back.cx, back.cy);
+    assert.deepEqual(await sent(), ['resume']);
+  });
+  await check(`${tag} the bar makes way: no control in a fixed bottom row is refused as covered`, async () => {
+    // Reviewer's case: a row of 36x30 buttons in a fixed bottom bar (Send, Accept, Next often sit there).
+    await page.goto('http://shop.test/plain', {waitUntil: 'load'});
+    await page.evaluate(() => {
+      document.body.style.margin = '0';
+      const row = document.createElement('div');
+      row.style.cssText = 'position:fixed;left:0;right:0;bottom:0;height:44px;display:flex;align-items:center;justify-content:center;gap:4px';
+      for (let i = 0; i < Math.floor(innerWidth / 42); i++) {
+        const b = document.createElement('button'); b.id = 'b' + i; b.textContent = 'B' + i;
+        b.style.cssText = 'width:36px;height:30px'; row.append(b);
+      }
+      document.body.append(row);
+      window.sent = []; window.__webagentUser = p => window.sent.push(p);
+    });
+    await page.addScriptTag({content: overlay});
+    await page.addScriptTag({content: probeSource});
+    await page.evaluate(() => window.__webagentOverlay.agent({name: 'Ada', initial: 'A', accent: '#7c5cff', onAccent: '#fff', background: '#1f1d2b', ink: '#fff'}));
+    await page.waitForTimeout(100);
+    const refused = await page.evaluate(() => [...document.querySelectorAll('button[id^=b]')]
+      .map(b => [b.id, window.__webagentProbe.aim(b)]).filter(([, a]) => a.x == null).map(([id, a]) => `${id}: ${a.covered}`));
+    assert.deepEqual(refused, []);
+    // Each aim's point is now the button itself, and a press there reaches the page, not Take over.
+    const last = await page.evaluate(() => { const b = document.querySelector('button[id^=b]:last-of-type'); const a = window.__webagentProbe.aim(b);
+      b.onclick = () => { window.pressed = b.id; }; return a; });
+    await page.evaluate(() => window.__webagentOverlay.expect(800));
+    await page.mouse.click(last.x, last.y);
+    assert.equal(await page.evaluate(() => window.pressed), await page.evaluate(() => document.querySelector('button[id^=b]:last-of-type').id));
+    assert.deepEqual(await sent(), []);
+    // The person's Take over still works where the bar went.
+    const take = await box('take');
+    await page.mouse.click(take.cx, take.cy);
+    assert.deepEqual(await sent(), ['took-over']);
+  });
+  await check(`${tag} a control under the bar at both edges is refused naming the agent's own bar`, async () => {
+    await page.goto('http://shop.test/plain', {waitUntil: 'load'});
+    await page.evaluate(() => { document.body.style.margin = '0'; const b = document.createElement('button'); b.id = 'tall';
+      b.style.cssText = `position:fixed;left:0;top:0;width:${innerWidth}px;height:${innerHeight}px`; document.body.append(b);
+      window.__webagentUser = () => {}; });
+    await page.addScriptTag({content: overlay});
+    await page.addScriptTag({content: probeSource});
+    await page.evaluate(() => window.__webagentOverlay.agent({name: 'Ada', initial: 'A', accent: '#7c5cff', onAccent: '#fff', background: '#1f1d2b', ink: '#fff'}));
+    await page.waitForTimeout(100);
+    // The window's whole area is one button: points are tried beside the bar, so it is reachable.
+    const a = await page.evaluate(() => window.__webagentProbe.aim(document.getElementById('tall')));
+    assert.ok(a.x != null || /agent's own bar/.test(a.covered), JSON.stringify(a));
+  });
+  await check(`${tag} the bar lets clicks through except on its buttons, and stays small`, async () => {
+    await loadBar();
+    const take = await box('take'), bar = await box('bar');
+    // Left of the buttons, on the bar's text: the page gets the point.
+    assert.equal(await at(bar.x + 30, bar.cy), 'under');
+    assert.equal(await at(take.cx, take.cy), 'cover');
+    assert.ok(bar.width <= width * 0.92 + 1, `bar ${bar.width} wide`);
+    if (width < 500) {
+      assert.ok(take.height >= 44, `Take over ${take.height} high at phone width`);
+      assert.ok(bar.height <= 64, `bar ${bar.height} high`);
+    }
+  });
+  await check(`${tag} on a busy page the agent's announced input is its own; the person's later input takes over`, async () => {
+    await loadBar();
+    const block = ms => page.evaluate(m => { setTimeout(() => { const t = Date.now(); while (Date.now() - t < m); }, 0); }, ms);
+    // The agent: announced, then the page blocks 1.5 s, and its click is handled long after the window.
+    await call('expect', 800);
+    await block(1500);
+    await page.waitForTimeout(20);
+    await page.mouse.click(5, 5);
+    await page.waitForTimeout(300);
+    assert.deepEqual(await sent(), [], 'the agent click took over');
+    // The person: the window has passed while the page is still blocked.
+    await call('expect', 800);
+    await block(1500);
+    await page.waitForTimeout(1000);
+    await page.mouse.click(5, 5);
+    await page.waitForTimeout(800);
+    assert.deepEqual(await sent(), ['took-over']);
+  });
+  await check(`${tag} the person's input on a busy page stays theirs when a later announcement comes first`, async () => {
+    await loadBar();
+    const block = ms => page.evaluate(m => { setTimeout(() => { const t = Date.now(); while (Date.now() - t < m); }, 0); }, ms);
+    await call('expect', 800);
+    await block(1500);
+    await page.waitForTimeout(1000);
+    // The person's click (stamped at 1 s), then the agent's next announcement, both waiting on the page.
+    const clicked = page.mouse.click(5, 5);
+    await page.waitForTimeout(50);
+    const announced = call('expect', 800);
+    await clicked; await announced;
+    await page.waitForTimeout(300);
+    assert.deepEqual(await sent(), ['took-over']);
   });
   await page.close();
 }

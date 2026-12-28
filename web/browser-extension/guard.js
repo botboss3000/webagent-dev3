@@ -45,7 +45,7 @@ export function hostOf(url) {
 // linked to.
 export function forbiddenHost(host, blocked) {
   host = String(host || '').toLowerCase().replace(/\.$/, '');
-  if (blocked.some(app => app && (related(host, app) || related(app, host)))) return "this app's own address";
+  if (blocked.some(app => app && !app.startsWith(BLOCKED_MARK) && (related(host, app) || related(app, host)))) return "this app's own address";
   const last = host.split('.').at(-1);
   // The URL parser has already turned 0x7f.1 or 2130706433 into a dotted address.
   if (host.includes(':') || host.includes('[') || /^(\d|0x)/.test(last)) return 'an IP address';
@@ -59,6 +59,8 @@ export function forbiddenHost(host, blocked) {
 // stops in child frames (Chrome runs a new-document script in every frame, 0.13.0): a frame's own
 // overlay would take the agent's real click into that frame for the person's and take over.
 export function overlayGate(blocked) {
+  // Blocked-site entries never stop the overlay or the take-over watch (0.14.0).
+  blocked = (blocked || []).filter(entry => !String(entry).startsWith(BLOCKED_MARK));
   const allowed = `!(${forbiddenHostIn.toString()})(location, ${JSON.stringify(blocked)}, ${JSON.stringify(PRIVATE_SUFFIXES)})`;
   return `if (window !== window.top) { if (${allowed}) (${frameWatch.toString()})(); } else if (${allowed}) `;
 }
@@ -71,17 +73,32 @@ export const FRAME_INPUT = 'frame-input:';
 function frameWatch() {
   if (window.__webagentFrameWatch) return;
   window.__webagentFrameWatch = true;
+  // When the input happened, not when the page got round to it (0.14.0): a busy page handles the
+  // agent's input late. The event's stamp is on the page's monotonic clock, so it is turned into
+  // wall time by how long ago it was, which a clock that drifted (after sleep) does not change.
   const report = event => {
-    if (event.isTrusted) { try { window.__webagentUser?.('frame-input:' + Date.now()); } catch {} }
+    if (event.isTrusted) {
+      try { window.__webagentUser?.('frame-input:' + Math.round(Date.now() - (performance.now() - event.timeStamp))); } catch {}
+    }
   };
   for (const type of ['pointerdown', 'keydown', 'wheel']) window.addEventListener(type, report, true);
 }
 
-// Whether a child frame's input report is the person's: not inside the input the agent announced.
-export function frameInputIsPerson(payload, announcedUntil) {
+// Whether a child frame's input report is the person's: its time inside none of the windows the
+// agent announced, each [from, until] (from: when the announcement was made; 0.14.0). A window's
+// start matters: the person's input from before a later announcement is still the person's.
+export function frameInputIsPerson(payload, windows) {
   if (typeof payload !== 'string' || !payload.startsWith(FRAME_INPUT)) return false;
   const at = Number(payload.slice(FRAME_INPUT.length));
-  return Number.isFinite(at) && at > (announcedUntil || 0);
+  return Number.isFinite(at) && !agentWindow(at, windows);
+}
+// Whether `at` falls in one of the agent's announced windows (a few ms of rounding allowed).
+export function agentWindow(at, windows) {
+  return (windows || []).some(([from, until]) => at >= from - 5 && at <= until);
+}
+// Keeps the windows of the last 10 seconds, the newest added.
+export function addWindow(windows, from, until, now = Date.now()) {
+  return [...(windows || []).filter(([, end]) => end > now - 10000), [from, until]].slice(-20);
 }
 function forbiddenHostIn(where, blocked, suffixes) {
   if (!/^https?:$/.test(where.protocol)) return true;
@@ -93,13 +110,29 @@ function forbiddenHostIn(where, blocked, suffixes) {
   return suffixes.some(suffix => related(host, suffix));
 }
 
-// Whether the agent may load `url`: http(s), on the list, and not forbidden.
+// The agent's blocked sites (0.14.0, `blocked_sites` of each call): ride in `blocked` marked with
+// BLOCKED_MARK, so every check that reads `blocked` sees them, but unlike the app's own hosts they
+// close only the host itself and its subdomains, never a parent. Anything but an array of plain
+// host names counts as none: it never changes `sites` or the app's own hosts.
+export const BLOCKED_MARK = '=';
+export function blockedSites(value) {
+  if (!Array.isArray(value)) return [];
+  return [...new Set(value.filter(entry => typeof entry === 'string')
+    .map(entry => entry.trim().toLowerCase().replace(/\.$/, ''))
+    .filter(entry => /^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(entry)))].map(entry => BLOCKED_MARK + entry);
+}
+export function blockedSite(host, blocked) {
+  host = String(host || '').toLowerCase().replace(/\.$/, '');
+  return !!host && blocked.some(entry => entry?.startsWith(BLOCKED_MARK) && related(host, entry.slice(BLOCKED_MARK.length)));
+}
+
+// Whether the agent may load `url`: http(s), on the list, not forbidden and not a blocked site.
 export function siteAllowed(url, sites, blocked) {
   let parsed;
   try { parsed = new URL(url); } catch { return false; }
   if (!['http:', 'https:'].includes(parsed.protocol)) return false;
   const host = hostOf(url);
-  if (forbiddenHost(host, blocked)) return false;
+  if (forbiddenHost(host, blocked) || blockedSite(host, blocked)) return false;
   return sites.some(site => related(host, site));
 }
 
@@ -120,11 +153,14 @@ export function consentRefusal(url, sites, consent) {
 // How each aimed action names itself in these refusals.
 const VERBS = {click: ['click', 'click'], hover: ['pointer', 'point'], wheel: ['wheel', 'scroll'], touch: ['tap', 'tap'],
   pinch: ['pinch', 'pinch']};
-export function frameRefusal(frameUrl, tabUrl, sites, action = 'click') {
+export function frameRefusal(frameUrl, tabUrl, sites, action = 'click', blocked = []) {
   const [noun, verb] = VERBS[action] || VERBS.click;
   const url = String(frameUrl || '').replace(/^blob:/i, '');
   if (!/^https?:/i.test(url)) return null;
   const frame = hostOf(url), tab = hostOf(tabUrl);
+  if (blockedSite(frame, blocked)) {
+    return `The ${noun} would land in a frame from ${frame}, a site this agent is blocked from; the agent does not ${verb} there`;
+  }
   if (frame === tab) return null;
   const entry = host => sites.find(site => related(host, site));
   if (entry(tab) && entry(frame) === entry(tab)) return null;
@@ -146,6 +182,10 @@ export function tabRefusal(action, tab, {sites, blocked, group, consent = null})
     const host = hostOf(url);
     const reason = /^https?:/.test(url) ? forbiddenHost(host, blocked) : null;
     if (reason) return `The agent tab is on ${host}, ${reason}; the agent never acts there and may only close the tab`;
+    // Like a site off the list: the tab may still be taken to another address.
+    if (action !== 'navigate' && /^https?:/.test(url) && blockedSite(host, blocked)) {
+      return `The agent tab is on ${host}, a site this agent is blocked from; it may only be closed or taken to another address`;
+    }
     if (action !== 'navigate' && !siteAllowed(url, sites, blocked)) {
       return `The agent tab is on ${host || url}, which is not on this agent's site list`;
     }
@@ -246,6 +286,11 @@ export function exclusive(fn) {
 // How far each finger of a Chrome pinch moves from its anchor, straight up and down
 // (Input.synthesizePinchGesture with touch fingers, 0.13.0). Measured in Chrome 159 at 1280x800
 // and 390x844: 265 px at scale 0.25, 140 at 0.5, 155 at 2, 310 at 4; this is a little more.
+// The area a pinch's fingers cover (pinchPath), for the bar to make way for as a whole (0.14.0).
+export function pinchWay({x, y}, scale) {
+  const reach = pinchReach(scale);
+  return {x: x - 20, y: y - reach, width: 40, height: 2 * reach};
+}
 export function pinchReach(scale) {
   return Math.ceil(80 * Math.max(scale, 1 / scale)) + 10;
 }

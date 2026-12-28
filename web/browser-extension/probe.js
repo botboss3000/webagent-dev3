@@ -160,6 +160,8 @@
     const shift = offset(doc);
     const outer = el.getBoundingClientRect();
     const rect = {x: outer.left + shift.x, y: outer.top + shift.y, width: outer.width, height: outer.height};
+    // The agent's bar makes way first where this script shares its world (overlay.js clear).
+    window.__webagentOverlay?.clear?.(rect);
     chosen.delete(el);
     if (!rects.length) return {hidden: true, rect};
     // The centre lands on the one control the target in effect is (sameAs): that control is pressed
@@ -173,7 +175,7 @@
         return {x: centre.x + shift.x, y: centre.y + shift.y, rect};
       }
     }
-    let cover = null, inner = null, first = null, fills = true;
+    let cover = null, inner = null, first = null, fills = true, ownBar = false;
     for (const box of rects) {
       for (const p of points(box)) {
         // A point outside the window or covered means the inner control is not known to fill the target.
@@ -182,7 +184,7 @@
         let reached = hit && reaches(hit, el);
         // Something in an outer document drawn over the frame covers the control there too.
         const over = reached && above(doc, p);
-        if (over) { reached = false; fills = false; if (!cover && over.tagName !== OVERLAY) cover = over; continue; }
+        if (over) { reached = false; fills = false; if (over.tagName === OVERLAY) ownBar = true; else cover ??= over; continue; }
         if (reached === true) return {x: p.x + shift.x, y: p.y + shift.y, rect};
         if (reached?.inner) {
           // Through a label (a checkbox whose label is a "Terms" link) pressing it would not tick the box.
@@ -191,7 +193,8 @@
           first ??= p;
         } else {
           fills = false;
-          if (hit && !cover && hit.tagName !== OVERLAY) cover = hit;
+          if (hit?.tagName === OVERLAY) ownBar = true;
+          else if (hit && !cover) cover = hit;
         }
       }
     }
@@ -205,7 +208,7 @@
     }
     if (cover) return {covered: describe(cover), rect};
     if (inner) return {inner: describe(inner), rect};
-    return {covered: cover ? describe(cover) : 'the edge of the window', rect};
+    return {covered: cover ? describe(cover) : ownBar ? "the agent's own bar, which had no room to move" : 'the edge of the window', rect};
   }
 
   // ---- Changes after an action -------------------------------------------------------------

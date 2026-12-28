@@ -1,7 +1,7 @@
 // Chrome's page driver: the agent's tab is read and acted on with the debugger (DevTools
 // Protocol), only through the commands guard.js lists. Input arrives as trusted events, as if
 // from the user's own mouse and keyboard.
-import {COMMANDS, dialogAnswer, overlayGate, frameInputIsPerson} from './guard.js';
+import {COMMANDS, addWindow, blockedSite, pinchReach, pinchWay, dialogAnswer, hostOf, overlayGate, frameInputIsPerson} from './guard.js';
 import {settleLoad} from './settle.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
@@ -172,17 +172,56 @@ export async function closedRefusal(tabId) {
   return closed(root) ? 'part of the page is closed to the extension and holds a frame or a secret field it cannot cover' : null;
 }
 
-// Until when the agent's own input in each tab is announced ('expect'): a child frame's input
-// report inside that time is the agent's (frameInputIsPerson), anything later the person's.
+// The windows in which the agent announced its own input in each tab ('expect'), [from, until]: a
+// child frame's input report inside one is the agent's (frameInputIsPerson), any other the person's.
 const announced = new Map();
+
+// The bar makes way (overlay.js clear) before every hit test that decides where input lands
+// (frameAt, pointInFrame), so that test sees the page and not the bar. Right before the input it is
+// asked again only to confirm it stays put: if it would move there, the check saw another layout,
+// and the input is refused instead of sent (0.14.0 review).
+const makeWay = async (tabId, rect) => {
+  const {result} = await inWorld(tabId, `${gated.get(tabId) ?? ''}\nwindow.__webagentOverlay?.clear(${JSON.stringify(rect)})`)
+    .catch(() => ({}));
+  return result?.value === true;
+};
+const OWN_BAR = "the agent's own bar, which had no room to move";
+const barStays = async (tabId, rect) => {
+  if (await makeWay(tabId, rect)) throw failure(`The agent's own bar had to move after the input was checked; nothing was sent. Try again`);
+};
+// Whether the node a hit test found is the overlay's own (its host, or inside its closed shadow root).
+async function ownOverlay(tabId, backendNodeId) {
+  try {
+    const {object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId, executionContextId: await world(tabId)});
+    const {result} = await cdp(tabId, 'Runtime.callFunctionOn', {objectId: object.objectId, returnByValue: true,
+      functionDeclaration: `function(){ for (let n = this; n; n = n.parentNode || n.host) if (n.nodeName === 'WEBAGENT-OVERLAY') return true; return false; }`});
+    return result?.value === true;
+  } catch {
+    const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId}).catch(() => ({node: {}}));
+    return node.nodeName === 'WEBAGENT-OVERLAY';
+  }
+}
 
 // Announced again right before real input: aiming into a frame takes many debugger calls after the
 // action's first 'expect', and a slow page could outlast it.
-const announce = tabId => overlay(tabId, 'expect', 800).catch(() => {});
+// A take-over while the announcement waited (a busy page) stops the input it was for: nothing more
+// is sent (0.14.0 audit). Never called between a press and its release, so no button stays down.
+const announce = async tabId => {
+  await overlay(tabId, 'expect', 800).catch(() => {});
+  if (await isPaused?.()) throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.');
+};
 
 // The overlay script returns at once where it already runs, so a new world gets it here too.
 async function overlay(tabId, method, ...args) {
-  if (method === 'expect') announced.set(tabId, Date.now() + (args[0] ?? 800));
+  // The agent's window starts once the page has run the call (it may wait on a busy page), right
+  // before the input that follows; a frame's report says when its input happened.
+  if (method === 'expect') {
+    // `from` once the page has run it: input from the person while the call waited on a busy page
+    // stays theirs. No input of the agent goes out before this returns.
+    try { await inWorld(tabId, `${gated.get(tabId) ?? ''}\nwindow.__webagentOverlay?.expect(${JSON.stringify(args[0] ?? 800)})`); }
+    finally { const from = Date.now(); announced.set(tabId, addWindow(announced.get(tabId), from, from + (args[0] ?? 800))); }
+    return;
+  }
   await inWorld(tabId, `${gated.get(tabId) ?? ''}\nwindow.__webagentOverlay?.${method}(${args.map(a => JSON.stringify(a)).join(',')})`);
 }
 
@@ -276,9 +315,11 @@ async function pointInFrame(tabId, ref, frameTree) {
     if (!level || !near(q[2] - q[0], w) || !near(q[5] - q[1], h)) return {covered: 'a frame drawn at another size', rect};
     if (aimed.x == null) return {...aimed, rect};
     const at = {x: aimed.x + shift.x, y: aimed.y + shift.y, rect};
+    await makeWay(tabId, rect);
     const {result: scrolled} = await inWorld(tabId, '[scrollX, scrollY]');
     const [sx, sy] = scrolled?.value || [0, 0];
     const hit = await cdp(tabId, 'DOM.getNodeForLocation', {x: Math.round(at.x + sx), y: Math.round(at.y + sy)});
+    if (await ownOverlay(tabId, hit.backendNodeId)) return {covered: OWN_BAR, rect};
     const outer = async () => {
       const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId: hit.backendNodeId}).catch(() => ({node: {}}));
       return {covered: `a ${String(node.nodeName || 'element').toLowerCase()} element of an outer page`, rect};
@@ -347,7 +388,8 @@ const attribute = (node, name) => {
   for (let i = 0; i + 1 < list.length; i += 2) if (list[i] === name) return list[i + 1];
   return null;
 };
-async function frameAt(tabId, ref, {x, y}, action = 'click') {
+async function frameAt(tabId, ref, {x, y}, action = 'click', way = {x, y, width: 1, height: 1}) {
+  await makeWay(tabId, way);
   const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
   const urls = new Map();
   const walk = tree => { urls.set(tree.frame.id, tree.frame.url); (tree.childFrames || []).forEach(walk); };
@@ -361,6 +403,8 @@ async function frameAt(tabId, ref, {x, y}, action = 'click') {
   const {result: scrolled} = await inWorld(tabId, '[scrollX, scrollY]');
   const [sx, sy] = scrolled?.value || [0, 0];
   const hit = await cdp(tabId, 'DOM.getNodeForLocation', {x: Math.round(x + sx), y: Math.round(y + sy), includeUserAgentShadowDOM: true});
+  // Never read the bar as the top page: what lies under it is not known.
+  if (await ownOverlay(tabId, hit.backendNodeId)) throw failure(`The ${noun} would land on ${OWN_BAR}; the agent does not ${verb} there`);
   let url = top.url;
   if (hit.frameId && hit.frameId !== top.id) {
     url = urls.get(hit.frameId);
@@ -378,13 +422,18 @@ async function frameAt(tabId, ref, {x, y}, action = 'click') {
 }
 
 async function click(tabId, ref, {x, y}) {
+  await barStays(tabId, {x, y, width: 1, height: 1});
   await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  // Chrome sends the press only once the page has handled the move, which a busy page may take
+  // long over: announced again, so the window is open when the press goes out.
+  await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mousePressed', x, y, button: 'left', clickCount: 1});
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseReleased', x, y, button: 'left', clickCount: 1});
 }
 
 async function hover(tabId, ref, {x, y}) {
+  await barStays(tabId, {x, y, width: 1, height: 1});
   await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
   return {synthetic: false};
@@ -399,6 +448,7 @@ async function middle(tabId) {
 // A wheel turn at the control's point, or the middle of the window without one.
 async function wheel(tabId, ref, target, dx, dy) {
   const {x, y} = target || await middle(tabId);
+  await barStays(tabId, {x, y, width: 1, height: 1});
   await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseWheel', x, y, deltaX: dx, deltaY: dy});
   await sleep(300);
@@ -408,6 +458,7 @@ async function wheel(tabId, ref, target, dx, dy) {
 // A tap at the control's point (0.13.0): real touch input, which pages also see as pointer and
 // mouse events and a click. A touch left down by a failed end is cancelled.
 async function touch(tabId, ref, {x, y}) {
+  await barStays(tabId, {x, y, width: 1, height: 1});
   await announce(tabId);
   await cdp(tabId, 'Input.dispatchTouchEvent', {type: 'touchStart', touchPoints: [{x, y}]});
   try {
@@ -423,6 +474,8 @@ async function touch(tabId, ref, {x, y}) {
 // sees touch events; the browser's own zoom does not change.
 async function pinch(tabId, ref, target, scale) {
   const {x, y} = target || await middle(tabId);
+  // Both fingers' whole path (guard.js pinchReach).
+  await barStays(tabId, pinchWay({x, y}, scale));
   await announce(tabId);
   await cdp(tabId, 'Input.synthesizePinchGesture', {x, y, scaleFactor: scale, gestureSourceType: 'touch'});
   await sleep(300);
@@ -482,6 +535,7 @@ async function key(tabId, name) {
 
 async function scroll(tabId, dy) {
   const {width, height} = await evaluate(tabId, '({width: innerWidth, height: innerHeight})');
+  await barStays(tabId, {x: width / 2, y: height / 2, width: 1, height: 1});
   await announce(tabId);
   await cdp(tabId, 'Input.dispatchMouseEvent', {type: 'mouseWheel', x: width / 2, y: height / 2, deltaX: 0, deltaY: dy});
   await sleep(300);
@@ -538,9 +592,13 @@ async function marked(tabId) {
 // is its backend node id. A frame's own tree is read where the frame sits; a frame in another
 // process (a cross-site frame) shows only its host. `peek` (wait_for) leaves the record of which
 // document the latest read's refs came from as it is.
-async function read(tabId, {peek = false} = {}) {
+async function read(tabId, {peek = false, blocked = []} = {}) {
   await cdp(tabId, 'Accessibility.enable');
   const {frameTree} = await cdp(tabId, 'Page.getFrameTree');
+  // A frame from one of the agent's blocked sites (0.14.0) is named by its host only, never read.
+  const frameUrls = new Map();
+  const note = tree => { frameUrls.set(tree.frame.id, tree.frame.url); (tree.childFrames || []).forEach(note); };
+  note(frameTree);
   const lines = [];
   const names = new Map();
   // The overlay is aria-hidden, yet Chrome can still list its text once the user has clicked
@@ -646,6 +704,8 @@ async function read(tabId, {peek = false} = {}) {
     const {node} = await cdp(tabId, 'DOM.describeNode', {backendNodeId});
     try {
       if (!node.frameId) throw failure('no frame');
+      const host = hostOf(frameUrls.get(node.frameId) || '');
+      if (blockedSite(host, blocked)) { lines.push(`[frame] ${host} (a site this agent is blocked from)`); return; }
       await walkFrame(node.frameId, depth + 1);
     } catch {
       const source = attribute(node, 'src');

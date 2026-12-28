@@ -14,6 +14,8 @@
   button:hover,button:focus-visible{background:#7c5cff;outline:none}
   button:active{transform:scale(.97)}
   #outdated{color:#ffb4a8}
+  ul{margin:0;padding-left:18px;color:#c9c6d9}
+  @media (max-width:480px),(pointer:coarse){button{min-height:44px}.row{flex-direction:column}.row button{width:100%}}
   [hidden]{display:none!important}
   @media (pointer:coarse){body{width:auto}}
 </style>
@@ -23,13 +25,15 @@
   <h1>WebAgent Browser Extension</h1>
   <p id="status">Checking…</p>
   <p id="outdated" role="alert" hidden></p>
-  <p>The agent works only in its own “WebAgent” tabs, on the sites your organization allows. Click or type in them to take over at any time.</p>
+  <p>The agent works only in its own “WebAgent” tabs, on the sites your organization allows. Press Take over, or click or type in them, to take over at any time.</p>
   <div class="row">
+    <button id="take-over" type="button" hidden>Take over</button>
     <button id="chat" type="button" hidden>Open chat</button>
     <button id="sites" type="button" hidden>Allow on websites</button>
     <button id="hand-back" type="button" hidden>Hand back to agent</button>
     <button id="unlink" type="button" hidden>Unlink this browser</button>
   </div>
+  <ul id="explain"></ul>
 </main>
 <script src="popup.js"></script>
 </body>

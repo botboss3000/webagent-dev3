@@ -9,8 +9,8 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {ACTIONS, consentRefusal, exclusive, pinchPath, pinchReach, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
-  tabRefusal} from './guard.js';
+import {ACTIONS, consentRefusal, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+  tabRefusal, blockedSites} from './guard.js';
 import {overlayLook} from './look.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
 
@@ -18,7 +18,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.13.0';
+const VERSION = '0.14.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -224,6 +224,9 @@ function onMessage(message, sender, respond) {
     }
     if (message.type === 'unlink' && fromPopup) { await unlink(); return {unlinked: true}; }
     if (message.type === 'hand-back' && fromPopup) { await setPaused(false); return {paused: false}; }
+    // The popup's Take over (0.14.0): accepted only from the popup, as hand-back is. It holds with no
+    // agent tab open too: the next action is refused until hand-back.
+    if (message.type === 'take-over' && fromPopup) { await setPaused(true); return {paused: true}; }
     return null;
   })().then(respond, error => respond({error: String(error.message || error)}));
   return true;
@@ -275,7 +278,8 @@ async function run(link, call) {
   let body;
   try {
     // The app's own hosts: those the server names, plus the one this browser is linked to.
-    const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean))];
+    const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean)),
+      ...blockedSites(call.blocked_sites)];
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
       look, confined: call.confined === true, chat: call.session || null})};
   } catch (error) {
@@ -601,7 +605,8 @@ async function refusePinchPath(tab, target, scale, rules) {
   }
   const here = await ownTab(tab.id);
   for (const point of pinchPath(at, scale)) {
-    const intoFrame = frameRefusal(await driver.frameAt(tab.id, null, point, 'pinch'), here.url, rules.sites, 'pinch');
+    // The bar makes way for the whole path once, so every point is checked against the same layout.
+    const intoFrame = frameRefusal(await driver.frameAt(tab.id, null, point, 'pinch', pinchWay(at, scale)), here.url, rules.sites, 'pinch', rules.blocked);
     if (intoFrame) await refuse(intoFrame);
   }
 }
@@ -651,7 +656,7 @@ async function afterAction(tabId, rules, before, what, typing = false) {
   // result shows the tab as page() does, host only when it left the list.
   if (!result.not_allowed) {
     try {
-      const {names} = await driver.read(tabId);
+      const {names} = await driver.read(tabId, {blocked: tabRules.get(tabId)?.blocked || []});
       const again = await page(tabId, rules);
       // Each page() call takes the dialogs answered since the last; none is dropped.
       const dialogs = [...result.dialogs || [], ...again.dialogs || []];
@@ -759,7 +764,7 @@ const loading = (result, loaded) => loaded === true ? result
 const labels = new Map();
 
 async function read(tabId, offset = 0) {
-  const {lines, names} = await driver.read(tabId);
+  const {lines, names} = await driver.read(tabId, {blocked: tabRules.get(tabId)?.blocked || []});
   labels.set(tabId, names);
   const text = lines.join('\n');
   const part = text.slice(offset, offset + READ_LIMIT);
@@ -805,7 +810,7 @@ async function waitFor(tab, args, rules, overlay) {
       return {...await page(tab.id, rules), met: false, dialogs, waited_ms: Date.now() - start,
         note: 'The page showed a dialog while waiting'};
     }
-    const shown = await driver.read(tab.id, {peek: true}).catch(() => null);
+    const shown = await driver.read(tab.id, {peek: true, blocked: tabRules.get(tab.id)?.blocked || []}).catch(() => null);
     if (shown) {
       const present = byText ? pageWords(shown.lines).includes(needle) : shown.names.has(args.ref);
       const dialog = shown.lines.some(line => line.startsWith(MODAL_LINE));
@@ -977,7 +982,7 @@ async function actIn(args, rules) {
     await refuseUnreachable(tab.id, target);
     const here = await still();
     // Checked before any input reaches the page (D6).
-    const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target), here.url, rules.sites);
+    const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target), here.url, rules.sites, 'click', rules.blocked);
     if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
     const before = await startWatch(tab.id, rules);
     try {
@@ -1037,14 +1042,14 @@ async function actIn(args, rules) {
       target = await driver.point(tab.id, args.ref);
       await refuseUnreachable(tab.id, target, action);
       const here = await still();
-      const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target, action), here.url, rules.sites, action);
+      const intoFrame = frameRefusal(await driver.frameAt(tab.id, args.ref, target, action), here.url, rules.sites, action, rules.blocked);
       if (intoFrame) { await overlay('box', null).catch(() => {}); throw failure(intoFrame); }
     } else {
       await overlay('caption', action === 'pinch' ? 'Pinching' : 'Scrolling');
       const here = await still();
       // A real wheel at the middle of the window (Chrome) may land in another site's frame there.
       const at = await driver.middle(tab.id);
-      const intoFrame = at && frameRefusal(await driver.frameAt(tab.id, null, at, action), here.url, rules.sites, action);
+      const intoFrame = at && frameRefusal(await driver.frameAt(tab.id, null, at, action), here.url, rules.sites, action, rules.blocked);
       if (intoFrame) throw failure(intoFrame);
     }
     // A pinch's fingers move up and down from where it is aimed (pinchPath): the whole path stays in
@@ -1085,6 +1090,12 @@ async function actIn(args, rules) {
   }
   if (action === 'scroll') {
     await overlay('caption', 'Scrolling');
+    const here = await still();
+    // A real wheel at the middle of the window (Chrome) may land in another site's frame there, as
+    // wheel without a ref (0.14.0).
+    const at = await driver.middle(tab.id);
+    const intoFrame = at && frameRefusal(await driver.frameAt(tab.id, null, at, 'wheel'), here.url, rules.sites, 'wheel', rules.blocked);
+    if (intoFrame) throw failure(intoFrame);
     await overlay('expect', 600);
     await still();
     const scrollY = await driver.scroll(tab.id, args.dy || 600);

@@ -20,12 +20,17 @@
     .outline{position:fixed;border:2px solid var(--accent);border-radius:4px;transition:all .2s;pointer-events:none;display:none}
     .bar{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);max-width:min(92vw,560px);display:flex;gap:10px;align-items:center;
       padding:8px 12px;border-radius:12px;background:var(--bar);color:var(--ink);font:13px/1.35 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35);pointer-events:none}
-    .bar.user{pointer-events:auto}
+    .bar button{pointer-events:auto}
+    .bar.top{top:16px;bottom:auto}
     .dot{width:22px;height:22px;border-radius:50%;background:var(--accent);color:var(--on-accent);flex:none;display:grid;place-items:center;font-weight:600;font-size:12px}
     .bar.user .dot{box-shadow:0 0 0 2px var(--bar),0 0 0 4px #3fb950}
     .text{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-    button{font:inherit;border:1px solid var(--accent);background:transparent;color:inherit;border-radius:8px;padding:4px 10px;cursor:pointer;flex:none}
+    button{font:inherit;border:1px solid var(--accent);background:transparent;color:inherit;border-radius:8px;padding:4px 10px;cursor:pointer;flex:none;
+      -webkit-tap-highlight-color:transparent}
     button:hover{background:var(--accent);color:var(--on-accent)}
+    button:active{transform:scale(.97)}
+    button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+    @media (max-width:480px),(pointer:coarse){.bar{bottom:8px;gap:8px;padding:6px 8px}.bar.top{top:8px;bottom:auto}button{min-height:44px;padding:0 12px}}
     [hidden]{display:none!important}
     .mask{position:fixed;background:#8a8a8a;pointer-events:auto}
     .shot{visibility:hidden!important}
@@ -33,20 +38,27 @@
   <svg class="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.5-7.5L20 11z" style="fill:var(--accent)" stroke="#fff" stroke-width="1.5"/></svg>
   <div class="outline"></div>
   <div class="masks"></div>
-  <div class="bar"><span class="dot">W</span><span class="text">WebAgent is ready</span><button type="button" hidden>Hand back to agent</button></div>`;
+  <div class="bar"><span class="dot">W</span><span class="text">WebAgent is ready</span><button type="button" class="take" title="Stop the agent and use this page yourself">Take over</button><button type="button" class="back" hidden>Hand back to agent</button></div>`;
   const cursor = root.querySelector('.cursor'), outline = root.querySelector('.outline');
-  const bar = root.querySelector('.bar'), text = root.querySelector('.text'), handBack = root.querySelector('button');
+  const bar = root.querySelector('.bar'), text = root.querySelector('.text'), handBack = root.querySelector('.back');
+  const take = root.querySelector('.take');
   // The agent's own input arrives as trusted events too; it announces each one first.
-  let agentUntil = 0, userControl = false, agentName = 'WebAgent';
+  // Each announcement is a window [from, until] (0.14.0): the person's input from before a later
+  // announcement stays the person's, as guard.js agentWindow judges a frame's report.
+  let windows = [], userControl = false, agentName = 'WebAgent';
   const notify = message => { try { window.__webagentUser?.(message); } catch {} };
   const setUser = on => {
     userControl = on;
     bar.classList.toggle('user', on);
     handBack.hidden = !on;
+    take.hidden = on;
     text.textContent = on ? `You have control. ${agentName} waits.` : `${agentName} is working here`;
   };
+  // Judged by when the input happened, not when the page got round to it (0.14.0, as guard.js's
+  // frame watch): a busy page handles the agent's announced input after the window.
   const takeOver = event => {
-    if (!event.isTrusted || userControl || Date.now() < agentUntil) return;
+    const at = Date.now() - (performance.now() - event.timeStamp);
+    if (!event.isTrusted || userControl || windows.some(([from, until]) => at >= from - 5 && at <= until)) return;
     if (event.composedPath().includes(host)) return;
     setUser(true);
     notify('took-over');
@@ -57,6 +69,12 @@
   handBack.addEventListener('click', event => {
     handBack.blur();
     if (event.isTrusted) { setUser(false); notify('resume'); }
+  });
+  // Take over (0.14.0): works whatever the page holds, a frame that fills it included, where the
+  // person's own clicks may not be noticed. Only the person's own click counts.
+  take.addEventListener('click', event => {
+    take.blur();
+    if (event.isTrusted && !userControl) { setUser(true); notify('took-over'); }
   });
   // ---- Screenshot cover (mask, masked, unmask below) ----
   const layer = root.querySelector('.masks');
@@ -71,7 +89,9 @@
   const mayShow = (where, allowed) => {
     if (!/^https?:$/.test(where.protocol)) return where.href === 'about:blank' || where.href === 'about:srcdoc' ? 'inherit' : false;
     const name = where.hostname.toLowerCase().replace(/\.$/, ''), last = name.split('.').at(-1);
-    if (allowed.blocked.some(app => app && (related(name, app) || related(app, name)))) return false;
+    // `=host` entries are the agent's blocked sites (guard.js BLOCKED_MARK): the host and its subdomains only.
+    if (allowed.blocked.some(app => app && (app.startsWith('=') ? related(name, app.slice(1))
+      : related(name, app) || related(app, name)))) return false;
     if (name.includes(':') || /^(\d|0x)/.test(last)) return false;
     return allowed.sites.some(site => related(name, site));
   };
@@ -178,7 +198,10 @@
   const start = () => { attach(); new MutationObserver(attach).observe(document.documentElement, {childList: true}); };
   if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start, {once: true});
   window.__webagentOverlay = {
-    expect(ms = 800) { agentUntil = Date.now() + ms; },
+    expect(ms = 800) {
+      const now = Date.now();
+      windows = [...windows.filter(([, until]) => until > now - 10000), [now, now + ms]].slice(-20);
+    },
     move(x, y) { cursor.style.transform = `translate(${x - 3}px,${y - 2}px)`; },
     ripple(x, y) {
       const ring = document.createElement('div'); ring.className = 'ripple';
@@ -199,6 +222,24 @@
       }
       if (userControl) setUser(true);
       else if (text.textContent.startsWith('WebAgent is')) text.textContent = `${agentName} is working here`;
+    },
+    // Makes way for the agent (0.14.0): when `rect` (the control about to be aimed at, or the point
+    // of the input about to be sent) would lie under the bar, the bar moves to the other edge of the
+    // window. Where it would be under it there too (a control as tall as the window), it stays, and
+    // aim() names the bar as what covers the control. Its buttons are never switched off, so the
+    // person's click on them is never passed to the page.
+    clear(rect) {
+      if (!rect || userControl) return false;
+      const pad = 8;
+      const under = () => {
+        const b = bar.getBoundingClientRect();
+        return rect.x < b.right + pad && rect.x + (rect.width || 0) > b.left - pad
+          && rect.y < b.bottom + pad && rect.y + (rect.height || 0) > b.top - pad;
+      };
+      if (!under()) return false;
+      bar.classList.toggle('top');
+      if (under()) { bar.classList.toggle('top'); return false; }
+      return true;
     },
     caption(message) { if (!userControl) text.textContent = message; },
     user(on) { setUser(on); },
