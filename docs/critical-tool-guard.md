@@ -135,10 +135,12 @@ asked for this action and which of their messages did
   kept off the pending call, which reaches the person chatting whole, and off the ledger.
   **Time:** the call waits for both answers, so while nothing depends on it yet the money question
   can add time up to its own limit (`guard.model_seconds` per model, `guard.total_seconds` in
-  all); the log line records how long it took. **Planned (not in force):** when the person asking
-  is not the agent's owner or an operator and the settled answer is `business_pays`, the call is
-  refused before any approval card, telling the agent to pass it to staff; every other answer goes
-  to the normal guard. It waits for a retest on new cases and the user's yes (2026-12-28). An
+  all); the log line records how long it took. **Not built, record only:** a refusal when the
+  person asking is not the agent's owner or an operator and the settled answer is `business_pays`
+  (the call refused before any approval card, telling the agent to pass it to staff; every other
+  answer to the normal guard) was agreed on condition of a retest on new cases. Two retests on
+  2026-12-28 failed their marks (customers' own codes answered `business_pays`, under 95% of
+  business cases caught), so the answer stays record only until the user asks again. An
   administrator's `POST /admin/guard/probe` with `question: "money"` asks it of one model, for the
   benchmark (`messages` is still required and may be an empty list). Calls an automation's own
   approval covers, and outside agents' calls, are not asked yet.
