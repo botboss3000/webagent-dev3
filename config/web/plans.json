@@ -1,0 +1,30 @@
+{
+  "_instructions": "What the Plans page and the landing page's pricing say about each plan. The limits are not here: both pages read them from the account levels in config/access/policy.json (GET /api/v3/plans), so a changed limit changes both. price is dollars a month; a plan that can also be billed yearly adds year (dollars a month) and yearly (the words on its switch). models_cents is the model use included a month, in cents. Keep both equal to what the billing service sells. badge sits in the card's corner. people holds the slider: its stops, where it starts, and the words shown past the largest plan. A level with no entry under plans is not shown. credit holds the top-ups the billing service is set up to sell: amounts in dollars, start is the one picked first. What is only proposed (Pro) is in plans-mock.json.",
+  "title": "Plans that grow with you.",
+  "people": {
+    "question": "How many people will chat each month?",
+    "stops": [20, 100, 500, 2000, 5000],
+    "start": 1,
+    "beyond": "Talk to us"
+  },
+  "plans": {
+    "free": {
+      "for": "Build an agent and try it on your site.",
+      "price": { "month": 0 },
+      "models_cents": 0
+    },
+    "plus": {
+      "for": "For a site with steady visitors and daily work.",
+      "price": { "month": 20 },
+      "models_cents": 1500,
+      "badge": "Most popular"
+    }
+  },
+  "credit": {
+    "title": "Top up any plan.",
+    "lead": "Credit pays for model use past what your plan includes. Add $5, $20 or another amount up to $500. It doesn't expire.",
+    "models": "Used first, before any credit. Models you connect with your own key use neither.",
+    "amounts": [5, 20],
+    "start": 1
+  }
+}

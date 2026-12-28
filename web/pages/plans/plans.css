@@ -1,0 +1,12 @@
+/* Plans: the heading on its silk lines, then the shared plan cards (components/plan-cards). */
+.plans-page { container: plans-page / inline-size; padding-bottom: 24px; }
+.plans-head { --silk-bleed: var(--page-pad-x); margin-bottom: 34px; padding-bottom: 14px; }
+.plans-words, .plans-body, .plans-status { width: 100%; max-width: 1120px; margin-inline: auto; }
+.plans-words { display: grid; grid-template-columns: minmax(0, 1fr) 124px; align-items: end; column-gap: 20px; min-height: 104px; }
+.plans-title { margin: 0; font: 400 clamp(33px, 4.4cqi, 46px)/1.05 'Instrument Serif', Georgia, serif; letter-spacing: -0.01em; text-wrap: balance; }
+.plans-spot { align-self: stretch; }
+.plans-status { margin-top: 14px; font-size: 13px; color: var(--fg-2); }
+.plans-status:empty { display: none; }
+@container plans-page (max-width: 760px) {
+  .plans-words { grid-template-columns: minmax(0, 1fr) 104px; column-gap: 10px; }
+}

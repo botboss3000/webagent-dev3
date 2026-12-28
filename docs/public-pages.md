@@ -14,9 +14,10 @@ tags to each as it sends it. Code: `crates/modules/webapp/src/pages.rs` (`routes
 
 ## Landing page
 
-`web/landing/` holds the page as eleven files. The scripts are files of their own because
+`web/landing/` holds the page as eleven files, and Pricing and the silk lines come from
+`web/components/`. The scripts are files of their own because
 the app's Content Security Policy (`script-src 'self'`, set in `src/api/mod.rs`) blocks
-inline scripts, and they load in this order:
+inline scripts, and they run in this order:
 
 | File | Holds |
 | --- | --- |
@@ -24,8 +25,8 @@ inline scripts, and they load in this order:
 | `lighter.js` | Starts the page simple and wakes it up in steps while the device keeps up; the other scripts read the step through `window.WebAgentMotion` |
 | `landing.js` | The demos and their wheel, sample dates, header links, jumps between sections, the scroll rail, the Down and Up keys |
 | `hero.js` | The street at the top of the page, its drawing tools and the first three businesses |
-| `thread.js` | The silk strips under the headings of the lower sections |
-| `motion.js` | The interactive pieces in Safety, How it works, FAQ and Pricing |
+| `motion.js` | The interactive pieces in Safety, How it works and FAQ |
+| `pricing.js` | A module: the silk lines under the headings of the lower sections, and Pricing with the app's own plan cards (`docs/plans-page.md`) |
 | `streets.js` | The other nine businesses of the street; loads with `defer` and uses the tools `hero.js` shares in `window.WebAgentStreet`, so the first view never waits for it |
 | `app-ahead.js` | Fetches the app's files in the background, so Proceed to app opens from the browser's cache |
 | `guard-cards.js`, `guard-cards.css` | The app's real approval card, from sample data (below); loaded the first time a card shows |
@@ -103,9 +104,10 @@ header links Demos, Safety, FAQ and Pricing.
   once only the strip behind the menu bar is left of it.
 
 The demo chats, the role switches and each demo's minimize button and launcher are
-scripted previews: nothing on the page calls the app API or sends data, including what a
-visitor types in the street or the FAQ box. The header's Proceed to app button (and the
-pricing buttons) point to `/app`; the page has no footer and no early-access form.
+scripted previews: nothing on the page sends data, including what a visitor types in the
+street or the FAQ box. The one app address it reads is the public `GET /api/v3/plans`, for the
+limits in Pricing; if that fails, Pricing links to the app's Plans page instead. The header's Proceed to app button and
+Free's Start free point to `/app`, and the paid plans' See plan details to the Plans page (`/app#/plans`); the page has no footer and no early-access form.
 **Approval cards.** Where the page shows an approval, it shows the app's own card: `buildApprovalCard` in
 `web/chat/core/approval-card.js` builds it, the same function the chat's composer panel
 (`chat-action-panel.js`) uses, fed here by sample approval data, so its markup and words are the app's.

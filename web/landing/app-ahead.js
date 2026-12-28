@@ -55,7 +55,7 @@ async function begin() {
 }
 /* someone about to press the button does not wait for the pause below */
 for (const kind of ['pointerover', 'focusin', 'touchstart']) {
-  document.addEventListener(kind, event => { if (event.target.closest?.('a[href="/app"]')) begin(); }, {passive: true});
+  document.addEventListener(kind, event => { if (event.target.closest?.('a[href^="/app"]')) begin(); }, {passive: true});
 }
 /* a visitor who saves data, or is on a very slow line, gets the app only when they ask for it */
 const line = navigator.connection;

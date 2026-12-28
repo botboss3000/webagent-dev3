@@ -11,6 +11,7 @@ pub mod guest_rules;
 pub mod message_counts;
 pub mod owner_dashboard;
 pub mod phase3_api;
+pub mod plans;
 pub mod registration;
 pub mod request_limits;
 

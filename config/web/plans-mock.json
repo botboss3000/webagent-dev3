@@ -1,0 +1,31 @@
+{
+  "_instructions": "MOCK DATA, not a feature. The Pro plan as proposed in the design: nothing here is enforced, sold or read by the server, and its button only says so. Whoever builds it replaces it with real data and deletes this file; docs/plans-page.md says what it needs. plan is a level as GET /api/v3/plans would answer it (limits) with its words as in plans.json; it steps aside once the server answers a level with its id. Without this file the pages show only what the server has.",
+  "plan": {
+    "id": "pro",
+    "name": "Pro",
+    "mark": "Proposed",
+    "for": "Several locations or brands, with busy agents.",
+    "price": { "month": 199, "year": 166 },
+    "yearly": "2 months free",
+    "models_cents": 6000,
+    "limits": {
+      "agents": 30,
+      "storage_mb": 102400,
+      "sessions": 1000,
+      "daily_turns": null,
+      "automations": 200,
+      "code_hosts": true,
+      "agent_users": 5000,
+      "agent_users_at_once": 20,
+      "visitor_daily_turns": 300,
+      "new_guests_per_agent_per_day": 1000,
+      "guest_retention_days": 730,
+      "widgets": "yes",
+      "widget_trial_days": null,
+      "runs_at_once": 25,
+      "run_seconds": 43200,
+      "run_steps": 2000,
+      "compute_seconds_per_day": 72000
+    }
+  }
+}

@@ -385,7 +385,10 @@ function renderNav() {
 
   host.append(navGroup('Wiki', [{ iconName: 'book', label: 'Wiki', href: '#/wiki' }]));
 
-  host.append(navGroup('Account', [{ iconName: 'bell', label: 'Notifications', href: '#/notifications' }]));
+  host.append(navGroup('Account', [
+    { iconName: 'tag', label: 'Plans', href: '#/plans' },
+    { iconName: 'bell', label: 'Notifications', href: '#/notifications' },
+  ]));
 
   markActive();
 }
@@ -428,6 +431,7 @@ async function resolvePage(route) {
   if (route.startsWith('/chat')) return loadPage('../pages/chat/page.js', 'chat');
   if (route.startsWith('/wiki')) return loadPage('../pages/wiki/page.js', 'wiki');
   if (route.startsWith('/account')) return loadPage('../pages/account/page.js', 'account');
+  if (route.startsWith('/plans')) return loadPage('../pages/plans/page.js', 'plans');
   if (route.startsWith('/notifications')) return loadPage('../pages/notifications/page.js', 'notifications');
   if (route.startsWith('/session-metrics')) return loadPage('../pages/session-metrics/page.js', 'session-metrics');
   // #433: Automations is a module page (abilities/Core/automation/service/page.json), served by the module asset
@@ -1151,9 +1155,9 @@ async function boot() {
   await chatColumn;
   // On a phone the sign-in form sits in the sidebar drawer, so a signed-out visitor starts
   // with it open. Drawing the first page closes the drawer, so this comes after it. A link to a chat
-  // shows the chat instead, unless the form says why this browser was signed out.
-  const chatLink = state.route.startsWith('/chat') || new URL(window.location.href).searchParams.has('session_id');
-  if (signedOut && (!chatLink || window.__webagentSignedOutReason) && !window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
+  // or to Plans (the landing page's pricing) shows that instead, unless the form says why this browser was signed out.
+  const pageLink = /^\/(chat|plans)/.test(state.route) || new URL(window.location.href).searchParams.has('session_id');
+  if (signedOut && (!pageLink || window.__webagentSignedOutReason) && !window.matchMedia('(min-width: 901px)').matches && !document.body.classList.contains('menu-open')) {
     document.dispatchEvent(new CustomEvent('shell:sidebar'));
   }
   // The first page has drawn: lift the boot curtain (web/boot/boot.js).

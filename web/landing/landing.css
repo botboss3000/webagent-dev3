@@ -475,35 +475,11 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 /* ===== pricing ===== */
 .price{background:linear-gradient(180deg,#f4f8ff 0%,#fff 18%,#fff 72%,var(--sky) 100%);position:relative;overflow:clip}
 .price::before{content:"";position:absolute;left:50%;top:58%;width:2400px;height:2400px;margin-left:-1200px;border-radius:50%;background:radial-gradient(closest-side,#f3f8ff 92%,transparent 100%);border:1.5px solid rgba(47,91,255,.1);pointer-events:none}
-.bill{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.9fr);background:#f1f5ff;border-radius:999px;padding:3px;gap:2px;margin-top:12px}
-.bill button{border:0;background:transparent;border-radius:999px;min-height:36px;padding:0 8px;font-weight:600;font-size:13.5px;color:var(--soft);display:flex;align-items:center;justify-content:center;gap:6px;white-space:nowrap;transition:background .25s,color .25s}
-.bill button[aria-pressed=true]{background:#fff;color:var(--ink);box-shadow:0 6px 16px -10px rgba(20,30,60,.45)}
-.bill em{font-style:normal;font-size:11px;font-weight:700;color:#1d6b3e;background:#e3f6ea;border-radius:999px;padding:2px 7px}
-.est{margin-top:26px;display:flex;align-items:center;gap:12px 18px;flex-wrap:wrap;background:#fff;border-radius:18px;padding:14px 20px;box-shadow:0 0 0 1px var(--line)}
-.est label{font-weight:600}
-.est input{flex:1 1 200px;accent-color:var(--brand);min-height:32px}
-.est output{font-weight:700;min-width:118px;font-variant-numeric:tabular-nums}
-.est #conv-r{color:var(--brand);font-weight:600;white-space:nowrap;min-width:9.4em}
-.plans{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(14px,2vw,24px);margin-top:26px;align-items:stretch}
-.plan{background:#fff;border-radius:26px;padding:clamp(22px,2.4vw,30px);box-shadow:0 0 0 1px var(--line);display:flex;flex-direction:column;position:relative;transition:transform .4s cubic-bezier(.2,.8,.2,1),box-shadow .4s}
-.plan.pop{background:linear-gradient(180deg,#eef4ff,#fff 55%)}
-/* the plan that fits gets a ring drawn inside its edge and a tag in a spot kept for it, so nothing moves */
-.plan.fit{box-shadow:0 0 0 1px var(--brand),inset 0 0 0 1px var(--brand),0 22px 44px -34px rgba(47,91,255,.55)}
-.phd{display:flex;align-items:center;justify-content:space-between;gap:10px}
-.ptag{display:grid;justify-items:end;align-items:center;min-height:27px;flex:none}.ptag>*{grid-area:1/1;transition:opacity .3s,visibility .3s}
-.fitb{font:600 12px Inter,sans-serif;background:var(--brand);color:#fff;padding:6px 11px;border-radius:999px;white-space:nowrap;opacity:0;visibility:hidden}
-.plan.fit .fitb{opacity:1;visibility:visible}.plan.fit .popb{opacity:0;visibility:hidden}
-.plan h3{font:400 32px/1 "Instrument Serif",Georgia,serif;margin:0}
-.popb{white-space:nowrap;font:600 12px Inter,sans-serif;color:var(--brand);background:#fff;border-radius:999px;padding:5px 10px;box-shadow:0 0 0 1px rgba(47,91,255,.25)}
-.plan .for{color:var(--soft);font-size:14.5px;margin:8px 0 18px}
-.amt{display:flex;align-items:baseline;gap:6px}
-.amt b{font:600 46px/1 Inter,sans-serif;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
-.amt span{color:var(--soft);font-size:14px;white-space:nowrap}
-.plan ul{list-style:none;padding:0;margin:20px 0 26px;display:grid;gap:10px;font-size:15px;flex:1;align-content:start}
-.plan li{display:flex;gap:9px;align-items:flex-start}
-.plan li svg.i{color:var(--brand);margin-top:2px}
-.plan .btn{justify-content:center}
-@media (max-width:860px){.plans{grid-template-columns:minmax(0,1fr);max-width:480px}}
+/* the plan cards are the app's own (components/plan-cards), here in this page's colours */
+#plans{--bg-elev:#fff;--fg-1:var(--ink);--fg-2:var(--soft);--fg-3:var(--soft);--accent:var(--brand);--on-accent:#fff;--border:var(--line);--border-soft:var(--line);--border-strong:rgba(18,26,51,.3);--border-width:1px;--bg-tint:#eef4ff;--success:#1d6b3e;--success-soft:#e3f6ea;--shadow-rgb:20,30,60;--radius-scale:1;--r-pill:999px;margin-top:clamp(20px,2vw,28px)}
+#plans>p{margin:0;color:var(--soft)}
+.plan-button{justify-content:center}
+.plan-button:not(.btn-primary){background:var(--bg-elev);color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
 
 /* ===== faq ===== */
 .faq{padding-top:clamp(50px,7vw,100px);padding-bottom:clamp(50px,7vw,90px);background:linear-gradient(180deg,#fff,#f4f8ff)}
@@ -875,21 +851,17 @@ footer.foot nav a:hover{background:rgba(255,255,255,.08)}
 .dial .lab.on{background:var(--srf2);box-shadow:0 8px 20px -10px rgba(0,0,0,.7)}
 .steps{background:linear-gradient(180deg,#0e1530,var(--bg))}
 .st .ic,.pl .ic{background:var(--srf2);color:var(--brt);box-shadow:0 10px 30px -14px rgba(47,91,255,.7)}
-.st .more,.qa a,.est #conv-r,.plan li svg.i,.sf-q button[aria-selected=true] small{color:var(--brt)}
+.st .more,.qa a,.sf-q button[aria-selected=true] small{color:var(--brt)}
 .join{background:#16204a;color:#fff;box-shadow:0 0 0 1px rgba(255,255,255,.08)}
 .join input{background:#0b1020;color:var(--ink);box-shadow:inset 0 0 0 1.5px var(--line)}
 .safe{background:linear-gradient(180deg,var(--bg),#0e1530)}
-.sf-q button,.sf-flow,.est,.plan,.popb,.qa summary i{background:var(--srf)}
+.sf-q button,.sf-flow,.qa summary i{background:var(--srf)}
 .sf-flow{box-shadow:0 40px 80px -50px rgba(0,0,0,.8),0 0 0 1px var(--line)}
 .sf-flow li::before{background:repeating-linear-gradient(rgba(255,255,255,.16) 0 4px,transparent 4px 8px)}
 .sf-flow li.res>div{background:var(--srf2)}
 .price{background:linear-gradient(180deg,#0e1530 0%,var(--bg) 18%,var(--bg) 72%,var(--sky) 100%)}
 .price::before{background:radial-gradient(closest-side,#0e1530 92%,transparent 100%);border-color:rgba(142,166,255,.12)}
-.bill{background:#151e3d}
-.bill button[aria-pressed=true]{background:#26305a;color:var(--ink);box-shadow:none}
-.bill em{background:#173526;color:#8fe0b0}
-.plan.pop{background:linear-gradient(180deg,#1a2550,var(--srf) 55%)}
-.popb{color:var(--brt);box-shadow:0 0 0 1px rgba(142,166,255,.35)}
+#plans{--bg-elev:var(--srf);--accent:var(--brt);--on-accent:#0b1020;--border-strong:rgba(232,236,248,.3);--bg-tint:var(--srf2);--success:#8fe0b0;--success-soft:#173526;--shadow-rgb:0,0,0;--chat-bubbles:#1e284e,#212c56,#1d304a,#2a2848}
 .faq{background:linear-gradient(180deg,var(--bg),#0e1530)}
 .rail .tr{background:rgba(255,255,255,.2)}
 .rail .th{background:var(--srf2)}
@@ -1589,7 +1561,7 @@ body.rm .step{display:none}
 }
 
 /* =====================================================================================
- * Motion: the street in the hero (hero.js), the silk thread strips (thread.js), setup scenes, pricing bubbles,
+ * Motion: the street in the hero (hero.js), the silk lines under the headings (components/silk-lines), setup scenes,
  * the question box and the closing threads. Behaviour is in motion.js.
  * ===================================================================================== */
 
@@ -1812,8 +1784,7 @@ body.rm .step{display:none}
 /* the silk carries on through each section: it runs just under the heading, and the one thing it draws
  * there has a space of its own, between the heading and the text. The sections are kept low enough to be seen whole on a laptop */
 .hdr{position:relative;z-index:0;padding-bottom:clamp(14px,1.4vw,20px)}
-.seam{position:absolute;z-index:-1;left:calc(50% - 50vw);bottom:-36px;width:100vw;height:176px;pointer-events:none}
-.seam canvas{display:block;width:100%;height:100%}
+.hdr{--silk-bleed:calc(50vw - 50%)}
 
 /* words and blocks arriving */
 .wd{display:inline-block}
@@ -1876,14 +1847,6 @@ body.rm .step{display:none}
 .puck{position:absolute;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;border:4px solid #fff;box-shadow:0 6px 18px -4px rgba(20,30,70,.6);pointer-events:none}
 @media (max-width:860px){.row{grid-template-columns:minmax(0,1fr);gap:40px}.st p{max-width:none}.vg{max-width:520px}}
 
-/* pricing */
-#pool{position:absolute;inset:0;z-index:-1;border-radius:inherit;overflow:hidden;pointer-events:none}
-#pool canvas{display:block;width:100%;height:100%}
-/* the chats float behind the card's words, pale enough to read through */
-.price .est{position:relative;isolation:isolate;margin-top:clamp(20px,2vw,28px);padding-top:18px;padding-bottom:18px}
-.plan{transform:perspective(1100px) rotateX(var(--rx,0deg)) rotateY(var(--ry,0deg))}
-.plan::before{content:"";position:absolute;inset:0;border-radius:inherit;pointer-events:none;opacity:0;transition:opacity .4s;background:radial-gradient(340px circle at var(--gx,50%) var(--gy,0%),color-mix(in srgb,var(--brand) 15%,transparent),transparent 70%)}
-.plan:hover::before{opacity:1}
 
 /* questions */
 .fq-ask{display:grid;grid-template-columns:72px minmax(0,1fr) auto;align-items:center;margin-top:22px;border-radius:999px;background:var(--bg);box-shadow:0 0 0 1.5px var(--line),0 24px 50px -36px rgba(30,60,140,.7);padding:4px 8px 4px 0;transition:box-shadow .3s}
@@ -1931,7 +1894,7 @@ body.rm .step{display:none}
 .sf,.row{margin-top:clamp(20px,2vw,28px)}
 .faq .hdr{grid-column:1/3}
 .faq .wrap{row-gap:clamp(20px,2vw,28px)}
-@media (max-width:860px){.seam{left:calc(max(5vw,16px)*-1)}.fq-ask{margin-top:0}.faq .hdr{grid-column:auto}.row{gap:30px}.pl-h{margin-top:28px}}
+@media (max-width:860px){.fq-ask{margin-top:0}.faq .hdr{grid-column:auto}.row{gap:30px}.pl-h{margin-top:28px}}
 @media (min-width:1000px){
   .sf-q{gap:7px}.sf-q button{padding:8px 16px 9px;border-radius:16px;font-size:20px}.sf-q button small{margin-bottom:2px}
   .sf-l{gap:10px}
@@ -1939,25 +1902,17 @@ body.rm .step{display:none}
   .pl-h{margin-top:14px}.safe .pl{margin-top:8px}
   .plb{grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px 11px}.plb .ic{width:36px;height:36px;border-radius:12px}.plb b{margin:0;font-size:15.5px;line-height:1.25}.plb .x{grid-column:1/-1;font-size:14px;align-self:start}
   .vg{height:clamp(196px,calc(100vh - 450px),256px);margin-bottom:16px}.st h3{margin-top:0}
-  .price .est{padding:clamp(12px,calc(50vh - 372px),30px) 24px}.plans{margin-top:20px}
-  .plan{padding:20px 26px 22px}.plan .for{margin:6px 0 10px}.amt b{font-size:40px}.bill{margin-top:9px}.plan ul{margin:12px 0 14px;gap:5px;font-size:14.5px}
   .fq-ask{margin-top:4px}.qa summary{padding:12px 0;font-size:17px}.qa details p{margin-bottom:16px;font-size:15.5px}
 }
-@media (min-width:1000px) and (max-height:760px){.price .est{margin-top:14px}.plans{margin-top:18px}}
 @media (max-width:860px){
   .hdz{grid-template-columns:minmax(0,1fr) 104px;column-gap:10px;row-gap:12px}
-  .hdz>:first-child{grid-column:1/3}.steps .hdz>:first-child{grid-column:1}
-  .hdz>:last-child:not(.sp){grid-column:1;grid-row:2}.hdz .sp{grid-column:2;grid-row:2;min-height:88px}.steps .hdz .sp{grid-row:1}
+  .hdz>:first-child{grid-column:1/3}:is(.steps,.price) .hdz>:first-child{grid-column:1}
+  .hdz>:last-child:not(.sp){grid-column:1;grid-row:2}.hdz .sp{grid-column:2;grid-row:2;min-height:88px}:is(.steps,.price) .hdz .sp{grid-row:1}
   .hdz p{font-size:15.5px;line-height:1.5}
-  /* the slider card keeps one height: the count and the plan always share the last row */
-  .est{gap:6px 10px}.est label,.est input{flex:1 1 100%}.est label{white-space:nowrap}.est output{min-width:0;margin-right:auto}.est #conv-r{min-width:0}
 }
 /* the scroll rail ends above the edge of the screen, and what's left of the line shows below the handle */
 .rail{bottom:calc(clamp(76px,11vh,110px) + env(safe-area-inset-bottom))}.rail .tr{background:rgba(18,26,51,.24)}
 @media (prefers-color-scheme:dark){.rail .tr{background:rgba(255,255,255,.3)}}
-@media (min-width:861px){.est{flex-wrap:nowrap}.est label,.est output{white-space:nowrap}.est output{min-width:7.6em}.est input{min-width:0}}
-@media (min-width:861px) and (max-width:1120px){.plan{padding-left:18px;padding-right:18px}.amt span{font-size:12.5px}.bill button{font-size:12.5px;gap:4px;padding:0 5px}.bill em{font-size:10px;padding:2px 5px}.popb,.fitb{font-size:11px;padding-left:8px;padding-right:8px}}
-@media (max-width:345px){.est label,.est output,.est #conv-r{font-size:14.5px}.amt span{font-size:12.5px}.bill button{font-size:12.5px;gap:4px;padding:0 5px}.bill em{font-size:10px;padding:2px 5px}}
 
 /* ===== on a computer each lower section is exactly one screen: its content sits in the middle of a
  * large monitor, and the silk at the foot of the page lies behind Pricing instead of adding length ===== */
@@ -1968,6 +1923,8 @@ body.rm .step{display:none}
 }
 /* a short laptop screen: closer spacing, so a whole section still fits */
 @media (min-width:1000px) and (max-height:820px){
+  #plans{margin-top:12px}#plans .plan-cards{gap:12px}.plan-ask{padding:10px 22px}.plan-card{padding:13px 22px 15px}.plan-for{margin:3px 0 7px}
+  .plan-bill{margin-top:7px}.plan-lines{margin:11px 0 12px;gap:5px}.plan-more{margin-bottom:10px;padding-block:6px}
   .sf,.row{margin-top:12px}.pl-h{margin-top:8px}.safe .pl{margin-top:4px}
   .sf-flow{padding:16px 24px}.sf-flow .q{margin-bottom:10px}.sf-q button{padding:6px 16px 7px}
 }

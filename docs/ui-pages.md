@@ -16,7 +16,7 @@ pages do not need to be read to learn these conventions.
 
 The shell's hash router (`resolvePage` in `web/shell/shell.js`) names each page's module:
 `#/agents/new`, `#/agents/<id>/<page>`, `#/sessions`, `#/chat`, `#/wiki`, `#/account`,
-`#/notifications` and `#/session-metrics` load the matching `web/pages/<id>/page.js`;
+`#/notifications`, `#/plans` and `#/session-metrics` load the matching `web/pages/<id>/page.js`;
 `#/automations` loads the automation module's `page.js` from its asset route
 `/api/v3/modules/automation/assets/`; `#/admin/<id>` loads `web/admin/pages/<id>/page.js` for administrators and a "missing page" view
 for anyone else; any other route opens All sessions. `#/join/<token>`, a link to a shared chat, is not one of

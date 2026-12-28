@@ -4,7 +4,7 @@
  *   3  passers-by, birds and butterflies arrive, and the neighbouring slides and shadows show
  * It times the gaps between frames. Smooth for a moment: one step up. Slow: one step down, and no further tries. Chats,
  * buttons and links work the same at every step. Nothing is sent anywhere; the step a device ended on is kept in this
- * browser for a week. hero.js, thread.js, motion.js and landing.js read it through window.WebAgentMotion. */
+ * browser for a week. hero.js, motion.js, landing.js and pricing.js read it through window.WebAgentMotion. */
 (() => {
 'use strict';
 const KEY = 'webagent-landing-step', KEEP = 7 * 864e5, WINDOW = 700, WATCH = 9000, TOP = 3;

@@ -5,12 +5,17 @@ import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { ANSWERS } from '../components/plan-cards/plan-fixture.mjs';
 
 export const WEB = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+let plansDown = false;
+/** Makes the public plans fail (true) or answer again (false). */
+export const setPlansDown = (down) => { plansDown = down; };
 const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 export const server = createServer(async (request, response) => {
   const { pathname } = new URL(request.url, 'http://127.0.0.1');
+  if (ANSWERS[pathname] && !(plansDown && pathname === '/api/v3/plans')) { response.writeHead(200, { 'content-type': 'application/json' }); response.end(JSON.stringify(ANSWERS[pathname])); return; }
   try {
     const file = path.resolve(WEB, '..', '.' + ({ '/': '/web/landing/landing.html', '/app': '/web/index.html' }[pathname] || pathname));
     if (!file.startsWith(WEB + path.sep)) throw Error('outside');
@@ -28,6 +33,7 @@ export async function open(width, height, context) {
   page.failed = [];
   page.on('pageerror', (error) => page.failed.push(String(error)));
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
+  await page.waitForSelector('#plans .plan-card, #plans a');
   // Names what fills the screen; two names joined by + mean that two views show at once.
   await page.evaluate(() => {
     window.viewNow = () => {

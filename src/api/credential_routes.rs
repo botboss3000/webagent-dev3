@@ -499,6 +499,7 @@ pub(crate) const ROUTES: &[Route] = &[
     read("/api/v3/notices"),
     none("/api/v3/notices/read"),
     public("/api/v3/pages/catalog"),
+    public("/api/v3/plans"),
     none("/api/v3/provider/login"),
     none("/api/v3/provider/logout"),
     // Browser notifications on a person's own devices (webagent-push). The stop route needs no

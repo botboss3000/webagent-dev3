@@ -1,10 +1,12 @@
 // The landing page moves one whole view for each press of Down or Up, and on a computer every
-// section below the demos fills the screen exactly, with nothing left to scroll after Pricing.
+// section below the demos fills the screen exactly, with nothing left to scroll after Pricing. Pricing shows the
+// app's own plan cards.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { WEB, browser, open, server } from './landing.fixture.mjs';
+import { CONTENT, LEVELS } from '../components/plan-cards/plan-fixture.mjs';
+import { WEB, browser, open, server, setPlansDown } from './landing.fixture.mjs';
 
 const VIEWS = ['street',
   ...['Musician', 'Restaurant', 'Vet clinic', 'Apartments', 'Local shop', 'Hair salon', 'Admin'].flatMap((name) => [name, `${name}, minimized`]),
@@ -88,7 +90,7 @@ test('The app is fetched ahead in the background, without running it', { timeout
     assert.ok(asked.includes(path), `${path} is fetched`);
   }
   assert.equal(asked.filter((path) => path === '/web/shell/shell.js').length, 1, 'each file once');
-  assert.deepEqual(asked.filter((path) => path.startsWith('/api/')), [], 'the app does not run');
+  assert.deepEqual(asked.filter((path) => path.startsWith('/api/')), ['/api/v3/plans'], 'the app does not run, and Pricing only reads the public plans');
   assert.deepEqual(failed.filter((path) => path.startsWith('/web/')), [], 'every named file exists');
   await page.close();
 });
@@ -106,11 +108,11 @@ test('A visitor who saves data is not sent the app until they ask', { timeout: 3
 test('The keys keep their own job in a text box and on a slider', { timeout: 30000 }, async () => {
   const page = await open(1440, 900);
   await page.evaluate(() => document.querySelector('#pricing').scrollIntoView({ behavior: 'instant' }));
-  const slider = page.locator('#conv');
+  const slider = page.locator('#plans input[type=range]');
   await slider.focus();
-  const before = await page.evaluate(() => [scrollY, +document.querySelector('#conv').value]);
+  const before = await page.evaluate(() => [scrollY, +document.querySelector('#plans input[type=range]').value]);
   await page.keyboard.press('ArrowUp');
-  const after = await page.evaluate(() => [scrollY, +document.querySelector('#conv').value]);
+  const after = await page.evaluate(() => [scrollY, +document.querySelector('#plans input[type=range]').value]);
   assert.deepEqual(after, [before[0], before[1] + 1]);
   await page.locator('#fq-ask input').fill('is it safe');
   const at = await page.evaluate(() => scrollY);
@@ -118,6 +120,27 @@ test('The keys keep their own job in a text box and on a slider', { timeout: 300
   await page.waitForTimeout(300);
   assert.equal(await page.evaluate(() => scrollY), at);
   await page.close();
+});
+
+test("Pricing shows the app's plans: real limits, the proposed Pro, and the way into the app", { timeout: 40000 }, async () => {
+  const page = await open(1440, 900);
+  await page.waitForSelector('.plan-card');
+  const cards = await page.evaluate(() => [...document.querySelectorAll('.plan-card')].map((card) => ({ name: card.querySelector('.plan-name').textContent, mark: card.querySelector('.plan-mark')?.textContent || '',
+    people: card.querySelector('.plan-lines li:nth-child(2) b').textContent, goes: card.querySelector('.plan-button').getAttribute('href') })));
+  const people = (id) => LEVELS.find((plan) => plan.id === id).limits.agent_users + ' people';
+  assert.deepEqual(cards, [{ name: 'Free', mark: '', people: people('free'), goes: '/app' }, { name: 'Plus', mark: '', people: people('plus'), goes: '/app#/plans' }, { name: 'Pro', mark: 'Proposed', people: '5,000 people', goes: '/app#/plans' }]);
+  assert.equal(await page.locator('.price h2').textContent(), CONTENT.title, 'one title for both pages');
+  assert.equal(await page.locator('.silk-lines-canvas').count(), 5, 'each lower section has its silk lines');
+  assert.deepEqual(page.failed, []);
+  await page.close();
+  // Without the plans the page still works and says where they are.
+  setPlansDown(true);
+  try {
+    const without = await open(1440, 900);
+    await without.waitForSelector('#plans a[href="/app#/plans"]');
+    assert.deepEqual(without.failed, []);
+    await without.close();
+  } finally { setPlansDown(false); }
 });
 
 for (const [width, height] of [[1366, 768], [1920, 1080], [2560, 1440]]) {
@@ -317,8 +340,8 @@ test('The approval card is the app\'s own, loads when needed, sends nothing and 
   page.on('request', (request) => {
     const where = new URL(request.url()).pathname;
     asked.push(where);
-    // The page fetches the app's files ahead in the background (app-ahead.js); anything else is a send.
-    if (request.method() !== 'GET' || !/^\/(web\/.*|app)?$/.test(where)) sent.push(request.method() + ' ' + where);
+    // The page fetches the app's files ahead in the background (app-ahead.js) and Pricing reads the plans; anything else is a send.
+    if (request.method() !== 'GET' || !/^\/(web\/.*|app|config\/web\/plans(-mock)?\.json|api\/v3\/plans)?$/.test(where)) sent.push(request.method() + ' ' + where);
   });
   await page.goto(`http://127.0.0.1:${server.address().port}/`);
   await page.waitForTimeout(600);

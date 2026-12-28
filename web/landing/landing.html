@@ -9,6 +9,10 @@
 <link rel="manifest" href="/web/manifest.webmanifest">
 <link rel="stylesheet" href="/web/vendor/fonts/fonts.css">
 <link rel="stylesheet" href="/web/vendor/fonts/display.css">
+<link rel="stylesheet" href="/web/components/badge/badge.css">
+<link rel="stylesheet" href="/web/components/silk-lines/silk-lines.css">
+<link rel="stylesheet" href="/web/components/chat-bubbles/chat-bubbles.css">
+<link rel="stylesheet" href="/web/components/plan-cards/plan-cards.css">
 <link rel="stylesheet" href="/web/landing/landing.css">
 </head>
 <body>
@@ -480,8 +484,7 @@
 <section class="safe band" id="safety">
   <div class="keep">
   <div class="wrap">
-    <div class="hdr">
-    <div class="seam" data-d="key" aria-hidden="true"><canvas></canvas></div>
+    <div class="hdr" data-silk="key">
     <div class="hdz">
       <h2>Helpful by default. <em>Careful</em> by design.</h2>
       <span class="sp" aria-hidden="true"></span>
@@ -510,8 +513,7 @@
 <section class="safe gsec band" id="guard">
   <div class="keep">
   <div class="wrap">
-    <div class="hdr">
-    <div class="seam" data-d="key" aria-hidden="true"><canvas></canvas></div>
+    <div class="hdr" data-silk="key">
     <div class="hdz">
       <h2>Did they <em>ask</em> for this?</h2>
       <span class="sp" aria-hidden="true"></span>
@@ -530,8 +532,7 @@
 <section class="steps band" id="setup">
   <div class="keep">
   <div class="wrap">
-    <div class="hdr">
-      <div class="seam" data-d="plug" aria-hidden="true"><canvas></canvas></div>
+    <div class="hdr" data-silk="plug">
       <div class="hdz">
         <h2>Your tools, your rules, your look.</h2>
         <span class="sp" aria-hidden="true"></span>
@@ -549,8 +550,7 @@
 <section class="faq band" id="faq">
   <div class="keep">
   <div class="wrap">
-    <div class="hdr">
-    <div class="seam" data-d="bubble" aria-hidden="true"><canvas></canvas></div>
+    <div class="hdr" data-silk="bubble">
     <div class="hdz">
       <h2>Questions, answered.</h2>
       <span class="sp" aria-hidden="true"></span>
@@ -578,47 +578,13 @@
 
 <section class="price band" id="pricing">
   <div class="wrap">
-    <div class="hdr">
-    <div class="seam" data-d="tag" aria-hidden="true"><canvas></canvas></div>
+    <div class="hdr" data-silk="tag">
     <div class="hdz">
       <h2>Plans that grow with you.</h2>
       <span class="sp" aria-hidden="true"></span>
-      <p>Example prices for this preview. Final pricing isn't set yet.</p>
     </div>
     </div>
-    <div class="est">
-      <div id="pool" aria-hidden="true"><canvas></canvas></div>
-      <label for="conv">About how many chats a month?</label>
-      <input type="range" id="conv" min="0" max="4" step="1" value="1">
-      <output id="conv-o" for="conv">1,000 chats</output>
-      <span id="conv-r">Business fits best</span>
-    </div>
-    <div class="plans">
-      <article class="plan">
-        <div class="phd"><h3>Starter</h3><span class="ptag"><span class="fitb">Fits your chats</span></span></div>
-        <p class="for">One website, with visitor questions and bookings.</p>
-        <div class="amt"><b data-m="29" data-y="24">$29</b><span>/ month</span></div>
-        <div class="bill" role="group" aria-label="Billing period"><button type="button" data-b="m" aria-pressed="true">Monthly</button><button type="button" data-b="y" aria-pressed="false">Yearly <em>2 months free</em></button></div>
-        <ul><li><i data-i="check"></i>500 chats a month</li><li><i data-i="check"></i>Visitor tools: questions, hours, bookings</li><li><i data-i="check"></i>Styled to match your site</li><li><i data-i="check"></i>Tool use counts</li></ul>
-        <a class="btn ghost" href="/app">Proceed to app</a>
-      </article>
-      <article class="plan pop">
-        <div class="phd"><h3>Business</h3><span class="ptag"><span class="popb">Most popular</span><span class="fitb">Fits your chats</span></span></div>
-        <p class="for">Sign-in roles, approvals, and your own software.</p>
-        <div class="amt"><b data-m="79" data-y="66">$79</b><span>/ month</span></div>
-        <div class="bill" role="group" aria-label="Billing period"><button type="button" data-b="m" aria-pressed="true">Monthly</button><button type="button" data-b="y" aria-pressed="false">Yearly <em>2 months free</em></button></div>
-        <ul><li><i data-i="check"></i>3,000 chats a month</li><li><i data-i="check"></i>Roles for members, students or staff</li><li><i data-i="check"></i>Approval cards for the tools you choose</li><li><i data-i="check"></i>Works in your web software via the browser extension</li><li><i data-i="check"></i>Everything in Starter</li></ul>
-        <a class="btn" href="/app">Proceed to app</a>
-      </article>
-      <article class="plan">
-        <div class="phd"><h3>Team</h3><span class="ptag"><span class="fitb">Fits your chats</span></span></div>
-        <p class="for">Several locations, deeper staff tools, more control.</p>
-        <div class="amt"><b data-m="199" data-y="166">$199</b><span>/ month</span></div>
-        <div class="bill" role="group" aria-label="Billing period"><button type="button" data-b="m" aria-pressed="true">Monthly</button><button type="button" data-b="y" aria-pressed="false">Yearly <em>2 months free</em></button></div>
-        <ul><li><i data-i="check"></i>10,000 chats a month</li><li><i data-i="check"></i>Several locations or brands</li><li><i data-i="check"></i>Custom roles and limits</li><li><i data-i="check"></i>Help setting it up</li><li><i data-i="check"></i>Everything in Business</li></ul>
-        <a class="btn ghost" href="/app">Proceed to app</a>
-      </article>
-    </div>
+    <div id="plans"><p>Loading the plans…</p></div>
   </div>
   <canvas id="strings" aria-hidden="true"></canvas>
 </section>
@@ -630,8 +596,8 @@
 <script src="/web/landing/lighter.js"></script>
 <script src="/web/landing/landing.js"></script>
 <script src="/web/landing/hero.js"></script>
-<script src="/web/landing/thread.js"></script>
 <script src="/web/landing/motion.js"></script>
+<script type="module" src="/web/landing/pricing.js"></script>
 <script defer src="/web/landing/streets.js"></script>
 <script defer src="/web/landing/app-ahead.js"></script>
 </body>

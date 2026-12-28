@@ -117,6 +117,13 @@ test('a shared /app#/chat/<agent> link opens that agent\'s chat', LIMIT, async (
   await page.goto(`http://127.0.0.1:${server.address().port}/app?session_id=chat-1`);
   await page.locator('#boot-curtain').waitFor({ state: 'detached' });
   assert.equal(await drawerOpen(), false, 'a conversation link keeps the phone drawer closed');
+  // So does the landing page's link to Plans.
+  await page.goto('about:blank');
+  await page.goto(`http://127.0.0.1:${server.address().port}/app#/plans`);
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+  assert.equal(await drawerOpen(), false, 'the link to Plans keeps the phone drawer closed');
+  await page.goto(`http://127.0.0.1:${server.address().port}/app?session_id=chat-1`);
+  await page.locator('#boot-curtain').waitFor({ state: 'detached' });
   await page.evaluate(() => sessionStorage.setItem('v3-signed-out-message', 'Signed out after too many wrong tries'));
   await page.reload();
   await page.locator('#boot-curtain').waitFor({ state: 'detached' });
