@@ -2,6 +2,7 @@
 // signing in on the page, finding an agent by name, a visitor, allowed, refused, an administrator's confirmation, and names that try to be markup.
 
 import test from 'node:test';
+import {brand} from '../shared-assets/brand/brand.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -108,7 +109,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['deskto
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/allow-${name}.png`, fullPage: true });
     assert.equal(await page.getByRole('heading').innerText(), 'Connect claude.ai to Helper');
     const text = await page.locator('main').innerText();
-    for (const part of ['Signed in as person', 'as you (Member)', 'by WebAgent', 'Critical tools always ask you.', 'You will return to claude.ai.', 'It ends on', 'under Manage account, Connected agents.', 'Continue only if you just started this yourself.']) assert.ok(text.includes(part), part);
+    for (const part of ['Signed in as person', 'as you (Member)', `by ${brand.name}`, 'Critical tools always ask you.', 'You will return to claude.ai.', 'It ends on', 'under Manage account, Connected agents.', 'Continue only if you just started this yourself.']) assert.ok(text.includes(part), part);
     assert.ok(!text.includes('administrator'));
     assert.equal(await page.getByRole('radio').count(), 0, 'one way is no question');
     await page.locator('.connect-icon img').first().waitFor();
@@ -138,7 +139,7 @@ for (const [name, viewport] of [['phone', { width: 360, height: 740 }], ['deskto
     const signedOut = { state: 'sign_in', way: 'mcp_agent', client: SHOWN.client, deny_url: SHOWN.deny_url };
     const page = await open(t, { signedIn: false, shown: signedOut, then: { ...SHOWN, administrator: true } });
     await page.getByLabel('Username').waitFor();
-    assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'Connect claude.ai to WebAgent');
+    assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), `Connect claude.ai to ${brand.name}`);
     assert.equal(await page.getByRole('button', { name: 'Continue as visitor' }).count(), 0);
     assert.ok(!(await page.locator('main').innerText()).includes('Helper'), 'the agent is not named to a stranger');
     assert.equal(await page.locator('#app-restricted-overlay').count(), 0);
@@ -257,7 +258,7 @@ for (const [name, viewport] of [['phone', { width: 390, height: 844 }], ['deskto
         return agent ? { ...base, ways: ['mcp_agent', 'mcp_tools'] } : { ...base, state: 'choose' };
       };
       const page = await open(t, { agents, answers });
-      assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), 'Connect claude.ai to WebAgent');
+      assert.equal(await page.getByRole('heading', { level: 1 }).innerText(), `Connect claude.ai to ${brand.name}`);
       assert.equal(await page.getByRole('button', { name: 'Continue as visitor' }).isDisabled(), true);
       const search = page.getByLabel('Agent', { exact: true });
       await search.fill('b');

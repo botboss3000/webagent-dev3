@@ -2,6 +2,7 @@
 // three groups of components and the chat's parts, and each row must open a subpage with that category's specimens.
 
 import test from 'node:test';
+import {brand} from '../../../shared-assets/brand/brand.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -278,7 +279,7 @@ test('the Components page opens each category as its own subpage', async () => {
       page.on('request', (request) => { if (request.url().includes('/api/')) asked.push(request.url()); });
       await open('outside-agents', '.connect h1');
       const demo = page.locator('.gallery-panel[data-panel="connect"]');
-      assert.equal(await demo.locator('.connect h1').innerText(), 'Connect claude.ai to WebAgent');
+      assert.equal(await demo.locator('.connect h1').innerText(), `Connect claude.ai to ${brand.name}`);
       if (process.env.SHOTS) { await page.waitForTimeout(400); await page.screenshot({ path: `${process.env.SHOTS}/components-${width}-${light ? 'light' : 'dark'}.png` }); }
       await demo.getByLabel('Agent', { exact: true }).fill('basil');
       await demo.getByRole('button', { name: /Basil & Ember/ }).click();

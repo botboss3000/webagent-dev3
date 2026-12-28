@@ -1,6 +1,7 @@
 // The notification service worker (web/push/worker.js), run in a small sandbox: what a push
 // shows, and where a tap goes. Plain node; no browser needed.
 import { test } from 'node:test';
+import {brand} from '../shared-assets/brand/brand.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -83,7 +84,7 @@ test('a push that cannot be read still shows something', async () => {
     const w = worker();
     await w.push(message);
     assert.equal(w.shown.length, 1, String(message));
-    assert.equal(w.shown[0].title, 'WebAgent');
+    assert.equal(w.shown[0].title, brand.name);
     assert.equal(w.shown[0].body, 'A chat has news for you');
     assert.equal(w.shown[0].tag, 'webagent');
   }

@@ -111,7 +111,7 @@ Each required change names its `harm`:
 
 | `harm` | Use it when |
 |---|---|
-| `broken behaviour` | What the user asked for does not work, something that worked breaks, a docs page becomes false ("Checking the docs"), or a standard component is made again or left out of the inventory ("Checking the components") |
+| `broken behaviour` | What the user asked for does not work, something that worked breaks, a docs page becomes false ("Checking the docs"), a standard component is made again or left out of the inventory ("Checking the components"), or a shown name, address or logo from `brand/` becomes a fixed copy or gets a needless exception ("Checking the brand") |
 | `security` | Someone gets access or data they should not have |
 | `data loss` | Something is overwritten, deleted or never saved |
 | `failed build` | It does not build or install |

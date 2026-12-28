@@ -48,5 +48,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag || github.ref_name }}
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "WebAgent $TAG" --notes "Release $TAG"
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "$(python3 -c 'import json; print(json.load(open("brand/brand.json"))["name"])') $TAG" --notes "Release $TAG"
           gh release upload "$TAG" crates/app-shell/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg --clobber

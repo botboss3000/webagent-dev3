@@ -2,6 +2,7 @@
 // person signed in, a visitor, an agent without guests, somebody already in the chat and a dead
 // link; that the token leaves the address before anything is asked; and that joining opens the chat.
 import test from 'node:test';
+import {brand} from '../../shared-assets/brand/brand.js';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
@@ -184,7 +185,7 @@ for (const phone of [false, true]) {
       await card.getByRole('heading', { name: 'This link doesn\'t work any more' }).waitFor();
       assert.equal(await card.getByText('Ask the person who sent it for a new one.').isVisible(), true);
       await shot('dead');
-      await press('Go to WebAgent');
+      await press(`Go to ${brand.name}`);
       await page.locator('.join-page').waitFor({ state: 'detached' });
       await page.waitForFunction(() => !location.hash.startsWith('#/join'));
     });

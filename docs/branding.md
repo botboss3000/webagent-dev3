@@ -1,6 +1,6 @@
 ---
 status: living
-summary: Where the product name, tagline, colours and logos live (brand/), how to change them, which places still hold their own copy, and what a rename needs outside the source
+summary: Where the product name, tagline, colours, logos and web addresses live (brand/), how to change them, the release check that stops typed names, and the rename checklist
 covers: brand/**, web/shared-assets/brand/**, crates/modules/configuration/src/brand.rs
 ---
 
@@ -68,7 +68,8 @@ The bridge program (`tools/harness-bridge/`) says "the app" in what it prints an
 
 ## Production releases
 
-`build-service/production.py` reads `brand/brand.json` for the release title, the Android file name and the commit author.
+`build-service/production.py` and `crates/app-shell/installer/release-macos.yml` read `brand/brand.json` for the release
+title, the Android file name and the commit author.
 
 ## The release check
 
@@ -78,11 +79,37 @@ tests, `docs/` and `brand/`; `web/` has its own test (above). `brand/typed-names
 texts that must stay typed, each with its reason. In a rename, add the old name to `names` there. A name joined to
 another word (`WebAgentThing`) or misspelled is not seen.
 
+## Rename checklist
+
+In the source, in one release:
+
+1. Edit `brand.json` and the logo files, add the old name and address to `names` in `typed-names.json`, and run
+   `node brand/apply.mjs`.
+2. Update these settings, which an administrator edits by hand: `from_name` and `app_url` in
+   `config/notifications/mail.json`, `allowed_hosts` in `config/notifications/callbacks.json`, and the two descriptions
+   in `config/webapp/app-settings.json`.
+3. Change the places under "Not connected yet".
+4. Give the browser extension a new version, and build new installers.
+
+Outside the source, only when the address changes too:
+
+| Where | What to do |
+| --- | --- |
+| Domain and tunnel | Add the new address beside the old one and check it before switching `V3_PUBLIC_ORIGIN` |
+| Everyone who signs in | They sign in again, turn notifications on again and allow the browser extension on the new site: tell them |
+| Passkeys | They belong to the old address and stop working: make sure everyone has another way to sign in first |
+| Sign-in and connection providers | Register the new return addresses |
+| Mail service | Verify the new sending domain (SPF, DKIM, DMARC) |
+| Paired computers, outside agents, webhooks | They store the old address: keep it answering, without redirects, until they have moved |
+| Customers' websites | The chat widget's loader is embedded at the old address: keep it answering |
+| Extension stores, code repository, payment provider | Change the listing, the names and the return addresses there |
+
+Anything new outside the source that shows the name or uses the address gets a row here in the same change.
+
 ## Not connected yet
 
 These still hold their own copy of the name or web address:
 
-- The title the macOS build gives a production release (`crates/app-shell/installer/release-macos.yml`).
 - The bridge program's `DEFAULT_URL`, its server while nothing is paired.
 - The Browser Control and Browser Extension abilities and `config/browser/browser-pages.json`.
 

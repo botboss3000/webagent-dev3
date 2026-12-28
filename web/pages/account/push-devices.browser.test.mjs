@@ -3,6 +3,7 @@
 // real mouse at 360 px and on a computer, in the dark and the light theme. The browser's push
 // parts and the server are fakes in the page.
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
+import {brand} from '../../shared-assets/brand/brand.js';
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const CSS=['shell/tokens.css','components/list/list.css','components/button/button.css', 'components/config-controls/config-controls.css','components/config-rows/config-rows.css','pages/account/account.css'];
@@ -69,13 +70,13 @@ async function setup(options){
 const HELP={
  sent:'You should have just received a notification. If not, allow notifications for this browser in your phone\u2019s or computer\u2019s settings.',
  denied:'Your browser blocks notifications from this site. Allow them in the browser\u2019s site settings, then reload this page.',
- deniedApp:'Open the iPhone\u2019s Settings, then Notifications, then WebAgent, and allow notifications.',
- homeScreen:'On iPhone and iPad, first add WebAgent to the Home Screen: tap Share, then Add to Home Screen. Open it from there and turn notifications on.',
+ deniedApp:`Open the iPhone\u2019s Settings, then Notifications, then ${brand.name}, and allow notifications.`,
+ homeScreen:`On iPhone and iPad, first add ${brand.name} to the Home Screen: tap Share, then Add to Home Screen. Open it from there and turn notifications on.`,
  unanswered:'Look for a bell in the address bar and choose Allow, then tap Turn on again.',
  stopped:'Notifications stopped on this device.',
  again:'Notifications are on again for this device.',
  failed:'The last notification could not be delivered.',
- elsewhere:'Stopped. Open WebAgent there to start again.',
+ elsewhere:`Stopped. Open ${brand.name} there to start again.`,
 };
 let browser;const errors=[];
 async function open(options,viewport={width:1200,height:850}){

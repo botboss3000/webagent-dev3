@@ -17,7 +17,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Auto-plus](auto-plus.md) | Auto-plus - Release A counts repeated failures per chat and measures when a chat would have moved up to a stronger model and back (nothing moves yet); moves, tools and Plus plan access are planned | living |
 | [Billing: the app's side](billing.md) | What the app keeps about the private billing service - who pays, when catalog models may start or pause, tier changes and the account index; the connection itself is planned | living |
 | [Event-driven boot supervision](boot-supervisor.md) | Boot supervisor contract and sandbox | design |
-| [Branding](branding.md) | Where the product name, tagline, colours and logos live (brand/), how to change them, which places still hold their own copy, and what a rename needs outside the source | living |
+| [Branding](branding.md) | Where the product name, tagline, colours, logos and web addresses live (brand/), how to change them, the release check that stops typed names, and the rename checklist | living |
 | [Broker steward](broker-steward.md) | Broker steward design. An append-only coordination event log, a detector that turns stuck states into incidents, the Builds page Steward lane, and a steward agent that clears broker-level blockers, messages owners of session-owned ones and opens fix tasks; it approves no cards. | current |
 | [Browser Extension](browser-extension.md) | Browser Extension builds, linking and app sites, icons, renaming, and submitting to the Chrome and Firefox stores | spec |
 | [Build Auditor modes](build-audit-modes.md) | The three modes of the Build Auditor agent (pre-build, dispute, late audit) with a copy of each mode's exact text, because the live text keeps no history | living |

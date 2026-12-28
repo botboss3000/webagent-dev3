@@ -698,6 +698,10 @@ Limits: a page without `covers` is not named, so the auditor only finds it by se
 
 `docs/ui-components.md` covers `web/**`, so the brief lists it for every interface change, and the pre-build auditor checks the change against it: making by hand what a component marked "Standard" there already does, or adding a shared component without its inventory entry and live example, holds the release like a docs page made false. The same for a component marked "Being built", or a hand-made part that was there before, is a follow-up. A component starts to hold releases when its row in that page changes to "Standard"; the broker needs no change. The rules are in the `prebuild_audit` skill, "Checking the components".
 
+## Brand check before a release
+
+The broker refuses a new line that types the product's name or address (`docs/branding.md`, The release check). The pre-build auditor looks for what that check cannot see: a shown name, address or logo from `brand/` turned into a fixed copy, or a needless exception in `brand/typed-names.json`, holds the release; the name in a new internal identifier is a follow-up. The rules are in the `prebuild_audit` skill, "Checking the brand".
+
 ## Report-only auditor
 
 The report-only auditor is the choice **Report only** for the Build Auditor on the Builds page (role `report` in `config/system/build-audit.json`); the page never sets it together with Blocking. It is a trial of the pre-build auditor. After a finish it judges the release with the same brief and tools, and its verdict is only recorded: it never holds, fails, delays or marks a release, asks nobody and notifies nobody. It can run while the pre-build auditor is unassigned or beside it.
