@@ -1632,6 +1632,7 @@ export function mountBuilds(panel, onStatus = () => {}, {view = null, update = n
       }
       const button = document.createElement('button');
       button.type = 'button';
+      button.className = 'btn btn-sm';
       button.textContent = 'Mark reviewed';
       button.title = 'Clear this reminder after investigation. Retained work remains intact.';
       button.disabled = reviewed.has(notice.id) || frozen();

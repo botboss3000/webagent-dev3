@@ -18,7 +18,7 @@ import { createSubpage } from '../../../components/subpage-list/subpage-list.js'
 import { createActionRow, createConfigList, createNumberRow, createSelectRow, createTextRow } from '../../../components/config-rows/config-rows.js';
 import { SURFACES, createComposerBox, createRawRows, createSettingRow, highlight, settingKey, settingTitle,
   webSettingTitle } from '../../../components/config-rows/settings-page.js';
-import { diffPaths, draftEffective, draftPatch, getAt, redraft, setAt, styleNameProblem } from '../../../components/appearance-rows/appearance-model.js';
+import { diffPaths, draftEffective, draftPatch, getAt, redraft, setAt, styleNameProblem } from '../../../components/appearance/appearance-model.js';
 import { mountSavePill } from '../../../components/save-pill/save-pill.js';
 import { withWidgetLayout } from './chat-designer/arrangement.js';
 import { LAYOUT_SAVED } from './widget-layout.js';

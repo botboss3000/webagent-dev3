@@ -123,7 +123,7 @@ export function schedulerPanel() {
   /** Register one enabled action without granting authority from its UI state. */
   function button(parent, text, action, disabled = false) {
     const control = document.createElement('button');
-    control.type = 'button'; control.textContent = text; control.disabled = busy || disabled;
+    control.type = 'button'; control.className = 'btn btn-sm'; control.textContent = text; control.disabled = busy || disabled;
     control.addEventListener('click', () => { void perform(action); });
     parent.append(control); return control;
   }

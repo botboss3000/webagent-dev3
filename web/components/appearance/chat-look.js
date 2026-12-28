@@ -29,12 +29,12 @@ const COMPOSER = '.composer-surface';
 const CONTROLS = '.composer-btn';
 const SEND = '.composer-btn-send';
 const BUBBLES = { agent: '.bubble-agent', user: '.bubble-user' };
-const MISC = ['[data-panel]', '.chat-action', '.sub-chip-menu', '.chat-activity-panel',
+const MISC = ['[data-panel]', '.chat-action', '.chat-activity-panel',
   '.chat-activity-bar', '.chat-zoom-chip', '.v3-shared-chat-panel',
-  '.notice-card', '#chat-sub-header .sub-chip', '.chat-shelf'].join(',');
+  '.notice-card', '.chat-shelf'].join(',');
 // The panels the chat opens. Floating pop-ups take the panel shadow; sheets sit against a screen
 // edge, so they keep the colour and a line on their open side but no shadow.
-const POPOVERS = ['[data-panel="popup"]', '.sub-chip-menu'].join(',');
+const POPOVERS = '[data-panel="popup"]';
 const SHEETS = ['[data-panel="sheet"]', '.chat-shelf', '.v3-shared-chat-panel'].join(',');
 const SMALL = '[data-panel="small"]';
 // The panels misc.image is painted on: everything roomy enough to show a picture, not the small chips.

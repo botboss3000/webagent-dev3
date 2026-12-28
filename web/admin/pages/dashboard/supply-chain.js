@@ -100,7 +100,7 @@ export function paintSupplyChain(view,{tile,badge,body,needs},node){
   list.append(items);body.append(list);
  }
  const actions=node('div',undefined,'dashboard-tile-actions card-foot');
- const button=node('button','Prepare update');button.type='button';
+ const button=node('button','Prepare update','btn');button.type='button';
  button.disabled=!model.findings.length||view?.state==='unavailable';
  button.title='Opens a chat with the default agent and a brief proposing the version bumps; nothing is changed until that work is built, tested and released.';
  const status=node('span');status.setAttribute('role','status');

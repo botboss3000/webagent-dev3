@@ -3,7 +3,6 @@
      .card                         the surface
        .card-head > .card-title    its name, with room for a badge or button beside it
        .card-hint                  one line saying what it is
-       .card-body                  the content
        .card-foot                  buttons or small print, at the bottom of every card in a row
        .card-note                  small print under the content
      .card.card-action             the whole card is one <button> or <a>
@@ -55,11 +54,6 @@
   margin: 0;
   font-size: 12px;
   color: var(--fg-3);
-}
-
-.card-body {
-  font-size: 13px;
-  color: var(--fg-2);
 }
 
 .card-foot {

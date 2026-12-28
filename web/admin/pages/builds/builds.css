@@ -1,12 +1,6 @@
 /* The shell's page area gives the side margins; the page adds none of its own, and stops growing at one width. */
 #tab-builds{width:100%;max-width:1200px;margin-inline:auto;color:var(--fg-1)}
 #tab-builds .build-list,#tab-builds .build-summary{max-width:1200px;margin-left:auto;margin-right:auto}
-#tab-builds .build-filters,#tab-builds .build-clear-controls{display:flex;align-items:center;gap:6px;flex:none;white-space:nowrap}
-#tab-builds .build-clear-controls{margin-left:auto}
-#tab-builds .build-filter-chip,#tab-builds .build-clear-controls button,#tab-builds .build-clear-controls select{font:inherit;font-size:.78rem;line-height:1.2;padding:6px 9px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer}
-#tab-builds .build-filter-chip{display:inline-flex;align-items:center;gap:5px;border-radius:999px;color:var(--fg-3)}
-#tab-builds .build-filter-chip[aria-pressed=true]{background:var(--accent-soft);border-color:var(--accent);color:var(--fg-1)}
-#tab-builds .build-filter-chip:hover,#tab-builds .build-clear-controls button:hover{background:var(--accent-soft)}
 #tab-builds .build-summary{max-width:1200px;margin-left:auto;margin-right:auto}
 #tab-builds .build-summary{margin-top:14px;margin-bottom:14px;color:var(--fg-2)}
 #tab-builds .build-list{display:grid;gap:14px}
@@ -15,7 +9,6 @@
 #tab-builds .build-card[data-active="false"]{background:color-mix(in srgb,var(--bg-elev) 94%,black)}
 body.light-mode #tab-builds .build-card[data-active="true"]{background:white}
 #tab-builds .build-card.linked{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .build-card-top{display:flex;align-items:flex-start;justify-content:space-between;gap:12px}
 #tab-builds .build-card h3{margin:0;font-size:1.08rem;overflow-wrap:anywhere}
 #tab-builds .build-flag{display:inline-flex;align-items:center;gap:6px;flex:none;font-weight:700;white-space:nowrap}
 #tab-builds .build-flag [aria-hidden]{font-size:1.3rem;line-height:1}
@@ -36,17 +29,15 @@ body.light-mode #tab-builds .build-card[data-active="true"]{background:white}
 #tab-builds .build-phases li.stopped{color:var(--danger);font-weight:700}
 #tab-builds .build-card details{margin-top:14px}
 #tab-builds .build-card summary{cursor:pointer}
-#tab-builds .build-log{white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
 #tab-builds .build-missing{margin:0;color:var(--warning)}
-@media(max-width:700px){#tab-builds .build-card-top{flex-direction:column}#tab-builds .build-flag{white-space:normal}#tab-builds .build-card{padding:14px}}
+@media(max-width:700px){#tab-builds .build-flag{white-space:normal}#tab-builds .build-card{padding:14px}}
 
 /* The admin Builds feed drives this header indicator while the page is in the background. */
 .build-header-spinner{position:relative;display:inline-flex;align-items:center;justify-content:center;min-width:24px;height:24px;padding:0 4px;flex:none;font-size:11px;font-weight:700;line-height:1;color:var(--fg-1)}
 .build-header-spinner[hidden]{display:none}
 .build-header-spinner::before{content:"";position:absolute;inset:0;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:build-header-spin .75s linear infinite}
 @keyframes build-header-spin{to{transform:rotate(360deg)}}
-body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{content:'';display:inline-block;width:13px;height:13px;margin-left:7px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:build-header-spin .75s linear infinite}
-@media(prefers-reduced-motion:reduce){.build-header-spinner::before,body.v3-build-active #mobile-back-main-btn::after{animation:none}}
+@media(prefers-reduced-motion:reduce){.build-header-spinner::before{animation:none}}
 
 #tab-builds .build-retained{width:100%;max-width:1200px;margin:0 auto 18px;box-sizing:border-box}
 #tab-builds .build-retained[hidden]{display:none}
@@ -61,14 +52,7 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 #tab-builds .build-retained-notice{min-width:0;padding:12px 14px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-1);overflow-wrap:anywhere}
 #tab-builds .build-retained-notice p{margin:0 0 8px}
 #tab-builds .build-retained-notice a{display:inline-block;margin-right:12px}
-#tab-builds .build-retained-notice button{font:inherit;font-size:.85rem;padding:5px 9px;border:var(--border-width) solid var(--border);border-radius:var(--r-sm);background:var(--bg-elev);color:var(--fg-1);cursor:pointer}
-#tab-builds .build-retained-notice button:hover{background:var(--accent-soft)}
-#tab-builds .build-retained-notice button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-/* Archived tasks (archived.js): touch-sized buttons; the hand-over sentence wraps and stays selectable. */
-#tab-builds .build-archived-more button{min-height:44px;padding:8px 14px;font:inherit;border:var(--border-width) solid var(--border);border-radius:var(--r-sm);background:var(--bg-elev);color:var(--fg-1);-webkit-tap-highlight-color:transparent}
-#tab-builds .build-archived-row button{min-height:44px;padding:8px 14px;-webkit-tap-highlight-color:transparent}
-#tab-builds .build-archived-row button:active{background:var(--accent-soft)}
-#tab-builds .build-archived-row button:disabled{opacity:.55;cursor:default}
+/* Archived tasks (archived.js): the hand-over sentence wraps and stays selectable. */
 #tab-builds .build-archived-name{font-weight:700;overflow-wrap:anywhere}
 #tab-builds .build-archived-hand{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
 #tab-builds .build-archived-sentence{flex:1 1 16em;min-width:0;padding:8px 10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-1);overflow-wrap:anywhere;user-select:all;-webkit-user-select:all}
@@ -79,15 +63,9 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 #tab-builds .build-scheduler h3,#tab-builds .build-scheduler h4{margin:0}
 #tab-builds .build-scheduler p{overflow-wrap:anywhere}
 #tab-builds .build-scheduler-controls{display:flex;flex-wrap:wrap;gap:8px}
-#tab-builds .build-scheduler button{border:var(--border-width) solid var(--border);border-radius:var(--r-md);padding:6px 10px;background:var(--bg-elev);color:var(--fg-1);-webkit-tap-highlight-color:transparent}
-#tab-builds .build-scheduler button:hover{background:var(--accent-soft);border-color:var(--border)}
-#tab-builds .build-scheduler button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .build-scheduler button:disabled{opacity:.55;cursor:default}
 #tab-builds .build-scheduler-tasks.build-retained,#tab-builds .build-scheduler-phases.build-retained{margin:0}
 #tab-builds .build-loading-spinner{display:inline-block;width:13px;height:13px;margin-right:8px;vertical-align:-2px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:build-header-spin .75s linear infinite}
 @media(prefers-reduced-motion:reduce){#tab-builds .build-loading-spinner{animation:none}}
-#tab-builds .build-card-top h3{overflow-wrap:anywhere}
-#tab-builds .build-card-about{margin:4px 0 10px;color:var(--fg-2,var(--muted));overflow-wrap:anywhere}
 
 /* ===== Option B · Queue strip + stacked task panels ===== */
 
@@ -97,8 +75,6 @@ body.v3-build-active:has(#tab-builds.active) #mobile-back-main-btn::after{conten
 #tab-builds .bq-head h2{margin:0;font-size:1rem;font-weight:700}
 /* The status counts read as a muted aside. */
 #tab-builds .bq-counts{font-size:.8rem;color:var(--fg-3);font-variant-numeric:tabular-nums}
-/* The sentence about the first active task sits right under the heading. */
-#tab-builds .bq-ahead{margin:-8px 0 0;font-size:.82rem;color:var(--fg-2);overflow-wrap:anywhere}
 
 /* The strip wrapper anchors the overlay chevrons without letting them take width. */
 #tab-builds .qstrip-wrap{position:relative;min-width:0}
@@ -283,8 +259,6 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .bc-log{display:grid;margin:0 0 12px;padding:0;list-style:none}
 #tab-builds .bc-log li{display:grid;grid-template-columns:3.4em minmax(0,1fr) auto;gap:10px;padding:7px 0;border-top:var(--border-width) solid var(--border-soft)}
 #tab-builds .bc-log time{color:var(--fg-3);font-variant-numeric:tabular-nums}
-/* Stop on a stuck build is the one filled button. */
-#tab-builds .tp-queue button[data-tone=stop]{border-color:var(--danger);background:var(--danger);color:var(--bg-0)}
 /* What a release that stands aside asks for: to be settled, or time for its audit. */
 #tab-builds .bc-aside .bc-text{color:var(--fg-1)}
 /* The queue controls: four equal move buttons, or one button that sends a running build back. */
@@ -295,19 +269,12 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .tp-queue-bar{display:flex;flex-wrap:wrap;gap:6px;max-width:100%}
 #tab-builds .tp-queue-bar.tp-moves{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) auto;width:100%;max-width:420px}
 #tab-builds .tp-returns{display:grid;gap:6px;width:100%;max-width:360px;scroll-margin-bottom:24px}
-#tab-builds .tp-queue button{min-width:0;max-width:100%;min-height:32px;padding:5px 12px;font:inherit;font-size:.78rem;font-weight:600;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);overflow-wrap:anywhere;cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .tp-moves button{padding:5px 4px}
-#tab-builds .tp-moves [data-queue=controls]{padding:5px 8px}
-#tab-builds .tp-queue button:hover:not(:disabled){background:var(--accent-soft)}
-#tab-builds .tp-queue button:active:not(:disabled),#tab-builds .tp-queue button[aria-expanded=true]{border-color:var(--accent)}
-#tab-builds .tp-queue button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .tp-queue button:disabled{opacity:.45;cursor:default}
-@media(pointer:coarse){#tab-builds .tp-queue button{min-height:44px}}
+#tab-builds .tp-queue .btn{min-width:0;max-width:100%;overflow-wrap:anywhere}
+#tab-builds .tp-moves .btn{padding:0 4px}
+#tab-builds .tp-moves [data-queue=controls]{padding:0 8px}
 /* The Controls area: one action a row, its button beside what it does; a question opens under its row. */
 #tab-builds .tp-controls{display:grid;gap:8px;width:100%;box-sizing:border-box;padding:10px;border:var(--border-width) solid var(--border-soft);border-radius:var(--r-md);background:var(--bg-tint);scroll-margin:16px}
 #tab-builds .tp-control{display:grid;grid-template-columns:132px minmax(0,1fr);align-items:center;gap:10px}
-#tab-builds .tp-queue button[data-tone=danger]{color:var(--danger)}
-#tab-builds .tp-queue button[data-tone=danger]:hover:not(:disabled){background:rgba(var(--danger-rgb),.12)}
 #tab-builds .tp-control-ask{display:grid;gap:8px;margin:0 0 4px;padding:10px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);scroll-margin:16px}
 #tab-builds .tp-control-ask label{display:grid;gap:4px;color:var(--fg-2)}
 #tab-builds .tp-control-buttons{display:flex;flex-wrap:wrap;gap:6px}
@@ -412,11 +379,6 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 /* A release not started yet is muted. */
 #tab-builds .tp-step[data-tone=idle]{color:var(--fg-3)}
 
-/* The status filter chips wrap to the next line when they do not fit. */
-#tab-builds .build-filters{flex:1 1 0;flex-wrap:wrap;min-width:0;white-space:normal}
-/* The clear controls wrap too and stay at the end of the toolbar. */
-#tab-builds .build-clear-controls{flex-wrap:wrap}
-
 /* Host resources sit at the top of the page as a row of small tiles that wraps on phones. */
 #tab-builds .bq-resources{max-width:1200px;margin:0 auto 10px;container-type:inline-size}
 /* Three small cards to a row on a phone; one row of narrow ones where all six fit. */
@@ -456,22 +418,13 @@ body.light-mode #tab-builds .build-card.task-panel[data-active="true"]{backgroun
 #tab-builds .bq-history-head{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:10px}
 #tab-builds .bq-history-title{margin:0;font-size:.92rem}
 #tab-builds .bq-history-value{font-weight:600;color:var(--fg-2);font-variant-numeric:tabular-nums}
-#tab-builds .bq-close{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;margin:-6px -8px -6px 0;padding:0;border:none;border-radius:var(--r-md);background:none;color:var(--fg-2);font-size:22px;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .bq-close:hover{background:var(--accent-soft);color:var(--fg-1)}
-#tab-builds .bq-close:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
-/* The range buttons are the page's pills; the chosen one is filled. */
+#tab-builds .bq-close{margin:-6px -8px -6px 0;font-size:22px;line-height:1}
 #tab-builds .bq-ranges{display:flex;flex-wrap:wrap;gap:6px}
-#tab-builds .bq-range[hidden]{display:none}
-#tab-builds .bq-range,#tab-builds .bq-custom-show{min-height:32px;padding:0 14px;font:inherit;font-size:.8rem;border:var(--border-width) solid var(--border);border-radius:999px;background:transparent;color:var(--fg-2);cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .bq-range:hover,#tab-builds .bq-custom-show:hover{background:var(--accent-soft)}
-#tab-builds .bq-range[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--fg-1);font-weight:600}
-#tab-builds .bq-range:focus-visible,#tab-builds .bq-custom-show:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 /* From, To and Show sit in one row where they fit and stack on a phone. */
 #tab-builds .bq-custom{display:flex;flex-wrap:wrap;align-items:end;gap:10px}
 #tab-builds .bq-custom-field{display:grid;gap:4px;flex:1 1 230px;min-width:0;max-width:280px;font-size:.76rem;color:var(--fg-3)}
 #tab-builds .bq-custom-field .ac-input{min-width:0;margin:0;font-size:16px;color-scheme:dark}
 body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
-#tab-builds .bq-custom-show{border-color:var(--accent);color:var(--fg-1);font-weight:600}
 #tab-builds .bq-custom-problem{flex:1 0 100%;font-size:.8rem;color:var(--danger)}
 #tab-builds .bq-history-range{font-size:.8rem;color:var(--fg-3)}
 #tab-builds :is(.bq-history-readout,.ba-readout){font-size:.88rem;font-weight:600;font-variant-numeric:tabular-nums}
@@ -489,7 +442,7 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .bq-plot-times span[data-edge=start]{transform:translateX(-25%)}
 #tab-builds .bq-plot-times span[data-edge=end]{transform:translateX(-85%)}
 #tab-builds .bq-history-message{font-size:.8rem;color:var(--fg-2)}
-@media(pointer:coarse){#tab-builds .bq-range,#tab-builds .bq-custom-show{min-height:44px;padding:0 15px}#tab-builds .bq-close{width:44px;height:44px;margin:-12px -12px -12px 0}}
+@media(pointer:coarse){#tab-builds .bq-close{width:44px;height:44px;margin:-12px -12px -12px 0}}
 /* The broker card is as big as the others; it has a row for each lane: green while a build runs, yellow for checks. */
 #tab-builds .ba-aside{font-size:.66rem;font-weight:500;color:var(--fg-2)}
 /* A narrow card leaves out the range of its graph and says the builds in a row with a number alone. */
@@ -566,12 +519,6 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .bq-more .build-retained-list>article p{margin:2px 0;color:var(--fg-2)}
 /* Paging controls inside an open row wrap with their count text. */
 #tab-builds .bq-more .build-retained-list>.build-scheduler-controls p{margin:0;color:var(--fg-3)}
-/* Buttons inside the rows use the page's small bordered style. */
-#tab-builds .bq-more button{font:inherit;font-size:.78rem;padding:5px 9px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer}
-/* Hovering a row button tints it with the accent wash. */
-#tab-builds .bq-more button:hover{background:var(--accent-soft)}
-/* A disabled row button looks inactive. */
-#tab-builds .bq-more button:disabled{opacity:.55;cursor:default}
 /* Reduced motion keeps the chevron from animating. */
 @media(prefers-reduced-motion:reduce){#tab-builds .bq-more .build-retained-chevron{transition:none}}
 
@@ -629,8 +576,6 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .bq-result{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px;padding:8px 10px;border:var(--border-width) solid var(--border);border-left:3px solid var(--accent);border-radius:var(--r-md);background:var(--bg-elev)}
 #tab-builds .bq-result p{flex:1 1 14em;min-width:0;margin:0;overflow-wrap:anywhere}
 #tab-builds .bq-result-failed{border-left-color:var(--danger)}
-#tab-builds .bq-result button{min-height:44px;padding:8px 14px;font:inherit;border:var(--border-width) solid var(--border);border-radius:var(--r-sm);background:var(--bg-1);color:var(--fg-1);-webkit-tap-highlight-color:transparent}
-#tab-builds .bq-result button:active{background:var(--accent-soft)}
 #tab-builds .bq-stale{color:var(--fg-1);font-weight:600;border-left:3px solid var(--warning);padding-left:8px}
 #tab-builds .bq-head + .bq-head{margin-top:4px}
 #tab-builds .bq-coming-note{margin:0;color:var(--fg-2);overflow-wrap:anywhere}
@@ -665,7 +610,7 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .ha-head{display:flex;align-items:center;gap:9px;margin-right:-12px}
 #tab-builds .ha-head h3{flex:1 1 auto;margin:0;font-size:1.05rem}
 #tab-builds .ha-head .ha-shield{width:24px;height:24px}
-#tab-builds .ha-dialog .ha-close{width:44px;height:52px;padding:0;border:none;background:none;color:var(--fg-1);font-size:22px;line-height:1;cursor:pointer;-webkit-tap-highlight-color:transparent}
+#tab-builds .ha-dialog .ha-close{width:44px;height:52px;color:var(--fg-1);font-size:22px;line-height:1}
 #tab-builds .ha-words{color:var(--fg-2);font-variant-numeric:tabular-nums}
 #tab-builds .ha-meter{height:10px;border-radius:999px;background:color-mix(in srgb,var(--danger) 20%,var(--bg-elev));overflow:hidden}
 #tab-builds .ha-meter i{display:block;height:100%;border-radius:inherit;background:var(--danger)}
@@ -673,14 +618,9 @@ body.light-mode #tab-builds .bq-custom-field .ac-input{color-scheme:light}
 #tab-builds .ha-field{display:grid;gap:5px;min-width:0;color:var(--fg-2)}
 #tab-builds .ha-card .ha-field{width:100%;max-width:420px}
 #tab-builds .ha-limits{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:3px;border-radius:var(--r-md);background:var(--bg-1)}
-#tab-builds .ha-dialog button:not(.ha-close){min-height:44px;padding:6px 14px;font:inherit;font-weight:600;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-builds .ha-dialog .ha-limits button{min-height:40px;padding:6px 2px;border-color:transparent;background:none;color:var(--fg-2)}
-#tab-builds .ha-dialog .ha-limits button[aria-pressed=true]{border-color:var(--accent);background:var(--accent-soft);color:var(--fg-1)}
-#tab-builds .ha-dialog button.ha-main,#tab-builds .tp-queue button.is-main{border-color:var(--fg-1);background:var(--fg-1);color:var(--bg-0)}
-#tab-builds .ha-dialog button:not(.ha-main,.ha-close):hover{background:var(--accent-soft)}
-#tab-builds .ha-dialog button.ha-main:hover:not(:disabled),#tab-builds .tp-queue button.is-main:hover:not(:disabled){background:var(--fg-2)}
-#tab-builds .ha-dialog button:focus-visible,#tab-builds .ha-card select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-builds .ha-dialog button:disabled{opacity:.5;cursor:default}
+#tab-builds .ha-dialog .btn:not(.ha-close){min-height:44px}
+#tab-builds .ha-dialog .ha-limits .btn{min-height:40px;padding:0 2px}
+#tab-builds .ha-card select:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #tab-builds .ha-help{color:var(--fg-3);font-size:.8rem}
 #tab-builds .ha-boot{display:grid;gap:4px;min-width:0;padding:10px 12px;border:var(--border-width) solid var(--border);border-left-width:4px;border-left-color:var(--success,var(--accent));border-radius:var(--r-md);background:var(--bg-1);font-size:.8rem}
 #tab-builds .ha-boot[data-state=waiting],#tab-builds .ha-boot[data-state=off]{border-left-color:var(--warning)}

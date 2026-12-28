@@ -67,43 +67,13 @@ body {
 #chat-footer-row [data-element-origin] {
   border: var(--border-width) solid color-mix(in oklab, var(--fg-1) 22%, transparent) !important;
 }
-@keyframes chat-refresh-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
 #chat-header .sub { color: var(--fg-3); font-weight: 400; font-size: 12px; }
-/* ── Saving / checked feedback ── */
-
-@keyframes cmc-spin {
-    to { transform: rotate(360deg); }
-  }
-
-/* ── Chat token bar ──────────────────────────────────────────────────────
-   Sits below the chat pill, left-aligned. Shows tokens-in, a spinning shape
-   during activity, and tokens-out. The spinner animates while the agent is
-   working (chat-activity.visible is set). */
-@keyframes tokenSpinnerSpin {
-    0%   { transform: rotate(45deg); }
-    100% { transform: rotate(405deg); }
-  }
-/* ── TEMPORARY backward-compat copy for static DOM elements ── */
 
 @keyframes chatBubbleGlow { 0%,100%{box-shadow:0 0 0 1px var(--accent-soft),0 0 7px -2px var(--accent-mid)} 50%{box-shadow:0 0 0 1px var(--accent-mid),0 0 13px 0 var(--accent-line)} }
 
 /* ── Main header ── */
 @keyframes pulse {0%,
 100% {opacity:1}50% {opacity:0.3} }
-/* ── Session / Agent dropdown (custom) ───────────────────────── */
-
-/* Loading shimmer animation for unloaded labels */
-@keyframes dropdown-label-shimmer {
-  0% { opacity: 0.3; }
-  50% { opacity: 0.8; }
-  100% { opacity: 0.3; }
-}
-
-/* ── Session dropdown merged panel */
-@keyframes sessionDropdownSkeletonShimmer {
-    from { background-position: 100% 0; }
-    to { background-position: 0 0; }
-}
 
 /* COLOR SCHEME → legacy shared/css/design-system.css (single source of truth).
    No raw hex/rgb here: use var(--brand) / var(--accent) / var(--accent-hover) for
@@ -123,7 +93,6 @@ body {
     #chat-panel { width: 100%; min-width: 0; border-left: none; border-top: var(--border-width) solid var(--border); flex: 1; min-height: 0; max-height: none; }
     #main-panel { flex: 1; min-height: 0; }
     #chat-input-area { touch-action: pan-y; overscroll-behavior: none; }
-    body.chat-visible #main-panel { display: none !important; }
   }
 
 /* ── Tab panels: only the active one shows ── */
@@ -140,5 +109,4 @@ body {
   flex: 1 1 0;
   min-height: 0;
 }
-#main-header { flex-shrink: 0; }
 #stage { flex: 1 1 0; min-height: 0; }

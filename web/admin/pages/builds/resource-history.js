@@ -126,7 +126,7 @@ export function historyPanel({onClose = () => {}} = {}) {
   root.hidden = true;
   const title = el('h3', 'bq-history-title');
   const value = el('span', 'bq-history-value');
-  const shut = button('bq-close', '×', () => onClose());
+  const shut = button('btn btn-icon btn-quiet bq-close', '×', () => onClose());
   const head = el('div', 'bq-history-head');
   head.append(title, value, shut);
   const picks = el('div', 'bq-ranges');
@@ -141,7 +141,7 @@ export function historyPanel({onClose = () => {}} = {}) {
     label.append(el('span', '', name), field.element);
     form.append(label);
   }
-  const apply = el('button', 'bq-custom-show', 'Show');
+  const apply = el('button', 'btn btn-sm btn-primary', 'Show');
   apply.type = 'submit';
   const problem = el('p', 'bq-custom-problem');
   problem.setAttribute('role', 'alert');
@@ -190,7 +190,7 @@ export function historyPanel({onClose = () => {}} = {}) {
   let earliest = null, drawn = null, pointer = null, ticket = 0;
 
   const buttons = RANGES.map(item => {
-    const node = button('bq-range', item.name, () => pick(item.id));
+    const node = button('btn btn-sm bq-range', item.name, () => pick(item.id));
     node.dataset.range = item.id;
     picks.append(node);
     return node;

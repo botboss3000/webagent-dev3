@@ -1,7 +1,4 @@
-/* Broker chip (broker-chip.js): the header chip beside Spawns, its task list, task and job
-   menus, and the stage card. Chip and menu rows reuse the shared .sub-chip,
-   .sub-chip-menu skin. */
-#chat-sub-header .sub-chip.chip-broker .broker-icon svg { width: 12px; height: 12px; }
+/* The broker tasks of a chat (broker-chip.js): the task list and the stage card inside each row. */
 .broker-running svg { animation: broker-spin 1s linear infinite; }
 .broker-done { color: var(--success, #2e9d5b); }
 .broker-error { color: var(--danger, #d04545); }
@@ -10,26 +7,12 @@
 @media (prefers-reduced-motion: reduce) { .broker-running svg { animation: none; } }
 
 .broker-list .chip-status svg { width: 14px; height: 14px; }
-.broker-list.family-spawn-menu { width: min(460px, calc(100vw - 16px)); max-width: none; max-height: min(70vh, 560px); overflow-y: auto; padding-top: 6px; padding-bottom: 6px; padding-left: 6px; --wa-scroll-pad: 10px; }
-/* A card opened inside its list row: no popup frame, and the row already shows its title. */
-.broker-card.broker-card-inline { width: auto; max-height: none; overflow: visible; padding: 2px 0 6px; }
-.broker-card-inline .broker-card-head { display: none; }
 
 .broker-card {
-  width: min(460px, calc(100vw - 16px));
-  max-height: min(70vh, 560px);
-  overflow-y: auto;
-  padding: 10px 12px;
+  padding: 2px 0 6px;
   font-size: 12px;
   line-height: 1.4;
 }
-.broker-card-head { display: flex; align-items: flex-start; gap: 6px; margin-bottom: 6px; }
-.broker-card-head svg { width: 14px; height: 14px; }
-.broker-card-title { overflow-wrap: anywhere; display: block; }
-.broker-card-title-wrap { min-width: 0; }
-.broker-card-clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.broker-card-more { background: none; border: 0; padding: 2px 0; color: var(--brand); text-decoration: underline; cursor: pointer; font: inherit; font-size: 12px; }
-.broker-card-label { display: block; opacity: .7; overflow-wrap: anywhere; }
 .broker-job-title { font-weight: 600; margin-bottom: 2px; -webkit-touch-callout: none; user-select: none; }
 .broker-summary, .broker-note, .broker-stale { color: var(--fg-2); margin: 2px 0; }
 .broker-card p { margin: 4px 0; }
@@ -77,7 +60,6 @@
 
 /* Phone widths: a full-width panel under the header; stage rows stack on two lines. */
 @media (max-width: 600px) {
-  .broker-card, .broker-list { left: 8px !important; right: 8px; width: auto; max-width: none; }
   .broker-stage { grid-template-columns: 2.2em minmax(0, 1fr) auto; row-gap: 0; }
   /* Second line: the normal range under the name, the status under the time. */
   .broker-stage .broker-normal { grid-column: 2; font-size: 11px; }

@@ -84,8 +84,7 @@
    saving feedback.) The `.ac-save-overlay` selector covers the overlay spinner on
    controls (e.g. the toggle wrap) that aren't inside `.list-control`. */
 .list-control .agents-spinner,
-.ac-save-overlay .agents-spinner,
-.agents-eye-toggle .agents-spinner {
+.ac-save-overlay .agents-spinner{
   display: inline-block;
   width: 11px;
   height: 11px;

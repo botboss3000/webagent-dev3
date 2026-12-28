@@ -75,7 +75,7 @@ export function controlsArea({actions, state, disabled = false, loading = false,
     const asking = state.asking === action.id;
     const node = cardButton(action.label, 'do-' + action.id, () => (action.ask ? onAsk(asking ? null : action) : onRun(action, '')));
     node.disabled = disabled || Boolean(state.busy) || Boolean(action.why);
-    if (action.danger) node.dataset.tone = 'danger';
+    if (action.danger) node.className += ' btn-danger';
     if (action.ask) node.setAttribute('aria-expanded', String(asking));
     const about = document.createElement('p');
     about.textContent = action.why || action.about;
@@ -104,7 +104,7 @@ export function controlsArea({actions, state, disabled = false, loading = false,
     const yes = cardButton(action.confirm, 'yes', () => {});
     yes.type = 'submit';
     yes.disabled = disabled || Boolean(state.busy);
-    if (action.danger) yes.dataset.tone = 'danger';
+    if (action.danger) yes.className += ' btn-danger';
     buttons.append(yes, cardButton('Keep as it is', 'no', () => onAsk(null)));
     box.append(buttons);
     box.addEventListener('submit', event => { event.preventDefault(); onRun(action, reason ? reason.value.trim() : ''); });

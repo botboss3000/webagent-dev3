@@ -2,10 +2,6 @@
 #tab-notifications .alerts-wrap{max-width:900px;margin:0 auto;display:grid;gap:20px}
 #tab-notifications h2{margin:0;font-size:1.1rem}
 #tab-notifications .alerts-head{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px}
-#tab-notifications button{font:inherit;font-size:.82rem;padding:7px 11px;border:var(--border-width) solid var(--border);border-radius:var(--r-md);background:var(--bg-elev);color:var(--fg-1);cursor:pointer;-webkit-tap-highlight-color:transparent}
-#tab-notifications button:hover,#tab-notifications button:active{background:var(--accent-soft);border-color:var(--accent)}
-#tab-notifications button:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-#tab-notifications button:disabled{opacity:.6;cursor:default}
 #tab-notifications .alerts-list{display:grid;gap:10px;list-style:none;margin:0;padding:0}
 #tab-notifications .alert-item{display:grid;gap:6px;min-width:0;padding:12px 14px;border:var(--border-width) solid var(--border);border-left-width:4px;border-radius:var(--r-lg);background:var(--bg-elev)}
 #tab-notifications .alert-item[data-severity=critical]{border-left-color:var(--danger)}
@@ -15,14 +11,13 @@
 #tab-notifications .alert-top{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px}
 #tab-notifications .alert-message{overflow-wrap:anywhere;font-weight:600}
 #tab-notifications .alert-meta{font-size:.78rem;color:var(--fg-3)}
-#tab-notifications .alerts-help-requests button{min-height:44px}
-@media(max-width:700px){#tab-notifications .alerts-help-requests .alert-top{display:contents}#tab-notifications .alerts-help-requests button{order:1}}
+@media(max-width:700px){#tab-notifications .alerts-help-requests .alert-top{display:contents}#tab-notifications .alerts-help-requests .btn{order:1}}
 #tab-notifications .alert-reason{font-size:.85rem;overflow-wrap:anywhere}
 #tab-notifications .alert-meta:empty{display:none}
 #tab-notifications .alerts-empty{color:var(--fg-3)}
 #tab-notifications .alerts-chat-news{margin:0;font-size:.82rem;color:var(--fg-3);overflow-wrap:anywhere}
 #tab-notifications .alerts-chat-news a{display:inline-block;padding:12px 0;color:var(--accent)}
-#tab-notifications .alerts-push-key button{justify-self:start;min-height:44px}
+#tab-notifications .alerts-push-key .btn{justify-self:start}
 #tab-notifications section{display:grid;gap:10px}
 #tab-notifications .alerts-help{margin:0;font-size:.82rem;color:var(--fg-3);overflow-wrap:anywhere}
 #tab-notifications .alerts-rows{display:grid;gap:8px}

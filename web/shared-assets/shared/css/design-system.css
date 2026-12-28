@@ -344,8 +344,7 @@ body {
 
 code,
 pre,
-.mono,
-.t-mono {
+.mono{
   font-family: var(--font-mono);
 }
 
@@ -353,23 +352,6 @@ pre,
 #stage {
   gap: 0;
   min-height: 0;
-}
-
-/* ── 5. Main header → pill ──────────────────────────────────── */
-#main-header {
-  border: none;
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-  padding: 0 4px;
-  position: relative;
-  z-index: 1000;
-}
-
-body.light-mode #main-header {
-  border: none;
-  background: transparent;
-  box-shadow: none;
 }
 
 /* ── 6. Main panel → floating card ──────────────────────────── */
@@ -386,33 +368,6 @@ body.light-mode #main-header {
 body.light-mode #main-panel {
   background: var(--bg-elev);
   border-color: var(--border);
-}
-
-/* Tab toolbars inside the main panel — match card,
-soft divider */
-#loop-toolbar,
-#db-toolbar,
-#loop-visual-toolbar {
-  background: transparent;
-  border-bottom: var(--border-width) solid var(--border);
-}
-
-body.light-mode #loop-toolbar,
-body.light-mode #db-toolbar,
-body.light-mode #loop-visual-toolbar {
-  background: transparent;
-  border-bottom-color: var(--border);
-}
-
-#loop-container,
-#loop-visual-container,
-#genui-container {
-  background: transparent;
-}
-
-body.light-mode #loop-container,
-body.light-mode #loop-list {
-  background: transparent;
 }
 
 /* ── 7. Chat panel → floating card ──────────────────────────── */
@@ -438,14 +393,6 @@ body.light-mode #chat-panel {
 }
 
 body.light-mode #chat-header {
-  border-bottom-color: transparent;
-}
-
-#chat-sub-header {
-  border-bottom: none;
-}
-
-body.light-mode #chat-sub-header {
   border-bottom-color: transparent;
 }
 
@@ -484,13 +431,6 @@ body.light-mode #chat-input-area {
   border-color: rgba(var(--brand-rgb),0.35);
 }
 
-.chat-bubble.agent.scout-preview {
-  border-color: rgba(var(--brand-rgb),0.28);
-  border-style: dashed;
-  color: var(--fg-2);
-  opacity: 0.88;
-}
-
 .chat-bubble.info {
   background: transparent;
   border: none;
@@ -516,175 +456,6 @@ body.light-mode #chat-input-area {
   justify-content: center;
 }
 
-/* ── System messages: retry / error / debug ────────────────────────
-   LLM errors emit two system rows:
-   • A user-facing "system:retry" or "system:error" row — always shown,
-     with retry count and a human-readable description.
-   • A "system:debug:llm_error" row (.system-debug below) that
-     contains the raw provider diagnostic. */
-
-.chat-bubble.info.system-error {
-  color: var(--danger);
-  opacity: 1;
-  font-weight: 500;
-  padding: 10px 18px;
-  max-width: 90%;
-  border-radius: 10px;
-  background: var(--danger-soft, rgba(var(--danger-rgb, 220,53,69), 0.08));
-  border: var(--border-width) solid var(--danger-mid, rgba(var(--danger-rgb, 220,53,69), 0.25));
-}
-.chat-bubble.info.system-error .bubble-body {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-.chat-bubble.info.system-usage-limit { color: var(--fg-1); opacity: 1; max-width: min(90%, 520px); padding: 10px 14px; border-radius: 10px; background: var(--bg-elev); border: var(--border-width) solid var(--warning-mid, var(--border)); }
-.chat-bubble.info.system-usage-limit .bubble-body { display: grid; gap: 3px; text-align: left; }
-.usage-limit-title { color: var(--warning); font-weight: 650; font-size: 13px; }
-.usage-limit-detail { color: var(--fg-2); font-size: 12px; line-height: 1.45; }
-
-.chat-bubble.info.system-retry {
-  color: var(--warning, var(--fg-2));
-  opacity: 1;
-  font-weight: 500;
-  padding: 10px 18px;
-  max-width: 90%;
-  border-radius: 10px;
-  background: var(--warning-soft, rgba(var(--warning-rgb, 255,193,7), 0.08));
-  border: var(--border-width) solid var(--warning-mid, rgba(var(--warning-rgb, 255,193,7), 0.25));
-}
-.chat-bubble.info.system-retry .bubble-body {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-/* ── Mode-change notice (Ask/Plan/Auto enabled) ──────────────────────
-   The durable twin of the live ⚠ mode row: rendered from the persisted
-   system:mode interaction on cold load / IndexedDB cache. Same warning
-   palette as system-retry so the two read as one family. */
-.chat-bubble.info.system-mode {
-  color: var(--warning, var(--fg-2));
-  opacity: 1;
-  font-weight: 500;
-  padding: 10px 18px;
-  max-width: 90%;
-  border-radius: 10px;
-  background: var(--warning-soft, rgba(var(--warning-rgb, 255,193,7), 0.08));
-  border: var(--border-width) solid var(--warning-mid, rgba(var(--warning-rgb, 255,193,7), 0.25));
-}
-.chat-bubble.info.system-mode .bubble-body {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-.chat-bubble.info.system-mode .turn-gutter {
-  display: none !important;
-}
-
-/* ── Model-switch notice ("Switched to <model>") ─────────────────────
-   The durable twin of the live model row: rendered from the persisted
-   system:model interaction on cold load / IndexedDB cache. Accent-tinted
-   (brand) so it reads as an informational state change, distinct from the
-   warning-yellow mode notice. */
-.chat-bubble.info.system-model {
-  color: var(--accent, var(--fg-2));
-  opacity: 1;
-  font-weight: 500;
-  padding: 10px 18px;
-  max-width: 90%;
-  border-radius: 10px;
-  background: var(--accent-soft, rgba(var(--brand-rgb), 0.08));
-  border: var(--border-width) solid var(--accent-mid, rgba(var(--brand-rgb), 0.25));
-}
-.chat-bubble.info.system-model .bubble-body {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-/* Model-switch notice is a transient heads-up like the mode notice — no
-   per-message action footer. Mirrors .chat-bubble.info.system-mode. */
-.chat-bubble.info.system-model .turn-gutter {
-  display: none !important;
-}
-
-/* GenUI-originated sends (page fields/buttons) render as a green label notice.
-   The raw prompt stays agent-side and only surfaces under the debug toggle
-   (as a system-debug row) — never as a "You" bubble. Mirrors the retry/error
-   treatment above, using the success palette. */
-.chat-bubble.info.system-genui {
-  color: var(--success);
-  opacity: 1;
-  font-weight: 500;
-  padding: 10px 18px;
-  max-width: 90%;
-  border-radius: 10px;
-  background: var(--success-soft, rgba(var(--success-rgb, 34, 197, 94), 0.08));
-  border: var(--border-width) solid var(--success-mid, rgba(var(--success-rgb, 34, 197, 94), 0.25));
-}
-.chat-bubble.info.system-genui .bubble-body {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  justify-content: center;
-}
-
-/* Output Closer — standalone final-output bubble. It remains distinct from the
-   folded working response, but intentionally has no sender/header label. */
-.chat-bubble.agent.summary-bubble {
-  background: rgba(var(--brand-rgb), 0.05);
-  border-color: rgba(var(--brand-rgb), 0.3);
-}
-
-/* Retry badge: inline pill showing "1 of 5" */
-.retry-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
-  font-size: 0.85em;
-  font-weight: 600;
-  padding: 2px 10px;
-  border-radius: 12px;
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border-strong);
-  color: var(--fg-2);
-  white-space: nowrap;
-}
-.retry-badge svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-
-/* Debug message — only visible when debug toggle is on.
-   The reconciler / session-loader already filter system:debug: rows;
-   when debug mode IS on, these rows get this muted treatment. */
-.chat-bubble.info.system-debug {
-  font-family: var(--font-mono, monospace);
-  font-size: 0.75em;
-  opacity: 0.65;
-  max-width: 95%;
-  padding: 8px 14px;
-  border-radius: 6px;
-  background: var(--bg-tint);
-  color: var(--fg-4, var(--fg-3));
-  text-align: left;
-  white-space: pre-wrap;
-  word-break: break-word;
-  line-height: 1.5;
-  border-left: 3px solid var(--border-soft);
-}
-
 body.light-mode .chat-bubble.user {
   background: var(--user-bubble-bg);
   border-color: var(--user-bubble-border);
@@ -697,34 +468,7 @@ body.light-mode .chat-bubble.agent {
   color: var(--fg-2);
 }
 
-/* ── 9. Status dots — enhanced glow + scale pulse ────────────── */
-.status-dot.green {
-  box-shadow: 0 0 10px var(--brand), 0 0 3px var(--brand);
-}
-
-.status-dot.yellow {
-  animation: pulse-dot 1.6s ease-in-out infinite;
-}
-
-@keyframes pulse-dot {
-0%,
-100% { opacity: 1;   transform: scale(1);    }
-50% { opacity: 0.4; transform: scale(0.82); }
-}
-
 /* ── 10. Settings / config dropdown — rounded popover ───────── */
-.settings-dropdown-content {
-  background:
-    linear-gradient(180deg, rgba(255,255,255,0.04), rgba(255,255,255,0)),
-    var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  border-radius: 16px;
-  box-shadow:
-    0 14px 40px -12px rgba(0,0,0,0.6),
-    0 1px 0 rgba(255,255,255,0.04) inset;
-  padding: 8px;
-  animation: pop-in 0.18s ease;
-}
 
 @keyframes pop-in {
 from { opacity: 0; transform: translateY(-6px); }
@@ -745,59 +489,8 @@ to { opacity: 1; transform: translateY(0);    }
   border-radius: 10px;
 }
 
-body.light-mode .settings-dropdown-content {
-  background: #ffffff;
-  border-color: var(--border);
-  box-shadow: var(--shadow-lg);
-}
-
 body.light-mode .settings-menu-item:hover {
   background: var(--accent-soft);
-  color: var(--fg-1);
-}
-
-/* ── 11. User dropdown — rounded popover ──────────────────────
-   All dropdown panels (user menu, feedback view, login) MUST share the same
-   visual dimensions: 360px wide, 12px border-radius, var(--bg-elev) background,
-   the global border (var(--border-width) solid var(--border)), box-shadow
-   0 8px 32px rgba(0,0,0,0.5). Keep these values in sync with legacy shell/header.css. */
-.user-dropdown-menu {
-  border-radius: 12px;
-  border: var(--border-width) solid var(--border);
-  background: var(--bg-elev);
-  box-shadow: 0 8px 32px rgba(0,0,0,0.5);
-  animation: pop-in 0.18s ease;
-}
-
-body.light-mode .user-dropdown-menu {
-  background: #ffffff;
-  border-color: var(--border);
-  box-shadow: var(--shadow-lg);
-}
-
-.theme-toggle-group button {
-  transition: background 0.15s, color 0.15s;
-}
-
-.theme-option[data-theme] {
-  border-radius: 999px;
-  transition: 0.15s;
-}
-
-/* ── 12. Status select (tab dropdown) ─────────────────────────── */
-.status-select,
-#main-tab-select {
-  border-radius: 999px;
-  background: rgba(13,13,26,0.7);
-  border: var(--border-width) solid var(--border);
-  color: var(--fg-1);
-  padding: 5px 10px;
-}
-
-body.light-mode .status-select,
-body.light-mode #main-tab-select {
-  background: var(--bg-1);
-  border-color: var(--border);
   color: var(--fg-1);
 }
 
@@ -886,14 +579,6 @@ body.light-mode *::-webkit-scrollbar-thumb:hover {
   stroke-linejoin: round;
 }
 
-/* Icon inside menu items */
-.menu-icon {
-  width: 15px;
-  height: 15px;
-  opacity: 0.75;
-  flex-shrink: 0;
-}
-
 /* ── Config button (pill with icon) ─────────────────────────── */
 .config-btn-pill {
   display: inline-flex;
@@ -934,323 +619,6 @@ body.light-mode *::-webkit-scrollbar-thumb:hover {
   color: var(--accent);
   border-color: rgba(var(--brand-rgb),0.4);
 }
-/* ── Horizontal main-tabs strip with chevron-scroll carousel ── */
-#main-tabs-wrap {
-	  position: relative;
-	  flex: 1 1 auto;
-	  min-width: 0;
-	  display: block;
-	  background: transparent;
-	}
-
-/* Optional compact main navigation (app-settings.json: mobile_mode=true). */
-.mobile-nav-toggle {
-  display: none;
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
-  align-items: center;
-  justify-content: center;
-  padding: 0;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fg-2);
-  cursor: pointer;
-}
-.mobile-nav-toggle .lucide-icon { width: 21px; height: 21px; }
-.mobile-nav-toggle:hover,
-.mobile-nav-toggle[aria-expanded="true"] {
-  color: var(--accent);
-  border-color: rgba(var(--brand-rgb), 0.3);
-  background: rgba(var(--brand-rgb), 0.12);
-}
-@media (max-width: 800px) {
-  body.mobile-mode #main-tabs-wrap { display: none; }
-  body.mobile-mode .mobile-nav-toggle { display: inline-flex; }
-}
-
-/* "Back to main page" button for the compact mobile header (mobile_mode=true).
-   Sits in normal flow directly right of the nav toggle (the hamburger) so the
-   center of the header stays free for the dedicated center logo label. Tapping
-   it reopens whichever main panel page was opened last (Sessions by default),
-   with the label showing that page's name (wired in
-   legacy shared/js/mobile-navigation.js) — an interactive target, never
-   decorative. max-width + ellipsis keep a long page name from crowding the
-   center slot. */
-.mobile-back-main-btn {
-  display: none;
-  align-items: center;
-  justify-content: center;
-  margin-left: 8px;
-  padding: 0 10px;
-  max-width: 40vw;
-  font-size: 14px;
-  font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--fg-2);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  pointer-events: auto;
-  cursor: pointer;
-  user-select: none;
-  border-radius: 8px;
-}
-@media (max-width: 800px) {
-  body.mobile-mode .mobile-back-main-btn { display: inline-flex; }
-}
-/* Hover / focus feedback for the back-to-main-page button. */
-.mobile-back-main-btn:hover { color: var(--fg-1); }
-.mobile-back-main-btn:focus-visible {
-  color: var(--fg-1);
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-
-/* ── Header boot gate ────────────────────────────────────────────────
-   Two independent startup decisions feed this gate:
-     • body.is-booting remains until the initial tab content is mounted.
-     • body.header-pending remains until mobile-navigation.js has decided
-       whether the desktop carousel or compact mobile sidebar applies.
-
-   While either decision is pending, expose only the two useful diagnostics:
-   Debug and Chat. In particular, never paint cached/generated page tabs,
-   account/update controls, carousel chevrons, or the mobile navigation trigger
-   in an intermediate desktop layout. The controls appear only after their
-   final desktop/mobile format is ready. */
-body.header-pending #main-header {
-  min-height: 38px;
-}
-body.header-pending #main-tabs > :not(#debug-console-toggle),
-body.is-booting #main-tabs > :not(#debug-console-toggle),
-body.header-pending #main-tabs-chev-left,
-body.header-pending #main-tabs-chev-right,
-body.is-booting #main-tabs-chev-left,
-body.is-booting #main-tabs-chev-right,
-body.header-pending .mobile-nav-toggle,
-body.header-pending .mobile-back-main-btn,
-body.is-booting .mobile-nav-toggle,
-body.is-booting .mobile-back-main-btn {
-  display: none !important;
-}
-
-.mobile-nav-menu {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 4px;
-  width: max-content;
-  max-width: calc(100vw - 16px);
-  max-height: min(72vh, 620px);
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-  z-index: 1200;
-  border: var(--border-width) solid var(--border);
-  border-radius: 14px;
-  background: color-mix(in oklab, var(--bg-elev) 94%, transparent);
-  box-shadow: var(--shadow-rest);
-  backdrop-filter: blur(18px) saturate(140%);
-  -webkit-backdrop-filter: blur(18px) saturate(140%);
-}
-.mobile-nav-menu[hidden] { display: none !important; }
-.mobile-nav-items {
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px;
-}
-.mobile-nav-item {
-  width: 100%;
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fg-2);
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  line-height: 1.2;
-  text-align: left;
-  cursor: pointer;
-}
-.mobile-nav-item .lucide-icon { width: 19px; height: 19px; flex: 0 0 auto; }
-.mobile-nav-item:hover {
-  color: var(--fg-1);
-  border-color: rgba(var(--brand-rgb), 0.24);
-  background: rgba(var(--brand-rgb), 0.07);
-}
-.mobile-nav-item.active {
-  color: var(--accent);
-  border-color: rgba(var(--brand-rgb), 0.3);
-  background: rgba(var(--brand-rgb), 0.12);
-}
-.mobile-nav-item.has-errors { color: var(--danger); }
-/* Compact mobile shell controls — mirrors the canonical header bug, refresh,
-   and admin power buttons without repeating their text labels. */
-.mobile-nav-controls {
-  width: 100%;
-  display: grid;
-  grid-auto-flow: column;
-  grid-auto-columns: minmax(42px, 1fr);
-  gap: 6px;
-}
-.mobile-nav-control {
-  min-width: 42px;
-  min-height: 42px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 8px;
-  border: 1px solid transparent;
-  border-radius: 10px;
-  background: transparent;
-  color: var(--fg-2);
-  cursor: pointer;
-  transition: background 0.15s, color 0.15s, border-color 0.15s, opacity 0.15s;
-}
-.mobile-nav-control[hidden] { display: none; }
-.mobile-nav-control .lucide-icon { width: 19px; height: 19px; }
-.mobile-nav-control:hover {
-  color: var(--fg-1);
-  border-color: rgba(var(--brand-rgb), 0.24);
-  background: rgba(var(--brand-rgb), 0.07);
-}
-.mobile-nav-control:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.mobile-nav-control.active {
-  color: var(--accent);
-  border-color: rgba(var(--brand-rgb), 0.3);
-  background: rgba(var(--brand-rgb), 0.12);
-}
-.mobile-nav-control.has-errors,
-.mobile-nav-control[data-mobile-nav-kind="power"].active,
-.mobile-nav-control[data-mobile-nav-kind="power"].is-armed {
-  color: var(--danger);
-  border-color: rgba(var(--danger-rgb), 0.32);
-  background: rgba(var(--danger-rgb), 0.14);
-}
-.mobile-nav-control.is-busy {
-  cursor: wait;
-  opacity: 0.72;
-}
-.mobile-nav-control:disabled { cursor: wait; }
-.mobile-nav-divider {
-  height: 1px;
-  margin: 7px 4px;
-  background: var(--border);
-}
-.mobile-nav-badge {
-  min-width: 18px;
-  margin-left: auto;
-  padding: 2px 5px;
-  border-radius: 999px;
-  background: var(--accent);
-  color: var(--bg-0);
-  font-size: 10px;
-  font-weight: 700;
-  text-align: center;
-}
-/* Stacked footer: the credits counter sits directly above the account ("A")
-   row, which mobile-navigation.js appends here. Column flow keeps them on
-   separate lines; the account row stays pinned to the right edge. */
-.mobile-nav-footer {
-  min-height: 52px;
-  flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: 6px;
-  padding: 8px 10px;
-  border-top: var(--border-width) solid var(--border);
-  background: color-mix(in oklab, var(--bg-elev) 96%, transparent);
-}
-.mobile-nav-footer .user-dropdown { align-self: flex-end; }
-/* Available-credits counter for the compact sidebar — mirrors #dropdown-credits
-   (same house-credit unit and buy-credits panel; see user-panel.js). */
-.mobile-nav-credits {
-  width: 100%;
-  min-height: 42px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  padding: 8px 10px;
-  background: var(--bg-tint);
-  border: var(--border-width) solid var(--border);
-  border-radius: 10px;
-  color: var(--fg-2);
-  font-family: inherit;
-  font-size: 12px;
-  font-weight: 500;
-  text-align: left;
-  cursor: pointer;
-  transition: background 0.15s, border-color 0.15s;
-}
-/* The flex display above would otherwise defeat the element's [hidden] toggle. */
-.mobile-nav-credits[hidden] { display: none; }
-.mobile-nav-credits:hover {
-  background: var(--bg-tint-2);
-  border-color: var(--brand);
-}
-.mobile-nav-credits:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: -2px;
-}
-.mobile-nav-credits strong {
-  color: var(--fg-1);
-  font-size: 13px;
-  font-variant-numeric: tabular-nums;
-}
-body.app-restricted.mobile-mode .mobile-nav-items { display: none; }
-#main-tabs {
-  display: flex;
-  gap: 4px;
-  min-width: 0;
-  overflow-x: auto;
-  /* Deliberately NO scroll-behavior: smooth here — it made raw scrollLeft
-     updates (wheel handler) animate and lag the pointer, and amplified the
-     snap-back when the strip re-centred. Explicit callers (chevrons, tab
-     activation) pass behavior:'smooth' themselves, so their animation is
-     untouched. */
-  scrollbar-width: none;
-  -ms-overflow-style: none;
-  overscroll-behavior-x: none;
-}
-#main-tabs::-webkit-scrollbar { display: none; }
-.main-tab {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  flex-shrink: 0;
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--fg-2);
-  padding: 6px 12px;
-  border-radius: 999px;
-  font-family: inherit;
-  font-size: 14px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  outline: none;
-  transition: background 0.15s, color 0.15s, border-color 0.15s;
-}
-.main-tab .lucide-icon { width: 20px; height: 20px; flex-shrink: 0; }
-.main-tab:hover {
-  color: var(--fg-1);
-  border-color: rgba(var(--brand-rgb),0.25);
-}
-.main-tab.active {
-  background: rgba(var(--brand-rgb),0.12);
-  color: var(--accent);
-  border-color: rgba(var(--brand-rgb),0.30);
-}
 
 /* ── Server health dot in Admin Tools button ── */
 .health-dot {
@@ -1279,153 +647,6 @@ body.app-restricted.mobile-mode .mobile-nav-items { display: none; }
   to   { opacity: 1;   transform: scale(1.15); }
 }
 
-/* ── Admin Tools group (reset button + Admin Tools tab) ── */
-.main-tab-group {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-  border: 1px solid transparent;
-  border-radius: 999px;
-  padding: 2px;
-  transition: border-color 0.15s, background 0.15s;
-}
-.main-tab-group.active {
-  border-color: rgba(var(--brand-rgb),0.30);
-  background: rgba(var(--brand-rgb),0.08);
-}
-/* Admin Tools is an admin-only page. It stays hidden until the post-login
-   admin check (legacy shared/js/left-login.js → main.js _applyAdminToolsVisibility)
-   adds `is-admin` to <body>. Hidden-by-default means a non-admin never sees a
-   flash of it, and the !important survives any header re-paint that re-creates
-   the tab. The matching <select> option is hidden/disabled the same way. */
-body:not(.is-admin) #admin-tools-group { display: none !important; }
-body:not(.is-admin) #main-tab-select option[value="admin-tools"] { display: none; }
-.main-tab-group .main-tab {
-  border: none;
-  background: transparent;
-  padding: 4px 10px;
-}
-.main-tab-group .files-icon-btn {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-}
-.main-tabs-chev {
-  display: none;
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  width: 28px;
-  align-items: center;
-  border: none;
-  background: transparent;
-  color: var(--fg-2);
-  cursor: pointer;
-  font-size: 14px;
-  padding: 0 4px;
-  z-index: 2;
-}
-/* ── Masked edge-fade carousel — REUSABLE PATTERN ─────────────────────────
-   How the tab strip fades its edges WITHOUT a coloured overlay:
-
-   The chevron buttons stay fully transparent (background lives on the base
-   .main-tabs-chev rule above). The edge fade is produced by a CSS *mask* on the
-   scrolling strip (#main-tabs) — NOT by painting a colour. A mask affects ALPHA
-   only: it fades the tab content itself to transparent at the scrollable edge,
-   so whatever is actually behind the strip shows through.
-
-   Why a mask and not a gradient of the background colour: the header sits over
-   the live stargaze genui, which continuously REDRAWS the background colour
-   (a warm peach glow that shifts with theme + pointer). No static colour can
-   match a moving target — but a mask paints no colour at all, so it blends into
-   ANY background automatically (light/dark, gradients, the animated genui).
-
-   The fade only appears on the side that can still scroll, driven by the same
-   `.visible` classes the carousel JS already toggles (index.html
-   updateChevrons()). This is the SAME technique as the agent-card carousel in
-   agents.css (.agent-card-tabs / .agent-card-tabs-chev) — reuse it for any
-   horizontal carousel over a dynamic/themed background:
-     1. transparent chevron buttons positioned over the edges, and
-     2. a left / right / both alpha mask on the scroller, toggled by scroll state. */
-.main-tabs-chev.left  { left: 0;  justify-content: flex-start; }
-.main-tabs-chev.right { right: 0; justify-content: flex-end; }
-.main-tabs-chev.visible { display: flex; }
-.main-tabs-chev:hover { color: var(--fg-1); }
-
-#main-tabs { --tab-fade: 32px; }
-#main-tabs-wrap:has(.main-tabs-chev.left.visible) #main-tabs {
-	  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--tab-fade));
-	          mask-image: linear-gradient(to right, transparent 0, #000 var(--tab-fade));
-	}
-#main-tabs-wrap:has(.main-tabs-chev.right.visible) #main-tabs {
-	  -webkit-mask-image: linear-gradient(to left, transparent 0, #000 var(--tab-fade));
-	          mask-image: linear-gradient(to left, transparent 0, #000 var(--tab-fade));
-	}
-#main-tabs-wrap:has(.main-tabs-chev.left.visible):has(.main-tabs-chev.right.visible) #main-tabs {
-	  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 var(--tab-fade), #000 calc(100% - var(--tab-fade)), transparent 100%);
-	          mask-image: linear-gradient(to right, transparent 0, #000 var(--tab-fade), #000 calc(100% - var(--tab-fade)), transparent 100%);
-	}
-
-/* ── Pinned rounded scroll corners — REUSABLE PATTERN ─────────────────────
-   Round a scroll viewport's corners so the rounding STAYS PUT while content
-   scrolls (it never scrolls away), WITHOUT shrinking the viewport — the
-   scrollbar stays at the far edge and the whole width still scrolls.
-
-   Same family as the edge-fade mask above: we paint NO colour. We MASK the
-   scroller (an alpha mask on its fixed viewport box, so the rounding is pinned
-   and never scrolls) and let whatever sits BEHIND the scroller — the page's own
-   dynamic/themed background — show through at the four corners. So the corners
-   are theme-correct automatically (light/dark/animated genui), exactly like the
-   edge fade, and never a guessed corner colour.
-
-   The mask is the UNION (mask-composite: add) of one opaque rounded rectangle:
-     · two side strips (width --rsc-side) — kept opaque so a scrollbar or a
-       centring gutter on each side stays fully visible (0 = full-width round);
-     · a horizontal bar = the column minus the corner radius at each side;
-     · a vertical bar   = the column minus the corner radius top & bottom;
-     · four corner discs, each centred on the INSET point (radius in from the
-       column corner) so each disc fills its rounded corner.
-   The only thing knocked out is the four outer-corner slivers -> convex
-   (outward) rounding, the normal rounded-rectangle look.
-
-   Knobs (override on the element):
-     --rsc-r     corner radius                          (default --r-lg)
-     --rsc-side  per-side inset to a centred column      (default 0 = full width)
-   Drop-in: add the class to any overflow:auto scroller for full-width rounded,
-   pinned corners. For a centred-column variant (corners inset to a fixed-width
-   column that tracks the panel width) feed --rsc-side a computed value — see
-   #app-config-content (the retired App Settings page). Targets modern Chrome (the
-   unprefixed mask-composite path), like the rest of the app.
-   Doc: docs/claude/ui-guidance.md "Pinned rounded scroll corners". */
-.rounded-scroll-corners {
-  --_rsc-r: var(--rsc-r, var(--r-lg));
-  --_rsc-s: var(--rsc-side, 0px);
-  mask-image:
-    linear-gradient(#000, #000),
-    linear-gradient(#000, #000),
-    linear-gradient(#000, #000),
-    linear-gradient(#000, #000),
-    radial-gradient(var(--_rsc-r) at calc(var(--_rsc-s) + var(--_rsc-r)) var(--_rsc-r),                          #000 98%, #0000),
-    radial-gradient(var(--_rsc-r) at calc(100% - var(--_rsc-s) - var(--_rsc-r)) var(--_rsc-r),                   #000 98%, #0000),
-    radial-gradient(var(--_rsc-r) at calc(var(--_rsc-s) + var(--_rsc-r)) calc(100% - var(--_rsc-r)),            #000 98%, #0000),
-    radial-gradient(var(--_rsc-r) at calc(100% - var(--_rsc-s) - var(--_rsc-r)) calc(100% - var(--_rsc-r)),     #000 98%, #0000);
-  mask-size:
-    var(--_rsc-s) 100%,
-    var(--_rsc-s) 100%,
-    calc(100% - 2 * var(--_rsc-s) - 2 * var(--_rsc-r)) 100%,
-    calc(100% - 2 * var(--_rsc-s)) calc(100% - 2 * var(--_rsc-r)),
-    auto, auto, auto, auto;
-  mask-position:
-    left top,
-    right top,
-    center top,
-    center center,
-    0 0, 0 0, 0 0, 0 0;
-  mask-repeat: no-repeat;
-  mask-composite: add;
-}
-
 /* ── Settings menu items — gap for icon + text ──────────────── */
 .settings-menu-item { gap: 10px; }
 
@@ -1445,21 +666,11 @@ body.light-mode .icon-btn-pill {
   border-color: var(--border);
 }
 body.light-mode .icon-btn-pill:hover { color: var(--accent); border-color: var(--accent); }
-body.light-mode .main-tab { color: var(--fg-2); }
-body.light-mode .main-tab:hover { background: var(--accent-soft); color: var(--fg-1); border-color: rgba(var(--ink-rgb),0.25); }
-body.light-mode .main-tab.active { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
-body.light-mode .main-tabs-chev { color: var(--fg-2); }
-body.light-mode .main-tabs-chev:hover { color: var(--accent); }
 
 /* ── Agents tab — transparent bg,
 card-aware borders ────────── */
 #tab-agents { background: transparent; }
-#tab-sessions { background: transparent; }
-#agents-list-panel { border-right-color: var(--border); }
-#agents-list-header { border-bottom-color: var(--border); }
 #agents-detail-panel { background: transparent; }
-body.light-mode #agents-list-panel { border-right-color:  var(--border); }
-body.light-mode #agents-list-header { border-bottom-color: var(--border); }
 
 /* ── Responsive — stack at narrow viewport ───────────────────── */@media (max-width: 800px) {
 	#stage { gap: 0; }

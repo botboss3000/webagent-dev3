@@ -78,7 +78,7 @@ const el = (tag, className, text) => {
   return node;
 };
 const button = (text, key, onPress) => {
-  const node = el('button', '', text);
+  const node = el('button', 'btn', text);
   node.type = 'button';
   node.dataset.key = key;
   node.addEventListener('click', event => { requestTouchVibration(event); onPress(); });
@@ -141,7 +141,7 @@ export function hostAccess({redraw}) {
   // ── The window behind the shield ──
   const dialog = el('dialog', 'ha-dialog'), state = {};
   dialog.setAttribute('aria-labelledby', 'ha-title');
-  const head = el('div', 'ha-head'), title = el('h3', '', 'Host access'), close = el('button', 'ha-close', '×');
+  const head = el('div', 'ha-head'), title = el('h3', '', 'Host access'), close = el('button', 'btn btn-icon btn-quiet ha-close', '×');
   title.id = 'ha-title';
   close.type = 'button';
   close.setAttribute('aria-label', 'Close host access');
@@ -156,15 +156,16 @@ export function hostAccess({redraw}) {
   limits.setAttribute('aria-label', 'Time limit');
   for (const [seconds, text] of LIMITS) {
     const node = button(text, 'limit-' + seconds, () => { limit = seconds; paint(); });
+    node.classList.add('btn-quiet');
     node.dataset.seconds = seconds;
     limits.append(node);
   }
   time.append(el('span', '', 'Unlock for'), limits);
   const unlock = button('', 'unlock', () => { void send('/api/v3/admin/host/allow', {requester: '*', seconds: limit, passphrase: secret}, true); });
-  unlock.className = 'ha-main';
+  unlock.className = 'btn btn-primary';
   opener.append(field, time, unlock);
   const lock = button('Lock now', 'lock', () => { void send('/api/v3/admin/host/allow', {requester: '*', seconds: 0}); });
-  lock.className = 'ha-main';
+  lock.className = 'btn btn-primary';
   const ssh = el('p', 'ha-help'), help = el('p', 'ha-help'), note = el('p', 'ha-note'), live = el('ul', 'ha-open');
   const boot = el('section', 'ha-boot');
   let shownBoot = '';
@@ -352,11 +353,11 @@ export function hostAccess({redraw}) {
       // File and terminal access last the time chosen here.
       if (view.grant) { const time = el('label', 'ha-for', 'Open for'); time.append(choice('Time limit', kept.seconds, value => { kept.seconds = value; })); bar.append(time); }
       const approve = cardButton('Approve', 'approve', decide);
-      approve.classList.add('is-main');
+      approve.classList.add('btn-primary');
       bar.append(approve);
     }
     const deny = cardButton('Deny', 'deny', () => { void act(path, {decision: 'deny'}, 'deny'); });
-    deny.dataset.tone = 'danger';
+    deny.classList.add('btn-danger');
     bar.append(deny);
     actions.append(bar);
     if (view.canWindow) {

@@ -16,7 +16,7 @@
 // "Use app value" deletes the key (merge patch null). `null` is never stored: the server
 // refuses it, and null in `inherited` means the app itself paints nothing.
 
-import { FONT_KEYS } from '../appearance/fonts.js';
+import { FONT_KEYS } from './fonts.js';
 
 export const NONE_KEY = '$none';
 export const LAYERS = [['common', 'Common'], ['desktop', 'Desktop'], ['mobile', 'Mobile'], ['widget', 'Widget']];

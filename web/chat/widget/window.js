@@ -454,8 +454,6 @@ const registries = new WeakMap();
 const CONTROL_SELECTOR = 'button, [role="button"], [role="menuitem"], summary, .session-row';
 const STOP_SELECTOR = 'input, textarea, select, a, [contenteditable]';
 const PORTAL_SELECTOR = [
-  '#session-dropdown-menu',
-  '.session-row-actions[data-source="session-list"]',
   '.v3-chat-model-list',
   '.v3-context-panel',
   '.chat-control-lock-popover',

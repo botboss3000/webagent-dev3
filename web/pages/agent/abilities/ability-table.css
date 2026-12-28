@@ -114,11 +114,9 @@
    slot; here the control owns its own line, so the box takes the full column
    width instead of leaving dead space beside it. */
 .ac-gate-param-control > .ac-input,
-.ac-gate-param-control > .ac-num-stepper,
-.ac-gate-param-control > .ac-range-control { width: 100%; }
+.ac-gate-param-control > .ac-num-stepper{ width: 100%; }
 /* A numeric gate param stays a compact stepper rather than a full-width field. */
-.ac-gate-param-control > .ac-num-stepper,
-.ac-gate-param-control > .ac-range-control { max-width: 130px; }
+.ac-gate-param-control > .ac-num-stepper{ max-width: 130px; }
 
 /* ── Expandable row (click-to-open info / config) */
 /* Left-positioned expand chevron (sits BEFORE the icon, in the dedicated
@@ -227,10 +225,7 @@ body.light-mode .list.ac-config-settings {
 }
 .ac-group.expanded > .ac-group-body { display: block; }
 /* Hairlines between members. */
-.ac-group-body > .list-row + .list-row,
-.ac-group-body > .ac-card.ac-card-compact + .list-row,
-.ac-group-body > .list-row + .ac-card.ac-card-compact,
-.ac-group-body > .ac-card.ac-card-compact + .ac-card.ac-card-compact {
+.ac-group-body > .list-row + .list-row{
   border-top: var(--border-width) solid var(--border);
 }
 /* Admin table: member rows have .list-body siblings between them so the
@@ -248,8 +243,7 @@ body.light-mode .list.ac-config-settings {
    32px member indent is a deliberate one-level step in from that. The agent
    table's wrapped cards (`.ac-group-body > .list-item` below) reach the same
    effective indent via the card wrapper instead. */
-.ac-group-body > .list-row,
-.ac-group-body > .ac-card.ac-card-compact .ac-int-row {
+.ac-group-body > .list-row{
   padding-left: 32px;
   background: rgba(var(--ink-rgb), 0.12);
 }
@@ -268,27 +262,21 @@ body.light-mode .list.ac-config-settings {
 .ac-group-body > .list-item {
   padding-left: 18px;
 }
-.ac-group-body > .list-row:hover,
-.ac-group-body > .ac-card.ac-card-compact .ac-int-row:hover {
+.ac-group-body > .list-row:hover{
   background: rgba(var(--brand-rgb), 0.06);
 }
 body.light-mode .ac-group-body { border-top-color: var(--border); }
-body.light-mode .ac-group-body > .list-row + .list-row,
-body.light-mode .ac-group-body > .ac-card.ac-card-compact + .list-row,
-body.light-mode .ac-group-body > .list-row + .ac-card.ac-card-compact,
-body.light-mode .ac-group-body > .ac-card.ac-card-compact + .ac-card.ac-card-compact {
+body.light-mode .ac-group-body > .list-row + .list-row{
   border-top-color: var(--border);
 }
 body.light-mode .ac-group-body > .list-row:not(:first-child),
 body.light-mode .ac-group-body > .list-item + .list-item {
   border-top-color: var(--border);
 }
-body.light-mode .ac-group-body > .list-row,
-body.light-mode .ac-group-body > .ac-card.ac-card-compact .ac-int-row {
+body.light-mode .ac-group-body > .list-row{
   background: var(--bg-1);
 }
-body.light-mode .ac-group-body > .list-row:hover,
-body.light-mode .ac-group-body > .ac-card.ac-card-compact .ac-int-row:hover {
+body.light-mode .ac-group-body > .list-row:hover{
   background: rgba(var(--brand-rgb), 0.06);
 }
 

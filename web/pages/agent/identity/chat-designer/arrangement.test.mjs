@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {accepts, dropArrangement, keepArrangement, levelHas, lookOnly, move, pickStyle, places, removable, setLevel, step, warehouse, withArrange, withWidgetLayout} from './arrangement.js';
-import {draftEffective, getAt} from '../../../../components/appearance-rows/appearance-model.js';
-import {layOver} from '../../../../components/appearance-rows/appearance-model.js';
+import {draftEffective, getAt} from '../../../../components/appearance/appearance-model.js';
+import {layOver} from '../../../../components/appearance/appearance-model.js';
 
 // The app's chat files and catalogue as they stood when this was written: the page tests run without
 // config/. The server's tests hold the live ones to the same rule (chat/src/controls.rs).

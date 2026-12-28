@@ -44,15 +44,15 @@ export async function mountDashboard(host) {
   const notice=node('p','System resources refresh every 5 seconds; other connected tiles every 30 seconds. Red marks unavailable measurements. History is sampled while this dashboard is visited and retains actual samples for seven days. Metrics reflect the server process namespace, not container quotas; storage covers /.');
   const toolbar=node('div',undefined,'dashboard-toolbar');
   const count=node('span');count.setAttribute('role','status');
-  const add=node('button','Add card');add.type='button';add.setAttribute('aria-expanded','false');
-  const reset=node('button','Restore all tiles');reset.type='button';
-  const edit=node('button','Edit layout');edit.type='button';edit.setAttribute('aria-pressed','false');
+  const add=node('button','Add card','btn');add.type='button';add.setAttribute('aria-expanded','false');
+  const reset=node('button','Restore all tiles','btn');reset.type='button';
+  const edit=node('button','Edit layout','btn');edit.type='button';edit.setAttribute('aria-pressed','false');
   const windowSelect=node('select',undefined,'ac-input');windowSelect.setAttribute('aria-label','Dashboard time window');
   for(const [index,label] of ['Last 5 min','Last hour','Last 24 hours','Last 7 days'].entries()){const option=node('option',label);option.value=['5m','1h','24h','7d'][index];windowSelect.append(option);}
   windowSelect.selectedIndex=1;
   const metricSelect=node('select',undefined,'ac-input');metricSelect.setAttribute('aria-label','History chart metric');
   for(const [value,label] of metricOptions){const option=node('option',label);option.value=value;metricSelect.append(option);}
-  const refreshNow=node('button','Refresh now');refreshNow.type='button';
+  const refreshNow=node('button','Refresh now','btn');refreshNow.type='button';
   toolbar.append(count,windowSelect,metricSelect,refreshNow,edit,add,reset);
   const picker=node('div',undefined,'dashboard-picker');picker.hidden=true;picker.setAttribute('aria-label','Add dashboard card');
   const grid=node('div',undefined,'dashboard-grid grid grid-twelfths');
@@ -201,7 +201,7 @@ export async function mountDashboard(host) {
       }
       if(id==='layout_debug'){
         // Browser-side setting: no backend read, so the tile is ready at once.
-        const toggle=node('button');toggle.type='button';
+        const toggle=node('button',undefined,'btn');toggle.type='button';
         const show=()=>{const on=layoutDebugOn();toggle.textContent=on?'Turn off':'Turn on';toggle.setAttribute('aria-pressed',String(on));badge.textContent=on?'On':'Off';tile.dataset.state='live';};
         toggle.onclick=()=>{setLayoutDebug(!layoutDebugOn());show();};
         body.replaceChildren(toggle);needs.textContent='Outlines every box in the main panel, one colour per component. Stays on for you in this browser until you turn it off.';show();
@@ -213,14 +213,14 @@ export async function mountDashboard(host) {
       if(editing){
         const actions=node('div',undefined,'dashboard-tile-actions card-foot');
         for(const [label,delta] of [['Move earlier',-1],['Move later',1],['Remove tile',0]]){
-          const button=node('button',label);button.type='button';button.setAttribute('aria-label',label+': '+card.label);
+          const button=node('button',label,'btn btn-sm');button.type='button';button.setAttribute('aria-label',label+': '+card.label);
           button.disabled=delta<0?index===0:delta>0?index===selected.length-1:false;
           button.onclick=()=>{if(delta){[selected[index],selected[index+delta]]=[selected[index+delta],selected[index]];}else selected.splice(index,1);paint();};actions.append(button);
         }tile.append(actions);
       }grid.append(tile);
     }
     updateMetrics();updateActivity();updateDashboard();if(supplyView||optInView||loopsView)paintSupply();
-    for(const card of catalog.cards){const button=node('button',card.label);button.type='button';button.disabled=selected.includes(card.id);button.onclick=()=>{selected.push(card.id);picker.hidden=true;add.setAttribute('aria-expanded','false');paint();};picker.append(button);}
+    for(const card of catalog.cards){const button=node('button',card.label,'btn');button.type='button';button.disabled=selected.includes(card.id);button.onclick=()=>{selected.push(card.id);picker.hidden=true;add.setAttribute('aria-expanded','false');paint();};picker.append(button);}
   }
   add.onclick=()=>{picker.hidden=!picker.hidden;add.setAttribute('aria-expanded',String(!picker.hidden));};
   reset.onclick=()=>{selected=catalog.cards.map(card=>card.id);paint();};

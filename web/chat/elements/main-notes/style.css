@@ -1,17 +1,5 @@
 @import url('/web/components/expand-list/expand-list.css');
-/* Main Notes chip and card. The chip joins the session-tabs row beside Spawns and Broker;
-   CSS order keeps that visual order even though those chips re-append themselves. The card
-   reuses the shared .sub-chip-menu and .broker-card skins (including phone positioning) and
-   only adds the notes-specific content styles below. */
-#chat-sub-header #chat-sub-scroll-wrap > #chat-broker-chip { order: 1; }
-#chat-sub-header #chat-sub-scroll-wrap > #chat-main-notes-chip { order: 2; }
-#chat-sub-header .sub-chip.chip-notes { max-width: 100%; }
-/* The shared chip skin's id-specificity display would otherwise defeat the hidden attribute. */
-#chat-sub-header .sub-chip.chip-notes[hidden] { display: none; }
-#chat-sub-header .sub-chip.chip-notes .chip-status { color: var(--brand); }
-#chat-sub-header .sub-chip.chip-notes .chip-status svg { width: 12px; height: 12px; }
-#chat-sub-header .sub-chip.chip-notes:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-/* On a page the chip is a shared Button. */
+/* The Main Notes button (a shared Button) and card. */
 .btn.chip-notes .chip-status { display: inline-flex; }
 .btn.chip-notes .chip-status svg { width: 16px; height: 16px; }
 .main-notes-chip-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
@@ -19,9 +7,10 @@
 .main-notes-chip-badge { min-width: 15px; padding: 0 4px; border-radius: 999px; background: rgba(var(--warning-rgb), .18); color: var(--warning); font-size: 10px; font-weight: 700; line-height: 15px; text-align: center; font-variant-numeric: tabular-nums; }
 .main-notes-chip-badge[hidden] { display: none; }
 
-.main-notes-card { --btn-edge: var(--ap-misc-border, var(--border)); --btn-radius: var(--ap-radius-inner, var(--r-sm)); --btn-fill: transparent; max-height: min(70dvh, 560px); overscroll-behavior: contain; -webkit-tap-highlight-color: transparent; }
+.main-notes-card { --btn-edge: var(--ap-misc-border, var(--border)); --btn-radius: var(--ap-radius-inner, var(--r-sm)); --btn-fill: transparent; -webkit-tap-highlight-color: transparent; }
 .main-notes-card:focus-visible, .main-notes-card :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.popover > .main-notes-card { width: auto; padding: 8px; }
+.popover > .main-notes-card { padding: 8px; }
+.chat-details-body .main-notes-card { font-size: 12px; line-height: 1.4; }
 .main-notes-body { display: grid; gap: 2px; min-width: 0; }
 .main-notes-body:empty { display: none; }
 .main-notes-card p, .main-notes-card li { margin: 4px 0; white-space: pre-wrap; overflow-wrap: anywhere; }

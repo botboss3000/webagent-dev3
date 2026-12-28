@@ -326,12 +326,6 @@ const SPECIMENS = {
       { id: 'a2', tool: 'browser_open', state: 'uncertain', created_at: now - 60, args: { url: 'https://example.test' } },
     ], { resolve: () => {} });
   }),
-  'appearance-rows': `
-    <div class="list"><div class="list-row list-item-static apr-row">
-      <span class="list-text"><span class="list-title">Composer fill</span><span class="list-hint">Common · inherits from the app</span></span>
-      <span class="apr-badge">tint</span>
-    </div></div>
-    <p class="card-note">The live rows edit an agent's appearance file on Agents → Identity → Appearance.</p>`,
   // Every row type, first saving as you go, then collected into a form with Save and Reset.
   // Saving does nothing here, so every row can be tried.
   'config-rows': (body) => live(body, '../../components/config-rows/config-rows.js', (rows) => {

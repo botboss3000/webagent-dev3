@@ -3,7 +3,7 @@
 // back, and sends them when Save is pressed. Forms with a Save of their own (connections, Main Chat,
 // repository settings) and every read go straight through.
 
-import {diffPaths, getAt, setAt} from '../../../components/appearance-rows/appearance-model.js';
+import {diffPaths, getAt, setAt} from '../../../components/appearance/appearance-model.js';
 
 const LEVEL = /\/capability-levels\/([^/?]+)$/;
 const SETTING = /\/abilities\/([^/]+)(?:\/(visibility|skill-visibility)|\/tools\/([^/]+)\/(mode|execution|result-deduplication)|\/skills\/([^/]+)\/(visibility))$/;

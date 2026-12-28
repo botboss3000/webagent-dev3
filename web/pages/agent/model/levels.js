@@ -4,7 +4,7 @@
 // setup, which the rest of the page edits. The choices are the `model_levels` document
 // (docs/model-assignment.md, Models per member level); they wait in the page's save pill.
 import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
-import {diffPaths, draftPatch, getAt, setAt} from '../../../components/appearance-rows/appearance-model.js';
+import {diffPaths, draftPatch, getAt, setAt} from '../../../components/appearance/appearance-model.js';
 import {above, levelEntries} from './level-rules.js';
 import {modelSection} from './pickers.js';
 

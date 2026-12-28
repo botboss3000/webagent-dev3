@@ -511,11 +511,6 @@ body.sidebar-collapsed #sidebar-toggle {
   text-overflow: ellipsis;
 }
 
-/* The chat switch sits at the far right of the phone header. */
-#chat-switch {
-  margin-left: auto;
-}
-
 /* The body stays empty until a component is ported into it. */
 .content-body {
   flex: 1 1 auto;
@@ -1133,7 +1128,6 @@ body.page-full-bleed .content-body {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
-
 
 .account-feedback {
   --field-area-h: 110px;

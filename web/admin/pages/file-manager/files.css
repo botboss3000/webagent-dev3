@@ -94,7 +94,6 @@ body {
 
 /* The page itself is transparent so the shell's gradient shows through; the explorer,
    tabs and editor keep their own surfaces. */
-#tab-admin-tools,
 #tab-explorer {
   background: transparent;
   color: var(--files-text);
@@ -108,9 +107,6 @@ body {
    (new-file / new-folder / refresh / collapse-all / Up / Home /
    sidebar-toggle / tab-close / save) plus icons inside tabs and
    tree rows. */
-#tab-admin-tools .lucide-icon,
-#tab-admin-tools i[data-lucide],
-#tab-admin-tools svg,
 #tab-explorer .lucide-icon,
 #tab-explorer i[data-lucide],
 #tab-explorer svg { pointer-events: none; }
@@ -161,19 +157,6 @@ body {
   border-right: none;
 }
 
-/* Maximized sidebar — fills the entire #tab-admin-tools area, hiding the editor
-   pane underneath. Useful on small / mobile screens where the side-by-side
-   layout doesn't fit. The resize handle is hidden because dragging makes
-   no sense while the sidebar owns 100% width. */
-.files-sidebar.maximized {
-  width: 100% !important;
-  max-width: none !important;
-  flex: 1 1 100%;
-  border-right: none;
-}
-.files-sidebar.maximized ~ .files-resize-handle { display: none; }
-.files-sidebar.maximized ~ .files-main { display: none; }
-
 /* Strip mode — sidebar collapses to a narrow column of icons. Panels are
    hidden and the dedicated `.files-sidebar-strip` becomes the only thing
    visible. */
@@ -186,88 +169,6 @@ body {
 .files-sidebar.strip ~ .files-resize-handle { display: none; }
 .files-sidebar.strip .files-sidebar-panel { display: none; }
 
-.files-sidebar-strip {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 6px 0;
-  gap: 4px;
-  width: 38px;
-  height: 100%;
-  background: var(--files-bg-sidebar);
-  border-right: var(--border-width) solid var(--files-border);
-  flex: 0 0 38px;
-}
-.files-sidebar-strip[hidden] { display: none; }
-
-.files-strip-btn {
-  width: 30px;
-  height: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  color: var(--files-text);
-  cursor: pointer;
-  border-radius: 4px;
-  padding: 0;
-}
-.files-strip-btn:hover { background: var(--files-btn-hover); }
-.files-strip-btn .lucide-icon { width: 16px; height: 16px; }
-
-/* The strip's view-switch icons reuse a similar greyed-out treatment so
-   the user can see which view is currently selected. Unlike the in-header
-   toggle (where clicking the active one is a no-op), clicking either
-   strip view icon also expands the sidebar — so we still allow the click
-   on the "active" one. */
-.files-strip-btn.files-strip-view.active {
-  color: var(--files-text-strong);
-  background: var(--files-btn-hover);
-}
-
-/* ── Expandable icon rail ─────────────────────────────────────────────
-   The 38px icon strip can expand into a labelled rail (icon + view title)
-   and collapse back, toggled by the .files-strip-rail-toggle at the top of
-   the strip (built in header-build.js). State persists in localStorage
-   (files.adminRailExpanded) and rides on the #files-sidebar.rail-expanded
-   class. These rules sit after the strip/settings width rules and the
-   .rail-expanded overrides are !important so they win over the 38px
-   icon-only widths for the panel-less views (settings / billing). */
-.files-strip-label {
-  display: none;
-  font-size: 12.5px;
-  font-weight: 500;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: inherit;
-}
-.files-strip-rail-toggle { color: var(--files-text); opacity: 0.8; }
-.files-sidebar.rail-expanded .files-sidebar-strip {
-  width: 184px;
-  align-items: stretch;
-  padding: 6px 8px;
-}
-.files-sidebar.rail-expanded .files-strip-btn {
-  width: 100%;
-  height: 32px;
-  justify-content: flex-start;
-  gap: 10px;
-  padding: 0 9px;
-}
-.files-sidebar.rail-expanded .files-strip-label { display: inline-block; }
-/* Widen the whole sidebar in rail mode for the panel-less icon-only views
-   (settings / billing / strip state) which are otherwise pinned to 38px. */
-.files-sidebar.rail-expanded.strip,
-.files-sidebar.rail-expanded[data-view="settings"],
-.files-sidebar.rail-expanded[data-view="billing"] {
-  width: 184px !important;
-  min-width: 184px !important;
-  max-width: 184px !important;
-  flex: 0 0 184px;
-}
-
 .files-sidebar-header {
   display: flex;
   align-items: center;
@@ -277,14 +178,6 @@ body {
   background: var(--files-bg-sidebar);
   border-bottom: var(--border-width) solid var(--files-border);
   flex-shrink: 0;
-}
-
-.files-sidebar-title {
-  text-transform: uppercase;
-  font-size: 11px;
-  letter-spacing: 0.06em;
-  color: var(--files-text);
-  font-weight: 600;
 }
 
 .files-sidebar-actions {
@@ -316,22 +209,6 @@ body {
   transform-origin: 50% 50%;
 }
 @keyframes files-icon-spin { to { transform: rotate(360deg); } }
-
-/* ── Per-view collapse / switch-display control ────────────────────────────
-   One per sidebar panel header (injected by injectPanelCollapseButtons).
-   Replaces the old shared strip button: each view owns its own collapse
-   affordance. Sits at the strip-adjacent (left) edge of the header and
-   collapses the panel to the icon strip on desktop / switches panel↔main on
-   mobile. Theme-aware via the --files-* design-system variables. */
-.files-panel-collapse-btn {
-  flex-shrink: 0;
-  margin-right: 6px;
-  color: var(--files-text);
-}
-.files-panel-collapse-btn:hover { color: var(--files-text-strong); }
-/* Minimal header created for panels that don't ship their own (git, terminal):
-   it only hosts the collapse button, pinned to the left edge. */
-.files-panel-collapse-header { justify-content: flex-start; }
 
 /* ── Breadcrumb ──────────────────────────────────────────── */
 
@@ -695,172 +572,6 @@ body {
 #files-tabs-next { border-right: none; border-left: var(--border-width) solid var(--files-border); }
 .files-tabs-chev .lucide-icon { width: 14px; height: 14px; }
 
-/* Always-visible "new terminal tab" button. Pinned at the end of the tab
-   bar, OUTSIDE the scrolling carousel (#files-term-tabs), so it never
-   scrolls away — unlike the chevrons it is shown at all times, not only on
-   overflow. See terminal.html / files.js initTabCarousel. */
-.files-tab-add-btn {
-  width: 30px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--files-bg-sidebar);
-  border: none;
-  border-left: var(--border-width) solid var(--files-border);
-  color: var(--files-text);
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-  z-index: 2;
-}
-.files-tab-add-btn:hover { background: var(--files-bg-tab-hover); color: var(--files-text-strong); }
-.files-tab-add-btn .lucide-icon { width: 16px; height: 16px; }
-
-/* Long-press confirmation popup for the "+" button (a new tmux session was
-   started). Mirrors the ability-tree `.ac-save-pop` hazard callout — same
-   small plate, pointing nub and lift-in — but WHITE rather than the warning
-   hue (starting a session is a confirmation, not a hazard). Positioned in JS
-   (_flashTermPop) with `position:fixed` so the tab bar's overflow:hidden can't
-   clip it. Intentional self-contained WHITE plate in BOTH themes (per design
-   request), like the QR white-plate / tutorial light-badge exceptions, so its
-   colours are deliberately literal rather than palette-derived. */
-.files-term-pop {
-  position: fixed;
-  transform: translate(-50%, -4px);
-  white-space: nowrap;
-  padding: 4px 10px;
-  border-radius: calc(var(--r-sm, 6px) * 0.9);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.3;
-  color: #1b1e27;
-  background: #ffffff;
-  border: 1px solid rgba(0, 0, 0, 0.14);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.30);
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 0.16s ease, transform 0.16s ease;
-  z-index: 200;
-}
-.files-term-pop.show { opacity: 1; transform: translate(-50%, 0); }
-/* Upward-pointing nub (the popup sits BELOW the button). */
-.files-term-pop::before {
-  content: '';
-  position: absolute;
-  bottom: 100%;
-  left: 50%;
-  transform: translateX(-50%);
-  border: 5px solid transparent;
-  border-bottom-color: #ffffff;
-}
-
-/* Terminal-only shortcut keypad: a popover anchored to the right side of
-   the tab bar that exposes arrow-key buttons. Targets mobile use, where
-   on-screen keyboards lack arrow keys for shells / TUIs. */
-.files-term-keypad-wrap {
-  position: relative;
-  display: flex;
-  align-items: stretch;
-  flex-shrink: 0;
-}
-.files-term-keypad-btn {
-  width: 26px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: var(--files-bg-sidebar);
-  border: none;
-  border-left: var(--border-width) solid var(--files-border);
-  color: var(--files-text);
-  cursor: pointer;
-  padding: 0;
-  flex-shrink: 0;
-  z-index: 2;
-}
-.files-term-keypad-btn:hover { background: var(--files-bg-tab-hover); color: var(--files-text-strong); }
-.files-term-keypad-btn.is-open { background: var(--files-bg-tab-hover); color: var(--files-text-strong); }
-.files-term-keypad-btn .lucide-icon { width: 14px; height: 14px; }
-
-/* Sticky shortcut bar at the bottom of the terminal main. Replaces the
-   legacy popover. Horizontally scrollable on mobile; finger-friendly hit
-   targets; sticky modifier chips (Ctrl, tmux) light up while armed and
-   stay solid when locked via long-press. */
-.files-term-keybar {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 4px 8px calc(4px + env(safe-area-inset-bottom));
-  background: var(--files-bg-sidebar);
-  border-top: var(--border-width) solid var(--files-border);
-  overflow: hidden;
-  flex-shrink: 0;
-}
-.files-term-keybar[hidden] { display: none; }
-/* All buttons live in one row that wraps on narrow screens. */
-.ftk-row {
-  display: flex;
-  flex-direction: row;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-}
-.ftk-chip {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 32px;
-  height: 32px;
-  padding: 0 8px;
-  border-radius: 5px;
-  background: var(--files-bg);
-  border: var(--border-width) solid var(--files-border);
-  color: var(--files-text-strong);
-  font-family: "Fira Code", Menlo, Monaco, monospace;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
-}
-.ftk-chip:hover { background: var(--files-bg-tab-hover); }
-.ftk-chip:active { transform: translateY(1px); }
-.ftk-chip .lucide-icon { width: 16px; height: 16px; }
-.ftk-chip-mod { background: var(--files-bg-tab-hover); }
-/* Armed (one-shot): pulsing outline using the accent indicator. */
-.ftk-chip[data-armed="1"] {
-  background: var(--files-active-indicator);
-  color: var(--files-text-strong);
-  box-shadow: 0 0 0 2px var(--files-active-indicator) inset;
-}
-/* Locked (long-press): solid filled state distinct from the armed pulse. */
-.ftk-chip[data-locked="1"] {
-  background: var(--files-active-indicator);
-  color: var(--files-bg);
-  border-color: var(--files-active-indicator);
-}
-/* Mic listening: pulses to signal the bar is recording. Animation is
-   defined in CSS so it works without JS keeping a timer. */
-.ftk-chip[data-listening="1"] {
-  animation: ftkPulse 1.1s ease-in-out infinite;
-  background: var(--danger, var(--files-active-indicator));
-  color: var(--files-bg);
-  border-color: transparent;
-}
-@keyframes ftkPulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.55; }
-}
-.ftk-sep {
-  flex-shrink: 0;
-  width: 1px;
-  height: 22px;
-  background: var(--files-border);
-  margin: 0 2px;
-}
-
 .files-tabs {
   display: flex;
   flex-direction: row;
@@ -967,58 +678,6 @@ body {
 .files-tab.dirty .files-tab-close:hover::before { display: none; }
 .files-tab.dirty .files-tab-close .lucide-icon { opacity: 0; }
 .files-tab.dirty .files-tab-close:hover .lucide-icon { opacity: 1; }
-
-/* Inline rename input for terminal tabs. Sits in place of the label span
-   while the user is editing. */
-.files-tab-rename-input {
-  background: var(--files-bg);
-  border: 1px solid var(--files-active-indicator);
-  color: var(--files-text-strong);
-  font: inherit;
-  font-size: 13px;
-  padding: 1px 4px;
-  border-radius: 3px;
-  min-width: 60px;
-  max-width: 160px;
-  outline: none;
-}
-
-/* Per-tab connection status dot for terminal tabs. Overlaid on the bottom-
-   right of the tab icon. Driven by data-state set from terminal.js. */
-.files-tab-conn-dot {
-  position: absolute;
-  right: -2px;
-  bottom: -2px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--fg-3);
-  box-shadow: 0 0 0 1.5px var(--files-bg-tab);
-  pointer-events: none;
-}
-.files-tab.active .files-tab-conn-dot { box-shadow: 0 0 0 1.5px var(--files-bg); }
-.files-tab-conn-dot[data-state="connecting"],
-.files-tab-conn-dot[data-state="reconnecting"] { background: var(--warning); animation: files-conn-pulse 1.2s ease-in-out infinite; }
-.files-tab-conn-dot[data-state="connected"]    { background: var(--success); }
-.files-tab-conn-dot[data-state="error"]        { background: var(--danger); }
-
-/* Terminal tabs dropped their glyph icon — the icon wrap now carries only the
-   connection-status dot. Shrink the wrap to the dot and lay it out inline
-   (no longer an overlay on a 14px glyph), so the tab reads as "• Label". */
-.files-tab-icon-dotonly {
-  width: 8px;
-  height: 8px;
-}
-.files-tab-icon-dotonly .files-tab-conn-dot {
-  position: static;
-  right: auto;
-  bottom: auto;
-  width: 8px;
-  height: 8px;
-  box-shadow: none;
-}
-.files-tab.active .files-tab-icon-dotonly .files-tab-conn-dot { box-shadow: none; }
-@keyframes files-conn-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
 
 /* Tab is awaiting backend confirmation that its terminal session is dead.
    Visually dim the whole tab and disable interactions, and spin the close
@@ -1508,14 +1167,6 @@ body.light-mode .token.regex, body.light-mode .token.important, body.light-mode 
   flex-shrink: 0;
 }
 .files-status-spacer { flex: 1; }
-.files-status-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  max-width: 60%;
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
-}
 .files-status-info {
   font-size: 11px;
 }
@@ -1565,26 +1216,6 @@ body.light-mode .token.regex, body.light-mode .token.important, body.light-mode 
 .files-restricted-icon { color: var(--warning, #e0af68); margin-bottom: 12px; }
 .files-restricted-title { font-size: 16px; font-weight: 600; color: var(--fg-1); margin-bottom: 8px; }
 .files-restricted-desc  { font-size: 13px; color: var(--fg-3); }
-.files-restricted-diag  {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: var(--border-width) solid var(--border);
-  font-size: 11px;
-  color: var(--fg-3);
-  font-family: var(--font-mono, monospace);
-  word-break: break-all;
-}
-
-/* When the Restricted Access overlay is up (a non-admin landed on Admin Tools),
-   the chat side panel adds nothing — there's no agent context to chat in. Drop
-   it (and its resize handle) so the main panel goes full-screen behind the
-   overlay. `body.admin-restricted` is toggled by startAdminTools/stopAdminTools
-   in files.js, and removing it reasserts the user's saved chat visibility. The
-   #main-panel rule also wins over the mobile `body.chat-visible #main-panel{
-   display:none}` stack rule (legacy shell/layout.css), so the overlay shows on mobile too. */
-body.admin-restricted #chat-panel,
-body.admin-restricted #chat-resize-handle { display: none !important; }
-body.admin-restricted #main-panel { display: flex !important; }
 
 /* ── Sidebar view switcher (Explorer ↔ Git Control) ───── */
 /* Toggle icons live INSIDE each panel's header (in place of the old
@@ -1601,275 +1232,10 @@ body.admin-restricted #main-panel { display: flex !important; }
 }
 .files-sidebar-panel[hidden] { display: none; }
 
-.files-view-toggle {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-}
-
-.files-view-toggle-btn {
-  width: 24px;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: none;
-  color: var(--files-text-strong);
-  cursor: pointer;
-  border-radius: 4px;
-  padding: 0;
-}
-.files-view-toggle-btn .lucide-icon { width: 15px; height: 15px; }
-.files-view-toggle-btn:hover:not(.active) { background: var(--files-btn-hover); }
-
-/* The currently-active view's icon is greyed out and not clickable. */
-.files-view-toggle-btn.active {
-  color: var(--files-text-faint);
-  cursor: default;
-  background: transparent;
-  opacity: 0.55;
-}
-
-/* Small visual separator between the Files/Git view-switch group and the
-   "New terminal tab" button (which spawns a new tab rather than switching
-   the sidebar view). */
-.files-view-toggle-sep {
-  width: 1px;
-  height: 16px;
-  background: var(--files-border);
-  margin: 0 4px;
-  display: inline-block;
-}
-
-/* Billing / Monetization view: content is dynamically rendered and can grow
-   taller than the viewport. #tab-admin-tools has overflow:hidden so this view
-   must roll its own scroll. */
-#files-billing-main:not([hidden]) { overflow-y: auto; }
-
 /* Settings view: takes the place of .files-main when Settings is toggled on.
    Same flex layout so it fills the right side; scrolls its own content. */
 
-/* Data Management view: takes the place of .files-main when the Data
-   Management (data-view="database") sidebar view is active. Hosts the
-   relocated #db-toolbar + #db-table-view inside the Tables sub-tab,
-   and the Storage panel inside the Storage sub-tab. */
-.files-database-main {
-  display: flex;
-  flex-direction: column;
-  flex: 1 1 auto;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;
-}
-.files-main[hidden],
-.files-database-main[hidden] { display: none; }
-
-/* The two main panes inside .files-database-main, switched by the
-   sidebar-header tab buttons. */
-.files-database-main .dm-main-pane {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-.files-database-main .dm-main-pane[hidden] { display: none; }
-
-/* Data Management sidebar panel: hosts the relocated #db-sidebar (refresh +
-   reset toolbar + table list) inside the Tables sub-tab. The panel header
-   above carries the Tables / Storage tab strip. */
-#files-panel-database .db-sidebar-host {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
-#files-panel-database #db-sidebar {
-  width: 100% !important;
-  min-width: 0 !important;
-  border-right: none;
-  flex: 1;
-  min-height: 0;
-}
-
-/* ── Terminal launchers sidebar panel ──────────────────── */
-
-/* Primary "New terminal" action at the top of the zap launcher panel.
-   Replaces the standalone Terminal Tab strip icon. */
-.ft-new-btn {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin: 4px 10px 6px;
-  padding: 6px 10px;
-  border-radius: 4px;
-  background: var(--files-btn-hover);
-  color: var(--files-text-strong);
-  border: var(--border-width) solid var(--files-border);
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 600;
-}
-.ft-new-btn:hover { background: var(--files-row-hover); }
-.ft-new-btn .lucide-icon { width: 14px; height: 14px; }
-
-#files-panel-terminal .ft-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px 0 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.ft-section {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ft-section-title {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--files-text-muted);
-  padding: 0 12px 4px;
-}
-.ft-list { display: flex; flex-direction: column; }
-.ft-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 4px 12px;
-  border: none;
-  background: transparent;
-  color: var(--files-text);
-  font: inherit;
-  font-size: 13px;
-  text-align: left;
-  cursor: pointer;
-  width: 100%;
-  min-height: 26px;
-}
-.ft-row:hover { background: var(--files-row-hover); }
-/* A saved SSH server with no stored login can't connect — shown dimmed and
-   unclickable in the "Saved servers" launcher (see files.js ftRenderSshServers). */
-.ft-row:disabled { opacity: 0.5; cursor: default; }
-.ft-row:disabled:hover { background: transparent; }
-.ft-row-icon { width: 14px; height: 14px; flex-shrink: 0; color: var(--files-text-muted); }
-.ft-row-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ft-row-meta { color: var(--files-text-faint); font-size: 11px; flex-shrink: 0; }
-.ft-row-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--files-text-faint);
-  flex-shrink: 0;
-}
-.ft-row-dot-on { background: var(--success); }
-
-/* 3-dot "more" trigger on each "Your sessions" row — opens the rename / delete
-   menu. Subtle at rest, emphasized on row/button hover or keyboard focus so it
-   stays discoverable on touch (no hover) without cluttering the list. */
-.ft-row-more {
-  flex-shrink: 0;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  margin-left: 2px;
-  border: none;
-  border-radius: 5px;
-  background: transparent;
-  color: var(--files-text-faint);
-  cursor: pointer;
-  opacity: 0.55;
-  transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease;
-}
-.ft-row:hover .ft-row-more,
-.ft-row:focus-within .ft-row-more { opacity: 1; }
-.ft-row-more:hover { background: var(--bg-elev-2); color: var(--fg-1); }
-.ft-row-more .lucide-icon { width: 15px; height: 15px; }
-
-/* Agent-driven terminal sessions: a small badge + a take-over Pause/Resume
-   button. Design-system vars so both light and dark themes stay legible. */
-.ft-agent-chip {
-  flex-shrink: 0;
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.04em;
-  line-height: 1;
-  padding: 2px 5px;
-  border-radius: 4px;
-  color: var(--accent);
-  background: var(--bg-tint);
-  border: var(--border-width) solid var(--border-soft);
-}
-.ft-pause-btn {
-  flex-shrink: 0;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1;
-  padding: 3px 8px;
-  border-radius: 5px;
-  cursor: pointer;
-  color: var(--fg-2);
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-}
-.ft-pause-btn:hover { background: var(--bg-elev-2); color: var(--fg-1); }
-.ft-pause-btn:disabled { opacity: 0.5; cursor: default; }
-/* Paused → the resume affordance is highlighted (agent is held off). */
-.ft-pause-btn-on {
-  color: var(--warning);
-  border-color: var(--warning);
-}
-
-.ft-empty {
-  color: var(--files-text-faint);
-  font-size: 12px;
-  padding: 4px 12px 6px;
-  font-style: italic;
-}
-.ft-error { color: var(--files-text); font-style: normal; }
-
-.ft-hints {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  padding: 0 12px;
-  font-size: 12px;
-  color: var(--files-text);
-  line-height: 1.5;
-}
-.ft-hints kbd {
-  font-family: "Fira Code", Menlo, Monaco, monospace;
-  font-size: 11px;
-  background: var(--files-btn-hover);
-  border: var(--border-width) solid var(--files-border-strong);
-  border-radius: 3px;
-  padding: 1px 5px;
-  color: var(--files-text-strong);
-}
-.ft-hints code {
-  font-family: "Fira Code", Menlo, Monaco, monospace;
-  font-size: 11px;
-  background: var(--files-btn-hover);
-  border-radius: 3px;
-  padding: 1px 4px;
-}
-.ft-hint-note {
-  margin-top: 4px;
-  padding-top: 6px;
-  border-top: var(--border-width) solid var(--files-border);
-  color: var(--files-text-muted);
-  font-size: 11px;
-  line-height: 1.45;
-}
+.files-main[hidden]{ display: none; }
 
 /* ── Embedded terminal pane (one per terminal tab) ──────── */
 
@@ -1884,34 +1250,6 @@ body.admin-restricted #main-panel { display: flex !important; }
   flex-direction: column;
 }
 
-/* "Reconnecting…" / "Disconnected" overlay. Shown when the per-instance WS
-   state is anything other than 'connected'. pointer-events:none so the
-   underlying xterm still receives clicks (and gets focused) — the overlay
-   is purely informational. */
-.files-terminal-overlay {
-  position: absolute;
-  inset: 0;
-  display: none;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--shadow-rgb), 0.55);
-  pointer-events: none;
-  z-index: 5;
-}
-.files-editor-pane.files-terminal-pane.files-terminal-disconnected .files-terminal-overlay {
-  display: flex;
-}
-.files-terminal-overlay-text {
-  background: var(--bg-elev);
-  color: var(--fg-1);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  padding: 8px 14px;
-  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-  font-size: 13px;
-  letter-spacing: 0.2px;
-  box-shadow: 0 4px 14px rgba(var(--shadow-rgb), 0.35);
-}
 .files-terminal-host {
   flex: 1;
   min-width: 0;
@@ -1920,161 +1258,6 @@ body.admin-restricted #main-panel { display: flex !important; }
   height: 100%;
 }
 .files-terminal-host .xterm { height: 100%; padding: 4px; }
-
-/* Wrapper that owns the horizontal scrollbar in no-wrap mode. The host
-   element sits inside this and is sized wider than the wrapper when no-wrap
-   is on, producing a real horizontal scrollbar at the bottom of the pane
-   that the user can swipe / drag to see off-screen content. */
-.files-terminal-scroll {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  overflow: hidden;          /* WRAP mode: clip nothing because host fits */
-  display: flex;
-  flex-direction: column;
-  /* Don't stretch the host across the cross-axis — in no-wrap mode the
-     host sets its own explicit width: 300% to overflow horizontally. */
-  align-items: flex-start;
-}
-.files-terminal-scroll.files-terminal-scroll-nowrap {
-  overflow-x: auto;
-  overflow-y: hidden;
-}
-
-/* No-wrap mode: force the host to be wider than its scroll wrapper. The
-   fitAddon measures the host (not the wrapper) so xterm gets enough cols
-   to render long lines unwrapped, and the wrapper's overflow-x exposes
-   the off-screen portion as a horizontal scroll. 300% gives 3x the visible
-   width — wide enough for almost any real shell output. */
-.files-terminal-host.files-terminal-host-nowrap {
-  width: 300%;
-  min-width: 300%;
-  flex: 1;
-}
-
-/* Scroll-to-bottom FAB — appears when the user has scrolled up in the
-   terminal buffer; click returns to the live tail. Positioned inside the
-   terminal pane (position:relative) so it stays within the content area. */
-.files-term-scroll-bot {
-  position: absolute;
-  bottom: 10px;
-  right: 14px;
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  background: var(--bg-elev);
-  border: var(--border-width) solid var(--border);
-  color: var(--fg-1);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  cursor: pointer;
-  z-index: 10;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.15s;
-}
-.files-term-scroll-bot.visible {
-  opacity: 1;
-  pointer-events: auto;
-}
-.files-term-scroll-bot:hover { background: var(--bg-elev-2); }
-.files-term-scroll-bot .lucide-icon { width: 14px; height: 14px; }
-
-/* Mobile long-press context menu (Copy / Paste / Select all / Clear).
-   Floats above the terminal, positioned near the touch point. */
-.files-terminal-ctxmenu {
-  position: fixed;
-  z-index: 10000;
-  background: var(--bg-elev);
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  box-shadow: 0 6px 18px rgba(var(--shadow-rgb), 0.4);
-  padding: 4px;
-  display: flex;
-  flex-direction: column;
-  min-width: 160px;
-  font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif);
-}
-.files-terminal-ctxmenu-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: transparent;
-  border: none;
-  color: var(--fg-1);
-  text-align: left;
-  padding: 9px 12px;
-  border-radius: 4px;
-  cursor: pointer;
-  font: inherit;
-  font-size: 14px;
-  line-height: 1;
-}
-.files-terminal-ctxmenu-item:hover,
-.files-terminal-ctxmenu-item:active { background: var(--bg-tint); }
-.files-terminal-ctxmenu-item.disabled,
-.files-terminal-ctxmenu-item[disabled] {
-  opacity: 0.45;
-  cursor: default;
-}
-.files-terminal-ctxmenu-item .lucide-icon { width: 16px; height: 16px; flex-shrink: 0; }
-
-/* Drop-target highlight when the user drags a file tree row onto a terminal.
-   The host accepts text/plain (the absolute path) and pastes it shell-quoted
-   into the PTY's input stream. */
-.files-terminal-host.files-terminal-drop-target {
-  outline: 2px dashed var(--files-active-indicator);
-  outline-offset: -3px;
-}
-
-/* In-terminal find bar — Ctrl+F inside an active terminal. */
-.files-terminal-findbar {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 8px;
-  background: var(--bg-elev);
-  border-bottom: 1px solid var(--border);
-  flex-shrink: 0;
-}
-.files-terminal-findbar[hidden] { display: none; }
-.files-terminal-findbar-input {
-  flex: 1;
-  min-width: 0;
-  background: var(--bg-0);
-  border: 1px solid var(--border);
-  color: var(--fg-1);
-  padding: 3px 6px;
-  border-radius: 3px;
-  font: inherit;
-  font-size: 12px;
-  outline: none;
-}
-.files-terminal-findbar-input:focus { border-color: var(--files-active-indicator); }
-.files-terminal-findbar-btn {
-  background: transparent;
-  border: 1px solid transparent;
-  color: var(--fg-1);
-  cursor: pointer;
-  padding: 2px 6px;
-  border-radius: 3px;
-  font: inherit;
-  font-size: 12px;
-  line-height: 1;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.files-terminal-findbar-btn:hover { background: var(--bg-tint); }
-.files-terminal-findbar-btn.active { background: var(--bg-tint); border-color: var(--files-active-indicator); }
-.files-terminal-findbar-btn .lucide-icon { width: 12px; height: 12px; }
-.files-terminal-findbar-status {
-  font-size: 11px;
-  color: var(--danger);
-  min-width: 60px;
-  text-align: right;
-}
 
 /* ── Git Control panel ───────────────────────────────────── */
 
@@ -2287,51 +1470,6 @@ body.admin-restricted #main-panel { display: flex !important; }
 .fg-repo-browser-actions .btn { flex: 1 1 0; justify-content: center; }
 .fg-repo-error { margin-top: 6px; font-size: 11px; color: var(--files-danger); }
 
-/* ── Production (trimmed mirror) section ─────────────────────────────
-   The "Release to production" panel: edit the prod repo URL + folder, see the
-   exclude count + last release, and push a trimmed copy. Reuses .fg-section,
-   .fg-input, .btn, .fg-result; only the layout bits below are new. */
-.fg-prod-title .fg-prod-status { margin-left: auto; }
-.fg-prod-badge {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.02em;
-  text-transform: uppercase;
-  padding: 1px 7px;
-  border-radius: 999px;
-}
-.fg-prod-badge.warn    { color: var(--warning); background: rgba(var(--warning-rgb), 0.16); }
-.fg-prod-badge.changes { color: var(--accent);  background: rgba(var(--brand-rgb), 0.16); }
-.fg-prod-badge.clean   { color: var(--files-text-faint); background: rgba(var(--brand-rgb), 0.06); }
-.fg-prod-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-top: 6px;
-}
-.fg-prod-label {
-  flex: 0 0 42px;
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--files-text-muted);
-}
-.fg-prod-display {
-  flex: 1 1 0;
-  min-width: 30px;
-  font-size: 11px;
-  color: var(--files-text);
-  cursor: text;
-}
-.fg-prod-empty { color: var(--files-text-faint); font-style: italic; }
-.fg-prod-meta {
-  margin: 7px 0 6px;
-  font-size: 10px;
-  color: var(--files-text-faint);
-}
-.fg-prod #fg-prod-msg { margin-bottom: 6px; }
-.fg-prod-actions { display: flex; align-items: center; gap: 6px; }
-
 /* Header (branch + remote) */
 /* Branch picker bar — now rides at the top of the Commit graph section (moved
    out of the old header). The graph section is position:relative so the
@@ -2357,29 +1495,7 @@ body.admin-restricted #main-panel { display: flex !important; }
 .fg-branch-picker-trigger:hover { background: var(--files-row-hover); border-color: var(--files-border-strong); }
 .fg-ahead, .fg-behind { font-size: 11px; color: var(--files-text-muted); margin-left: 4px; }
 .fg-sync-clean { font-size: 11px; color: var(--files-text-faint); margin-left: auto; font-style: italic; }
-/* Base remote-address line — still used by the Production section's editable
-   Repo / Folder rows (fg-prod-display). */
-.fg-remote-row {
-  flex: 1 1 auto;
-  min-width: 0;
-  font-size: 10px;
-  color: var(--files-text-faint);
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
 
-/* Inline remote-URL edit input (Production section) — replaces the display div
-   when editing. Uses the same layout slot so the row doesn't reflow. */
-input.fg-remote-input-inline {
-  flex: 1 1 0;
-  min-width: 30px;
-  font-size: 10px;
-  font-family: inherit;
-  padding: 1px 4px;
-  color: var(--files-text, inherit);
-  background: var(--bg-1, transparent);
-  border: 1px solid var(--warning, #f59e0b);
-  border-radius: 3px;
-}
 /* GitHub key + "?" help row inside the repo selector's Edit form. */
 .fg-repo-token-row {
   display: flex;
@@ -2508,7 +1624,6 @@ input.fg-remote-input-inline {
 }
 .fg-input:focus { outline: none; border-color: var(--files-active-indicator); }
 
-
 .fg-result {
   padding: 4px 6px;
   border-radius: 3px;
@@ -2559,41 +1674,6 @@ input.fg-remote-input-inline {
   transform-origin: 50% 50%;
 }
 
-/* Token */
-.fg-token { padding: 0; }
-.fg-token > summary {
-  list-style: none;
-  padding: 8px 10px;
-  cursor: pointer;
-  display: flex; align-items: center; justify-content: space-between;
-  font-size: 11px;
-  color: var(--files-text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-  font-weight: 600;
-}
-.fg-token > summary::-webkit-details-marker { display: none; }
-.fg-token[open] > summary { border-bottom: var(--border-width) solid var(--files-border-strong); margin-bottom: 8px; }
-.fg-token-row { display: flex; gap: 6px; padding: 0 10px 8px; }
-.fg-token-status { font-weight: 400; text-transform: none; letter-spacing: 0; color: var(--files-text-faint); font-size: 10px; }
-.fg-token-status.ok { color: var(--success); }
-.fg-token-hint { padding: 0 10px 10px; }
-.fg-token-hint > summary {
-  list-style: none;
-  cursor: pointer;
-  font-size: 11px;
-  color: var(--files-accent);
-  font-weight: 500;
-  padding: 4px 0;
-}
-.fg-token-hint > summary::-webkit-details-marker { display: none; }
-.fg-token-hint-body { font-size: 11px; color: var(--files-text-muted); line-height: 1.45; }
-.fg-token-hint-body p { margin: 6px 0 4px; }
-.fg-token-hint-body ol { margin: 0; padding-left: 18px; }
-.fg-token-hint-body li { margin: 2px 0; }
-.fg-token-hint-body a { color: var(--files-accent); }
-.fg-token-hint-foot { color: var(--files-text-faint); margin-top: 6px !important; }
-
 /* Changes (collapsible) */
 .fg-changes { padding: 0; }
 .fg-changes > summary {
@@ -2614,7 +1694,6 @@ input.fg-remote-input-inline {
    spacing carries the grouping; divider rules added visual noise and split the
    shared action status from the controls it describes. */
 .fg-changes,
-.fg-commit,
 .fg-sync,
 .fg-graph { border-bottom: 0; }
 .fg-count {
@@ -2816,14 +1895,12 @@ input.fg-remote-input-inline {
 .fg-graph-row.selected { background: var(--files-row-hover); }
 .fg-graph-row.selected .fg-graph-row-head { background: var(--files-row-hover); }
 
-.fg-main-loading,
-.fg-main-empty {
+.fg-main-loading{
   color: var(--files-text-muted);
   text-align: center;
   padding: 24px 12px;
 }
 .fg-main-commit { max-width: 920px; }
-.fg-cd-meta { display: flex; justify-content: space-between; align-items: center; color: var(--files-text-muted); margin-bottom: 4px; }
 .fg-cd-fields { display: grid; grid-template-columns: 70px 1fr; gap: 2px 8px; margin-bottom: 6px; font-size: 11px; }
 .fg-cd-field { display: contents; }
 .fg-cd-label { color: var(--files-text-faint); text-transform: uppercase; font-size: 10px; letter-spacing: 0.04em; align-self: center; }
@@ -2889,353 +1966,8 @@ input.fg-remote-input-inline {
 }
 .files-sidebar[data-view="billing"] ~ .files-resize-handle { display: none; }
 .files-sidebar[data-view="billing"] .files-sidebar-panel { display: none; }
-.files-sidebar[data-view="billing"].maximized ~ .files-main:not([hidden]) { display: flex; }
-/* Strip fills the whole sidebar on the panel-less views (settings / billing)
-   so there is no empty band beside it — in both the 38px collapsed rail and
-   the 184px expanded rail. Scoped to these views so panel views keep the
-   strip at its rigid 38px beside their sub-panel. (Instances carries the same
-   pair of rules in its own instances.css to stay a self-contained drop-in.) */
-.files-sidebar[data-view="settings"] .files-sidebar-strip,
-.files-sidebar[data-view="billing"] .files-sidebar-strip {
-  flex: 1 1 auto;
-  width: 100%;
-}
-/* Mobile .maximized normally hides the right side; for settings we want
-   the settings main visible. */
-.files-sidebar[data-view="settings"].maximized ~ .files-main:not([hidden]) { display: flex; }
-
-/* ── Interactions + Runtime Loop sidebars ────────────────
-   Two parallel layouts: a vertical stack of titled sections, each section
-   holding either a checkbox group (event-type filters) or a clickable
-   row list (turns, runs, nodes). */
-.ix-body, .rl-body {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 8px 0 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.ix-section, .rl-section {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.ix-section-title, .rl-section-title {
-  font-size: 11px;
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  color: var(--files-text-muted);
-  padding: 0 12px 4px;
-}
-.ix-filters {
-  display: flex;
-  flex-direction: column;
-  padding: 0 12px;
-  gap: 4px;
-}
-.ix-filter-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-  color: var(--files-text);
-  cursor: pointer;
-  user-select: none;
-}
-.ix-filter-row input[type="checkbox"] { accent-color: var(--files-active-indicator, #3b82f6); }
-.ix-empty, .rl-empty {
-  font-size: 11px;
-  color: var(--files-text-muted);
-  padding: 6px 12px;
-}
-.ix-turn-row, .rl-row {
-  appearance: none;
-  background: transparent;
-  border: none;
-  border-left: 2px solid transparent;
-  color: var(--files-text);
-  font-size: 12px;
-  text-align: left;
-  padding: 5px 12px;
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  cursor: pointer;
-  width: 100%;
-}
-.ix-turn-row:hover, .rl-row:hover { background: var(--files-row-hover); }
-.ix-turn-row.active, .rl-row.active {
-  background: var(--files-row-hover);
-  border-left-color: var(--files-active-indicator, #3b82f6);
-}
-.ix-turn-num, .rl-row-num {
-  font-family: var(--font-mono, monospace);
-  font-size: 11px;
-  color: var(--files-text-muted);
-  min-width: 56px;
-}
-.ix-turn-count, .rl-row-meta {
-  margin-left: auto;
-  font-size: 10px;
-  color: var(--files-text-muted);
-}
-.rl-row-label, .ix-turn-row .ix-turn-num + span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.rl-node-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--bg-tint);
-  flex-shrink: 0;
-}
-.rl-node-dot[data-state="active"] { background: var(--brand); }
-.rl-node-dot[data-state="done"]   { background: var(--success); }
-.rl-node-dot[data-state="error"]  { background: var(--danger); }
-.rl-node-row.rl-state-active .rl-row-label { color: var(--files-text-strong); }
-.rl-node-row.rl-state-error  .rl-row-label { color: var(--danger); }
 
 /* ── Diagnostics sub-page ─────────────────────────────────────────────── */
-/* All colors are design-system tokens so the feed reads correctly in dark
-   AND light mode (var(--bg-*), var(--fg-*), var(--border*), semantic vars). */
-
-.diag-side {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding: 12px;
-  overflow-y: auto;
-}
-.diag-side-section { display: flex; flex-direction: column; gap: 7px; }
-.diag-side-title {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.6px;
-  text-transform: uppercase;
-  color: var(--fg-3);
-}
-.diag-search,
-.diag-select {
-  width: 100%;
-  box-sizing: border-box;
-  background: var(--bg-1);
-  border: var(--border-width) solid var(--border);
-  color: var(--fg-1);
-  border-radius: 6px;
-  padding: 6px 8px;
-  font-size: 12px;
-  outline: none;
-}
-.diag-search:focus,
-.diag-select:focus { border-color: var(--accent); }
-.diag-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.diag-chip {
-  background: var(--bg-1);
-  border: var(--border-width) solid var(--border);
-  color: var(--fg-2);
-  border-radius: 999px;
-  padding: 4px 11px;
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-}
-.diag-chip:hover { border-color: var(--border-strong); }
-.diag-chip.active {
-  background: var(--accent-mid);
-  border-color: var(--accent-line);
-  color: var(--fg-1);
-}
-.diag-live-toggle {
-  display: flex;
-  align-items: center;
-  gap: 7px;
-  font-size: 12px;
-  color: var(--fg-2);
-  cursor: pointer;
-}
-
-#diag-container { display: flex; flex-direction: column; height: 100%; min-height: 0; }
-#diag-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 9px 12px;
-  border-bottom: var(--border-width) solid var(--border);
-  background: var(--bg-1);
-  flex: 0 0 auto;
-}
-.diag-toolbar-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--fg-2);
-}
-.diag-stats { font-size: 11px; color: var(--fg-3); }
-.diag-spacer { flex: 1 1 auto; }
-.diag-live-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--success);
-  box-shadow: 0 0 0 0 var(--success-mid);
-  animation: diagPulse 1.6s ease-out infinite;
-}
-@keyframes diagPulse {
-  0%   { box-shadow: 0 0 0 0 var(--success-mid); }
-  70%  { box-shadow: 0 0 0 6px transparent; }
-  100% { box-shadow: 0 0 0 0 transparent; }
-}
-.diag-btn {
-  background: var(--bg-2);
-  border: var(--border-width) solid var(--border);
-  color: var(--fg-2);
-  border-radius: 6px;
-  padding: 4px 8px;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-}
-.diag-btn:hover { border-color: var(--border-strong); color: var(--fg-1); }
-
-#diag-feed {
-  flex: 1 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  padding: 10px 12px;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.diag-hint {
-  padding: 22px 16px;
-  text-align: center;
-  color: var(--fg-3);
-  font-size: 12px;
-}
-
-.diag-row {
-  border: var(--border-width) solid var(--border-soft);
-  border-left: 3px solid var(--border-strong);
-  background: var(--bg-1);
-  border-radius: 6px;
-  padding: 7px 10px;
-}
-.diag-row.lvl-error,
-.diag-row.lvl-critical { border-left-color: var(--danger); background: var(--danger-soft); }
-.diag-row.lvl-warning { border-left-color: var(--warning); }
-.diag-row.lvl-info { border-left-color: var(--accent); }
-
-.diag-row-head {
-  display: flex;
-  align-items: baseline;
-  gap: 9px;
-  flex-wrap: wrap;
-}
-.diag-badge {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  padding: 2px 6px;
-  border-radius: 3px;
-  background: var(--bg-tint);
-  color: var(--fg-2);
-  flex: 0 0 auto;
-}
-.diag-badge.lvl-error,
-.diag-badge.lvl-critical { background: var(--danger-soft); color: var(--danger); }
-.diag-badge.lvl-warning { background: var(--warning-soft); color: var(--warning); }
-.diag-badge.lvl-info { background: var(--accent-soft); color: var(--accent); }
-.diag-cat {
-  font-size: 10px;
-  color: var(--fg-3);
-  text-transform: uppercase;
-  letter-spacing: 0.4px;
-  flex: 0 0 auto;
-}
-.diag-msg {
-  font-size: 12px;
-  color: var(--fg-1);
-  flex: 1 1 200px;
-  word-break: break-word;
-  font-family: var(--font-mono, ui-monospace, monospace);
-}
-.diag-ts {
-  font-size: 10px;
-  color: var(--fg-4);
-  flex: 0 0 auto;
-  font-variant-numeric: tabular-nums;
-}
-.diag-row-sub {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-top: 5px;
-}
-.diag-meta { font-size: 10px; color: var(--fg-3); }
-.diag-detail-toggle {
-  font-size: 10px;
-  color: var(--accent);
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 0;
-  text-decoration: underline;
-}
-.diag-detail-toggle.active { color: var(--accent-hover); }
-.diag-detail {
-  margin: 6px 0 2px;
-  padding: 8px 10px;
-  background: var(--bg-0);
-  border: var(--border-width) solid var(--border-soft);
-  border-radius: 5px;
-  font-size: 11px;
-  line-height: 1.45;
-  color: var(--fg-2);
-  white-space: pre-wrap;
-  word-break: break-word;
-  max-height: 320px;
-  overflow: auto;
-}
-
-/* Clear-logs controls (sidebar) */
-.diag-clear-section { border-top: var(--border-width) solid var(--border-soft); padding-top: 12px; }
-.diag-clear-row { display: flex; gap: 6px; align-items: center; }
-.diag-clear-row .diag-select { flex: 1 1 auto; }
-.diag-clear-btn {
-  background: var(--bg-2);
-  border: var(--border-width) solid var(--border);
-  color: var(--fg-2);
-  border-radius: 6px;
-  padding: 5px 10px;
-  font-size: 11px;
-  cursor: pointer;
-  transition: background 0.12s, border-color 0.12s, color 0.12s;
-}
-.diag-clear-btn:hover { border-color: var(--border-strong); color: var(--fg-1); }
-.diag-clear-wide { width: 100%; margin-top: 6px; }
-.diag-clear-danger { border-color: var(--danger); color: var(--danger); }
-.diag-clear-danger:hover { background: var(--danger-soft); color: var(--danger); }
-.diag-clear-btn.armed {
-  background: var(--danger);
-  border-color: var(--danger);
-  color: var(--bg-0);
-  font-weight: 600;
-}
-.diag-clear-section code {
-  font-family: var(--font-mono, ui-monospace, monospace);
-  font-size: 10px;
-  background: var(--bg-tint);
-  padding: 1px 4px;
-  border-radius: 3px;
-}
 
 /* Folders outside the checkout: locked rows and the authorization toast. */
 .files-tree-node.is-locked > .files-tree-row { color: var(--files-text-muted); cursor: not-allowed; }

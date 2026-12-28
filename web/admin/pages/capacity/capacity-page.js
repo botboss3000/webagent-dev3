@@ -30,8 +30,8 @@ export async function mountCapacity(host){
   const head=node('div','cap-head');
   const title=node('h2','','Capacity');
   const tools=node('div','cap-tools');
-  const pause=node('button','','Pause');pause.type='button';pause.setAttribute('aria-pressed','false');
-  const now=node('button','','Refresh now');now.type='button';
+  const pause=node('button','btn','Pause');pause.type='button';pause.setAttribute('aria-pressed','false');
+  const now=node('button','btn','Refresh now');now.type='button';
   tools.append(pause,now);head.append(title,tools);
   const verdict=node('p','cap-verdict');verdict.setAttribute('role','status');
   const mark=node('span','cap-mark'),verdictText=node('span');verdict.append(mark,verdictText);

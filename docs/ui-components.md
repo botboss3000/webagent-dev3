@@ -66,9 +66,11 @@ Settings rows, dialogs, chat panels and pages share it. A panel with its own loo
 `--btn-fill` and `--btn-edge` on itself; a page only places its buttons. `createButton`
 (`web/components/button/button.js`) makes one with an icon or one that asks for a confirming second
 press. The composer's and chat header's round controls take their look from the agent's configuration
-and are not this button; rows, tabs and menu entries that can be pressed are not either. The Builds,
-Notifications, Dashboard and Capacity pages still style some buttons with rules of their own; those move
-to `btn` in the clean-up phase, so do not copy them.
+and are not this button; rows, tabs and menu entries that can be pressed are not either. A page never styles
+a plain button itself.
+
+When you remove something the app draws, remove its styles with it: a test
+(`web/admin/gallery/component-usage.test.mjs`) fails on a style that names nothing the app draws.
 
 ## List
 

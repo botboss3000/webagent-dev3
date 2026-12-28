@@ -7,7 +7,7 @@ import { seedChatConfig } from '../components/chat-config/chat-config.js';
 
 const RECHECK_MS = 10_000;
 const STYLES = ['components/scrollbars/scrollbars.css', 'components/confirm-dialog/confirm-dialog.css', 'components/control-box/control-box.css', 'chat/chat.css',
-  'chat/header/header.css', 'chat/composer-above.css', 'chat/composer/composer.css', 'chat/controls/input/input.css', 'chat/core/confirm-panel.css'];
+  'chat/header/header.css', 'chat/composer-above.css', 'chat/composer/composer.css', 'chat/controls/input/input.css'];
 // In this order: the second changes what the first one made.
 const SCRIPTS = ['vendor/lucide/lucide.min.js', 'components/icon/lucide-new-only.js', 'vendor/marked.min.js', 'vendor/purify.min.js', 'components/scrollbars/scrollbars.js'];
 

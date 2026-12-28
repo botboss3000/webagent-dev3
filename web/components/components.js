@@ -252,14 +252,6 @@ export const components = [
     group: 'feature',
   },
   {
-    id: 'appearance-rows',
-    title: 'Appearance rows',
-    summary: 'Setting rows that edit one appearance value (fill, border, colour pair) for each layer, saved through a revision queue.',
-    css: 'appearance-rows/appearance-rows.css',
-    js: 'appearance-rows/appearance-rows.js',
-    group: 'feature',
-  },
-  {
     id: 'config-rows',
     title: 'Config rows',
     summary: 'The setting row around a config control, with its title, hint, error line and saving; rows save as you go or collect into a form with Save and Reset. Also the All Settings page builder.',

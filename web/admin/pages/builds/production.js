@@ -102,8 +102,8 @@ export function productionReleases({redraw}) {
     if (state.asking) root.append(el('p', '', 'This builds v' + release.version + ' and publishes it to the public repository. Approve it?'));
     bar.append(...(state.asking ? [cardButton('Yes, build and publish', 'publish', () => { void decide(release, 'approve'); }), cardButton('Not yet', 'approve', () => ask(false))]
       : [cardButton('Approve release', 'approve', () => ask(true)), cardButton('Deny', 'deny', () => { void decide(release, 'deny'); })]));
-    if (!state.asking) bar.lastChild.dataset.tone = 'danger';
-    bar.firstChild.classList.add('is-main');
+    if (!state.asking) bar.lastChild.classList.add('btn-danger');
+    bar.firstChild.classList.add('btn-primary');
     for (const node of bar.children) node.disabled = Boolean(state.busy);
     root.append(bar);
     if (state.message) { const note = el('p', 'tp-queue-note', state.message); note.setAttribute('role', 'status'); if (state.failed) note.dataset.tone = 'danger'; root.append(note); }

@@ -133,8 +133,7 @@
 /* ── Shared rows inside a card: rounder lists, roomier rows, readable hints ─ */
 .agent-look .look-card .list:not(.list .list),
 .agent-look .look-card .model-bridge-computers,
-.agent-look .look-card .agent-context-composition,
-.agent-look .look-card .member-policy-selector {
+.agent-look .look-card .agent-context-composition{
   border: 0;
   border-radius: var(--look-radius-sm);
   background: var(--look-card-bg);
@@ -228,26 +227,6 @@
   margin-top: 0;
   border-top: var(--border-width, 1px) solid var(--look-card-ring);
 }
-.agent-look .model-compaction-one .look-card-body .model-compaction-card { gap: 8px; padding: 14px 16px 0; }
-.agent-look .model-compaction-one .model-compaction-card .card-title { font-size: 14px; }
-.agent-look .look-card.model-compaction-one .model-compaction-card .list:not(.list .list) {
-  margin: 0 -16px;
-  border: 0;
-  border-top: var(--border-width, 1px) solid var(--look-card-ring);
-  border-radius: 0;
-  background: transparent;
-  box-shadow: none;
-}
-.agent-look .look-jobs-group + .look-jobs-group { margin-top: 18px; }
-.agent-look .look-jobs-label {
-  margin: 0 0 8px;
-  font-size: 12px;
-  font-weight: 650;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  color: var(--look-muted);
-}
-.agent-look .look-jobs-hint { margin: -4px 0 10px; font-size: 13px; color: var(--look-muted); }
 
 /* ── Phone ────────────────────────────────────────────────────────── */
 @container agent-look (max-width: 640px) {
@@ -262,5 +241,3 @@
    picker's label beside it, so both stack there as they do on a phone. */
 .agent-look .look-side .agent-context-composition { grid-template-columns: minmax(0, 1fr); }
 .agent-look .look-side .agent-context-composition-primary { order: -1; }
-.agent-look .look-side .member-policy-selector { grid-template-columns: minmax(0, 1fr); gap: 5px; }
-.agent-look .look-side .member-policy-select { width: 100%; }

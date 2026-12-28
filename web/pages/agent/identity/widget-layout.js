@@ -1,5 +1,5 @@
 import {createChoiceRow,createConfigForm,createConfigList,createNumberRow,createSelectRow,createToggleRow} from '../../../components/config-rows/config-rows.js';
-import {getAt,nest,mergePatch} from '../../../components/appearance-rows/appearance-model.js';
+import {getAt,nest,mergePatch} from '../../../components/appearance/appearance-model.js';
 // Identity → Website chat widget, "Layout and size": whether a website shows the chat as a floating window or as a side
 // panel, and how big each is. The values are part of the agent's `web` look overlay (chat-widget.json's widget.layout and
 // widget.window, widget layer), so saving them does not sign widget visitors out. The Chat configurator and the Chat

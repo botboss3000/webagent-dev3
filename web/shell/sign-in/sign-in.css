@@ -150,11 +150,7 @@ body.app-restricted #stage > #chat-resize-handle { display: none !important; }
 
 body.app-restricted #app-restricted-overlay { display: flex !important; }
 
-body.app-restricted #main-tabs > :not(#user-dropdown),
-body.app-restricted #main-tabs-chev-left,
-body.app-restricted #main-tabs-chev-right,
-body.app-restricted #chat-toggle-btn,
-body.app-restricted #session-new-header-btn { display: none !important; }
+body.app-restricted #chat-toggle-btn{ display: none !important; }
 
 @media (max-width: 600px) {
   #app-restricted-overlay { padding: 22px 14px; }

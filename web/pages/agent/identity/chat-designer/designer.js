@@ -20,7 +20,7 @@
 import { brand } from '../../../../shared-assets/brand/brand.js';
 import {confirmDialog} from '../../../../components/confirm-dialog/confirm-dialog.js';
 import {createSubpage} from '../../../../components/subpage-list/subpage-list.js';
-import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, redraft, setAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {boxText, diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, pickerHex, redraft, setAt} from '../../../../components/appearance/appearance-model.js';
 import {mountSavePill} from '../../../../components/save-pill/save-pill.js';
 import {levelRefusal} from '../../visitor-level.js';
 import {createShelf} from '../../../../components/shelf/shelf.js';

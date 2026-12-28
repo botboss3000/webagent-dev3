@@ -77,7 +77,7 @@ export function start(mount) {
       const top = el('div', 'alert-top');
       top.append(el('span', 'alert-message', item.message));
       if (item.read_at === null) {
-        const read = el('button', '', 'Mark read');
+        const read = el('button', 'btn btn-sm', 'Mark read');
         read.type = 'button';
         read.onclick = () => markRead(path, {id: item.id}, read);
         top.append(read);
@@ -92,7 +92,7 @@ export function start(mount) {
     const head = el('div', 'alerts-head');
     head.append(el('h2', '', title + (unread ? ' (' + unread + ' unread)' : '')));
     if (unread) {
-      const all = el('button', '', 'Mark all read');
+      const all = el('button', 'btn btn-sm', 'Mark all read');
       all.type = 'button';
       all.onclick = () => markRead(path, {}, all);
       head.append(all);
@@ -119,7 +119,7 @@ export function start(mount) {
     section.append(el('p', 'alerts-empty', 'Make a new key if the server\u2019s notification key may have been stolen. '
       + `Devices get nothing until ${brand.name} is opened on them again, which switches them to the new key. `
       + 'Until then, a stolen key stays usable against a device.'));
-    const button = el('button', '', 'Make a new notification key');
+    const button = el('button', 'btn btn-sm', 'Make a new notification key');
     button.type = 'button';
     const status = el('p', 'alerts-empty');
     status.setAttribute('role', 'status');
@@ -152,7 +152,7 @@ export function start(mount) {
       const row = el('li', 'alert-item');
       row.dataset.severity = 'warning';
       row.dataset.read = 'false';
-      const open = el('button', '', 'Open chat');
+      const open = el('button', 'btn btn-sm', 'Open chat');
       open.type = 'button';
       open.onclick = async (event) => {
         requestTouchVibration(event);

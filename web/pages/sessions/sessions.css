@@ -154,16 +154,6 @@
 .sessions-view-option.active { color: var(--accent); background: rgba(var(--accent-rgb), .08); }
 .sessions-view-option.active .sessions-view-check { opacity: 1; }
 .sessions-popover-separator { height: 1px; margin: 5px 3px; background: var(--border); }
-.sessions-selection-actions { display: flex; flex-direction: column; }
-.sessions-selection-actions[hidden] { display: none !important; }
-.sessions-selection-actions .sessions-tb-archive {
-  width: 100%;
-  height: auto;
-  justify-content: flex-start;
-  border: 0;
-  background: transparent;
-}
-.sessions-selection-actions .sessions-tb-unarchive { border: 0; }
 #sessions-table thead th.col-title { overflow: visible; }
 
 /* ── Legacy toolbar control primitives (also used inside the popovers) ── */
@@ -174,64 +164,13 @@
   padding: 14px var(--sessions-content-inset) 12px;
   flex-shrink: 0;
 }
-#sessions-toolbar-left { display: flex; align-items: center; gap: 8px; min-width: 0; }
 
-/* ── View switcher button (Sessions · All · Archived) ────────────────────
-   ONE glass-chip button styled identically to the search-mode chip
-   (T+C/Title) in the same toolbar — the two share every selector below
-   (.sessions-search-mode-btn, .sessions-view-btn). Clicking cycles the
-   active view filter: Sessions → All → Archived → Sessions. All/Archived show the
-   accent "alternate mode" tint (.alt-mode), mirroring how the search chip
-   tints in Title mode. */
-.sessions-view-btn {
-  margin-left: 0;   /* the search chip's 3px offset isn't wanted at the row start */
-}
-#sessions-toolbar-left .sessions-view-btn {
-  margin-left: 0;   /* beats the shared .sessions-search-mode-btn margin-left below */
-}
 .sessions-toolbar-spinner {
   display: inline-block;
   margin-left: 2px;
   color: var(--fg-3);
   animation: lucide-spin 1s linear infinite;
 }
-
-#sessions-toolbar-actions {
-  display: flex; align-items: center; gap: 6px; flex-shrink: 0;
-}
-.sessions-tb-btn {
-  display: inline-flex; align-items: center; gap: 5px;
-  height: 28px; padding: 0 10px;
-  font-size: 12px; font-weight: 600;
-  border: var(--border-width) solid var(--border); border-radius: 7px;
-  background: rgba(var(--ink-rgb),0.04); color: var(--fg-1); cursor: pointer;
-  transition: background .12s ease, border-color .12s ease, color .12s ease, opacity .12s ease;
-}
-.sessions-tb-btn:hover { background: rgba(var(--ink-rgb),0.12); border-color: rgba(var(--ink-rgb),0.30); }
-.sessions-tb-btn:disabled { opacity: 0.4; cursor: default; }
-.sessions-tb-btn > * { pointer-events: none; }
-.sessions-tb-unarchive { color: var(--success); border-color: rgba(var(--success-rgb),0.30); }
-.sessions-tb-unarchive:hover { background: rgba(var(--success-rgb),0.14); border-color: rgba(var(--success-rgb),0.5); }
-
-/* Header refresh button — icon-only square (same footprint as the archive
-   button), sitting directly left of the search bar. */
-.sessions-tb-refresh {
-  width: 28px; height: 28px; padding: 0;
-  justify-content: center;
-}
-.sessions-tb-refresh i,
-.sessions-tb-refresh svg { flex-shrink: 0; }
-
-/* Header search trigger — icon-only square (same footprint as refresh),
-   the collapsed stand-in for the T+C/Title chip + search field. Clicking
-   it expands #sessions-search-area (see the "Collapsible search" block
-   further down). */
-.sessions-tb-search {
-  width: 28px; height: 28px; padding: 0;
-  justify-content: center;
-}
-.sessions-tb-search i,
-.sessions-tb-search svg { flex-shrink: 0; }
 
 /* Header archive button — reuses the shared icon→hazard→spin states */
 .sessions-tb-archive {
@@ -246,11 +185,6 @@
 .sessions-tb-archive.warning:hover { background: rgba(var(--warning-rgb),0.2); color: var(--warning); }
 .sessions-tb-archive:disabled { opacity: 0.4; cursor: default; }
 .sessions-tb-archive > * { pointer-events: none; }
-
-/* Light mode: only the neutral text tone differs (fg-1 → fg-2); the accent /
-   status hues + neutral tints now come from the per-theme tokens above, so no
-   per-colour override is needed here. */
-body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--ink-rgb),0.18); }
 
 /* ── Scrollable table area ── */
 #sessions-table-wrap {
@@ -283,15 +217,9 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
 
 /* Footer actions reuse the chat dropdown's controls; these rules only provide
    text-button spacing and the disabled state needed by the table selection flow. */
-.sessions-footer .session-row-kebab,
-.sessions-footer .session-manage-delete-selected {
+.sessions-footer .session-row-kebab{
   gap: 4px;
 }
-.sessions-footer .session-manage-delete-selected:disabled {
-  cursor: not-allowed;
-  opacity: 0.42;
-}
-.sessions-footer-action-label { white-space: nowrap; }
 .sessions-footer-gutter-toggle {
   flex: 0 0 auto;
   margin: 0 8px 0 2px;
@@ -366,7 +294,6 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
    overflowing onto the meter. Give the docked / agent-filtered footer the same
    compact treatment, keyed off the shared storage hook like the rest of this
    block rather than a single footer id. */
-#tab-agents.agents-sessions-footer-docked [data-sessions-footer-storage] .session-storage-track,
 #tab-agents:has(#sessions-section.sessions-agent-filtered) [data-sessions-footer-storage] .session-storage-track {
   width: 30px;
 }
@@ -825,8 +752,7 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
   color: var(--danger);
   border: 1px solid rgba(var(--danger-rgb),0.25);
 }
-.sess-status.stopped,
-.sess-status.needs_manual_resume {
+.sess-status.stopped{
   background: rgba(var(--warning-rgb),0.12);
   color: var(--warning);
   border: 1px solid rgba(var(--warning-rgb),0.25);
@@ -1012,46 +938,10 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
 }
 .sessions-msg-scanning.on { display: block; }
 
-/* ── Collapsible search (toolbar) ────────────────────────────────────
-   The search starts ICON-ONLY from the very first paint: the trigger is
-   visible and the search-area (T+C/Title chip + field) is hidden. The
-   `search-collapsed` class ships IN THE MARKUP (agents.html / sessions.html
-   → #sessions-toolbar-actions) so the collapsed state is the static default
-   and does NOT depend on JS timing. JS re-adds it on init (idempotent),
-   removes it on trigger click to reveal the chip + field, and re-adds it on
-   a second click or Escape (clearing any active query). The explicit
-   `.search-collapsed` vs `:not(.search-collapsed)` pair below means each
-   state is decided by exactly one selector — no ambiguity during boot when
-   the class is briefly absent. */
-#sessions-toolbar-actions.search-collapsed .sessions-search-area {
-  display: none;
-}
-#sessions-toolbar-actions:not(.search-collapsed) .sessions-search-area {
-  display: flex;
-  align-items: center;
-}
-/* While the search is open the trigger keeps an accent tint so it reads as
-   the active control; it also signals "this closes the search". */
-.sessions-tb-search.active {
-  color: var(--accent);
-  border-color: rgba(var(--accent-rgb), 0.40);
-  background: rgba(var(--accent-rgb), 0.08);
-}
-/* The icon trigger is the collapsed stand-in for the field; while the search
-   is open the field replaces it (the trigger hides so only the field shows,
-   exactly like the pre-collapsible toolbar when expanded). */
-#sessions-toolbar-actions.search-collapsed .sessions-tb-search {
-  display: inline-flex;
-}
-#sessions-toolbar-actions:not(.search-collapsed) .sessions-tb-search {
-  display: none;
-}
-
 /* ── Search-mode toggle (toolbar) — single glass-chip button that switches
      between "Title" and "T+C". The view switcher button (.sessions-view-btn)
      shares these selectors — keep them in sync. ── */
-.sessions-search-mode-btn,
-.sessions-view-btn {
+.sessions-search-mode-btn{
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1075,69 +965,45 @@ body.light-mode .sessions-tb-btn { color: var(--fg-2); border-color: rgba(var(--
   user-select: none;
   transition: background 0.15s, border-color 0.15s, color 0.15s, box-shadow 0.15s;
 }
-.sessions-search-mode-btn:hover,
-.sessions-view-btn:hover {
+.sessions-search-mode-btn:hover{
   background: rgba(var(--ink-rgb), 0.10);
   border-color: rgba(var(--ink-rgb), 0.22);
   color: var(--fg-2);
 }
-.sessions-search-mode-btn:active,
-.sessions-view-btn:active {
+.sessions-search-mode-btn:active{
   background: rgba(var(--ink-rgb), 0.14);
   border-color: rgba(var(--ink-rgb), 0.28);
 }
 /* Alternate mode (search chip: Title; view chip: All / Archived): subtle accent
    tint so it's clearly a different state. */
-.sessions-search-mode-btn.title-mode,
-.sessions-view-btn.alt-mode {
+.sessions-search-mode-btn.title-mode{
   background: rgba(var(--accent-rgb), 0.10);
   border-color: rgba(var(--accent-rgb), 0.25);
   color: var(--accent);
 }
-.sessions-search-mode-btn.title-mode:hover,
-.sessions-view-btn.alt-mode:hover {
+.sessions-search-mode-btn.title-mode:hover{
   background: rgba(var(--accent-rgb), 0.16);
   border-color: rgba(var(--accent-rgb), 0.35);
 }
-body.light-mode .sessions-search-mode-btn,
-body.light-mode .sessions-view-btn {
+body.light-mode .sessions-search-mode-btn{
   background: rgba(var(--ink-rgb), 0.04);
   border-color: rgba(var(--ink-rgb), 0.14);
   color: var(--fg-3);
 }
-body.light-mode .sessions-search-mode-btn:hover,
-body.light-mode .sessions-view-btn:hover {
+body.light-mode .sessions-search-mode-btn:hover{
   background: rgba(var(--ink-rgb), 0.08);
   border-color: rgba(var(--ink-rgb), 0.22);
   color: var(--fg-2);
 }
-body.light-mode .sessions-search-mode-btn.title-mode,
-body.light-mode .sessions-view-btn.alt-mode {
+body.light-mode .sessions-search-mode-btn.title-mode{
   background: rgba(var(--accent-rgb), 0.08);
   border-color: rgba(var(--accent-rgb), 0.22);
   color: var(--accent);
 }
-body.light-mode .sessions-search-mode-btn.title-mode:hover,
-body.light-mode .sessions-view-btn.alt-mode:hover {
+body.light-mode .sessions-search-mode-btn.title-mode:hover{
   background: rgba(var(--accent-rgb), 0.14);
   border-color: rgba(var(--accent-rgb), 0.32);
 }
-
-/* ── Bulk subset-select dropdown (toolbar) ── */
-.sessions-tb-select {
-  height: 28px;
-  padding: 0 8px;
-  font-size: 12px;
-  font-weight: 600;
-  border: var(--border-width) solid var(--border);
-  border-radius: 7px;
-  background: rgba(var(--ink-rgb),0.04);
-  color: var(--fg-1);
-  cursor: pointer;
-  transition: background .12s ease, border-color .12s ease;
-}
-.sessions-tb-select:hover { background: rgba(var(--ink-rgb),0.12); border-color: rgba(var(--ink-rgb),0.30); }
-body.light-mode .sessions-tb-select { color: var(--fg-2); border-color: rgba(var(--ink-rgb),0.18); }
 
 /* Clickable Links badges — show the affordance on hover. */
 .sess-link-badge[role="button"] { cursor: pointer; transition: filter .12s ease, transform .08s ease; }
@@ -1238,20 +1104,11 @@ body.light-mode .sess-agent-badge {
   body.mobile-mode .sess-agent-badge { font-size: 13px; height: 28px; max-width: 180px; }
   body.mobile-mode .sess-origin-badge { font-size: 12px; height: 28px; }
   body.mobile-mode .sess-msg-count-chip { font-size: 12px; height: 28px; min-width: 28px; }
-  body.mobile-mode .sessions-tb-btn {
-    font-size: 15px;
-    height: 36px;
-    padding: 0 14px;
-  }
-  body.mobile-mode .sessions-tb-refresh,
-  body.mobile-mode .sessions-tb-search,
   body.mobile-mode .sessions-tb-archive {
     width: 36px;
     height: 36px;
   }
-  body.mobile-mode .sessions-tb-select { font-size: 15px; height: 36px; }
-  body.mobile-mode .sessions-search-mode-btn,
-  body.mobile-mode .sessions-view-btn {
+  body.mobile-mode .sessions-search-mode-btn{
     font-size: 14px;
     height: 36px;
     min-width: 48px;
@@ -1364,86 +1221,6 @@ body.light-mode .sess-agent-badge {
    permanent deletion. Keep Clear out even during a delayed attribute repaint. */
 #sessions-selection-panel[data-mode="archived"] #sessions-clear-selection-btn { display: none !important; }
 
-/* ── Session activity chart ──────────────────────────────────────────────────
-   One vertical lane per session, mounted above #sessions-table-wrap by
-   sessions-page.js (see sessions/js/sessions-activity-chart.js). The shell
-   reuses the shared .ac-model-analytics* classes in legacy shared/models/model-analytics.css so it
-   reads as the same chart family as the Abilities and Model pages; only the lane
-   plot below is new.
-
-   X is the shared session-list ORDER, laid out with the NEWEST on the right — the
-   same list-order the sessions table and the chat picker use — so the strip opens
-   scrolled to the newest end and scrolling left walks back in time.
-
-   Y is a SHARED time range read on a LOG scale, and the bars are CENTRE-aligned on
-   the median line: a lane's bar straddles it, half its height above and half below.
-   Equal steps of height are equal RATIOS of duration rather than equal amounts of it,
-   so a session an hour long is a tall bar on the same line rather than a tower over a
-   floor of flattened short ones — spans here run from seconds to days, and a linear
-   range collapses everything short onto that floor. The median line is the plot's only
-   reference — there is no Y axis and no gutter, so the log mapping is disclosed in the
-   module (see durationShare) rather than on an axis label.
-
-   Token use is carried by the bar's own width, and every section of a lane's span
-   is drawn: an idle section is a fixed 5px block in the lane's idle tone, and a
-   run section is that block plus its token share in the lane's run tone. Runs
-   therefore always read wider than the idle track.
-
-   The SECTION is an internal resolution, not a visible grid, and the two kinds are
-   grouped differently. Consecutive idle sections join into one solid quiet block,
-   because a quiet stretch is one thing. Consecutive run sections are each drawn as
-   their own element, held 1px clear of the run beside them, so the run's width —
-   its token share — stays countable. See SEAM_GAP / RUN_GAP / JOINT_LAP and the
-   section loop in sessions/js/sessions-activity-chart.js.
-
-   Colour carries pinned vs the rest: a pinned session draws its own tone pair (the
-   model palette's second colour and a muted relative of it, see PINNED_RUN_COLOR /
-   PINNED_IDLE_COLOR in the module) and every other lane draws the first colour's
-   pair. Within a pair the two tones are the whole vocabulary — quiet vs active.
-
-   Lanes sit at a fixed 25px pitch (one session per 25px — see PITCH in the
-   module), so how many fit on screen follows the panel's AVAILABLE WIDTH rather
-   than a fixed lane count. The strip is therefore as wide as its lanes need and
-   scrolls horizontally out to the older sessions.
-
-   That strip carries no native scrollbar: its edges spring back instead (the
-   shared applyRubberBand helper, applied in the module), and it sets
-   `overscroll-behavior-x: none` so a horizontal overscroll can never chain to the
-   browser and fire back/forward history nav.
-
-   Picking a lane is the chart's own gesture, and it reads twice over: the lane holds
-   its tint after the pointer leaves, and it grows by half about the median line so
-   it lifts off the strip — and the stats panel swaps to that lane's own figures, whose
-   "Open session" link is the one thing that leads out of the chart. A lane must never
-   paint the browser's focus ring, so the ring is switched off on :focus rather than on
-   :focus-visible alone (a lane is an SVG <g>, and the UA rings it on plain :focus).
-
-   There is deliberately no header text: the plot is the whole panel, and the
-   one-line summary lives in the family's own popover, opened from the chart
-   head's icon button. The shared .ac-model-analytics-head already right-aligns a
-   controls-only row, so this head needs no extra layout. */
-.sessions-activity {
-  /* The sessions card supplies its own outer padding, so the chart adds only the
-     gap down to the table rather than a second frame. */
-  margin: 0 0 14px;
-}
-
-/* The shared head button sets `display: inline-grid`, which outranks the UA
-   [hidden] rule, so the button must opt out explicitly when there is no summary
-   to report. (Same reason .ac-model-analytics-reset-range carries its own
-   [hidden] rule.) */
-.sessions-activity-details[hidden] { display: none; }
-
-.sessions-activity-summary { margin: 0; color: var(--fg-2); }
-
-/* The plot is just the horizontally scrolling strip. There is deliberately no Y-axis
-   gutter beside it: every lane is centred on the same median line, and its height reads
-   as a point on a log-scale profile rather than against tick values, so there are no
-   labels to place. `position: relative` anchors the stats panel, which is parked in the
-   strip's top-left corner (see .sessions-activity-tip below) and must NOT scroll with the
-   lanes. */
-.sessions-activity-plot { position: relative; display: flex; align-items: flex-start; }
-
 /* Lanes sit at a fixed 25px pitch (one session per 25px — see PITCH in the
    module), so the strip is exactly as wide as its lanes need and the panel's
    available width decides how many are visible. overflow-x reveals the rest.
@@ -1474,132 +1251,8 @@ body.light-mode .sess-agent-badge {
 }
 /* WebKit/Chromium ignore `scrollbar-width` on some builds; belt-and-braces. */
 .sessions-activity-chart::-webkit-scrollbar { display: none; height: 0; }
-.sessions-activity-svg { min-height: 210px; margin-bottom: 0; }
-
-/* A lane is the chart's one control: the whole group is a keyboard-reachable button
-   (role=button, tabindex=0 — see the module), and the pointer says so.
-
-   The focus ring is switched off on :focus — NOT on :focus-visible alone — because a
-   lane is an SVG <g>, and the UA paints its default ring (`outline: auto 5px` in the
-   near-black text colour) on plain :focus as well. Tinting only :focus-visible left a
-   black box around the lane on every mouse click, which is the one thing a chart
-   surface must never do. The keyboard cue survives losing the ring: a keyboard hit
-   still matches :focus-visible, and that is what lights the lane's own hover tint and
-   swaps its run blocks to the accent colour (the two :focus-visible rules below). A
-   POINTER pick is shown by the lane's held tint instead — see the [aria-pressed] rule
-   further down. */
-.sessions-activity-lane {
-  cursor: pointer;
-  /* The picked lane POPS by scaling about its own centre (see the [aria-pressed] rule
-     below), so that centre must be measured from the lane's OWN box rather than from
-     the SVG's view box. `fill-box` gives exactly that: every lane's box is the same
-     shape — its full-height hit column — so every lane scales about the same point,
-     the median line all the bars are centred on. */
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: transform .15s ease;
-  /* No touch-action here: the horizontal pan is refused ONCE for the whole chart by the
-     strip itself (see .sessions-activity-chart), which covers every lane and the x-axis
-     band alike. Picking is a plain click on the lane (see the click listener in the
-     module), so this rule stays about the lane's own appearance. */
-}
-.sessions-activity-lane:focus { outline: none; }
-
-/* Hover affordance only. A lane's visible marks are the idle track and the run
-   slices themselves, so the full-height background column stays invisible until the
-   lane is pointed at. It marks the lane's extent and clickability without ever
-   drawing a bar of its own — a permanently tinted one would compete with the idle
-   track that already shows the lane's extent. */
-.sessions-activity-lane-bg { opacity: 0; transition: opacity .15s ease; }
-.sessions-activity-lane:hover .sessions-activity-lane-bg,
-.sessions-activity-lane:focus-visible .sessions-activity-lane-bg { opacity: .12; }
-
-/* Decoration never steals the pointer — the hit rect owns hovering/clicks, and
-   the token sections sit above it so each one keeps its own hover title. The idle
-   blocks carry no title, so they stay pointer-transparent for the same reason: the
-   hit rect's lane-level tooltip must keep working across the quiet stretches. */
-.sessions-activity-lane-bg,
-.sessions-activity-idle,
-.sessions-activity-median { pointer-events: none; }
-/* The median line every bar is centred on. It replaces the floor baseline a
-   bottom-aligned chart would draw, so it is the one reference the plot carries. */
-.sessions-activity-median { stroke: var(--border-strong); stroke-width: 1; }
-/* Run blocks carry the lane's run tone as a flat fill — their intensity is not a
-   second channel, so there is no per-block opacity to transition on hover. The
-   lane's hover tint (.sessions-activity-lane-bg) is the affordance, and the focus
-   ring below swaps a run's fill instead. */
-.sessions-activity-lane:focus-visible .sessions-activity-bar { fill: var(--accent); }
-
-/* The lane the stats panel is reporting on keeps its tint on after the pointer
-   leaves, so the figures and the lane they describe stay connected. Same tone as
-   the hover tint, held instead of transient (declared after the hover rule so the
-   pick wins while also hovered). */
-.sessions-activity-lane[aria-pressed="true"] .sessions-activity-lane-bg { opacity: .16; }
-
-/* A lane grows under a real MOUSE pointer, as a small hover affordance. Gated on
-   `(hover: hover) and (pointer: fine)` — a touchscreen reports :hover as sticky after a
-   tap, which would leave a lane popped that nobody asked for. Declared BEFORE the picked
-   rule below: both selectors have equal specificity (0,2,0), so source order decides, and
-   picked-and-hovered must stay at the bigger 1.5 pop. */
-@media (hover: hover) and (pointer: fine) {
-  .sessions-activity-lane:hover { transform: scale(1.25); }
-}
-
-/* The picked lane also POPS OUT of the page: it grows HALF about its own centre,
-   so the lane the panel is describing rises off the strip instead of sitting flush in
-   it. Every lane's box is its full-height hit column, so that centre IS the median line
-   the bars are centred on and the pop grows upward and downward rather than sliding
-   sideways. The module leaves exactly this much room for it: the plot is inset
-   symmetrically (T = B = 60 in render()), so a lane at full plot height, scaled 1.5,
-   spans exactly the SVG's own view box and is never clipped — and the strip scrolls
-   with `overflow-y: hidden`, so a clipped pop would be clipped for real. */
-.sessions-activity-lane[aria-pressed="true"] { transform: scale(1.5); }
-
-/* The stats panel is the shared model-chart pinned tip (.ac-model-analytics-tip in
-   components/tooltip/tooltip.css), parked in the plot's top-left corner. Its Total row carries
-   no swatch, so its two cells take the whole row instead of the swatch/label/value
-   columns a dotted row uses. */
-.sessions-activity-tip .ac-model-analytics-tip-total { grid-template-columns: minmax(0, 1fr) auto; }
-/* A session TITLE heads the focused panel, and titles can be long, so the heading is
-   held to one line and ellipsised rather than wrapping the panel taller. */
-.sessions-activity-tip .ac-model-analytics-tip-date { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-
-/* The focused panel's one ACTION: a link that opens the picked session in the chat
-   panel. It sits under the figures behind the same hairline the Total row uses, so it
-   reads as the panel's footer rather than as a fifth figure.
-
-   The pinned panel is pointer-transparent (see .ac-model-analytics-tip in
-   legacy shared/models/model-analytics.css) so the lanes beneath it stay clickable — which means this
-   control has to re-enable the pointer for itself, or the panel would swallow its own
-   link. It is a <button>, because it performs an action rather than navigating
-   anywhere, but it is styled as a link: the panel is a readout, and this is the one
-   place it leads out of the chart. */
-.sessions-activity-tip-foot {
-  margin-top: 6px;
-  padding-top: 6px;
-  border-top: var(--border-width) solid var(--border);
-}
-.sessions-activity-tip .sessions-activity-open {
-  pointer-events: auto;
-  display: inline-block;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--accent);
-  font: inherit;
-  font-weight: 650;
-  text-align: left;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  cursor: pointer;
-}
-.sessions-activity-tip .sessions-activity-open:hover { text-decoration-thickness: 2px; }
-.sessions-activity-tip .sessions-activity-open:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* V3 common-page shell; reference table styling above is retained. */
-#sessions-region { min-width:0; }
-#sessions-region[hidden] { display:none; }
 #sessions-section { min-width:0; position:relative; }
 #sessions-toolbar { display:flex; padding:8px 12px; }
 #sessions-header-actions { display:flex; gap:8px; align-items:center; }
@@ -1626,8 +1279,6 @@ body.light-mode .sess-agent-badge {
 #sessions-section .sessions-search-wrap { min-width:100px; }
 @media (max-width:600px) { #sessions-toolbar { flex-wrap:wrap; } #sessions-header-actions { flex-wrap:wrap; width:100%; } #sessions-search-panel { flex:1; min-width:120px; } }
 
-#sessions-region #sessions-section { display:flex; }
-
 #sessions-section #sessions-search-panel[hidden] { display:flex!important; }
 [data-sessions-footer-storage]::after { content:attr(data-label); margin-left:6px; font-size:10px; color:var(--fg-3); white-space:nowrap; }
 
@@ -1635,15 +1286,6 @@ body.light-mode .sess-agent-badge {
    of the grid, so neither long catalogs nor touch scrolling can hide it. */
 #main-panel:has(#tab-agents.sessions-view:not([hidden])) { overflow:hidden; }
 #tab-agents.sessions-view { display:flex!important; flex-direction:column; height:100%!important; min-height:0; box-sizing:border-box; overflow:hidden!important; padding:12px 12px 0; }
-#tab-agents.sessions-view #agents-grid { flex:1; min-height:0; overflow:hidden; }
-#tab-agents.sessions-view .agents-top-row { flex:0 0 auto; }
-#sessions-region { display:flex; flex:1; min-height:0; }
-#sessions-region[hidden] { display:none; }
-#sessions-region > .agent-row { display:flex; flex-direction:column; flex:1; min-height:0; width:100%; }
-#sessions-region .agent-card-tabs-only { flex:0 0 auto; }
-#tab-agents.sessions-view #sessions-region .agent-detail-panel, #tab-agents.sessions-view #sessions-region .agent-detail-content { display:flex; flex:1; height:auto; min-height:0; overflow:hidden; }
-#sessions-region #sessions-section { flex:1; min-height:0; }
-#sessions-region #sessions-table-wrap { flex:1; min-height:0; max-height:none; touch-action:auto; overscroll-behavior:contain; }
 #sessions-footer-dock { flex:0 0 auto; margin-inline:0; width:auto; box-shadow:0 -1px 0 var(--border); }
 #sessions-footer-dock button:disabled { opacity:.5; cursor:not-allowed; }
 

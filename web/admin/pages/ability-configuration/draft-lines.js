@@ -1,7 +1,7 @@
 // The Ability configuration page's drafts as plain lines for the save pill: one per changed setting
 // of a JSON file ("Web access › web_fetch: timeout seconds 30 → 60"), one per other file ("Web access
 // guidance: 3 lines added, 1 removed"). Pure functions, no DOM; tested in draft-lines.test.mjs.
-import { diffPaths, getAt, setAt } from '../../../components/appearance-rows/appearance-model.js';
+import { diffPaths, getAt, setAt } from '../../../components/appearance/appearance-model.js';
 
 const TITLES = { default_policy: 'default access', enum: 'allowed values', required: 'required arguments', order: 'position' };
 const LONGEST = 40; // a longer value is named, not shown

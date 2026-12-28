@@ -6,7 +6,7 @@
 // one control each. A control has one place in its group, or is in the warehouse. Who has a control
 // is the `controls` document's lowest level (docs/web-chat-config.md, Controls per member level).
 
-import {getAt, layOver, setAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {getAt, layOver, setAt} from '../../../../components/appearance/appearance-model.js';
 import {HEADER_KEPT, PROFILES, STAGES, cellPath, layoutCells, layoutLayer, keepOwn, writeLayout} from './designer-model.js';
 
 const STAGE_IDS = STAGES.map(([id]) => id);

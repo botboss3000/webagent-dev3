@@ -67,8 +67,6 @@ test('no file still names the row styles List replaced', async () => {
 const OWN_FIELDS = ['landing/', 'setup/', 'shell/sign-in/', 'browser-extension/', 'chat/lab/', 'chat/controls/', 'admin/pages/file-manager/',
   'components/config-controls/', 'components/search-field/', 'components/expanding-composer/', 'components/control-popover-panel/',
   'pages/agent/model/compaction-slider.css', 'components/models/model-table.css'];
-// Nothing uses these any more; the clean-up removes them, and this list with them.
-const LEFT_OVER = /agents-(textarea|input|test-input)|lv-edit-textarea|ability-search-field|agent-mock-name-input|members-credit-input|ac-model-table|build-clear-controls/;
 
 test('no page draws a text field or a menu of its own', async () => {
   const found = [];
@@ -77,7 +75,7 @@ test('no page draws a text field or a menu of its own', async () => {
     const text = (await readFile(WEB + name, 'utf8')).replace(/\/\*[^]*?\*\//g, '');
     for (const [, selector, body] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
       const field = /(^|[\s>(,])(input|textarea|select)\b|-(input|field)\b|textarea/.test(selector) && !/checkbox|radio|range/.test(selector);
-      if (field && /(^|;)\s*border\s*:\s*(?!0|none)/.test(body) && /padding/.test(body) && !LEFT_OVER.test(selector)) found.push(`${name}: ${selector.trim()}`);
+      if (field && /(^|;)\s*border\s*:\s*(?!0|none)/.test(body) && /padding/.test(body)) found.push(`${name}: ${selector.trim()}`);
     }
   }
   assert.deepEqual(found, [], 'use ac-input and set --field-* on the surface (web/components/config-controls/config-controls.css)');
@@ -87,4 +85,33 @@ test('no page draws a text field or a menu of its own', async () => {
     if (/\.(js|css|html)$/.test(name) && !name.includes('vendor/') && old.test(await readFile(WEB + name, 'utf8'))) menus.push(name);
   }
   assert.deepEqual(menus, [], 'use the popover-menu rows in web/components/popover/popover.css');
+});
+
+// Names written outside web/: the code colours of the chat and the file viewer, and the pages and links the
+// server draws. `sr-only` stays for text only a screen reader hears. The landing page's scenes are left out
+// below: their names come from its data.
+const WRITTEN_ELSEWHERE = /^(hljs-.*|token|atrule|attr-name|attr-value|cdata|class-name|constant|entity|prolog|regex|xterm-message|new-token|wiki-link-missing|sr-only)$/;
+
+test('every style names something the app draws', async () => {
+  const names = (await readdir(WEB, { recursive: true })).filter((name) => !/(^|\/)vendor\/|^landing\//.test(name));
+  const said = new Set();
+  const openings = new Set();   // 'is-' of `is-${state}`: the rest is decided as it runs
+  for (const name of names) {
+    if (!/\.(js|html|json)$/.test(name)) continue;
+    const text = await readFile(WEB + name, 'utf8');
+    for (const [word] of text.matchAll(/[A-Za-z_][\w-]*/g)) said.add(word);
+    for (const [, word] of text.matchAll(/([A-Za-z_][\w-]*-)(?:\$\{|['"`]\s*[+,])/g)) openings.add(word);
+  }
+  const unused = [];
+  for (const name of names) {
+    if (!name.endsWith('.css')) continue;
+    const text = (await readFile(WEB + name, 'utf8')).replace(/\/\*[^]*?\*\//g, '');
+    for (const [, selector] of text.matchAll(/([^{};]+)\{/g)) {
+      if (selector.trim().startsWith('@')) continue;
+      for (const [, word] of selector.replace(/"[^"]*"|'[^']*'|\[[^\]]*\]/g, '').matchAll(/[.#](-?[A-Za-z_][\w-]*)/g)) {
+        if (!said.has(word) && !WRITTEN_ELSEWHERE.test(word) && ![...openings].some((start) => word.startsWith(start))) unused.push(`${name}: ${word}`);
+      }
+    }
+  }
+  assert.deepEqual([...new Set(unused)], [], 'delete a rule with the thing it styled');
 });

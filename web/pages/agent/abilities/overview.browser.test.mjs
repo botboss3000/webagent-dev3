@@ -12,7 +12,8 @@ const root = new URL('../../../../', import.meta.url);
 const pillCount = page => page.evaluate(() => document.querySelector('.save-pill.has-changes') ? +document.querySelector('.save-pill-count').textContent : 0);
 const pillShows = (page, number) => page.waitForFunction(n => (document.querySelector('.save-pill.has-changes') ? +document.querySelector('.save-pill-count').textContent : 0) === n && !document.querySelector('.save-pill.is-busy'), number);
 const pickLevel = async (page, name) => { await page.locator('.save-pill-level').click(); await page.getByRole('menuitemradio', { name }).click(); };
-const openChanges = async page => { if (!await page.locator('.save-pill-popover.is-open .save-pill-list').count()) await page.locator('.save-pill-more').click(); };
+// The button says at once whether the list is open; the list itself is marked open a frame later.
+const openChanges = async page => { if (await page.locator('.save-pill-more').getAttribute('aria-expanded') !== 'true') await page.locator('.save-pill-more').click(); };
 const saysResult = (page, text) => page.waitForFunction(t => document.querySelector('.save-pill-result')?.textContent.includes(t) && !document.querySelector('.save-pill.is-busy'), text);
 
 const html = `<!doctype html><html><body><div id="host"></div><script type="module" src="/fixture.js"></script></body></html>`;

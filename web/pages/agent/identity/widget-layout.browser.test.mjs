@@ -42,7 +42,7 @@ try{
    const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
    const {renderAppearance}=await import('/web/pages/agent/identity/appearance.js');
    const {renderEmbedSettings}=await import('/web/pages/agent/identity/embed.js');
-   const {layOver,mergePatch}=await import('/web/components/appearance-rows/appearance-model.js');
+   const {layOver,mergePatch}=await import('/web/components/appearance/appearance-model.js');
    const LAYERS=['common','desktop','mobile','widget'];
    const base={'widget.layout':{layout:widget.layout,panel:widget.panel},'widget.window':{window:widget.window},'widget.launcher':{launcher:widget.launcher}};
    const stub=window.stub={overlay:{},revision:7,patches:[]};

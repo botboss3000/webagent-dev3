@@ -50,7 +50,7 @@ try{
   await page.evaluate(async()=>{
    const {createSubpageList}=await import('/web/components/subpage-list/subpage-list.js');
    const {renderChatDesigner}=await import('/web/pages/agent/identity/chat-designer/designer.js');
-   const {mergePatch,draftEffective}=await import('/web/components/appearance-rows/appearance-model.js');
+   const {mergePatch,draftEffective}=await import('/web/components/appearance/appearance-model.js');
    const inherited={components:await (await fetch('/inherited')).json(),styles:{}};
    const kept=n=>({id:String(n).repeat(32),src:'/chat-images/one/'+String(n).repeat(32)+'.svg',in_use:false});
    const state={overlay:{},revision:2,calls:[],images:[kept(1)],uploads:[],asked:[],told:[]};

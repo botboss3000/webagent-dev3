@@ -15,7 +15,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {partOptions, titleOf} from './designer-model.js';
-import {getAt} from '../../../../components/appearance-rows/appearance-model.js';
+import {getAt} from '../../../../components/appearance/appearance-model.js';
 import {matchRequest, MATCHER_ELEMENTS, COLOUR_NAMES} from './designer-matcher.js';
 
 const HERE = fileURLToPath(new URL('.', import.meta.url));

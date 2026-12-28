@@ -88,7 +88,7 @@ function createSubagents({ request, sessionId, agentId, host, onChange, openSess
     onChange();
   }
   function draw() {
-    const box = make('div', 'sub-chip-menu family-spawn-menu spawn-panel');
+    const box = make('div', 'spawn-panel');
     box.setAttribute('aria-label', 'Sub-agent sessions');
     if (!members.length && !audits.length) { host.replaceChildren(make('p', 'spawn-prompt-status', 'No sub-agent sessions.')); return; }
     const main = items.find((item) => item.id === rootId) || { id: rootId };

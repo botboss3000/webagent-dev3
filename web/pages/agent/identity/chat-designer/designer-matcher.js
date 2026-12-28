@@ -11,7 +11,7 @@
 //   names the section.
 
 import {PARTS, titleOf} from './designer-model.js';
-import {TONES} from '../../../../components/appearance-rows/appearance-model.js';
+import {TONES} from '../../../../components/appearance/appearance-model.js';
 import {FONT_KEYS} from '../../../../components/appearance/fonts.js';
 
 /** The elements the matcher may answer alone; every other element hands every request over. An element joins once

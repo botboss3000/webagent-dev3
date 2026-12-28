@@ -65,8 +65,7 @@ try{
     const pair=(tile=>{const box=tile.getBoundingClientRect(),picks=[...tile.querySelectorAll('select')].map(s=>s.getBoundingClientRect());
      return {count:picks.length,inside:picks.every(r=>r.left>=box.left&&r.right<=box.right+1),stacked:picks[1].top>=picks[0].bottom};})(jobs.querySelector('.model-job-pair'));
     const compHost=document.createElement('div');compHost.className='model-compaction-host';comp.append(compHost);
-    compHost.innerHTML='<section class="card mt-card model-compaction-card"><div class="card-head"><h3 class="card-title">Context compaction</h3></div>'
-     +'<div class="list"><div class="list-row">Fold boundary</div></div></section>';
+    compHost.innerHTML='<section class="mcs">Fold boundary</section>';
     await document.fonts.ready;
     const card=body.closest('.look-card');const cs=getComputedStyle(card);
     const rows=[...body.querySelectorAll('.look-job-list > .list-row')];
@@ -81,7 +80,7 @@ try{
      tile:(c=>[c.backgroundColor,c.boxShadow])(getComputedStyle(rows[0])),
      jobList:(c=>[c.backgroundColor,c.boxShadow!=='none',parseFloat(c.borderTopLeftRadius)])(getComputedStyle(body.querySelector('.look-job-list'))),
      compBox:(c=>[c.backgroundColor,c.boxShadow!=='none'])(getComputedStyle(comp)),
-     compInner:[comp.querySelector('.look-job-list'),comp.querySelector('.model-compaction-card .list')]
+     compInner:[comp.querySelector('.look-job-list'),comp.querySelector('.mcs')]
       .map(el=>(c=>[c.backgroundColor,c.boxShadow])(getComputedStyle(el))),
      compPickerHeight:comp.querySelector('.look-job-list > .list-row').getBoundingClientRect().height,
      wrapper:(c=>[c.backgroundColor,c.boxShadow,parseFloat(c.paddingLeft)])(getComputedStyle(table.body.querySelector('.mt-card'))),

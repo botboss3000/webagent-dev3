@@ -2,15 +2,11 @@
    sit above their values, nothing scrolls sideways. Colours only from design-system tokens;
    state is always written as a word and a symbol too, never by colour alone. */
 .v3-capacity { min-width:0; }
-.v3-capacity button:where(:not(.card)) { -webkit-tap-highlight-color:transparent;font:inherit;color:inherit;cursor:pointer;border:var(--border-width) solid var(--border);border-radius:8px;background:var(--bg-elev); }
-.v3-capacity button:where(:not(.card)):enabled:hover { border-color:var(--fg-1); }
-.v3-capacity button:focus-visible,.v3-capacity a:focus-visible { outline:2px solid currentColor;outline-offset:2px; }
+.v3-capacity .cap-section-head:focus-visible,.v3-capacity a:focus-visible { outline:2px solid currentColor;outline-offset:2px; }
 .v3-capacity a { color:inherit;-webkit-tap-highlight-color:transparent; }
 .v3-capacity .cap-head { display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;justify-content:space-between; }
 .v3-capacity .cap-head h2 { margin:0; }
 .v3-capacity .cap-tools { display:flex;flex-wrap:wrap;gap:8px; }
-.v3-capacity .cap-tools button { padding:7px 12px; }
-.v3-capacity .cap-tools button[aria-pressed="true"] { border-color:var(--accent); }
 .v3-capacity .cap-verdict { margin:14px 0 2px;font-size:17px;font-weight:600;overflow-wrap:anywhere; }
 .v3-capacity .cap-detail,.v3-capacity .cap-help,.v3-capacity .cap-links { margin:0 0 12px;font-size:13px;color:var(--fg-2);overflow-wrap:anywhere; }
 .v3-capacity .cap-help { margin-top:8px; }
@@ -28,7 +24,7 @@
 .v3-capacity .cap-tile[data-level="unmeasured"] :is(.card-value,.cap-tile-state) { color:var(--fg-2);font-weight:400; }
 .v3-capacity .cap-sections { --grid-columns:2; }
 .v3-capacity .cap-section { min-width:0;border:var(--border-width) solid var(--border);border-radius:12px;overflow:hidden; }
-.v3-capacity .cap-section-head { display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between;width:100%;padding:10px 12px;text-align:left;border:0;border-radius:0;font-weight:600; }
+.v3-capacity .cap-section-head { display:flex;flex-wrap:wrap;gap:4px 10px;align-items:baseline;justify-content:space-between;width:100%;padding:10px 12px;text-align:left;border:0;border-radius:0;background:var(--bg-elev);color:inherit;font:inherit;font-weight:600;cursor:pointer;-webkit-tap-highlight-color:transparent; }
 .v3-capacity .cap-section-head::before { content:"\25B8";margin-right:6px; }
 .v3-capacity .cap-section-head[aria-expanded="true"]::before { content:"\25BE"; }
 .v3-capacity .cap-section-title { flex:1 1 auto; }

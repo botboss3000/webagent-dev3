@@ -107,11 +107,6 @@
   color: var(--fg-2);
 }
 
-.g-icons {
-  gap: 14px;
-  color: var(--fg-2);
-}
-
 /* A bordered stage so components that are normally inside a card read correctly. */
 .g-frame {
   border: var(--border-width) solid var(--border);

@@ -8,7 +8,7 @@ let browser;try{
  const page=await browser.newPage({viewport:{width:1200,height:850}});const errors=[];page.on('pageerror',e=>{errors.push(e.message);console.error('pageerror: '+e.message);});
  await page.goto('http://127.0.0.1:'+server.address().port+'/web/pages/sessions/sessions.html');
  const result=await page.evaluate(async()=>{
-  const html=await(await fetch('/web/pages/sessions/sessions.html')).text();document.body.innerHTML='<div id="tab-agents" class="active"><div id="sessions-region"><section id="sessions-section"></section></div></div>';
+  const html=await(await fetch('/web/pages/sessions/sessions.html')).text();document.body.innerHTML='<div id="tab-agents" class="active"><section id="sessions-section" style="display:flex"></section></div>';
   const style=document.createElement('link');style.rel='stylesheet';style.href='/web/pages/sessions/sessions.css';document.head.append(style);
   const host=document.getElementById('sessions-section');host.innerHTML=html;
   const rows=[{id:'a',agent_id:'one',title:'Alpha',status:'active',metadata_revision:0,created_at:1,last_active_at:10,is_unread:true,unread_count:1,read_through_seq:0,last_public_seq:3,message_count:3,usage:{input_tokens:0,output_tokens:0,reported_calls:1,unreported_calls:0,known_cost_usd:0,unknown_cost_calls:0}},{id:'b',agent_id:'two',title:'Beta',status:'active',metadata_revision:0,created_at:1,last_active_at:9,is_unread:false,message_count:0},{id:'c',agent_id:'one',title:'Archived',status:'archived',metadata_revision:0,created_at:1,last_active_at:8,is_unread:false,message_count:0}];
@@ -23,9 +23,9 @@ let browser;try{
   const {mountSessions}=await import('/web/pages/sessions/js/sessions-page.js');
   window.fixture={host,rows,writes,opens,calls,setFailB:v=>{failB=v;},controller:mountSessions(host,{request,userId:'fixture',roster:[{id:'one',name:'Agent One',avatar_color:'#B91C1C'},{id:'two',name:'Agent Two',avatar_color:'#15803D'}],getSessionId:()=>null,open:id=>opens.push(id),changed:()=>{}})};
   await new Promise(r=>setTimeout(r,300));
-  return {titles:[...host.querySelectorAll('.session-row-title-label')].map(n=>n.textContent),display:getComputedStyle(host).display};
+  return {titles:[...host.querySelectorAll('.session-row-title-label')].map(n=>n.textContent)};
  });
- assert.deepEqual(result.titles,['Alpha','Beta']);assert.equal(result.display,'flex');
+ assert.deepEqual(result.titles,['Alpha','Beta']);
  // The session's title and agent cells draw the same stored placeholder.
  const titleAvatar=page.locator('tr[data-session-id="a"] .session-row-agent-icon .agent-placeholder-avatar');
  assert.equal(await titleAvatar.innerText(),'A');
@@ -95,7 +95,7 @@ assert.equal(await page.locator('tr[data-session-id="main-protected"] .sessions-
   await page.setViewportSize(viewport);
   await page.evaluate(async()=>{
    document.getElementById('together-look')?.remove();const look=document.createElement('style');look.id='together-look';look.textContent='@import "/web/shell/tokens.css";@import "/web/shell/shell.css";@import "/web/chat/controls/session-dropdown/row.css";body{background:var(--bg-0);color:var(--fg-1);font-family:sans-serif}';document.head.append(look);
-   document.body.innerHTML='<div id="tab-agents" class="active"><div id="sessions-region"><section id="sessions-section" style="height:600px;display:flex;flex-direction:column"></section></div></div>';
+   document.body.innerHTML='<div id="tab-agents" class="active"><section id="sessions-section" style="height:600px;display:flex;flex-direction:column"></section></div>';
    const host=document.getElementById('sessions-section');host.innerHTML=await(await fetch('/web/pages/sessions/sessions.html')).text();
    const own={agent_id:'one',status:'active',metadata_revision:0,created_at:1};
    const rows=[{...own,id:'theirs',title:'Chat with Ann <b>Lee</b>',last_active_at:9,shared:true,owner_id:'ann',owner_name:'Ann <b>Lee</b>',can_delete:false,usage:null},{...own,id:'mine',title:'My shared chat',last_active_at:8,shared_with:true,message_count:4},{...own,id:'alone',title:'Mine alone',last_active_at:7,message_count:2}];
@@ -124,13 +124,13 @@ assert.equal(await page.locator('tr[data-session-id="main-protected"] .sessions-
  assert.deepEqual(errors,[]);
  // Exercise the public page mount with a long catalog and its docked footer.
  await page.evaluate(async()=>{
-  document.body.innerHTML='<main id="main-panel"><section id="tab-agents" class="active sessions-view"><div id="agents-grid"><div class="agents-top-row">Sessions</div><div id="sessions-region"><div class="agent-row"><div class="agent-card-tabs-only">Sessions</div><div class="agent-detail-panel"><div class="agent-detail-content"><section id="sessions-section"></section></div></div></div></div></div></section></main>';
-  const style=document.createElement('style');style.textContent='html,body{height:100%;margin:0}#main-panel{height:100%;overflow:auto}#agents-grid{display:flex;flex-direction:column} .agents-top-row{height:148px} .agent-card-tabs-only{min-height:39px} .sessions-footer{display:flex;min-height:32px} .agent-detail-content{height:520px;flex-direction:column}';
+  document.body.innerHTML='<main id="main-panel"><div id="tab-agents" class="page-mount"></div></main>';
+  const style=document.createElement('style');style.textContent='html,body{height:100%;margin:0}#main-panel{height:100%;overflow:auto}';
   document.head.append(style);
   const appStyle=document.createElement('link');appStyle.rel='stylesheet';appStyle.href='/web/shared-assets/shell/app.css';document.head.append(appStyle);
   const {mountSessionsPage}=await import('/web/pages/sessions/mount.js');
   const rows=Array.from({length:200},(_,i)=>({id:'long-'+i,title:'Long catalog '+i,agent_id:'one',status:'active',metadata_revision:0,created_at:1,last_active_at:200-i,message_count:0}));
-  window.longPage=await mountSessionsPage(document.getElementById('sessions-section'),{isCurrent:()=>true,request:async()=>({sessions:rows,next_offset:null}),userId:'long-fixture',roster:[{id:'one',name:'One'}],getSessionId:()=>null,open:()=>{},changed:()=>{}});
+  window.longPage=await mountSessionsPage(document.getElementById('tab-agents'),{isCurrent:()=>true,request:async()=>({sessions:rows,next_offset:null}),userId:'long-fixture',roster:[{id:'one',name:'One'}],getSessionId:()=>null,open:()=>{},changed:()=>{}});
  });
  // Only the rows near the scroll point are drawn; the table still reports all 200 (+ header).
  await page.locator('#sessions-table-body tr[data-session-id="long-0"]').waitFor({state:'attached'});
@@ -151,7 +151,7 @@ assert.equal(await page.locator('tr[data-session-id="main-protected"] .sessions-
  // Windowed table: selection, filters, bulk actions, focus, row menu and keyboard over 150 rows.
  await page.setViewportSize({width:1200,height:850});
  await page.evaluate(async()=>{
-  document.body.innerHTML='<div id="tab-agents" class="active"><div id="sessions-region"><section id="sessions-section" style="height:700px;display:flex;flex-direction:column"></section></div></div>';
+  document.body.innerHTML='<div id="tab-agents" class="active"><section id="sessions-section" style="height:700px;display:flex;flex-direction:column"></section></div>';
   const host=document.getElementById('sessions-section');host.innerHTML=await(await fetch('/web/pages/sessions/sessions.html')).text();
   const rows=Array.from({length:150},(_,i)=>({id:'w-'+i,title:'Window '+i,agent_id:'one',status:'active',metadata_revision:0,created_at:1,last_active_at:1000-i,message_count:0}));
   const writes=[];

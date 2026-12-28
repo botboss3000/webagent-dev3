@@ -1,9 +1,9 @@
-// Broker chip: a header session-tab chip (beside Spawns) for the broker tasks this chat's
-// builds and checks ran. The engine records each job's stage snapshot while it follows
-// the job (crates/modules/engine/src/runtime/build_tasks.rs); the chip loads the task list
-// on session open and on build events. The list is an expand-list (web/components/expand-list): each
-// task is a row whose card loads only when that row is opened, under it. While a card is
-// open its counters tick in the browser and it re-reads the task every 15 s.
+// The broker tasks this chat's builds and checks ran, a section of Chat options (session/details.js).
+// The engine records each job's stage snapshot while it follows the job
+// (crates/modules/engine/src/runtime/build_tasks.rs); the task list loads on session open and on build
+// events. It is an expand-list (web/components/expand-list): each task is a row whose card loads only
+// when that row is opened, under it. While a card is open its counters tick in the browser and it
+// re-reads the task every 15 s.
 import {requestTouchVibration} from '../../components/vibrate/vibrate.js';
 import {createExpandList} from '../../components/expand-list/expand-list.js';
 import {idlePaused} from '../core/idle-pause.js';
@@ -13,31 +13,14 @@ import {popoverStyle} from '../../components/popover/popover-style.js';
 // 'parked': built, and waiting for its build audit.
 const ACTIVE = ['queued','running','needs_decision','parked'];
 const FAILED = ['failed','stale','cancelled','uncertain','interrupted','needs_decision'];
-const PAGE = 10, REFRESH_MS = 15000, HOLD_MS = 500, STALE_SECONDS = 60;
+const REFRESH_MS = 15000, HOLD_MS = 500, STALE_SECONDS = 60;
 
 /** Minutes with one decimal, counted in whole tenths (0.1 every 6 s). */
 export function minutes(seconds) {
   return (Math.floor(Math.max(0, seconds || 0) / 6) / 10).toFixed(1);
 }
 
-/** A task's summary as its card title: clamped to two lines, with "See more" to expand
- * it when it is longer. */
-function summaryText(text) {
-  const wrap = el('div', '');
-  const body = el('strong', 'broker-card-title broker-card-clamp', text);
-  const more = el('button', 'broker-card-more', 'See more'); more.type = 'button'; more.hidden = true;
-  more.onclick = e => {
-    e.stopPropagation();
-    const open = body.classList.toggle('broker-card-clamp');
-    more.textContent = open ? 'See more' : 'See less';
-  };
-  wrap.append(body, more);
-  // Measure once the card is in the page; a summary that fits shows no button.
-  requestAnimationFrame(() => { more.hidden = body.scrollHeight <= body.clientHeight + 1; });
-  return wrap;
-}
-
-/** The chip or row icon for a task row: spinner, check, error or warning. */
+/** The row icon for a task row: spinner, check, error or warning. */
 export function taskIcon(task) {
   if (task?.warning) return 'warning';
   if (FAILED.includes(task?.status)) return 'error';
@@ -176,24 +159,16 @@ export function auditAgain(rerun) {
 
 /** One task's card: its newest build (or newest job) with stages and Background, and the
  * other jobs under Advanced. `hold(job)` opens a job's menu on long-press; `pageLink` adds a
- * link to the job on the Builds page; `inline` renders it inside a
- * list row instead of as its own popup, without the title the row already shows; `audit` is
+ * link to the job on the Builds page; `audit` is
  * the auditAgain question, if its auditor gave no verdict. Returns
  * the element, a `tick` that recomputes the counters, and whether the job is still active. */
-export function renderCard(task, detail, hold = () => {}, {pageLink = false, inline = false, audit = null} = {}) {
-  const box = el('div', inline ? 'broker-card broker-card-inline' : 'sub-chip-menu broker-card wa-scroll-gutter');
-  if (!inline) box.setAttribute('role', 'dialog');
+export function renderCard(task, detail, hold = () => {}, {pageLink = false, audit = null} = {}) {
+  const box = el('div', 'broker-card');
   box.setAttribute('aria-label', 'Broker task ' + (task.name || task.task_id));
   const jobs = detail.task.jobs || [];
   const main = jobs.find(job => job.kind === 'build') || jobs[0];
   const checks = jobs.filter(job => job !== main);
   const offset = (detail.now || Date.now() / 1000) - Date.now() / 1000;
-  const head = el('div', 'broker-card-head');
-  const heading = el('div', 'broker-card-title-wrap');
-  heading.append(summaryText(task.name || task.task_id));
-  if (task.name) heading.append(el('small', 'broker-card-label', task.task_id));
-  head.append(icon(taskIcon(detail.task)), heading);
-  box.append(head);
   if (audit) box.append(audit);
   if (!main) { box.append(el('p', 'broker-note', 'No job yet.')); return {box, tick() {}}; }
   const snapshot = main.snapshot || {}, live = ACTIVE.includes(main.status);
@@ -255,15 +230,9 @@ export function renderCard(task, detail, hold = () => {}, {pageLink = false, inl
   return {box, tick, live};
 }
 
-/** Mounts the chip into the header session-tabs row and returns its session lifecycle. */
-// `host` and `onChange`: as in artifacts-chip.js, for the new chat's details popover. There a
-// task's menu floats over the list instead of replacing it.
-export function createBrokerChip({request, note = () => {}, family = () => [], host = null, onChange = () => {}}) {
-  const tabs = document.getElementById('chat-sub-header');
-  const chip = document.createElement('button');
-  chip.type = 'button'; chip.id = 'chat-broker-chip'; chip.className = 'sub-chip chip-broker';
-  chip.setAttribute('aria-haspopup', 'dialog'); chip.setAttribute('aria-expanded', 'false');
-  let sid = '', tasks = [], popup = null, epoch = 0, pending = null, plan = null, shown = 0;
+/** The list's session lifecycle. `host` and `onChange`: as in artifacts-chip.js. */
+export function createBrokerChip({request, note = () => {}, family = () => [], host, onChange = () => {}}) {
+  let sid = '', tasks = [], shown = null, epoch = 0, pending = null, plan = null;
   let loads = 0; // numbers each load of a card
   const cards = new Map(); // task_id -> timers of an open card
 
@@ -273,33 +242,9 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
   function close() {
     for (const id of [...cards.keys()]) stopCard(id);
     plan = null;
-    popup?.remove(); popup = null; chip.setAttribute('aria-expanded', 'false');
+    shown?.remove(); shown = null;
   }
-  /** Places a body-mounted popup under the chip; phone widths get a full-width panel (CSS). */
-  function show(node) {
-    if (host) { close(); popup = node; host.replaceChildren(node); draw(); return; }
-    close(); popup = node; wearLook(node, chip, 'popup'); document.body.append(node); chip.setAttribute('aria-expanded', 'true');
-    const r = chip.getBoundingClientRect();
-    node.style.top = (r.bottom + 4) + 'px';
-    if (!matchMedia('(max-width: 600px)').matches) node.style.left = Math.max(4, Math.min(r.left, innerWidth - node.offsetWidth - 8)) + 'px';
-    draw();
-    const outside = e => { if (!popup || popup.contains(e.target) || chip.contains(e.target)) return; document.removeEventListener('pointerdown', outside, true); close(); };
-    document.addEventListener('pointerdown', outside, true);
-  }
-
-
-  function renderChip() {
-    onChange();
-    tabs?.toggleAttribute('data-broker', tasks.length > 0);
-    if (!tasks.length) { chip.remove(); close(); return; }
-    const wrap = tabs?.querySelector('#chat-sub-scroll-wrap');
-    if (wrap && chip.parentNode !== wrap) wrap.append(chip);
-    const state = taskIcon(tasks[0]);
-    chip.replaceChildren(icon(state), document.createTextNode('Broker'));
-    chip.title = 'Broker: ' + (tasks[0].name || tasks[0].task_id) + ' — ' + (LABELS[tasks[0].status] || tasks[0].status || 'waiting');
-    chip.setAttribute('aria-label', chip.title);
-    draw();
-  }
+  function changed() { onChange(); if (!tasks.length) close(); }
 
   async function refresh() {
     if (!sid) return;
@@ -308,8 +253,8 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
       const lists = await Promise.all(ids.map(({id, label}) => request(path(id)).then(data => (data.tasks || []).map(task => ({...task, sid: id, spawn: label}))).catch(() => [])));
       if (turn !== epoch) return;
       tasks = lists.flat().sort((a, b) => (b.updated_at || 0) - (a.updated_at || 0));
-      renderChip();
-      if (plan && popup?.classList.contains('broker-list')) plan.update(tasks.slice(0, Math.max(shown, Math.min(tasks.length, PAGE))).map(planRow));
+      changed();
+      plan?.update(tasks.map(planRow));
     } catch (error) { note('Broker tasks unavailable: ' + error.message); }
   }
 
@@ -328,20 +273,20 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
         // Hard-to-undo actions ask once more on the same row.
         if (confirm && !armed) { armed = true; text.textContent = confirm; row.classList.add('is-danger', 'is-armed'); return; }
         row.disabled = true;
-        try { await run(); } catch (error) { note(error.message); } finally { if (host) box.parentElement?.remove(); else close(); }
+        try { await run(); } catch (error) { note(error.message); } finally { box.parentElement?.remove(); }
       };
       box.append(row);
     }
-    if (host) float(box); else show(box);
+    float(box);
   }
 
-  /** A menu over the host's list, at its top right; any press outside it closes it. The list is itself in a
+  /** A menu over the list, at its top right; any press outside it closes it. The list is itself in a
    *  popover, and only one opens at a time, so this one is the popover's surface placed here. */
   function float(menu) {
     const box = el('div', 'popover is-open'); box.dataset.overPopover = ''; box.append(menu);
     void popoverStyle();
     wearLook(box, host, 'popup');
-    document.body.append(box);
+    document.body.append(box); draw();
     const r = host.getBoundingClientRect();
     box.style.top = (r.top + 8) + 'px';
     box.style.left = Math.max(4, r.right - box.offsetWidth - 8) + 'px';
@@ -373,13 +318,6 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
     menu(items);
   }
 
-  function chipMenu() {
-    if (tasks.length === 1) return void taskMenu(tasks[0]);
-    if (!tasks.some(task => !ACTIVE.includes(task.status))) return;
-    menu([{label: 'Clear finished jobs', glyph: 'eye-off', run: async () => {
-      await Promise.all([...new Set(tasks.map(task => task.sid))].map(id => request(path(id, '/clear'), 'POST', {}))); await refresh(); }}]);
-  }
-
   /** A broker task as an expand-list row; its card is the row's lazy content. */
   const STATES = {done: 'completed', error: 'failed', warning: 'need-help', running: 'in-progress'};
   function planRow(task) {
@@ -405,7 +343,7 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
       detail = next;
       audit = detail.audit_rerun ? audit || auditAgain(again) : null;
       const keep = slot.querySelector('details')?.open;
-      const view = renderCard(task, detail, job => jobMenu(task, job, detail.can_control), {pageLink: detail.can_control, inline: true, audit});
+      const view = renderCard(task, detail, job => jobMenu(task, job, detail.can_control), {pageLink: detail.can_control, audit});
       if (keep) view.box.querySelector('details')?.setAttribute('open', '');
       slot.replaceChildren(view.box); draw();
       const timers = cards.get(id) || {}; clearInterval(timers.tick);
@@ -433,8 +371,8 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
   }
 
   function openList() {
-    const box = el('div', 'sub-chip-menu family-spawn-menu broker-list wa-scroll-gutter'); box.setAttribute('aria-label', 'Broker tasks');
-    show(box); // show() closes any earlier popup, so the list's state starts after it
+    const box = el('div', 'broker-list'); box.setAttribute('aria-label', 'Broker tasks');
+    close(); shown = box; host.replaceChildren(box);
     plan = createExpandList({
       label: 'Broker tasks',
       defaultOpen: () => tasks.length === 1,
@@ -445,26 +383,17 @@ export function createBrokerChip({request, note = () => {}, family = () => [], h
         stopCard(row.id); delete slot.dataset.loaded; delete slot.dataset.load; slot.replaceChildren();
       }
     });
-    // A host scrolls as a whole, so it lists every task at once.
-    shown = host ? tasks.length : Math.min(tasks.length, PAGE);
-    const list = plan;
     box.append(plan.element);
-    plan.update(tasks.slice(0, shown).map(planRow));
-    // Show the next ten as the list scrolls to its end.
-    box.addEventListener('scroll', () => {
-      if (shown < tasks.length && box.scrollTop + box.clientHeight >= box.scrollHeight - 24) { shown = Math.min(tasks.length, shown + PAGE); list.update(tasks.slice(0, shown).map(planRow)); }
-    });
+    plan.update(tasks.map(planRow));
   }
 
-  pressable(chip, () => { if (popup) return close(); openList(); }, chipMenu);
-
   return {
-    open(id) { close(); sid = id; tasks = []; renderChip(); void refresh(); },
+    open(id) { close(); sid = id; tasks = []; changed(); void refresh(); },
     /** Re-reads the list after a published chat item that concerns a build, or an agent
      * reply (a task begun or reserved since shows from then on). */
     published(item) { if (sid && (item?.role === 'assistant' || /build_work|:build:/.test(JSON.stringify(item)))) soon(); },
     refresh,
-    disconnect() { close(); sid = ''; tasks = []; ++epoch; clearTimeout(pending); renderChip(); },
+    disconnect() { close(); sid = ''; tasks = []; ++epoch; clearTimeout(pending); changed(); },
     /** Draws the task list into `host`. */
     panel: openList,
     /** The count a heading shows: the number of broker tasks. */

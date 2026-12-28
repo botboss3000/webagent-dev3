@@ -60,6 +60,7 @@ export async function sendQueue(jobId, action, place) {
 export function cardButton(text, key, onPress) {
   const node = document.createElement('button');
   node.type = 'button';
+  node.className = 'btn btn-sm';
   node.textContent = text;
   node.dataset.queue = key;
   node.addEventListener('click', event => { requestTouchVibration(event); onPress(); });
@@ -80,7 +81,7 @@ export function queueControls({job, line, state = {}, disabled = false, more = n
   const off = disabled || Boolean(state.busy);
   if (lead) {
     const node = cardButton(lead.label, lead.key, lead.onPress);
-    if (lead.tone) node.dataset.tone = lead.tone;
+    if (lead.tone) node.className += ' btn-danger';
     node.disabled = off;
     bar.append(node);
   }

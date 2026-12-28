@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {CONTROL_TITLES, HEADER_KEPT, LAYOUT_IDS, componentOptions, partOptions, rowsOf, tick, setRowValue, resetRow, themeOptions, parseRadius, freeValue,
   colourChoice, partTemplates, partSlice, applyTemplate, clearPart, templateOf, partIsBlank, parseSpaces, chatTemplateOf,
   asPartSources, layoutCells, layoutLayer, placeControl, removeControl, shiftControl, writeLayout} from './designer-model.js';
-import {draftEffective} from '../../../../components/appearance-rows/appearance-model.js';
+import {draftEffective} from '../../../../components/appearance/appearance-model.js';
 
 // The server sends each layer resolved: the app's Common values with that layout's on top.
 const layer = tree => ({common: tree, desktop: tree, mobile: tree, widget: tree});

@@ -1,7 +1,7 @@
 'use strict';
 // What a member level's models follow from the levels above it (levels.js draws them; the server's
 // rule is crates/modules/models/src/levels.rs).
-import {getAt} from '../../../components/appearance-rows/appearance-model.js';
+import {getAt} from '../../../components/appearance/appearance-model.js';
 
 /** The entries `level` may use after every level above it (`order`, highest first), or null for all. */
 export function levelEntries(record, order, level) {

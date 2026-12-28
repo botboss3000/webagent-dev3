@@ -2,18 +2,6 @@
    section. Cards use the shared card look (web/components/card). */
 .model-compaction-host { margin-top: 8px; }
 
-/* Compaction settings show their whole title and hint, wrapping instead of the shared
-   one-line clip, and their fields shrink to fit a phone-width row. */
-.model-compaction-card .list-title { white-space: normal; overflow-wrap: anywhere; }
-.model-compaction-card .list-hint { -webkit-line-clamp: unset; overflow: visible; }
-.model-compaction-card .list-control { flex-shrink: 1; min-width: 0; max-width: 100%; }
-.model-compaction-card .list-control > .ac-input { min-width: 0; max-width: 100%; }
-
-/* Context compaction card */
-.model-compaction-card { display: grid; gap: 10px; }
-.model-compaction-fixed { margin: 0; }
-.model-compaction-card .list-item { -webkit-tap-highlight-color: transparent; }
-
 /* A model row's Context section (detail stats), inside its opened details. */
 .model-row-compaction { display: grid; gap: 2px; margin: 10px 0 4px; }
 .model-row-compaction-title { font-size: 12px; font-weight: 650; color: var(--fg-2); }

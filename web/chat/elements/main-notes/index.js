@@ -5,35 +5,32 @@ import { openPopover } from '../../../components/popover/popover.js';
 const states=['open','waiting','blocked','scheduled','in_progress','done','cancelled'];
 /** Build text-only DOM content so note text cannot become executable markup. */
 const node=(tag,text,cls='')=>{const n=document.createElement(tag);n.className=cls;if(text!==undefined)n.textContent=text;return n;};
-/** Own the private Notes chip, body-mounted card, authenticated refresh stream and teardown boundary.
- * `host` and `onChange`: as in controls/artifacts-chip.js, for the new chat's details popover. */
+/** Own the private Notes button, its card, authenticated refresh stream and teardown boundary. In a chat
+ * the card is drawn into `host` (session/details.js) and the button stays unused; on a page the button is
+ * shown and opens the card in a popover. `onChange`: as in controls/artifacts-chip.js. */
 export function createMainNotes({request,agentId=null,EventSourceClass=EventSource,enabled=()=>true,host=null,onChange=()=>{}}) {
   const styleId='chat-element-style-main-notes';if(!document.getElementById(styleId)){const link=node('link');link.id=styleId;link.rel='stylesheet';link.href=new URL('./style.css',import.meta.url).href;document.head.append(link);}
-  // The chip joins the session-tabs row beside Spawns and Broker; its panel is a body-mounted
-  // card that reuses the shared chip-menu/broker-card skins instead of a header disclosure row.
-  const element=node('button',undefined,'sub-chip chip-notes');element.type='button';element.id='chat-main-notes-chip';element.hidden=true;
+  const element=node('button',undefined,'btn chip-notes');element.type='button';element.id='chat-main-notes-chip';element.hidden=true;
   element.setAttribute('aria-haspopup','dialog');element.setAttribute('aria-expanded','false');element.setAttribute('aria-controls','main-notes-card');
   const glyph=node('span',undefined,'chip-status');glyph.innerHTML='<i data-lucide="book-open"></i>';
   const label=node('span','Main Notes','main-notes-chip-label'),meta=node('span','','main-notes-chip-meta'),badge=node('span','','main-notes-chip-badge');badge.hidden=true;
   element.append(glyph,label,meta,badge);
-  const card=node('div',undefined,'sub-chip-menu broker-card main-notes-card wa-scroll-gutter');card.id='main-notes-card';card.tabIndex=-1;card.setAttribute('role','dialog');card.setAttribute('aria-label','Main Notes');
+  const card=node('div',undefined,'main-notes-card');card.id='main-notes-card';card.tabIndex=-1;card.setAttribute('role','dialog');card.setAttribute('aria-label','Main Notes');
   const body=node('div',undefined,'main-notes-body');const notice=node('p','','main-notes-notice');notice.setAttribute('role','status');card.append(notice,body);
   let state=null,disposed=false,epoch=0,loading=false,again=false,editing=false,writing=false,shown=false,opened=false,source=null,sourceId=null,paused=false;
   const endpoint=()=>'/models/agents/'+encodeURIComponent(agentId)+'/main-notes';
   const receipts=new Map(),abort=new AbortController();
-  /** The session-tabs row shared with Spawns and Broker; the chip lives in its scroller. */
-  const tabs=()=>document.getElementById('chat-sub-header');
   let popover=null;
   /** Dismisses the card without discarding unsaved panel content. */
   function close(){if(!opened)return;opened=false;const inside=card.contains(document.activeElement);if(popover){const shown=popover;popover=null;shown.close();}else card.remove();element.setAttribute('aria-expanded','false');if(inside)element.focus({preventScroll:true});}
   /** Shows the card in the place the chat gives it, else (on a page) in a popover beside its button. */
   function open(){if(element.hidden)return;if(host){opened=true;host.replaceChildren(card);window.lucide?.createIcons();return;}if(opened)return;opened=true;
-    card.classList.remove('sub-chip-menu');popover=openPopover({anchor:element,content:card,role:'presentation',placement:'auto',width:420,onClose:()=>{popover=null;close();}});
+    popover=openPopover({anchor:element,content:card,role:'presentation',placement:'auto',width:420,onClose:()=>{popover=null;close();}});
     card.focus({preventScroll:true});window.lucide?.createIcons();}
-  /** Applies agent, access and configured visibility; keeps the tab row visible with the chip. */
-  function sync(){const show=shown&&!!agentId&&enabled()!==false;element.hidden=!show;onChange();tabs()?.toggleAttribute('data-notes',show);
+  /** Applies agent, access and configured visibility. */
+  function sync(){const show=shown&&!!agentId&&enabled()!==false;element.hidden=!show;onChange();
     if(!show)return close();
-    const scroll=tabs()?.querySelector('#chat-sub-scroll-wrap');if(scroll&&element.parentNode!==scroll)scroll.append(element);window.lucide?.createIcons();}
+    window.lucide?.createIcons();}
   /** Bind a non-submitting action using the shared chat control style. */
   function button(text,fn){const b=node('button',text,'btn btn-sm');b.type='button';b.addEventListener('click',fn);return b;}
   /** Release the private event stream and its bound session ID. */
@@ -82,7 +79,7 @@ export function createMainNotes({request,agentId=null,EventSourceClass=EventSour
     });
   }
   document.addEventListener('v3:main-chat-changed',()=>void refresh(),{signal:abort.signal});
-  // A live chat configuration change re-evaluates configured visibility and the tab row.
+  // A live chat configuration change re-evaluates configured visibility.
   document.addEventListener('v3:chat-config-applied',()=>sync(),{signal:abort.signal});
   element.addEventListener('click',()=>{opened?close():open();});
   // Escape dismisses the card; focus returns to the chip through close().
@@ -97,5 +94,5 @@ export function createMainNotes({request,agentId=null,EventSourceClass=EventSour
   return {element,refresh,setAgent,pause,resume,
     /** Draws the notes card into `host`; the heading's count is the topic count. */
     panel:open,summary:()=>meta.textContent,shown:()=>!element.hidden,
-    destroy(){disposed=true;epoch++;abort.abort();closeStream();receipts.clear();close();painted='';body.replaceChildren();element.remove();card.remove();tabs()?.removeAttribute('data-notes');}};
+    destroy(){disposed=true;epoch++;abort.abort();closeStream();receipts.clear();close();painted='';body.replaceChildren();element.remove();card.remove();}};
 }

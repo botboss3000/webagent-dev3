@@ -9,7 +9,7 @@
 // designer shows that as rows: one row for Common and the layouts that follow it, and one row for
 // each layout (or set of layouts) with a value of its own.
 
-import {getAt, IMAGE_KEYS, isNone, isPair, setAt, specFor, TONES, layOver} from '../../../../components/appearance-rows/appearance-model.js';
+import {getAt, IMAGE_KEYS, isNone, isPair, setAt, specFor, TONES, layOver} from '../../../../components/appearance/appearance-model.js';
 import {FONT_KEYS} from '../../../../components/appearance/fonts.js';
 import {BUTTON_ICONS, MOTIONS} from '../../../../chat/widget/launcher-look.js';
 
