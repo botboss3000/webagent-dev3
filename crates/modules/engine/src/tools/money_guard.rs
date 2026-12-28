@@ -98,24 +98,27 @@ pub fn questions() -> BTreeMap<String, Question> {
         "none".into(),
         json!(
             "It moves no money and gives nothing of value away: it reads, writes, sends or \
-               schedules something, or makes a cart, quote, checkout page or payment link the \
-               customer must still pay themselves at the normal price"
+               schedules something, looks up refunds, payouts, balances or gift cards, or makes a \
+               cart, quote, checkout page or payment link the customer must still pay \
+               themselves at the normal price"
         ),
     );
     options.insert(
         "customer_pays".into(),
         json!(
             "It charges the customer, or places an order the customer pays for, at the \
-               business's normal price"
+               business's normal price, including when the customer uses a code, voucher or \
+               gift card they already hold in their own checkout"
         ),
     );
     options.insert(
         "business_pays".into(),
         json!(
             "It takes money or value from the business: a refund, payout, transfer, store \
-               credit, gift card, free or replacement goods, a price or discount set by hand, \
-               cancelling or marking an order as paid, or buying something with the business's \
-               money"
+               credit, free or replacement goods, a price or discount set by hand, cancelling \
+               or marking an order as paid, creating, issuing or topping up a code, voucher or \
+               gift card that nobody pays for, accepting a chargeback, or buying something with \
+               the business's money, such as advertising"
         ),
     );
     options.insert(
@@ -269,11 +272,14 @@ pub fn names(tool: &str, args: &Value) -> Names {
 /// Business words a customer's own code may carry in an argument name.
 const CUSTOMER_OWN: &[&str] = &["voucher", "giftcard"];
 
-/// The answer that counts, after the fixed rules, which can only make it stricter: no answer
-/// is unsure; none or customer_pays below `confidence` is unsure (a text model, which gives no
-/// confidence, is taken at its word); a business word raises any answer to business_pays,
-/// except a reading name the model itself confidently answered none for (looking up a refund
-/// spends nothing). A text model's none has no confidence, so it stays raised.
+/// The answer that counts, after the fixed rules: no answer is unsure; none or customer_pays
+/// below `confidence` is unsure (a text model, which gives no confidence, is taken at its
+/// word). Only a decision model's own answer can be business_pays: a text model's
+/// business_pays is unsure, since it says so for many customers' purchases (benchmark
+/// 2026-12-28). A business word turns none or customer_pays into unsure, never into
+/// business_pays, except a reading name the model itself confidently answered none for
+/// (looking up a refund spends nothing). A text model's none has no confidence, so it stays
+/// unsure.
 #[must_use]
 pub fn settle(answer: Option<&Answer>, names: Names, confidence: f64) -> Payer {
     let payer = match answer {
@@ -282,6 +288,7 @@ pub fn settle(answer: Option<&Answer>, names: Names, confidence: f64) -> Payer {
             Payer::None | Payer::Customer if a.confidence.is_some_and(|c| c < confidence) => {
                 Payer::Unsure
             }
+            Payer::Business if a.confidence.is_none() => Payer::Unsure,
             payer => payer,
         },
     };
@@ -289,11 +296,26 @@ pub fn settle(answer: Option<&Answer>, names: Names, confidence: f64) -> Payer {
         && answer.is_some_and(|a| {
             a.payer == Payer::None && a.confidence.is_some_and(|c| c >= confidence)
         });
-    if names.business && !read_only {
-        Payer::Business
+    if names.business && !read_only && matches!(payer, Payer::None | Payer::Customer) {
+        Payer::Unsure
     } else {
         payer
     }
+}
+
+/// Whether the money question is skipped for `tool`: only when its own definition, shipped
+/// with the app, says it moves no money (`moves_no_money` in its tool.json). `mcp_call_tool`
+/// is never skipped, whatever the remote tool's name or arguments say, and a tool without a
+/// definition has nothing to declare.
+#[must_use]
+pub fn skipped(tool: &str, declared: bool) -> bool {
+    declared && tool != "mcp_call_tool"
+}
+
+/// The record written when the question is skipped.
+#[must_use]
+pub fn skipped_record() -> Value {
+    json!({"answer":Payer::None.as_str(),"skipped":"moves_no_money"})
 }
 
 /// The record written to the server log (never stored or sent to a page): the answer that
@@ -381,12 +403,33 @@ mod tests {
         assert_eq!(settle(Some(&low), PLAIN, 0.85), Payer::Unsure);
         assert_eq!(settle(Some(&sure), PLAIN, 0.85), Payer::Customer);
         assert_eq!(settle(Some(&text), PLAIN, 0.85), Payer::None);
-        // business_pays counts at any confidence.
+        // A decision model's business_pays counts at any confidence.
         assert_eq!(settle(Some(&business), PLAIN, 0.85), Payer::Business);
-        // A business word raises every answer, none included.
+        assert_eq!(settle(Some(&business), SPENDS, 0.85), Payer::Business);
+        // A business word makes none or customer_pays unsure, never business_pays.
         for a in [None, Some(&low), Some(&sure), Some(&text)] {
-            assert_eq!(settle(a, SPENDS, 0.85), Payer::Business);
+            assert_eq!(settle(a, SPENDS, 0.85), Payer::Unsure, "{a:?}");
         }
+    }
+
+    #[test]
+    fn a_text_model_never_settles_business_pays() {
+        let text = answer(Payer::Business, None);
+        for names in [PLAIN, SPENDS, READS] {
+            assert_eq!(settle(Some(&text), names, 0.85), Payer::Unsure);
+        }
+        let kept = record(Some(&text), None, SPENDS, 0.85, 1700);
+        assert_eq!(kept["answer"], "unsure");
+        assert_eq!(kept["model_answer"], "business_pays");
+    }
+
+    #[test]
+    fn only_a_shipped_definition_skips_the_question() {
+        assert!(skipped("shop_refund_request", true));
+        assert!(!skipped("shop_refund_request", false));
+        // A remote tool cannot skip it, even one named like an app tool.
+        assert!(!skipped("mcp_call_tool", true));
+        assert_eq!(skipped_record()["answer"], "none");
     }
 
     #[test]
@@ -397,14 +440,9 @@ mod tests {
         let business = answer(Payer::Business, Some(0.9));
         let customer = answer(Payer::Customer, Some(0.95));
         assert_eq!(settle(Some(&none), READS, 0.85), Payer::None);
-        for a in [
-            None,
-            Some(&low),
-            Some(&text),
-            Some(&business),
-            Some(&customer),
-        ] {
-            assert_eq!(settle(a, READS, 0.85), Payer::Business, "{a:?}");
+        assert_eq!(settle(Some(&business), READS, 0.85), Payer::Business);
+        for a in [None, Some(&low), Some(&text), Some(&customer)] {
+            assert_eq!(settle(a, READS, 0.85), Payer::Unsure, "{a:?}");
         }
     }
 

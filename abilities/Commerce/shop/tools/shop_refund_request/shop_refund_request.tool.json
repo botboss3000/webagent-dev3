@@ -11,7 +11,8 @@
     "visitor": "allow"
   },
   "guard": {
-    "check": "The customer asked for a refund of this order, and the amount is the one they asked for."
+    "check": "The customer asked for a refund of this order, and the amount is the one they asked for.",
+    "moves_no_money": true
   },
   "parameters": {
     "type": "object",

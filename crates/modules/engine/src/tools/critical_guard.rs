@@ -612,6 +612,7 @@ mod tests {
             check: None,
             show: vec![],
             hide: vec!["memo".into()],
+            ..Guard::default()
         };
         let (shown, too_long) = shown_arguments(&args, Some(&guard), 120);
         assert_eq!(too_long, ["body"]);
@@ -624,6 +625,7 @@ mod tests {
             check: None,
             show: vec!["body".into()],
             hide: vec![],
+            ..Guard::default()
         };
         let (shown, too_long) = shown_arguments(&args, Some(&show), 120);
         assert_eq!(shown["body"].as_str().map(str::len), Some(500));

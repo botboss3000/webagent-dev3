@@ -43,6 +43,11 @@ fn money_input(
     (money::state(name, description, shown), !too_long.is_empty())
 }
 
+/// Whether `definition`'s guard addition says the tool moves no money.
+fn declares_no_money(definition: &webagent_abilities::tool_definitions::ToolDefinition) -> bool {
+    definition.guard.as_ref().is_some_and(|g| g.moves_no_money)
+}
+
 fn lane_error(error: LaneError) -> anyhow::Error {
     match error {
         LaneError::Rejected(_, message) => anyhow!(message),
@@ -105,6 +110,7 @@ fn log_money(tool: &str, record: &Value) {
         reading = record["reading"].as_bool(),
         elapsed_ms = record["elapsed_ms"].as_u64(),
         error = record["error"].as_str(),
+        skipped = record["skipped"].as_str(),
         "money question (recorded only)"
     );
 }
@@ -261,7 +267,12 @@ impl<
             &policy,
         );
         // Nothing depends on it yet, but the call waits for both answers: its time is recorded.
+        // A tool whose shipped definition moves no money is not asked about.
+        let skip_money = money::skipped(name, declares_no_money(definition));
         let timed_money = async {
+            if skip_money {
+                return (Err(anyhow!("skipped")), 0);
+            }
             let started = Instant::now();
             let answer = self.money_verdict(run, &money_state, &policy).await;
             (answer, started.elapsed().as_millis() as u64)
@@ -290,16 +301,18 @@ impl<
         record["input"] = state;
         // Recorded only, and only in the server log: the pending call reaches the person chatting
         // whole (`public_run`), and the answer would show a visitor how to word a request.
-        log_money(
-            name,
-            &money::record(
+        let money_record = if skip_money {
+            money::skipped_record()
+        } else {
+            money::record(
                 money_answer.as_ref(),
                 money_error.as_deref(),
                 money::names(name, args),
                 policy.money_confidence,
                 money_ms,
-            ),
-        );
+            )
+        };
+        log_money(name, &money_record);
         record
     }
 
@@ -315,6 +328,9 @@ impl<
     ) -> Result<Value> {
         let definition = webagent_abilities::tool_definitions::get(name)
             .ok_or_else(|| anyhow!("Unknown tool"))?;
+        if money::skipped(name, declares_no_money(definition)) {
+            return Ok(money::skipped_record());
+        }
         let agent = self.chat.agent_id(self.store.records(), sid).await?;
         let policy = Policy::live();
         let (state, too_long) = money_input(

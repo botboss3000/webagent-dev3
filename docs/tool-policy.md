@@ -433,31 +433,43 @@ asked for this action and which of their messages did
   case where the broker cannot be read, keeps the hold.
 - **Record:** the verdict, confidence, linked request and model are kept on the pending
   call (`pending.guard`) and in the ledger record (`guard`, `request_link: guard`).
-- **Whose money (recorded only, broker task shop-money-guard):** at the same moment a second,
-  separate request asks the same guard models whose money or value the call moves
+- **Whose money (recorded only, broker tasks shop-money-guard and money-answer-fix):** at the same
+  moment a second, separate request asks the same guard models whose money or value the call moves
   (`tools/money_guard.rs`, asked in `runtime/critical_guard.rs`). It is shown only the action:
   the tool, its `tool.json` description and the arguments as the guard shows them, never the
   chat. Answers: `none`, `customer_pays`, `business_pays`, `unsure` (a text model replies with the
-  one word). Fixed rules can only make it stricter: no answer, or an argument too long to show,
-  is `unsure`; `none` or `customer_pays` below `guard.money_confidence` (default 0.85) is
-  `unsure`; a word such as refund, payout, gift card or mark as paid in the tool's name, an
-  argument's name or the remote tool named in `tool` raises it to `business_pays`, except when the
-  acting name (the remote tool for `mcp_call_tool`, otherwise the tool) opens with a whole reading
-  word (get, list, search, find, read, fetch, retrieve, lookup, check) or closes with status or
-  balance and the model itself answered `none` at or above `guard.money_confidence` (a text model's
-  `none` has no confidence, so it stays raised). `voucher` and `gift card` count in an argument's
-  name only when it does not end in code or number (a customer's own code). The result is written
-  only to the server log (`money question (recorded only)`: tool, answer, the model's own answer,
-  confidence, model, the name findings, milliseconds, error; never the arguments or the chat). It
-  is kept off the pending call, which reaches the person chatting whole, and off the ledger.
+  one word). The question's options say that using a code, voucher or gift card the customer
+  already holds in their own checkout is `customer_pays`; that creating, issuing or topping one up that nobody pays for,
+  accepting a chargeback and spending on advertising are `business_pays`; and that looking up
+  refunds, payouts, balances or gift cards is `none`. Fixed rules that settle the answer: no answer,
+  or an argument too long to show, is `unsure`; `none` or `customer_pays` below
+  `guard.money_confidence` (default 0.85) is `unsure`. Only a decision model's own answer can be
+  `business_pays`: a text model (the fallback) never settles `business_pays`, its answer is
+  recorded and the call goes to the normal guard; the same when no model answers. A word such as
+  refund, payout, gift card or mark as paid in the tool's name, an argument's name or the remote
+  tool named in `tool` turns `none` or `customer_pays` into `unsure`, never into `business_pays`,
+  except when the acting name (the remote tool for `mcp_call_tool`, otherwise the tool) opens with
+  a whole reading word (get, list, search, find, read, fetch, retrieve, lookup, check) or closes
+  with status or balance and the model itself answered `none` at or above
+  `guard.money_confidence` (a text model's `none` has no confidence, so it stays `unsure`).
+  `voucher` and `gift card` count in an argument's name only when it does not end in code or
+  number (a customer's own code). A critical tool whose own `tool.json` sets `guard.moves_no_money: true` is
+  not asked; its record is `none` with `skipped`. Only a definition shipped with the app can set
+  it (today `shop_refund_request`; `shop_checkout` and `shop_order` are not critical, so the
+  question is never asked for them); `mcp_call_tool` is always asked, whatever the remote tool's
+  name or arguments say. The result is written only to the
+  server log (`money question (recorded only)`: tool, answer, the model's own answer, confidence,
+  model, the name findings, milliseconds, error, skipped; never the arguments or the chat). It is
+  kept off the pending call, which reaches the person chatting whole, and off the ledger.
   **Time:** the call waits for both answers, so while nothing depends on it yet the money question
   can add time up to its own limit (`guard.model_seconds` per model, `guard.total_seconds` in
-  all); the log line records how long it took. **Planned (not in force):** routing by this answer (customer pays:
-  the person chatting approves; business pays or unsure: the agent's owner or an operator) waits
-  for the benchmark and the user's yes. An administrator's `POST /admin/guard/probe` with
-  `question: "money"` asks it of one model, for the benchmark (`messages` is still required and may
-  be an empty list). Calls an automation's own approval
-  covers, and outside agents' calls, are not asked yet.
+  all); the log line records how long it took. **Planned (not in force):** when the person asking
+  is not the agent's owner or an operator and the settled answer is `business_pays`, the call is
+  refused before any approval card, telling the agent to pass it to staff; every other answer goes
+  to the normal guard. It waits for a retest on new cases and the user's yes (2026-12-28). An
+  administrator's `POST /admin/guard/probe` with `question: "money"` asks it of one model, for the
+  benchmark (`messages` is still required and may be an empty list). Calls an automation's own
+  approval covers, and outside agents' calls, are not asked yet.
 - **Training examples:** an approval card for a call a model judged has a checkbox "Save this
   check for training", ticked by default. Approve or Deny then sends `save_example`, and
   `tool_approval.rs` keeps what the guard was shown (rule, messages, arguments), its answer and

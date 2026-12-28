@@ -80,10 +80,13 @@ it, naming exactly its tool folders. `<tool>.tool.json` holds:
   so a critical tool takes no `retention` level or `drop_input_fields`. Only writes may set
   it. Before each call the critical tool guard checks the user asked for it. See
   [tool-policy.md](tool-policy.md) sections 7 and 8.
-- `guard` (optional, critical tools only): `{"check": "...", "show": [...], "hide": [...]}`
-  adds details the critical tool guard must match (`check`, up to 300 characters) and names
-  parameters it always sees in full (`show`) or never sees (`hide`). It can only add to
-  the guard's rule. See [tool-policy.md](tool-policy.md) section 8.
+- `guard` (optional, critical tools only): `{"check": "...", "show": [...], "hide": [...],
+  "moves_no_money": false}` adds details the critical tool guard must match (`check`, up to
+  300 characters) and names parameters it always sees in full (`show`) or never sees
+  (`hide`). It can only add to the guard's rule. `moves_no_money: true` says the tool moves no
+  money, so the whose-money question is not asked for it (recorded as `none`, skipped); only
+  definitions shipped with the app have one, and `mcp_call_tool` is always asked. See
+  [tool-policy.md](tool-policy.md) section 8.
 
 `<tool>.skill.md` is its optional guidance. The handler stays compiled Rust and lists the
 tool in its adapter's `TOOLS`. At startup every listed handler must have a valid folder

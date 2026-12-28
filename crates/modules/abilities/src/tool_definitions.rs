@@ -95,6 +95,11 @@ pub struct Guard {
     /// Parameters never shown (only their size).
     #[serde(default)]
     pub hide: Vec<String>,
+    /// The tool moves no money, so the guard's whose-money question is not asked for it. Only
+    /// this definition, shipped with the app, can say so; never a remote tool's name or
+    /// arguments (`tools::money_guard::skipped` in the engine).
+    #[serde(default)]
+    pub moves_no_money: bool,
 }
 
 #[derive(Clone, Debug, Deserialize, PartialEq)]
@@ -711,7 +716,12 @@ mod tests {
         let ok = parse(json!({"critical":true,
             "guard":{"check":"The query must be what the user asked.","show":["q"]}}))
         .unwrap();
-        assert_eq!(ok.guard.unwrap().show, ["q"]);
+        let guard = ok.guard.unwrap();
+        assert_eq!(guard.show, ["q"]);
+        assert!(!guard.moves_no_money);
+        let declared = parse(json!({"critical":true,"guard":{"moves_no_money":true}})).unwrap();
+        assert!(declared.guard.unwrap().moves_no_money);
+        assert!(parse(json!({"guard":{"moves_no_money":true}})).is_err());
         assert!(parse(json!({"critical":true,"guard":{}})).is_ok());
         for bad in [
             json!({"guard":{"show":["q"]}}),
@@ -847,7 +857,11 @@ mod tests {
     fn shipped_tool_definitions_all_load() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../abilities");
         let (all, problems) = load_all(&root);
-        assert!(problems.is_empty(), "invalid tool definitions:\n{}", problems.join("\n"));
+        assert!(
+            problems.is_empty(),
+            "invalid tool definitions:\n{}",
+            problems.join("\n")
+        );
         assert!(all.len() > 10);
     }
 
