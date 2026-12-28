@@ -115,6 +115,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   let agentFilter = supportsFilter ? null : agentId;
   let agentChoices = null;
   let choicesPromise = null;
+  let choicesVersion = 0;
   const agentList = (body) => (Array.isArray(body) ? body : body.agents || [])
     .filter((agent) => agent && typeof agent.id === 'string');
   // The roster supplies every row's stored colour, so it is loaded once for the shelf rather
@@ -122,9 +123,17 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   function loadChoices() {
     if (agentChoices) return Promise.resolve(agentChoices);
     if (!choicesPromise) {
+      const version = choicesVersion;
       choicesPromise = Promise.resolve().then(agents)
-        .then((body) => (lastRoster = agentChoices = agentList(body)))
-        .catch((error) => { choicesPromise = null; throw error; });
+        .then((body) => {
+          const list = agentList(body);
+          if (version === choicesVersion) lastRoster = agentChoices = list;
+          return list;
+        })
+        .catch((error) => {
+          if (version === choicesVersion) choicesPromise = null;
+          throw error;
+        });
     }
     return choicesPromise;
   }
@@ -190,7 +199,11 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   const onKey = (event) => { if (event.key === 'Escape') done(); };
   // The agent picker opened by New session and the heading's agent filter, while they are open.
   let agentMenu = null;
+  let agentMenuBox = null;
   let filterMenu = null;
+  let filterMenuBox = null;
+  // Listens for a changed agent roster while the shelf is open; ended by done().
+  const rosterEvents = new AbortController();
   // The phone's back press closes the shelf before it leaves the chat.
   let releaseBack = null;
   function done() {
@@ -199,10 +212,13 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const back = releaseBack;
     releaseBack = null;
     back?.();
+    rosterEvents.abort();
     agentMenu?.close();
     agentMenu = null;
+    agentMenuBox = null;
     filterMenu?.close();
     filterMenu = null;
+    filterMenuBox = null;
     clearInterval(timer);
     moreObserver.disconnect();
     document.removeEventListener('keydown', onKey);
@@ -393,30 +409,39 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     row.addEventListener('click', () => { agentMenu?.close(); void create(agent.id); });
     return row;
   };
+  const agentNote = (text) => Object.assign(document.createElement('p'), {
+    className: 'chat-shelf-agents-note', textContent: text,
+  });
+  // Draws the picker's rows from the latest roster; a refresh for an open picker keeps its place.
+  async function fillAgents(menu, popover, version, focus) {
+    let choices;
+    try {
+      choices = await loadChoices();
+    } catch (error) {
+      if (agentMenu === popover && version === choicesVersion) menu.replaceChildren(agentNote('Agents unavailable: ' + error.message));
+      return;
+    }
+    if (agentMenu !== popover || version !== choicesVersion) return;
+    if (!choices.length) {
+      menu.replaceChildren(agentNote('No agents are available to this account.'));
+      return;
+    }
+    const hadFocus = menu.contains(document.activeElement);
+    menu.replaceChildren(...choices.map(agentRow));
+    if (focus || hadFocus) menu.querySelector('button')?.focus({ preventScroll: true });
+  }
   async function openAgents() {
     // A second click on + while the agent picker is open selects the current
     // (pre-highlighted) agent and starts a new session, so two quick taps on +
     // open a session with the same agent.
-    if (agentMenu) { agentMenu.close(); agentMenu = null; void create(agentId); return; }
+    if (agentMenu) { agentMenu.close(); agentMenu = null; agentMenuBox = null; void create(agentId); return; }
     const menu = document.createElement('div');
     menu.className = 'chat-shelf-agents';
-    const note = document.createElement('p');
-    note.className = 'chat-shelf-agents-note';
-    note.textContent = 'Loading agents…';
-    menu.append(note);
-    const popover = openPopover({ anchor: fresh, content: menu, label: 'Agents', role: 'menu', placement: 'below', align: 'end', width: 280, onClose: () => { if (agentMenu === popover) agentMenu = null; } });
+    menu.append(agentNote('Loading agents…'));
+    const popover = openPopover({ anchor: fresh, content: menu, label: 'Agents', role: 'menu', placement: 'below', align: 'end', width: 280, onClose: () => { if (agentMenu === popover) { agentMenu = null; agentMenuBox = null; } } });
     agentMenu = popover;
-    let choices = [];
-    try {
-      choices = await loadChoices();
-    } catch (error) {
-      note.textContent = 'Agents unavailable: ' + error.message;
-      return;
-    }
-    if (agentMenu !== popover) return;
-    if (!choices.length) { note.textContent = 'No agents are available to this account.'; return; }
-    menu.replaceChildren(...choices.map(agentRow));
-    menu.querySelector('button')?.focus({ preventScroll: true });
+    agentMenuBox = menu;
+    await fillAgents(menu, popover, choicesVersion, true);
   }
   fresh.addEventListener('click', () => { void (agents ? openAgents() : create()); });
   if (agents) fresh.setAttribute('aria-haspopup', 'menu');
@@ -460,30 +485,54 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const name = agentChoices?.find((agent) => agent.id === agentFilter)?.name;
     filterButton.title = agentFilter === null ? 'Filter sessions by agent' : 'Filter sessions: ' + (name || agentFilter);
   }
+  async function fillFilter(menu, popover, version, focus) {
+    let choices = agentChoices;
+    if (!choices) {
+      try {
+        choices = await loadChoices();
+        agentChoices = choices;
+      } catch (error) {
+        if (filterMenu === popover && version === choicesVersion) menu.replaceChildren(agentNote('Agents unavailable: ' + error.message));
+        return;
+      }
+    }
+    if (filterMenu !== popover || version !== choicesVersion) return;
+    const hadFocus = menu.contains(document.activeElement);
+    menu.replaceChildren(filterRow(null, 'All agents'),
+      ...choices.map((agent) => filterRow(agent.id, agent.name || agent.id, agent)));
+    syncFilter();
+    if (focus || hadFocus) menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+  }
   async function openFilter() {
     if (filterMenu) { filterMenu.close(); return; }
     const menu = document.createElement('div');
     menu.className = 'chat-shelf-agents';
-    const note = document.createElement('p');
-    note.className = 'chat-shelf-agents-note';
-    note.textContent = 'Loading agents…';
-    menu.append(note);
-    const popover = openPopover({ anchor: filterButton, content: menu, label: 'Filter sessions by agent', role: 'menu', placement: 'below', align: 'start', width: 280, onClose: () => { if (filterMenu === popover) filterMenu = null; } });
+    menu.append(agentNote('Loading agents…'));
+    const popover = openPopover({ anchor: filterButton, content: menu, label: 'Filter sessions by agent', role: 'menu', placement: 'below', align: 'start', width: 280, onClose: () => { if (filterMenu === popover) { filterMenu = null; filterMenuBox = null; } } });
     filterMenu = popover;
-    if (!agentChoices) {
-      try {
-        agentChoices = await loadChoices();
-      } catch (error) {
-        note.textContent = 'Agents unavailable: ' + error.message;
-        return;
-      }
-    }
-    if (filterMenu !== popover) return;
-    menu.replaceChildren(filterRow(null, 'All agents'),
-      ...agentChoices.map((agent) => filterRow(agent.id, agent.name || agent.id, agent)));
-    syncFilter();
-    menu.querySelector('[aria-checked="true"]')?.focus({ preventScroll: true });
+    filterMenuBox = menu;
+    await fillFilter(menu, popover, choicesVersion, true);
   }
+
+  // A new or changed agent joins an open shelf's filter and New session picker at once,
+  // without a full app reload.
+  window.addEventListener('v3:agents-changed', () => {
+    if (!supportsFilter) return;
+    choicesVersion += 1;
+    const version = choicesVersion;
+    agentChoices = null;
+    choicesPromise = null;
+    void loadChoices().then(() => {
+      if (version !== choicesVersion) return;
+      syncFilter();
+      if (agentMenu && agentMenuBox) void fillAgents(agentMenuBox, agentMenu, version);
+      if (filterMenu && filterMenuBox) void fillFilter(filterMenuBox, filterMenu, version);
+    }).catch((error) => {
+      if (version !== choicesVersion) return;
+      if (agentMenu && agentMenuBox) agentMenuBox.replaceChildren(agentNote('Agents unavailable: ' + error.message));
+      if (filterMenu && filterMenuBox) filterMenuBox.replaceChildren(agentNote('Agents unavailable: ' + error.message));
+    });
+  }, { signal: rosterEvents.signal });
 
   let sessions = [];
   // Each listed agent's session menu and swipe buttons: a row follows its own agent.

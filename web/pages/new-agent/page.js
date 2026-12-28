@@ -20,9 +20,9 @@ export function render(host) {
   });
   renderCreateAgent(frame, api, {
     onCreated: (created) => {
-      window.location.hash = `#/agents/${encodeURIComponent(created.id)}/${created.assignment_required ? 'agent-models' : 'identity'}`;
-      // The sidebar lists agents from start-up, so it reads them again.
-      window.location.reload();
+      // The shell and every agent list update from this event, so the app keeps running.
+      window.dispatchEvent(new CustomEvent('v3:agents-changed', { detail: { agent: created } }));
+      window.location.hash = `#/agents/${encodeURIComponent(created.id)}/agent-models`;
     },
   });
 }

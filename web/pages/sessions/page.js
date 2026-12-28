@@ -21,10 +21,17 @@ export async function start(mount) {
   // Loaded here, not at import, so the start page's title shows before the table code arrives.
   const [{ mountSessionsPage }, me, agents] = await Promise.all([import('./mount.js'), api('/auth/me'), api('/models/agents')]);
   lockWheelAxis(mount, '#sessions-table-wrap');
+  const roster = Array.isArray(agents) ? agents : agents.agents || [];
+  // Keep the agent names and avatars of session rows current after an agent is created
+  // elsewhere, without a full app reload.
+  window.addEventListener('v3:agents-changed', async () => {
+    const next = await api('/models/agents').catch(() => null);
+    if (next) roster.splice(0, roster.length, ...(Array.isArray(next) ? next : next.agents || []));
+  });
   return mountSessionsPage(mount, {
     request: api,
     userId: me.user_id || me.user,
-    roster: Array.isArray(agents) ? agents : agents.agents || [],
+    roster,
     getSessionId: () => null,
     isCurrent: () => true,
     open: (id) => openInChat(id),

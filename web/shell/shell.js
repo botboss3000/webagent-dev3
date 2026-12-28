@@ -415,6 +415,33 @@ window.addEventListener('v3:agent-identity-changed', (event) => {
   renderNav();
 });
 
+// Rereads the roster and redraws the sidebar; a failed read keeps the roster already shown.
+async function refreshAgents() {
+  const next = await loadAgents();
+  if (state.agentsFailed) return;
+  state.agents = next;
+  renderNav();
+}
+
+// A newly created agent joins the loaded roster at once, so its page opens on the way to it,
+// then the roster is read again for the full record.
+function addCreatedAgent(created) {
+  if (!created?.id) return refreshAgents();
+  const id = String(created.id);
+  if (!state.agents.some((agent) => agent.id === id)) {
+    state.agents = [...state.agents, {
+      id, name: String(created.name ?? 'Agent'),
+      avatarColor: '', avatarImage: '', owned: true, canManage: true,
+    }];
+    state.agentsFailed = false;
+    renderNav();
+  }
+  return refreshAgents();
+}
+window.addEventListener('v3:agents-changed', (event) => {
+  void addCreatedAgent(event?.detail?.agent);
+});
+
 /* ── Router ── */
 // Renamed pages: old addresses open the new one and the address bar shows its new name.
 const RENAMED_ROUTES = { '/admin/models': '/admin/model-catalog', '/admin/host-admin': '/admin/builds' };
