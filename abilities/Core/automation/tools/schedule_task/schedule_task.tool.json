@@ -44,7 +44,8 @@
         },
         "required": [
           "kind"
-        ]
+        ],
+        "additionalProperties": false
       },
       "destination": {
         "type": "object",
@@ -62,7 +63,8 @@
         },
         "required": [
           "kind"
-        ]
+        ],
+        "additionalProperties": false
       },
       "daily_cap": {
         "type": "integer",

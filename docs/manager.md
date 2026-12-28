@@ -133,6 +133,8 @@ The words of a call or an automation are every text in its arguments, also a sin
 is not one plain word (`manager/src/written.rs`). Left out is only what cannot carry a message: ids and fixed words
 such as `kind` and `status` while they are one short ASCII word, dates, times and cron expressions in numbers, and
 time zones. A call or an automation without any other text asks no model.
+An automation's trigger, destination and event filter take only a fixed list of field names (`FILTER_FIELDS` and
+`TRIGGER_FIELDS` in the Automation package's `engine.rs`), so a made-up name cannot carry a message there.
 Events a webhook received are written by whoever holds its token, so a page of them is
 reviewed when a reviewed person's agent reads it with `get_webhook_log`; a refused page shows the events without
 their content. Names people choose are not reviewed; the agent does not get them instead: a reviewed

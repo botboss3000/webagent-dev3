@@ -44,7 +44,8 @@
         },
         "required": [
           "kind"
-        ]
+        ],
+        "additionalProperties": false
       },
       "daily_cap": {
         "type": "integer",
@@ -65,7 +66,32 @@
         ]
       },
       "filter": {
-        "type": "object"
+        "type": "object",
+        "description": "Fire only for events whose details equal all of these; leave out for every event of the source.",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "description": "The chat it happened in."
+          },
+          "webhook_id": {
+            "type": "string",
+            "description": "The webhook that received it (webhook.received only)."
+          },
+          "agent_id": {
+            "type": "string"
+          },
+          "outcome": {
+            "type": "string",
+            "description": "How the run ended, such as completed or failed."
+          },
+          "is_incomplete": {
+            "type": "boolean"
+          },
+          "is_voluntary_stop": {
+            "type": "boolean"
+          }
+        },
+        "additionalProperties": false
       },
       "critical_tools": {
         "type": "array",
@@ -105,6 +131,11 @@
       "destination"
     ],
     "additionalProperties": false
+  },
+  "hints": {
+    "arguments": {
+      "filter": "filter compares only an event's own details: session_id, webhook_id, agent_id, outcome, is_incomplete, is_voluntary_stop. It cannot look inside a message or webhook payload; put such a condition in the prompt."
+    }
   },
   "match": {
     "examples": [
