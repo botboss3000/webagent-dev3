@@ -322,7 +322,7 @@ pub(crate) async fn next(
                 call["device"] = json!(device.id);
                 call["boot"] = json!(boot);
                 app.store.put(&key, &call).await?;
-                return Ok(Json(json!({"call":offer(&call)})));
+                return Ok(Json(json!({"call":offer(&call, version.as_deref())})));
             }
         }
         if now() >= deadline {
@@ -335,11 +335,10 @@ pub(crate) async fn next(
 /// What the extension receives for one queued call: the action, the agent's site list and
 /// the hosts it must never act on. A call queued before `blocked_hosts` existed gets the app's
 /// host now; the extension adds the host it is linked to in any case.
-fn offer(call: &Value) -> Value {
-    let blocked = match &call["blocked_hosts"] {
-        Value::Array(hosts) if !hosts.is_empty() => Value::Array(hosts.clone()),
-        _ => json!(blocked_hosts()),
-    };
+fn offer(call: &Value, version: Option<&str>) -> Value {
+    // Decided for the browser that polls, not when the call was queued (`offered_blocked_hosts`).
+    let blocked =
+        rules::offered_blocked_hosts(call, version).unwrap_or_else(|| json!(blocked_hosts()));
     json!({"id":call["id"],"args":call["args"],"sites":call["sites"],
         "blocked_hosts":blocked,"blocked_sites":call["blocked_sites"],"consent":call["consent"],"session":call["session"],
         "look":call["look"],"confined":call["confined"] == true})
@@ -2133,7 +2132,10 @@ async fn browser_status(
     // The sites of the browser in use: the own browser's here, as `browser_read`
     // `allowed_sites` cannot ask the extension; the server browser's through that action.
     if in_use == choice::Browser::Own {
-        output["sites"] = agent_sites(&visibility).view(&blocked_hosts());
+        let parents_open = online
+            .iter()
+            .any(|d| rules::extension_supported(d["version"].as_str(), rules::BLOCKED_SITES_MIN));
+        output["sites"] = agent_sites(&visibility).view(&blocked_hosts(), parents_open);
     } else if in_use == choice::Browser::Server {
         output["sites"] = json!("browser_read allowed_sites lists the server browser's sites");
     }
@@ -2192,8 +2194,9 @@ async fn extension_action(
     let user = host.actor().to_owned();
     let own = agent_sites(&host.ability_controls(call.sid).await?.1);
     let sites = own.allow.clone();
-    // The app's own hosts and, for now, the agent's blocked hosts: the extension checks these
-    // at every action, so a page reached by a click on a blocked site is refused too.
+    // The never-list stored on the queued call: the app's own hosts plus the agent's blocked
+    // hosts, for extensions older than 0.14.0 (`offer` decides per browser); the extension
+    // checks it at every action, so a page reached by a click on a blocked site is refused too.
     let blocked = own.never(&blocked_hosts());
     let devices = device_list(&app.store, &user).await?;
     // The shared tools need the extension whose action messages they rely on.
@@ -2204,6 +2207,12 @@ async fn extension_action(
         .filter(new_enough)
         .any(|d| d["online"] == true && d["outdated"] != true);
     let outdated = !online && devices.iter().any(|d| d["online"] == true);
+    // A browser online that reads `blocked_sites` lets a parent of a blocked host open; an
+    // older browser that takes the call still gets the merged never-list (`offer`).
+    let parents_open = devices.iter().any(|d| {
+        d["online"] == true
+            && rules::extension_supported(d["version"].as_str(), rules::BLOCKED_SITES_MIN)
+    });
     if !online {
         // Never the server browser instead: the person sets up or opens their own.
         let output = if outdated {
@@ -2273,11 +2282,13 @@ async fn extension_action(
         );
     }
     if let Some(url) = args["url"].as_str() {
-        if let Some(refusal) = own.refusal(url) {
+        if let Some(refusal) = own.refusal(url, parents_open) {
             return Ok(json!({"status":"denied","no_effect":true,"output":refusal}));
         }
     }
-    if let Err(error) = rules::check_action(args, &sites, &blocked) {
+    // Blocked hosts (and their parents while no 0.14.0 browser is online) were refused just
+    // above with their own reason; here only the app's own hosts, so a parent opens.
+    if let Err(error) = rules::check_action(args, &sites, &blocked_hosts()) {
         return Ok(json!({"status":"denied","output":error.to_string()}));
     }
     // Everyone but the agent's owner agrees to each listed site first (D3), operators the
@@ -2318,7 +2329,7 @@ async fn extension_action(
             .put(
                 &key,
                 &json!({"id":id,"session":call.sid,"args":args,"sites":sites,"blocked_sites":own.block,
-                    "blocked_hosts":blocked,"consent":consent,"look":agent_look(app, &agent).await,
+                    "blocked_hosts":blocked,"app_hosts":blocked_hosts(),"consent":consent,"look":agent_look(app, &agent).await,
                     "pin":pin,"confined":!whole,"shared":true,"state":"pending","created":now()}),
             )
             .await?;
@@ -3097,8 +3108,8 @@ mod tests {
         // An agent that cannot be read has no look, and that is not an error.
         assert_eq!(agent_look(&app, "no-such-agent").await, Value::Null);
         // The queued look reaches the extension; a call queued without one still works.
-        assert_eq!(offer(&json!({"look":look}))["look"]["name"], "Nova");
-        assert_eq!(offer(&json!({}))["look"], Value::Null);
+        assert_eq!(offer(&json!({"look":look}), None)["look"]["name"], "Nova");
+        assert_eq!(offer(&json!({}), None)["look"], Value::Null);
     }
 
     #[tokio::test]

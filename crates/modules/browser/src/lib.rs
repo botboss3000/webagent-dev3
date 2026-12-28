@@ -299,8 +299,10 @@ pub struct OwnSites {
 
 impl OwnSites {
     /// Why `url` may not be opened in the own browser, or `None`: the block list wins over the
-    /// allow list, and an empty allow list opens nothing.
-    pub fn refusal(&self, url: &str) -> Option<String> {
+    /// allow list, and an empty allow list opens nothing. `parents_open` says the person has a
+    /// browser online that reads `blocked_sites` ([`BLOCKED_SITES_MIN`]), so a parent of a
+    /// blocked host is not closed here (an older browser that takes the call still refuses it).
+    pub fn refusal(&self, url: &str, parents_open: bool) -> Option<String> {
         let host = url::Url::parse(url)
             .ok()
             .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))?;
@@ -308,15 +310,16 @@ impl OwnSites {
             SiteStanding::Blocked => Some(format!(
                 "{url} is on this agent's blocked sites; only the agent's owner can change that in Browser Control's settings"
             )),
-            // The extension matches its never-list both ways (`never`), so a parent of a blocked
+            // An extension older than 0.14.0 matches its never-list both ways (`never`), so a parent of a blocked
             // host is closed there too: say why before it answers with a reason meant for the
             // app's own or private addresses.
+            _ if parents_open => None,
             _ => self
                 .block
                 .iter()
                 .find(|entry| entry.ends_with(&format!(".{host}")))
                 .map(|entry| format!(
-                    "{url} is closed in the person's own browser because this agent blocks {entry}, and the person's browser extension cannot yet tell a site apart from its blocked subdomains; the agent's owner can change the blocked sites in Browser Control's settings"
+                    "{url} is closed in the person's own browser because this agent blocks {entry}, and the person's browser extension is older than 0.14.0, so it cannot tell a site apart from its blocked subdomains; updating the extension opens it, or the agent's owner can change the blocked sites in Browser Control's settings"
                 )),
         }
     }
@@ -334,9 +337,9 @@ impl OwnSites {
 
     /// What `browser_status` tells the agent about the own browser's sites: the hosts it may
     /// open, the listed hosts it refuses with each reason ([`forbidden_host`] against
-    /// `app_hosts`), the blocked hosts, and the allowed hosts a blocked subdomain closes for now
-    /// ([`OwnSites::refusal`]).
-    pub fn view(&self, app_hosts: &[String]) -> Value {
+    /// `app_hosts`), the blocked hosts, and the allowed hosts a blocked subdomain closes while
+    /// no browser of the person's reads `blocked_sites` (`parents_open` false, [`OwnSites::refusal`]).
+    pub fn view(&self, app_hosts: &[String], parents_open: bool) -> Value {
         let refused: Vec<Value> = self
             .refused
             .iter()
@@ -349,9 +352,10 @@ impl OwnSites {
         let closed: Vec<Value> = self
             .allow
             .iter()
+            .filter(|_| !parents_open)
             .filter_map(|host| {
                 let entry = self.block.iter().find(|entry| entry.ends_with(&format!(".{host}")))?;
-                Some(json!({"site": host, "reason": format!("closed for now because this agent blocks {entry}; the person's browser extension cannot yet tell a site apart from its blocked subdomains")}))
+                Some(json!({"site": host, "reason": format!("closed because this agent blocks {entry} and the person's browser extension is older than 0.14.0, which cannot tell a site apart from its blocked subdomains; updating it opens this site")}))
             })
             .collect();
         json!({"allowed": self.allow, "refused": refused, "blocked": self.block, "closed": closed})
@@ -407,6 +411,51 @@ pub fn check_action(args: &Value, sites: &[String], blocked: &[String]) -> Resul
 /// The oldest extension that takes another owner's agent's calls: it sends a run id and keeps
 /// those tabs apart from the person's own agents (0.7.2).
 pub const CONFINED_MIN: (u32, u32, u32) = (0, 7, 2);
+
+/// The oldest extension that reads `blocked_sites` (a host and its subdomains, never a parent)
+/// and gives blocked sites their own reason (0.14.0).
+pub const BLOCKED_SITES_MIN: (u32, u32, u32) = (0, 14, 0);
+
+/// The never-list one queued call sends to the browser that polls for it, by that browser's
+/// `version`: an extension that reads `blocked_sites` gets only the app's hosts (`app_hosts`)
+/// in `blocked_hosts`, so a parent of a blocked site opens; an older one, one with no version,
+/// or a call queued before `app_hosts` was stored gets the merged list (`blocked_hosts`), which
+/// blocks too much rather than too little. `None` when the call stores neither.
+pub fn offered_blocked_hosts(call: &Value, version: Option<&str>) -> Option<Value> {
+    let list = |key: &str| match &call[key] {
+        Value::Array(hosts) if !hosts.is_empty() => Some(Value::Array(hosts.clone())),
+        _ => None,
+    };
+    if extension_supported(version, BLOCKED_SITES_MIN) {
+        if let Some(Value::Array(mut app)) = list("app_hosts") {
+            // An entry the extension skips in `blocked_sites` (not a plain host) stays here,
+            // so it is closed as before.
+            for entry in call["blocked_sites"].as_array().into_iter().flatten() {
+                if let Some(host) = entry.as_str().filter(|h| !plain_host(h)) {
+                    app.push(json!(host));
+                }
+            }
+            return Some(Value::Array(app));
+        }
+    }
+    list("blocked_hosts")
+}
+
+/// Whether the extension reads `host` from `blocked_sites` (guard.js `blockedSites`, 0.14.0):
+/// trimmed, lowercased and with one trailing dot removed, it must be at least two non-empty
+/// labels of a-z, 0-9 and '-'. Anything else it skips.
+fn plain_host(host: &str) -> bool {
+    let host = host.trim().to_ascii_lowercase();
+    let host = host.strip_suffix('.').unwrap_or(&host);
+    let labels: Vec<&str> = host.split('.').collect();
+    labels.len() >= 2
+        && labels.iter().all(|label| {
+            !label.is_empty()
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
 
 /// Whether a pending call may be offered to this browser run: a pinned call only to the run
 /// that opened its tab, and another owner's agent's call (`confined`) only to an extension
@@ -752,17 +801,22 @@ mod tests {
         let own = own_sites(&settings, &app);
         assert_eq!(own.allow, vec!["example.com"]);
         assert_eq!(own.block, vec!["admin.example.com"]);
-        assert!(own.refusal("https://admin.example.com/x").is_some());
-        assert!(own.refusal("https://deep.admin.example.com/").is_some());
-        // The parent goes through the same steps as a real call: refused for now, with its reason.
-        let parent = own.refusal("https://example.com/").unwrap();
+        assert!(own.refusal("https://admin.example.com/x", false).is_some());
+        assert!(own
+            .refusal("https://deep.admin.example.com/", false)
+            .is_some());
+        // With a browser online that reads `blocked_sites`, the parent opens; the blocked host does not.
+        assert_eq!(own.refusal("https://example.com/", true), None);
+        assert!(own.refusal("https://admin.example.com/x", true).is_some());
+        // The parent goes through the same steps as a real call: refused while no 0.14.0 browser is online, with its reason.
+        let parent = own.refusal("https://example.com/", false).unwrap();
         assert!(parent.contains("blocks admin.example.com"), "{parent}");
-        // The block list alone would not close it: that is how extension 0.14.0 will check.
+        // The block list alone would not close it: that is how extension 0.14.0 and newer check.
         assert_eq!(
             site_standing("example.com", &own.allow, &own.block),
             SiteStanding::Allowed
         );
-        assert_eq!(own.refusal("https://www.example.com/"), None);
+        assert_eq!(own.refusal("https://www.example.com/", false), None);
         let never = own.never(&app);
         assert!(never.contains(&"admin.example.com".to_owned()));
         assert!(never.contains(&"dev.webagent.live".to_owned()));
@@ -776,6 +830,46 @@ mod tests {
         assert!(own_sites(&json!({}), &app).allow.is_empty());
     }
 
+    /// The never-list is decided per browser that polls: one queued call reaches a 0.14.0
+    /// browser with the app's hosts only, and an older one (or one with no version, also after
+    /// the newer one went offline) with the blocked sites merged in.
+    #[test]
+    fn the_blocked_hosts_fallback_follows_the_polling_browsers_version() {
+        let call = json!({"app_hosts": ["dev.example.org"],
+            "blocked_hosts": ["dev.example.org", "admin.example.com"],
+            "blocked_sites": ["admin.example.com"]});
+        assert_eq!(
+            offered_blocked_hosts(&call, Some("0.14.0")),
+            Some(json!(["dev.example.org"]))
+        );
+        assert_eq!(
+            offered_blocked_hosts(&call, Some("0.15.2")),
+            Some(json!(["dev.example.org"]))
+        );
+        let merged = Some(json!(["dev.example.org", "admin.example.com"]));
+        assert_eq!(offered_blocked_hosts(&call, Some("0.13.9")), merged);
+        assert_eq!(offered_blocked_hosts(&call, None), merged);
+        // Queued before `app_hosts` was stored: the merged list for every version.
+        let old = json!({"blocked_hosts": ["dev.example.org", "admin.example.com"]});
+        assert_eq!(offered_blocked_hosts(&old, Some("0.14.0")), merged);
+        assert_eq!(offered_blocked_hosts(&json!({}), Some("0.14.0")), None);
+        // An entry the extension would skip in `blocked_sites` stays in `blocked_hosts`.
+        let odd = json!({"app_hosts": ["dev.example.org"],
+            "blocked_hosts": ["dev.example.org", "a.example.com", "xn--bcher-kva.example", "-x.example", "b..example", "c_d.example", "intranet"],
+            "blocked_sites": ["a.example.com", "xn--bcher-kva.example", "-x.example", "b..example", "c_d.example", "intranet"]});
+        assert_eq!(
+            offered_blocked_hosts(&odd, Some("0.14.0")),
+            Some(json!([
+                "dev.example.org",
+                "b..example",
+                "c_d.example",
+                "intranet"
+            ]))
+        );
+        assert!(plain_host(" A.Example.com. "));
+        assert!(!plain_host("a.example.com.."));
+    }
+
     #[test]
     fn browser_status_lists_the_own_browsers_sites_with_reasons() {
         let app = vec!["dev.example.org".to_owned()];
@@ -784,7 +878,13 @@ mod tests {
                 "block_sites": "www.iana.org"}),
             &app,
         );
-        let view = own.view(&app);
+        let view = own.view(&app, false);
+        assert_eq!(own.view(&app, true)["closed"], json!([]));
+        // With a 0.14.0 browser online the open of a parent passes: blocked hosts are refused
+        // by `refusal`, and the action check sees only the app's hosts.
+        let open = json!({"action": "open", "url": "https://iana.org/"});
+        assert!(check_action(&open, &own.allow, &app).is_ok());
+        assert!(check_action(&open, &own.allow, &own.never(&app)).is_err());
         assert_eq!(view["allowed"], json!(["example.com", "iana.org"]));
         assert_eq!(view["blocked"], json!(["www.iana.org"]));
         let refused = view["refused"].as_array().unwrap();

@@ -104,13 +104,15 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   for a person) open in the server browser only. The block list is checked when a page is opened and, because the
   queued call also lists the blocked hosts in `blocked_hosts`, by the extension at every later action, so a click
   onto a blocked host is refused too. `blocked_hosts` matches both ways, so a blocked subdomain also closes its parent
-  in the own browser for now. `blocked_sites` (subdomains only) is sent with each call as well. Per extension version:
+  in the own browser with an extension older than 0.14.0. `blocked_sites` (subdomains only) is sent with each call as well. Per extension version:
   below 0.14.0, `blocked_sites` is ignored, a frame from a blocked host inside an allowed page is not checked against
   the block list, and a click onto a blocked host is refused with the reason meant for the app's own address; from
-  0.14.0 (live), the extension refuses blocked hosts and frames from them with their own reason, but still also gets
-  them in `blocked_hosts`, so parents stay closed. In progress: the server sends the blocked hosts in `blocked_hosts`
-  to every version until the `offer()` release, which decides it by the version of the device that polls (one queued
-  call can reach linked browsers of different versions). Consent stays per agent and site. A switch while the action
+  0.14.0, the extension refuses blocked hosts and frames from them with their own reason. Since broker task
+  `browser-blocked-offer` the server decides `blocked_hosts` by the version of the browser that polls
+  (`rules::offered_blocked_hosts`; one queued call can reach linked browsers of different versions): 0.14.0 or newer
+  gets only the app's hosts there, so parents open; older ones keep the merged list. The server's refusal of a parent
+  before queueing (`OwnSites::refusal`) applies only while the person has no 0.14.0 browser online; an older browser
+  that then takes the call still refuses it. Consent stays per agent and site. A switch while the action
   waits for the extension withdraws it; one the extension already took reports its real result.
 - Part 2b (broker task `browser-extension-removal`): the Browser Extension ability and its `browser_extension_status`
   and `browser_extension_action` tools are removed; Browser Control is the only way to the extension. `browser_status`

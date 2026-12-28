@@ -114,9 +114,11 @@ list marked with `=` (`BLOCKED_MARK`), so every check that reads that list sees 
   blocked host gets no picture.
 - The overlay and the take-over watch still run there, as on pages off the list.
 
-In progress (lane B's `offer()` release): the server will decide the `blocked_hosts` fallback by the polling
-device's version (below 0.14.0 the blocked sites are added to `blocked_hosts`, which blocks parents too). Until it
-ships, every version gets the blocked sites in `blocked_hosts` as well as in `blocked_sites`.
+The server decides the `blocked_hosts` fallback by the version of the browser that polls (`offer`,
+`rules::offered_blocked_hosts`, since broker task `browser-blocked-offer`): 0.14.0 or newer gets only the app's hosts
+in `blocked_hosts` plus `blocked_sites`; older ones, or one with no version, get the blocked sites merged into
+`blocked_hosts`, which blocks parents too. The server's own refusal of a parent before queueing applies only while the
+person has no browser at 0.14.0 or newer online.
 
 ## Version, updates and unknown actions (0.13.0)
 

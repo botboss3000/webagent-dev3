@@ -56,7 +56,7 @@
         "type": "text",
         "default": "",
         "max_length": 4000,
-        "hint": "Hosts the agent may never open, separated by commas or new lines; each covers its subdomains. Internal and private addresses are always blocked. In the person's own browser a blocked host also closes the hosts above it (blocking admin.example.com closes example.com there) until the person's browser extension can tell them apart."
+        "hint": "Hosts the agent may never open, separated by commas or new lines; each covers its subdomains. Internal and private addresses are always blocked. In the person's own browser, with an extension older than 0.14.0, a blocked host also closes the hosts above it (blocking admin.example.com closes example.com there)."
       }
     ]
   },

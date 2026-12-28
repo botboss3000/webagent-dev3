@@ -8,7 +8,7 @@ browser_record) drive.
   the person's own browser is ready (`own_browser`: `ready`, `not_linked`, `offline`, `outdated`)
   with the next step to tell them. While the chat uses the own browser, `sites` lists its
   `allowed` hosts, the `refused` ones with each `reason` (the app's own address, private hosts),
-  the `blocked` ones and the allowed hosts a blocked subdomain `closed` for now; check it before
+  the `blocked` ones and, while the person's extension is older than 0.14.0, the allowed hosts a blocked subdomain `closed`; check it before
   opening a site there. On the server browser, `browser_read` `allowed_sites` lists them.
 - `use` with `browser` and `reason`: choose this chat's browser. Only under the `both` setting, and
   only until the person chooses it themselves in the chat; then it is refused until they pick
