@@ -1,11 +1,12 @@
 {
   "display_name": "Shop",
   "kind": "ability",
-  "description": "Sell from the agent's own shop (Shopify or WooCommerce): find products with their prices and stock, give the customer the shop's own payment link, and tell a customer the status of their own order. The customer pays on the shop's page, so the agent never moves money; prices and discounts always come from the shop, and the agent offers only the codes the owner ticked. Connect the shop below; only the agent's owner or an operator can, and the secret is never shown again.",
+  "description": "Sell from the agent's own shop (Shopify or WooCommerce): find products with their prices and stock, give the customer the shop's own payment link, tell a customer the status of their own order, and pass a signed-in customer's refund request on to the agent's staff, who make any refund in the shop itself. The customer pays on the shop's page, so the agent never moves money; prices and discounts always come from the shop, and the agent offers only the codes the owner ticked. Connect the shop below; only the agent's owner or an operator can, and the secret is never shown again.",
   "tools": [
     "shop_products",
     "shop_checkout",
-    "shop_order"
+    "shop_order",
+    "shop_refund_request"
   ],
   "icon": "shopping-cart",
   "color": "#e0af68",
@@ -14,7 +15,7 @@
   "readiness": "ready",
   "config": {},
   "migration_note": "Compiled Rust adapter over the webagent-shop module crate (docs/shop.md). The connection is stored on the agent, its secret as a separate sealed application record. Tested against a pretend shop only; not yet proven with a real shop. Replaces the former Shopify and WooCommerce placeholder abilities.",
-  "skill_summary": "Find products in the agent's own shop, give the customer the shop's payment link and tell them their order's status.",
+  "skill_summary": "Find products in the agent's own shop, give the customer the shop's payment link, tell them their order's status and pass refund requests on to staff.",
   "owner_tier": [
     "plus",
     "administrator"

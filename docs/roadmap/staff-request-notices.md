@@ -6,7 +6,7 @@ summary: Notices to an agent's owner and operators when a customer's request wai
 # Notices for requests that wait for staff
 
 Help requests from chats reach staff in the app and on their devices (`docs/push-notifications.md`, "When somebody asks
-for a person"). Refund requests and email are not built. Planned on 2026-12-26 with the shop tools: a customer asks an agent for a refund, the agent passes
+for a person"). Refund requests are built as help requests (`shop_refund_request`, [shop.md](../shop.md)); email is not built. Planned on 2026-12-26 with the shop tools: a customer asks an agent for a refund, the agent passes
 the request to staff, and the owner or an operator makes the refund in the shop itself (Shopify, WooCommerce). Refunds
 approved and made by the app are deferred: `docs/roadmap-deferred/owner-approved-refunds.md`.
 
@@ -28,7 +28,7 @@ approved and made by the app are deferred: `docs/roadmap-deferred/owner-approved
 
 ## To build
 
-1. **Refund requests** on the same path as help requests (`crates/modules/chat/host-storage/src/help_alerts.rs`).
+1. ~~**Refund requests** on the same path as help requests~~: done, broker task shop-refund.
 2. **Push:** several waiting requests grouped into one notification.
 3. **Email:** a new fixed message with the agent, the kind of request and a link. No chat text.
 

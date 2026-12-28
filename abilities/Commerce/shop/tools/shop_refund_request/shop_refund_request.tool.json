@@ -1,0 +1,44 @@
+{
+  "name": "shop_refund_request",
+  "description": "Pass a signed-in customer's refund request for their own order on to the agent's staff, who decide and make any refund in the shop itself. Checks the order is the customer's (by their verified email) and the amount against it. Never refunds anything.",
+  "effect": "write",
+  "critical": true,
+  "task": "exempt",
+  "owner_tier": ["plus", "administrator"],
+  "default_policy": {
+    "operator": "allow",
+    "member": "allow",
+    "visitor": "allow"
+  },
+  "guard": {
+    "check": "The customer asked for a refund of this order, and the amount is the one they asked for."
+  },
+  "parameters": {
+    "type": "object",
+    "properties": {
+      "order_number": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9#-]{1,30}$",
+        "description": "The order number exactly as the customer gave it, such as 1001 or #1001."
+      },
+      "amount": {
+        "type": "string",
+        "pattern": "^[0-9]{1,12}(\\.[0-9]{1,4})?$",
+        "description": "The amount the customer asks back, as a plain number such as 12.50. Never more than they asked."
+      },
+      "currency": {
+        "type": "string",
+        "pattern": "^[A-Za-z]{3}$",
+        "description": "The currency code, such as EUR, only when the customer named one."
+      },
+      "reason": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 1000,
+        "description": "The customer's reason in their own words, unchanged."
+      }
+    },
+    "required": ["order_number", "amount", "reason"],
+    "additionalProperties": false
+  }
+}

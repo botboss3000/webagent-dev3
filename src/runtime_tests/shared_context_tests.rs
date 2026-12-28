@@ -272,7 +272,7 @@ const REVIEWED: &str = "
     ebay_list_my_active_listings ebay_search_items
     etsy_create_draft_listing etsy_list_my_shop_listings etsy_me etsy_search_listings
     paypal_capture_order paypal_create_order paypal_get_order
-    shop_checkout shop_order shop_products
+    shop_checkout shop_order shop_products shop_refund_request
     square_create_payment_link square_get_inventory square_list_catalog square_search_orders
     stripe_create_checkout stripe_get_checkout_session stripe_list_products
     create_agent delegate_to_agent edit_agent_prompt get_agent list_agent_templates

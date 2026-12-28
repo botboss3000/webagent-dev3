@@ -349,6 +349,8 @@ pub(crate) async fn checkout(
 
 /// The order fields read: never an address or phone number.
 const ORDER_FIELDS: &str = "name email cancelledAt closed displayFinancialStatus \
+    totalPriceSet { presentmentMoney { amount currencyCode } } \
+    totalRefundedSet { presentmentMoney { amount currencyCode } } \
     displayFulfillmentStatus lineItems(first: 20) { nodes { name quantity } } \
     fulfillments(first: 5) { trackingInfo(first: 3) { company number url } }";
 
@@ -428,5 +430,53 @@ pub(crate) async fn order(
         },
         items,
         tracking,
+        money: shopify_money(node),
     }))
+}
+
+/// The order's total and refunded amounts in the currency the customer paid in (presentment);
+/// none when either is missing or the two differ.
+fn shopify_money(node: &Value) -> Option<crate::orders::Money> {
+    let total = &node["totalPriceSet"]["presentmentMoney"];
+    let refunded = &node["totalRefundedSet"]["presentmentMoney"];
+    let currency = total["currencyCode"].as_str()?;
+    if refunded["currencyCode"].as_str()? != currency {
+        return None;
+    }
+    crate::orders::Money::read(
+        currency,
+        total["amount"].as_str()?,
+        refunded["amount"].as_str()?,
+    )
+}
+
+#[cfg(test)]
+mod money_tests {
+    use super::shopify_money;
+    use serde_json::json;
+
+    fn node(total: (&str, &str), refunded: (&str, &str)) -> serde_json::Value {
+        json!({
+            "totalPriceSet": {"shopMoney": {"amount": "99.0", "currencyCode": "USD"},
+                "presentmentMoney": {"amount": total.0, "currencyCode": total.1}},
+            "totalRefundedSet": {"shopMoney": {"amount": "0.0", "currencyCode": "USD"},
+                "presentmentMoney": {"amount": refunded.0, "currencyCode": refunded.1}},
+        })
+    }
+
+    #[test]
+    fn the_amount_is_what_the_customer_paid_in_never_the_shops_own_currency() {
+        let money = shopify_money(&node(("25.0", "EUR"), ("5.0", "EUR"))).unwrap();
+        assert_eq!(
+            (money.currency.as_str(), money.total, money.refunded),
+            ("EUR", 2500, 500)
+        );
+        // Total and refunds in different currencies, or no presentment amounts: not checked.
+        assert!(shopify_money(&node(("25.0", "EUR"), ("5.0", "USD"))).is_none());
+        assert!(shopify_money(
+            &json!({"totalPriceSet": {"shopMoney": {"amount": "25.0", "currencyCode": "USD"}},
+            "totalRefundedSet": {"shopMoney": {"amount": "0.0", "currencyCode": "USD"}}})
+        )
+        .is_none());
+    }
 }

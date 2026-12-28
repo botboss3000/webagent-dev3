@@ -145,8 +145,9 @@ day, a request for staff until it runs out, everything else 4 hours, continued h
 Nothing for `cancelled`, a stop by the person (`stopped_by` = `user`), `module_silent` and
 `compaction_only` runs, and a `component_pause`. An approval goes to the chat's owner, who alone
 decides it, whoever asked; everything else to the requester, else the chat's owner.
-**Known limit:** nobody outside the chat is told that an approval waits. Refund requests and
-email for staff are planned: `docs/roadmap/staff-request-notices.md`.
+**Known limit:** nobody outside the chat is told that an approval waits. A refund request reaches
+staff as a request for help (below; `shop_refund_request` in [shop.md](shop.md)); email for staff
+is planned: `docs/roadmap/staff-request-notices.md`.
 
 **Usage limits.** `limit_wait` names an open limit wait (`begin_limit_wait`: where a provider
 limit's resume is scheduled and where the daily limit pauses the run; `limit_waits` counts

@@ -1,6 +1,6 @@
 ---
 status: current
-summary: The Shop ability: an agent's own Shopify or WooCommerce shop, product search, the shop's payment link and a customer's own order status; connection storage and its secret
+summary: The Shop ability: an agent's own Shopify or WooCommerce shop, product search, the shop's payment link, a customer's own order status and their refund request to staff; connection storage and its secret
 covers: crates/modules/accounts/src/email.rs, crates/modules/shop/*, crates/modules/shop/src/*, crates/modules/shop/host/*, crates/modules/shop/host/src/*, abilities/Commerce/shop/*, web/pages/agent/abilities/shop.js
 ---
 
@@ -36,8 +36,9 @@ and WooCommerce placeholder abilities (8 tools with no code). Its rules:
 | `shop_products` | `query` or `product_id`, `limit` (1–20, 10 by default) | products: id, title, currency, page link, variants (id, title, price text, in stock); the codes the owner allows offering | read |
 | `shop_checkout` | `lines` (1–20 of `variant_id`, `quantity` 1–99, each variant once), `code` | payment link, goods subtotal before any discount, the discount when the shop worked it out (WooCommerce), currency, whether the code is in the link, text to say | read: builds a link, moves no money; not critical |
 | `shop_order` | `order_number` (letters, digits, `#` and `-`, at most 30 characters), `email` (optional when signed in with it verified) | one order: number, state, payment, refund (none, partly refunded, refunded), delivery; items and tracking only for its verified owner (below) | read |
+| `shop_refund_request` | `order_number` (as `shop_order`), `amount` (a plain number), `currency` (optional), `reason` (the customer's words, at most 1,000 characters) | whether staff were asked, the order number, the amount and whether it was checked against the order, a fixed text to say | write, critical: asks staff; never refunds (below) |
 
-All three are allowed at every level by default. The ability itself starts off, like every other
+All four are allowed at every level by default. The ability itself starts off, like every other
 entry outside Core, and needs the agent's owner on Plus (or an administrator): `owner_tier`
 `plus`, `administrator`, as the other Commerce entries. Each call takes fresh run authority,
 then reads the connection: it must be on, and a Shopify secret must belong to this agent, this
@@ -50,6 +51,57 @@ that discounts, tax and shipping are shown, and may still change, on the payment
 give the link to open in a new window (chat links already open in a new window). A code "in
 the link" means only that: the payment page shows whether it applies to the order. One call,
 all its requests to the shop together, has 25 seconds.
+
+## Refund requests (`shop_refund_request`)
+
+The agent never refunds. A signed-in customer's request goes to the agent's staff, who decide
+and make any refund in the shop itself; the agent then reads the order with `shop_order` to tell
+the customer. Decided on the server (`crates/modules/shop/src/refunds.rs` and the adapter in
+`abilities/Commerce/shop/tools/shared/shop.rs`):
+
+- **Only the asker's own order.** The order's email must be the verified address of the person
+  who asked (`host.actor()`), whoever owns the chat; a typed address is not taken. A wrong number,
+  somebody else's order, an order with no email and a person with no verified address (a guest,
+  or an address not verified) all get one answer, which points to `/login`. A try is taken from
+  the same per-person record as `shop_order` before the shop is asked and given back unless the
+  order did not match, so the two tools together allow 5 failed look-ups an hour; with no
+  verified address the shop is not asked and no try is taken.
+- **The amount** is checked against the order only when the shop says it was paid (paid, partly
+  or fully refunded since) and gives its total and refunds in the currency the customer paid in
+  (Shopify `totalPriceSet` and `totalRefundedSet` as `presentmentMoney`, both in one currency;
+  WooCommerce `total`, `currency` and the sum of `refunds`): above zero, that currency (a named
+  other currency is refused), at most what is left. A partly paid order, one whose payment the
+  shop does not name, or one without clear amounts is passed on as asked and marked so, never as
+  checked. An order the shop shows as never paid (pending, authorized only, voided, expired,
+  failed, on hold) gets a fixed answer that the shop shows no payment, and one shown as fully
+  refunded that it is; neither files a request.
+- **What staff read** is one fixed text of at most 300 characters, the request's reason: "Refund
+  request: order …, amount (checked against the order, or amount asked). Customer's own words:
+  "…"". The order number and amount always come first and whole; the customer's words follow on
+  one line (line breaks, control and invisible formatting characters become spaces, double quotes
+  single ones), cut to the room left.
+- **How staff are asked:** the chat's request for help, as `request_human` asks
+  ([shared-conversations.md](shared-conversations.md), "Staff in a chat"). So the alerts in the
+  app and on devices, the one reminder after `help_reminder_hours` (24) and the end after
+  `help_open_days` (7), with its line in the chat, are that request's. Staff read the text before
+  they join; the phone notification stays "Someone in a chat asks for a person." In a private
+  chat a card first asks the chat's owner, showing the text as the reason; on "Not now" nothing
+  is sent. Nothing about the refund is approved in the chat.
+- **One request per chat.** Before asking, an open request of the chat is read: one carrying this
+  very text is this refund's (a repeat of the call) and its real state is told; any other files
+  nothing, with its own answer for a card still waiting for the chat owner (the team has not been
+  told), for the team asked with nobody in yet, and for someone already joined, each saying the
+  refund details were not added and should be written in the chat. After asking, the stored
+  request is read back, and the request counts as passed on only when it carries this text.
+- **Nothing filed** when the agent does not allow help requests or has nobody to alert, the chat
+  asked too often today, there is no working connection, the connection cannot read orders, or the
+  shop cannot be reached; each has its fixed answer.
+- **Shared chats.** Everyone in the chat sees the result. When anyone else is or was in it, the
+  result holds the order number, the amount as the asker wrote it and the fixed answer, never
+  whether the amount was checked; a too-large amount is refused without naming what is left. The
+  answers about a never-paid or fully refunded order do show that state, as `shop_order`'s short
+  status does. The text with the reason goes only to the chat's owner and staff, so in a chat the
+  asker does not own its owner reads the asker's order number and amount.
 
 ## Shopify
 
@@ -106,6 +158,9 @@ model:
   limit, look-ups stop with "Too many order look-ups…" until the hour ends. Each record carries
   its own key, and at most once an hour a look-up first removes the records whose hour ended
   (`tries::sweep`), so records left by mismatches do not pile up.
+
+Both shops are also asked for the order's total, currency and refunds, used only by refund
+requests (above) and never shown by `shop_order`.
 
 Shopify reads orders with the Admin GraphQL API (`orders(query: "name:…")`), so the owner's app
 needs the "read orders" permission too; without it the tool says so. An order's email is
@@ -190,5 +245,5 @@ not active.
 
 ## Not in this release
 
-Refund requests to staff follow in a later release. Refunds are
-made by the owner or an operator in the shop itself; the app never makes them.
+Refunds are made by the owner or an operator in the shop itself; the app never makes them
+(`docs/roadmap-deferred/owner-approved-refunds.md`). No email about a waiting request yet.

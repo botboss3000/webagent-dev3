@@ -1,5 +1,5 @@
-//! shop: find products in the agent's own shop, build the shop's payment link and tell a
-//! customer the status of their own order.
+//! shop: find products in the agent's own shop, build the shop's payment link, tell a
+//! customer the status of their own order and pass their refund request on to staff.
 //! The rules, adapters and stored connection live in `webagent-shop`; this adapter takes fresh
 //! run authority, reads the agent's connection and shapes results. Nothing here moves money:
 //! the customer pays on the shop's own page.
@@ -24,6 +24,7 @@ pub const ARGUMENT_TYPES: &[webagent_abilities::tool_arguments::ArgumentType] = 
     webagent_abilities::argument_type!("shop_products", shop::args::ProductsArgs),
     webagent_abilities::argument_type!("shop_checkout", shop::args::CheckoutArgs),
     webagent_abilities::argument_type!("shop_order", shop::args::OrderArgs),
+    webagent_abilities::argument_type!("shop_refund_request", shop::args::RefundArgs),
 ];
 
 /// Said with every answer that carries the shop's own text.
@@ -257,6 +258,132 @@ async fn execute_body(
                 Err(problem) => failed(&problem),
             })
         }
+        shop::args::TOOL_REFUND => {
+            let request: shop::args::RefundArgs =
+                match webagent_abilities::tool_arguments::read(name, args) {
+                    Ok(request) => request,
+                    Err(error) => return Ok(refused(&error.to_string())),
+                };
+            refund_request(host, call, &agent, &shop_to_call, request, &cancel).await
+        }
         _ => bail!("Unknown shop tool"),
     }
+}
+
+fn not_sent(text: &str) -> Value {
+    json!({"status":"denied","no_effect":true,"output":text})
+}
+
+/// The chat's open request for the team, read in the chat owner's store, with whether it
+/// carries `text` (this refund's own).
+async fn open_request(
+    owner: &webagent_host_core::StoreCore,
+    sid: &str,
+    text: &str,
+) -> Result<Option<(shop::refunds::Open, bool)>> {
+    use webagent_chat::help::{HelpRequest, HelpStatus};
+    let stored = owner.get(&format!("shared_help:{sid}")).await?;
+    let Some(help) = stored.as_ref().and_then(HelpRequest::read) else {
+        return Ok(None);
+    };
+    let open = match help.status {
+        HelpStatus::Asking => shop::refunds::Open::Asking,
+        HelpStatus::Pending => shop::refunds::Open::Pending,
+        HelpStatus::Taken => shop::refunds::Open::Taken,
+        _ => return Ok(None),
+    };
+    Ok(Some((open, help.reason.as_deref() == Some(text))))
+}
+
+/// `shop_refund_request`: check the order is the asker's own and the amount fits it, then ask
+/// the agent's staff through the chat's request for help (docs/shop.md "Refund requests").
+async fn refund_request(
+    host: &dyn NativeHost,
+    call: Call<'_>,
+    agent: &str,
+    shop_to_call: &shop::Shop,
+    request: shop::args::RefundArgs,
+    cancel: &CancellationToken,
+) -> Result<Value> {
+    use shop::refunds;
+    let Some(number) = shop::orders::number(&request.order_number) else {
+        return Ok(refused(
+            "order_number must be the order's number, such as 1001.",
+        ));
+    };
+    if refunds::one_line(&request.reason).is_empty() {
+        return Ok(refused(
+            "reason must hold the customer's reason in their own words.",
+        ));
+    }
+    // Without staff to reach nothing is looked up.
+    if !host.shared_chat_policy(agent).await?.help {
+        return Ok(not_sent(refunds::UNREACHABLE));
+    }
+    // The person who asked, never the chat's owner: only their own verified address counts.
+    let person = host.actor().to_owned();
+    let Some(verified) = host.store().verified_email(&person).await? else {
+        return Ok(not_sent(refunds::NOT_YOURS));
+    };
+    // Counted with shop_order's own record, so this is no second way to guess orders.
+    let keys = shop::orders::tries::keys(agent, &person, None);
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    if !shop::orders::tries::take(host.store(), &keys, now).await? {
+        return Ok(not_sent(shop::orders::TOO_MANY));
+    }
+    let transport = shop::Web;
+    let found = within(
+        refunds::own_order(&transport, shop_to_call, &number, &verified),
+        cancel,
+    )
+    .await;
+    if !matches!(found, Ok(Ok(refunds::Own::NotYours))) {
+        shop::orders::tries::give_back(host.store(), &keys, now).await?;
+    }
+    let order = match found? {
+        Ok(refunds::Own::Mine(order)) => order,
+        Ok(_) => return Ok(not_sent(refunds::NOT_YOURS)),
+        Err(shop::Problem::Permission(_)) => return Ok(not_sent(refunds::NO_ORDERS)),
+        Err(_) => return Ok(not_sent(refunds::SHOP_DOWN)),
+    };
+    // Everyone in a chat sees the result: with others there, nothing about what is left.
+    let shared = !alone_in_chat(host, call.sid).await;
+    let amount = match refunds::amount(&order, &request.amount, request.currency.as_deref(), shared)
+    {
+        Ok(amount) => amount,
+        Err(refunds::NoRequest::AllRefunded) => return Ok(not_sent(refunds::ALL_DONE)),
+        Err(refunds::NoRequest::NotPaid) => return Ok(not_sent(refunds::NOT_PAID)),
+        Err(refunds::NoRequest::Amount(text)) => return Ok(refused(&text)),
+    };
+    let text = refunds::staff_text(&order.number, &amount, &request.reason);
+    let owner = host.shared_chat_owner(call.sid, &person).await?;
+    let owner = host.user_store(&owner).await?;
+    // One request at a time per chat. An open one with this very text is this refund's (a
+    // repeat of the call); any other is never given the refund silently.
+    let (outcome, say) = match open_request(&owner, call.sid, &text).await? {
+        Some((open, mine)) => (String::new(), refunds::say_open(open, mine)),
+        None => {
+            let asked = host
+                .shared_help_request(&owner, call, &person, &text)
+                .await?;
+            let outcome = asked["outcome"].as_str().unwrap_or_default().to_owned();
+            // Success only from the stored record carrying this text, never from the outcome.
+            let stored = open_request(&owner, call.sid, &text).await?;
+            let say = refunds::say_after(&outcome, stored);
+            (outcome, say)
+        }
+    };
+    let sent = refunds::sent(say);
+    let status = if sent { "success" } else { "denied" };
+    // The amount as the asker wrote it in a shared chat; its check only when alone.
+    let mut output = json!({"outcome": outcome, "order": order.number, "say": say, "note": DATA});
+    if shared {
+        output["amount"] = json!(request.amount.trim());
+    } else {
+        output["amount"] = json!(amount.written());
+        output["amount_checked"] = json!(matches!(amount, refunds::Amount::Checked { .. }));
+    }
+    Ok(json!({"status": status, "no_effect": !sent, "output": output}))
 }

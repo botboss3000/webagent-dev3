@@ -251,7 +251,7 @@ const NO_REST: &str = "The shop's WooCommerce REST API did not answer at /wp-jso
 /// inside keyed objects, so `line_items.name` would leave the list empty. Only each item's name
 /// and quantity are read; WooCommerce itself puts no address or phone in a line item (a plugin's
 /// meta_data may hold customer text, which is never read).
-const ORDER_FIELDS: &str = "id,number,status,billing.email,line_items,refunds";
+const ORDER_FIELDS: &str = "id,number,status,currency,total,billing.email,line_items,refunds";
 
 /// Order `number` (digits) through the REST API with the owner's read-only key, or `None`.
 pub(crate) async fn order(
@@ -348,5 +348,24 @@ pub(crate) async fn order(
         items,
         // WooCommerce itself keeps no tracking numbers.
         tracking: Vec::new(),
+        money: woo_money(&node),
     }))
+}
+
+/// The order's total and the sum of its refunds (WooCommerce writes each refund as a negative
+/// total, such as "-5.00").
+fn woo_money(node: &Value) -> Option<crate::orders::Money> {
+    let currency = node["currency"].as_str()?;
+    let places = crate::money::places(currency);
+    let mut refunded: u64 = 0;
+    for refund in node["refunds"].as_array()? {
+        let text = refund["total"].as_str()?.trim();
+        let units = crate::money::parse(text.strip_prefix('-').unwrap_or(text), places)?;
+        refunded = refunded.checked_add(units)?;
+    }
+    crate::orders::Money::read(
+        currency,
+        node["total"].as_str()?,
+        &crate::money::format(refunded, places),
+    )
 }

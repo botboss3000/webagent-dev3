@@ -148,6 +148,7 @@ Request help" (agent, Identity, Shared conversations; off by default) is on and 
 | The chat's owner | staff are alerted | the button says that asking also lets the team in; then they are alerted |
 | A joined person | staff are alerted | no: "Only (owner) can let the team into this chat." |
 | The agent (`request_human`) | staff are alerted | a card asks the chat's owner first, "Ask for help" or "Not now"; nobody is alerted before the yes |
+| The agent passing on a refund request (`shop_refund_request`, [shop.md](shop.md)) | as `request_human`: the request's reason is the refund's fixed text | as `request_human`; the card shows that text as the reason |
 
 A chat has one request at a time; asking while one is open gives that one back. Its states (`crates/modules/chat/src/help.rs`):
 

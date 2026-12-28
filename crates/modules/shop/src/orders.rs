@@ -61,6 +61,41 @@ pub struct Raw {
     pub delivery: String,
     pub items: Vec<Item>,
     pub tracking: Vec<Tracking>,
+    /// The order's total and what was refunded so far, when the shop gave both plainly.
+    pub money: Option<Money>,
+}
+
+/// An order's money, in whole smallest units of its currency (`crate::money`).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct Money {
+    pub currency: String,
+    pub total: u64,
+    pub refunded: u64,
+}
+
+impl Money {
+    /// `total` and `refunded` as the shop wrote them, in `currency`; `None` when anything is
+    /// unclear, so nothing is presented as checked against a guess.
+    #[must_use]
+    pub fn read(currency: &str, total: &str, refunded: &str) -> Option<Self> {
+        if !crate::money::valid_currency(currency) {
+            return None;
+        }
+        let places = crate::money::places(currency);
+        let total = crate::money::parse(total.trim(), places)?;
+        let refunded = crate::money::parse(refunded.trim(), places)?;
+        (refunded <= total).then(|| Self {
+            currency: currency.to_owned(),
+            total,
+            refunded,
+        })
+    }
+
+    /// What can still be refunded.
+    #[must_use]
+    pub fn left(&self) -> u64 {
+        self.total - self.refunded
+    }
 }
 
 /// What a customer is shown.
@@ -188,11 +223,24 @@ pub async fn order(
     asked: Option<&str>,
     verified: Option<&str>,
 ) -> Result<Found, Problem> {
-    let raw = match shop.kind {
-        Kind::Shopify => crate::shopify::order(transport, shop, number).await?,
-        Kind::Woocommerce => crate::woo::order(transport, shop, number).await?,
-    };
+    let raw = raw(transport, shop, number).await?;
     Ok(raw.map_or(Found::NoMatch, |raw| shown(raw, number, asked, verified)))
+}
+
+/// Order `number` (already checked by [`number`]) as the shop has it, before anyone is shown
+/// anything; `None` when the shop has no such order.
+///
+/// # Errors
+/// The shop's problems.
+pub async fn raw(
+    transport: &dyn Transport,
+    shop: &Shop,
+    number: &str,
+) -> Result<Option<Raw>, Problem> {
+    match shop.kind {
+        Kind::Shopify => crate::shopify::order(transport, shop, number).await,
+        Kind::Woocommerce => crate::woo::order(transport, shop, number).await,
+    }
 }
 
 /// Text from the shop, bounded, as a status word.
@@ -349,6 +397,7 @@ mod tests {
                 number: "X1".into(),
                 link: None,
             }],
+            money: None,
         }
     }
 

@@ -68,7 +68,18 @@ pub const ORDERS: &[(&str, &str, &str, &str)] = &[
     ("ACME2002-EU", "", "cat@example.com", "PAID"),
     // The shop gave no email for this order.
     ("#3003", "3003", "", "PAID"),
+    ("#4004", "4004", "ann@example.com", "REFUNDED"),
+    ("#5005", "5005", "ann@example.com", "PENDING"),
 ];
+
+/// Every pretend order costs 25.00 EUR; refunded so far by its status.
+fn refunded(status: &str) -> &'static str {
+    match status {
+        "REFUNDED" => "25.00",
+        "PARTIALLY_REFUNDED" => "5.00",
+        _ => "0.0",
+    }
+}
 
 impl Pretend {
     pub(crate) fn new(kind: Kind) -> Self {
@@ -178,6 +189,11 @@ impl Pretend {
                     "email": if self.unapproved_email || email.is_empty() { Value::Null } else { json!(email) },
                     "cancelledAt": null, "closed": false,
                     "displayFinancialStatus": refund, "displayFulfillmentStatus": "FULFILLED",
+                    // The shop keeps its books in USD; the customer paid in EUR.
+                    "totalPriceSet": {"shopMoney": {"amount": "27.0", "currencyCode": "USD"},
+                        "presentmentMoney": {"amount": "25.0", "currencyCode": "EUR"}},
+                    "totalRefundedSet": {"shopMoney": {"amount": "1.0", "currencyCode": "USD"},
+                        "presentmentMoney": {"amount": refunded(refund), "currencyCode": "EUR"}},
                     "shippingAddress": {"address1": "1 Secret Street"}, "phone": "+15550100",
                     "lineItems": {"nodes": [{"name": "Blue mug", "quantity": 2}]},
                     "fulfillments": [{"trackingInfo": [{"company": "Post", "number": "TRACK1",
@@ -317,10 +333,11 @@ impl Pretend {
                     request,
                     json!({
                         "id": number.parse::<u64>().unwrap(), "number": number,
-                        "status": if *refund == "PARTIALLY_REFUNDED" { "completed" } else { "processing" },
+                        "status": match *refund { "PARTIALLY_REFUNDED" => "completed", "REFUNDED" => "refunded", "PENDING" => "pending", _ => "processing" },
+                        "currency": "EUR", "total": "25.00",
                         "billing": {"email": email, "address_1": "1 Secret Street", "phone": "+15550100"},
                         "line_items": [{"name": "Blue mug", "quantity": 2}],
-                        "refunds": if *refund == "PARTIALLY_REFUNDED" { json!([{"total": "-5.00"}]) } else { json!([]) },
+                        "refunds": match *refund { "PARTIALLY_REFUNDED" => json!([{"total": "-5.00"}]), "REFUNDED" => json!([{"total": "-25.00"}]), _ => json!([]) },
                     }),
                 ),
             ),

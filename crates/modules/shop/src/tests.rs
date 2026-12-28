@@ -549,3 +549,105 @@ async fn shop_side_order_problems_are_the_owners_not_a_failed_try() {
     .unwrap_err();
     assert!(problem.to_string().contains("permalinks"), "{problem}");
 }
+
+#[tokio::test]
+async fn both_shops_give_a_refund_request_only_the_askers_own_order_and_its_money() {
+    use crate::refunds::{amount, own_order, NoRequest, Own};
+    for kind in KINDS {
+        let pretend = Pretend::new(kind);
+        let shop = shop(kind, "right");
+        let Own::Mine(order) = own_order(&pretend, &shop, "1001", "ann@example.com")
+            .await
+            .unwrap()
+        else {
+            panic!("{kind:?}: ann's own order");
+        };
+        let money = order
+            .money
+            .clone()
+            .expect("both shops give the total and refunds");
+        assert_eq!(
+            (money.currency.as_str(), money.total, money.refunded),
+            ("EUR", 2500, 0),
+            "{kind:?}"
+        );
+        assert!(amount(&order, "25", None, false).is_ok());
+        assert!(matches!(
+            amount(&order, "25.01", None, false),
+            Err(NoRequest::Amount(_))
+        ));
+        // Somebody else's order, a wrong number and no verified address: one answer.
+        for (number, verified) in [
+            ("10011", "ann@example.com"),
+            ("9999", "ann@example.com"),
+            ("1001", ""),
+        ] {
+            assert!(
+                matches!(
+                    own_order(&pretend, &shop, number, verified).await.unwrap(),
+                    Own::NotYours
+                ),
+                "{kind:?} {number} {verified}"
+            );
+        }
+        let Own::Mine(partly) = own_order(&pretend, &shop, "10011", "bob@example.com")
+            .await
+            .unwrap()
+        else {
+            panic!("{kind:?}: bob's own order");
+        };
+        assert_eq!(
+            partly.money.as_ref().map(crate::orders::Money::left),
+            Some(2000),
+            "{kind:?}"
+        );
+        let Own::Mine(all) = own_order(&pretend, &shop, "4004", "ann@example.com")
+            .await
+            .unwrap()
+        else {
+            panic!("{kind:?}: the refunded order");
+        };
+        assert_eq!(
+            amount(&all, "1", None, false),
+            Err(NoRequest::AllRefunded),
+            "{kind:?}"
+        );
+        assert!(matches!(
+            own_order(&pretend, &shop, "3003", "ann@example.com")
+                .await
+                .unwrap(),
+            Own::NoEmail
+        ));
+        let Own::Mine(unpaid) = own_order(&pretend, &shop, "5005", "ann@example.com")
+            .await
+            .unwrap()
+        else {
+            panic!("{kind:?}: the unpaid order");
+        };
+        assert_eq!(
+            amount(&unpaid, "1", None, false),
+            Err(NoRequest::NotPaid),
+            "{kind:?}"
+        );
+    }
+    // WooCommerce is asked for the money fields, still never an address or phone.
+    let pretend = Pretend::new(Kind::Woocommerce);
+    own_order(
+        &pretend,
+        &shop(Kind::Woocommerce, "right"),
+        "1001",
+        "ann@example.com",
+    )
+    .await
+    .unwrap();
+    let request = pretend.seen.lock().unwrap().last().unwrap().clone();
+    let fields = request
+        .url
+        .query_pairs()
+        .find(|(k, _)| k == "_fields")
+        .unwrap()
+        .1
+        .into_owned();
+    assert!(fields.contains("total") && fields.contains("currency"));
+    assert!(!fields.contains("address") && !fields.contains("phone"));
+}
