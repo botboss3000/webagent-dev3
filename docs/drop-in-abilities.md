@@ -86,7 +86,7 @@ it, naming exactly its tool folders. `<tool>.tool.json` holds:
   (`hide`). It can only add to the guard's rule. `moves_no_money: true` says the tool moves no
   money, so the whose-money question is not asked for it (recorded as `none`, skipped); only
   definitions shipped with the app have one, and `mcp_call_tool` is always asked. See
-  [tool-policy.md](tool-policy.md) section 8.
+  [critical-tool-guard.md](critical-tool-guard.md).
 
 `<tool>.skill.md` is its optional guidance. The handler stays compiled Rust and lists the
 tool in its adapter's `TOOLS`. At startup every listed handler must have a valid folder

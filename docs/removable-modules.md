@@ -66,7 +66,7 @@ finished runs below recovers with its next change:
 - Package UI assets are authenticated fixed local files.
 - Automation tools use the normal model capability and approval path. Critical tools an
   automation needs are approved once, on the card of the call that sets it up
-  ([tool-policy.md](tool-policy.md) section 8, "Tools approved at setup").
+  ([critical-tool-guard.md](critical-tool-guard.md), "Tools approved at setup").
 - An automation call the package refuses returns `rejected` with `no_effect: true` and its
   reason: nothing was stored, so the agent can correct the call.
 

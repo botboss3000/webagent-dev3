@@ -119,8 +119,8 @@ sends nothing. `landing.js` loads `guard-cards.js` and `guard-cards.css` the fir
 colours the card reads, light and dark. A demo keeps one open card per item: asking again replaces an
 unanswered card, and a card whose item was settled meanwhile (`when` on the step) says nothing is waiting. Cards show in:
 
-- **Did they ask for this?** (`#guard`, after Safety): the critical tool guard (docs/tool-policy.md,
-  section 8) in three cases. A clear request goes ahead with no card; an unsure one and an email asking for a
+- **Did they ask for this?** (`#guard`, after Safety): the critical tool guard
+  (docs/critical-tool-guard.md) in three cases. A clear request goes ahead with no card; an unsure one and an email asking for a
   payment wait on a "Did you ask for this?" card with the guard's line and "Save this check for training",
   which only this section shows. The guard reads only what the person typed.
 - **Local shop:** selling as the Shop ability does it (docs/shop.md): stock, the shop's own payment link

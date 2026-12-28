@@ -178,7 +178,7 @@ setting keeps applying whatever the toggle says.
 | `turn_end_nudges` | `2` | all | Reminders per turn before it may end with work left; `0` turns the check off |
 | `steps_after_calls` | `3` | all | Tool calls of work after which an open section with no steps counts as undocumented; `0` never |
 | `doc_closeout` | on | all | Docs opened or changed join the closeout step |
-| `critical_guard` | `enforce` | all | The critical tool guard (`docs/tool-policy.md`) |
+| `critical_guard` | `enforce` | all | The critical tool guard (`docs/critical-tool-guard.md`) |
 
 Settings marked `admin_only` in the manifest are left out of the Abilities page for anyone
 without administrator access, and a save by anyone else keeps their stored values.
