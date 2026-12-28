@@ -232,8 +232,6 @@ button, input, select, textarea {font:inherit}
 #agent-models-page {padding:16px}
 #agent-models-page h2 {font-size:20px;margin:0 0 18px}
 #agent-models-page a {color:var(--accent)}
-#abilities-page {padding:5px}
-#abilities-page .v3-abilities-page {max-width:750px;margin:0 auto}
 #abilities-page .v3-ability-tools {overflow:visible}
 #abilities-page .v3-ability-note {margin:10px 8px;color:var(--fg-3);font-size:12px}
 #abilities-page .v3-ability-status {min-height:20px;color:var(--warning)}

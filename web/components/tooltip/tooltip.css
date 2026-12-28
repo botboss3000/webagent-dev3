@@ -36,7 +36,7 @@
    it next to the clicked "?" badge. */
 .ac-tip-pop {
   position: fixed;
-  z-index: 9999;
+  z-index: 10065;   /* over an open popover (10060) */
   max-width: 300px;
   /* JS caps max-height to the room above/below the badge, so a tall image bubble
      scrolls inside itself instead of running off the top/bottom of the screen. */
@@ -49,6 +49,7 @@
   color: var(--fg-2);
   font-size: 12px;
   line-height: 1.5;
+  overflow-wrap: anywhere;   /* a path or an address as a hover text */
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.28);
   pointer-events: none;          /* purely informational — clicks pass through */
   opacity: 0;
@@ -57,6 +58,8 @@
 }
 .ac-tip-pop.show { opacity: 1; transform: translateY(0); }
 .ac-tip-pop[hidden] { display: none; }
+/* In the browser's top layer, over a menu that is there; JS sets left and top as always. */
+.ac-tip-pop[popover] { inset: auto; margin: 0; }
 /* Rich help bubble — carries a paragraph, an optional (project-ID-driven) link,
    and screenshot thumbnails, not just one line of text. Made clickable (the plain
    bubble is pointer-events:none) so the link inside can be followed. */
@@ -78,7 +81,7 @@
 .ac-tip-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 10000;
+  z-index: 10066;
   display: flex;
   align-items: center;
   justify-content: center;

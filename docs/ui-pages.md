@@ -24,6 +24,16 @@ these: the shell shows `web/pages/join/join.js` before it starts
 ([shared-conversations.md](shared-conversations.md)). A new page needs its route there and its
 link in the sidebar.
 
+## Layout
+
+The shell lays every page out as one centred column: at most `--page-max` wide (`web/shell/tokens.css`),
+with the same space on both sides, the scrollbar's room included (`web/shell/shell.css`, Page
+spacing). A page writes no width, side padding or centring of its own. It opts out in its `meta`:
+`wide: true` lifts the width and keeps the space, `fullBleed: true` runs edge to edge. Use them only
+for a page that needs the room, such as a wide table or a board.
+
+A hover text is a plain `title`; the shell shows every one in the shared tooltip.
+
 ## Administrator pages
 
 Everything under `web/admin/` is served only to a signed-in administrator's own browser sign-in;

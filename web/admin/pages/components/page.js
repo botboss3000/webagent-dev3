@@ -12,7 +12,7 @@ import { components, chatComponents } from '../../../components/components.js';
 import { mountComponentCards, mountChatControlCards, mountChatPanelCards, mountConnectCard } from '../../gallery/gallery.js';
 import { surfaceStylesCard } from '../../gallery/surface-styles.js';
 
-export const meta = { title: 'Components', note: 'Live specimens of every component in the inventory' };
+export const meta = { title: 'Components', note: 'Live specimens of every component in the inventory', wide: true };
 
 const inGroup = (group) => components.filter((component) => component.group === group).length;
 

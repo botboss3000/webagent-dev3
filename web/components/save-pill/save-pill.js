@@ -127,6 +127,11 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
       if (content.contains(document.activeElement)) button.focus({preventScroll: true});
       button.setAttribute('aria-expanded', 'false'); el.removeAttribute('aria-expanded');
       open = null; disarm(); roomFor();
+      // News that came while the level picker was open waits for the press that chose a level,
+      // then shows its list instead of taking the place of the picker and swallowing the press.
+      if (button === levelButton && !gone) setTimeout(() => {
+        if (!gone && !open && result.textContent && changes.length) showDetails();
+      }, 0);
     }});
     el.removeAttribute('aria-expanded'); button.setAttribute('aria-expanded', 'true');
     open = {button, popover}; roomFor();
@@ -134,7 +139,7 @@ export function mountSavePill(host, {onSave, onReset, leavePrompt = 'This page h
   }
   // The round chat button stands above what is open, so it covers none of it.
   const roomFor = () => keepRoom(el, open ? open.popover.element.offsetHeight + el.offsetHeight + 28 : 0);
-  const showDetails = () => { if (open?.button !== more) toggle(more, details, {label: 'Unsaved changes', width: 360, align: 'end'}); };
+  const showDetails = () => { if (!open) toggle(more, details, {label: 'Unsaved changes', width: 360, align: 'end'}); };
 
   function openLevels() {
     const menu = make('div', 'popover-menu save-pill-levels');

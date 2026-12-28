@@ -1,5 +1,7 @@
 'use strict';
-// Ported from v2 agent-ability-table.js skill row and expansion lifecycle.
+// The one row everything inside an ability is built from: the ability list's own (icon tile, name over
+// one line of text, figure, control), for its tools, skills, settings and connections alike. The list
+// holding them has the class `ab-rows`; its look is in ability-table.css.
 import { buildConfigRow, buildStateFlag } from './ability-row-controls/ability-row-controls.js';
 import { createRichTextEditor } from '../../../components/rich-text-editor/rich-text-editor.js';
 // Inline (lucide sticky-note and wrench): ability pages are built after the page's one icon pass.
@@ -7,36 +9,72 @@ const svg = paths => '<svg width="16" height="16" viewBox="0 0 24 24" fill="none
 export const NOTE_ICON = svg('<path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/>');
 export const WRENCH_ICON = svg('<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>');
 
-// Skill, tool and prompt rows open the same way: a click anywhere but the row's control
-// unclamps its description and opens a band under it holding what `load` returns (the
-// skill text, then a tool's parameters). One row per list is open at a time.
-export function makeRowExpandable(row, { icon, load }) {
-  if (icon) {
-    const iconEl = document.createElement('span');
-    iconEl.className = 'list-icon ab-row-icon';
-    iconEl.setAttribute('aria-hidden', 'true');
-    if (icon instanceof Node) iconEl.append(icon); else iconEl.innerHTML = icon;
-    row.prepend(iconEl);
+export const SETTING_ICON = svg('<path d="M21 4h-7"/><path d="M10 4H3"/><path d="M21 12h-9"/><path d="M8 12H3"/><path d="M21 20h-5"/><path d="M12 20H3"/><path d="M14 2v4"/><path d="M8 10v4"/><path d="M16 18v4"/>');
+export const KEY_ICON = svg('<path d="m15.5 7.5 2.3 2.3a1 1 0 0 0 1.4 0l2.1-2.1a1 1 0 0 0 0-1.4L19 4"/><path d="m21 2-9.6 9.6"/><circle cx="7.5" cy="15.5" r="5.5"/>');
+export const GLOBE_ICON = svg('<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>');
+export const PLUG_ICON = svg('<path d="M12 22v-5"/><path d="M9 8V2"/><path d="M15 8V2"/><path d="M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/>');
+export const BRANCH_ICON = svg('<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>');
+export const INFO_ICON = svg('<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>');
+export const CHAT_ICON = svg('<path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>');
+
+/** The row's icon, in the ability list's own tile (web/components/subpage-list). */
+export function addTile(row, icon) {
+  const tile = document.createElement('span');
+  tile.className = 'list-tile spl-tile ab-row-icon';
+  tile.setAttribute('aria-hidden', 'true');
+  if (icon instanceof Node) tile.append(icon); else tile.innerHTML = icon;
+  row.prepend(tile);
+  return row;
+}
+
+/** A row with an icon, a name, one line of text and, at the right, `control`. */
+export function listRow({ icon, name, desc = '', control = null }) {
+  return addTile(buildConfigRow({ name, desc, control }), icon);
+}
+
+/** A row that opens to `content`, which is kept while the row is closed. */
+export function blockRow({ icon, name, desc, content }) {
+  const row = buildConfigRow({ name, desc });
+  makeRowExpandable(row, { icon, load: () => [content] });
+  return row;
+}
+
+/** Gives setting rows (web/components/config-rows) the icon, and opens the ones with a hint to all of it. */
+export function dressSettings(rows, icon = SETTING_ICON) {
+  for (const row of rows) {
+    if (row.querySelector(':scope > .ab-row-icon')) continue;
+    if (row.querySelector(':scope > .list-text > .list-hint')) makeRowExpandable(row, { icon });
+    else addTile(row, icon);
   }
+}
+
+// Every row opens the same way: a press anywhere but its control shows the whole of its
+// text and, with `load`, a band under it holding what that returns (the skill text, then a
+// tool's parameters). One row per list is open at a time.
+export function makeRowExpandable(row, { icon, load = null }) {
+  if (icon) addTile(row, icon);
   row.classList.add('ab-expandable');
   row.tabIndex = 0;
   row.setAttribute('aria-expanded', 'false');
-  let band = null;
+  let band = null, open = false;
   row._closeRow = () => {
     band?.remove();
     band = null;
+    open = false;
     row.classList.remove('list-row-open');
     row.setAttribute('aria-expanded', 'false');
   };
   const toggle = () => {
-    if (band) { row._closeRow(); return; }
+    if (open) { row._closeRow(); return; }
     for (const other of row.parentElement?.querySelectorAll(':scope > .ab-expandable.list-row-open') || []) other._closeRow?.();
+    open = true;
+    row.classList.add('list-row-open');
+    row.setAttribute('aria-expanded', 'true');
+    if (!load) return;
     const mine = band = document.createElement('div');
     band.className = 'ab-row-band';
     band.textContent = 'Loading…';
     row.after(band);
-    row.classList.add('list-row-open');
-    row.setAttribute('aria-expanded', 'true');
     Promise.resolve().then(load).then(sections => {
       if (band === mine) mine.replaceChildren(...sections);
     }, error => {
@@ -44,7 +82,7 @@ export function makeRowExpandable(row, { icon, load }) {
     });
   };
   row.addEventListener('click', event => {
-    if (event.target.closest('button, a, input, select, .list-control')) return;
+    if (event.target.closest('button, a, input, select, .list-control, .cfr-field')) return;
     event.stopPropagation();
     toggle();
   });

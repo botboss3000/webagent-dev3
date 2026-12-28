@@ -1,8 +1,9 @@
 'use strict';
 // BRIDGE-COMPUTERS: one paired bridge client per computer (one OS user), many routes. A route is
 // one harness set-up the client declares in its own routes file; model rows name client + route.
-// Pairing and the clients list live on the Model Catalog page (scope=catalog) and Account >
-// My models; agent Model pages only pick a client and route.
+// The Model Catalog page (scope=catalog) and Account > My models list the computers in their own
+// area (mountBridgeComputers); the agent Models page lists them in its table's Providers view
+// (model-table.js), with the same state text, Revoke question and pairing prompt from here.
 import { brand } from '../../shared-assets/brand/brand.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { copyText } from './clipboard.js';
@@ -71,6 +72,59 @@ export function bridgeSetupPrompt(origin, code, minutes) {
 const ago = seconds => seconds < 90 ? 'just now' : seconds < 5400 ? `${Math.round(seconds / 60)} min ago`
   : seconds < 172800 ? `${Math.round(seconds / 3600)} h ago` : `${Math.round(seconds / 86400)} days ago`;
 
+/** A computer's state in words: online, when it was last seen, or never connected. */
+export function computerState(client) {
+  return client.processes > 1 ? `online (${client.processes} processes)`
+    : client.processes === 1 ? 'online' : client.last_seen ? `last seen ${ago(Date.now() / 1000 - client.last_seen)}` : 'never connected';
+}
+
+/** Asks before revoking `client`; true when the person agreed. */
+export const confirmRevoke = client => confirmDialog({ title: `Revoke ${client.name}?`,
+  text: 'Its models stop answering until it is paired again.', approveLabel: 'Revoke', danger: true });
+
+// The setup prompt with its one-time code. start() asks api.pair() for a code and shows the prompt;
+// while the code is valid, onWait() runs every 5 s so a new computer shows as soon as it connects.
+export function createPairingPrompt(api, { onWait = () => {} } = {}) {
+  const element = node('div', null, 'ac-hint model-bridge-pairing');
+  element.hidden = true;
+  let refresh = null, run = 0;
+  const stop = () => { run++; clearInterval(refresh); refresh = null; };
+  async function start() {
+    stop();
+    const mine = run;
+    try {
+      const { code, expires_in: expires } = await api.pair();
+      if (mine !== run) return;
+      const minutes = Math.round(expires / 60);
+      const prompt = bridgeSetupPrompt(location.origin, code, minutes);
+      const head = node('div', null, 'ac-bridge-handoff-head');
+      const copy = node('button', 'Copy', 'btn btn-sm');
+      copy.type = 'button';
+      copy.addEventListener('click', async e => {
+        e.stopPropagation(); requestTouchVibration(e);
+        try { await copyText(prompt); copy.textContent = 'Copied'; } catch { copy.textContent = 'Copy failed'; }
+        setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
+      });
+      head.append(node('strong', 'Hand this to your harness agent:'), copy);
+      const block = node('pre', null, 'ac-bridge-handoff-prompt');
+      block.append(node('code', prompt));
+      element.replaceChildren(head, block, node('div', `Pairing code ${code} works once, for ${minutes} minutes.`, 'ac-hint'));
+      element.hidden = false;
+      const until = Date.now() + expires * 1000;
+      refresh = setInterval(() => {
+        if (!element.isConnected || Date.now() > until) { stop(); return; }
+        onWait();
+      }, 5000);
+    } catch (error) {
+      if (mine !== run) return;
+      element.hidden = false; element.textContent = error?.message || 'Pairing failed';
+    }
+  }
+  /** Ends the wait and leaves `text` in place of the prompt, or nothing. */
+  function finish(text = '') { stop(); element.textContent = text; element.hidden = !text; }
+  return { element, start, finish, destroy: () => { stop(); element.remove(); } };
+}
+
 // "Paired computers" area: one Pair a computer button, the setup prompt, and every client with
 // its routes and Revoke. api = {clients(), pair(), revoke(id)}; onChange(clients) after each load.
 export function mountBridgeComputers(host, api, { presets = () => ({}), onChange = () => {} } = {}) {
@@ -81,9 +135,8 @@ export function mountBridgeComputers(host, api, { presets = () => ({}), onChange
   const pairBtn = node('button', 'Pair a computer', 'btn btn-sm');
   pairBtn.type = 'button';
   actions.append(pairBtn);
-  const pairing = node('div', null, 'ac-hint model-bridge-pairing');
-  pairing.hidden = true;
-  let refresh = null, disposed = false;
+  let disposed = false;
+  const pairing = createPairingPrompt(api, { onWait: () => load() });
 
   async function load() {
     let clients;
@@ -95,24 +148,21 @@ export function mountBridgeComputers(host, api, { presets = () => ({}), onChange
     onChange(clients);
     list.replaceChildren();
     if (!clients.length) list.append(node('div', 'No computers paired yet.', 'ac-hint'));
-    const now = Date.now() / 1000;
     for (const client of clients) {
       const card = node('div', null, 'model-bridge-client');
       const head = node('div', null, 'model-bridge-client-head');
-      const state = client.processes > 1 ? `online (${client.processes} processes)`
-        : client.processes === 1 ? 'online' : client.last_seen ? `last seen ${ago(now - client.last_seen)}` : 'never connected';
       const revoke = node('button', 'Revoke', 'btn btn-sm btn-danger model-bridge-revoke');
       revoke.type = 'button';
       revoke.addEventListener('click', async event => {
         event.stopPropagation(); requestTouchVibration(event);
-        if (!await confirmDialog({ title: `Revoke ${client.name}?`, text: 'Its models stop answering until it is paired again.', approveLabel: 'Revoke', danger: true })) return;
+        if (!await confirmRevoke(client)) return;
         revoke.disabled = true;
         try { await api.revoke(client.id); } catch (error) {
           revoke.disabled = false; revoke.title = error?.message || 'Revoke failed'; return;
         }
         load();
       });
-      head.append(node('strong', client.name), node('span', state, 'ac-model-meta-k'), revoke);
+      head.append(node('strong', client.name), node('span', computerState(client), 'ac-model-meta-k'), revoke);
       card.append(head);
       const routes = client.routes || [];
       if (!routes.length) card.append(node('div', 'No routes yet: add one on that computer with add-route.', 'ac-hint'));
@@ -130,39 +180,12 @@ export function mountBridgeComputers(host, api, { presets = () => ({}), onChange
   pairBtn.addEventListener('click', async event => {
     event.stopPropagation(); requestTouchVibration(event);
     pairBtn.disabled = true;
-    try {
-      const { code, expires_in: expires } = await api.pair();
-      const minutes = Math.round(expires / 60);
-      const prompt = bridgeSetupPrompt(location.origin, code, minutes);
-      const head = node('div', null, 'ac-bridge-handoff-head');
-      const copy = node('button', 'Copy', 'btn btn-sm');
-      copy.type = 'button';
-      copy.addEventListener('click', async e => {
-        e.stopPropagation(); requestTouchVibration(e);
-        try { await copyText(prompt); copy.textContent = 'Copied'; } catch { copy.textContent = 'Copy failed'; }
-        setTimeout(() => { copy.textContent = 'Copy'; }, 2000);
-      });
-      head.append(node('strong', 'Hand this to your harness agent:'), copy);
-      const block = node('pre', null, 'ac-bridge-handoff-prompt');
-      block.append(node('code', prompt));
-      pairing.replaceChildren(head, block, node('div', `Pairing code ${code} works once, for ${minutes} minutes.`, 'ac-hint'));
-      pairing.hidden = false;
-      // Show the new computer as soon as it pairs and polls, while the code is valid.
-      clearInterval(refresh);
-      const until = Date.now() + expires * 1000;
-      refresh = setInterval(() => {
-        if (disposed || !section.isConnected || Date.now() > until) { clearInterval(refresh); return; }
-        load();
-      }, 5000);
-    } catch (error) {
-      pairing.hidden = false; pairing.textContent = error?.message || 'Pairing failed';
-    } finally {
-      pairBtn.disabled = false;
-    }
+    await pairing.start();
+    pairBtn.disabled = false;
   });
 
-  section.append(list, actions, pairing);
+  section.append(list, actions, pairing.element);
   host.append(section);
   load();
-  return { reload: load, destroy: () => { disposed = true; clearInterval(refresh); section.remove(); } };
+  return { reload: load, destroy: () => { disposed = true; pairing.destroy(); section.remove(); } };
 }

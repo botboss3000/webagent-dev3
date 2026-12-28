@@ -163,9 +163,9 @@ fn set_row(roster: &mut AgentModels, entry: &str, row: ModelCompaction) {
     }
 }
 
-/// The live app file's verbatim tail share and floor, summary allowance and output allowance
-/// (the values a draft may leave blank). Older files without the tail share or floor use the
-/// runtime policy's own defaults (15% and 8,000 tokens).
+/// The live app file's tail and merge shares and floors, summary allowance, minimum fold and
+/// output allowance (the values a draft may leave blank). Older files without a share, a floor or
+/// the minimum fold use the runtime policy's own defaults (15% and 8,000 tokens).
 pub(crate) fn app_defaults() -> Result<AppDefaults> {
     let file = webagent_configuration::live::json(LIVE_COMPACTION, 64 * 1024, |_| Ok(()))?;
     let tokens = |name: &str| {
@@ -181,6 +181,9 @@ pub(crate) fn app_defaults() -> Result<AppDefaults> {
             output_tokens: tokens("output_tokens"),
             summary_reserve_tokens: tokens("summary_reserve_bytes").unwrap_or(0)
                 / crate::compaction::SETTING_BYTES_PER_TOKEN,
+            merge_percent: tokens("merge_percent").unwrap_or(15),
+            merge_floor_tokens: tokens("merge_floor_tokens").unwrap_or(8_000),
+            min_fold_tokens: tokens("min_fold_tokens").unwrap_or(8_000),
         }),
         _ => bail!("Invalid context-compaction.json"),
     }

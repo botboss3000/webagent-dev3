@@ -7,6 +7,12 @@ import { decisions } from '../chat/core/decisions.js';
 import { credentialRequest, accessRequest, siteRequest } from '../chat/core/app-control.js';
 import { continueCard } from '../chat/session/outside-chat.js';
 import { appTile, button, icons, middle, node, unverified } from '../connect/parts.js';
+import { installSelectLists } from '../components/select-list/select-list.js';
+import { installHoverTips } from '../components/tooltip/tooltip.js';
+
+// Every dropdown and hover text on the page, the whole chat's included, is the app's own.
+installSelectLists();
+installHoverTips();
 
 const RECHECK_MS = 4000;
 const COUNT = 3;

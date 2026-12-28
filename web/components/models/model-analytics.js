@@ -1,6 +1,9 @@
 'use strict';
 
 import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
+import { requestTouchVibration } from '../vibrate/vibrate.js';
+import { isNarrow } from '../narrow/narrow.js';
+import { HEIGHT, barMark, barPath, esc, formatTokens, niceStep, placePanel } from './chart-kit.js';
 
 /**
  * Model usage chart: a standalone panel the Models pages mount beside the shared
@@ -10,6 +13,8 @@ import { advanceDeleteBtn, resetDeleteBtn } from './delete-control.js';
  * USAGE-CHART-LAYOUT: one header and one list. The header carries the range total
  * (or the focused day's total) and the range control; the list under the plot is
  * both the legend and the per-series figures, so nothing floats over the bars.
+ * With `legendPanel` neither is drawn: one panel over the plot carries the total, the dates and the
+ * figure per series, for the whole range at rest and for the bar being pointed at or pressed.
  */
 
 const DRAG_THRESHOLD = 6;
@@ -19,9 +24,6 @@ const DRAG_THRESHOLD = 6;
 const PALETTE_SIZE = 6;
 const OTHER = '__other__';
 const OTHER_COLOR = 'var(--fg-4)';
-// Below this width the chart takes its phone shape: a shorter plot and a list
-// that shows its first rows until opened.
-const PHONE_WIDTH = 560;
 const PHONE_ROWS = 4;
 const DAY_MS = 86_400_000;
 const MAX_CUSTOM_DAYS = 3660;
@@ -29,14 +31,6 @@ const MAX_CUSTOM_DAYS = 3660;
 // the empty-state sentence so the two can never drift apart.
 const GROUP_NOUNS = { models: 'Models', sessions: 'Sessions', agents: 'Agents' };
 const GROUP_NOUN = { models: 'model', sessions: 'session', agents: 'agent' };
-
-function formatTokens(value) {
-  const n = Number(value || 0);
-  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(n >= 10_000_000_000 ? 0 : 1).replace(/\.0$/, '')}B`;
-  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(n >= 10_000_000 ? 0 : 1).replace(/\.0$/, '')}M`;
-  if (n >= 1_000) return `${(n / 1_000).toFixed(n >= 10_000 ? 0 : 1).replace(/\.0$/, '')}K`;
-  return String(Math.round(n));
-}
 
 function formatCost(value) {
   const n = Number(value || 0);
@@ -51,22 +45,6 @@ function formatAxisCost(value) {
   if (n >= 1000) return `$${formatTokens(n)}`;
   if (n >= 1) return `$${Number(n.toFixed(1))}`;
   return `$${Number(n.toPrecision(2))}`;
-}
-
-// A step of 1, 2, 2.5 or 5 × 10ⁿ that splits `value` into about `parts` pieces,
-// so the scale lines land on round numbers.
-function niceStep(value, parts = 3) {
-  if (!(value > 0)) return 1;
-  const raw = value / parts;
-  const unit = 10 ** Math.floor(Math.log10(raw));
-  const fraction = raw / unit;
-  const nice = fraction <= 1 ? 1 : fraction <= 2 ? 2 : fraction <= 2.5 ? 2.5 : fraction <= 5 ? 5 : 10;
-  return nice * unit;
-}
-
-// Escapes quotes too: callers use it inside attribute values.
-function esc(value) {
-  return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 }
 
 function isoDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
@@ -90,7 +68,7 @@ function hash(text) {
 
 let analyticsInstanceCount = 0;
 
-export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', modelsOnly = false, onHistoryCleared = null }) {
+export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', agentId = '', description = '', modelsOnly = false, legendPanel = false, frameless = false, onHistoryCleared = null }) {
   if (!host || host.dataset.modelAnalyticsMounted === '1') return null;
   host.dataset.modelAnalyticsMounted = '1';
   const instanceId = ++analyticsInstanceCount;
@@ -115,6 +93,9 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   let geometry = null;
   let view = null;
   let focusedBucket = -1;
+  // LEGEND-PANEL: the pressed bucket, which the panel stays on, or -1, and the press in progress.
+  let pickedBucket = -1;
+  let press = null;
   let listOpen = false;
   // Active x-axis band drag: {x0, width} in band-local pixels, or null.
   let rangeDrag = null;
@@ -133,7 +114,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   const colorMemory = new Map();
 
   host.innerHTML = `
-    <section class="card ac-model-analytics" aria-label="Usage chart">
+    <section class="${frameless ? 'is-frameless' : 'card'} ac-model-analytics" aria-label="Usage chart">
       <header class="ac-model-analytics-head">
         <div class="ac-model-analytics-sum" data-model-analytics-sum><b></b><span></span></div>
         <div class="ac-model-analytics-controls" aria-label="Chart controls">
@@ -145,8 +126,10 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
 
       <div class="ac-model-analytics-popover" id="${idBase}-range" popover="auto">
         <span class="ac-model-analytics-menu-label">Custom range (UTC)</span>
+        <div data-model-analytics-custom>
         <div class="ac-model-analytics-dates"><label>From <input type="date" class="ac-input ac-input-sm" data-model-analytics-from></label><label>To <input type="date" class="ac-input ac-input-sm" data-model-analytics-to></label></div>
         <div class="ac-model-analytics-popover-actions"><button type="button" class="btn btn-sm" data-model-analytics-all>All history</button><button type="button" class="btn btn-sm btn-primary" data-model-analytics-apply>Show</button></div>
+        </div>
       </div>
       <div class="ac-model-analytics-popover" id="${idBase}-models" popover="auto"><span class="ac-model-analytics-menu-label" data-model-analytics-picker-title>Show</span><div data-model-analytics-models></div></div>
       <div class="ac-model-analytics-popover" id="${idBase}-more" popover="auto">
@@ -180,10 +163,27 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     group.previousElementSibling.remove();
     group.remove();
   }
+  if (legendPanel) {
+    host.querySelector('.ac-model-analytics').classList.add('has-legend-panel');
+    host.querySelector('[data-model-analytics-sum]').remove();
+    // USAGE-CHART-RANGE: the menu offers the header's ranges, Custom with its dates right there. A
+    // narrow chart's header shows only the range in use, as a button that opens this menu.
+    host.querySelector('[data-model-analytics-interval]').closest('.ac-model-analytics-menu-group').innerHTML = `
+      <label>Date range <select class="ac-input ac-input-sm" data-model-analytics-range-select aria-label="Date range"><option value="week">Week</option><option value="month">4 weeks</option><option value="custom">Custom</option></select></label>
+      <div data-model-analytics-custom-slot hidden></div>
+      <span class="ac-model-analytics-menu-label">Days are in UTC</span>`;
+    host.querySelector('.ac-model-analytics-range').insertAdjacentHTML('afterend', '<div class="ac-model-analytics-toggle ac-model-analytics-range-now"><button type="button" class="btn btn-sm active" data-chart-popover="more" aria-haspopup="true"></button></div>');
+    // The list's rows used to open this choice; the chart menu does now.
+    host.querySelector(`#${idBase}-more`).insertAdjacentHTML('beforeend', `<hr class="ac-model-analytics-sep"><button type="button" class="btn btn-sm" data-chart-popover="models">Choose models to show</button>`);
+  }
   if (description) host.querySelector('.ac-model-analytics').setAttribute('aria-description', description);
   const chart = host.querySelector('.ac-model-analytics-chart');
   const sum = host.querySelector('[data-model-analytics-sum]');
   const rangeToggle = host.querySelector('.ac-model-analytics-range');
+  const rangeSelect = host.querySelector('[data-model-analytics-range-select]');
+  const customSlot = host.querySelector('[data-model-analytics-custom-slot]');
+  const customFields = host.querySelector('[data-model-analytics-custom]');
+  const rangeNow = host.querySelector('.ac-model-analytics-range-now button');
   const rangeButtons = [...rangeToggle.querySelectorAll('[data-model-analytics-range]')];
   const metricButtons = [...host.querySelectorAll('[data-model-analytics-metric]')];
   const layoutButtons = [...host.querySelectorAll('[data-model-analytics-layout]')];
@@ -313,7 +313,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   }
 
   // Where a vertical line at x meets the uppermost curve, plus which line it landed
-  // on — the node and its charge take that line's own colour.
+  // on — the node takes that line's own colour.
   function curveTopAt(lines, x) {
     let top = null;
     lines.forEach((line, lineIndex) => {
@@ -325,19 +325,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       if (top == null || y < top.y) top = { y, lineIndex };
     });
     return top;
-  }
-
-  // How far along the DRAWN path a given x sits; the charge streak is placed by
-  // arc length.
-  function lengthAtX(path, x) {
-    const total = path.getTotalLength();
-    let lo = 0;
-    let hi = total;
-    for (let i = 0; i < 22; i += 1) {
-      const mid = (lo + hi) / 2;
-      if (path.getPointAtLength(mid).x < x) lo = mid; else hi = mid;
-    }
-    return { at: (lo + hi) / 2, total };
   }
 
   // USAGE-CHART-RANGE: the per-day window as consecutive calendar days, ending
@@ -421,6 +408,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const tokens = formatTokens(total('usage_tokens'));
     const cost = formatCost(total('cost_usd'));
     const [lead, other] = metric === 'cost' ? [cost, `${tokens} tokens`] : [`${tokens} tokens`, cost];
+    if (legendPanel) { paintPanel(days, { lead, other, label }); return; }
     sum.querySelector('b').textContent = lead;
     // Calls that reviewed incoming messages; they belong to no chat.
     const reviews = total('review_tokens');
@@ -441,6 +429,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
 
   function showRange() {
     focusedBucket = -1;
+    clearPick();
     if (!geometry) return;
     paintSum(geometry.days, windowLabel(geometry.days));
     paintList(geometry.days);
@@ -456,18 +445,66 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     chart.querySelector('.ac-model-analytics-list')?.classList.add('is-focused');
   }
 
+  function clearPick() {
+    pickedBucket = -1;
+    chart.querySelector('.ac-model-analytics-picked')?.remove();
+  }
+
+  // LEGEND-PANEL: the total, the dates and the figure per series, over the plot at one edge of the
+  // card. For a bar it takes the edge with more room beside that bar and never reaches it, and a mouse
+  // goes through it to the bars. At rest it sits higher, level with the range buttons where there is
+  // room beside them, and holds a mouse that is on it; a narrow chart keeps it over the plot, at the
+  // edge whose half has less usage.
+  function paintPanel(days, { lead, other, label }) {
+    const plot = geometry && chart.querySelector('.ac-model-analytics-plot');
+    if (!plot) return;
+    const { n, W, series, key, formatter } = geometry;
+    let panel = plot.querySelector('.ac-model-analytics-panel');
+    if (!panel) {
+      panel = document.createElement('div');
+      panel.className = 'ac-model-analytics-tip ac-model-analytics-panel';
+      plot.append(panel);
+    }
+    const values = series.map(item => ({ item, value: days.reduce((total, day) => total + valueOf(day, item, key), 0) })).filter(part => part.value > 0);
+    panel.innerHTML = `<div class="ac-model-analytics-panel-sum"><b>${esc(lead)}</b> <span>${esc(other)}</span></div><div class="ac-model-analytics-tip-date">${esc(label)}</div>`
+      + values.map(({ item, value }) => `<div class="ac-model-analytics-tip-row"><i style="background:${colorOf(item)}"></i><span>${esc(seriesLabel(item))}</span><b>${esc(formatter(value))}</b></div>`).join('');
+    const used = part => part.reduce((total, day) => total + series.reduce((s, item) => s + valueOf(day, item, key), 0), 0);
+    placePanel(panel, { plot, W, card: host.querySelector('.ac-model-analytics'), controls: host.querySelector('.ac-model-analytics-controls'),
+      slot: focusedBucket >= 0 ? slotOf(focusedBucket) : null,
+      lighterRight: used(geometry.days.slice(Math.ceil(n / 2))) < used(geometry.days.slice(0, Math.floor(n / 2))) });
+  }
+
+  // A bucket's middle and half its marked width, in plot pixels.
+  function slotOf(bucket) {
+    const { L, plotW, n, barW } = geometry, slot = plotW / n;
+    return { centre: L + (bucket + 0.5) * slot, half: Math.min(slot, barW + 8) / 2 };
+  }
+
+  // Marks a pressed bucket and keeps the panel on it.
+  function pickBar(bucket) {
+    if (!geometry || bucket === pickedBucket) return;
+    clearPick();
+    showBucket(bucket);
+    pickedBucket = bucket;
+    chart.querySelector('.ac-model-analytics-plot').append(barMark(slotOf(bucket), geometry.T, geometry.plotH));
+  }
+
   function chartWidth() {
     const width = Math.round(chart.getBoundingClientRect().width || host.getBoundingClientRect().width || 0);
     return width > 0 ? Math.max(260, width) : 640;
   }
 
-  // A bar's segments meet with no gap; only the top of the whole stack is rounded.
-  function barPath(x, y, w, h, r) {
-    const rr = Math.max(0, Math.min(r, w / 2, h));
-    return `M${x.toFixed(2)} ${(y + h).toFixed(2)}V${(y + rr).toFixed(2)}Q${x.toFixed(2)} ${y.toFixed(2)} ${(x + rr).toFixed(2)} ${y.toFixed(2)}H${(x + w - rr).toFixed(2)}Q${(x + w).toFixed(2)} ${y.toFixed(2)} ${(x + w).toFixed(2)} ${(y + rr).toFixed(2)}V${(y + h).toFixed(2)}Z`;
+  // The range in use, on the narrow chart's one range button and in the menu.
+  function syncRange() {
+    if (!legendPanel) return;
+    host.querySelector('.ac-model-analytics').classList.toggle('is-narrow', isNarrow(chartWidth()));
+    const label = rangeButtons.find(button => button.dataset.modelAnalyticsRange === rangeMode).textContent;
+    rangeNow.textContent = label;
+    rangeNow.setAttribute('aria-label', `Date range: ${label}`);
   }
 
   function render() {
+    syncRange();
     const { base, days } = activeDays();
     const key = metric === 'cost' ? 'cost_usd' : 'usage_tokens';
     const formatter = metric === 'cost' ? formatCost : formatTokens;
@@ -490,10 +527,10 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
 
     // USAGE-CHART-SIZE: the drawing is laid out at the chart's real pixel width, so
     // text and bars keep their size on a phone instead of shrinking with a scaled
-    // view box. A narrow chart also gets a shorter plot.
+    // view box. Its height is the same at every width, also while the width is being dragged.
     const W = chartWidth();
-    const phone = W < PHONE_WIDTH;
-    const H = phone ? 210 : 260;
+    const phone = isNarrow(W);
+    const H = HEIGHT;
     // The left gutter holds the scale labels, so bars never cover them.
     const L = phone ? 32 : 40, R = 2, T = 10, B = 24;
     const plotW = W - L - R, plotH = H - T - B;
@@ -516,7 +553,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
 
     let marks = '';
     const trendLines = [];
-    const trendPaths = [];
     if (lines) {
       // One line per series, drawn back to front so the busiest sits on top.
       [...series].reverse().forEach(item => {
@@ -558,12 +594,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       if (n >= 3) {
         const points = daily.map((values, dayIndex) => [centre(dayIndex), y(values.reduce((a, b) => a + b, 0))]);
         trendLines.push({ segments: curveSegments(points), stroke: 'var(--accent)', index: 0 });
-        trendPaths.push(`<path class="ac-model-analytics-trend" clip-path="url(#${idBase}-plot-clip)" d="${smoothPath(points)}"></path>`);
       }
     }
-    const charge = trendLines.length
-      ? `<path class="ac-model-analytics-charge-glow" clip-path="url(#${idBase}-plot-clip)"></path><path class="ac-model-analytics-charge" clip-path="url(#${idBase}-plot-clip)"></path>`
-      : '';
     // Date labels keep at least ~52px between them, whatever the width.
     const every = Math.max(1, Math.ceil(n / Math.max(1, Math.floor(plotW / (interval === 'day' ? 52 : 44)))));
     const labels = days.map((day, index) => {
@@ -576,8 +608,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const rows = series.map((item, index) => `<button type="button" class="ac-model-analytics-row" data-chart-popover="models" data-model-series="${esc(item)}"${index >= PHONE_ROWS ? ' data-extra' : ''} title="Choose what the chart shows"><i style="background:${colorOf(item)}"></i><span>${esc(seriesLabel(item))}</span><b></b></button>`).join('');
     const extra = series.length - PHONE_ROWS;
     const more = extra > 0 ? `<button type="button" class="ac-model-analytics-list-more" data-model-analytics-list-more aria-expanded="${listOpen}">${listOpen ? 'Show fewer' : `+${extra} more`}</button>` : '';
-    chart.innerHTML = `<div class="ac-model-analytics-plot"><svg class="ac-model-analytics-svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)} per ${interval}, ${layout === 'lines' ? 'one line' : 'stacked'} per ${GROUP_NOUN[groupBy]}, ${esc(windowLabel(days))}, up to ${esc(formatter(top))}"><defs><clipPath id="${idBase}-plot-clip"><rect x="${L}" y="${T - 4}" width="${plotW}" height="${plotH + 4}"></rect></clipPath></defs>${grid.join('')}${baseline}${marks}${trendPaths.join('')}${charge}${labels}</svg><div class="ac-model-analytics-hover-layer" aria-hidden="true" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${(T / H * 100).toFixed(3)}%;bottom:${(B / H * 100).toFixed(3)}%"><div class="ac-model-analytics-cross" hidden></div><div class="ac-model-analytics-node" hidden></div><div class="ac-model-analytics-zoombox" hidden></div></div><div class="ac-model-analytics-axis-band" data-chart-popover="${interval === 'day' ? 'range' : ''}" role="presentation" title="Drag across the dates to zoom in; pinch the graph to zoom" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${((T + plotH) / H * 100).toFixed(3)}%;bottom:0"></div></div><div class="ac-model-analytics-list${listOpen ? ' is-open' : ''}" aria-label="${esc(GROUP_NOUNS[groupBy])} in chart">${rows}${more}</div>`;
-    geometry = { L, R, T, B, W, H, plotW, plotH, n, days, base, series, key, formatter, trendLines };
+    chart.innerHTML = `<div class="ac-model-analytics-plot"><svg class="ac-model-analytics-svg" width="${W}" height="${H}" style="height:${H}px" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" role="img" aria-label="${esc(title)} per ${interval}, ${layout === 'lines' ? 'one line' : 'stacked'} per ${GROUP_NOUN[groupBy]}, ${esc(windowLabel(days))}, up to ${esc(formatter(top))}"><defs><clipPath id="${idBase}-plot-clip"><rect x="${L}" y="${T - 4}" width="${plotW}" height="${plotH + 4}"></rect></clipPath></defs>${grid.join('')}${baseline}${marks}${labels}</svg><div class="ac-model-analytics-hover-layer" aria-hidden="true" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${(T / H * 100).toFixed(3)}%;bottom:${(B / H * 100).toFixed(3)}%"><div class="ac-model-analytics-cross" hidden></div><div class="ac-model-analytics-node" hidden></div><div class="ac-model-analytics-zoombox" hidden></div></div><div class="ac-model-analytics-axis-band" data-chart-popover="${interval === 'day' ? 'range' : ''}" role="presentation" title="Drag across the dates to zoom in; pinch the graph to zoom" style="left:${(L / W * 100).toFixed(3)}%;right:${(R / W * 100).toFixed(3)}%;top:${((T + plotH) / H * 100).toFixed(3)}%;bottom:0"></div></div>${legendPanel ? '' : `<div class="ac-model-analytics-list${listOpen ? ' is-open' : ''}" aria-label="${esc(GROUP_NOUNS[groupBy])} in chart">${rows}${more}</div>`}`;
+    geometry = { L, R, T, B, W, H, plotW, plotH, barW: lines ? 14 : barW, n, days, base, series, key, formatter, trendLines };
     focusedBucket = -1;
     showRange();
   }
@@ -621,14 +653,6 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     chart.querySelector('.ac-model-analytics-cross')?.setAttribute('hidden', '');
     chart.querySelector('.ac-model-analytics-node')?.setAttribute('hidden', '');
     showRange();
-    chargeOff();
-  }
-
-  // Park the charge by collapsing it to a zero-length dash, which strokes nothing.
-  function chargeOff() {
-    chart.querySelectorAll('.ac-model-analytics-charge-glow, .ac-model-analytics-charge').forEach(el => {
-      el.setAttribute('stroke-dasharray', '0 100000');
-    });
   }
 
   function dismissHoverOnOutsidePointer(event) {
@@ -638,23 +662,29 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   }
 
   document.addEventListener('pointerdown', dismissHoverOnOutsidePointer, true);
+  const closeOnEscape = event => { if (event.key === 'Escape' && pickedBucket >= 0) hideHover(); };
+  document.addEventListener('keydown', closeOnEscape);
 
   // USAGE-CHART-SIZE: a width change redraws the chart at its new pixel size.
   let resizeFrame = 0;
   const resizeObserver = typeof ResizeObserver === 'function' ? new ResizeObserver(() => {
     cancelAnimationFrame(resizeFrame);
     resizeFrame = requestAnimationFrame(() => {
-      if (geometry && Math.abs(chartWidth() - geometry.W) > 1) render();
+      if (!geometry) syncRange();
+      else if (Math.abs(chartWidth() - geometry.W) > 1) render();
     });
   }) : null;
   resizeObserver?.observe(chart);
 
   function chartPoint(event) {
-    const layer = event.target.closest('.ac-model-analytics-hover-layer');
+    // A touch goes through the resting panel to the bar behind it; a mouse stays on the panel.
+    const through = event.pointerType === 'touch' && event.target.closest('.ac-model-analytics-panel');
+    const layer = through ? chart.querySelector('.ac-model-analytics-hover-layer') : event.target.closest('.ac-model-analytics-hover-layer');
     if (!layer || !geometry) return null;
     const rect = layer.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
+    if (through && (x < 0 || x > rect.width || y < 0 || y > rect.height)) return null;
     return { layer, rect, x, y, slot: rect.width / geometry.n };
   }
 
@@ -662,11 +692,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   // plot a press-drag simply tracks the locator, so a swipe across the graph can
   // never reshape the axis by accident.
   chart.addEventListener('pointerleave', event => {
-    if (event.target.closest('.ac-model-analytics-hover-layer')) {
-      showRange();
-      const zbox = chart.querySelector('.ac-model-analytics-zoombox');
-      if (zbox) zbox.hidden = true;
-    }
+    // A mouse that leaves hands the range back, unless a bar is picked.
+    if (event.pointerType === 'mouse' && pickedBucket < 0 && !rangeDrag) hideHover();
     activePointers.delete(event.pointerId);
     if (pinch && activePointers.size < 2) pinch = null;
   });
@@ -698,6 +725,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   }
 
   function beginPinch() {
+    press = null;
     rangeDrag = null;
     pinch = null;
     showRange();
@@ -731,6 +759,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     }
     const band = event.target.closest('.ac-model-analytics-axis-band');
     if (band && geometry) {
+      if (pickedBucket >= 0) hideHover();
       const rect = band.getBoundingClientRect();
       rangeDrag = { x0: event.clientX - rect.left, width: rect.width };
       try { band.setPointerCapture(event.pointerId); } catch (_) {}
@@ -739,6 +768,13 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const point = chartPoint(event);
     if (!point) return;
     try { point.layer.setPointerCapture(event.pointerId); } catch (_) {}
+    if (!legendPanel) return;
+    // A press picks the bar under it; a second press on the picked bar lets it go on release.
+    const bucket = bucketAt(point);
+    press = { id: event.pointerId, close: bucket === pickedBucket };
+    requestTouchVibration(event);
+    trackPointer(point);
+    pickBar(bucket);
   });
   chart.addEventListener('pointermove', event => {
     if (activePointers.has(event.pointerId)) activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -759,14 +795,25 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     }
     const point = chartPoint(event);
     if (!point || !geometry) return;
+    // The panel stays on a picked bar while a mouse only passes over the others; a press that
+    // slides along the plot takes it with it.
+    if (pickedBucket >= 0) {
+      if (!press || press.id !== event.pointerId) return;
+      const bucket = bucketAt(point);
+      if (bucket !== pickedBucket) { press.close = false; pickBar(bucket); }
+    }
+    trackPointer(point);
+  });
+
+  const bucketAt = point => Math.max(0, Math.min(geometry.n - 1, Math.floor(point.x / point.slot)));
+  // Moves the locator, its glowing node and the header's figures to the pointer.
+  function trackPointer(point) {
     const cross = chart.querySelector('.ac-model-analytics-cross');
-    const bucket = Math.max(0, Math.min(geometry.n - 1, Math.floor(point.x / point.slot)));
+    const bucket = bucketAt(point);
     // The locator follows the pointer continuously rather than snapping to buckets.
     const nx = Math.max(0, Math.min(point.rect.width, point.x));
     if (cross) { cross.style.left = `${nx}px`; cross.style.height = `${point.rect.height}px`; cross.hidden = false; }
     const node = chart.querySelector('.ac-model-analytics-node');
-    const glowEl = chart.querySelector('.ac-model-analytics-charge-glow');
-    const coreEl = chart.querySelector('.ac-model-analytics-charge');
     const vbX = geometry.L + nx / point.rect.width * geometry.plotW;
     const picked = geometry.trendLines?.length ? curveTopAt(geometry.trendLines, vbX) : null;
     if (node && picked) {
@@ -775,27 +822,9 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
       node.style.top = `${((picked.y - geometry.T) / geometry.plotH * point.rect.height).toFixed(2)}px`;
       node.style.setProperty('--node-color', line.stroke);
       node.hidden = false;
-      const drawn = layout === 'lines'
-        ? chart.querySelector(`.ac-model-analytics-line[data-model-series="${CSS.escape(geometry.series[line.index])}"]`)
-        : chart.querySelector('.ac-model-analytics-trend');
-      if (drawn && glowEl && coreEl) {
-        const streak = 80;
-        const { at, total } = lengthAtX(drawn, vbX);
-        const dash = `${streak} ${(total + streak * 2).toFixed(1)}`;
-        const offset = (streak / 2 - at).toFixed(2);
-        [glowEl, coreEl].forEach(el => {
-          el.setAttribute('d', drawn.getAttribute('d') || '');
-          el.setAttribute('stroke-dasharray', dash);
-          el.setAttribute('stroke-dashoffset', offset);
-          el.style.color = line.stroke;
-        });
-      }
-    } else {
-      if (node) node.hidden = true;
-      chargeOff();
-    }
+    } else if (node) node.hidden = true;
     showBucket(bucket);
-  });
+  }
   // Desktop pinch: Chrome, Edge and Firefox report a trackpad pinch as ctrl+wheel,
   // Safari as gesture events. Both scale the visible window about the pointer.
   let pendingSpan = null;
@@ -843,9 +872,12 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
   });
   chart.addEventListener('pointerup', event => {
     endPointer(event);
+    const pressed = press && press.id === event.pointerId ? press : null;
+    if (pressed) press = null;
+    if (pressed?.close && pickedBucket >= 0) { hideHover(); return; }
     // A touch that lifts keeps the locator and the day it picked until the next
     // touch elsewhere; a mouse leaving the plot hands the range back.
-    if (event.pointerType === 'mouse' && !event.target.closest('.ac-model-analytics-hover-layer')) showRange();
+    if (event.pointerType === 'mouse' && !event.target.closest('.ac-model-analytics-hover-layer, .ac-model-analytics-panel')) hideHover();
     const drag = rangeDrag;
     rangeDrag = null;
     const zbox = chart.querySelector('.ac-model-analytics-zoombox');
@@ -867,7 +899,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     suppressPopoverUntil = performance.now() + 300;
     render();
   });
-  chart.addEventListener('pointercancel', event => { endPointer(event); showRange(); });
+  chart.addEventListener('pointercancel', event => { endPointer(event); press = null; hideHover(); });
 
   // Pointing at a list row lights its series and dims the rest.
   function highlight(series) {
@@ -892,7 +924,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     render();
   }));
 
-  host.querySelector('[data-model-analytics-interval]').addEventListener('change', event => {
+  host.querySelector('[data-model-analytics-interval]')?.addEventListener('change', event => {
     interval = event.target.value;
     selectedBuckets = null;
     reload();
@@ -903,6 +935,8 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     if (next === groupBy || !GROUP_NOUNS[next]) return;
     groupBy = next;
     setRadio(groupButtons, button);
+    const choose = host.querySelector('.ac-model-analytics-popover [data-chart-popover="models"]');
+    if (choose) choose.textContent = `Choose ${GROUP_NOUNS[groupBy].toLowerCase()} to show`;
     // Series keys are not comparable across groupings (a model name is not a
     // session id), so the previous visibility selection and zoom must not leak.
     visibleModels = null;
@@ -928,6 +962,12 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     const mode = button.dataset.modelAnalyticsRange;
     if (mode !== 'custom') setRange(mode);
   }));
+  // Custom only shows its dates here; their Show button changes the chart.
+  rangeSelect?.addEventListener('change', () => {
+    customSlot.hidden = rangeSelect.value !== 'custom';
+    if (rangeSelect.value !== 'custom') setRange(rangeSelect.value);
+    placePopover();
+  });
 
   function fillCustomInputs() {
     const { from, to } = dayWindow();
@@ -945,33 +985,49 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     if (from > to) [from, to] = [to, from];
     if ((dayMs(to) - dayMs(from)) / DAY_MS >= MAX_CUSTOM_DAYS) from = isoDay(dayMs(to) - (MAX_CUSTOM_DAYS - 1) * DAY_MS);
     setRange('custom', { from, to });
-    host.querySelector(`#${idBase}-range`)?.hidePopover?.();
+    closePopovers();
   });
   host.querySelector('[data-model-analytics-all]').addEventListener('click', () => {
     const to = isoDay(Date.now());
     const first = firstUsedDay() || isoDay(Date.now() - 6 * DAY_MS);
     setRange('custom', { from: first < to ? first : to, to });
-    host.querySelector(`#${idBase}-range`)?.hidePopover?.();
+    closePopovers();
   });
 
+  function closePopovers() {
+    host.querySelectorAll('.ac-model-analytics-popover').forEach(panel => { if (panel.hidePopover && panel.matches(':popover-open')) panel.hidePopover(); });
+  }
+
+  let placePopover = () => {};
   function openAnchoredPopover(panel, trigger, kind) {
     if (!panel?.showPopover) return;
-    host.querySelectorAll('.ac-model-analytics-popover:popover-open').forEach(openPanel => openPanel.hidePopover());
-    if (kind === 'range') fillCustomInputs();
-    const anchor = trigger.getBoundingClientRect();
+    closePopovers();
+    if (kind === 'range') { panel.append(customFields); fillCustomInputs(); }
+    if (kind === 'more' && rangeSelect) {
+      customSlot.append(customFields);
+      fillCustomInputs();
+      rangeSelect.value = rangeMode;
+      customSlot.hidden = rangeMode !== 'custom';
+    }
+    // An item of the chart menu closes that menu, so its panel hangs from the menu's own button.
+    if (trigger.closest('.ac-model-analytics-popover')) trigger = host.querySelector('.ac-model-analytics-more');
     panel.style.visibility = 'hidden';
     panel.showPopover();
-    const rect = panel.getBoundingClientRect();
-    const gap = 8;
-    const maxLeft = Math.max(gap, window.innerWidth - rect.width - gap);
-    const maxTop = Math.max(gap, window.innerHeight - rect.height - gap);
-    let left = anchor.left;
-    let top = anchor.bottom + gap;
-    // Header controls sit at the panel's right edge, so their menus right-align.
-    if (kind === 'more' || (kind === 'range' && trigger.closest('.ac-model-analytics-head'))) left = anchor.right - rect.width;
-    else if (kind === 'range') { left = anchor.left + anchor.width / 2 - rect.width / 2; top = anchor.top - rect.height - gap; }
-    panel.style.left = `${Math.min(Math.max(gap, left), maxLeft)}px`;
-    panel.style.top = `${Math.min(Math.max(gap, top), maxTop)}px`;
+    placePopover = () => {
+      const anchor = trigger.getBoundingClientRect();
+      const rect = panel.getBoundingClientRect();
+      const gap = 8;
+      const maxLeft = Math.max(gap, window.innerWidth - rect.width - gap);
+      const maxTop = Math.max(gap, window.innerHeight - rect.height - gap);
+      let left = anchor.left;
+      let top = anchor.bottom + gap;
+      // Header controls sit at the panel's right edge, so their menus right-align.
+      if (kind === 'more' || (kind === 'models' && trigger.closest('.ac-model-analytics-head')) || (kind === 'range' && trigger.closest('.ac-model-analytics-head'))) left = anchor.right - rect.width;
+      else if (kind === 'range') { left = anchor.left + anchor.width / 2 - rect.width / 2; top = anchor.top - rect.height - gap; }
+      panel.style.left = `${Math.min(Math.max(gap, left), maxLeft)}px`;
+      panel.style.top = `${Math.min(Math.max(gap, top), maxTop)}px`;
+    };
+    placePopover();
     panel.style.visibility = '';
   }
 
@@ -1114,6 +1170,7 @@ export function initModelAnalytics(host, { fetchFn, apiPath, scope = 'global', a
     setModelLabels,
     destroy() {
       document.removeEventListener('pointerdown', dismissHoverOnOutsidePointer, true);
+      document.removeEventListener('keydown', closeOnEscape);
       resizeObserver?.disconnect();
       host.replaceChildren();
       delete host.dataset.modelAnalyticsMounted;

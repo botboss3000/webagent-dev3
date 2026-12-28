@@ -43,6 +43,8 @@
      inner padding of its rows. The chat panel takes its own spacing from its config instead. */
   --page-pad-x: 24px;
   --page-pad-y: 20px;
+  /* The page's one column, centred between those insets (shell.css, Page spacing). */
+  --page-max: 750px;
   --sidebar-pad: 12px;
   --nav-pad-x: 10px;
 

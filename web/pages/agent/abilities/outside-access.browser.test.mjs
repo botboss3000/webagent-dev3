@@ -8,7 +8,7 @@ import http from 'node:http';
 
 const root = new URL('../../../../', import.meta.url);
 const css = ['shell/tokens.css', 'shared-assets/shared/css/design-system.css', ...['agent-page.css', 'agents.css', 'abilities/ability-table.css',
-  'settings-look/settings-look.css'].map(name => 'pages/agent/' + name), ...['button/button.css', 'config-controls/config-controls.css', 'config-rows/config-rows.css',
+  'settings-look/settings-look.css'].map(name => 'pages/agent/' + name), ...['button/button.css', 'card/card.css', 'grid/grid.css', 'config-controls/config-controls.css', 'config-rows/config-rows.css',
   'connected-agents/connected-agents.css', 'confirm-dialog/confirm-dialog.css', 'subpage-list/subpage-list.css', 'list/list.css', 'popover/popover.css', 'save-pill/save-pill.css', 'models/models-base.css', 'models/save-indicator.css'].map(name => 'components/' + name)];
 const html = '<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">' + css.map(name => `<link rel="stylesheet" href="/web/${name}">`).join('')
   + '<body style="background:var(--bg-0);margin:0"><div id="tab-agents" style="padding:12px"><div id="agents-detail-panel"><section class="agent-page-body agent-detail-body" id="host"></section></div></div>'

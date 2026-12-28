@@ -373,6 +373,10 @@ pub struct AppDefaults {
     pub output_tokens: Option<usize>,
     /// Room each request keeps for the summary a fold adds.
     pub summary_reserve_tokens: usize,
+    /// The merge threshold as a percentage of each model's ceiling, and its floor.
+    pub merge_percent: usize,
+    pub merge_floor_tokens: usize,
+    pub min_fold_tokens: usize,
 }
 
 /// One model's effective compaction limits, in tokens.
@@ -465,6 +469,60 @@ pub fn tail_tokens(limits: &Limits, settings: &AgentCompaction, defaults: &AppDe
     (limits.ceiling_tokens / 100 * percent).max(floor)
 }
 
+/// The size summary blocks may reach together on a model before the oldest merge:
+/// `merge_percent` of its ceiling, never below the floor (the agent's, else the app file's).
+pub fn merge_tokens(limits: &Limits, settings: &AgentCompaction, defaults: &AppDefaults) -> usize {
+    let percent = settings.merge_percent.unwrap_or(defaults.merge_percent);
+    let floor = settings
+        .merge_floor_tokens
+        .unwrap_or(defaults.merge_floor_tokens);
+    (limits.ceiling_tokens / 100 * percent).max(floor)
+}
+
+/// What must fit under a model's trigger, so that a fold leaves room before the next one: the
+/// fixed context, summary blocks up to their merge threshold, the verbatim tail and one minimum
+/// fold.
+fn filled_tokens(
+    limits: &Limits,
+    settings: &AgentCompaction,
+    defaults: &AppDefaults,
+    fixed_tokens: usize,
+) -> usize {
+    fixed_tokens
+        .saturating_add(merge_tokens(limits, settings, defaults))
+        .saturating_add(tail_tokens(limits, settings, defaults))
+        .saturating_add(settings.min_fold_tokens.unwrap_or(defaults.min_fold_tokens))
+}
+
+/// Drop each [`ProblemKind::FoldRoom`] the published setup already has on that model, unless the
+/// draft makes it worse: an agent published before this check can still publish other changes.
+/// The Model page's card goes on naming the model.
+pub fn allow_published_fold_room(
+    problems: &mut Vec<Problem>,
+    draft: &ModelDraft,
+    published: &ModelDraft,
+    windows: &BTreeMap<String, ModelWindow>,
+    defaults: &AppDefaults,
+    fixed_tokens: usize,
+) {
+    let short = |setup: &ModelDraft, id: &str| {
+        roster_limits(setup, windows, defaults.output_tokens)
+            .find(|(entry, _, _)| *entry == id)
+            .and_then(|(_, _, limits)| limits)
+            .map_or(0, |limits| {
+                filled_tokens(&limits, &setup.compaction, defaults, fixed_tokens)
+                    .saturating_sub(limits.trigger_tokens)
+            })
+    };
+    problems.retain(|problem| {
+        problem.kind != ProblemKind::FoldRoom
+            || problem
+                .entry_id
+                .as_deref()
+                .is_none_or(|id| short(draft, id) > short(published, id))
+    });
+}
+
 /// Raise a row's trigger to at least `tokens`, held at the fold point (the fix a context error
 /// proposes when the fixed context outgrew the trigger); `current` is the model's effective
 /// limits before. A trigger the fold point cannot hold needs a higher ceiling.
@@ -491,6 +549,9 @@ pub enum ProblemKind {
     FixedContextTooLarge,
     /// A row's trigger, ceiling and output do not fit together.
     RowLimits,
+    /// Fixed context, merge threshold, verbatim tail and minimum fold do not fit under a model's
+    /// trigger, so a summary would leave the chat due for the next one.
+    FoldRoom,
     /// A model new to the roster is not granted to this agent, or its connection is revoked
     /// (#435): the catalog write would refuse it.
     NotGranted,
@@ -647,6 +708,24 @@ pub fn publish_problems(
                     limits.trigger_tokens, limits.fold_tokens
                 ),
             ));
+        } else {
+            // Fixed context + merge threshold + tail + one minimum fold must fit under the trigger.
+            let merge = merge_tokens(&limits, settings, defaults);
+            let min_fold = settings.min_fold_tokens.unwrap_or(defaults.min_fold_tokens);
+            let filled = filled_tokens(&limits, settings, defaults, fixed_tokens);
+            if filled > limits.trigger_tokens {
+                problems.push(Problem::new(
+                    ProblemKind::FoldRoom,
+                    Some(id),
+                    format!(
+                        "{name}: instructions, skills and tools ({fixed_tokens}), the merge \
+                         threshold ({merge}), the verbatim tail ({tail}) and the minimum fold \
+                         ({min_fold}) need {filled} tokens, more than its summary trigger of {}. \
+                         Lower the tail or the merge threshold, or raise the trigger.",
+                        limits.trigger_tokens
+                    ),
+                ));
+            }
         }
         // Fixed context + verbatim tail + summary + its reserve + output must fit the ceiling.
         let needed = fixed_tokens
@@ -754,6 +833,9 @@ mod tests {
         summary_tokens: 8_000,
         output_tokens: Some(64_000),
         summary_reserve_tokens: 0,
+        merge_percent: 15,
+        merge_floor_tokens: 8_000,
+        min_fold_tokens: 8_000,
     };
 
     fn kinds(problems: &[Problem]) -> Vec<(ProblemKind, Option<&str>)> {
@@ -1115,12 +1197,14 @@ mod tests {
             row(Some(140_000), None),
             [(ProblemKind::RowLimits, small())]
         );
-        assert!(row(Some(50_000), None).is_empty());
+        // 10k fixed + 30k merge threshold + 30k tail + 8k minimum fold.
+        assert_eq!(row(Some(77_999), None), [(ProblemKind::FoldRoom, small())]);
+        assert!(row(Some(78_000), None).is_empty());
         // A row's ceiling past the model's limit is held there; one too low for the trigger is
         // refused.
-        assert!(row(Some(50_000), Some(210_000)).is_empty());
+        assert!(row(Some(78_000), Some(210_000)).is_empty());
         assert_eq!(
-            row(Some(50_000), Some(110_000)),
+            row(Some(78_000), Some(110_000)),
             [(ProblemKind::RowLimits, small())]
         );
         // A blank trigger past the fold point is held there, not refused.
@@ -1131,15 +1215,23 @@ mod tests {
 
     #[test]
     fn fixed_context_tail_summary_and_output_must_fit_every_ceiling() {
-        let (draft, windows) = draft(Some("huge"));
+        let (mut draft, windows) = draft(Some("huge"));
+        // Hardly any summaries, and a late trigger, so that only the ceiling is short.
+        let defaults = AppDefaults {
+            merge_percent: 1,
+            merge_floor_tokens: 1,
+            min_fold_tokens: 1,
+            ..DEFAULTS
+        };
+        draft.compaction.trigger_percent = Some(95);
         // 200k window: 64k output + 30k tail + 8k summary leave 98k for the fixed context.
-        assert!(publish_problems(&draft, &windows, &DEFAULTS, 98_000).is_empty());
-        let problems = publish_problems(&draft, &windows, &DEFAULTS, 98_001);
+        assert!(publish_problems(&draft, &windows, &defaults, 98_000).is_empty());
+        let problems = publish_problems(&draft, &windows, &defaults, 98_001);
         assert!(kinds(&problems).contains(&(ProblemKind::FixedContextTooLarge, Some("small"))));
         // The summary reserve takes its room too.
         let reserved = AppDefaults {
             summary_reserve_tokens: 1_000,
-            ..DEFAULTS
+            ..defaults
         };
         assert!(publish_problems(&draft, &windows, &reserved, 97_000).is_empty());
         assert!(!publish_problems(&draft, &windows, &reserved, 97_001).is_empty());
@@ -1148,6 +1240,58 @@ mod tests {
         larger.compaction.max_summary_tokens = Some(20_000);
         assert!(publish_problems(&larger, &windows, &reserved, 78_000).is_empty());
         assert!(!publish_problems(&larger, &windows, &reserved, 78_001).is_empty());
+    }
+
+    /// A long tail used to pass: with full summary blocks every fold left the chat back at its
+    /// trigger, so it folded again on almost every step.
+    #[test]
+    fn a_fold_must_leave_room_under_the_trigger() {
+        let (mut draft, windows) = draft(Some("huge"));
+        // The 200k model: 120k trigger, 30k fixed, 30k merge threshold, 8k minimum fold.
+        let mut at = |tail: usize| {
+            draft.compaction.tail_percent = Some(tail);
+            let problems = publish_problems(&draft, &windows, &DEFAULTS, 30_000);
+            problems
+                .iter()
+                .map(|p| (p.kind, p.entry_id.clone().unwrap_or_default()))
+                .collect::<Vec<_>>()
+        };
+        assert!(at(26).is_empty());
+        assert_eq!(at(27), [(ProblemKind::FoldRoom, "small".to_owned())]);
+        // A smaller merge threshold or minimum fold makes the room.
+        draft.compaction.merge_percent = Some(14);
+        assert!(publish_problems(&draft, &windows, &DEFAULTS, 30_000).is_empty());
+        draft.compaction.merge_percent = None;
+        draft.compaction.min_fold_tokens = Some(6_000);
+        assert!(publish_problems(&draft, &windows, &DEFAULTS, 30_000).is_empty());
+        // Below its floor a merge threshold keeps the floor.
+        draft.compaction.merge_percent = Some(1);
+        draft.compaction.tail_percent = Some(38);
+        assert!(publish_problems(&draft, &windows, &DEFAULTS, 30_000).is_empty());
+        assert!(!publish_problems(&draft, &windows, &DEFAULTS, 30_001).is_empty());
+    }
+
+    /// An agent published with too long a tail keeps publishing other changes, but not a longer
+    /// tail, and a model it adds is checked like any other.
+    #[test]
+    fn a_published_tail_past_the_limit_stands_until_it_grows() {
+        let (mut published, windows) = draft(Some("huge"));
+        published.compaction.tail_percent = Some(30);
+        let check = |draft: &ModelDraft, published: &ModelDraft| {
+            let mut problems = publish_problems(draft, &windows, &DEFAULTS, 30_000);
+            allow_published_fold_room(&mut problems, draft, published, &windows, &DEFAULTS, 30_000);
+            problems.len()
+        };
+        let mut draft = published.clone();
+        assert_eq!(check(&draft, &published), 0);
+        draft.compaction.tail_percent = Some(29);
+        assert_eq!(check(&draft, &published), 0);
+        draft.compaction.tail_percent = Some(31);
+        assert_eq!(check(&draft, &published), 1);
+        // The small model is new to this roster.
+        draft.compaction.tail_percent = Some(30);
+        published.roster.entry_ids.retain(|id| id != "small");
+        assert_eq!(check(&draft, &published), 1);
     }
 
     #[test]

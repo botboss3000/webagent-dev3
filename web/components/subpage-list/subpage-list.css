@@ -58,18 +58,10 @@
   color: var(--fg-3);
   white-space: nowrap;
 }
-/* An amount that is in the prompt now reads black and bold, so it stands apart from the grey ones. */
+/* The amount itself reads black and bold. */
 .spl-figure b {
   color: var(--fg-1);
   font-weight: 700;
-}
-/* A figure for something that is not in the prompt now reads quieter. */
-.spl-figure .is-off {
-  color: var(--fg-4);
-  font-weight: 500;
-}
-.spl-figure .tok-sep {
-  color: var(--fg-4);
 }
 
 /* ---- one category ---- */
@@ -176,12 +168,27 @@
   animation-delay: calc(var(--i, 0) * 45ms);
 }
 
-/* A link list: the row opens another page, so a secondary control rides beside it. */
+/* A link list: the row opens another page, so a secondary control rides beside it. One highlight
+   covers both, so the item draws it in the row's place. */
 .spl-item {
   display: flex;
   align-items: center;
   gap: 2px;
   min-width: 0;
+  border-radius: 10px;
+  transition: background-color 0.18s ease;
+}
+.spl-item:has(> .spl-trailing) {
+  padding-right: 4px;
+}
+.spl-item:has(> .spl-trailing):hover {
+  background: color-mix(in srgb, var(--fg-1) 4%, transparent);
+}
+.spl-item:has(> .spl-trailing):has(> .spl-row:active) {
+  background: color-mix(in srgb, var(--fg-1) 7%, transparent);
+}
+.spl-item:has(> .spl-trailing) > .spl-row:is(:hover, :active) {
+  background: transparent;
 }
 .spl-item > .spl-row {
   flex: 1;

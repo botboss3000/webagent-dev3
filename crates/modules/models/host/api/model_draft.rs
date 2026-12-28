@@ -126,6 +126,9 @@ fn app_defaults(defaults: &crate::context_compaction::Config) -> AppDefaults {
         output_tokens: defaults.output_tokens,
         summary_reserve_tokens: defaults.summary_reserve_bytes
             / compaction::SETTING_BYTES_PER_TOKEN,
+        merge_percent: defaults.merge_percent,
+        merge_floor_tokens: defaults.merge_floor_tokens,
+        min_fold_tokens: defaults.min_fold_tokens,
     }
 }
 
@@ -140,8 +143,16 @@ async fn problems(
     let catalog = model_draft::with_details(&live.view, draft);
     let windows = model_draft::windows(&catalog, &draft.roster, live.published.as_ref());
     let fixed = fixed_tokens(app, identity, agent).await?;
-    let mut found =
-        compaction::publish_problems(draft, &windows, &app_defaults(&live.defaults), fixed);
+    let defaults = app_defaults(&live.defaults);
+    let mut found = compaction::publish_problems(draft, &windows, &defaults, fixed);
+    compaction::allow_published_fold_room(
+        &mut found,
+        draft,
+        &live.draft,
+        &windows,
+        &defaults,
+        fixed,
+    );
     found.extend(model_draft::grant_problems(&catalog, agent, &draft.roster));
     Ok(found)
 }
@@ -163,6 +174,14 @@ async fn view(app: &App, identity: &Value, agent: &str, live: &Live) -> Api {
     let fixed = fixed_tokens(app, identity, agent).await?;
     let defaults = app_defaults(&live.defaults);
     let mut problems = compaction::publish_problems(&draft, &windows, &defaults, fixed);
+    compaction::allow_published_fold_room(
+        &mut problems,
+        &draft,
+        &live.draft,
+        &windows,
+        &defaults,
+        fixed,
+    );
     problems.extend(model_draft::grant_problems(&catalog, agent, &draft.roster));
     let mut models = serde_json::Map::new();
     for (id, window) in &windows {
@@ -774,7 +793,7 @@ mod tests {
         draft["roster"]["roles"]["compaction"] = json!({"entry_id":"one"});
         draft["roster"]["aliases"] = json!({});
         draft["roster"]["compaction"] =
-            json!({"two":{"trigger_tokens":100_000,"summarizer":"compaction"}});
+            json!({"two":{"trigger_tokens":120_000,"summarizer":"compaction"}});
         draft["compaction"] = json!({"tail_floor_tokens":30_000,"ceiling_tokens":400_000,
             "fold_when_cache_lost":false});
         let saved = put(&app, 1, &draft).await.unwrap();
@@ -793,7 +812,7 @@ mod tests {
             RoleAssignment::new("one")
         );
         assert!(roster.aliases.is_empty());
-        assert_eq!(roster.compaction["two"].trigger_tokens, Some(100_000));
+        assert_eq!(roster.compaction["two"].trigger_tokens, Some(120_000));
         assert_eq!(roster.revision, live_roster.revision + 1);
         let store = app.store.for_agent(AGENT).await.unwrap();
         let thresholds = crate::context_compaction::agent_thresholds((&store), AGENT)
@@ -915,7 +934,7 @@ mod tests {
         draft["roster"]["roles"]["system_default"] = json!({"entry_id":"one"});
         draft["roster"]["aliases"] = json!({});
         draft["roster"]["compaction"] =
-            json!({"two":{"trigger_tokens":100_000,"summarizer":"compaction"}});
+            json!({"two":{"trigger_tokens":120_000,"summarizer":"compaction"}});
         let capabilities = live(&app).await.entries["two"].capabilities.clone();
         draft["entries"] =
             json!({"two":{"display_name":"Renamed two","capabilities":capabilities}});

@@ -3,9 +3,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
-// MODEL-DETAIL-COLUMNS and MODEL-ROW-MENU (model-table.js): a wide table shows each detail column
-// between the name and Usage; a phone keeps Model, Usage and More in view and scrolls sideways to
-// the details. The row's More menu sets its effort, removes it (two presses) and, for the caller's
+// MODEL-DETAIL-COLUMNS and MODEL-ROW-MENU (model-table.js): a view with room shows every column,
+// one with less scrolls sideways between Model and More, which stay in place, and in a view of 500 px
+// or less Model, Usage and More fill it at rest and the name gives way as the details scroll in. The header's line is there in every view. The row's More menu sets its effort, removes it (two presses) and, for the caller's
 // own model only, deletes it from My Models.
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
 const server=http.createServer(async(req,res)=>{
@@ -13,7 +13,7 @@ const server=http.createServer(async(req,res)=>{
   const u=new URL(req.url,'http://localhost').pathname;
   if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'
    +'<link rel="stylesheet" href="/web/shell/tokens.css"><link rel="stylesheet" href="/web/shared-assets/shared/css/design-system.css">'
-   +'<link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/reference.css">'
+   +'<link rel="stylesheet" href="/web/components/data-table/data-table.css"><link rel="stylesheet" href="/web/components/models/model-table.css"><link rel="stylesheet" href="/web/components/models/reference.css">'
    +'<main id="host" style="padding:12px;max-width:1100px"></main>');return;}
   const file=path.resolve(root,'.'+u);
   if(!['ui','web'].some(top=>file.startsWith(path.join(root,top)+'/')))throw Error('outside');
@@ -23,7 +23,7 @@ const server=http.createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
- for(const [label,viewport,touch] of [['desktop',{width:1200,height:900},false],['phone',{width:390,height:844},true]]){
+ for(const [label,viewport,touch] of [['desktop',{width:1200,height:900},false],['between',{width:620,height:900},false],['phone',{width:390,height:844},true]]){
   const context=await browser.newContext({viewport,hasTouch:touch,isMobile:touch});
   const page=await context.newPage();page.setDefaultTimeout(6000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   // Kept only for the diagnosis below: the Delete click once hung for 6 s (1 in 40 suite runs) with no cause found.
@@ -61,7 +61,7 @@ try{
    const row=list.querySelector('.ac-saved-injected:not(.ac-saved-head) .ac-saved-row');
    const at=sel=>row.querySelector(sel).getBoundingClientRect();
    const head=list.querySelector('.ac-saved-injected.ac-saved-head');
-   return {wide:list.classList.contains('mt-wide'),scrolls:list.scrollWidth>list.clientWidth+1,
+   return {narrow:list.classList.contains('is-narrow'),line:parseFloat(getComputedStyle(head).borderBottomWidth),under:parseFloat(getComputedStyle(row.parentNode).borderTopWidth),scrolls:list.scrollWidth>list.clientWidth+1,
     listLeft:box.left,listRight:box.right,
     name:[at('.ac-saved-name-click').left,at('.ac-saved-name-click').right],usage:at('.ac-saved-usage').left,more:at('.ac-saved-roles-cell').right,
     firstCol:at('.ac-saved-col').left,
@@ -76,16 +76,35 @@ try{
   assert.deepEqual(layout.cells,['DeepSeek','1M','64K','—','Default'],where+': each detail, a dash when blank');
   assert.ok(layout.headAligned,where+': header and cells line up');
   assert.ok(layout.ctxHidden,where+': the inline context readout gives way to the columns');
-  if(label==='desktop'){
-   assert.equal(layout.wide,true,where+': wide table');
-   assert.equal(layout.scrolls,false,where+': every column fits, no sideways scroll');
-   assert.ok(layout.firstCol>layout.name[1]-1&&layout.firstCol<layout.usage,where+': the details sit between the name and Usage');
+  assert.ok(layout.line>0&&layout.under===0,where+': the line is the header\'s own');
+  assert.ok(layout.more<=layout.listRight+1,where+': Model, Usage and More stay in view');
+  assert.ok(layout.firstCol>=layout.usage,where+': the details follow Usage at every width');
+  // Scrolled to the end, the name and More are where they were, on an opaque ground over the rest.
+  const pinned=await page.evaluate(async()=>{
+   const list=document.querySelector('.ac-model-saved-list'),rows=[...list.querySelectorAll('.ac-saved-injected:not(.ac-saved-head) .ac-saved-row.datatable-row')],spots=['.datatable-lead','.datatable-main','.datatable-end'];
+   const at=()=>rows.map(row=>spots.map(s=>{const r=row.querySelector(':scope > '+s).getBoundingClientRect();return [Math.round(r.left),Math.round(r.right)];}));
+   const before=at(),ground=getComputedStyle(rows[1].querySelector(':scope > .datatable-main')).backgroundColor;list.scrollLeft=list.scrollWidth;await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+   const last=rows[1].querySelector('.ac-saved-col:nth-last-child(2)').getBoundingClientRect(),after=at(),moved=list.scrollLeft;list.scrollLeft=0;
+   return {before,after,moved,ground,lastRight:last.right,endLeft:after[1][2][0]};
+  });
+  const still=at=>at.map(([lead,name,end])=>[lead,label==='phone'?name[0]:name,end]);
+  assert.deepEqual(still(pinned.after),still(pinned.before),where+': the name and More stay in place');
+  if(layout.scrolls){
+   assert.ok(pinned.moved>0,where+': it scrolled');
+   assert.doesNotMatch(pinned.ground,/rgba\(0, 0, 0, 0\)|transparent/,where+': they cover what goes under them');
+   assert.ok(pinned.lastRight<=pinned.endLeft+1,where+': the last detail can be scrolled clear of More');
+  }
+  if(label!=='phone'){
+   assert.equal(layout.narrow,false,where+': the columns stand side by side');
+   assert.equal(layout.scrolls,label==='between',where+': it scrolls sideways only when they don\'t all fit');
+   assert.ok(layout.firstCol<layout.listRight-60,where+': the details start in view');
+   assert.ok(layout.name[1]-layout.name[0]>=190,where+': the name keeps a readable width');
   }else{
-   assert.equal(layout.wide,false,where+': narrow table');
+   assert.equal(layout.narrow,true,where+': narrow table');
    assert.equal(layout.scrolls,true,where+': the details scroll in from the right');
-   assert.ok(layout.more<=layout.listRight+1,where+': Model, Usage and More stay in view');
-   assert.ok(layout.firstCol>=layout.listRight-3,where+': the details start at the view\'s edge '+JSON.stringify(layout));
-   assert.ok(layout.name[1]-layout.name[0]>150,where+': the name fills the view');
+   assert.ok(Math.abs(layout.usage-layout.name[1]-2)<=2&&layout.firstCol>=layout.more-24-6,where+': Model, Usage and More fill the view '+JSON.stringify(layout));
+   const name=pinned.after[1][1];
+   assert.ok(name[1]-name[0]>=120&&pinned.endLeft-name[1]>=100,where+': scrolled, the name gives way and stays readable '+JSON.stringify(pinned));
   }
   assert.equal(layout.overflow,false,where+': the page itself never scrolls sideways');
   // A row's details stay at the view's width while the list is scrolled.

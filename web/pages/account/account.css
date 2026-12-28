@@ -2,7 +2,7 @@
    (components/subpage-list), the fields, buttons and lists its config rows (components/config-rows), the
    avatar and tags its badge. Nothing is boxed inside another box, as on the agent's Models page
    (pages/agent/settings-look): only the models table draws one. */
-.account-page { width: 100%; max-width: 750px; margin: 0 auto; padding: 0 0 24px; }
+.account-page { padding: 0 0 24px; }
 .account-who { display: flex; align-items: center; gap: 12px; padding: 0 0 12px; }
 .account-who-text { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
 .account-who-name { font-size: 17px; line-height: 1.3; }

@@ -5,6 +5,8 @@
 
 import { brand } from '../shared-assets/brand/brand.js';
 import { mountChat } from '../chat/chat.js';
+import { installSelectLists } from '../components/select-list/select-list.js';
+import { installHoverTips } from '../components/tooltip/tooltip.js';
 import { mountWelcome, sendStarter, starterList } from '../chat/messages/welcome.js';
 import { isLightTheme, seedChatConfig, themed } from '../components/chat-config/chat-config.js';
 import { connectListener, watchAuthorization } from './auth-handoff.js';
@@ -18,6 +20,9 @@ import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/
 import { createSuggestionStore } from './triggers.js';
 import { PAGE_EVENT } from '../chat/messages/row-kinds.js';
 import { isLiveRunStatus } from '../chat/core/run-status.js';
+
+installSelectLists();
+installHoverTips();
 
 const params = new URL(location.href).searchParams;
 const hostOrigin = params.get('origin');

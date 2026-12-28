@@ -196,7 +196,7 @@ test('an entry with no working code reads Not available yet and cannot be switch
       assert.match(seen.shopify, /Not available yet: Store, product and order management\./, JSON.stringify(seen));
       assert.match(seen.slack, /Not available yet/);
       assert.doesNotMatch(seen.working, /Not available yet/);
-      assert.match(seen.system, /Resume interrupted runs\./, 'a System entry the engine runs keeps its description');
+      assert.match(seen.system, /Marked as unfinished: Resume interrupted runs\./, 'a System entry the engine runs says only that it is marked, and keeps its description');
       assert.doesNotMatch(seen.system, /Not available yet/);
       assert.equal(seen.systemDisabled, false);
       assert.equal(seen.shopifyDisabled, true, 'an off entry with no code cannot be switched on');
@@ -206,7 +206,7 @@ test('an entry with no working code reads Not available yet and cannot be switch
       assert.match(seen.note, new RegExp(`Not available yet: ${brand.name} cannot use this yet`));
       assert.doesNotMatch(seen.note, /Catalog metadata only/);
       assert.match(seen.slackNote, /switched off, it cannot be switched on again until it is available/);
-      assert.match(seen.title, /Not available yet/);
+      assert.equal(seen.title, '', 'the row itself says so; it has no hover text');
       await page.close();
     }
   } finally {

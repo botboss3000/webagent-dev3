@@ -97,7 +97,7 @@ try{
    if(visitors){
     await isAt('visitor');
     assert.equal(await why.count(),0,'nothing to explain');
-    if(kind==='Abilities')await page.getByText('Editing level: Visitor').waitFor();
+    if(kind==='Abilities')await page.waitForFunction(()=>document.querySelector('.save-pill-level')?.getAttribute('aria-label')==='Capability level to configure: Visitor');
     if(kind==='Models')await page.locator('.model-level-host').waitFor();
    }else{
     await link.waitFor();
@@ -131,7 +131,7 @@ try{
     await press(picker);await list.waitFor();await press(option('Member'));
     await isAt('member');
     if(kind==='Abilities'){
-     await page.getByText('Editing level: Member').waitFor();
+     await page.waitForFunction(()=>document.querySelector('.save-pill-level')?.getAttribute('aria-label')==='Capability level to configure: Member');
      // Unsaved changes: the link asks first.
      await page.locator('.oa-card input.conn-toggle').first().evaluate(n=>n.click());
      await page.locator('.save-pill.has-changes').waitFor();

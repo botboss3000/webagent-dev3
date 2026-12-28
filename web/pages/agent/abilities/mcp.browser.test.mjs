@@ -44,8 +44,15 @@ test('managers edit MCP connections from the operator view; others only read the
         const page = await browser.newPage({viewport: {width, height: 900}});
         page.setDefaultTimeout(8000);
         await page.goto('http://127.0.0.1:' + server.address().port + '/?manage=' + (manage ? 1 : 0));
-        await page.waitForSelector('.conn-card');
-        const seen = await page.evaluate(() => {
+        await page.waitForSelector('.v3-mcp-settings');
+        await page.waitForFunction(manage => /Choose the tools|read-only/.test(document.querySelector('[role=status]')?.textContent || '')
+          && document.querySelectorAll('.v3-mcp-settings .ab-rows .ab-expandable').length === 2
+          && (manage ? !![...document.querySelectorAll('button')].find(b => b.textContent === 'Add HTTPS endpoint') : true), manage);
+        // Each connection is a row that opens to its controls (or the note that only its owner can change it).
+        const expand = async index => page.evaluate(index => {
+          document.querySelectorAll('.v3-mcp-settings .ab-rows .ab-expandable')[index].click();
+        }, index);
+        const counts = () => page.evaluate(() => {
           const buttons = [...document.querySelectorAll('button')];
           const enabled = text => buttons.filter(b => b.textContent === text && !b.disabled).length;
           return {add: enabled('Add HTTPS endpoint'), edit: enabled('Edit connection'),
@@ -53,6 +60,13 @@ test('managers edit MCP connections from the operator view; others only read the
             hint: document.body.textContent.includes('Only the person who added this connection can change it.'),
             overflow: document.documentElement.scrollWidth > innerWidth};
         });
+        let seen = await counts();
+        if (manage) {
+          await expand(0);
+          seen = {...seen, ...await counts()};
+          await expand(1);
+          seen = {...seen, hint: (await counts()).hint};
+        }
         assert.equal(seen.overflow, false, `no sideways scroll at ${width}px`);
         if (manage) {
           assert.equal(seen.add, 1, `add enabled at ${width}px`);

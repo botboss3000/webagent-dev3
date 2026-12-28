@@ -4,7 +4,7 @@
 import { mountPageAssets } from '../../../shell/page-assets.js';
 import { mountPerformance } from './performance-page.js';
 
-export const meta = { title: 'Performance tracker' };
+export const meta = { title: 'Performance tracker', wide: true };
 
 export async function start(mount) {
   await mountPageAssets(mount, import.meta.url, { css: ['../users/users.css', '../issues/issues.css', './performance.css'] });
