@@ -12,7 +12,7 @@ Needs: Rust targets for the platform, the Tauri CLI (`cargo tauri`), and per pla
 Linux WebKitGTK dev packages; Windows MinGW-w64 and NSIS (`makensis`); Android the SDK
 and NDK (ANDROID_HOME, NDK_HOME) and Java 17+; macOS a Mac (CI) with Xcode.
 """
-import argparse, glob, json, os, shutil, subprocess, sys, tempfile, zipfile
+import argparse, glob, json, os, re, shutil, subprocess, sys, tempfile, zipfile
 from pathlib import Path
 
 SHELL = Path(__file__).resolve().parent
@@ -26,7 +26,7 @@ TARGETS = {
 }
 ANDROID_ABI = {"aarch64-linux-android": ("arm64-v8a", "aarch64"),
                "x86_64-linux-android": ("x86_64", "x86_64")}
-APP_FOLDERS = ["web", "abilities", "config", "plugins/gates", "plugins/engine"]
+APP_FOLDERS = ["web", "brand", "abilities", "config", "plugins/gates", "plugins/engine"]
 # Server-only parts: the administrator pages (Builds, Host Admin, App), the Administrator ability
 # pack (a drop-in pack the core build does not include) and the developer docs.
 APP_EXCLUDE = ["web/admin", "abilities/Administrator", "docs"]
@@ -114,11 +114,30 @@ NETWORK_SECURITY = """<?xml version="1.0" encoding="utf-8"?>
 """
 
 
-def prepare_android():
-    """Edits to the generated Android project, applied after every `tauri android init`:
-    keep native libraries extracted on disk (the server runs from the APK's native-library
-    folder) and allow plain HTTP to loopback only."""
+def brand_config(name, config):
+    """The Tauri settings that show the product's name (brand/brand.json), merged over
+    tauri.conf.json at build time. A merge replaces lists whole, so the windows are repeated."""
+    windows = [{**window, "title": name} for window in config["app"]["windows"]]
+    return {"productName": name, "app": {"windows": windows},
+            "bundle": {"shortDescription": name, "longDescription": f"{name} as a desktop app."}}
+
+
+def android_strings(text, name):
+    """strings.xml with the product's name as the app and window title."""
+    text, count = re.subn(r'(<string name="(?:app_name|main_activity_title)">)[^<]*(</string>)',
+                          lambda match: match[1] + name + match[2], text)
+    if not count:
+        raise ValueError("strings.xml has no app name")
+    return text
+
+
+def prepare_android(name):
+    """Edits to the generated Android project, applied after every `tauri android init`: show
+    the product's name, keep native libraries extracted on disk (the server runs from the APK's
+    native-library folder) and allow plain HTTP to loopback only."""
     app = SHELL / "gen/android/app"
+    strings = app / "src/main/res/values/strings.xml"
+    strings.write_text(android_strings(strings.read_text(), name))
     gradle = app / "build.gradle.kts"
     text = gradle.read_text()
     if "useLegacyPackaging" not in text:
@@ -218,8 +237,10 @@ def main():
     bundle()
     if args.bundle_only:
         return
-    # Icons are generated from the web app's own icon on every build (not committed).
-    run(["cargo", "tauri", "icon", str(ROOT / "web/app-icon.svg")], cwd=SHELL, env=env)
+    # Name and icons come from brand/ on every build (the icons are not committed).
+    name = json.loads((ROOT / "brand/brand.json").read_text())["name"]
+    named = ["--config", json.dumps(brand_config(name, json.loads((SHELL / "tauri.conf.json").read_text())))]
+    run(["cargo", "tauri", "icon", str(ROOT / "brand/icon.svg")], cwd=SHELL, env=env)
     if args.platform == "android" and not (SHELL / "gen/android/build.gradle.kts").exists():
         run(["cargo", "tauri", "android", "init", "--ci"], cwd=SHELL, env=env)
     binaries = SHELL / "binaries"
@@ -237,8 +258,8 @@ def main():
             shutil.copy2(server, binaries / f"webagent-server-{triple}{suffix}")
     profile = ["--debug"] if args.debug else []
     if args.platform == "android":
-        prepare_android()
-        run(["cargo", "tauri", "android", "build", *profile, "--apk",
+        prepare_android(name)
+        run(["cargo", "tauri", "android", "build", *profile, *named, "--apk",
              "--target", *[ANDROID_ABI[t][1] for t in TARGETS["android"]]], cwd=SHELL, env=env)
         suffix = "debug" if args.debug else "unsigned"
         check_page_alignment(sorted(glob.glob(str(SHELL / f"gen/android/app/build/outputs/apk/**/*-{suffix}.apk"),
@@ -249,7 +270,7 @@ def main():
     else:
         triple = TARGETS[args.platform][0]
         bundles = ["--bundles", "nsis"] if args.platform == "windows" else []
-        run(["cargo", "tauri", "build", *profile, "--target", triple, *bundles], cwd=SHELL, env=env)
+        run(["cargo", "tauri", "build", *profile, *named, "--target", triple, *bundles], cwd=SHELL, env=env)
         shell_target = Path(env.get("CARGO_TARGET_DIR", SHELL / "target"))
         print("outputs:", *glob.glob(str(shell_target / triple / "*/bundle/*/*.*"), recursive=True))
 

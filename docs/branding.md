@@ -43,11 +43,20 @@ Three names are settings an administrator can edit, so change them by hand: the 
 (`config/notifications/mail.json`, `from_name`) and the two page descriptions in
 `config/webapp/app-settings.json`. An existing default agent keeps the name its owner sees and can edit.
 
+## The desktop and Android app, and the bridge program
+
+`crates/app-shell/package.py` gives installers, the window, the phone's icon label and the icons the name and
+`icon.svg` from `brand/` when it builds them (`docs/desktop-app.md`), so a rename reaches people with the next
+installers. The names in `tauri.conf.json` are only defaults. Windows and Linux treat an installer with a new name
+as a new program: people remove the old one themselves, and their data stays because the identifier does.
+
+The bridge program (`tools/harness-bridge/`) says "the app" in what it prints and tells models.
+
 ## Not connected yet
 
 These still hold their own copy of the name or web address:
 
-- The desktop and Android app, and the bridge program.
+- The file and page names of a production release (`build-service/production.py`).
 - Web addresses.
 - Source Control's repository description and build trigger names
   (`abilities/Administrator/git_control/remote/provision.rs`).
@@ -57,6 +66,8 @@ These still hold their own copy of the name or web address:
 - `WebAgentWidget`, `data-wa-*`: customers' websites use them.
 - The `WebAgent-Session:` line in commits agents make: code reads it.
 - The "You are WebAgent" seeds in the engine and models crates: markers cut from stored prompts, never sent to a model.
+- The app identifier `live.webagent.app` (its data folder; phones match updates by it) and the bridge's folder and
+  service names ("WebAgent Bridge"): a new one would orphan data and installed services.
 - The Firefox extension ID (`docs/browser-extension.md`, Renaming) and the internal `webagent` names of
   packages, containers and settings. They are not shown to people.
 

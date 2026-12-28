@@ -9,7 +9,7 @@ export const TEXT_FILES = [
 ];
 /** Folder under web/ holding nothing but copies made here (and their test). */
 export const SERVED = 'shared-assets/brand/';
-/** Logo copies, path under web/ -> file here. The last two are read by the server and the desktop build. */
+/** Logo copies, path under web/ -> file here. The last two are read by the server. */
 export const COPIES = {
   ...Object.fromEntries(['logo.svg', 'mark.svg', 'icon.svg', 'icon-192.png', 'extension-icon-16.png', 'extension-icon-32.png',
     'extension-icon-48.png', 'extension-icon-128.png'].map(name => [SERVED + name, name])),

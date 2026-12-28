@@ -280,16 +280,16 @@ PREVIEW = 2000  # characters of a long message shown inline; the full text stays
 CLAUDE_ENV = {"ENABLE_TOOL_SEARCH": "false"}
 BARE = ["--setting-sources=", "--settings", '{"autoMemoryEnabled":false}', "--strict-mcp-config",
         "--disable-slash-commands", "--no-chrome"]
-AUTO_PROMPT = ("You are the language model behind a WebAgent agent. Act exactly as that model: follow the "
-    "agent instructions and conversation you are given and decide the next assistant turn. WebAgent's tools are "
-    "your mcp__harness__* tools (mcp__harness__<name> for the WebAgent tool <name>). Calling one hands it to "
-    "WebAgent, which runs it and sends the result in your next message, so after your tool calls end your turn "
+AUTO_PROMPT = ("You are the language model behind an agent of an app. Act exactly as that model: follow the "
+    "agent instructions and conversation you are given and decide the next assistant turn. The app's tools are "
+    "your mcp__harness__* tools (mcp__harness__<name> for the app's tool <name>). Calling one hands it to "
+    "the app, which runs it and sends the result in your next message, so after your tool calls end your turn "
     "without waiting. Images are saved as files you may Read. Your final text is the agent's reply.")
-OPENCODE_PROMPT = ("You are the language model behind a WebAgent agent. Act exactly as that model: follow the "
-    "agent instructions and conversation you are given and decide the next assistant turn. WebAgent's tools are "
-    "your webagent_* tools (webagent_<name> for the WebAgent tool <name>). Calling one hands it to WebAgent, which "
+OPENCODE_PROMPT = ("You are the language model behind an agent of an app. Act exactly as that model: follow the "
+    "agent instructions and conversation you are given and decide the next assistant turn. The app's tools are "
+    "your webagent_* tools (webagent_<name> for the app's tool <name>). Calling one hands it to the app, which "
     "runs it and sends the result in your next message, so after your tool calls end your turn without waiting. "
-    "To run a command use webagent_shell, never bash; to search, list, read or write files use WebAgent's file "
+    "To run a command use webagent_shell, never bash; to search, list, read or write files use the app's file "
     "tools (webagent_file_search, webagent_file_list, webagent_file_read, webagent_file_edit, webagent_file_write). "
     "Never use your own tools (bash, grep, glob, list, read, edit, write, patch, webfetch): every use is rejected, "
     "and this computer is not the agent's workspace.")
@@ -866,7 +866,7 @@ def check_sandbox():
     off where it has a setting for it."""
     global SANDBOX
     if PERSONAL:
-        print("personal-use mode: harnesses run unsandboxed with their own tools as before; WebAgent sends this "
+        print("personal-use mode: harnesses run unsandboxed with their own tools as before; the app sends this "
               "client only its owner's own chats", file=sys.stderr)
         return
     routes = load_routes()
@@ -1586,7 +1586,7 @@ def stop_calls(ids):
     for call in ids:
         STOPPED.add(call)
         if call in RUNNING:
-            print(f"{call}: stopped by WebAgent; interrupting its harness", file=sys.stderr)
+            print(f"{call}: stopped by the app; interrupting its harness", file=sys.stderr)
             interrupt(RUNNING[call])
 
 
@@ -1668,7 +1668,7 @@ def cmd_unpair(client_id):
             route["pairings"] = [p for p in route["pairings"] if p != client_id]
     if routes:
         write_private(ROUTES_FILE, routes)
-    print(f"forgot pairing {client_id}; revoke it on WebAgent's Models page too")
+    print(f"forgot pairing {client_id}; revoke it on the app's Models page too")
 
 
 def digest(value):
@@ -1739,7 +1739,7 @@ def remember(call, keep_copy=False):
     """Work out what is new for this chat. The full request is saved only when something reads it
     (Muse's agent, the manual `next`), newest copies only; otherwise no copy of a chat is kept."""
     if not call.get("session"):
-        raise RuntimeError("call without a WebAgent chat id; refused")
+        raise RuntimeError("call without a chat id; refused")
     ensure_runtime()
     folder = sessions_dir() / call["session"]
     folder.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -1925,7 +1925,7 @@ def cmd_stats(hours):
     rows = [r for r in rows if r["at"] >= cutoff]
     turns = [r for r in rows if not r["user_turn"] and r["gap_s"] is not None]
     print(f"{len(rows)} calls in the last {hours:g} h, {len(turns)} between turns of a run")
-    metrics = [("gap_s", turns, "reply -> next call fetched (WebAgent work + both polls)"),
+    metrics = [("gap_s", turns, "reply -> next call fetched (the app's work + both polls)"),
                ("prep_s", rows, "fetched -> CLI started (saving the request)"),
                ("startup_s", [dict(r, startup_s=r["cli_s"] - r["cli_inner_s"]) for r in rows if "cli_inner_s" in r],
                 "CLI process start/resume outside its own timer"),
@@ -2105,7 +2105,7 @@ def checkpoint_record(plan, state, delta, body, session):
 
 # The harness marks a forked session as a copy whose original may still be running (OpenCode 2.3's
 # fork notice); a checkpoint fork is the chat itself, so its first turn says so.
-CHECKPOINT_CONTINUED = ("(This is the same WebAgent chat, continued from a checkpoint after its history was "
+CHECKPOINT_CONTINUED = ("(This is the same chat, continued from a checkpoint after its history was "
                         "compacted. Ignore any notice that this conversation is a fork: no other copy of it is "
                         "running, and the work it started, broker tasks included, is yours to continue.)")
 
@@ -2141,7 +2141,7 @@ def mcp_stub(work):
                 with open(log, "a") as out:
                     out.write(entry + "\n")
             result = {"content": [{"type": "text", "text": "Already sent. End your turn now." if repeat else
-                                   "Sent to WebAgent; its result arrives in your next message. "
+                                   "Sent to the app; its result arrives in your next message. "
                                    "End your turn now unless you have other tool calls to make."}]}
         elif method == "ping":
             result = {}
@@ -2583,7 +2583,7 @@ def answer(call):
     except (Exception, SystemExit) as error:
         detail = str(error)[:300] or type(error).__name__
         # The journal gets the kind of failure only; its text (which may quote a chat) goes to WebAgent.
-        print(f"{call['id']}: failed ({type(error).__name__}, {len(detail)} characters reported to WebAgent)",
+        print(f"{call['id']}: failed ({type(error).__name__}, {len(detail)} characters reported to the app)",
               file=sys.stderr)
         source = {"source": error.source, "category": error.category, "retry_after": error.retry_after} \
             if isinstance(error, HarnessFailure) else {"source": "harness"}
@@ -2594,7 +2594,7 @@ def answer(call):
         try:
             post("/api/v3/harness-bridge/reply", {"id": call["id"], "error": detail, **source}, pairing=pairing_of(call))
         except Gone:
-            print(f"{call['id']}: WebAgent no longer waits for this call; failure not reported", file=sys.stderr)
+            print(f"{call['id']}: the app no longer waits for this call; failure not reported", file=sys.stderr)
         except Transient as failure:
             print(f"{call['id']}: could not report the failure ({failure})", file=sys.stderr)
     finally:
@@ -2658,7 +2658,7 @@ def run_claude(command, prompt, folder, stub=None):
                 kept.append(part)
         command, prompt = kept + ["--resume", output["session_id"]], "Continue."
     else:
-        raise RuntimeError(f"claude ran {CLAUDE_RUNS} times without a reply or a WebAgent tool call")
+        raise RuntimeError(f"claude ran {CLAUDE_RUNS} times without a reply or a call of the app's tools")
     output["_started"] = started
     return output
 
@@ -2911,10 +2911,10 @@ def fork_claude(call):
 # a Muse-side watcher (or a live Muse chat) answers it by writing the reply JSON, and
 # answer_muse validates and posts that reply. The handoff names the saved full request, so a
 # fresh agent turn can read the whole conversation; state["muse_session"] is a stable per-chat id.
-MUSE_PROMPT = ("You are the language model behind a WebAgent agent. Act exactly as that model: follow the "
+MUSE_PROMPT = ("You are the language model behind an agent of an app. Act exactly as that model: follow the "
     "agent instructions and conversation in the prompt and decide the next assistant turn. You cannot run "
-    "WebAgent's tools yourself; to use one of the listed WebAgent tools, return it in tool_calls with JSON "
-    "arguments matching its schema, and WebAgent runs it and sends you the result. If your prompt shows only "
+    "the app's tools yourself; to use one of the listed app tools, return it in tool_calls with JSON "
+    "arguments matching its schema, and the app runs it and sends you the result. If your prompt shows only "
     "what is new since the last turn and you need earlier context, read the full saved request named in the "
     "handoff before answering. Images appear as [image: /absolute/path] lines; you may view those files. "
     "Write only the reply JSON to the reply path named in the handoff: "
@@ -2968,9 +2968,9 @@ def answer_muse(call, folder, state, delta):
 # `codex exec resume <thread>`. WebAgent's tools come from this script's MCP stub, configured per run
 # with -c (user config, rules and AGENTS.md files are ignored). Its own shell runs read-only.
 CODEX = shutil.which("codex") or str(Path.home() / ".local" / "bin" / "codex")
-CODEX_PROMPT = ("You are the language model behind a WebAgent agent. Act exactly as that model: follow the "
-    "agent instructions and conversation you are given and decide the next assistant turn. WebAgent's tools are "
-    "the tools of the MCP server named webagent. Calling one hands it to WebAgent, which runs it and sends the "
+CODEX_PROMPT = ("You are the language model behind an agent of an app. Act exactly as that model: follow the "
+    "agent instructions and conversation you are given and decide the next assistant turn. The app's tools are "
+    "the tools of the MCP server named webagent. Calling one hands it to the app, which runs it and sends the "
     "result in your next message, so after your tool calls end your turn without waiting. Never run shell "
     "commands or read files on this computer: it is not the agent's workspace. Your final message is the "
     "agent's reply.")
@@ -4414,7 +4414,7 @@ def self_update(served, target, running_sha, restart):
         temp.write_bytes(served)
         os.chmod(temp, 0o700)
         os.replace(temp, target)
-        print(f"installed the bridge WebAgent serves ({hashlib.sha256(served).hexdigest()[:12]})")
+        print(f"installed the bridge the app serves ({hashlib.sha256(served).hexdigest()[:12]})")
     with IN_FLIGHT_LOCK:
         if IN_FLIGHT[0] > 0:
             return "waiting"

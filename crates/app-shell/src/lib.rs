@@ -44,7 +44,7 @@ pub fn run() {
                     }
                     Err(error) => {
                         let text =
-                            serde_json::to_string(&format!("WebAgent could not start: {error}"))
+                            serde_json::to_string(&format!("The app could not start: {error}"))
                                 .unwrap_or_default();
                         let _ = window.eval(&format!(
                             "document.getElementById('status').textContent={text}"
@@ -55,7 +55,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("WebAgent window")
+        .expect("app window")
         .run(|app, event| {
             if let RunEvent::Exit = event {
                 let child = app
@@ -95,6 +95,8 @@ fn start(data: &Path) -> Result<(Child, url::Url), String> {
         .env("V3_RUNTIME_ROOT", data.join("runtime"))
         .env("V3_WORKSPACE_ROOT", data.join("workspaces"))
         .env("V3_APP_ROOT", data.join("app"))
+        // `brand/`, which names the product, is found beside it.
+        .env("V3_WEB_ROOT", data.join("app").join("web"))
         .env("V3_ABILITIES_ROOT", data.join("app").join("abilities"))
         .env("V3_CHECKOUT_ROOT", data.join("checkout"))
         .env("TMPDIR", data.join("tmp"))

@@ -1,6 +1,7 @@
 """Android 16 KB page alignment in crates/app-shell/package.py: the linker argument per target
 and the readelf check that fails the build."""
 import importlib.util
+import json
 import tempfile
 import types
 import unittest
@@ -77,6 +78,31 @@ class Alignment(unittest.TestCase):
     def test_check_fails_with_no_apk(self):
         with self.assertRaises(SystemExit):
             package.check_page_alignment([], "readelf")
+
+
+
+class ProductName(unittest.TestCase):
+    """The installers show the name in brand/brand.json, not the defaults in tauri.conf.json."""
+
+    def test_build_settings_carry_the_name_and_keep_the_window(self):
+        config = json.loads((MODULE.parent / "tauri.conf.json").read_text())
+        named = package.brand_config("Test Name", config)
+        self.assertEqual(named["productName"], "Test Name")
+        [window], [before] = named["app"]["windows"], config["app"]["windows"]
+        self.assertEqual(window, {**before, "title": "Test Name"})
+        self.assertNotIn("WebAgent", json.dumps(named))
+        self.assertNotIn("identifier", named)
+
+    def test_android_titles_carry_the_name(self):
+        text = ('<resources>\n    <string name="app_name">Old</string>\n'
+                '    <string name="main_activity_title">Old</string>\n    <string name="other">Old</string>\n</resources>')
+        named = package.android_strings(text, "Test Name")
+        self.assertEqual((named.count(">Test Name<"), named.count(">Old<")), (2, 1))
+        with self.assertRaises(ValueError):
+            package.android_strings("<resources/>", "Test Name")
+
+    def test_the_installed_app_holds_the_brand_folder(self):
+        self.assertIn("brand", package.APP_FOLDERS)
 
 
 if __name__ == "__main__":
