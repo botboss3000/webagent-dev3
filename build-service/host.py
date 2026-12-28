@@ -9077,6 +9077,107 @@ class Broker:
             self._save_work()
         return {"task_id": item["task_id"], "install_release": "pending", "confirmed": True}
 
+    # Overlap brief and wake (broker task task-overlap-brief, 2026-12-28; README "Overlap brief and wake").
+    def _task_paths(self, item, tasks=None):
+        """The source paths an open task has changed or asked for: its applied edits, path claims and queued patch."""
+        value = (tasks or {}).get(item["key"]) if tasks is not None else None
+        if value is None:
+            try:
+                value = self.scheduler.store.get(item["key"])
+            except ValueError:
+                value = {"state": "waiting", "scopes": [], "requested": []}
+        if value["state"] in {"complete", "abandoned"}:
+            return set()
+        paths = {s[5:] for s in [*value["scopes"], *value["requested"]] if s.startswith("path:")}
+        paths.update(p for r in (item.get("applies") or {}).values() if r.get("status") == "success" for p in r.get("paths") or ())
+        return paths | set((item.get("queued_patch") or {}).get("paths") or ())
+
+    def overlap_brief(self, paths, exclude_key=None, item=None, tasks=None, created_before=None,
+                      limit=scheduler_module.ownership.OVERLAP_TASKS):
+        """Other open tasks whose work meets these paths (ownership.task_overlaps); [] when none. Advice only."""
+        try:
+            mine = {p.removeprefix("v3/") for p in paths or ()}
+            if not mine:
+                return []
+            others = []
+            for other in list(self.work.values()):
+                if other.get("key") == exclude_key or other.get("status") != "open":
+                    continue
+                if created_before is not None and (other.get("created_at") or 0) >= created_before:
+                    continue  # begun after that release: it started on the new source already
+                theirs = self._task_paths(other, tasks)
+                if theirs:
+                    others.append({"task": other["task_id"], "session": self.scheduler.session(other["key"]),
+                                   "purpose": other.get("purpose") or other.get("summary"), "paths": sorted(theirs),
+                                   "root": Path(other["workspace_path"]) if other.get("workspace_path") else None})
+            if not others:
+                return []
+            live = Path(self.runner.source) if getattr(self.runner, "source", None) else None
+            root = Path(item["workspace_path"]) if item and item.get("workspace_path") else live
+            try:
+                graph = scheduler_module.ownership.Components(root).package_graph() if root else None
+            except Exception:  # noqa: BLE001 - no Cargo graph: same-file and import overlaps still count
+                graph = None
+            tree = {p: root for p in mine}
+            for other in others:
+                for p in other["paths"]:
+                    tree.setdefault(p, other["root"] or live)
+            def read(path):
+                for base in (tree.get(path), live):
+                    target = base / path if base else None
+                    try:
+                        if target and target.is_file() and not target.is_symlink() and target.stat().st_size <= 524288:
+                            return target.read_text(errors="replace")
+                    except OSError:
+                        continue
+                return None
+            return scheduler_module.ownership.task_overlaps(mine, others, graph, read, limit)
+        except Exception as error:  # noqa: BLE001 - the brief is advice; never turn a begin or apply into an error
+            broker_log("overlap brief failed: " + type(error).__name__ + ": " + str(error)[:200])
+            return []
+
+    def overlap_wake_notes(self, tasks=None):
+        """After a task's release lands (its claims released, or 30 minutes after the release), leave one waking
+        note on each open task whose work meets the landed files, naming them and the commit. Once per release."""
+        now = time.time()
+        # Releases that finished before this broker started are never woken for (no burst after an install).
+        since = self.__dict__.get("_overlap_since")
+        if since is None:
+            # Kept on disk, so a restart skips only releases from before the feature, never one awaiting its wake.
+            marker = self.work_dir / "overlap-wake-since"
+            try:
+                since = float(marker.read_text())
+            except (OSError, ValueError):
+                since = now
+                marker.write_text(repr(now))
+            self._overlap_since = since
+        for job in list(self.jobs.values()):
+            if (job.get("status") != "completed" or job.get("overlap_woken") or not job.get("ownership_id")
+                    or (job.get("finished_at") or 0) < since
+                    or job.get("operation") not in ("build_deploy", "ui_deploy", "plugin_deploy")
+                    or not job.get("changed_paths") or now - (job.get("finished_at") or 0) > 86400):
+                continue
+            commit = (job.get("rebuild_closeout") or {}).get("commit") or job.get("commit")
+            try:
+                value = self.scheduler.store.get(job["ownership_id"])
+                commit = commit or (value["evidence"].get("deployment") or {}).get("commit") or value["evidence"].get("commit")
+                ended = value["state"] in {"complete", "abandoned"}
+            except (ValueError, AttributeError):
+                ended = True
+            if not ended and now - job["finished_at"] < 1800:
+                continue
+            job["overlap_woken"] = now
+            self._save(job)
+            landed = sorted({p.removeprefix("v3/") for p in job["changed_paths"]})
+            for hit in self.overlap_brief(landed, exclude_key=job["ownership_id"], tasks=tasks,
+                                          created_before=job["finished_at"], limit=None):
+                text = (f"Task {job.get('task_id')} released (job {job['job_id'][:8]}"
+                        + (f", commit {commit[:12]}" if commit else "") + "): it changed "
+                        + ", ".join(landed[:8]) + (f" (+{len(landed) - 8} more)" if len(landed) > 8 else "")
+                        + ". It meets your work: " + "; ".join(hit["reasons"])
+                        + ". Reread those files before your next edit; your draft moves onto the new source at your release.")
+                self._post_note(hit["task"], text)
+
     def _post_note(self, task, text):
         if not text:
             return
@@ -9901,6 +10002,7 @@ class Broker:
         """Mark a task abandoned and take it out of the broker install queue at once, so the next install's turn
         starts. Every abandon route (owner/administrator abandon, sync-decision cancel, ownership transfer) uses this."""
         item.update(status="abandoned", finished_at=time.time())
+        item.pop("purpose", None)  # the purpose lives only while the task is open
         self._save_work()
         try: self._lifecycle().leave_install_queue(self.state, item.get("key") or "")
         except Exception as error: broker_log("install queue leave failed: " + type(error).__name__)  # noqa: BLE001
@@ -20673,8 +20775,13 @@ class Broker:
                 except Exception:
                     receipt.update(status="uncertain", reason="source apply outcome requires review")
                 else:
+                    first = not any(r.get("status") == "success" for k, r in item["applies"].items() if k != request_id)
                     receipt.update(status="success", reason="checked patch applied")
                     self.scheduler.edited(item,trusted,workspace,request_id)
+                    if first:
+                        overlaps = self.overlap_brief(self._task_paths(item) | set(paths), item["key"], item)
+                        if overlaps:
+                            receipt["overlaps"] = overlaps
                     if isolated:
                         stopped = self._stop_stale_checks(item, tree, request_id, paths)
                         if stopped:
@@ -20683,6 +20790,8 @@ class Broker:
                 return dict(receipt)
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
+                if args.get("action") == "begin":
+                    extra -= {"purpose"}  # the user's request, shown to overlapping tasks ("Overlap brief and wake")
                 if args.get("action") in ("abandon", "suspend", "take_over"):
                     # The Builds page sends a request_id with every control (#402), so a double press acts once.
                     extra -= {"task_key", "reason", "request_id"}
@@ -20944,7 +21053,10 @@ class Broker:
                     self._start_next()
                     return {"task_id": task_id, "job_id": job["job_id"], "status": job["status"], "synchronization": report}
                 if action == "begin":
-                    if set(args) not in (
+                    purpose = args.get("purpose")
+                    if purpose is not None and (not isinstance(purpose, str) or not 1 <= len(purpose) <= 4000):
+                        raise ValueError("begin purpose takes 1 to 4000 characters: the user's request in their words")
+                    if set(args) - {"purpose"} not in (
                             {"action", "task_id", "summary"},
                             {"action", "task_id", "summary", "mode"},
                             {"action", "task_id", "summary", "paths"},
@@ -20973,7 +21085,12 @@ class Broker:
                                   if item.get("workspace_path") and item["status"] == "open" else None)
                         holders = (self.scheduler.path_awareness(intended, trusted, workspace, exclude_key=item["key"])
                                    if intended else {})
+                        if purpose and item["status"] == "open" and item.get("purpose") != purpose:
+                            item["purpose"] = purpose
+                            self._save_work()
+                        overlaps = self.overlap_brief(intended, item["key"], item) if intended else []
                         return {"task_id": task_id, "status": item["status"],
+                                **({"overlaps": overlaps} if overlaps else {}),
                                 "open_count": len(self._open_work()),
                                 "workspace_path": item.get("workspace_path"),
                                 "workspace_inputs_sha256": digest,
@@ -20984,6 +21101,7 @@ class Broker:
                         raise ValueError("coordination registry full; administrator maintenance required")
                     item = {"task_id": task_id, "user_id": trusted["user_id"],
                             "workspace": workspace, "summary": summary, "status": "open",
+                            **({"purpose": purpose} if purpose else {}),
                             "created_at": time.time(), "mode": mode, "key": key, "applies": {},
                             "provenance":{"origin":"operator"if trusted.get("local_caller")else"webagent",
                                 "session_id":None if trusted.get("local_caller")else workspace,
@@ -21012,7 +21130,9 @@ class Broker:
                     if item.get("audit_id"):
                         snap = self.audit.snapshot(item["audit_id"])
                         audit_view = {"id": snap["id"], "state": snap["state"], "tier": snap["tier"]}
+                    overlaps = self.overlap_brief(intended, key, item) if intended else []
                     return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
+                            **({"overlaps": overlaps} if overlaps else {}),
                             "workspace_path": item.get("workspace_path"),
                             "workspace_inputs_sha256": item.get("base_inputs_sha256"),
                             **({"audit": audit_view} if audit_view else {}),
@@ -21655,6 +21775,7 @@ class Broker:
                                                         "job_id": job_id}
                     self._save(job)
                     self.jobs[job_id] = job
+                    item.pop("purpose", None)  # the purpose lives only while the task is open
                     item.update(status="closed", inputs_sha256=current, job_id=job_id,
                                 finished_at=time.time())
                     self._save_work()
@@ -21679,6 +21800,7 @@ class Broker:
                 current, _ = context_digest(self.runner.snapshot())
                 if current != expected:
                     raise ValueError("stale work inputs")
+                item.pop("purpose", None)  # the purpose lives only while the task is open
                 item.update(status="closed", inputs_sha256=current, finished_at=time.time())
                 self._save_work()
                 job_id = self._auto_schedule(item, trusted, workspace)

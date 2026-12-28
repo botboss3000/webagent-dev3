@@ -1017,6 +1017,8 @@ def main():
     begin.add_argument("task_id")
     begin.add_argument("summary")
     begin.add_argument("--shared", action="store_true", help="legacy shared checkout coordination")
+    begin.add_argument("--purpose-file", help="the user's request in their own words (a file, or - for standard input); other "
+                       "tasks' overlap briefs show it while this task is open")
     audit = commands.add_parser("audit", help="this operator task's build audit: verdicts, questions and missing evidence")
     audit.add_argument("task_id", help="a task, or the word report: what the report-only auditor found")
     audit.add_argument("--hours", type=float, default=24, help="with report: how far back it looks (24)")
@@ -1409,6 +1411,10 @@ def main():
             arguments["summary"] = args.summary
             if not args.shared:
                 arguments["mode"] = "isolated"
+            if args.purpose_file:
+                purpose = (sys.stdin.read() if args.purpose_file == "-" else Path(args.purpose_file).read_text()).strip()[:4000]
+                if purpose:
+                    arguments["purpose"] = purpose
         if args.command == "finish":
             arguments["expected_inputs_sha256"] = args.expected
             if args.package_memory_cap is not None:arguments["package_memory_cap"]=args.package_memory_cap

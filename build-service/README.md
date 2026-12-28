@@ -4517,6 +4517,33 @@ release keeps `ui_test` and sends one notice naming the crates to `check=crate`;
 everything. The broker does not run that check itself:
 checks need a caller's credentials, and a re-merge has none.
 
+## Overlap brief and wake
+
+Advice only, never a wait (broker task `task-overlap-brief`, 2026-12-28). Claims are advisory, so two sessions can
+change related code without knowing. The broker tells each side:
+
+- **Brief.** `begin` with `paths`, and a task's first successful apply (operator `buildctl apply` and in-app
+  `build_work` edits alike), reply with `overlaps`: other open tasks whose work meets this one
+  (`ownership.task_overlaps`, called by `overlap_brief` in `host.py`). They meet when both changed the same file, when
+  a changed `web/` or `ui/` JS or CSS file imports (relative `import`, `import()` or `@import`) a file the other side
+  changed, or when a changed crate is, or depends through Cargo path dependencies on, the other side's changed crate
+  (`Components.package_graph`). A task's work is the paths of its successful applies, its `path:` claims, queued requests and queued patch. Docs never
+  count (they merge as text). At most 5 tasks, at most 4 reasons each; no `overlaps` field when none meet. Each entry
+  carries the task, its session and its purpose.
+- **Purpose.** `begin` takes an optional `purpose` (1–4000 characters: the user's request in their own words);
+  `buildctl begin --purpose-file FILE|-` sends it, and the local `broker-cycle.py` sends `work/TASK/request.txt`
+  at begin and again at the first apply (a repeated `begin` with the same summary updates it). Without one the brief
+  shows the task's summary. It is kept on the task record only while the task is open: closing or abandoning the task
+  removes it.
+- **Wake.** Housekeeping (`overlap_wake_notes`, every full pass) looks at each completed `build_deploy`, `ui_deploy` or
+  `plugin_deploy` job of the last day once: when its task's claims are released (or 30 minutes after the release, if
+  they are still held) it leaves one waking board note on each open task whose work meets the landed files, naming
+  the files, the commit when known and the reasons, and marks the job `overlap_woken`. A failed or cancelled release
+  wakes nobody; neither does a release that finished before the feature was first active (no burst after its
+  install; the time is kept in `overlap-wake-since` beside the work registry, so a restart skips nothing newer), and a
+  task begun after the release is skipped (it started on the new source). Housekeeping's one `tasks_snapshot()` read
+  serves every job of the pass. The wake has no 5-task limit: every overlapping open task gets its note.
+
 ## Docs never claim or block
 
 Claims come from `Components.scopes` in `ownership.py`. Markdown under `docs/` (except

@@ -39,7 +39,7 @@ After both replacements are healthy, the broker promotes changed release files
 into the shared checkout if those paths still match the prior or new release.
 A conflicting direct checkout edit holds subsequent releases for reconciliation.
 
-Codex uses the same broker through server-side `buildctl.py`: `begin` defaults to an isolated workspace, `inputs --task ID` reads its digest, `finish ID --expected DIGEST` queues one release, and `wait ID` polls without creating a job. The V2 Python bridge uses the same task registry and its own authenticated caller identity. Legacy shared-checkout work must not overlap isolated tasks.
+Codex uses the same broker through server-side `buildctl.py`: `begin` defaults to an isolated workspace (`--purpose-file FILE|-` adds the user's request, shown to overlapping tasks; build-service/README.md "Overlap brief and wake"), `inputs --task ID` reads its digest, `finish ID --expected DIGEST` queues one release, and `wait ID` polls without creating a job. The V2 Python bridge uses the same task registry and its own authenticated caller identity. Legacy shared-checkout work must not overlap isolated tasks.
 
 Local operator sessions can run from the T480 laptop or from the sidekick (ar-NUCi7), both over SSH (`ar`, and `webagent-ops` for routine broker commands). Tasks from either show as the same local operator (`t480`), so the summary's session name tells them apart. Sessions on either computer never run Rust checks or tests locally. They go through the broker, which runs them on the server or, when its sidekick lane is switched on, may run them on ar-NUCi7 (`buildctl sidekick status`; `build-service/README.md` "Broker sidekick").
 

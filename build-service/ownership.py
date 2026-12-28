@@ -272,6 +272,64 @@ def remerge_affected(components,released,drafted):
             if "*"in(landed,mine)or landed==mine or mine in reach(landed)or landed in reach(mine):hit.update((landed,mine))
     return sorted({"."if name=="*"else name for name in hit})
 
+# Overlap brief (broker task task-overlap-brief, 2026-12-28): which other open tasks touch the same work.
+OVERLAP_TASKS=5
+OVERLAP_LINES=4
+IMPORT_PATTERN=re.compile(r"""(?:\bimport\s*(?:[^'"()]*?\bfrom\s*)?|\bimport\s*\(\s*|@import\s+(?:url\()?\s*)['"]([^'"\n]{1,240})['"]""")
+def file_imports(path,text):
+    """Relative imports of one web/ JS or CSS file, as source paths; other files have none."""
+    if not path.startswith(("web/","ui/"))or not path.endswith((".js",".mjs",".css")):return set()
+    found=set()
+    for spec in IMPORT_PATTERN.findall(text or"")[:200]:
+        if not spec.startswith((".","/")):continue
+        target=posixpath.normpath(spec.lstrip("/")if spec.startswith("/")else posixpath.join(posixpath.dirname(path),spec))
+        if not target.startswith(".."):found.add(target)
+    return found
+def task_overlaps(mine,others,graph=None,read=None,limit=OVERLAP_TASKS):
+    """Open tasks whose work meets mine: a shared changed file, a changed web file that imports a changed file of the
+    other side, or a changed crate that depends on the other side's changed crate (Cargo path dependencies).
+
+    mine: changed source paths. others: [{"task","session","purpose","paths"}]. graph: (packages, edges) from
+    Components.package_graph(), or None. read(path) -> text or None for import scans. At most limit tasks (None: all),
+    each with at most OVERLAP_LINES reasons; [] when nothing meets."""
+    mine={p.removeprefix("v3/")for p in mine if not mergeable_doc(p.removeprefix("v3/"))}
+    packages,edges=graph or({},{})
+    def crate(path):
+        return max((p for p in packages if p!="."and(path==p or path.startswith(p+"/"))),key=len,default=None)
+    def reach(start):
+        seen=set();pending=[start]
+        while pending:
+            for dep in edges.get(pending.pop(),()):
+                if dep not in seen:seen.add(dep);pending.append(dep)
+        return seen
+    imports={}
+    def imported(path):
+        if path not in imports:imports[path]=file_imports(path,read(path)if read else None)
+        return imports[path]
+    result=[]
+    for other in others:
+        theirs={p.removeprefix("v3/")for p in other.get("paths")or()if not mergeable_doc(p.removeprefix("v3/"))}
+        if not mine or not theirs:continue
+        reasons=[]
+        shared=sorted(mine&theirs)
+        if shared:reasons.append("same file: "+", ".join(shared[:4])+(f" (+{len(shared)-4} more)"if len(shared)>4 else""))
+        for a,b in [(mine,theirs),(theirs,mine)]:
+            for path in sorted(a):
+                hits=sorted(imported(path)&b)
+                if hits:reasons.append(f"{path} imports {hits[0]}")
+        mine_crates={c for c in map(crate,mine)if c};their_crates={c for c in map(crate,theirs)if c}
+        for a in sorted(mine_crates):
+            for b in sorted(their_crates):
+                if a==b:reasons.append("same crate "+a)
+                elif b in reach(a):reasons.append(f"crate {a} depends on {b}")
+                elif a in reach(b):reasons.append(f"crate {b} depends on {a}")
+        if reasons:
+            unique=list(dict.fromkeys(reasons))
+            result.append({"task":other["task"],"session":other.get("session"),"reasons":unique[:OVERLAP_LINES],
+                **({"purpose":other["purpose"][:300]}if other.get("purpose")else{})})
+        if limit is not None and len(result)>=limit:break
+    return result
+
 class Connection(sqlite3.Connection):
     """SQLite context managers commit transactions and also close their owned descriptor."""
     def __exit__(self,*args):

@@ -1389,6 +1389,8 @@ class Scheduler:
         # Dry-run waiting tasks' stored patches once per new release; a failure only delays the note.
         try:self.broker.queued_patch_fits()
         except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running
+        try:self.broker.overlap_wake_notes(tasks)
+        except Exception:pass  # noqa: BLE001 - advice only; housekeeping must keep running
     ORPHAN_GRACE=300
     def release_orphan_claims(self,tasks=None):
         """Free contested claims of an unreachable orphaned owner after the delivered notice's window. tasks: a
