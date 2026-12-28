@@ -30,8 +30,9 @@ impl AccountsInit for StorageStore {
         self.access_repository().migrate_tiers_v2().await
     }
     async fn create_admin_account(&self, name: &str, hash: &str, generation: &str) -> Result<()> {
-        let mut tx = self.app_pool.begin().await?;
-        self.accounts_repository()
+        let accounts = self.accounts_repository();
+        let mut tx = accounts.begin_immediate().await?;
+        accounts
             .create_admin_in(
                 &mut tx,
                 name,
@@ -40,10 +41,8 @@ impl AccountsInit for StorageStore {
                 webagent_access::initial_admin_access(),
             )
             .await?;
-        self.access_repository()
-            .bootstrap_admin_membership_in(&mut tx)
-            .await?;
         tx.commit().await?;
+        // Adds the membership, now and, after a crash here, at the next start.
         self.access_repository().migrate_access_v1().await
     }
     async fn init_access_policy(&self) -> Result<()> {

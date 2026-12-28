@@ -388,3 +388,90 @@ async fn the_sign_in_sweep_removes_only_ended_sign_in_records_in_steps() {
         .unwrap()
         .is_some());
 }
+
+/// The detail is written after its entry, so a crash can leave an entry without it, and entries of
+/// earlier releases hold theirs themselves. Both are listed, and both count toward the caps.
+#[tokio::test]
+async fn entries_are_listed_without_detail_and_with_detail_of_their_own() {
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let limits = RequestLimits::default();
+    let open = target("open", Some(3), None);
+    let mut entries = Vec::new();
+    for _ in 0..3 {
+        entries.push(
+            admit(&repo, &limits, &open, elsewhere(1), Some("b"), 10)
+                .await
+                .unwrap(),
+        );
+    }
+    let sealed: Vec<u8> = sqlx::query_scalar("SELECT value FROM guest_creations WHERE id=?")
+        .bind(entries[0])
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        f.codec.unseal(&sealed).unwrap(),
+        json!({}),
+        "no detail here"
+    );
+    sqlx::query("DELETE FROM guest_details WHERE entry<>?")
+        .bind(entries[2])
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE guest_creations SET value=? WHERE id=?")
+        .bind(f.codec.seal(&json!({"address": "earlier"})).unwrap())
+        .bind(entries[1])
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    let view = repo.guest_creations(1, 50, false, 10).await.unwrap();
+    let addresses: Vec<_> = view["entries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["address"].as_str())
+        .collect();
+    assert_eq!(addresses, [Some("198.51.100.1"), Some("earlier"), None]);
+    let refused = admit(&repo, &limits, &open, elsewhere(2), None, 10).await;
+    assert_eq!(refused, Err(GuestRefusal::AgentBusy));
+    // Detail goes by its own time, also when its entry is gone already.
+    sqlx::query("DELETE FROM guest_creations")
+        .execute(&f.pool)
+        .await
+        .unwrap();
+    repo.prune_guest_log(2, 730, 10 * 86_400).await.unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM guest_details")
+        .fetch_one(&f.pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 0);
+}
+
+/// A detail that cannot be written changes no decision, and a group shows its newest entry that
+/// has detail.
+#[tokio::test]
+async fn a_failed_detail_keeps_the_decision_and_the_groups_sample() {
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let limits = RequestLimits::default();
+    let open = target("open", Some(2), None);
+    let first = admit(&repo, &limits, &open, elsewhere(1), Some("b"), 10).await;
+    assert!(first.is_ok());
+    sqlx::raw_sql(
+        "CREATE TRIGGER detail_fails BEFORE INSERT ON guest_details \
+         BEGIN SELECT RAISE(ABORT,'test detail'); END",
+    )
+    .execute(&f.pool)
+    .await
+    .unwrap();
+    let second = admit(&repo, &limits, &open, elsewhere(1), Some("b"), 20).await;
+    assert!(second.is_ok());
+    let third = admit(&repo, &limits, &open, elsewhere(1), Some("b"), 30).await;
+    assert_eq!(third, Err(GuestRefusal::AgentBusy));
+    let view = repo.guest_creations(1, 50, false, 30).await.unwrap();
+    assert_eq!(view["entries"].as_array().unwrap().len(), 3);
+    assert_eq!(view["networks"][0]["sample"]["network"], "198.51.100.0/24");
+    assert_eq!(view["browsers"][0]["sample"]["browser_id"], "b");
+}

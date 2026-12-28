@@ -37,5 +37,9 @@ webagent-storage = { path = ".." }
 webagent-usage = { path = "../../usage" }
 webagent-webapp = { path = "../../webapp" }
 
+[dev-dependencies]
+tempfile = "3"
+webagent-host-core = { path = "../../../host-core", features = ["test-support"] }
+
 [lints]
 workspace = true

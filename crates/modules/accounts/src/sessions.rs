@@ -35,33 +35,48 @@ pub fn session_key(token: &str) -> Option<String> {
     (token.len() == 36).then(|| auth_key(token))
 }
 impl<C: RecordCodec> Repository<'_, C> {
-    /// Revocation checks ownership in the same transaction as deletion.
+    /// Whether `user` has the sign-in `id`, which is then deleted, and its notification devices
+    /// ended. Ownership is checked again in the transaction that deletes it.
     pub async fn revoke_session(&self, user: &str, id: &str) -> Result<bool> {
-        let mut tx = self.app_pool.begin().await?;
-        // Acquire the writer before checking ownership to fence concurrent replacement.
-        sqlx::query("UPDATE docs SET value=value WHERE key LIKE 'auth:%'")
-            .execute(&mut *tx)
-            .await?;
         let rows: Vec<(String, Vec<u8>)> =
             sqlx::query_as("SELECT key,value FROM docs WHERE key LIKE 'auth:%'")
-                .fetch_all(&mut *tx)
+                .fetch_all(self.app_pool)
                 .await?;
         for (key, blob) in rows {
-            let doc = self.unseal(&blob)?;
-            // A record that names no owner matches nobody, so it is never revoked on the
-            // administrator's behalf by default.
-            if doc["user_id"].as_str() == Some(user) && doc["id"] == id {
-                sqlx::query("DELETE FROM docs WHERE key=?")
-                    .bind(&key)
-                    .execute(&mut *tx)
-                    .await?;
-                end_sign_in(&mut tx, &key, End::Revoked).await?;
-                tx.commit().await?;
-                return Ok(true);
+            if self.is_sign_in_of(&blob, user, id)? {
+                self.end_devices(&key, End::Revoked).await;
+                let deleted = self.delete_owned_sign_in(&key, user, id).await?;
+                self.end_devices(&key, End::Revoked).await;
+                return Ok(deleted);
             }
         }
-        tx.commit().await?;
         Ok(false)
+    }
+    /// A record that names no owner matches nobody, so it is never revoked on the
+    /// administrator's behalf by default.
+    fn is_sign_in_of(&self, blob: &[u8], user: &str, id: &str) -> Result<bool> {
+        let doc = self.unseal(blob)?;
+        Ok(doc["user_id"].as_str() == Some(user) && doc["id"] == id)
+    }
+    async fn delete_owned_sign_in(&self, key: &str, user: &str, id: &str) -> Result<bool> {
+        // Takes the writer before checking ownership, to fence a concurrent replacement.
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
+            .bind(key)
+            .fetch_optional(&mut *tx)
+            .await?;
+        let owned = match blob {
+            Some(blob) => self.is_sign_in_of(&blob, user, id)?,
+            None => false,
+        };
+        if owned {
+            sqlx::query("DELETE FROM docs WHERE key=?")
+                .bind(key)
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(owned)
     }
 }
 
@@ -263,36 +278,51 @@ impl<C: RecordCodec> Repository<'_, C> {
         }
         Ok((deleted, next))
     }
-    /// Ends the sign-in of `token` and, in the same transaction, the notification devices
-    /// opened under it.
+    /// Ends the sign-in of `token` and the notification devices opened under it.
     pub async fn logout(&self, token: &str) -> Result<()> {
         if token.len() == 36 {
             let key = auth_key(token);
+            self.end_devices(&key, End::SignedOut).await;
             let mut tx = self.app_pool.begin().await?;
             sqlx::query("DELETE FROM docs WHERE key=?")
                 .bind(&key)
                 .execute(&mut *tx)
                 .await?;
-            end_sign_in(&mut tx, &key, End::SignedOut).await?;
             tx.commit().await?;
+            self.end_devices(&key, End::SignedOut).await;
         }
         Ok(())
     }
 }
 
 impl<C: RecordCodec> Repository<'_, C> {
-    /// Revokes one sign-in (the Revoke buttons) and, in the same transaction, the
-    /// notification devices opened under it.
+    /// Revokes one sign-in (the Revoke buttons) and the notification devices opened under it.
     pub(crate) async fn delete_auth_key(&self, key: &str) -> Result<()> {
         anyhow::ensure!(key.starts_with("auth:"), "Invalid authentication key");
+        self.end_devices(key, End::Revoked).await;
         let mut tx = self.app_pool.begin().await?;
         sqlx::query("DELETE FROM docs WHERE key=?")
             .bind(key)
             .execute(&mut *tx)
             .await?;
-        end_sign_in(&mut tx, key, End::Revoked).await?;
         tx.commit().await?;
+        self.end_devices(key, End::Revoked).await;
         Ok(())
+    }
+    /// Ends the notification devices opened under the sign-in `key`. They are kept in `app.db` and
+    /// the sign-in is an account record, so this is a write of its own, made twice: before the
+    /// sign-in is deleted, so that a stop right after the deletion leaves no device on, and after
+    /// it, for a device turned on in between. A failure never keeps the sign-in: the sender's
+    /// checks and the hourly clean-up end what is left, until the sign-in's normal end.
+    async fn end_devices(&self, key: &str, end: End) {
+        let ended = async {
+            let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+            end_sign_in(&mut tx, key, end).await?;
+            anyhow::Ok(tx.commit().await?)
+        };
+        if ended.await.is_err() {
+            tracing::warn!("Notification devices of an ended sign-in are left to the clean-up");
+        }
     }
 }
 
@@ -523,7 +553,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// Existing one-time grant repair: Access supplies the role and target tier; identity is unchanged.
     pub async fn initialize_tier_assignment_in(
         &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        tx: &mut crate::AccountTransaction,
         role: &str,
         tier: &str,
     ) -> Result<()> {
@@ -533,7 +563,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         );
         let rows: Vec<(String, Vec<u8>)> =
             sqlx::query_as("SELECT user_id,value FROM user_accounts")
-                .fetch_all(&mut **tx)
+                .fetch_all(&mut *tx.0)
                 .await?;
         for (id, blob) in rows {
             let mut account = self.unseal(&blob)?;
@@ -546,7 +576,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .unwrap_or(0)
                 .checked_add(1)
                 .ok_or_else(|| anyhow::anyhow!("Account revision overflow"))?);
-            crate::account_rows::update(tx, &id, None, &self.seal(&account)?).await?;
+            crate::account_rows::update(&mut tx.0, &id, None, &self.seal(&account)?).await?;
         }
         Ok(())
     }

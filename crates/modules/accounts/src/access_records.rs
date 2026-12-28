@@ -150,9 +150,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .await?;
         blobs.iter().map(|blob| self.unseal(blob)).collect()
     }
-    /// The account's state inside a caller's own app.db transaction (engine/host/services.rs).
-    /// An account transaction uses [`Self::lock_account_in`].
-    pub async fn account_state_in(
+    async fn account_state_in(
         &self,
         tx: &mut Transaction<'_, Sqlite>,
         id: &str,
@@ -173,6 +171,14 @@ impl<C: RecordCodec> Repository<'_, C> {
         id: &str,
     ) -> Result<Option<Value>> {
         crate::account_rows::lock(&mut tx.0, id).await?;
+        self.account_state_in(&mut tx.0, id).await
+    }
+    /// The account's state as `tx` sees it, without taking the write lock.
+    pub async fn read_account_in(
+        &self,
+        tx: &mut AccountTransaction,
+        id: &str,
+    ) -> Result<Option<Value>> {
         self.account_state_in(&mut tx.0, id).await
     }
     pub async fn all_account_states_in(
@@ -317,17 +323,18 @@ impl<C: RecordCodec> Repository<'_, C> {
         crate::account_rows::update(&mut tx.0, id, None, &self.seal(&account)?).await?;
         Ok(())
     }
-    /// Existing startup import only: Access owns which initial grant is supplied.
-    pub async fn initialize_admin_assignment_in(
+    /// Existing startup import only: Access owns which initial grant is supplied. Whether there is
+    /// an administrator; repeating it changes nothing.
+    pub async fn initialize_admin_assignment(
         &self,
-        tx: &mut Transaction<'_, Sqlite>,
         status: AccountStatus,
         role: &str,
         tier: &str,
     ) -> Result<bool> {
+        let mut tx = self.begin_immediate().await?;
         let blob: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id='admin'")
-                .fetch_optional(&mut **tx)
+                .fetch_optional(&mut *tx.0)
                 .await?;
         let Some(blob) = blob else {
             return Ok(false);
@@ -341,8 +348,9 @@ impl<C: RecordCodec> Repository<'_, C> {
             account["role"] = json!(role);
             account["tier_id"] = json!(tier);
             account["access_revision"] = json!(1);
-            crate::account_rows::update(tx, "admin", None, &self.seal(&account)?).await?;
+            crate::account_rows::update(&mut tx.0, "admin", None, &self.seal(&account)?).await?;
         }
+        tx.commit().await?;
         Ok(true)
     }
 }

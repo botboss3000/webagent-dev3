@@ -312,7 +312,7 @@ mod tests {
     ];
 
     /// Tables that hold account records. No code outside this crate names one, except [`OUTSIDE`].
-    const TABLES: [&str; 12] = [
+    const TABLES: [&str; 13] = [
         "user_accounts",
         "user_profiles",
         "account_instance",
@@ -323,16 +323,9 @@ mod tests {
         "password_reset_requests",
         "guest_creations",
         "guest_creation_days",
+        "guest_details",
         "account_tiers",
         "push_device",
-    ];
-    /// Repository functions that take a caller's own app.db transaction, so each use mixes
-    /// account rows with the caller's.
-    const BORROWED: [&str; 4] = [
-        "account_state_in",
-        "initialize_admin_assignment_in",
-        "initialize_tier_assignment_in",
-        "create_admin_in",
     ];
     /// Account records reached through the generic document store or the audit log.
     const TEXTS: [&str; 6] = [
@@ -357,45 +350,15 @@ mod tests {
         ),
         (
             "crates/modules/access/src/repository.rs",
-            "user_accounts",
-            Some(1),
-            "foreign key of the legacy app.db agent_memberships",
-        ),
-        (
-            "crates/modules/access/src/repository.rs",
-            "initialize_admin_assignment_in",
-            Some(1),
-            "start-up repair: assignment, app.db membership and marker commit together",
-        ),
-        (
-            "crates/modules/access/src/repository.rs",
             "'account_created'",
             Some(1),
             "the audit list mixes account and other events in one order",
         ),
         (
             "crates/modules/access/host-storage/src/accounts.rs",
-            "create_admin_in",
-            Some(1),
-            "first-run setup commits the administrator and its app.db membership together",
-        ),
-        (
-            "crates/modules/access/host-storage/src/accounts.rs",
             "\"auth:",
             Some(1),
             "the legacy registration policy document, not a sign-in record",
-        ),
-        (
-            "crates/modules/engine/host/services.rs",
-            "account_state_in",
-            Some(1),
-            "the administrator check runs under the write lock of the setting it guards",
-        ),
-        (
-            "crates/modules/storage/host/src/account_levels.rs",
-            "initialize_tier_assignment_in",
-            Some(1),
-            "one-time repair that commits with its app.db marker",
         ),
         (
             "crates/modules/storage/src/revisions.rs",
@@ -416,22 +379,10 @@ mod tests {
             "the table's declared writer; accounts depends on this crate",
         ),
         (
-            "crates/modules/notifications/src/push/store.rs",
-            DOCS_BY_AUTH_KEY,
-            Some(3),
-            "a device exists only while its sign-in does",
-        ),
-        (
             "crates/modules/notifications/src/push/jobs.rs",
             "push_device",
             None,
             "push jobs are queued by joining their devices",
-        ),
-        (
-            "crates/modules/notifications/src/push/jobs.rs",
-            DOCS_BY_AUTH_KEY,
-            Some(1),
-            "the clean-up ends devices whose sign-in is gone",
         ),
         (
             "src/api/chat.rs",
@@ -545,7 +496,6 @@ mod tests {
     fn uses(code: &str) -> Vec<(&'static str, usize)> {
         let mut found: Vec<(&'static str, usize)> = TABLES
             .into_iter()
-            .chain(BORROWED)
             .chain(TEXTS)
             .map(|needle| (needle, mentions(code, needle)))
             .collect();
@@ -611,21 +561,19 @@ mod tests {
     }
 
     #[test]
-    fn the_boundary_guard_sees_reads_joins_and_borrowed_transactions() {
+    fn the_boundary_guard_sees_reads_and_joins() {
         for (code, needle) in [
             (
                 "SELECT 1 FROM agent_directory d, user_accounts u",
                 "user_accounts",
             ),
             ("JOIN user_accounts u", "user_accounts"),
-            (".account_state_in(&mut tx", "account_state_in"),
         ] {
             assert_eq!(mentions(code, needle), 1, "{code}");
         }
         for (code, needle) in [
             ("ON user_accounts_email", "user_accounts"),
             ("push_device_mail", "push_device"),
-            ("queue_account_state_input", "account_state_in"),
             ("pub async fn guest_creations(", "guest_creations"),
             ("api::guest_creations(", "guest_creations"),
         ] {

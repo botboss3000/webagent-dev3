@@ -15,23 +15,13 @@ async fn db() -> Db {
         .unwrap();
     schema(&pool).await.unwrap();
     schema(&pool).await.unwrap();
-    for key in ["auth:a1", "auth:a2", "auth:b1"] {
-        sign_in(&pool, key).await;
-    }
     Db { _root: root, pool }
-}
-
-async fn sign_in(pool: &SqlitePool, key: &str) {
-    sqlx::query("INSERT INTO docs(key,value) VALUES(?,x'00')")
-        .bind(key)
-        .execute(pool)
-        .await
-        .unwrap();
 }
 
 fn signed(key: &str) -> SignIn<'_> {
     SignIn {
         key,
+        exists: !matches!(key, "auth:missing" | "auth:gone"),
         generation: "g1",
         epoch: Some(3),
         expires: 2_000,

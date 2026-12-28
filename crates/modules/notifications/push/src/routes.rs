@@ -60,6 +60,7 @@ const NEW_KEY: &str = "The notification key changed. Turn notifications on again
 const NOT_DELIVERED: &str = "The notification could not be delivered. Try again later.";
 const SUBSCRIPTION_GONE: &str =
     "This browser's notification subscription no longer works. Turn notifications on again.";
+const DEVICE_OFF: &str = "Notifications are off on this device";
 const NO_DEVICE: &str = "Device not found";
 const ACCOUNT_CHANGED: &str =
     "That device stopped: your password or sign-in settings changed. Open the app there again.";
@@ -154,10 +155,34 @@ fn person(identity: Option<&Identity>) -> Result<&Identity, ApiError> {
     Ok(identity)
 }
 
-/// The sign-in this request came with: devices are written only while its record exists.
-fn sign_in<'a>(identity: &'a Identity, doc: &Value) -> SignIn<'a> {
+/// Whether the sign-in record `key` exists now.
+async fn sign_in_exists(core: &StoreCore, key: &str) -> Result<bool, ApiError> {
+    Ok(core.accounts_repository().sign_in_exists(key).await?)
+}
+
+/// After a device was written: whether the sign-in it was written under is still there. If it was
+/// revoked in between, the revoke may have looked for devices before this one was written, so the
+/// device ends here.
+async fn still_signed_in(core: &StoreCore, id: &str, key: &str, at: i64) -> Result<bool, ApiError> {
+    if sign_in_exists(core, key).await? {
+        return Ok(true);
+    }
+    let mut tx = write(core).await?;
+    let same = store::get(&mut tx, id)
+        .await?
+        .is_some_and(|device| device.auth_key == key);
+    if same {
+        store::end_with_message(&mut tx, id, End::Revoked, at).await?;
+    }
+    tx.commit().await.map_err(anyhow::Error::from)?;
+    Ok(false)
+}
+
+/// The sign-in this request came with; `exists` as [`sign_in_exists`] just answered.
+fn sign_in<'a>(identity: &'a Identity, doc: &Value, exists: bool) -> SignIn<'a> {
     SignIn {
         key: &identity.credential_key,
+        exists,
         generation: &identity.generation,
         epoch: identity.auth_epoch,
         expires: doc["expires"].as_i64().unwrap_or(0),
@@ -470,6 +495,7 @@ async fn turn_on_in<S: Sender>(
     let written_at = stamp(at);
     // Written only now, and only while the sign-in record exists: a revoke that arrived while
     // the first notification was on its way leaves nothing behind.
+    let signed_in = sign_in_exists(core, &identity.credential_key).await?;
     let mut tx = write(core).await?;
     let address = Address {
         digest: &digest,
@@ -483,7 +509,7 @@ async fn turn_on_in<S: Sender>(
         &id,
         address,
         &proof_digest,
-        sign_in(identity, doc),
+        sign_in(identity, doc, signed_in),
         written_at,
     )
     .await?;
@@ -499,6 +525,7 @@ async fn turn_on_in<S: Sender>(
                 _ => None,
             };
             tx.commit().await.map_err(anyhow::Error::from)?;
+            let kept = still_signed_in(core, &id, &identity.credential_key, written_at).await;
             match queued {
                 Some(true) => mail::wake(),
                 Some(false) => tracing::warn!(
@@ -506,6 +533,9 @@ async fn turn_on_in<S: Sender>(
                     "push: the new-device mail was held back by a sending cap"
                 ),
                 None => {}
+            }
+            if !kept? {
+                return Err(refused(StatusCode::UNAUTHORIZED, SIGN_IN));
             }
             if announce {
                 add_entry(
@@ -595,6 +625,7 @@ async fn opened_in<S: Sender>(
         given: given.as_deref(),
         fresh: &fresh_digest,
     };
+    let signed_in = sign_in_exists(core, &identity.credential_key).await?;
     let mut tx = write(core).await?;
     let answer = store::opened(
         &mut tx,
@@ -603,7 +634,7 @@ async fn opened_in<S: Sender>(
         address,
         proof,
         key.id(),
-        sign_in(identity, doc),
+        sign_in(identity, doc, signed_in),
         written_at,
     )
     .await?;
@@ -625,6 +656,9 @@ async fn opened_in<S: Sender>(
     // notification sent here (an iPhone's tap may only bring the app forward).
     if state["state"] == "on" {
         if let Some(id) = state["id"].as_str().map(str::to_owned) {
+            if !still_signed_in(core, &id, &identity.credential_key, written_at).await? {
+                return Err(refused(StatusCode::UNAUTHORIZED, SIGN_IN));
+            }
             let (open, _) = crate::sender::handled_places(push.store, &id, written_at).await?;
             state["open"] = json!(open);
             let newest =
@@ -681,10 +715,7 @@ async fn change_in<S: Sender>(
         .filter(|device| device.user_id == user)
         .ok_or_else(|| refused(StatusCode::NOT_FOUND, NO_DEVICE))?;
     if !device.on {
-        return Err(refused(
-            StatusCode::CONFLICT,
-            "Notifications are off on this device",
-        ));
+        return Err(refused(StatusCode::CONFLICT, DEVICE_OFF));
     }
     let at = now();
     // The account's password or sign-in settings changed since this device was turned on or
@@ -695,6 +726,9 @@ async fn change_in<S: Sender>(
         store::end_with_message(&mut tx, &device.id, End::AccountChanged, stamp(at)).await?;
         tx.commit().await.map_err(anyhow::Error::from)?;
         return Err(refused(StatusCode::CONFLICT, ACCOUNT_CHANGED));
+    }
+    if crate::sender::ended_with_sign_in(push.store, &device, stamp(at)).await? {
+        return Err(refused(StatusCode::CONFLICT, DEVICE_OFF));
     }
     if !push
         .attempts

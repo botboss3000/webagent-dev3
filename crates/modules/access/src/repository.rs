@@ -1052,45 +1052,35 @@ pub fn validate_membership_actor(actor_id: &str) -> Result<()> {
 
 impl<C: RecordCodec> Repository<'_, C> {
     pub async fn migrate_access_v1(&self) -> Result<()> {
-        // Immediate: SQLite does not wait for another writer when a transaction that has read
-        // starts to write; it fails at once with "database is locked" (#743).
-        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         let marker: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM docs WHERE key='storage:access_v1'")
-                .fetch_optional(&mut *tx)
+                .fetch_optional(self.app_pool)
                 .await?;
         if let Some(marker) = &marker {
             if self.unseal(marker)?["version"] != 1 {
                 bail!("Unsupported access migration marker");
             }
         }
-        if self
+        // The account first, then what app.db keeps about it. Both run at every start, so a crash
+        // between them, or between an administrator and the membership, is repaired by the next.
+        let administrator = self
             .accounts()
-            .initialize_admin_assignment_in(
-                &mut tx,
+            .initialize_admin_assignment(
                 AccountStatus::Active,
                 "administrator",
                 access::ADMINISTRATOR_TIER,
             )
-            .await?
-        {
-            let membership = json!({"user_id":"admin","agent_id":"shared_default",
-                "relationship":Relationship::Owner,"revision":1});
-            sqlx::query(
-                "INSERT OR IGNORE INTO agent_memberships(user_id,agent_id,value) VALUES(?,?,?)",
-            )
-            .bind("admin")
-            .bind("shared_default")
-            .bind(self.seal(&membership)?)
+            .await?;
+        // Immediate: SQLite does not wait for another writer when a transaction that has read
+        // starts to write; it fails at once with "database is locked" (#743).
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        if administrator {
+            self.keep_admin_membership_in(&mut tx).await?;
+        }
+        sqlx::query("INSERT OR IGNORE INTO docs(key,value) VALUES('storage:access_v1',?)")
+            .bind(self.seal(&json!({"version":1}))?)
             .execute(&mut *tx)
             .await?;
-        }
-        if marker.is_none() {
-            sqlx::query("INSERT INTO docs(key,value) VALUES('storage:access_v1',?)")
-                .bind(self.seal(&json!({"version":1}))?)
-                .execute(&mut *tx)
-                .await?;
-        }
         tx.commit().await?;
         Ok(())
     }
@@ -1145,22 +1135,49 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn initialize_authorization_tables(&self) -> Result<()> {
         // Tiers live in the access policy file; the former seed table is gone.
         sqlx::raw_sql("DROP TABLE IF EXISTS entitlement_tiers;
-   CREATE TABLE IF NOT EXISTS agent_memberships(user_id TEXT NOT NULL REFERENCES user_accounts(user_id),agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));")
+   CREATE TABLE IF NOT EXISTS agent_memberships(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));")
    .execute(self.app_pool).await?;
+        self.release_memberships_from_accounts().await?;
         crate::billing_link::schema(self.app_pool).await
     }
-    /// The host commits only after Accounts has inserted the original administrator.
-    pub async fn bootstrap_admin_membership_in(
+    /// Earlier releases tied the legacy memberships to the account table beside them, which a
+    /// table in another database cannot be. SQLite drops a reference only with its table, so the
+    /// rows go through a new one, all in one transaction.
+    async fn release_memberships_from_accounts(&self) -> Result<()> {
+        const REFERENCES: &str =
+            "SELECT COUNT(*) FROM pragma_foreign_key_list('agent_memberships')";
+        let references: i64 = sqlx::query_scalar(REFERENCES)
+            .fetch_one(self.app_pool)
+            .await?;
+        if references == 0 {
+            return Ok(());
+        }
+        let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
+        // The web program and the loop start together: the other one may have done it.
+        let references: i64 = sqlx::query_scalar(REFERENCES).fetch_one(&mut *tx).await?;
+        if references > 0 {
+            sqlx::raw_sql("CREATE TABLE agent_memberships_free(user_id TEXT NOT NULL,agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));
+   INSERT INTO agent_memberships_free(user_id,agent_id,value) SELECT user_id,agent_id,value FROM agent_memberships;
+   DROP TABLE agent_memberships;
+   ALTER TABLE agent_memberships_free RENAME TO agent_memberships;")
+   .execute(&mut *tx).await?;
+        }
+        Ok(tx.commit().await?)
+    }
+    /// The first administrator's legacy membership; one that is there stays as it is.
+    async fn keep_admin_membership_in(
         &self,
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     ) -> Result<()> {
         let membership = json!({"user_id":"admin","agent_id":"shared_default","relationship":Relationship::Owner,"revision":1});
-        sqlx::query("INSERT INTO agent_memberships(user_id,agent_id,value) VALUES(?,?,?)")
-            .bind("admin")
-            .bind("shared_default")
-            .bind(self.seal(&membership)?)
-            .execute(&mut **tx)
-            .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO agent_memberships(user_id,agent_id,value) VALUES(?,?,?)",
+        )
+        .bind("admin")
+        .bind("shared_default")
+        .bind(self.seal(&membership)?)
+        .execute(&mut **tx)
+        .await?;
         Ok(())
     }
 }

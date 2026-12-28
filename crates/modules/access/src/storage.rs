@@ -993,7 +993,7 @@ pub(crate) mod integration_tests {
         assert_eq!(alice["access_revision"], 2);
     }
     #[tokio::test]
-    async fn legacy_access_migration_is_atomic_idempotent_and_preserves_credentials() {
+    async fn legacy_access_migration_repeats_after_a_stop_and_preserves_credentials() {
         let f = Fixture::new().await;
         let repo = f.repo();
         let mut legacy = repo.account_by_id("admin").await.unwrap().unwrap();
@@ -1014,12 +1014,17 @@ pub(crate) mod integration_tests {
             .unwrap();
         sqlx::raw_sql("CREATE TRIGGER reject_migration_marker BEFORE INSERT ON docs BEGIN SELECT RAISE(ABORT,'test late marker failure'); END;").execute(&f.app).await.unwrap();
         assert!(repo.migrate_access_v1().await.is_err());
-        let unchanged: Vec<u8> =
-            sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id='admin'")
+        // The account is written first and on its own; its app.db half left nothing behind.
+        let half: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM agent_memberships WHERE user_id='admin'")
                 .fetch_one(&f.app)
                 .await
                 .unwrap();
-        assert_eq!(bytes, unchanged);
+        assert_eq!(half, 0);
+        assert_eq!(
+            repo.account_by_id("admin").await.unwrap().unwrap()["status"],
+            "active"
+        );
         assert!(repo
             .agent_membership("admin", "shared_default")
             .await
@@ -1061,6 +1066,58 @@ pub(crate) mod integration_tests {
                 .await
                 .unwrap();
         assert_eq!(markers, 1);
+    }
+    /// A stop after the first administrator was created and before the membership was added.
+    #[tokio::test]
+    async fn a_missing_administrator_membership_is_added_at_the_next_start() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        repo.migrate_access_v1().await.unwrap();
+        let count = || async {
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM agent_memberships WHERE user_id='admin'",
+            )
+            .fetch_one(&f.app)
+            .await
+            .unwrap()
+        };
+        assert_eq!(count().await, 1);
+        sqlx::query("DELETE FROM agent_memberships")
+            .execute(&f.app)
+            .await
+            .unwrap();
+        repo.migrate_access_v1().await.unwrap();
+        assert_eq!(count().await, 1);
+    }
+    #[tokio::test]
+    async fn legacy_memberships_lose_their_reference_to_the_account_table() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        sqlx::raw_sql("PRAGMA foreign_keys=ON; DROP TABLE agent_memberships;
+            CREATE TABLE agent_memberships(user_id TEXT NOT NULL REFERENCES user_accounts(user_id),agent_id TEXT NOT NULL,value BLOB NOT NULL,PRIMARY KEY(user_id,agent_id));
+            INSERT INTO agent_memberships VALUES('admin','shared_default',x'01'),('alice','agent_b',x'02');")
+            .execute(&f.app).await.unwrap();
+        for _ in 0..2 {
+            repo.initialize_authorization_tables().await.unwrap();
+            let rows: Vec<(String, String, Vec<u8>)> = sqlx::query_as(
+                "SELECT user_id,agent_id,value FROM agent_memberships ORDER BY user_id",
+            )
+            .fetch_all(&f.app)
+            .await
+            .unwrap();
+            assert_eq!(
+                rows,
+                [
+                    ("admin".into(), "shared_default".into(), vec![1]),
+                    ("alice".into(), "agent_b".into(), vec![2]),
+                ]
+            );
+        }
+        // A row for somebody the table beside it does not hold.
+        sqlx::query("INSERT INTO agent_memberships VALUES('elsewhere','agent_b',x'03')")
+            .execute(&f.app)
+            .await
+            .unwrap();
     }
     #[tokio::test]
     async fn fresh_policy_seeds_explicit_tiers_into_the_policy_file() {

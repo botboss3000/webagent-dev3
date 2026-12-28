@@ -187,7 +187,8 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   whether it counts app-wide, the result, the created guest's id, and keyed lookup values (HMAC
   under the installation's lookup key, `address_lookup.rs`) of the address group, its network and
   the browser id, which the caps and pattern views count without decrypting.
-- **Sealed detail**: the address group (IPv4 address or IPv6 /64), its network (IPv4 /24, IPv6
+- **Sealed detail** (table `guest_details`, written right after its entry; entries made before that table
+  existed hold it themselves, and an entry without detail still counts toward every cap): the address group (IPv4 address or IPv6 /64), its network (IPv4 /24, IPv6
   /48), app, widget or outside agent, the widget's website, the browser id, `user-agent`, `sec-ch-ua-platform`,
   `sec-ch-ua-mobile`, `accept-language`, `referer` and `origin` (each cut to a fixed length), and,
   only when the edge proved the client address (`client_source` in `throttling.rs`), Cloudflare's
@@ -196,13 +197,13 @@ adding a row, so a client retrying past its cap adds at most one row an hour.
   `x-webagent-asn` fills it, and city and region need Cloudflare's visitor location headers.
 - **Retention.** Entries older than `request_limits.guest_log_days` (90) are added to
   `guest_creation_days` (attempts per day, agent and result, repeats included) and deleted, at most
-  500 a pass, by the minute guest retention pass below; daily counts go after
+  500 a pass (their detail goes by its own time, also 500 a pass), by the minute guest retention pass below; daily counts go after
   `request_limits.guest_log_count_days` (730, not in the shipped policy file).
 - **Administrator view**: Administrator → Users → Guest creations
   (`GET /admin/access/guest-creations?days=&limit=&refused=`, administrators only): attempts per
   result over the chosen window (daily counts included once detail is gone), the newest entries
   with their detail, and the networks and browser ids behind more than one entry (attempts,
-  admitted, distinct addresses, browser ids or networks, agents, last time, newest entry's detail).
+  admitted, distinct addresses, browser ids or networks, agents, last time, detail of the newest entry that has any).
 - Agents → Members and access → Limits shows the agent's managers its guests in the last 24 hours from
   the same log (a count only), with its guest limits and retention (`docs/person-limits.md`).
 

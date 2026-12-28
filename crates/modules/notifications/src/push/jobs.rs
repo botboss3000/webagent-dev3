@@ -534,10 +534,20 @@ pub struct CleanUp {
     pub unused: Vec<(String, String)>,
 }
 
+/// The devices that are on under a sign-in that has not run out, as (device id, sign-in key).
+pub async fn signed_in_devices(pool: &SqlitePool, now: i64) -> Result<Vec<(String, String)>> {
+    Ok(
+        sqlx::query_as("SELECT id,auth_key FROM push_device WHERE status='on' AND auth_expires>?")
+            .bind(now)
+            .fetch_all(pool)
+            .await?,
+    )
+}
+
 /// The hourly clean-up, a few statements on the application database and no account visited:
-/// old jobs and devices go, devices whose sign-in record is gone before its end stop as
-/// revoked, devices not opened for 27 days get a last call, and at 30 days they end unused.
-pub async fn clean_up(pool: &SqlitePool, now: i64) -> Result<CleanUp> {
+/// old jobs and devices go, the devices in `gone` stop as revoked (as [`signed_in_devices`] gave
+/// them; the caller found their sign-in records missing), devices not opened for 27 days get a last call, and at 30 days they end unused.
+pub async fn clean_up(pool: &SqlitePool, gone: &[(String, String)], now: i64) -> Result<CleanUp> {
     let mut done = CleanUp::default();
     sqlx::query("DELETE FROM push_job WHERE state!='waiting' AND done_at<?")
         .bind(now - KEEP_DONE)
@@ -555,17 +565,14 @@ pub async fn clean_up(pool: &SqlitePool, now: i64) -> Result<CleanUp> {
     sqlx::query("DELETE FROM push_job WHERE NOT EXISTS(SELECT 1 FROM push_device d WHERE d.id=push_job.device_id)")
         .execute(pool)
         .await?;
-    let revoked: Vec<String> = sqlx::query_scalar(
-        "SELECT id FROM push_device WHERE status='on' AND auth_expires>? \
-         AND NOT EXISTS(SELECT 1 FROM docs WHERE key=push_device.auth_key)",
-    )
-    .bind(now)
-    .fetch_all(pool)
-    .await?;
-    for id in revoked {
-        let mut tx = pool.begin().await?;
-        if super::store::end(&mut tx, &id, super::End::Revoked, now).await? {
-            queue_ending(&mut tx, &id, false, now).await?;
+    for (id, key) in gone {
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        // Opened under another sign-in since the caller looked: it stays.
+        let same = super::store::get(&mut tx, id)
+            .await?
+            .is_some_and(|device| device.auth_key == *key);
+        if same && super::store::end(&mut tx, id, super::End::Revoked, now).await? {
+            queue_ending(&mut tx, id, false, now).await?;
             done.revoked += 1;
         }
         tx.commit().await?;

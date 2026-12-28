@@ -15,6 +15,7 @@ use crate::send::{self, Message, Refused};
 use anyhow::Result;
 use serde_json::Value;
 use std::collections::HashSet;
+use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinSet;
@@ -234,17 +235,62 @@ async fn device(core: &StoreCore, id: &str) -> Result<Option<Device>> {
     store::get(&mut conn, id).await
 }
 
+/// What becomes of a queued message about a device, as its result word (`send` when it goes out).
+#[cfg(test)]
+pub(crate) async fn device_job(storage: &StorageStore, job: &Job, now: i64) -> &'static str {
+    match about_device(storage, job, now).await {
+        Ok(ControlFlow::Break(Step::Drop(word))) => word,
+        Ok(ControlFlow::Break(Step::Send(_))) => "send",
+        _ => "other",
+    }
+}
+
+/// Ends `device` when its sign-in was deleted before its end. Whether it was.
+pub(crate) async fn ended_with_sign_in(
+    storage: &StorageStore,
+    device: &Device,
+    now: i64,
+) -> Result<bool> {
+    let gone = device.on
+        && device.auth_expires > now
+        && !storage
+            .accounts_repository()
+            .sign_in_exists(&device.auth_key)
+            .await?;
+    if gone {
+        end_device(storage, device, End::Revoked, now).await?;
+    }
+    Ok(gone)
+}
+
+/// The device and event kind of a job that tells about an event. A message about the device itself
+/// is decided here: it goes to the device whether or not that is still on.
+async fn about_device(
+    storage: &StorageStore,
+    job: &Job,
+    now: i64,
+) -> Result<ControlFlow<Step, (Device, Kind)>> {
+    let Some(device) = device(&storage.core, &job.device_id).await? else {
+        return Ok(ControlFlow::Break(Step::Drop("device")));
+    };
+    if let Some(kind) = job.event_kind() {
+        return Ok(ControlFlow::Continue((device, kind)));
+    }
+    // The last call asks to keep a device, so its sign-in must still be there.
+    if job.kind == jobs::LAST_CALL && ended_with_sign_in(storage, &device, now).await? {
+        return Ok(ControlFlow::Break(Step::Drop("signed_out")));
+    }
+    Ok(ControlFlow::Break(device_step(job, &device, now)))
+}
+
 /// Checks 1 to 13, in order, fresh for this send.
 async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
     let storage: &StorageStore = &app.store.0;
     let core: &StoreCore = &storage.core;
     let now = now();
-    let Some(device) = device(core, &job.device_id).await? else {
-        return Ok(Step::Drop("device"));
-    };
-    // Messages about the device itself go to it whether or not it is still on.
-    let Some(kind) = job.event_kind() else {
-        return Ok(device_step(job, &device, now));
+    let (device, kind) = match about_device(storage, job, now).await? {
+        ControlFlow::Break(step) => return Ok(step),
+        ControlFlow::Continue(event) => event,
     };
     // 1 to 5, decided by `gate` over facts read fresh for this send.
     let account = storage.account_by_id(&job.person).await?;
@@ -1177,6 +1223,18 @@ async fn post(app: &App, job: &mut Job, outgoing: Outgoing, health: &Mutex<Healt
     }
 }
 
+/// One clean-up. A device whose sign-in could not be read stays as it is until the next one.
+pub(crate) async fn clean_up_now(storage: &StorageStore, now: i64) -> Result<jobs::CleanUp> {
+    let accounts = storage.accounts_repository();
+    let mut gone = Vec::new();
+    for device in jobs::signed_in_devices(&storage.core.app_pool, now).await? {
+        if matches!(accounts.sign_in_exists(&device.1).await, Ok(false)) {
+            gone.push(device);
+        }
+    }
+    jobs::clean_up(&storage.core.app_pool, &gone, now).await
+}
+
 /// The hourly clean-up ([`jobs::clean_up`]), and the Notifications page entries for devices
 /// that ended unused.
 async fn clean_up(app: App) {
@@ -1186,7 +1244,7 @@ async fn clean_up(app: App) {
             () = tokio::time::sleep(Duration::from_secs(3600)) => {},
         }
         let storage: &StorageStore = &app.store.0;
-        match jobs::clean_up(&storage.core.app_pool, now()).await {
+        match clean_up_now(storage, now()).await {
             Ok(done) => {
                 for (person, id) in done.unused {
                     if let Ok(Some(device)) = device(&storage.core, &id).await {

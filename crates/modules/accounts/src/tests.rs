@@ -215,8 +215,7 @@ async fn expiry_logout_and_explicit_revoke() {
         .unwrap()
         .is_none());
 }
-/// Sign Out and both Revoke paths end the notification devices of that one sign-in, in the
-/// transaction that deletes it (docs/push-notifications.md, "When a device stops").
+/// Sign Out and both Revoke paths end the notification devices of that one sign-in (docs/push-notifications.md, "When a device stops").
 #[tokio::test]
 async fn ending_a_sign_in_ends_its_notification_devices() {
     use webagent_notifications::push::store::{self, Address, SignIn, TurnOn};
@@ -235,6 +234,7 @@ async fn ending_a_sign_in_ends_its_notification_devices() {
             };
             let sign_in = SignIn {
                 key: &key,
+                exists: true,
                 generation: "g",
                 epoch: None,
                 expires: 1000,
@@ -276,6 +276,7 @@ async fn ending_a_sign_in_ends_its_notification_devices() {
     assert_eq!(state("by-key").await, ended("revoked"));
     // Another sign-in's device stays on, and a device is never written for a deleted sign-in.
     assert_eq!(state("kept").await, ("on".to_owned(), None));
+    let exists = r.sign_in_exists(&key).await.unwrap();
     let mut tx = f.pool.begin().await.unwrap();
     let late = store::turn_on(
         &mut tx,
@@ -290,6 +291,7 @@ async fn ending_a_sign_in_ends_its_notification_devices() {
         "proof",
         SignIn {
             key: &key,
+            exists,
             generation: "g",
             epoch: None,
             expires: 1000,
@@ -300,6 +302,58 @@ async fn ending_a_sign_in_ends_its_notification_devices() {
     .unwrap();
     tx.commit().await.unwrap();
     assert_eq!(late, TurnOn::SignedOut);
+}
+/// The devices are written apart from the sign-in. A stop right after the deletion leaves none on
+/// (here every write to a device whose sign-in is gone fails), and a device that cannot be ended
+/// never keeps the sign-in.
+#[tokio::test]
+async fn sign_out_and_revoke_hold_when_a_device_write_fails() {
+    for (fails, left) in [
+        (
+            "NOT EXISTS(SELECT 1 FROM docs WHERE key=OLD.auth_key)",
+            "ended",
+        ),
+        ("1", "on"),
+    ] {
+        let f = Fixture::new().await;
+        let id = f.active("member").await;
+        let r = f.repo();
+        sqlx::raw_sql(&format!(
+            "CREATE TRIGGER device_write_fails BEFORE UPDATE ON push_device WHEN {fails} \
+             BEGIN SELECT RAISE(ABORT,'test device write'); END"
+        ))
+        .execute(&f.pool)
+        .await
+        .unwrap();
+        for path in ["sign out", "revoke", "by key"] {
+            let session = r.fixture_session(&id, 100, "browser").await.unwrap();
+            let key = crate::session_key(&session.token).unwrap();
+            sqlx::query(
+                "INSERT INTO push_device(id,user_id,service,address_digest,sealed,key_id,proof,\
+                 status,generation,auth_key,auth_expires,created_at,opened_at) \
+                 VALUES(?,?,'google',?,x'00','k','p','on','g',?,5000,100,100)",
+            )
+            .bind(path)
+            .bind(&id)
+            .bind(path)
+            .bind(&key)
+            .execute(&f.pool)
+            .await
+            .unwrap();
+            match path {
+                "sign out" => r.logout(&session.token).await.unwrap(),
+                "revoke" => assert!(r.revoke_session(&id, &session.id).await.unwrap()),
+                _ => r.delete_auth_key(&key).await.unwrap(),
+            }
+            assert!(!r.sign_in_exists(&key).await.unwrap(), "{path}");
+            let status: String = sqlx::query_scalar("SELECT status FROM push_device WHERE id=?")
+                .bind(path)
+                .fetch_one(&f.pool)
+                .await
+                .unwrap();
+            assert_eq!(status, left, "{path}, failing when {fails}");
+        }
+    }
 }
 #[tokio::test]
 async fn disabling_and_generation_rotation_withdraw_sessions() {
@@ -793,27 +847,27 @@ fn registration_and_message_credentials_fail_closed() {
     assert!(!message_api_authorized(None, None));
 }
 #[tokio::test]
-async fn bootstrap_joins_caller_transaction_and_rolls_back() {
+async fn bootstrap_is_one_account_transaction_and_rolls_back() {
     let f = Fixture::new().await;
     let r = f.repo();
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.fixture_admin_in(&mut tx, "operator", "fixture-hash", "generation")
         .await
         .unwrap();
-    tx.rollback().await.unwrap();
+    drop(tx);
     assert!(!r.has_admin_account().await.unwrap());
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.fixture_admin_in(&mut tx, "operator", "fixture-hash", "generation")
         .await
         .unwrap();
     tx.commit().await.unwrap();
     assert!(r.has_admin_account().await.unwrap());
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     assert!(r
         .fixture_admin_in(&mut tx, "second", "fixture-hash", "generation")
         .await
         .is_err());
-    tx.rollback().await.unwrap();
+    drop(tx);
     assert!(r.account_by_username("second").await.unwrap().is_none());
 }
 #[tokio::test]
@@ -1204,7 +1258,7 @@ impl Repository<'_, &Codec> {
     }
     async fn fixture_admin_in(
         &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        tx: &mut crate::AccountTransaction,
         username: &str,
         hash: &str,
         generation: &str,
@@ -1476,12 +1530,7 @@ impl crate::api::Host for AuthHost<'_> {
         generation: &'a str,
     ) -> crate::api::Result<()> {
         let repo = self.fixture.repo();
-        let mut tx = self
-            .fixture
-            .pool
-            .begin()
-            .await
-            .map_err(anyhow::Error::from)?;
+        let mut tx = repo.begin().await?;
         repo.create_admin_in(
             &mut tx,
             username,
@@ -1494,7 +1543,7 @@ impl crate::api::Host for AuthHost<'_> {
             },
         )
         .await?;
-        tx.commit().await.map_err(anyhow::Error::from)?;
+        tx.commit().await?;
         Ok(())
     }
     async fn activate_registered_user<'a>(&'a self, id: &'a str) -> crate::api::Result<()> {
@@ -2194,13 +2243,13 @@ async fn initial_tier_repair_joins_transaction_and_preserves_identity_and_genera
         .unwrap();
     let id = guest["user_id"].as_str().unwrap();
     let before = repo.account_state(id).await.unwrap().unwrap();
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = repo.begin().await.unwrap();
     repo.initialize_tier_assignment_in(&mut tx, "guest", "anonymous")
         .await
         .unwrap();
-    tx.rollback().await.unwrap();
+    drop(tx);
     assert_eq!(repo.account_state(id).await.unwrap().unwrap(), before);
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = repo.begin().await.unwrap();
     repo.initialize_tier_assignment_in(&mut tx, "guest", "anonymous")
         .await
         .unwrap();
@@ -2448,7 +2497,7 @@ async fn every_identity_change_raises_auth_epoch_and_a_missing_account_has_none(
         .unwrap();
     tx.commit().await.unwrap();
     raised(epoch(a.clone()).await, "tier edit");
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.initialize_tier_assignment_in(&mut tx, "user", "repaired")
         .await
         .unwrap();
@@ -2528,7 +2577,7 @@ async fn the_catalog_switch_alone_keeps_the_access_revision() {
 async fn admin_assignment_raises_auth_epoch_and_old_databases_gain_the_column() {
     let f = Fixture::new().await;
     let r = f.repo();
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.fixture_admin_in(
         &mut tx,
         "root",
@@ -2542,17 +2591,10 @@ async fn admin_assignment_raises_auth_epoch_and_old_databases_gain_the_column() 
     account.as_object_mut().unwrap().remove("access_revision");
     f.save("admin", &account).await;
     let before = r.auth_epoch("admin").await.unwrap().unwrap();
-    let mut tx = f.pool.begin().await.unwrap();
     assert!(r
-        .initialize_admin_assignment_in(
-            &mut tx,
-            AccountStatus::Active,
-            "administrator",
-            "administrator"
-        )
+        .initialize_admin_assignment(AccountStatus::Active, "administrator", "administrator")
         .await
         .unwrap());
-    tx.commit().await.unwrap();
     assert!(r.auth_epoch("admin").await.unwrap().unwrap() > before);
     // A database made before the column existed gets it, with existing rows at 0.
     let old = SqlitePoolOptions::new()
@@ -6090,7 +6132,7 @@ async fn guest_ids_leave_out_people_test_accounts_and_the_administrator() {
     assert_eq!(test_guest["is_test_account"], true);
     f.active("member").await;
     // The administrator's username may equal its id, so the id itself is left out.
-    let mut tx = f.pool.begin().await.unwrap();
+    let mut tx = r.begin().await.unwrap();
     r.fixture_admin_in(
         &mut tx,
         "admin",

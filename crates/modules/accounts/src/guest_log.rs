@@ -15,6 +15,9 @@ use serde_json::{json, Value};
 use sqlx::Row;
 use std::net::IpAddr;
 
+/// How many entries of a group are looked at for one with detail.
+const SAMPLE_LOOK: i64 = 20;
+
 const DAY: u64 = 86_400;
 /// The outcome of an admitted attempt; refusals use [`GuestRefusal::label`].
 pub const ADMITTED: &str = "admitted";
@@ -222,7 +225,10 @@ pub(crate) async fn schema(pool: &sqlx::SqlitePool) -> Result<()> {
          CREATE INDEX IF NOT EXISTS guest_creations_app ON guest_creations(at)
            WHERE app_wide=1 AND outcome='admitted';
          CREATE TABLE IF NOT EXISTS guest_creation_days(day INTEGER NOT NULL,agent TEXT NOT NULL,
-           outcome TEXT NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(day,agent,outcome));",
+           outcome TEXT NOT NULL,attempts INTEGER NOT NULL,PRIMARY KEY(day,agent,outcome));
+         CREATE TABLE IF NOT EXISTS guest_details(entry INTEGER PRIMARY KEY,at INTEGER NOT NULL,
+           value BLOB NOT NULL);
+         CREATE INDEX IF NOT EXISTS guest_details_at ON guest_details(at);",
     )
     .execute(pool)
     .await?;
@@ -279,6 +285,8 @@ impl<C: RecordCodec> Repository<'_, C> {
     ) -> Result<std::result::Result<i64, GuestRefusal>> {
         let keys = self.guest_keys(attempt).await?;
         let sealed = self.seal(&attempt.detail())?;
+        // The entry itself holds no detail: that is an account record ([`Self::keep_detail`]).
+        let empty = self.seal(&json!({}))?;
         let (now, since) = (seconds(now), seconds(now.saturating_sub(DAY)));
         let mut tx = self.app_pool.begin_with("BEGIN IMMEDIATE").await?;
         let (refusal, admitted) = match caps {
@@ -325,15 +333,45 @@ impl<C: RecordCodec> Repository<'_, C> {
         .bind(&keys.address)
         .bind(&keys.network)
         .bind(&keys.browser)
-        .bind(sealed)
+        .bind(empty)
         .execute(&mut *tx)
         .await?
         .last_insert_rowid();
         tx.commit().await?;
+        // The decision stands and is counted, so a detail that cannot be written changes nothing.
+        if self.keep_detail(id, now, &sealed).await.is_err() {
+            tracing::warn!(
+                entry = id,
+                "The detail of a guest creation could not be kept"
+            );
+        }
         Ok(match refusal {
             Some(refusal) => Err(refusal),
             None => Ok(id),
         })
+    }
+
+    /// Stores the sealed detail (address, browser, page) of `entry`, written after the entry. A
+    /// crash in between leaves an entry without detail, which still counts toward every cap.
+    async fn keep_detail(&self, entry: i64, at: i64, sealed: &[u8]) -> Result<()> {
+        sqlx::query("INSERT OR REPLACE INTO guest_details(entry,at,value) VALUES(?,?,?)")
+            .bind(entry)
+            .bind(at)
+            .bind(sealed)
+            .execute(self.app_pool)
+            .await?;
+        Ok(())
+    }
+
+    /// The detail of `entry`: its own record or, for an entry written before those existed, the
+    /// value `kept` in the entry. An empty object when there is none.
+    async fn detail_of(&self, entry: i64, kept: &[u8]) -> Result<Value> {
+        let sealed: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT value FROM guest_details WHERE entry=?")
+                .bind(entry)
+                .fetch_optional(self.app_pool)
+                .await?;
+        self.unseal(sealed.as_deref().unwrap_or(kept))
     }
 
     /// Names the guest an admitted entry created.
@@ -406,6 +444,15 @@ impl<C: RecordCodec> Repository<'_, C> {
         .await?
         .rows_affected();
         tx.commit().await?;
+        // By their own time, so detail whose entry is gone goes too.
+        sqlx::query(
+            "DELETE FROM guest_details WHERE entry IN \
+             (SELECT entry FROM guest_details WHERE at<? ORDER BY at LIMIT ?)",
+        )
+        .bind(cutoff)
+        .bind(PRUNE_BATCH)
+        .execute(self.app_pool)
+        .await?;
         Ok(rows.len() as u64 + days)
     }
 
@@ -449,8 +496,9 @@ impl<C: RecordCodec> Repository<'_, C> {
         .fetch_all(self.app_pool)
         .await?
         {
-            let mut entry = self.unseal(&row.get::<Vec<u8>, _>("value"))?;
-            entry["id"] = json!(row.get::<i64, _>("id"));
+            let id = row.get::<i64, _>("id");
+            let mut entry = self.detail_of(id, &row.get::<Vec<u8>, _>("value")).await?;
+            entry["id"] = json!(id);
             entry["at"] = json!(row.get::<i64, _>("at"));
             entry["last_at"] = json!(row.get::<i64, _>("last_at"));
             entry["repeats"] = json!(row.get::<i64, _>("repeats"));
@@ -470,10 +518,10 @@ impl<C: RecordCodec> Repository<'_, C> {
     async fn patterns(&self, column: &str, other: &str, since: i64) -> Result<Vec<Value>> {
         // `column` and `other` are this module's fixed column names, never caller text.
         let sql = format!(
-            "SELECT COUNT(*) AS entries,SUM(repeats) AS attempts,\
+            "SELECT {column} AS place,COUNT(*) AS entries,SUM(repeats) AS attempts,\
              SUM(outcome IN ('admitted','admitted_outside')) AS admitted,COUNT(DISTINCT address_key) AS addresses,\
              COUNT(DISTINCT {other}) AS others,COUNT(DISTINCT agent) AS agents,\
-             MIN(at) AS first,MAX(last_at) AS last,MAX(id) AS newest FROM guest_creations \
+             MIN(at) AS first,MAX(last_at) AS last FROM guest_creations \
              WHERE at>? AND {column} IS NOT NULL GROUP BY {column} HAVING COUNT(*)>1 \
              ORDER BY attempts DESC LIMIT ?"
         );
@@ -484,12 +532,8 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await?;
         let mut groups = Vec::with_capacity(rows.len());
         for row in rows {
-            let newest: Vec<u8> =
-                sqlx::query_scalar("SELECT value FROM guest_creations WHERE id=?")
-                    .bind(row.get::<i64, _>("newest"))
-                    .fetch_one(self.app_pool)
-                    .await?;
-            let sample = self.unseal(&newest)?;
+            let place = row.get::<Vec<u8>, _>("place");
+            let sample = self.sample(column, &place, since).await?;
             let mut group = json!({
                 "entries": row.get::<i64, _>("entries"),
                 "attempts": row.get::<i64, _>("attempts"),
@@ -508,6 +552,28 @@ impl<C: RecordCodec> Repository<'_, C> {
             groups.push(group);
         }
         Ok(groups)
+    }
+
+    /// The detail of the newest entry of a group that has any; an empty object when none of its
+    /// newest [`SAMPLE_LOOK`] entries has.
+    async fn sample(&self, column: &str, place: &[u8], since: i64) -> Result<Value> {
+        // `column` is one of this module's fixed column names (see [`Self::patterns`]).
+        let sql = format!(
+            "SELECT id,value FROM guest_creations WHERE {column}=? AND at>? ORDER BY id DESC LIMIT ?"
+        );
+        let entries: Vec<(i64, Vec<u8>)> = sqlx::query_as(&sql)
+            .bind(place)
+            .bind(since)
+            .bind(SAMPLE_LOOK)
+            .fetch_all(self.app_pool)
+            .await?;
+        for (id, kept) in entries {
+            let detail = self.detail_of(id, &kept).await?;
+            if detail.as_object().is_some_and(|detail| !detail.is_empty()) {
+                return Ok(detail);
+            }
+        }
+        Ok(json!({}))
     }
 }
 

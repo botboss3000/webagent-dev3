@@ -239,17 +239,28 @@ async fn the_hourly_clean_up_ends_revoked_and_unused_devices() {
         .execute(&db.pool)
         .await
         .unwrap();
-    sqlx::query("DELETE FROM docs WHERE key='auth:revoked'")
-        .execute(&db.pool)
-        .await
-        .unwrap();
-    let done = clean_up(&db.pool, now).await.unwrap();
+    // `quiet` was opened under another sign-in since the caller looked, so it is not ended.
+    let gone = [
+        ("revoked".to_owned(), "auth:revoked".to_owned()),
+        ("quiet".to_owned(), "auth:earlier".to_owned()),
+    ];
+    assert_eq!(
+        signed_in_devices(&db.pool, now).await.unwrap(),
+        [gone[0].clone()]
+    );
+    let done = clean_up(&db.pool, &gone, now).await.unwrap();
     assert_eq!(done.revoked, 1);
     assert_eq!(done.last_calls, 1);
     assert_eq!(done.unused, vec![("p".to_owned(), "old".to_owned())]);
     assert_eq!(jobs_of(&db, "quiet").await[0].0, LAST_CALL);
     // The last call is queued once.
-    assert_eq!(clean_up(&db.pool, now + 3600).await.unwrap().last_calls, 0);
+    assert_eq!(
+        clean_up(&db.pool, &[], now + 3600)
+            .await
+            .unwrap()
+            .last_calls,
+        0
+    );
     let reason: Option<String> =
         sqlx::query_scalar("SELECT end_reason FROM push_device WHERE id='revoked'")
             .fetch_one(&db.pool)
@@ -257,7 +268,9 @@ async fn the_hourly_clean_up_ends_revoked_and_unused_devices() {
             .unwrap();
     assert_eq!(reason.as_deref(), Some("revoked"));
     // Thirty days later the ended rows go.
-    clean_up(&db.pool, now + UNUSED_AFTER + 10).await.unwrap();
+    clean_up(&db.pool, &[], now + UNUSED_AFTER + 10)
+        .await
+        .unwrap();
     let left: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM push_device WHERE id IN('old','revoked')")
             .fetch_one(&db.pool)

@@ -3,9 +3,11 @@
 //! address, times, flags and the sign-in the device was last opened under; the push address,
 //! its two keys and the browser's user-agent text are one sealed value.
 //!
-//! A device row is written only while its sign-in record exists: every insert and refresh
-//! carries `EXISTS(SELECT 1 FROM docs WHERE key=?)`, and deleting a sign-in record ends its
-//! devices in the same transaction ([`end_sign_in`]).
+//! A device belongs to a sign-in record, which the accounts crate keeps and this one never reads:
+//! the caller looks it up just before a write ([`SignIn::exists`]) and again after its commit.
+//! Whoever deletes a sign-in ends its devices before it and again after its commit
+//! ([`end_sign_in`]). So of a turn-on
+//! and a revoke at the same moment, one always sees the other.
 //!
 //! A device moves to another push address only with proof that the request comes from the
 //! browser it was turned on in (`proof` holds the digest of a value turning on handed out to
@@ -106,6 +108,8 @@ pub struct Switches {
 #[derive(Clone, Copy, Debug)]
 pub struct SignIn<'a> {
     pub key: &'a str,
+    /// Whether the record existed when the caller read it, just before its transaction.
+    pub exists: bool,
     pub generation: &'a str,
     pub epoch: Option<i64>,
     pub expires: i64,
@@ -197,8 +201,8 @@ impl Device {
     }
 }
 
-/// End every device turned on under the sign-in record `key`, inside the transaction that
-/// deletes that record. A revoked device gets its last message. Returns how many ended.
+/// End every device turned on under the sign-in record `key`, before and again after that record
+/// is deleted. A revoked device gets its last message. Returns how many ended.
 pub async fn end_sign_in(conn: &mut SqliteConnection, key: &str, end: End) -> Result<u64> {
     let now = i64::try_from(crate::now()).unwrap_or(i64::MAX);
     let ids: Vec<String> =
@@ -304,17 +308,6 @@ pub enum TurnOn {
     TooMany,
 }
 
-/// Whether the sign-in record `key` still exists.
-async fn signed_in(conn: &mut SqliteConnection, key: &str) -> Result<bool> {
-    Ok(
-        sqlx::query_scalar::<_, i64>("SELECT EXISTS(SELECT 1 FROM docs WHERE key=?)")
-            .bind(key)
-            .fetch_one(conn)
-            .await?
-            != 0,
-    )
-}
-
 /// Give the push address with `digest` to the device `keep` of `user_id`. Another person's
 /// device holding it ends as `other_person` (someone else uses that browser now) and is kept
 /// under a freed digest, so its owner's list says why it stopped and it can come back when
@@ -373,15 +366,15 @@ pub async fn turn_on(
     if others_on(&mut *conn, user_id, &id).await? >= MAX_DEVICES {
         return Ok(TurnOn::TooMany);
     }
-    if !signed_in(&mut *conn, sign_in.key).await? {
+    if !sign_in.exists {
         return Ok(TurnOn::SignedOut);
     }
-    let written = if fresh {
+    if fresh {
         take_address(&mut *conn, address.digest, &id, user_id, now).await?;
         sqlx::query(
             "INSERT INTO push_device(id,user_id,service,address_digest,sealed,key_id,proof,\
              status,generation,auth_epoch,auth_key,auth_expires,created_at,opened_at) \
-             SELECT ?,?,?,?,?,?,?,'on',?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM docs WHERE key=?)",
+             VALUES(?,?,?,?,?,?,?,'on',?,?,?,?,?,?)",
         )
         .bind(&id)
         .bind(user_id)
@@ -396,22 +389,16 @@ pub async fn turn_on(
         .bind(sign_in.expires)
         .bind(now)
         .bind(now)
-        .bind(sign_in.key)
         .execute(&mut *conn)
-        .await?
-        .rows_affected()
+        .await?;
     } else {
         let renewed = Renewal {
             proof: Some(proof),
             dated: returning,
         };
-        refresh(&mut *conn, &id, address, sign_in, renewed, now).await?
-    };
-    Ok(if written == 1 {
-        TurnOn::On { id, announce }
-    } else {
-        TurnOn::SignedOut
-    })
+        refresh(&mut *conn, &id, address, sign_in, renewed, now).await?;
+    }
+    Ok(TurnOn::On { id, announce })
 }
 
 /// What else a refresh renews: a new proof digest, and the date it was turned on.
@@ -421,7 +408,7 @@ struct Renewal<'a> {
     dated: bool,
 }
 
-/// Put the device `id` on with `address` under `sign_in`, while the sign-in record exists.
+/// Put the device `id` on with `address` under `sign_in`.
 async fn refresh(
     conn: &mut SqliteConnection,
     id: &str,
@@ -429,13 +416,13 @@ async fn refresh(
     sign_in: SignIn<'_>,
     renewal: Renewal<'_>,
     now: i64,
-) -> Result<u64> {
-    Ok(sqlx::query(
+) -> Result<()> {
+    sqlx::query(
         "UPDATE push_device SET status='on',end_reason=NULL,ended_at=NULL,service=?,\
          address_digest=?,sealed=?,key_id=?,generation=?,auth_epoch=?,auth_key=?,\
          auth_expires=?,opened_at=?,last_result=NULL,proof=COALESCE(?,proof),\
          created_at=CASE WHEN ? THEN ? ELSE created_at END \
-         WHERE id=? AND EXISTS(SELECT 1 FROM docs WHERE key=?)",
+         WHERE id=?",
     )
     .bind(address.service)
     .bind(address.digest)
@@ -450,10 +437,9 @@ async fn refresh(
     .bind(renewal.dated)
     .bind(now)
     .bind(id)
-    .bind(sign_in.key)
     .execute(conn)
-    .await?
-    .rows_affected())
+    .await?;
+    Ok(())
 }
 
 /// Replace the proof digest of the device `id`.
@@ -543,7 +529,7 @@ pub async fn opened(
     sign_in: SignIn<'_>,
     now: i64,
 ) -> Result<Opened> {
-    if !signed_in(&mut *conn, sign_in.key).await? {
+    if !sign_in.exists {
         return Ok(Opened::SignedOut);
     }
     if let Some(address) = address {
@@ -605,16 +591,11 @@ pub async fn opened(
         take_address(&mut *conn, address.digest, &device.id, user_id, now).await?;
     }
     let renewal = Renewal::default();
-    Ok(
-        if refresh(&mut *conn, &device.id, address, sign_in, renewal, now).await? == 1 {
-            Opened::On {
-                id: device.id,
-                issued,
-            }
-        } else {
-            Opened::SignedOut
-        },
-    )
+    refresh(&mut *conn, &device.id, address, sign_in, renewal, now).await?;
+    Ok(Opened::On {
+        id: device.id,
+        issued,
+    })
 }
 
 /// Change the switches of the person's device `id`. Returns whether it was theirs.

@@ -4,7 +4,7 @@
 //! cannot route this policy.
 use anyhow::{anyhow, bail, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{json, Value};
 use webagent_access::Principal;
 use webagent_accounts_host::AccountsStore;
 use webagent_host_core::{now, StoreCore};
@@ -56,6 +56,16 @@ pub async fn startup_resume_enabled(store: &StoreCore) -> Result<bool> {
     Ok(boot_orphan_resume_config(store).await?.enabled)
 }
 
+/// Refuses unless `account`, the state just read for `actor`, is an installation administrator.
+fn require_administrator(account: Option<Value>, actor: &str) -> Result<()> {
+    let account = account.ok_or_else(|| anyhow!("Installation administrator required"))?;
+    let principal = Principal::from_account(&account)?;
+    if principal.user_id != actor || !principal.administrator() {
+        bail!("Installation administrator required");
+    }
+    Ok(())
+}
+
 /// Save the setting if it is still at `expected_revision`. Only an installation
 /// administrator may, and the change and its audit event commit together.
 pub async fn save_boot_orphan_resume(
@@ -67,6 +77,11 @@ pub async fn save_boot_orphan_resume(
     if !webagent_access::valid_id(actor) {
         bail!("Installation administrator required");
     }
+    let accounts = store.accounts_repository();
+    require_administrator(accounts.account_state(actor).await?, actor)?;
+    // The connection for the last look is taken before the write lock, so this never waits for one
+    // while others wait for the lock. It reads nothing until then, so it sees that moment.
+    let mut last_look = accounts.begin().await?;
     let mut tx = store.app_pool.begin().await?;
     // Even an absent first-start row takes SQLite's writer lock before the read, so
     // concurrent creators cannot both accept revision zero.
@@ -74,15 +89,6 @@ pub async fn save_boot_orphan_resume(
         .bind(CONFIG_KEY)
         .execute(&mut *tx)
         .await?;
-    let account = store
-        .accounts_repository()
-        .account_state_in(&mut tx, actor)
-        .await?
-        .ok_or_else(|| anyhow!("Installation administrator required"))?;
-    let principal = Principal::from_account(&account)?;
-    if principal.user_id != actor || !principal.administrator() {
-        bail!("Installation administrator required");
-    }
     let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
         .bind(CONFIG_KEY)
         .fetch_optional(&mut *tx)
@@ -113,6 +119,10 @@ pub async fn save_boot_orphan_resume(
     .bind(store.seal(&audit)?)
     .execute(&mut *tx)
     .await?;
+    // Accounts may be in another database, outside this transaction: read again as the last thing
+    // before the commit, so waiting for the write lock never saves for somebody demoted meanwhile.
+    let account = accounts.read_account_in(&mut last_look, actor).await?;
+    require_administrator(account, actor)?;
     tx.commit().await?;
     Ok(next)
 }
@@ -121,7 +131,6 @@ pub async fn save_boot_orphan_resume(
 mod tests {
     #![allow(clippy::unwrap_used)]
     use super::*;
-    use serde_json::Value;
     use std::path::Path;
     use webagent_host_core::test_support::store_core;
 
@@ -130,7 +139,7 @@ mod tests {
         let store = store_core(root, "admin").await;
         let accounts = store.accounts_repository();
         accounts.initialize().await.unwrap();
-        let mut tx = store.app_pool.begin().await.unwrap();
+        let mut tx = accounts.begin().await.unwrap();
         accounts
             .create_admin_in(
                 &mut tx,
@@ -203,6 +212,48 @@ mod tests {
         );
         let reopened = store_core(root.path(), "admin").await;
         assert_eq!(boot_orphan_resume_config(&reopened).await.unwrap(), saved);
+    }
+
+    /// The account is not in the transaction that saves the setting: somebody demoted while the
+    /// save waits for the write lock saves nothing.
+    #[tokio::test]
+    async fn an_administrator_demoted_during_the_save_saves_nothing() {
+        let root = tempfile::tempdir().unwrap();
+        let (store, _) = store(root.path()).await;
+        let accounts = store.accounts_repository();
+        let mut demotion = accounts.begin_immediate().await.unwrap();
+        let state = accounts
+            .lock_account_in(&mut demotion, "admin")
+            .await
+            .unwrap()
+            .unwrap();
+        accounts
+            .apply_access_in(
+                &mut demotion,
+                "admin",
+                webagent_accounts::AccessMutation {
+                    expected_revision: state["access_revision"].as_u64().unwrap(),
+                    status: webagent_accounts::AccountStatus::Active,
+                    role: "user",
+                    tier_id: "free",
+                    tier_until: None,
+                    sources: None,
+                    profile_is_admin: false,
+                },
+            )
+            .await
+            .unwrap();
+        let (saved, ()) = tokio::join!(save_boot_orphan_resume(&store, "admin", false, 0), async {
+            // The save has passed its first look and waits for the lock held here.
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            demotion.commit().await.unwrap();
+        });
+        assert_eq!(
+            saved.unwrap_err().to_string(),
+            "Installation administrator required"
+        );
+        assert_eq!(boot_orphan_resume_config(&store).await.unwrap().revision, 0);
+        assert!(audits(&store).await.is_empty());
     }
 
     #[tokio::test]

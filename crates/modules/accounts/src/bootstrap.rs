@@ -1,13 +1,12 @@
-//! First-administrator account writes join the host's existing cross-owner transaction.
-//! Access installs its membership in that same transaction before the host commits.
-use crate::{RecordCodec, Repository};
+//! The first administrator's account. Access adds its membership after this is committed.
+use crate::{AccountTransaction, RecordCodec, Repository};
 use anyhow::{anyhow, Result};
 use serde_json::json;
 const ADMIN_ID: &str = "admin";
 impl<C: RecordCodec> Repository<'_, C> {
     pub async fn create_admin_in(
         &self,
-        tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+        tx: &mut AccountTransaction,
         username: &str,
         password_hash: &str,
         generation: &str,
@@ -40,20 +39,21 @@ impl<C: RecordCodec> Repository<'_, C> {
         let existing: Option<i64> =
             sqlx::query_scalar("SELECT 1 FROM user_accounts WHERE user_id=?")
                 .bind(ADMIN_ID)
-                .fetch_optional(&mut **tx)
+                .fetch_optional(&mut *tx.0)
                 .await?;
         if existing.is_some() {
             return Err(anyhow!("Admin account already exists"));
         }
-        crate::account_rows::insert(tx, ADMIN_ID, username, &self.seal(&account)?, false).await?;
+        crate::account_rows::insert(&mut tx.0, ADMIN_ID, username, &self.seal(&account)?, false)
+            .await?;
         sqlx::query("INSERT INTO user_profiles(user_id,value) VALUES(?,?)")
             .bind(ADMIN_ID)
             .bind(self.seal(&profile)?)
-            .execute(&mut **tx)
+            .execute(&mut *tx.0)
             .await?;
         sqlx::query("INSERT INTO docs(key,value) VALUES('admin',?) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
             .bind(self.seal(&legacy)?)
-            .execute(&mut **tx)
+            .execute(&mut *tx.0)
             .await?;
         Ok(())
     }

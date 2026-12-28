@@ -540,6 +540,135 @@ async fn a_revoke_while_the_first_notification_is_on_its_way_keeps_nothing() {
     assert_eq!((w.devices().await, w.mails().await), (0, 0));
 }
 
+/// Deletes the sign-in of a device in the very write that turns it on or opens it, so the look
+/// before the write still found it and only the look after it can tell.
+async fn revoke_during(w: &World, write: &str) {
+    sqlx::raw_sql(&format!(
+        "CREATE TRIGGER revoke_during AFTER {write} ON push_device WHEN NEW.status='on' \
+         BEGIN DELETE FROM docs WHERE key=NEW.auth_key; END"
+    ))
+    .execute(&w.core().app_pool)
+    .await
+    .unwrap();
+}
+
+async fn sign_in_gone(w: &World, who: &Identity) {
+    sqlx::query("DELETE FROM docs WHERE key=?")
+        .bind(&who.credential_key)
+        .execute(&w.core().app_pool)
+        .await
+        .unwrap();
+}
+
+async fn end_reasons(w: &World) -> Vec<(String, Option<String>)> {
+    sqlx::query_as("SELECT status,end_reason FROM push_device")
+        .fetch_all(&w.core().app_pool)
+        .await
+        .unwrap()
+}
+
+fn revoked() -> Vec<(String, Option<String>)> {
+    vec![("ended".into(), Some("revoked".into()))]
+}
+
+#[tokio::test]
+async fn a_revoke_during_the_turn_on_or_the_opening_ends_the_device() {
+    for write in ["INSERT", "UPDATE"] {
+        let w = world().await;
+        let push = w.push(Audience::Everyone);
+        let alice = member("alice");
+        w.signed_in(&alice).await;
+        let answered = if write == "INSERT" {
+            revoke_during(&w, write).await;
+            turn_on_as(&w, &push, &alice, &browser(1)).await
+        } else {
+            let here = browser(1);
+            let (id, proof) = turned_on(&w, &push, &alice, &here).await;
+            revoke_during(&w, write).await;
+            let key = w.key().await;
+            let body = json!({"id": id, "subscription": here, "key_id": key.id(), "proof": proof});
+            open_as(&push, &alice, body).await
+        };
+        assert_eq!(
+            answered,
+            refusal(StatusCode::UNAUTHORIZED, SIGN_IN),
+            "{write}"
+        );
+        assert_eq!(end_reasons(&w).await, revoked(), "{write}");
+    }
+}
+
+#[tokio::test]
+async fn a_test_notification_needs_the_sign_in_of_its_device() {
+    let w = world().await;
+    let push = w.push(Audience::Everyone);
+    let alice = member("alice");
+    w.signed_in(&alice).await;
+    let (id, _) = turned_on(&w, &push, &alice, &browser(1)).await;
+    sign_in_gone(&w, &alice).await;
+    let test = change_in(&push, Some(&alice), &id, &json!({"test": true})).await;
+    assert_eq!(answer(test), refusal(StatusCode::CONFLICT, DEVICE_OFF));
+    assert_eq!(end_reasons(&w).await, revoked());
+    assert_eq!(w.fake.sent().len(), 1, "only the first notification");
+}
+
+/// The queued last call of a device not opened for 28 days, with and without its sign-in.
+#[tokio::test]
+async fn a_last_call_needs_the_sign_in_of_its_device() {
+    use webagent_notifications::push::jobs;
+    let w = world().await;
+    let push = w.push(Audience::Everyone);
+    let alice = member("alice");
+    w.signed_in(&alice).await;
+    turned_on(&w, &push, &alice, &browser(1)).await;
+    let at = stamp(now());
+    sqlx::query("UPDATE push_device SET opened_at=?")
+        .bind(at - 28 * 86_400)
+        .execute(&w.core().app_pool)
+        .await
+        .unwrap();
+    let done = crate::sender::clean_up_now(&w.store, at).await.unwrap();
+    assert_eq!(done.last_calls, 1);
+    let queued = jobs::take(&w.core().app_pool, "google", at + 60).await;
+    let job = queued.unwrap().unwrap();
+    assert_eq!(job.kind, jobs::LAST_CALL);
+    assert_eq!(crate::sender::device_job(&w.store, &job, at).await, "send");
+    sign_in_gone(&w, &alice).await;
+    assert_eq!(
+        crate::sender::device_job(&w.store, &job, at).await,
+        "signed_out"
+    );
+    assert_eq!(end_reasons(&w).await, revoked());
+}
+
+/// A sign-in that cannot be read is not a missing one: the clean-up leaves its device.
+#[tokio::test]
+async fn the_clean_up_ends_no_device_when_sign_ins_cannot_be_read() {
+    let w = world().await;
+    let push = w.push(Audience::Everyone);
+    let alice = member("alice");
+    w.signed_in(&alice).await;
+    let (id, _) = turned_on(&w, &push, &alice, &browser(1)).await;
+    let at = stamp(now());
+    for (statement, on) in [
+        ("ALTER TABLE docs RENAME TO docs_away", true),
+        ("ALTER TABLE docs_away RENAME TO docs", true),
+        ("DELETE FROM docs", false),
+    ] {
+        sqlx::query("UPDATE push_device SET auth_expires=?")
+            .bind(at + 1_000)
+            .execute(&w.core().app_pool)
+            .await
+            .unwrap();
+        sqlx::query(statement)
+            .execute(&w.core().app_pool)
+            .await
+            .unwrap();
+        crate::sender::clean_up_now(&w.store, at).await.unwrap();
+        assert_eq!(w.device(&id).await.unwrap().on, on, "{statement}");
+    }
+}
+
 #[tokio::test]
 async fn opening_answers_on_resubscribe_stopped_or_other() {
     let w = world().await;

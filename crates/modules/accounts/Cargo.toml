@@ -23,6 +23,7 @@ sha2 = "0.10"
 ring = "0.17"
 webagent-notifications = { path = "../notifications" }
 tokio = { version = "1", features = ["rt", "sync", "time"] }
+tracing = "0.1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["full"] }

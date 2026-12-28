@@ -279,6 +279,14 @@ const FORBIDDEN: [&str; 51] = [
     "DROP TABLE doc_owner",
 ];
 
+/// One use each of a forbidden statement in one file: the end of the file's path, the statement and
+/// why it may. A second use there, or the statement anywhere else, is still reported.
+const ALLOWED_ONCE: &[(&str, &str, &str)] = &[(
+    "crates/modules/access/src/repository.rs",
+    "DROP TABLE agent_memberships",
+    "rebuilds the legacy table in app.db; the revision triggers are on the agent databases' table",
+)];
+
 fn rust_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
@@ -347,7 +355,7 @@ fn offenders(files: &[PathBuf], own: &Path) -> Vec<String> {
         let Some(code) = production_part(path, &text) else {
             continue;
         };
-        let code = code
+        let mut code = code
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -355,6 +363,11 @@ fn offenders(files: &[PathBuf], own: &Path) -> Vec<String> {
             .replace("DROP TABLE IF EXISTS ", "DROP TABLE ")
             .replace("INSERT OR IGNORE INTO ", "INTO ")
             .replace("INSERT OR REPLACE INTO ", "INTO ");
+        for (file, statement, _) in ALLOWED_ONCE {
+            if path.ends_with(file) {
+                code = code.replacen(&statement.to_uppercase(), "", 1);
+            }
+        }
         if FORBIDDEN
             .iter()
             .any(|statement| code.contains(&statement.to_uppercase()))
@@ -401,6 +414,28 @@ fn the_guard_catches_a_write_that_skips_the_triggers() {
         let found = offenders(&[path.clone(), own.clone()], &own.canonicalize().unwrap());
         assert_eq!(found.len(), 1, "{case}");
     }
+    // The one allowed use: in that file, once.
+    let allowed = root.path().join("crates/modules/access/src/repository.rs");
+    std::fs::create_dir_all(allowed.parent().unwrap()).unwrap();
+    let rebuild = "sqlx::raw_sql(\"DROP TABLE agent_memberships;\");";
+    for (code, reported) in [
+        (rebuild.to_owned(), 0),
+        (format!("{rebuild}{rebuild}"), 1),
+        (format!("{rebuild}sqlx::query(\"DROP TABLE agents\");"), 1),
+    ] {
+        std::fs::write(&allowed, format!("fn f() {{ {code} }}")).unwrap();
+        let found = offenders(
+            std::slice::from_ref(&allowed),
+            &own.canonicalize().unwrap(),
+        );
+        assert_eq!(found.len(), reported, "{code}");
+    }
+    let elsewhere = root.path().join("repository.rs");
+    std::fs::write(&elsewhere, format!("fn f() {{ {rebuild} }}")).unwrap();
+    assert_eq!(
+        offenders(&[elsewhere], &own.canonicalize().unwrap()).len(),
+        1
+    );
     // Test-only code is ignored.
     let test_only = root.path().join("helper.rs");
     std::fs::write(
