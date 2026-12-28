@@ -169,6 +169,18 @@ class AuditorMessageTests(unittest.TestCase):
                                         [{"id": "c1", "text": "It is fixed"}])
         self.assertTrue(message.startswith("Role: Pre-build Auditor (prebuild)."))
         self.assertIn("Record your verdict with prebuild_audit_verdict.", message)
+
+    def test_the_opening_message_links_the_task_chat_it_audits(self):
+        snap = {**self.SNAP, "session_id": "builder-chat-1", "task_id": "models-abilities-redesign"}
+        message = audit.auditor_message("prebuild", snap, ["Fix it"], [{"id": "c1", "text": "Fix it"}],
+                                        session_name="Fix models")
+        self.assertIn("for task models-abilities-redesign [Fix models](/app?session_id=builder-chat-1).",
+                      message)
+        # No builder chat (a report-only or operator audit) or a malformed id: no link.
+        for sid in (None, "bad id"):
+            snap = {**self.SNAP, "session_id": sid}
+            self.assertNotIn("/app?session_id=", audit.auditor_message(
+                "prebuild", snap, ["Fix it"], [{"id": "c1", "text": "Fix it"}]))
         for words in ("You are the", "Write your verdict by calling", "Most dangerous path"):
             self.assertNotIn(words, message)
 
@@ -282,6 +294,7 @@ class LaunchQueueTests(unittest.TestCase):
         aid = self.make_audit()
         launch = self.store.enqueue_launch(aid, "prebuild", "agent-pre", "Check the guide", timeout_seconds=30)
         self.assertEqual((launch["status"], launch["stage"], launch["kind"]), ("pending", "pre", "launch"))
+        self.assertEqual(launch["task_id"], "task-1")
         self.assertAlmostEqual(launch["deadline_at"] - launch["created_at"], 30, places=3)
         again = self.store.enqueue_launch(aid, "prebuild", "agent-pre", "Different text")
         self.assertEqual(again["id"], launch["id"])

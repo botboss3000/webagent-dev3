@@ -174,7 +174,10 @@ Auditor launches go through a launch queue in that database. Each launch names i
 seconds through `v3_build_audit`, opens a session with the assigned agent, sends the
 auditor message built by `audit.auditor_message` (role, raw request, frozen criteria,
 changed paths, any evidence and note) and acknowledges the launch with the session id,
-model id and model family. While the file `asleep.json` exists beside the broker's socket the
+model id and model family. An audit of a task from an app chat links that chat after the task
+id in the opening message as `[<session name>](/app?session_id=<builder chat>)`; the dispute
+message links it the same way. An audit with no builder chat (report-only, local operator)
+has no link. While the file `asleep.json` exists beside the broker's socket the
 watcher asks nothing (`broker_sleep` in the Administration module): the broker is asleep, which it
 is only with nothing pending here, and a request would wake it (`build-service/README.md` "Sleep
 when idle"; off by default). Before that message the watcher puts the chat in the launch's

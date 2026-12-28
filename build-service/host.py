@@ -18423,7 +18423,8 @@ class Broker:
         # Outside the lock: reading the draft and building the diff take seconds.
         try:
             fingerprint, changes = self._audit_read_draft(draft)
-            message = module.dispute_message(snap, contested, record, decisions, changes) if kind == "first" else ""
+            message = module.dispute_message(snap, contested, record, decisions, changes,
+                                             session_name=task_session(item) or "") if kind == "first" else ""
         except Exception as error:  # noqa: BLE001 - an unreadable draft is refused below
             broker_log("disputed draft not read: " + type(error).__name__)
             fingerprint = None
@@ -19027,6 +19028,7 @@ class Broker:
                 request_source=record.get("request_source") or "finish",
                 later_messages=record.get("later_messages") or [], earlier=None, **self._audit_reading(paths),
                 decisions=record.get("decisions") or [],
+                session_name=task_session(item) or "",
                 # A withdrawal counts while its quote is still there: request and decision were checked under the lock.
                 settled=[{k: v for k, v in f.items() if k != "known"} for f in facts["settled"]
                          if f["status"] != "withdrawn" or (f["known"] if f["known"] is not None else
@@ -19070,8 +19072,9 @@ class Broker:
             request_source=record.get("request_source") or "finish",
             later_messages=record.get("later_messages") or [], earlier=earlier, **self._audit_reading(
                 changed_paths or snap.get("tier_files") or []), decisions=item.get("decisions") or [],
-            settled=self.audit.settled_findings(audit_id, lambda source, quote: self._audit_quote_found(
+                          settled=self.audit.settled_findings(audit_id, lambda source, quote: self._audit_quote_found(
                 item, audit_id, source, quote)) if role == "prebuild" else (),
+            session_name=task_session(item) or "",
         )
         # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
         timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60

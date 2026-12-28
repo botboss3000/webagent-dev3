@@ -1834,8 +1834,10 @@ class AuditStore:
         return _second_plan_view(row) if row is not None else None
 
     def _launch_view(self, row):
+        audit = self._row("audits", "id", row["audit_id"])
         return {
             "id": row["id"], "audit_id": row["audit_id"], "role": row["role"],
+            "task_id": audit["task_id"] if audit is not None else "",
             "stage": row["stage"], "agent_id": row["agent_id"], "user_id": row["user_id"],
             "kind": row["kind"], "message": row["message"], "status": row["status"],
             "session_id": row["session_id"], "model": row["model"], "family": row["family"],
@@ -3765,9 +3767,19 @@ def docs_section(changed_paths, docs):
     return lines
 
 
+def session_link(record, session_name=""):
+    """The builder chat a task belongs to, as a markdown link; none for an audit with no app chat."""
+    session_id = record.get("session_id")
+    if not isinstance(session_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", session_id):
+        return ""
+    label = " ".join(str(session_name or "").split())[:80] or str(record.get("task_id") or "")
+    label = label.replace("[", "(").replace("]", ")")
+    return "[" + label + "](/app?session_id=" + session_id + ")"
+
+
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
                     other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), docs=None,
-                    decisions=(), settled=(), late=None):
+                    decisions=(), settled=(), late=None, session_name=""):
     """The opening message for an auditor session: the role's instructions (none for a role whose agent has a mode),
     intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
@@ -3775,8 +3787,9 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
         raise AuditError(NO_CRITERIA)
     record = audit_snapshot
     lines = [spec["instructions"], ""] if spec["instructions"] else []
+    link = session_link(record, session_name)
     lines.append("Role: " + spec["name"] + " (" + role + "). Audit " + record["id"]
-                 + " for task " + record["task_id"] + ".")
+                 + " for task " + record["task_id"] + (" " + link if link else "") + ".")
     lines.append("Starting tier: " + record["tier"] + " ("
                  + "; ".join(record.get("tier_reasons") or []) + ").")
     if late:
@@ -3885,7 +3898,7 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     return before + "\n" + tail + raw
 
 
-def dispute_message(audit, findings, record, decisions, changes):
+def dispute_message(audit, findings, record, decisions, changes, session_name=""):
     """The message for a dispute check: the contested findings with both sides, the user's requests, the decisions
     made before the send-back, and the change. Facts only: how to judge is the agent's dispute mode."""
     def cut(text, limit):
@@ -3893,7 +3906,9 @@ def dispute_message(audit, findings, record, decisions, changes):
         shown = _cut_bytes(text, limit - 6)
         return text if len(text.encode()) <= limit else shown + " [cut]"
 
-    lines = ["Audit %s for task %s: %d disputed finding(s)." % (audit["id"], audit["task_id"], len(findings)),
+    link = session_link(audit, session_name)
+    lines = ["Audit %s for task %s%s: %d disputed finding(s)." % (
+                 audit["id"], audit["task_id"], " " + link if link else "", len(findings)),
              "", "## Disputed findings"]
     share = 36000 // max(1, len(findings))
     for item in findings:
