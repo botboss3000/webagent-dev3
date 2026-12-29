@@ -89,6 +89,6 @@ export function openMoreMenu(anchor, message, role, settings, ctx) {
     list.append(row);
   }
   if (isAdministrator()) appendDebugRows(list, { message, run, ctx, listed: moreRows(role, settings) });
-  popover = openPopover({ anchor, content: list, label: 'More', role: 'menu', placement: 'below', width: 260, align: 'end', className: 'bubble-more-popover' });
+  popover = openPopover({ anchor, content: list, label: 'More', role: 'menu', placement: 'auto', width: 260, align: 'end', className: 'bubble-more-popover' });
   return popover;
 }
