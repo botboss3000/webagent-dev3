@@ -344,10 +344,31 @@ async fn discover(
     Ok(Json(result))
 }
 
+async fn health_check(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(input): Json<webagent_models::api::health::Request>,
+) -> Api {
+    webagent_models::api::health::check(&app.models_runtime(), identity, input)
+        .await
+        .map_err(Into::into)
+}
+async fn health_clear(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(input): Json<webagent_models::api::health::Request>,
+) -> Api {
+    webagent_models::api::health::clear(&app.models_runtime(), identity, input)
+        .await
+        .map_err(Into::into)
+}
+
 /// Nest only under the authenticated browser API (including its CSRF middleware).
 pub fn router() -> Router<App> {
     Router::new()
         .route("/catalog", get(read).put(save))
+        .route("/health/check", axum::routing::post(health_check))
+        .route("/health/clear", axum::routing::post(health_clear))
         .route("/discovery", axum::routing::post(discover))
         .route("/providers", get(providers))
         .route("/agents/{id}/members", get(members).put(member_set))

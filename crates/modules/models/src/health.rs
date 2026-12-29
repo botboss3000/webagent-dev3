@@ -1,9 +1,10 @@
 //! Shared model health: one active/inactive record per model target, with the pure failure rules
 //! and probe schedule. Records hold no credentials and live in the shared application database.
-use crate::model_selection::{Candidate, FailureKind};
+use crate::model_selection::{Candidate, Catalog, FailureKind, ModelEntry, ModelRole};
 use crate::storage::{Repository, RuntimeStorage};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -538,6 +539,202 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             .await?;
         Ok(())
     }
+
+    /// Every health record, by target.
+    pub async fn all_model_health(&self) -> Result<BTreeMap<String, HealthRecord>> {
+        self.ensure_model_health().await?;
+        let rows = sqlx::query(SELECT).fetch_all(self.models_pool()).await?;
+        let mut records = BTreeMap::new();
+        for row in &rows {
+            let record = row_record(row)?;
+            records.insert(record.target.clone(), record);
+        }
+        Ok(records)
+    }
+
+    async fn ensure_probe_requests(&self) -> Result<()> {
+        sqlx::query("CREATE TABLE IF NOT EXISTS model_health_probe_request(target TEXT PRIMARY KEY,requested_at INTEGER NOT NULL,requester TEXT NOT NULL)")
+            .execute(self.models_pool())
+            .await?;
+        Ok(())
+    }
+
+    /// Ask the worker for one manual probe of `target` at once. The model stays inactive until
+    /// the probe succeeds; a failed manual check does not move its automatic schedule.
+    pub async fn request_model_probe(&self, target: &str, requester: &str, at: u64) -> Result<()> {
+        self.ensure_model_health().await?;
+        self.ensure_probe_requests().await?;
+        sqlx::query("INSERT INTO model_health_probe_request(target,requested_at,requester) VALUES(?,?,?) ON CONFLICT(target) DO UPDATE SET requested_at=excluded.requested_at,requester=excluded.requester")
+            .bind(target)
+            .bind(sql_u64(at))
+            .bind(requester)
+            .execute(self.models_pool())
+            .await?;
+        Ok(())
+    }
+
+    /// Targets with a manual probe waiting.
+    pub async fn due_probe_requests(&self, at: u64) -> Result<Vec<String>> {
+        self.ensure_probe_requests().await?;
+        let targets = sqlx::query_scalar(
+            "SELECT target FROM model_health_probe_request WHERE requested_at<=? ORDER BY requested_at",
+        )
+        .bind(sql_u64(at))
+        .fetch_all(self.models_pool())
+        .await?;
+        Ok(targets)
+    }
+
+    /// Claim one manual probe request. Only one caller gets it.
+    pub async fn take_probe_request(&self, target: &str, at: u64) -> Result<bool> {
+        self.ensure_probe_requests().await?;
+        let result = sqlx::query(
+            "DELETE FROM model_health_probe_request WHERE target=? AND requested_at<=?",
+        )
+        .bind(target)
+        .bind(sql_u64(at))
+        .execute(self.models_pool())
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Targets that have a probe running or waiting now.
+    pub async fn checking_targets(&self, at: u64) -> Result<BTreeSet<String>> {
+        self.ensure_model_health().await?;
+        self.ensure_probe_requests().await?;
+        let mut found: BTreeSet<String> = sqlx::query_scalar(
+            "SELECT target FROM model_health WHERE lease_until IS NOT NULL AND lease_until>?",
+        )
+        .bind(sql_u64(at))
+        .fetch_all(self.models_pool())
+        .await?
+        .into_iter()
+        .collect();
+        let requested: Vec<String> =
+            sqlx::query_scalar("SELECT target FROM model_health_probe_request")
+                .fetch_all(self.models_pool())
+                .await?;
+        found.extend(requested);
+        Ok(found)
+    }
+
+    /// The status of every entry of `catalog` as its Models page shows it: active or inactive,
+    /// the reason, whether a check runs now, whether the caller may Clear it and the agent's
+    /// working backup when the entry is inactive.
+    pub async fn health_view(
+        &self,
+        catalog: &Catalog,
+        agent: Option<&str>,
+        caller: &str,
+        administrator: bool,
+    ) -> Result<Value> {
+        let at = now();
+        let records = self.all_model_health().await?;
+        let checking = self.checking_targets(at).await?;
+        let ladder: Vec<String> = agent
+            .and_then(|agent| catalog.agent_models.get(agent))
+            .map(|roster| {
+                let mut ids = Vec::new();
+                if let Some(role) = roster.roles.get(&ModelRole::Standard) {
+                    if roster.entry_ids.contains(&role.entry_id) {
+                        ids.push(role.entry_id.clone());
+                    }
+                }
+                for id in &roster.entry_ids {
+                    if !ids.contains(id) {
+                        ids.push(id.clone());
+                    }
+                }
+                ids
+            })
+            .unwrap_or_default();
+        let mut view = serde_json::Map::new();
+        for (id, entry) in &catalog.entries {
+            let platform = catalog.platform_sources.contains_key(id) || id.starts_with("platform:");
+            let target = entry_target(entry, catalog);
+            let inactive = records.get(&target).is_some_and(|record| !record.active);
+            let record = records.get(&target);
+            let running = checking.contains(&target)
+                || record.is_some_and(|record| record.lease_until.is_some_and(|until| until > at));
+            let backup = if inactive {
+                ladder
+                    .iter()
+                    .filter(|ladder_id| *ladder_id != id)
+                    .find_map(|ladder_id| {
+                        let other = catalog.entries.get(ladder_id)?;
+                        let other_target = entry_target(other, catalog);
+                        let active = records
+                            .get(&other_target)
+                            .is_none_or(|record| record.active);
+                        active.then(|| other.display_name.clone())
+                    })
+            } else {
+                None
+            };
+            view.insert(
+                id.clone(),
+                json!({
+                    "target": target,
+                    "active": !inactive,
+                    "reason": record.and_then(|record| record.reason.map(HealthReason::as_str)),
+                    "since": record.map(|record| record.since),
+                    "last_check_at": record.and_then(|record| record.last_check_at),
+                    "checking": running,
+                    "can_clear": administrator || (!platform && entry.owner_id == caller),
+                    "credit": false,
+                    "backup_in_use": backup,
+                }),
+            );
+        }
+        Ok(Value::Object(view))
+    }
+
+    /// The admin catalog's health view, by catalog entry id. Every administrator may Clear.
+    pub async fn admin_health_view(&self, ids: &[String]) -> Result<Value> {
+        let at = now();
+        let records = self.all_model_health().await?;
+        let checking = self.checking_targets(at).await?;
+        let mut view = serde_json::Map::new();
+        for id in ids {
+            let target = admin_entry_target(id);
+            let record = records.get(&target);
+            let inactive = record.is_some_and(|record| !record.active);
+            let running = checking.contains(&target)
+                || record.is_some_and(|record| record.lease_until.is_some_and(|until| until > at));
+            view.insert(
+                id.clone(),
+                json!({
+                    "target": target,
+                    "active": !inactive,
+                    "reason": record.and_then(|record| record.reason.map(HealthReason::as_str)),
+                    "since": record.map(|record| record.since),
+                    "last_check_at": record.and_then(|record| record.last_check_at),
+                    "checking": running,
+                    "can_clear": true,
+                    "credit": false,
+                    "backup_in_use": null,
+                }),
+            );
+        }
+        Ok(Value::Object(view))
+    }
+}
+
+/// The shared health target of a catalog entry: a platform entry has one global record, an own
+/// entry shares its record by connection and upstream model.
+#[must_use]
+pub fn entry_target(entry: &ModelEntry, catalog: &Catalog) -> String {
+    if catalog.platform_sources.contains_key(&entry.id) || entry.id.starts_with("platform:") {
+        format!("catalog{TARGET_SEPARATOR}{}", entry.id)
+    } else {
+        own_target(&entry.connection_id, &entry.upstream_model)
+    }
+}
+
+/// The health target of a Model Catalog entry by its raw catalog id.
+#[must_use]
+pub fn admin_entry_target(id: &str) -> String {
+    format!("catalog{TARGET_SEPARATOR}platform:{id}")
 }
 
 #[cfg(test)]
@@ -674,6 +871,20 @@ mod tests {
             .unwrap());
         repo.clear_connection_health("connection").await.unwrap();
         assert!(repo.inactive_model_targets().await.unwrap().is_empty());
+        // A manual probe request is visible as Checking, and only one worker claims it.
+        let manual = own_target("connection", "manual");
+        repo.request_model_probe(&manual, "alice", 4000)
+            .await
+            .unwrap();
+        assert!(repo.checking_targets(4000).await.unwrap().contains(&manual));
+        assert!(repo
+            .due_probe_requests(4000)
+            .await
+            .unwrap()
+            .contains(&manual));
+        assert!(repo.take_probe_request(&manual, 4000).await.unwrap());
+        assert!(!repo.take_probe_request(&manual, 4000).await.unwrap());
+        assert!(!repo.checking_targets(4000).await.unwrap().contains(&manual));
     }
 
     #[test]

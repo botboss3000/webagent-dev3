@@ -499,6 +499,8 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/connections/{id}/models"),
     none("/api/v3/models/connections/subscription/reset"),
     none("/api/v3/models/discovery"),
+    none("/api/v3/models/health/check"),
+    none("/api/v3/models/health/clear"),
     none("/api/v3/models/me/catalog/default"),
     none("/api/v3/models/me/connections/{id}/authorization"),
     none("/api/v3/models/me/connections/{id}/authorization/reset"),

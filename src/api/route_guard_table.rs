@@ -363,6 +363,8 @@ POST /api/v3/models/connections/{id}/authorization
 POST /api/v3/models/connections/{id}/authorization/reset
 POST /api/v3/models/connections/{id}/models
 POST /api/v3/models/discovery
+POST /api/v3/models/health/check
+POST /api/v3/models/health/clear
 POST /api/v3/models/me/connections/{id}/authorization
 POST /api/v3/models/me/connections/{id}/authorization/reset
 POST /api/v3/models/me/connections/{id}/discover

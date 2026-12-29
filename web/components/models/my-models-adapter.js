@@ -36,7 +36,7 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
     return { entry_id: e.id, connection_id: e.connection_id, provider: c.transport, model: e.upstream_model, display_name: e.display_name,
       api_key: '', catalog_origin: 'byo', ...catalogCapabilityFlags([...e.capabilities], c.transport),
       bridge_clients: e.bridge_clients || [], bridge_route: e.bridge_route || '',
-      auto_resume_on_usage_reset: !!e.auto_resume_on_usage_reset, own_entry: true, credential_configured: stored(e.connection_id) };
+      auto_resume_on_usage_reset: !!e.auto_resume_on_usage_reset, own_entry: true, credential_configured: stored(e.connection_id), health: (data.health || {})[e.id] || null };
   });
   // Any write the server refuses as stale reloads the list before the message is shown.
   async function guarded(work) {
@@ -94,6 +94,8 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
   }
   const adapter = {
     loadConfig: async () => { await read(); return { provider: '', role_assignments: {}, roster: rows() }; },
+    checkModelHealth: entryId => request('/models/health/check', 'POST', { entry_id: entryId }),
+    clearModelHealth: entryId => request('/models/health/clear', 'POST', { entry_id: entryId }),
     loadPresets: providerPresets,
     saveRoster: save,
     fetchModels: async ({ provider, api_key, entry_id }) => {

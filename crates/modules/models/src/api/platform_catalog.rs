@@ -109,8 +109,13 @@ pub async fn read<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value) -> A
     let roster = app.store.platform_roster().await?;
     let pending_keys = app.store.platform_pending_keys().await?;
     let models = draft_limits(roster.as_ref());
+    let ids: Vec<String> = roster
+        .as_ref()
+        .map(|roster| roster.draft.keys().cloned().collect())
+        .unwrap_or_default();
+    let health = app.store.admin_health_view(&ids).await?;
     Ok(Json(
-        json!({"roster":roster,"pending_keys":pending_keys,"models":models}),
+        json!({"roster":roster,"pending_keys":pending_keys,"models":models,"health":health}),
     ))
 }
 /// The app file's output reservation, which a blank catalog or agent value falls back to.

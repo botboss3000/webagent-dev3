@@ -124,6 +124,21 @@ impl<'a, S: ModelRecords, M: ModuleAuthority, Q: SessionAuthority> ModelServices
     pub async fn due_probes(&self, at: u64) -> Result<Vec<webagent_models::health::HealthRecord>> {
         self.repository().due_probes(at).await
     }
+    /// Targets with a manual probe requested now.
+    pub async fn due_probe_requests(&self, at: u64) -> Result<Vec<String>> {
+        self.repository().due_probe_requests(at).await
+    }
+    /// Claim one manual probe request; one caller gets it.
+    pub async fn take_probe_request(&self, target: &str, at: u64) -> Result<bool> {
+        self.repository().take_probe_request(target, at).await
+    }
+    /// One target's health record.
+    pub async fn model_health(
+        &self,
+        target: &str,
+    ) -> Result<Option<webagent_models::health::HealthRecord>> {
+        self.repository().model_health(target).await
+    }
     /// Take the server-wide probe worker lease.
     pub async fn acquire_probe_worker(&self, owner: &str, at: u64, ttl: u64) -> Result<bool> {
         self.repository().acquire_probe_worker(owner, at, ttl).await

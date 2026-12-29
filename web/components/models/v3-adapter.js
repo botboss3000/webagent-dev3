@@ -122,7 +122,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
       // The caller's own saved model (My Models), which the row's More menu may delete.
       own_entry:e.owner_id===data.caller_id&&!catalog.platform_sources?.[e.id],
       // A catalog model's name in the Model Catalog, shown as its Model name.
-      catalog_name:catalog.platform_sources?.[e.id]?(catalog.platform_sources[e.id].entry?.display_name||e.display_name):''};
+      catalog_name:catalog.platform_sources?.[e.id]?(catalog.platform_sources[e.id].entry?.display_name||e.display_name):'',
+      health:data.health?.[e.id]||null};
   });
   async function save({providers,role_assignments={}}){
     if(destroyed)throw Error('Models page closed');
@@ -235,6 +236,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     loadConfig:async()=>{await read();await Promise.all((roster()?.entry_ids||[]).map(async id=>{const c=catalog.connections[catalog.entries[id]?.connection_id];if(c)try{statuses.set(c.id,await request('/models/connections/'+encodeURIComponent(c.id)+'?agent_id='+encodeURIComponent(agentId)));}catch{statuses.delete(c.id);}}));return {provider:'webagent_catalog',roster:rows(),role_assignments:Object.fromEntries(Object.entries(roster()?.roles||{}).map(([r,a])=>[r,a.entry_id]))};},
     // Owner-only: removes a saved model from My Models and every agent using it.
     deleteMyModel:id=>request('/models/me/catalog/entries/'+encodeURIComponent(id),'DELETE'),
+    checkModelHealth:id=>request('/models/health/check','POST',{entry_id:id,agent_id:agentId}),
+    clearModelHealth:id=>request('/models/health/clear','POST',{entry_id:id,agent_id:agentId}),
     saveRoster:payload=>queued(()=>save(payload)),
     loadPresets:async()=>({webagent_catalog:{name:`${brand.name} Catalog`,base_url:''},my_models:{name:'My Models',base_url:''},...await presets()}),
     fetchModels:async({provider,api_key,entry_id})=>{

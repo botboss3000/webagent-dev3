@@ -549,6 +549,21 @@ export function mountModelTable(host, opts = {}) {
   // It shows as one icon after the model's name, which opens the lines in a tooltip: a red circle with an X
   // when any of them is an error, else an orange hazard triangle.
   const rowNotice = typeof opts.rowNotice === 'function' ? opts.rowNotice : null;
+  // MODEL-HEALTH: a model's shared health status gives its badge, reason, backup line and controls.
+  const HEALTH_REASON = { quota_exhausted: 'Quota used up', invalid_credentials: 'Key rejected', model_unavailable: 'Model not found', transient: 'Temporary error', catalog_credit: 'Catalog credit used up' };
+  function healthNotices(p) {
+    const h = p && p.health;
+    if (!h || h.active) return [];
+    const title = 'Inactive\u2014' + (HEALTH_REASON[h.reason] || 'Model unavailable');
+    const lines = [];
+    if (h.credit) lines.push('Catalog models are not included on this account\u2019s plan or credit.');
+    if (p.health.can_clear && !h.credit) lines.push('You can press Clear to make it active again.');
+    if (h.backup_in_use) lines.push('backup in use: ' + h.backup_in_use);
+    if (h.checking) lines.push('Checking\u2026');
+    return [{ title, lines, error: !h.credit }];
+  }
+  const noticesFor = p => [...(rowNotice ? rowNotice(p) || [] : []), ...healthNotices(p)];
+  const HEALTH_REASON_LABEL = HEALTH_REASON;
   const noticeIcons = new Set();
   let dataTable = null;
   if (detailCols.length) {
@@ -2767,7 +2782,7 @@ export function mountModelTable(host, opts = {}) {
     }
   }
   function paintNotice({ p, mark }) {
-    const notices = rowNotice(p) || [], error = notices.some(notice => notice.error);
+    const notices = noticesFor(p), error = notices.some(notice => notice.error);
     mark.hidden = !notices.length;
     if (mark.hidden) return;
     mark.setAttribute('aria-label', `${rowDisplayName(p)}: ${notices.map(notice => notice.title).join('. ')}`);
@@ -3021,7 +3036,7 @@ export function mountModelTable(host, opts = {}) {
       mark.className = 'ac-saved-notice';
       mark.title = '';   // keeps the name's own hover title off the icon
       tipAnchor(mark, () => {
-        const notices = rowNotice(p) || [];
+        const notices = noticesFor(p);
         return notices.length ? { wide: true, html: notices.map(notice => `<div class="ac-saved-notice-part"><b>${esc(notice.title)}</b>` + notice.lines.map(line => `<div class="ac-saved-notice-line">${esc(line)}</div>`).join('') + '</div>').join('') } : null;
       });
       mark.addEventListener('click', event => requestTouchVibration(event));
@@ -3029,6 +3044,12 @@ export function mountModelTable(host, opts = {}) {
       const entry = { p, mark };
       noticeIcons.add(entry);
       paintNotice(entry);
+    }
+    if (p.health && !p.health.active) {
+      const badge = document.createElement('span');
+      badge.className = 'ac-health-badge';
+      badge.textContent = p.health.checking ? 'Checking\u2026' : 'Inactive';
+      label.querySelector('.ac-saved-model-name').appendChild(badge);
     }
     // PROVIDER-DETAILS: shown while every account the model runs on reports it is over its limit.
     if (!readOnly && showsProviderDetails(p)) {
@@ -3195,6 +3216,30 @@ export function mountModelTable(host, opts = {}) {
       wrap.appendChild(control.element);
       effort.appendChild(wrap);
       trackRowEffort(p, control);
+    }
+    if (p.health && !p.health.active) {
+      const healthActions = section('Health');
+      const healthButton = (text, onClick) => {
+        const btn = document.createElement('button'); btn.type = 'button';
+        btn.className = 'popover-item'; btn.textContent = text;
+        btn.addEventListener('click', event => { event.stopPropagation(); onClick(btn); });
+        healthActions.appendChild(btn); return btn;
+      };
+      const checking = p.health.checking;
+      const check = healthButton(checking ? 'Checking\u2026' : 'Check now', async btn => {
+        btn.disabled = true;
+        try { await adapter.checkModelHealth(p.entry_id); closeRolesPopover?.(); await reload(); setTimeout(() => { if (p.health?.checking) void reload(); }, 4000); }
+        catch (error) { btn.disabled = false; setModelStatus(error.message || 'Check could not start.', true); }
+      });
+      if (checking) check.disabled = true;
+      if (p.health.can_clear && !p.health.credit) {
+        const clear = healthButton(checking ? 'Checking\u2026' : 'Clear', async btn => {
+          btn.disabled = true;
+          try { await adapter.clearModelHealth(p.entry_id); closeRolesPopover?.(); await reload(); setTimeout(() => { if (p.health?.checking) void reload(); }, 4000); }
+          catch (error) { btn.disabled = false; setModelStatus(error.message || 'Clear failed.', true); }
+        });
+        if (checking) clear.disabled = true;
+      }
     }
     const actions = section('Model');
     const action = (text, onClick) => {

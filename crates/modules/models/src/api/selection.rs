@@ -112,8 +112,33 @@ pub async fn response<C: RuntimeStorage>(
         .store
         .agent_model_adoptions(&caller.user_id, agent)
         .await?;
+    let mut health = app
+        .store
+        .health_view(catalog, Some(agent), &caller.user_id, false)
+        .await?;
+    // Catalog credit or plan refusal is not model health: no record, no Clear, no notice.
+    if access
+        .as_ref()
+        .is_some_and(|access| !access.owner_catalog.allowed)
+    {
+        if let Some(map) = health.as_object_mut() {
+            for (id, status) in map.iter_mut() {
+                if catalog
+                    .platform_sources
+                    .get(id)
+                    .is_some_and(|pin| covers(&pin.entry.transport))
+                {
+                    status["active"] = json!(false);
+                    status["credit"] = json!(true);
+                    status["reason"] = json!("catalog_credit");
+                    status["can_clear"] = json!(false);
+                    status["backup_in_use"] = Value::Null;
+                }
+            }
+        }
+    }
     Ok(Json(
-        json!({"adoptions":adoptions,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],
+        json!({"adoptions":adoptions,"catalog":view,"caller_id":caller.user_id,"can_manage":rights["can_manage"],"health":health,
         "can_create_agent":caller.role != webagent_access::Role::Guest,"agent_owner_id":rights["owner_id"],
         "available_entries":available,"supported_transports":["typesafe","local","openai_subscription","deepseek","openai_api","anthropic_api","openrouter","abacus","gemini","groq","together","mistral","fireworks","xai","perplexity","deepinfra"]}),
     ))
@@ -561,9 +586,13 @@ pub async fn own_models<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value
         .iter()
         .filter(|(id, e)| own_record(&catalog, &caller.user_id, id, &e.owner_id))
         .collect();
+    let health = app
+        .store
+        .health_view(&catalog, None, &caller.user_id, false)
+        .await?;
     Ok(Json(
         json!({"owner_id":caller.user_id,"revision":catalog.revision,
-        "connections":connections,"entries":entries,"stored_credentials":stored}),
+        "connections":connections,"entries":entries,"stored_credentials":stored,"health":health}),
     ))
 }
 /// `old` with the caller's own rows replaced by `input` (removed entries leave every roster).

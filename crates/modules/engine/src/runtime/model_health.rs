@@ -64,7 +64,65 @@ impl<
         }
         let targets: std::collections::BTreeMap<String, Candidate> =
             self.models().probe_targets().await?.into_iter().collect();
+        // Manual checks first (Check now, and a probe after Clear). A failed manual check does
+        // not move the automatic schedule, and its target is not probed twice in one tick.
+        let mut handled = std::collections::BTreeSet::new();
+        for target in self.models().due_probe_requests(at).await? {
+            let Some(candidate) = targets.get(&target) else {
+                self.models().take_probe_request(&target, at).await?;
+                continue;
+            };
+            let record = self.models().model_health(&target).await?;
+            if let Some(record) = record.as_ref().filter(|record| !record.active) {
+                if !self
+                    .models()
+                    .claim_probe(
+                        &target,
+                        record.version,
+                        worker,
+                        at,
+                        at.saturating_add(PROBE_LEASE_SECONDS),
+                    )
+                    .await?
+                {
+                    continue;
+                }
+            }
+            if !self.models().take_probe_request(&target, at).await? {
+                continue;
+            }
+            handled.insert(target.clone());
+            let answer = self.probe_candidate(candidate).await;
+            let now = crate::now();
+            match answer {
+                Ok(response) => {
+                    if let Some(record) = record.filter(|record| !record.active) {
+                        self.models()
+                            .apply_probe_result(&target, record.version, true, true, now)
+                            .await?;
+                    }
+                    self.record_probe_usage(candidate, &response).await;
+                }
+                Err(_) => {
+                    if let Some(record) = record.filter(|record| !record.active) {
+                        self.models()
+                            .apply_probe_result(&target, record.version, false, true, now)
+                            .await?;
+                    } else {
+                        self.models()
+                            .record_model_failure(
+                                &target,
+                                webagent_models::health::HealthReason::Transient,
+                            )
+                            .await?;
+                    }
+                }
+            }
+        }
         for record in self.models().due_probes(at).await? {
+            if handled.contains(&record.target) {
+                continue;
+            }
             // Only models still listed in a non-stopped agent's published roster are probed.
             let Some(candidate) = targets.get(&record.target) else {
                 continue;
@@ -89,14 +147,7 @@ impl<
                     self.models()
                         .apply_probe_result(&record.target, record.version, true, false, now)
                         .await?;
-                    let catalog = candidate.platform.is_some();
-                    let owner = (!catalog).then_some(candidate.connection_owner_id.as_str());
-                    let pool = ScopedStorage::application_pool(self.store.records());
-                    if let Err(error) =
-                        crate::usage_ledger::record_probe(pool, owner, catalog, &response).await
-                    {
-                        tracing::warn!(%error, target = %record.target, "Model probe usage not recorded");
-                    }
+                    self.record_probe_usage(candidate, &response).await;
                 }
                 Err(error) => {
                     tracing::info!(target = %record.target, %error, "Model health probe failed");
@@ -107,6 +158,16 @@ impl<
             }
         }
         Ok(())
+    }
+
+    async fn record_probe_usage(&self, candidate: &Candidate, response: &Value) {
+        let catalog = candidate.platform.is_some();
+        let owner = (!catalog).then_some(candidate.connection_owner_id.as_str());
+        let pool = ScopedStorage::application_pool(self.store.records());
+        if let Err(error) = crate::usage_ledger::record_probe(pool, owner, catalog, response).await
+        {
+            tracing::warn!(%error, "Model health probe usage not recorded");
+        }
     }
 
     /// One tiny real call through the normal transport, with no tools and a short output cap.

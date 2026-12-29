@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/models/src/health.rs, crates/modules/engine/src/runtime/model_health.rs, crates/modules/engine/src/usage_ledger.rs
+covers: crates/modules/models/src/health.rs, crates/modules/models/src/api/health.rs, crates/modules/engine/src/runtime/model_health.rs, crates/modules/engine/src/usage_ledger.rs, web/components/models/model-table.js
 summary: Shared model health records, inactive model skipping, failure rules and the probe schedule
 ---
 
@@ -52,7 +52,9 @@ use the active primary again.
 A probe schedule starts from the failure: 5, 15, 30 and 60 minutes after it, then hourly, up to
 24 hours. The pure schedule and record transitions (`probe_succeeded`, `probe_failed`) check the
 record version, so an older probe result cannot clear a later failure. A manual check does not
-move the automatic schedule. ## Background probe worker
+move the automatic schedule.
+
+## Background probe worker
 
 One server-wide worker (`engine/src/runtime/model_health.rs`, spawned by the loop scheduler)
 probes due inactive targets. A lease row (`model_health_worker`) lets only one process probe at a
@@ -74,3 +76,26 @@ An answered own-model probe counts like a normal model call for the connection o
 cost and a daily call in `usage_daily` (only answered calls count). An answered catalog-model
 probe counts for no user's limit or billing and is stored as platform usage (`scope=platform`).
 Code: `usage_ledger::record_probe`.
+
+## Models page status and controls
+
+Every Models page (Account > My models, the agent Models page and the admin Model Catalog) gets
+the same status data from the server: for each entry, active or inactive, the reason, whether a
+check is running, whether the caller may Clear it, and the agent's working backup when the entry
+is inactive. The account endpoint, the agent catalog endpoint and the admin catalog endpoint
+include it as `health` by entry id. Code: `health_view`, `admin_health_view` in
+`models/src/health.rs` and `models/src/api/health.rs`.
+
+- An inactive row shows an **Inactive** badge with the reason (quota used up, key rejected, model
+  not found, temporary error). On an agent Models page it also says `backup in use: B` when another
+  model in that agent's ladder is active.
+- **Check now** (`POST /models/health/check`) asks for one manual probe at once. Anyone who can
+  read that Models page may press it. The model stays inactive until the probe succeeds; a failed
+  manual check does not move the automatic schedule.
+- **Clear** (`POST /models/health/clear`) is shown only to the connection owner (an administrator
+  for catalog models). It drops the inactive record and asks for one probe at once.
+- While a probe is running or waiting, the row shows **Checking…** and the Check now and Clear
+  buttons are disabled. A manual probe request is held in `model_health_probe_request` and claimed
+  by one worker.
+- A catalog row whose owner has no catalog credit or plan is shown inactive with the reason
+  "catalog credit used up" and has no Clear button. No health record is written for it.

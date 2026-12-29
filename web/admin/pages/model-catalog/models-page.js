@@ -14,7 +14,7 @@ const unavailable=async()=>new Response(JSON.stringify({error:MISSING}),{status:
 export async function mountAppModels(host) {
   let providers={};
   const controller=new AbortController();let disposed=false,table,analytics,observer;
-  let loadGeneration=0,roster,published={},pendingKeys=[],staged=[],pill;
+  let loadGeneration=0,roster,published={},pendingKeys=[],staged=[],pill,healthView={};
   const signal=controller.signal;
   const live=()=>!disposed;
   async function request(path,method='GET',body) {
@@ -47,7 +47,7 @@ export async function mountAppModels(host) {
   const bridge=row=>String(row.provider||'').endsWith('_bridge');
   function rows(entries) {return Object.values(entries).map(e=>({entry_id:e.id,provider:e.transport,model:e.upstream_model,display_name:e.display_name,
     api_key:'',decision_capable:e.capabilities.includes('decision'),text_capable:e.capabilities.includes('text'),vision_capable:e.capabilities.includes('vision'),image_capable:e.capabilities.includes('image'),voice_capable:e.capabilities.includes('voice'),video_capable:e.capabilities.includes('video'),bridge_clients:e.bridge_client?[e.bridge_client]:[],bridge_route:e.bridge_route||'',catalog_origin:'platform',
-    compaction:e.compaction||null,default_effort:e.effort||'',backups:e.backups||[],auto_resume_on_usage_reset:!!e.auto_resume_on_usage_reset}));}
+    compaction:e.compaction||null,default_effort:e.effort||'',backups:e.backups||[],auto_resume_on_usage_reset:!!e.auto_resume_on_usage_reset,health:healthView[e.id]||null}));}
   // The catalog entries the server stores, one per row.
   const entries=list=>Object.fromEntries(list.map(row=>[row.entry_id,{id:row.entry_id,display_name:row.display_name||row.model,upstream_model:row.model,transport:row.provider,
     capabilities:[...(row.decision_capable?['decision']:[]),...(row.text_capable?['text']:[]),...(row.vision_capable?['vision']:[]),...(row.image_capable?['image']:[]),...(row.voice_capable?['voice']:[]),...(row.video_capable?['video']:[])],
@@ -62,7 +62,7 @@ export async function mountAppModels(host) {
     // Published models whose new key waits for Save (ids only; keys never reach the page).
     pendingKeys=data.pending_keys||[];
     staged=rows(roster.draft);
-    limitViews=data.models||{};rowCompaction.refresh();
+    healthView=data.health||{};limitViews=data.models||{};rowCompaction.refresh();
   }
   // Drops a published model's pending key; the published key stays.
   async function dropKey(id) {
@@ -115,6 +115,8 @@ export async function mountAppModels(host) {
   let providerFiles=null;
   const adapter={
     loadConfig:async()=>({provider:'deepseek',roster:structuredClone(staged),role_assignments:{}}),
+    checkModelHealth:entryId=>request('/models/health/check','POST',{entry_id:entryId,catalog:true}),
+    clearModelHealth:entryId=>request('/models/health/clear','POST',{entry_id:entryId,catalog:true}),
     // Provider files on the server name the platform providers; the subscription is per-account only.
     loadPresets:async()=>{
       const {providers:files}=await request('/models/providers');
