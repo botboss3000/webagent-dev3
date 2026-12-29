@@ -1919,9 +1919,10 @@ class AuditStore:
         waiting = self.waiting_for_build(audit_id)
         if waiting is None:
             return None
-        with self.db:
-            self.db.execute("UPDATE auditor_launches SET waits_build=0,deadline_at=?,message=COALESCE(?,message) WHERE id=?",
-                            (_now() + timeout_seconds, message, waiting["id"]))
+        now = _now()
+        with self.db:  # not_before: the wait for a free auditor (_pipeline) counts from here, not from the finish
+            self.db.execute("UPDATE auditor_launches SET waits_build=0,deadline_at=?,not_before=?,"
+                            "message=COALESCE(?,message) WHERE id=?", (now + timeout_seconds, now, message, waiting["id"]))
         return self.launch_view(waiting["id"])
 
     def open_prebuild_launches(self):

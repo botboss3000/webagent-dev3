@@ -2160,7 +2160,7 @@ line on the board, or no install could repair that broker. Reverts and `MANUAL_I
 by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`), within the 15 minutes that started with the auditor; after
 two retries, when the next would start too late, or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
 deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
-with its own retries, without answering that question; not once the release has ended (finish again instead), and no longer once that stage went without a verdict more than
+with its own retries, without answering that question; once the release has ended it only closes that question, and the next finish starts the auditor; it no longer runs once that stage went without a verdict more than
 `AUDIT_RERUNS` (2) times. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
 task only); the chat's Broker card has the button "Run the auditor again" for it. A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. The third send-back of one release asks the user ("Proceed anyway", "Fix it first",
 "Stop this change"); a question about a finding never answers itself. At most `BLOCKING_AUDITORS` (3)

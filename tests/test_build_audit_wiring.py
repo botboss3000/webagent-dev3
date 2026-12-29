@@ -480,6 +480,12 @@ class FakeBroker:
     def _audit_start_for_merge(self):
         return host.Broker._audit_start_for_merge(self)
 
+    def _merge_settings(self):
+        return host.CONFIG["scheduler"]
+
+    def _merge_unchecked(self):
+        return host.Broker._merge_unchecked(self)
+
     def _audit_timeout(self):
         return host.Broker._audit_timeout(self)
 
@@ -1293,6 +1299,52 @@ class DeployHoldTests(unittest.TestCase):
         self.end(self.begin())
         with self.assertRaisesRegex(ValueError, "release has ended"):
             host.Broker._audit_rerun(self.broker, self.broker.work["k"])
+
+    def test_a_rerun_after_the_release_ended_lets_the_same_change_finish_again(self):
+        with self.store.db:
+            self.store.db.execute("UPDATE audits SET tier='high' WHERE id=?", (self.aid,))
+        job = self.begin()
+        self.broker._audit_start_waiting(job)
+        self.store.sweep_timeouts(time.time() + 86400)
+        self.assertEqual("awaiting_user", self.store.snapshot(self.aid)["state"])
+        self.end(job, "cancelled")
+        host.Broker._audit_rerun(self.broker, self.broker.work["k"])
+        self.assertEqual(([], []), (self.store.cards(self.aid, "open"), self.store.open_prebuild_launches()))
+        self.broker._audit_start_waiting(self.begin())
+        self.assertEqual(1, len(self.retries()))
+
+    def test_a_release_waiting_for_a_decision_has_not_ended(self):
+        job = self.begin()
+        for status, live in (("needs_decision", True), ("preparing_retry", True), ("failed", False)):
+            job["status"] = status
+            self.assertEqual(live, self.broker._audit_live_job(self.aid), status)
+
+    def test_the_wait_for_a_free_auditor_starts_after_the_build(self):
+        job = self.begin()
+        with self.store.db:
+            self.store.db.execute("UPDATE auditor_launches SET created_at=created_at-1200 WHERE audit_id=?", (self.aid,))
+        before = time.time()
+        self.broker._audit_start_waiting(job)
+        row = self.store.db.execute("SELECT not_before FROM auditor_launches WHERE audit_id=? AND status='pending'", (self.aid,)).fetchone()
+        self.assertGreaterEqual(row["not_before"], before)
+        self.assertEqual(1, len(self.store.pending_launches()))  # offered at once
+
+    def test_a_failed_auditor_of_an_ended_release_is_not_started_again(self):
+        job = self.begin()
+        self.broker._audit_start_waiting(job)
+        launch = self.retries()[0]
+        self.store.acknowledge_launch(launch["id"], "chat-1", "model")
+        self.end(job)
+        self.store.fail_launch(launch["id"], "crashed")
+        self.assertEqual([], self.store.open_prebuild_launches())
+
+    def test_the_brief_with_later_messages_is_written_before_the_lock(self):
+        job, held = self.begin(), []
+        self.store.add_later_messages(self.aid, [{"id": "m9", "text": "leave the header alone", "at": time.time() + 5}])
+        real = self.broker._audit_message
+        with mock.patch.object(self.broker, "_audit_message", lambda *a: (held.append(self.broker.lock._is_owned()), real(*a))[1]):
+            self.broker._audit_start_waiting(job)
+        self.assertEqual([False], held)
 
     def test_releases_waiting_together_get_their_verdict_before_the_build(self):
         job = self.begin(status="queued", isolated=True, evidence_choice={}, check_evidence={"status": "passed"})

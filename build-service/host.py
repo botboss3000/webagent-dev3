@@ -6358,6 +6358,8 @@ class Broker:
                     if job["status"] == "uncertain" and self._reconcile(job):
                         job["status"] = "completed"
                         job["reason"] = "recovered matching healthy deployment"
+                    if job["status"] in ("cancelled", "interrupted"):
+                        job.setdefault("finished_at", time.time())  # _audit_end_stopped ends its auditor by this
                     self._save(job)
         if recover:
             for job in self.jobs.values():
@@ -18281,8 +18283,9 @@ class Broker:
                                       limit=limit)
 
     def _audit_live_job(self, audit_id):
-        """Whether a release of this audit's task is still queued, parked or running."""
-        return any(job.get("audit_id") == audit_id and job.get("status") in ("queued", "parked", "running")
+        """Whether a release of this audit's task has not ended: queued, parked, running, or waiting for a decision or retry."""
+        return any(job.get("audit_id") == audit_id
+                   and job.get("status") in ("queued", "parked", "running", "needs_decision", "preparing_retry")
                    for job in self.jobs.values())
 
     def _audit_builder_text(self, audit_id, limit=None):
@@ -19239,11 +19242,14 @@ class Broker:
         if not audit_id:
             return
         try:
+            if self.audit.waiting_for_build(audit_id) is None:
+                return
+            # The brief reads the whole draft: written before the lock is taken.
+            later = self.audit.intent_record(audit_id).get("later_messages")
+            message = self._audit_message(audit_id, "prebuild", job.get("changed_paths") or [])[0] if later else None
             with self.lock:
                 if self.audit.waiting_for_build(audit_id) is None:
                     return
-                later = self.audit.intent_record(audit_id).get("later_messages")
-                message = self._audit_message(audit_id, "prebuild", job.get("changed_paths") or [])[0] if later else None
                 launch = self.audit.start_waiting(audit_id, self._audit_timeout(), message)
                 job["audit_wait_until"] = max(job.get("audit_wait_until") or 0, launch["deadline_at"])
                 self._save(job)
@@ -19252,11 +19258,10 @@ class Broker:
 
     def _audit_start_for_merge(self):
         """Releases waiting together may share one build, which takes only passed ones: their auditors start now."""
-        settings = CONFIG["scheduler"]
-        if not settings.get("merge_queued_releases"):
+        if not (self._merge_settings() or {}).get("merge_queued_releases"):
             return
         together = [job for job in self.jobs.values() if job.get("status") == "queued" and scheduler_module.merge_eligible(
-            {**job, "audit_passed": True}, settings.get("merge_unchecked_max_members", 1))]
+            {**job, "audit_passed": True}, self._merge_unchecked())]
         if len(together) > 1:
             for job in together:
                 self._audit_start_waiting(job)
@@ -19501,8 +19506,13 @@ class Broker:
         if stage and not self._audit_stages()["prebuild"]:  # only pre-build (and its disputes) run again
             raise ValueError("no auditor is assigned to that stage, so it cannot run again")
         if item.get("audit_for") == "release" and not self._audit_live_job(snap["id"]):
-            raise ValueError("this task's release has ended, so there is nothing to audit now: reopen the task and finish "
-                             "again, and its auditor starts by itself")
+            if snap["state"] != "awaiting_user":
+                raise ValueError("this task's release has ended, so there is nothing to audit now: reopen the task and finish "
+                                 "again, and its auditor starts by itself")
+            # Its open question closes; the auditor starts with the next finish, also of the same change.
+            self.audit.reopen_unanswered(snap["id"])
+            self.audit.end_prebuild(snap["id"])
+            return
         self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
 
     def _late_audit_handout(self, launches):
@@ -19755,6 +19765,7 @@ class Broker:
         if action == "launch_failed":
             if set(args) - {"action", "launch_id", "reason"}:
                 raise ValueError("launch_failed takes launch_id and reason")
+            self._audit_end_stopped()  # no retry for a release that has ended
             failed = self.audit.fail_launch(args.get("launch_id"), args.get("reason"))
             self._audit_wake_queue()
             return {"launch": failed}
