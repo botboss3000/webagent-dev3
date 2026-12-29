@@ -113,6 +113,7 @@ pub fn connection_of(store: &StorageStore, row: &SqliteRow) -> Result<Connection
 
 pub async fn connection(store: &StorageStore, id: &str) -> Result<Option<Connection>> {
     sqlx::query("SELECT * FROM outside_connections WHERE id=?")
+        .persistent(false)
         .bind(id)
         .fetch_optional(&store.app_pool)
         .await?
@@ -238,6 +239,7 @@ pub async fn pass(store: &StorageStore, now: i64) -> Result<()> {
         "SELECT * FROM outside_connections WHERE ended_at IS NULL AND (expires_at<=?1 \
          OR COALESCE(last_used_at,created_at)+unused_after<=?1) LIMIT ?2",
     )
+    .persistent(false)
     .bind(now)
     .bind(PASS_ROWS)
     .fetch_all(&store.app_pool)

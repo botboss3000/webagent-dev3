@@ -30,6 +30,7 @@ webagent-notifications = { path = "../" }
 webagent-notifications-host-storage = { path = "../host-storage" }
 webagent-platform = { path = "../../../platform" }
 webagent-storage-host = { path = "../../storage/host" }
+webagent-store-host = { path = "../../../store-host" }
 
 [dev-dependencies]
 tempfile = "3"

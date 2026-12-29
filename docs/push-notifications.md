@@ -9,8 +9,9 @@ covers: crates/modules/notifications/src/push/*, crates/modules/notifications/pu
 A person can turn on notifications from their chats on their own phones and computers: the
 browser's own push (Web Push), switched on per device, with no outside notification company.
 A notification shows the chat title, the event and the first line of the reply or question.
-Five switches per device: needs your approval or an answer; failed or stopped; continued by
-itself after a limit or missing credit; finished, for runs over a set length; reminders and scheduled tasks.
+Six switches per device: needs your approval or an answer; failed or stopped; continued by
+itself after a limit or missing credit; finished, for runs over a set length; reminders and
+scheduled tasks; model not working.
 
 Built in four releases. Release 1 is the server part: device records, settings, the server
 key, encryption, address rules, the seven routes and the first and test notifications. Release 2
@@ -60,7 +61,8 @@ the built-in default public address (`webagent_push::public_origin`).
   `events.rs` (which saved run gives which event, pure); `stage.rs` (staging it with the run);
   `help.rs` (requests for staff: staging, the relay's step, clearing, the reminder);
   `jobs.rs`, the only writer of `push_job` (queueing, taking, the last messages, the hourly
-  clean-up, the wake signal); `presence.rs` (who looks at which chat, in memory);
+  clean-up, the wake signal); `model.rs` (model-problem jobs); `presence.rs` (who looks at
+  which chat, in memory);
   `decide.rs` (what a completed run means, the waiting rules and every text, pure).
 - `crates/modules/notifications/src/outbox.rs`: `stage_run` stages the push event first, and
   the relay's `commit` turns `push.*` rows into jobs instead of event-list rows.
@@ -105,7 +107,7 @@ initializes (beside the mail outbox), so it exists wherever sign-ins are ended.
 | `proof` | Digest of the random value handed to the browser when it turned notifications on (or when it proved itself by holding the device's current push address after its storage was cleared). Moving the device to a new push address needs that value |
 | `status`, `end_reason`, `ended_at` | `on` or `ended`; why: `signed_out`, `left`, `revoked`, `account_changed`, `other_person`, `gone`, `unused`, `removed` |
 | `generation`, `auth_epoch`, `auth_key`, `auth_expires` | The sign-in it was last turned on or opened under |
-| `needs_you`, `stopped`, `resumed`, `finished`, `scheduled` | The five switches (default on; `scheduled` is added to older tables) |
+| `needs_you`, `stopped`, `resumed`, `finished`, `scheduled`, `model_problem` | The six switches (default on; `scheduled` and `model_problem` are added to older tables with default on) |
 | `created_at`, `opened_at`, `sent_at`, `last_result` | Times, and the last failure as one fixed word (`gone`, `failed`, `refused`, `unreachable`) |
 
 At most 10 devices per person are on. Ended rows are kept 30 days, so a device can come back
@@ -114,10 +116,11 @@ clean-up).
 
 `push_job` in `db/app.db`: one waiting notification for one device. Plain columns only: the
 device, its service, the event id, the kind (`push.approval`, `push.decision`, `push.stopped`,
-`push.limited`, `push.resumed`, `push.completed`, `push.help`, or `ending` and `last_call` about the device
-itself), whether it is Needs you, the place, the person, the chat's owner, the chat and run
-ids, the event time, when it expires and is due, its attempts, its state (`waiting`, `sent`,
-`dropped`) and a fixed result word. Never a title or a line of text. Kept 2 days after it
+`push.limited`, `push.resumed`, `push.completed`, `push.help`, `push.model`, or `ending` and
+`last_call` about the device itself), whether it is Needs you, the place, the person, the chat's
+owner, the chat and run ids, the model health target and outage time of a `push.model` job, the
+event time, when it expires and is due, its attempts, its state (`waiting`, `sent`, `dropped`)
+and a fixed result word. Never a title or a line of text. Kept 2 days after it
 ends.
 
 `docs` key `push_server_key`: the server's P-256 signing key as PKCS#8, sealed, made on first
@@ -201,6 +204,21 @@ may join the chat, and that the person is staff of the agent now; then the look 
 waiting rules and the Needs you switch. The title is the agent's name and the text "Someone in a
 chat asks for a person." or, for the reminder, "Someone in a chat is still waiting for a person.":
 no chat title, name or reason.
+
+## When a model stops working
+
+A model that becomes inactive tells its audience in the app (`docs/model-health.md`, "In-app
+notices"). When an outage notice is created, `push::model::enqueue_problem` queues one `push.model`
+job for each device of that person that is on and has the **Model problem** switch on (on by
+default for existing and new devices). No job is queued for recovery. A job's event id is
+`model:<hash of target>:<outage>` and its place is `model:<hash of target>`, so a newer outage of
+the same model replaces the previous one on the screen; jobs last 4 hours.
+
+**Sending.** Checks 1 to 5 and 13 hold. Instead of the chat checks the sender checks that the
+`model_health` record for the target is still inactive with the job's outage time, then the Model
+problem switch, then the ordinary hourly limit. The title is the app's name and the text "Model
+problem: <name> is not working." (the platform catalog display name for a catalog model, or the
+entry's own name). A recovered, cleared or replaced outage drops the job as `handled`.
 
 **The hourly pass** (`help_alerts::pass`) looks at every alert and reads its request again. One
 whose time ran out (`help_open_days`) is ended as `expired` in the chat owner's database, which
@@ -333,7 +351,7 @@ a fake push service.
 | `GET /staff-requests` | The requests that wait for the caller as staff, whatever the audience: `{"requests": [{"session_id", "agent": {"id", "name"}, "person" (the chat owner's name or null), "requested_at", "reason"}], "count"}`, at most 100 rows. Each row is read from the request in the chat owner's database, and the caller's right to help there is checked now; one that no longer waits, cannot be joined or cannot be read is left out |
 | `POST /push/devices` | Turn on: `{"subscription": PushSubscription.toJSON(), "key_id"}`. Sends the first notification inside the request; if the push service refuses it, no device is kept. Then writes the device in one `BEGIN IMMEDIATE` transaction, only while the sign-in record exists (else 401); a refusal (sign-in gone, 10 devices) changes nothing. The record is read just before that transaction and again after its commit: if a revoke deleted it in between, the device ends as `revoked` and the answer is 401. Another person's device at the same push address ends as `other_person`. Answers `{"state": "on", "id", "proof"}`: the browser keeps the proof value. A device new to this person, or one they removed or that ended with a revoked sign-in or an account change, is announced and dated anew: a mail to their verified address when mail is set up (`push_device_added`), queued in the same transaction as the device (a mail held back by a sending cap is logged), and an entry on their Notifications page, written by its own task once the device is on; the push to their other devices comes with release 3 |
 | `PUT /push/device` | The app was opened here: `{"id", "subscription" or null, "key_id", "proof"}`, in one `BEGIN IMMEDIATE` transaction, with the same two looks at the sign-in record. Refreshes the sign-in fields and `opened_at` and keeps the switches. Moving the device to a new push address needs the proof value; without it the answer is `stopped`, so the browser has to turn notifications on again, which announces and counts. A browser that holds the device's current address without a fitting proof is handed a new one. Answers `on`, `other` (another person's device holds this push address: it ends as `other_person`; a device id alone ends nothing of another person's), `resubscribe` (with the current key) or `stopped` (removed, unknown, no subscription, or a new address without proof; a device the person removed stays removed whatever id the browser names); `on` and `resubscribe` carry `proof` when a new one was handed out; `on` also carries `open` (the Needs you places sent there in the last day that are still open) and `newest` (the chat and time of the newest notification sent there). Outside the audience it only ends another person's device holding the subscription (`other`) and otherwise refuses |
-| `PATCH /push/devices/{id}` | `{"switches": {all five}}` (a missing `scheduled` stays on), or `{"test": true}` to send a test notification (`{"sent": true}`) |
+| `PATCH /push/devices/{id}` | `{"switches": {all six}}` (a missing `scheduled` or `model_problem` stays on), or `{"test": true}` to send a test notification (`{"sent": true}`) |
 | `DELETE /push/devices/{id}` | Remove (`removed`); it never comes back by itself. Works whatever the audience |
 | `POST /push/stop` | **No sign-in.** `{"endpoint", "reason": "signed_out" or "left"}` ends the device at that push address and answers `{"on": bool}`. Knowing the address is the proof; it can only silence. It has no request limit of its own (public visitors share one unknown address): it looks first and writes only when a device at that address is on, so made-up addresses never take the write lock |
 | `POST /admin/push/new-key` | Administrators, whatever the audience: replace the server key after a theft. Devices subscribed with the old key get nothing until the app is opened there and subscribes again |
@@ -480,10 +498,10 @@ forgets the device), and "The last notification could not be delivered." after a
 an ended one says "Stopped. Open WebAgent there to start again." Each situation of the browser
 has its own text: the question closed or not answered, notifications blocked in the browser or
 in the installed iPhone app, an iPhone or iPad outside the Home Screen app, no support, and
-stopped (with **Turn on again**). Under "This device" are its five switches ("Needs your
+stopped (with **Turn on again**). Under "This device" are its six switches ("Needs your
 approval or an answer", "Failed or stopped", "Continued by itself after a limit or missing credit",
 "Finished, for runs over 1 minute" with the configured length, "Reminders and scheduled
-tasks"); each change sends all five. Somebody outside the audience who is staff of an agent (`staff_only`)
+tasks", "Model problem"); each change sends all six. Somebody outside the audience who is staff of an agent (`staff_only`)
 reads "You get a notification when someone in one of your agents' chats asks for a person." and has no switches.
 
 **Looking** (`web/push/looking.js`): the chat's refresh (`web/chat/session/progress.js`, through
@@ -497,10 +515,12 @@ goes by itself when somebody joins or the request ends; it has no "Mark read". I
 marked in the chat list." with links to the chat list and to the Manage account section, and
 shows administrators **Make a new notification key** with what it does (devices get nothing
 until WebAgent is opened on them again; until then a stolen key stays usable against a
-device). It labels device entries "Device". The entry about turning
-notifications on shows as read, and does not count, in the browser that did it
-(`web/push/caused.js` keeps those ids per person, the newest 20); other devices count it as
-unread.
+device). It labels device entries "Device" and model entries "Model inactive", "Model recovered"
+and "Model closed"; an inactive entry also has **Check now**, which posts its id to
+`POST /api/v3/notices/check` and disables the button as "Checking…" while the one probe is asked
+for. The entry about turning notifications on shows as read, and does not count, in the browser
+that did it (`web/push/caused.js` keeps those ids per person, the newest 20); other devices count
+it as unread.
 
 **Icons**: `web/shared-assets/brand/icon-192.png` (the notification icon, a manifest icon, and the iPhone and
 iPad Home Screen icon through `apple-touch-icon`) and `web/push/badge-96.png` (the one-colour

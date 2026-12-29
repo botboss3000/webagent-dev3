@@ -14,6 +14,7 @@ use crate::keys::{self, ServerKey};
 use crate::send::{self, Message, Refused};
 use anyhow::Result;
 use serde_json::Value;
+use sqlx::Row;
 use std::collections::HashSet;
 use std::ops::ControlFlow;
 use std::sync::{Arc, Mutex};
@@ -35,6 +36,7 @@ use webagent_notifications::push::store::{self, Device};
 use webagent_notifications::push::{presence, Audience, End, Settings};
 use webagent_notifications_host_storage::UserNotices;
 use webagent_storage_host::StorageStore;
+use webagent_store_host::store::StoreExt;
 
 /// The push services, one sending task each.
 const SERVICES: [&str; 4] = ["google", "mozilla", "apple", "microsoft"];
@@ -325,6 +327,9 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
             .is_some_and(|principal| facts.audience.admits(principal.administrator()));
         return help_step(storage, job, &device, staff_only, now).await;
     }
+    if kind == Kind::ModelProblem {
+        return model_step(app, storage, job, &device, now).await;
+    }
     let (Some(chat), Some(owner)) = (job.session_id.clone(), job.owner_user.clone()) else {
         return Ok(Step::Drop("handled"));
     };
@@ -393,6 +398,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
             Kind::Stopped | Kind::Limited => Switch::Stopped,
             Kind::Resumed => Switch::Resumed,
             Kind::Completed => Switch::Finished,
+            Kind::ModelProblem => Switch::ModelProblem,
         },
         Outcome::switch,
     );
@@ -403,6 +409,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
         Switch::Resumed => switches.resumed,
         Switch::Finished => switches.finished,
         Switch::Scheduled => switches.scheduled,
+        Switch::ModelProblem => switches.model_problem,
     };
     if !on {
         return Ok(Step::Drop("off"));
@@ -515,6 +522,53 @@ fn gate(facts: &Gate) -> Option<Refusal> {
         return refuse("key");
     }
     None
+}
+
+/// The checks and message of a model-problem push, after checks 1 to 5: the outage is still
+/// open with the same outage time, the device's Model problem switch is on and the hourly
+/// limit allows it. No job is queued for recovery.
+async fn model_step(
+    app: &App,
+    storage: &StorageStore,
+    job: &Job,
+    device: &Device,
+    now: i64,
+) -> Result<Step> {
+    let (Some(target), Some(outage)) = (job.target.as_deref(), job.outage) else {
+        return Ok(Step::Drop("handled"));
+    };
+    let row = sqlx::query("SELECT active,outage_since FROM model_health WHERE target=?")
+        .bind(target)
+        .fetch_optional(&storage.core.models_pool)
+        .await?;
+    let Some(row) = row else {
+        return Ok(Step::Drop("handled"));
+    };
+    let active: i64 = row.get("active");
+    let outage_since: i64 = row.get("outage_since");
+    if active != 0 || outage_since != outage {
+        return Ok(Step::Drop("handled"));
+    }
+    if !device.switches.model_problem {
+        return Ok(Step::Drop("off"));
+    }
+    let (every, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
+    if every - needs >= PER_HOUR {
+        return Ok(Step::Drop("limit"));
+    }
+    let name = app
+        .store
+        .models_repository()
+        .model_target_name(target)
+        .await?;
+    Ok(Step::Send(Outgoing {
+        title: webagent_configuration::brand::name(),
+        body: decide::body(Text::ModelProblem { name: &name }),
+        chat: None,
+        place: job.place.clone(),
+        silent: false,
+        group: Vec::new(),
+    }))
 }
 
 /// The checks and the words of a notification about a request for staff, after checks 1 to 5. Who

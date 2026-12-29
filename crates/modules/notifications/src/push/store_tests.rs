@@ -121,7 +121,7 @@ async fn turning_on_writes_one_row_per_address_and_keeps_the_persons_row() {
     assert!(first.on);
     assert_eq!(first.auth_key, "auth:a1");
     assert_eq!(first.auth_epoch, Some(3));
-    assert!(first.switches.needs_you);
+    assert!(first.switches.needs_you && first.switches.model_problem);
     // The same person and address again: the same row, not announced, switches kept.
     assert!(set_switches(
         &db.pool,
@@ -133,6 +133,7 @@ async fn turning_on_writes_one_row_per_address_and_keeps_the_persons_row() {
             resumed: true,
             finished: false,
             scheduled: true,
+            model_problem: true,
         }
     )
     .await
@@ -384,6 +385,7 @@ async fn only_the_owner_changes_or_removes_a_device() {
         resumed: false,
         finished: false,
         scheduled: false,
+        model_problem: false,
     };
     assert!(!set_switches(&db.pool, "b", "d1", off).await.unwrap());
     assert!(!remove(&db.pool, "b", "d1", 300).await.unwrap());

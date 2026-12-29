@@ -44,6 +44,7 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
             device_id TEXT NOT NULL,service TEXT NOT NULL,event_id TEXT NOT NULL,
             kind TEXT NOT NULL,urgent INTEGER NOT NULL DEFAULT 0,place TEXT NOT NULL,
             person TEXT NOT NULL,owner_user TEXT,session_id TEXT,run_id TEXT,
+            target TEXT,outage INTEGER,
             event_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,due_at INTEGER NOT NULL,
             attempts INTEGER NOT NULL DEFAULT 0,
             state TEXT NOT NULL DEFAULT 'waiting' CHECK(state IN('waiting','sent','dropped')),
@@ -97,6 +98,7 @@ pub fn place(kind: Kind, chat: &str, event_id: &str) -> String {
         Kind::Approval | Kind::Decision | Kind::Help => format!("needs:{chat}"),
         Kind::Limited | Kind::Resumed => limit_group(event_id).to_owned(),
         Kind::Stopped | Kind::Completed => format!("chat:{chat}"),
+        Kind::ModelProblem => "model".to_owned(),
     }
 }
 
@@ -110,6 +112,7 @@ fn switch(kind: Kind) -> &'static str {
         Kind::Stopped | Kind::Limited => "stopped=1",
         Kind::Resumed => "resumed=1",
         Kind::Completed => "(needs_you=1 OR stopped=1 OR finished=1 OR scheduled=1)",
+        Kind::ModelProblem => "model_problem=1",
     }
 }
 
@@ -145,6 +148,43 @@ pub async fn enqueue(conn: &mut SqliteConnection, staged: Staged<'_>, now: i64) 
         .execute(conn)
         .await?
         .rows_affected())
+}
+
+/// Queue one model-problem job for each on device of `person` with the Model problem switch on.
+/// The notification's event id and place come from the target's hash, so a newer outage replaces
+/// the previous one on the screen. Returns how many jobs were queued.
+pub async fn enqueue_model_problem(
+    pool: &SqlitePool,
+    target: &str,
+    outage: i64,
+    person: &str,
+    at: i64,
+) -> Result<u64> {
+    super::store::schema(pool).await?;
+    let expires = at.saturating_add(Kind::ModelProblem.lifetime());
+    let inserted = sqlx::query(
+        "INSERT OR IGNORE INTO push_job(device_id,service,event_id,kind,urgent,place,person,\
+         target,outage,event_at,expires_at,due_at) \
+         SELECT id,service,?,?,0,?,?,?,?,?,?,? FROM push_device \
+         WHERE user_id=? AND status='on' AND model_problem=1",
+    )
+    .bind(super::model::event_id(target, outage))
+    .bind(Kind::ModelProblem.as_str())
+    .bind(super::model::place(target))
+    .bind(person)
+    .bind(target)
+    .bind(outage)
+    .bind(at)
+    .bind(expires)
+    .bind(at)
+    .bind(person)
+    .execute(pool)
+    .await?
+    .rows_affected();
+    if inserted > 0 {
+        wake();
+    }
+    Ok(inserted)
 }
 
 /// Drop the waiting notifications about help request `request` of a chat of `owner`: a staff
@@ -186,6 +226,10 @@ pub struct Job {
     pub owner_user: Option<String>,
     pub session_id: Option<String>,
     pub run_id: Option<String>,
+    /// The model health target of a model problem job.
+    pub target: Option<String>,
+    /// The outage time of a model problem job.
+    pub outage: Option<i64>,
     pub event_at: i64,
     pub expires_at: i64,
     /// The value this sender set when it took or claimed the job.
@@ -207,6 +251,8 @@ impl Job {
             owner_user: row.get("owner_user"),
             session_id: row.get("session_id"),
             run_id: row.get("run_id"),
+            target: row.get("target"),
+            outage: row.get("outage"),
             event_at: row.get("event_at"),
             expires_at: row.get("expires_at"),
             due_at: row.get("due_at"),

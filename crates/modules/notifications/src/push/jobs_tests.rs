@@ -414,3 +414,42 @@ async fn the_hourly_count_holds_ordinary_notices_and_questions_as_needs_you() {
         (0, 0)
     );
 }
+
+#[tokio::test]
+async fn model_problem_jobs_go_to_on_devices_with_the_sixth_switch_once_per_outage() {
+    use crate::push::model;
+    let db = db().await;
+    device(&db, "d1", "p", "google", &[]).await;
+    device(&db, "d2", "p", "mozilla", &["model_problem"]).await;
+    device(&db, "d3", "other", "apple", &[]).await;
+    let target = "own\u{1f}c\u{1f}model";
+    assert_eq!(
+        model::enqueue_problem(&db.pool, target, 1_000, "p", 1_000)
+            .await
+            .unwrap(),
+        1
+    );
+    // The same outage again queues nothing.
+    assert_eq!(
+        model::enqueue_problem(&db.pool, target, 1_000, "p", 1_000)
+            .await
+            .unwrap(),
+        0
+    );
+    let job = take(&db.pool, "google", 1_000).await.unwrap().unwrap();
+    assert_eq!(job.kind, "push.model");
+    assert_eq!(job.target.as_deref(), Some(target));
+    assert_eq!(job.outage, Some(1_000));
+    assert_eq!(job.place, model::place(target));
+    assert_eq!(job.event_id, model::event_id(target, 1_000));
+    assert!(!job.urgent);
+    assert!(take(&db.pool, "mozilla", 1_000).await.unwrap().is_none());
+    assert!(take(&db.pool, "apple", 1_000).await.unwrap().is_none());
+    // A new outage of the same target is a new job.
+    assert_eq!(
+        model::enqueue_problem(&db.pool, target, 2_000, "p", 2_000)
+            .await
+            .unwrap(),
+        1
+    );
+}

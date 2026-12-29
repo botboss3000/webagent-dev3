@@ -291,6 +291,10 @@ fn texts_name_the_event_and_never_arguments() {
     ] {
         assert_eq!(body(Text::Help { reminder }), text);
     }
+    assert_eq!(
+        body(Text::ModelProblem { name: "Beam" }),
+        "Model problem: Beam is not working."
+    );
     assert_eq!(names(&titles[..3]), "A, B and C");
     assert_eq!(names(&titles[..1]), "A");
 }

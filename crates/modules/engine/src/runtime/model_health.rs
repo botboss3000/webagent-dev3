@@ -157,6 +157,10 @@ impl<
                 }
             }
         }
+        let synced = crate::now();
+        if let Err(error) = self.store.records().sync_model_health_notices(synced).await {
+            tracing::warn!(%error, "Model health notices not updated");
+        }
         Ok(())
     }
 

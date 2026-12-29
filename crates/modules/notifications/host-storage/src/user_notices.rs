@@ -29,6 +29,24 @@ pub trait UserNotices {
         severity: &'a str,
         message: &'a str,
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
+    /// Save one notification by `reference`: an existing entry with that reference is updated
+    /// in place (keeping its id and created time), otherwise it is added. `extra` fields are
+    /// stored beside `message` in the sealed body. `read` marks the entry read now, on insert
+    /// or on update.
+    fn save_notice<'a>(
+        &'a self,
+        reference: &'a str,
+        kind: &'a str,
+        severity: &'a str,
+        message: &'a str,
+        extra: &'a Value,
+        read: bool,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a;
+    /// One notification's sealed body, including the fields saved beside `message`.
+    fn notice_body<'a>(
+        &'a self,
+        id: i64,
+    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a;
     /// Newest notifications first, with the unread count.
     fn notices<'a>(&'a self) -> impl std::future::Future<Output = Result<Value>> + Send + 'a;
     /// Mark one notification, or every unread one when `id` is `None`, as read.
@@ -75,6 +93,58 @@ async fn add(
     Ok(())
 }
 
+/// Save one notification by reference and drop the old ones; an existing entry is updated in
+/// place, so the same outage keeps its id and created time.
+async fn save(
+    store: &StorageStore,
+    reference: &str,
+    kind: &str,
+    severity: &str,
+    message: &str,
+    extra: &Value,
+    read: bool,
+) -> Result<()> {
+    if reference.is_empty() || !SEVERITIES.contains(&severity) || kind.is_empty() || kind.len() > 64
+    {
+        bail!("Invalid notification");
+    }
+    let message: String = message.chars().take(MAX_MESSAGE_CHARS).collect();
+    let mut body = if extra.is_object() {
+        extra.clone()
+    } else {
+        json!({})
+    };
+    body["message"] = json!(message);
+    let now = webagent_host_core::now() as i64;
+    let read_at = read.then_some(now);
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    sqlx::query(
+        "INSERT INTO user_notices(kind,severity,body,created_at,read_at,reference) VALUES(?,?,?,?,?,?)
+        ON CONFLICT(reference) WHERE reference IS NOT NULL DO UPDATE SET
+        kind=excluded.kind,severity=excluded.severity,body=excluded.body,
+        read_at=CASE WHEN excluded.read_at IS NOT NULL
+            THEN COALESCE(user_notices.read_at,excluded.read_at) ELSE user_notices.read_at END",
+    )
+    .bind(kind)
+    .bind(severity)
+    .bind(store.encode_user_record(&body)?)
+    .bind(now)
+    .bind(read_at)
+    .bind(reference)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "DELETE FROM user_notices WHERE created_at<? OR id NOT IN
+             (SELECT id FROM user_notices ORDER BY id DESC LIMIT ?)",
+    )
+    .bind(now - KEEP_SECONDS)
+    .bind(KEEP_ROWS)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 impl UserNotices for StorageStore {
     fn add_notice<'a>(
         &'a self,
@@ -93,6 +163,35 @@ impl UserNotices for StorageStore {
     ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
         webagent_boundary::future(add(self, Some(reference), kind, severity, message))
     }
+    fn save_notice<'a>(
+        &'a self,
+        reference: &'a str,
+        kind: &'a str,
+        severity: &'a str,
+        message: &'a str,
+        extra: &'a Value,
+        read: bool,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+        webagent_boundary::future(save(self, reference, kind, severity, message, extra, read))
+    }
+    fn notice_body<'a>(
+        &'a self,
+        id: i64,
+    ) -> impl std::future::Future<Output = Result<Option<Value>>> + Send + 'a {
+        webagent_boundary::future(async move {
+            let raw: Option<(Vec<u8>, String)> =
+                sqlx::query_as("SELECT body,kind FROM user_notices WHERE id=?")
+                    .bind(id)
+                    .fetch_optional(&self.pool)
+                    .await?;
+            raw.map(|(body, kind)| {
+                let mut notice = self.unseal(&body)?;
+                notice["kind"] = json!(kind);
+                Ok(notice)
+            })
+            .transpose()
+        })
+    }
     fn notices<'a>(&'a self) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         webagent_boundary::future(async move {
             let rows = sqlx::query(
@@ -107,11 +206,13 @@ impl UserNotices for StorageStore {
                 let read_at: Option<i64> = row.get("read_at");
                 unread += usize::from(read_at.is_none());
                 let body = self.unseal(&row.get::<Vec<u8>, _>("body"))?;
-                notices.push(
-                    json!({"id":row.get::<i64,_>("id"),"kind":row.get::<String,_>("kind"),
+                let mut notice = json!({"id":row.get::<i64,_>("id"),"kind":row.get::<String,_>("kind"),
                 "severity":row.get::<String,_>("severity"),"message":body["message"],
-                "created_at":row.get::<i64,_>("created_at"),"read_at":read_at}),
-                );
+                "created_at":row.get::<i64,_>("created_at"),"read_at":read_at});
+                if let Some(action) = body["action"].as_str() {
+                    notice["action"] = json!(action);
+                }
+                notices.push(notice);
             }
             Ok(json!({"notices": notices, "unread": unread}))
         })

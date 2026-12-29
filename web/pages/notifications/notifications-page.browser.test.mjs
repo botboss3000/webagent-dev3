@@ -15,11 +15,16 @@ async function setup({caused,causedBy='u1',notices,help={requests:[],count:0}}){
  localStorage.clear();
  if(caused)localStorage.setItem('webagent.push.caused.'+causedBy,JSON.stringify(caused));
  const list=notices.map(n=>({severity:'info',created_at:1766400000,read_at:null,...n}));
- window.fixture={reads:0,list,help};
+ window.fixture={reads:0,list,help,checks:[],refuseCheck:false};
  window.fetch=async(url,options={})=>{
   if(url==='/api/v3/auth/me')return new Response(JSON.stringify({user_id:'u1',csrf_token:'c',is_admin:false,role:'user'}));
   if(url==='/api/v3/notices'){fixture.reads+=1;return new Response(JSON.stringify({notices:list,unread:list.filter(n=>n.read_at===null).length}));}
   if(url==='/api/v3/staff-requests')return fixture.help?new Response(JSON.stringify(fixture.help)):new Response('{}',{status:503});
+  if(url==='/api/v3/notices/check'&&(options.method||'GET')==='POST'){
+   if(fixture.refuseCheck)return new Response('{}',{status:500});
+   fixture.checks.push({body:JSON.parse(options.body),csrf:options.headers['x-csrf-token']});
+   return new Response(JSON.stringify({requested:true}));
+  }
   throw Error('Unexpected '+(options.method||'GET')+' '+url);
  };
  const {start}=await import('/web/pages/notifications/notifications-page.js');
@@ -114,6 +119,28 @@ try{
   await page.waitForFunction(()=>!document.querySelector('.alerts-help-requests'));assert.equal(await badge.textContent(),'1');
   await page.close();
  }
+ // Model problems: Check now is on the inactive entry only, and calls the server once.
+ const modelRows=[
+  {id:41,kind:'model_inactive',severity:'warning',message:'Default subscription is not working (usage limit reached).',action:'check_model'},
+  {id:42,kind:'model_closed',severity:'info',message:'Default subscription was revoked. It is no longer checked.',read_at:1766400100},
+  {id:43,kind:'model_recovered',severity:'info',message:'Default subscription is working again.',read_at:1766400100},
+ ];
+ page=await open({notices:modelRows});
+ const kinds=await page.locator('#mount .alert-item .alert-meta').allTextContents();
+ assert.deepEqual(kinds.map(t=>t.split(' · ').pop()),['Model inactive','Model closed','Model recovered']);
+ assert.equal(await page.getByRole('button',{name:'Check now'}).count(),1);
+ await page.locator('#mount .alert-item').first().getByRole('button',{name:'Check now'}).click();
+ await page.waitForFunction(()=>fixture.checks.length===1);
+ assert.deepEqual(await page.evaluate(()=>fixture.checks),[{body:{id:41},csrf:'c'}]);
+ assert.equal(await page.locator('#mount .alert-item').first().getByRole('button',{name:'Checking…'}).isDisabled(),true);
+ await page.close();
+ // A refused check brings the button back with its error.
+ page=await open({notices:[modelRows[0]]});
+ await page.evaluate(()=>{fixture.refuseCheck=true;});
+ await page.getByRole('button',{name:'Check now'}).click();
+ await page.waitForFunction(()=>[...document.querySelectorAll('button')].some(b=>b.textContent==='Could not check the model'));
+ assert.equal(await page.getByRole('button',{name:'Could not check the model'}).isDisabled(),false);
+ await page.close();
  assert.deepEqual(errors,[]);
  console.log('notifications page fixture: all scenarios passed');
 }finally{await browser?.close();server.close();}

@@ -31,23 +31,49 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
             needs_you INTEGER NOT NULL DEFAULT 1,stopped INTEGER NOT NULL DEFAULT 1,
             resumed INTEGER NOT NULL DEFAULT 1,finished INTEGER NOT NULL DEFAULT 1,
             created_at INTEGER NOT NULL,opened_at INTEGER NOT NULL,
-            sent_at INTEGER,last_result TEXT,scheduled INTEGER NOT NULL DEFAULT 1);
+            sent_at INTEGER,last_result TEXT,scheduled INTEGER NOT NULL DEFAULT 1,
+            model_problem INTEGER NOT NULL DEFAULT 1);
         CREATE INDEX IF NOT EXISTS push_device_user ON push_device(user_id,status);
         CREATE INDEX IF NOT EXISTS push_device_auth ON push_device(auth_key);",
     )
     .execute(pool)
     .await?;
-    // The fifth switch (reminders and scheduled tasks) came after the table.
-    let columns: Vec<String> =
-        sqlx::query_scalar("SELECT name FROM pragma_table_info('push_device')")
-            .fetch_all(pool)
-            .await?;
-    if !columns.iter().any(|name| name == "scheduled") {
+    super::jobs::schema(pool).await?;
+    // Models problems and the fifth switch (reminders and scheduled tasks) came after the
+    // tables; existing devices and jobs are brought up to date.
+    let columns: Vec<(String, String)> = sqlx::query_as(
+        "SELECT 'push_device', name FROM pragma_table_info('push_device')
+         UNION ALL SELECT 'push_job', name FROM pragma_table_info('push_job')",
+    )
+    .fetch_all(pool)
+    .await?;
+    let has = |table: &str, column: &str| {
+        columns
+            .iter()
+            .any(|(name_table, name)| name_table == table && name == column)
+    };
+    if !has("push_device", "scheduled") {
         sqlx::query("ALTER TABLE push_device ADD COLUMN scheduled INTEGER NOT NULL DEFAULT 1")
             .execute(pool)
             .await?;
     }
-    super::jobs::schema(pool).await
+    // The sixth switch (model problems) came after the table; existing devices keep it on.
+    if !has("push_device", "model_problem") {
+        sqlx::query("ALTER TABLE push_device ADD COLUMN model_problem INTEGER NOT NULL DEFAULT 1")
+            .execute(pool)
+            .await?;
+    }
+    if !has("push_job", "target") {
+        sqlx::query("ALTER TABLE push_job ADD COLUMN target TEXT")
+            .execute(pool)
+            .await?;
+    }
+    if !has("push_job", "outage") {
+        sqlx::query("ALTER TABLE push_job ADD COLUMN outage INTEGER")
+            .execute(pool)
+            .await?;
+    }
+    Ok(())
 }
 
 /// Why a device stopped receiving notifications.
@@ -88,7 +114,7 @@ impl End {
     }
 }
 
-/// The person's five switches on one device.
+/// The person's six switches on one device.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Switches {
     /// Needs your approval or an answer.
@@ -101,6 +127,8 @@ pub struct Switches {
     pub finished: bool,
     /// Reminders and scheduled tasks, at any length.
     pub scheduled: bool,
+    /// A model is not working.
+    pub model_problem: bool,
 }
 
 /// The sign-in a device is turned on or opened under: its record key, the account generation
@@ -175,6 +203,7 @@ impl Device {
                 resumed: flag("resumed"),
                 finished: flag("finished"),
                 scheduled: flag("scheduled"),
+                model_problem: flag("model_problem"),
             },
             created_at: row.get("created_at"),
             opened_at: row.get("opened_at"),
@@ -606,7 +635,7 @@ pub async fn set_switches(
     switches: Switches,
 ) -> Result<bool> {
     Ok(sqlx::query(
-        "UPDATE push_device SET needs_you=?,stopped=?,resumed=?,finished=?,scheduled=? \
+        "UPDATE push_device SET needs_you=?,stopped=?,resumed=?,finished=?,scheduled=?,model_problem=? \
          WHERE id=? AND user_id=?",
     )
     .bind(switches.needs_you)
@@ -614,6 +643,7 @@ pub async fn set_switches(
     .bind(switches.resumed)
     .bind(switches.finished)
     .bind(switches.scheduled)
+    .bind(switches.model_problem)
     .bind(id)
     .bind(user_id)
     .execute(pool)

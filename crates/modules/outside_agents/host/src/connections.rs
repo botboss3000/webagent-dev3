@@ -39,6 +39,7 @@ pub(crate) async fn listed(store: &Store, now: i64) -> Result<Value> {
         "SELECT * FROM outside_connections WHERE user_id=? AND ended_at IS NULL AND expires_at>? \
          ORDER BY created_at DESC,rowid DESC LIMIT ?",
     )
+    .persistent(false)
     .bind(user)
     .bind(now)
     .bind(i64::try_from(LISTED + 1)?)
@@ -56,6 +57,7 @@ pub(crate) async fn listed_of(store: &Store, agent: &str, now: i64) -> Result<Va
         "SELECT * FROM outside_connections WHERE agent_id=? AND (?2 OR user_id=?3) \
          AND ended_at IS NULL AND expires_at>?4 ORDER BY created_at DESC,rowid DESC LIMIT ?5",
     )
+    .persistent(false)
     .bind(agent)
     .bind(manage)
     .bind(store.current_user_id())

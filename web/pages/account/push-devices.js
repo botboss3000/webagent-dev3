@@ -3,7 +3,7 @@
 // turn notifications on or off for this browser, send it a test, and remove the person's other
 // devices. Hidden while the setting leaves this person out (GET /push: `available: false`); a
 // guest sees only that an account gets notifications, while every member does. The browser part (permission, service worker,
-// subscription, what this browser remembers) is web/push/device.js. The five switches belong to
+// subscription, what this browser remembers) is web/push/device.js. The six switches belong to
 // the device: what it is told about. Someone who gets only the help requests of the agents they
 // work for (GET /push: `staff_only: true`) has no switches.
 import { brand } from '../../shared-assets/brand/brand.js';
@@ -53,6 +53,7 @@ const SWITCHES = [
   ['resumed', () => 'Continued by itself after a limit or missing credit'],
   ['finished', (server) => finishedTitle(server.finished_after_seconds)],
   ['scheduled', () => 'Reminders and scheduled tasks'],
+  ['model_problem', () => 'Model problem'],
 ];
 
 const date = (seconds) => new Date(seconds * 1000).toLocaleDateString([], { day: 'numeric', month: 'long' });
@@ -133,7 +134,7 @@ export function mountPushDevices(host, request, me) {
     return [actions(button('Turn on for this device', true, () => turnOn(server)))];
   }
 
-  /** The five switches of this device; each change saves all five. */
+  /** The six switches of this device; each change saves all six. */
   function switchList(server, here, path) {
     const box = node('div');
     const list = createConfigList(box, { label: 'What this device is told about', plain: true });

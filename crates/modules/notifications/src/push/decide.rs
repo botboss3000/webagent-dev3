@@ -134,6 +134,7 @@ pub enum Switch {
     Resumed,
     Finished,
     Scheduled,
+    ModelProblem,
 }
 
 impl Outcome {
@@ -360,6 +361,10 @@ pub enum Text<'a> {
     Help {
         reminder: bool,
     },
+    /// A model is not working.
+    ModelProblem {
+        name: &'a str,
+    },
 }
 
 /// The text of a notification (the title is the chat title, or the agent's name when somebody asks
@@ -423,6 +428,7 @@ pub fn body(text: Text<'_>) -> String {
         Text::Help { reminder: true } => {
             "Someone in a chat is still waiting for a person.".to_owned()
         }
+        Text::ModelProblem { name } => format!("Model problem: {name} is not working."),
         Text::Waiting { titles, sentence } => {
             let sentence = sentence.unwrap_or("Open them to see why.");
             match titles {

@@ -129,7 +129,12 @@ pub struct HealthRecord {
     pub active: bool,
     #[serde(default)]
     pub reason: Option<HealthReason>,
+    /// Start of the latest failure; the automatic probe schedule starts from here.
     pub since: u64,
+    /// Start of the current outage: stays fixed when another failure arrives while the model
+    /// is already inactive, so notice entries and pushes stay one per outage.
+    #[serde(default)]
+    pub outage_since: u64,
     /// Automatic probes already attempted in this outage.
     pub attempts: u32,
     #[serde(default)]
@@ -152,6 +157,7 @@ impl HealthRecord {
             active: false,
             reason: Some(reason),
             since: at,
+            outage_since: at,
             attempts: 0,
             next_probe_at: next_probe_at(at, 0),
             last_check_at: None,
@@ -162,7 +168,12 @@ impl HealthRecord {
     }
 
     /// Record a new failure: inactive at once, with a fresh probe schedule from this failure.
+    /// The outage start moves only when the record was active before, so repeated failures
+    /// while inactive keep one outage for notices and pushes.
     pub fn record_failure(&mut self, reason: HealthReason, at: u64) {
+        if self.active || self.outage_since == 0 {
+            self.outage_since = at;
+        }
         self.active = false;
         self.reason = Some(reason);
         self.since = at;
@@ -223,6 +234,7 @@ const TABLE: &str = "CREATE TABLE IF NOT EXISTS model_health(\
     active INTEGER NOT NULL,\
     reason TEXT,\
     since INTEGER NOT NULL,\
+    outage_since INTEGER NOT NULL DEFAULT 0,\
     attempts INTEGER NOT NULL,\
     next_probe_at INTEGER,\
     last_check_at INTEGER,\
@@ -230,7 +242,103 @@ const TABLE: &str = "CREATE TABLE IF NOT EXISTS model_health(\
     lease_owner TEXT,\
     version INTEGER NOT NULL)";
 
-const SELECT: &str = "SELECT target,active,reason,since,attempts,next_probe_at,last_check_at,lease_until,lease_owner,version FROM model_health";
+const NOTICE_TABLE: &str = "CREATE TABLE IF NOT EXISTS model_health_notice(\
+    target TEXT NOT NULL,\
+    outage INTEGER NOT NULL,\
+    user_id TEXT NOT NULL,\
+    role TEXT NOT NULL,\
+    reference TEXT NOT NULL,\
+    state TEXT NOT NULL,\
+    reason TEXT,\
+    user_state TEXT,\
+    created_at INTEGER NOT NULL,\
+    updated_at INTEGER NOT NULL,\
+    PRIMARY KEY(target,outage,user_id))";
+
+/// One tracked model health notice entry (one outage, one user), shared across workers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HealthNoticeRow {
+    pub target: String,
+    pub outage: u64,
+    pub user_id: String,
+    pub role: String,
+    pub reference: String,
+    pub state: String,
+    pub reason: Option<String>,
+    pub user_state: Option<String>,
+}
+
+/// One model target that can currently fail and notify its audience.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NoticeTarget {
+    pub name: String,
+    pub platform: bool,
+    pub owner: Option<String>,
+    pub agents: BTreeSet<String>,
+}
+
+/// What notice delivery needs to know about the current models and agent rosters.
+#[derive(Clone, Debug, Default)]
+pub struct NoticeCatalog {
+    pub targets: BTreeMap<String, NoticeTarget>,
+    pub agent_targets: BTreeMap<String, BTreeSet<String>>,
+    /// Connection id to whether it is revoked.
+    pub connections: BTreeMap<String, bool>,
+    /// Connections owned by an account with a stopped agent: an absent own target stays open,
+    /// because the stopped agent's roster cannot be read and may still list it.
+    pub stopped_connections: BTreeSet<String>,
+    /// Platform catalog entry ids (raw, without the `platform:` prefix) still in the roster.
+    pub platform_entries: BTreeSet<String>,
+    /// Display names by health target, including targets no longer published.
+    pub names: BTreeMap<String, String>,
+    /// True when some agent's catalog or the platform roster could not be read; callers must
+    /// not close an absent target as deleted until a complete pass succeeds.
+    pub incomplete: bool,
+}
+
+fn merge_notice_catalog(
+    models: &Catalog,
+    platform_names: &BTreeMap<String, String>,
+    catalog: &mut NoticeCatalog,
+) {
+    for (id, connection) in &models.connections {
+        catalog.connections.insert(id.clone(), connection.revoked);
+    }
+    for (id, entry) in &models.entries {
+        let target = entry_target(entry, models);
+        let platform_name = models
+            .platform_sources
+            .contains_key(id)
+            .then(|| {
+                id.strip_prefix("platform:")
+                    .and_then(|raw| platform_names.get(raw))
+            })
+            .flatten();
+        catalog.names.insert(
+            target,
+            platform_name
+                .cloned()
+                .unwrap_or_else(|| entry.display_name.clone()),
+        );
+    }
+}
+
+/// The name of a health target from its own parts, when no catalog entry names it.
+#[must_use]
+pub fn fallback_target_name(target: &str) -> String {
+    if let Some(rest) = target.strip_prefix("own\u{1f}") {
+        return rest
+            .split_once(TARGET_SEPARATOR)
+            .map_or(rest, |(_, model)| model)
+            .to_owned();
+    }
+    if let Some(rest) = target.strip_prefix("catalog\u{1f}") {
+        return rest.strip_prefix("platform:").unwrap_or(rest).to_owned();
+    }
+    target.to_owned()
+}
+
+const SELECT: &str = "SELECT target,active,reason,since,outage_since,attempts,next_probe_at,last_check_at,lease_until,lease_owner,version FROM model_health";
 
 fn row_record(row: &sqlx::sqlite::SqliteRow) -> Result<HealthRecord> {
     let active: i64 = row.try_get("active")?;
@@ -239,11 +347,18 @@ fn row_record(row: &sqlx::sqlite::SqliteRow) -> Result<HealthRecord> {
         let value: Option<i64> = row.try_get(name)?;
         Ok(value.and_then(|v| u64::try_from(v).ok()))
     };
+    let since = u64::try_from(row.try_get::<i64, _>("since")?).unwrap_or(0);
+    let outage_since = u64::try_from(row.try_get::<i64, _>("outage_since")?).unwrap_or(0);
     Ok(HealthRecord {
         target: row.try_get("target")?,
         active: active != 0,
         reason: reason.as_deref().and_then(HealthReason::parse),
-        since: u64::try_from(row.try_get::<i64, _>("since")?).unwrap_or(0),
+        since,
+        outage_since: if outage_since == 0 {
+            since
+        } else {
+            outage_since
+        },
         attempts: u32::try_from(row.try_get::<i64, _>("attempts")?).unwrap_or(0),
         next_probe_at: opt_u64("next_probe_at")?,
         last_check_at: opt_u64("last_check_at")?,
@@ -260,6 +375,42 @@ fn sql_u64(value: u64) -> Option<i64> {
 impl<C: RuntimeStorage> Repository<'_, C> {
     async fn ensure_model_health(&self) -> Result<()> {
         sqlx::query(TABLE).execute(self.models_pool()).await?;
+        let has_column: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_health') \
+             WHERE name='outage_since')",
+        )
+        .fetch_one(self.models_pool())
+        .await?;
+        if has_column {
+            return Ok(());
+        }
+        // The table already exists in older databases: add the outage start, filled from since.
+        let mut tx = self.models_pool().begin_with("BEGIN IMMEDIATE").await?;
+        let has_column: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('model_health') \
+             WHERE name='outage_since')",
+        )
+        .fetch_one(&mut *tx)
+        .await?;
+        if !has_column {
+            sqlx::query(
+                "ALTER TABLE model_health ADD COLUMN outage_since INTEGER NOT NULL DEFAULT 0",
+            )
+            .execute(&mut *tx)
+            .await?;
+            sqlx::query("UPDATE model_health SET outage_since=since WHERE outage_since=0")
+                .execute(&mut *tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    async fn ensure_model_health_notices(&self) -> Result<()> {
+        self.ensure_model_health().await?;
+        sqlx::query(NOTICE_TABLE)
+            .execute(self.models_pool())
+            .await?;
         Ok(())
     }
 
@@ -308,16 +459,18 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             None => HealthRecord::failed_at(target, reason, at),
         };
         sqlx::query(
-            "INSERT INTO model_health(target,active,reason,since,attempts,next_probe_at,last_check_at,lease_until,lease_owner,version) \
-             VALUES(?,?,?,?,?,?,?,?,?,?) \
+            "INSERT INTO model_health(target,active,reason,since,outage_since,attempts,next_probe_at,last_check_at,lease_until,lease_owner,version) \
+             VALUES(?,?,?,?,?,?,?,?,?,?,?) \
              ON CONFLICT(target) DO UPDATE SET active=excluded.active,reason=excluded.reason,since=excluded.since,\
-             attempts=excluded.attempts,next_probe_at=excluded.next_probe_at,last_check_at=excluded.last_check_at,\
-             lease_until=excluded.lease_until,lease_owner=excluded.lease_owner,version=excluded.version",
+             outage_since=excluded.outage_since,attempts=excluded.attempts,next_probe_at=excluded.next_probe_at,\
+             last_check_at=excluded.last_check_at,lease_until=excluded.lease_until,\
+             lease_owner=excluded.lease_owner,version=excluded.version",
         )
         .bind(&record.target)
         .bind(i64::from(record.active))
         .bind(record.reason.map(HealthReason::as_str))
         .bind(sql_u64(record.since))
+        .bind(sql_u64(record.outage_since))
         .bind(i64::from(record.attempts))
         .bind(record.next_probe_at.and_then(sql_u64))
         .bind(record.last_check_at.and_then(sql_u64))
@@ -398,6 +551,136 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             }
         }
         Ok(found.into_iter().collect())
+    }
+
+    /// The notice audience map and names for the current models and non-stopped agent rosters.
+    pub async fn notice_catalog(&self) -> Result<NoticeCatalog> {
+        let agents: Vec<(String, String)> =
+            sqlx::query_as("SELECT id, owner_id FROM agent_directory ORDER BY id")
+                .fetch_all(self.app_pool)
+                .await?;
+        let mut incomplete = false;
+        let empty_platform = || crate::platform_catalog::Roster {
+            revision: 1,
+            draft: BTreeMap::new(),
+            published_revision: None,
+            history: Vec::new(),
+        };
+        let platform = match self.platform_roster().await {
+            Ok(Some(platform)) => platform,
+            Ok(None) => empty_platform(),
+            Err(_) => {
+                incomplete = true;
+                empty_platform()
+            }
+        };
+        let mut platform_names: BTreeMap<String, String> = platform
+            .draft
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.display_name.clone()))
+            .collect();
+        if let Some(published) = platform.published() {
+            for (id, entry) in &published.entries {
+                platform_names
+                    .entry(id.clone())
+                    .or_insert_with(|| entry.display_name.clone());
+            }
+        }
+        let mut catalog = NoticeCatalog::default();
+        for raw in platform_names.keys() {
+            catalog.platform_entries.insert(raw.clone());
+        }
+        for (raw, name) in &platform_names {
+            catalog.names.insert(
+                format!("catalog{TARGET_SEPARATOR}platform:{raw}"),
+                name.clone(),
+            );
+        }
+        let mut stopped_owners = BTreeSet::new();
+        for (agent, owner) in &agents {
+            // A stopped agent's roster cannot be read; its owner's partition still can. Skip its
+            // roster without making the whole catalog incomplete, so other models can close.
+            if self.storage.agent_stopped(agent).await? {
+                stopped_owners.insert(owner.clone());
+                continue;
+            }
+            let models = match self.agent_model_catalog(agent).await {
+                Ok(models) => models,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            };
+            merge_notice_catalog(&models, &platform_names, &mut catalog);
+            let Some(roster) = models.agent_models.get(agent) else {
+                continue;
+            };
+            for id in &roster.entry_ids {
+                let mut ids = vec![id.clone()];
+                if let Some(pin) = models.platform_sources.get(id) {
+                    for backup in &pin.entry.backups {
+                        ids.push(crate::account_catalog::platform_id(backup));
+                    }
+                }
+                for item_id in ids {
+                    let Some(entry) = models.entries.get(&item_id) else {
+                        continue;
+                    };
+                    let Some(connection) = models.connections.get(&entry.connection_id) else {
+                        continue;
+                    };
+                    let target = entry_target(entry, &models);
+                    catalog
+                        .agent_targets
+                        .entry(agent.to_owned())
+                        .or_default()
+                        .insert(target.clone());
+                    if entry.revision == 0
+                        || connection.revision == 0
+                        || connection.revoked
+                        || !entry.allowed_agents.contains(agent)
+                        || !connection.allowed_agents.contains(agent)
+                    {
+                        continue;
+                    }
+                    let platform = models.platform_sources.contains_key(&item_id)
+                        || item_id.starts_with("platform:");
+                    let name = catalog
+                        .names
+                        .get(&target)
+                        .cloned()
+                        .unwrap_or_else(|| entry.display_name.clone());
+                    let owner = (!platform).then(|| connection.owner_id.clone());
+                    let notice = catalog
+                        .targets
+                        .entry(target)
+                        .or_insert_with(|| NoticeTarget {
+                            name,
+                            platform,
+                            owner,
+                            agents: BTreeSet::new(),
+                        });
+                    notice.agents.insert(agent.to_owned());
+                }
+            }
+        }
+        for owner in stopped_owners {
+            let models = match self.model_catalog_of(&owner).await {
+                Ok(models) => models,
+                Err(_) => {
+                    incomplete = true;
+                    continue;
+                }
+            };
+            merge_notice_catalog(&models, &platform_names, &mut catalog);
+            for (id, connection) in &models.connections {
+                if connection.owner_id == owner {
+                    catalog.stopped_connections.insert(id.clone());
+                }
+            }
+        }
+        catalog.incomplete = incomplete;
+        Ok(catalog)
     }
 
     /// Inactive targets whose next probe is due, with the target's jitter applied.
@@ -517,27 +800,201 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         Ok(true)
     }
 
-    /// Drop one target's record.
+    /// Drop one target's record, closing its open notice as cleared.
     pub async fn clear_model_health(&self, target: &str) -> Result<()> {
-        self.ensure_model_health().await?;
+        self.ensure_model_health_notices().await?;
+        let at = now();
+        let mut tx = self.models_pool().begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("UPDATE model_health_notice SET state='closed',reason='cleared',updated_at=? WHERE target=? AND state='inactive'")
+            .bind(sql_u64(at))
+            .bind(target)
+            .execute(&mut *tx)
+            .await?;
         sqlx::query("DELETE FROM model_health WHERE target=?")
             .bind(target)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Drop every own-model record of a connection whose key, transport, owner or revocation
+    /// changed, or that was deleted, closing its open notices.
+    pub async fn clear_connection_health(&self, connection_id: &str) -> Result<()> {
+        self.ensure_model_health_notices().await?;
+        let prefix = format!("own{TARGET_SEPARATOR}{connection_id}{TARGET_SEPARATOR}");
+        let at = now();
+        let mut tx = self.models_pool().begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("UPDATE model_health_notice SET state='closed',reason='changed',updated_at=? WHERE state='inactive' AND substr(target,1,length(?))=?")
+            .bind(sql_u64(at))
+            .bind(&prefix)
+            .bind(&prefix)
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("DELETE FROM model_health WHERE substr(target,1,length(?))=?")
+            .bind(&prefix)
+            .bind(&prefix)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Close every open notice of an own-model connection, with the reason (`deleted`,
+    /// `revoked` or `changed`).
+    pub async fn close_connection_health_notices(
+        &self,
+        connection_id: &str,
+        reason: &str,
+        at: u64,
+    ) -> Result<()> {
+        self.ensure_model_health_notices().await?;
+        let prefix = format!("own{TARGET_SEPARATOR}{connection_id}{TARGET_SEPARATOR}");
+        sqlx::query("UPDATE model_health_notice SET state='closed',reason=?,updated_at=? WHERE state='inactive' AND substr(target,1,length(?))=?")
+            .bind(reason)
+            .bind(sql_u64(at))
+            .bind(&prefix)
+            .bind(&prefix)
             .execute(self.models_pool())
             .await?;
         Ok(())
     }
 
-    /// Drop every own-model record of a connection whose key, transport, owner or revocation
-    /// changed, or that was deleted.
-    pub async fn clear_connection_health(&self, connection_id: &str) -> Result<()> {
-        self.ensure_model_health().await?;
-        let prefix = format!("own{TARGET_SEPARATOR}{connection_id}{TARGET_SEPARATOR}");
-        sqlx::query("DELETE FROM model_health WHERE substr(target,1,length(?))=?")
-            .bind(&prefix)
-            .bind(&prefix)
+    /// Delete delivered recovered or closed notice rows last updated before `cutoff`.
+    pub async fn prune_model_health_notices(&self, cutoff: u64) -> Result<u64> {
+        self.ensure_model_health_notices().await?;
+        let result = sqlx::query(
+            "DELETE FROM model_health_notice WHERE state IN('recovered','closed') \
+             AND user_state=state AND updated_at<?",
+        )
+        .bind(sql_u64(cutoff))
+        .execute(self.models_pool())
+        .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Delete every notice row of an account that no longer exists.
+    pub async fn delete_model_health_notices_for_user(&self, user_id: &str) -> Result<u64> {
+        self.ensure_model_health_notices().await?;
+        let result = sqlx::query("DELETE FROM model_health_notice WHERE user_id=?")
+            .bind(user_id)
+            .execute(self.models_pool())
+            .await?;
+        Ok(result.rows_affected())
+    }
+
+    /// Every tracked notice entry, ordered by target, outage and user.
+    pub async fn model_health_notices(&self) -> Result<Vec<HealthNoticeRow>> {
+        self.ensure_model_health_notices().await?;
+        let rows = sqlx::query("SELECT target,outage,user_id,role,reference,state,reason,user_state FROM model_health_notice ORDER BY target,outage,user_id")
+            .fetch_all(self.models_pool())
+            .await?;
+        let mut notices = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let outage: i64 = row.try_get("outage")?;
+            notices.push(HealthNoticeRow {
+                target: row.try_get("target")?,
+                outage: u64::try_from(outage).unwrap_or(0),
+                user_id: row.try_get("user_id")?,
+                role: row.try_get("role")?,
+                reference: row.try_get("reference")?,
+                state: row.try_get("state")?,
+                reason: row.try_get("reason")?,
+                user_state: row.try_get("user_state")?,
+            });
+        }
+        Ok(notices)
+    }
+
+    /// Track one user's notice entry for an outage; true when it was new.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn open_model_health_notice(
+        &self,
+        target: &str,
+        outage: u64,
+        user_id: &str,
+        role: &str,
+        reference: &str,
+        reason: Option<&str>,
+        at: u64,
+    ) -> Result<bool> {
+        self.ensure_model_health_notices().await?;
+        let result = sqlx::query("INSERT OR IGNORE INTO model_health_notice(target,outage,user_id,role,reference,state,reason,user_state,created_at,updated_at) VALUES(?,?,?,?,?,'inactive',?,NULL,?,?)")
+            .bind(target)
+            .bind(sql_u64(outage))
+            .bind(user_id)
+            .bind(role)
+            .bind(reference)
+            .bind(reason)
+            .bind(sql_u64(at))
+            .bind(sql_u64(at))
+            .execute(self.models_pool())
+            .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Change an entry's state when it differs from the new state.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn set_model_health_notice(
+        &self,
+        target: &str,
+        outage: u64,
+        user_id: &str,
+        state: &str,
+        reason: Option<&str>,
+        at: u64,
+    ) -> Result<()> {
+        self.ensure_model_health_notices().await?;
+        sqlx::query("UPDATE model_health_notice SET state=?,reason=?,updated_at=? WHERE target=? AND outage=? AND user_id=? AND state<>?")
+            .bind(state)
+            .bind(reason)
+            .bind(sql_u64(at))
+            .bind(target)
+            .bind(sql_u64(outage))
+            .bind(user_id)
+            .bind(state)
             .execute(self.models_pool())
             .await?;
         Ok(())
+    }
+
+    /// Remember which state was last saved to the user's notice entry.
+    pub async fn mark_model_health_notice_user(
+        &self,
+        target: &str,
+        outage: u64,
+        user_id: &str,
+        user_state: &str,
+        at: u64,
+    ) -> Result<()> {
+        self.ensure_model_health_notices().await?;
+        sqlx::query("UPDATE model_health_notice SET user_state=?,updated_at=? WHERE target=? AND outage=? AND user_id=?")
+            .bind(user_state)
+            .bind(sql_u64(at))
+            .bind(target)
+            .bind(sql_u64(outage))
+            .bind(user_id)
+            .execute(self.models_pool())
+            .await?;
+        Ok(())
+    }
+
+    /// The display name of a health target for messages: the platform catalog name for a
+    /// catalog target, else the entry name from its own parts.
+    pub async fn model_target_name(&self, target: &str) -> Result<String> {
+        if let Some(rest) = target.strip_prefix("catalog\u{1f}") {
+            let raw = rest.strip_prefix("platform:").unwrap_or(rest);
+            if let Some(roster) = self.platform_roster().await? {
+                if let Some(entry) = roster.draft.get(raw).or_else(|| {
+                    roster
+                        .published()
+                        .and_then(|snapshot| snapshot.entries.get(raw))
+                }) {
+                    return Ok(entry.display_name.clone());
+                }
+            }
+        }
+        Ok(fallback_target_name(target))
     }
 
     /// Every health record, by target.
@@ -737,6 +1194,57 @@ pub fn admin_entry_target(id: &str) -> String {
     format!("catalog{TARGET_SEPARATOR}platform:{id}")
 }
 
+/// The display name of a health target, including one no longer published.
+#[must_use]
+pub fn target_name(catalog: &NoticeCatalog, target: &str) -> String {
+    catalog
+        .names
+        .get(target)
+        .cloned()
+        .unwrap_or_else(|| fallback_target_name(target))
+}
+
+/// Why an inactive target absent from the published rosters is closed: its connection or
+/// catalog entry was deleted or revoked, or it is simply no longer used.
+#[must_use]
+pub fn close_reason(target: &str, catalog: &NoticeCatalog) -> &'static str {
+    if let Some(rest) = target.strip_prefix("own\u{1f}") {
+        let connection = rest.split(TARGET_SEPARATOR).next().unwrap_or("");
+        return match catalog.connections.get(connection) {
+            None => "deleted",
+            Some(true) => "revoked",
+            Some(false) => "unused",
+        };
+    }
+    if let Some(rest) = target.strip_prefix("catalog\u{1f}") {
+        let raw = rest.strip_prefix("platform:").unwrap_or(rest);
+        return if catalog.platform_entries.contains(raw) {
+            "unused"
+        } else {
+            "deleted"
+        };
+    }
+    "unused"
+}
+
+/// Whether `agent` has no healthy model among its listed models: every listed target is
+/// inactive, or is not in the published usable set and has no record.
+#[must_use]
+pub fn agent_has_no_healthy_model(
+    agent: &str,
+    records: &BTreeMap<String, HealthRecord>,
+    catalog: &NoticeCatalog,
+) -> bool {
+    let Some(targets) = catalog.agent_targets.get(agent) else {
+        return false;
+    };
+    !targets.is_empty()
+        && targets.iter().all(|target| match records.get(target) {
+            Some(record) => !record.active,
+            None => !catalog.targets.contains_key(target),
+        })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -821,6 +1329,7 @@ mod tests {
             .unwrap();
         assert!(!record.active);
         assert_eq!(record.version, 1);
+        assert_eq!(record.outage_since, 1000);
         assert_eq!(
             repo.model_health(&target).await.unwrap(),
             Some(record.clone())
@@ -836,6 +1345,8 @@ mod tests {
             .unwrap();
         assert_eq!(again.version, 2);
         assert_eq!(again.since, 2000);
+        // The outage start stays fixed while the model never recovered.
+        assert_eq!(again.outage_since, 1000);
         assert_eq!(again.reason, Some(HealthReason::InvalidCredentials));
         assert!(repo
             .due_probes(2000 + 300 + 60)
@@ -936,6 +1447,102 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec!["a", "b", "c"]
         );
+    }
+
+    #[tokio::test]
+    async fn notice_rows_are_one_per_outage_and_user_and_close_with_the_connection() {
+        use crate::storage::fixtures::Fixture;
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        let target = own_target("connection", "model-a");
+        assert!(repo
+            .open_model_health_notice(
+                &target,
+                1000,
+                "alice",
+                "owner",
+                "model_health:1000:x",
+                Some("transient"),
+                1000
+            )
+            .await
+            .unwrap());
+        assert!(!repo
+            .open_model_health_notice(
+                &target,
+                1000,
+                "alice",
+                "owner",
+                "model_health:1000:x",
+                Some("transient"),
+                1000
+            )
+            .await
+            .unwrap());
+        let rows = repo.model_health_notices().await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].state.as_str(), rows[0].role.as_str()),
+            ("inactive", "owner")
+        );
+        repo.set_model_health_notice(&target, 1000, "alice", "recovered", None, 1100)
+            .await
+            .unwrap();
+        repo.mark_model_health_notice_user(&target, 1000, "alice", "recovered", 1100)
+            .await
+            .unwrap();
+        let row = &repo.model_health_notices().await.unwrap()[0];
+        assert_eq!(row.state, "recovered");
+        assert_eq!(row.user_state.as_deref(), Some("recovered"));
+        // An open entry of the same connection closes as revoked.
+        let other = own_target("connection", "model-b");
+        repo.open_model_health_notice(
+            &other,
+            2000,
+            "alice",
+            "owner",
+            "ref2",
+            Some("quota_exhausted"),
+            2000,
+        )
+        .await
+        .unwrap();
+        repo.close_connection_health_notices("connection", "revoked", 2100)
+            .await
+            .unwrap();
+        let closed = repo
+            .model_health_notices()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.target == other)
+            .unwrap();
+        assert_eq!(
+            (closed.state.as_str(), closed.reason.as_deref()),
+            ("closed", Some("revoked"))
+        );
+        // Clear closes an open entry as cleared.
+        let third = own_target("connection", "model-c");
+        repo.open_model_health_notice(
+            &third,
+            3000,
+            "alice",
+            "owner",
+            "ref3",
+            Some("transient"),
+            3000,
+        )
+        .await
+        .unwrap();
+        repo.clear_model_health(&third).await.unwrap();
+        let cleared = repo
+            .model_health_notices()
+            .await
+            .unwrap()
+            .into_iter()
+            .find(|row| row.target == third)
+            .unwrap();
+        assert_eq!(cleared.reason.as_deref(), Some("cleared"));
     }
 
     #[test]

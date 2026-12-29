@@ -337,6 +337,7 @@ pub async fn refresh(
         "SELECT c.* FROM outside_tokens t JOIN outside_connections c ON c.id=t.connection_id \
          WHERE t.token_hash=? AND t.kind=?",
     )
+    .persistent(false)
     .bind(&hash)
     .bind(REFRESH)
     .fetch_optional(&store.app_pool)

@@ -3940,6 +3940,7 @@ dependencies = [
  "webagent-notifications-host-storage",
  "webagent-platform",
  "webagent-storage-host",
+ "webagent-store-host",
 ]
 
 [[package]]
@@ -4072,6 +4073,7 @@ dependencies = [
  "webagent-models",
  "webagent-native-catalog",
  "webagent-notifications",
+ "webagent-notifications-host-storage",
  "webagent-person-requests",
  "webagent-run-presentation",
  "webagent-storage",

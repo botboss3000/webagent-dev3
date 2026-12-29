@@ -18,6 +18,9 @@ const NOTICE_LABELS = {
   storage_cleanup: 'Automatic cleanup',
   account_security: 'Account security',
   device: 'Device',
+  model_inactive: 'Model inactive',
+  model_recovered: 'Model recovered',
+  model_closed: 'Model closed',
 };
 // Every notice about a plan, credit or payment (docs/billing.md).
 const noticeLabel = kind => NOTICE_LABELS[kind] || (kind.startsWith('billing_') ? 'Plan and billing' : kind);
@@ -70,6 +73,22 @@ export function start(mount) {
     }
   }
 
+  async function checkNow(item, button) {
+    button.disabled = true;
+    button.textContent = 'Checking…';
+    try {
+      const response = await fetch('/api/v3/notices/check', {
+        method: 'POST', credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json', 'x-csrf-token': me.csrf_token},
+        body: JSON.stringify({id: item.id}),
+      });
+      if (!response.ok) throw Error('Could not check the model');
+    } catch (error) {
+      button.disabled = false;
+      button.textContent = error.message;
+    }
+  }
+
   function list(items, path, label) {
     const list = el('ul', 'alerts-list');
     for (const item of items) {
@@ -78,6 +97,12 @@ export function start(mount) {
       row.dataset.read = String(item.read_at !== null);
       const top = el('div', 'alert-top');
       top.append(el('span', 'alert-message', item.message));
+      if (item.action === 'check_model') {
+        const check = el('button', 'btn btn-sm', 'Check now');
+        check.type = 'button';
+        check.onclick = () => checkNow(item, check);
+        top.append(check);
+      }
       if (item.read_at === null) {
         const read = el('button', 'btn btn-sm', 'Mark read');
         read.type = 'button';

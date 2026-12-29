@@ -8,6 +8,7 @@ pub mod decide;
 pub mod events;
 pub mod help;
 pub mod jobs;
+pub mod model;
 pub mod presence;
 pub mod settings;
 pub mod stage;

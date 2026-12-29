@@ -321,6 +321,12 @@ impl NotificationEffects for Store {
     {
         StoreCore::stage_notification(self, tx, event_key, kind, sid, rid, status)
     }
+    fn sync_model_health_notices(
+        &self,
+        at: u64,
+    ) -> impl std::future::Future<Output = Result<()>> + Send + '_ {
+        Store::sync_model_notices(self, at)
+    }
 }
 impl UsageEffects for Store {
     fn stage_run_usage_in<'a, 'c>(

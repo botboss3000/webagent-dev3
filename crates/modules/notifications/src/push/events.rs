@@ -23,10 +23,12 @@ pub enum Kind {
     Completed,
     /// Somebody in a chat asks for a person of the agent's team; no run gives it.
     Help,
+    /// A model is not working (one outage notice; recovery never sends one).
+    ModelProblem,
 }
 
 /// Every kind, in the order of [`Kind::as_str`].
-pub const KINDS: [Kind; 7] = [
+pub const KINDS: [Kind; 8] = [
     Kind::Approval,
     Kind::Decision,
     Kind::Stopped,
@@ -34,6 +36,7 @@ pub const KINDS: [Kind; 7] = [
     Kind::Resumed,
     Kind::Completed,
     Kind::Help,
+    Kind::ModelProblem,
 ];
 
 impl Kind {
@@ -48,6 +51,7 @@ impl Kind {
             Self::Resumed => "push.resumed",
             Self::Completed => "push.completed",
             Self::Help => "push.help",
+            Self::ModelProblem => "push.model",
         }
     }
 
@@ -72,7 +76,7 @@ impl Kind {
             Self::Approval | Self::Decision => 24 * 3600,
             Self::Resumed => 30 * 60,
             Self::Help => 28 * 86_400,
-            Self::Stopped | Self::Limited | Self::Completed => 4 * 3600,
+            Self::Stopped | Self::Limited | Self::Completed | Self::ModelProblem => 4 * 3600,
         }
     }
 }

@@ -366,6 +366,7 @@ fn view(core: &StoreCore, device: &Device) -> Value {
             "resumed": device.switches.resumed,
             "finished": device.switches.finished,
             "scheduled": device.switches.scheduled,
+            "model_problem": device.switches.model_problem,
         },
     })
 }
@@ -676,12 +677,13 @@ fn switches(value: &Value) -> Option<Switches> {
         stopped: value["stopped"].as_bool()?,
         resumed: value["resumed"].as_bool()?,
         finished: value["finished"].as_bool()?,
-        // The fifth switch came later: a browser that does not send it keeps it on.
+        // The fifth and sixth switches came later: a browser that does not send them keeps them on.
         scheduled: value["scheduled"].as_bool().unwrap_or(true),
+        model_problem: value["model_problem"].as_bool().unwrap_or(true),
     })
 }
 
-/// `PATCH /push/devices/{id}`: `{"switches": {…all five…}}` changes the device's switches;
+/// `PATCH /push/devices/{id}`: `{"switches": {…all six…}}` changes the device's switches;
 /// `{"test": true}` sends it a test notification.
 async fn change(
     Extension(app): Extension<App>,

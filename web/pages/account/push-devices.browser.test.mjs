@@ -140,12 +140,12 @@ try{
  assert.deepEqual(await page.evaluate(()=>JSON.parse(localStorage.getItem('webagent.push.caused.u1'))),[40],'the entry this browser caused is kept');
  assert.equal(await page.evaluate(()=>JSON.parse(localStorage.getItem('webagent.push.u1')).proof),'proof-d-here');
  await fits(page,'computer, dark, on');
- // The five switches of this device; one change sends all five.
+ // The six switches of this device; one change sends all six.
  const switches=await page.evaluate(()=>[...document.querySelectorAll('#account-push input[type=checkbox]')].map(i=>[i.getAttribute('aria-label'),i.checked]));
- assert.deepEqual(switches,[['Needs your approval or an answer',true],['Failed or stopped',true],['Continued by itself after a limit or missing credit',true],['Finished, for runs over 2 minutes',true],['Reminders and scheduled tasks',true]]);
+ assert.deepEqual(switches,[['Needs your approval or an answer',true],['Failed or stopped',true],['Continued by itself after a limit or missing credit',true],['Finished, for runs over 2 minutes',true],['Reminders and scheduled tasks',true],['Model problem',true]]);
  const toggle=await page.evaluate(()=>{const i=[...document.querySelectorAll('#account-push input[type=checkbox]')][3];const t=i.closest('label');t.scrollIntoView({block:'center'});const r=t.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
  await page.mouse.click(toggle.x,toggle.y);await page.waitForTimeout(400);
- assert.deepEqual((await calls(page)).at(-1),{path:'/push/devices/d-here',method:'PATCH',body:{switches:{needs_you:true,stopped:true,resumed:true,finished:false,scheduled:true}}});
+ assert.deepEqual((await calls(page)).at(-1),{path:'/push/devices/d-here',method:'PATCH',body:{switches:{needs_you:true,stopped:true,resumed:true,finished:false,scheduled:true,model_problem:true}}});
  await tap(page,'Send a test');
  assert.ok((await section(page)).said.endsWith('Test notification sent.'));
  assert.deepEqual((await calls(page)).at(-2),{path:'/push/devices/d-here',method:'PATCH',body:{test:true}});

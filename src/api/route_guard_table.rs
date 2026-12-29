@@ -371,6 +371,7 @@ POST /api/v3/models/me/connections/{id}/discover
 POST /api/v3/models/me/connections/{id}/key
 POST /api/v3/models/me/credentials/load
 POST /api/v3/modules/{id}/call
+POST /api/v3/notices/check
 POST /api/v3/notices/read
 POST /api/v3/oauth/consent/approve
 POST /api/v3/outside-agents/chats/{sid}/continue

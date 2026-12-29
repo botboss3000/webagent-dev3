@@ -241,6 +241,11 @@ pub trait NotificationEffects: Sync {
     ) -> impl Future<Output = Result<()>> + Send + 'a
     where
         'c: 'a;
+    /// Bring in-app model health notices and model-problem push jobs in line with the shared
+    /// health records. The default does nothing for engines without notices.
+    fn sync_model_health_notices(&self, _at: u64) -> impl Future<Output = Result<()>> + Send + '_ {
+        std::future::ready(Ok(()))
+    }
 }
 pub trait UsageEffects: Sync {
     fn stage_run_usage_in<'a, 'c>(

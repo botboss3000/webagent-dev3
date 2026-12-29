@@ -1843,3 +1843,334 @@ async fn an_ordinary_owner_learns_which_grant_a_new_roster_model_lacks() {
         "Role appointment is not authorized: the model's connection is revoked"
     );
 }
+
+#[tokio::test]
+async fn model_health_notices_follow_outage_recovery_close_and_check_now() {
+    use webagent_models::health::{own_target, HealthReason};
+    use webagent_notifications_host_storage::UserNotices;
+    let (_root, app) = fixture().await;
+    let mut account = |name: &str, operator: bool| {
+        let name = name.to_owned();
+        let operator = operator;
+        let app = app.clone();
+        async move {
+            let user = app
+                .store
+                .create_user_account(&name, concat!("fixture-only-", "pass", "word-hash"))
+                .await
+                .unwrap()["user_id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            app.store
+                .update_account_access(&user, 1, crate::access::AccountStatus::Active, "free")
+                .await
+                .unwrap();
+            app.store
+                .assign_agent_membership(
+                    "admin",
+                    &user,
+                    "shared_default",
+                    crate::access::Relationship::Member,
+                    operator,
+                    0,
+                )
+                .await
+                .unwrap();
+            user
+        }
+    };
+    let operator = account("model_operator", true).await;
+    let member = account("model_member", false).await;
+    // One on push device for the administrator, so the outage queues one push job.
+    sqlx::query(
+        "INSERT INTO push_device(id,user_id,service,address_digest,sealed,key_id,proof,status,\
+         generation,auth_key,auth_expires,created_at,opened_at) \
+         VALUES('admin-device','admin','webpush','digest-admin-device',x'00','k','p','on','g',\
+         'auth:admin-device',5000,100,100)",
+    )
+    .execute(&app.store.app_pool)
+    .await
+    .unwrap();
+    let model = app.store.agent_model().await.unwrap()["model"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let target = own_target("default-subscription", &model);
+    let repo = app.store.models_repository();
+    let failed = repo
+        .record_model_failure(&target, HealthReason::QuotaExhausted, 1_000)
+        .await
+        .unwrap();
+    app.store.sync_model_notices(1_000).await.unwrap();
+    // The connection owner (also agent owner) and active operator get one entry; a plain
+    // member does not.
+    let admin = app
+        .store
+        .for_user("admin")
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    let admin_notices = admin["notices"].as_array().unwrap();
+    assert_eq!(admin_notices.len(), 1, "{admin}");
+    assert_eq!(admin_notices[0]["kind"], "model_inactive");
+    assert_eq!(admin_notices[0]["severity"], "warning");
+    assert_eq!(admin_notices[0]["action"], "check_model");
+    assert_eq!(admin["unread"], 1);
+    let id = admin_notices[0]["id"].as_i64().unwrap();
+    let text = admin_notices[0]["message"].as_str().unwrap();
+    assert!(text.contains("Default subscription"), "{text}");
+    assert!(text.contains("usage limit reached"), "{text}");
+    let operator_notices = app
+        .store
+        .for_user(&operator)
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    let operator_list = operator_notices["notices"].as_array().unwrap();
+    assert_eq!(operator_list.len(), 1, "{operator_notices}");
+    assert_eq!(operator_list[0]["kind"], "model_inactive");
+    assert_eq!(operator_list[0]["action"], "check_model");
+    let member_notices = app
+        .store
+        .for_user(&member)
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    assert!(member_notices["notices"].as_array().unwrap().is_empty());
+    // A second failure while the model is still inactive keeps the same outage: one notice
+    // entry and no new push job.
+    let push_jobs: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM push_job WHERE kind='push.model' AND target=?")
+            .bind(&target)
+            .fetch_one(&app.store.app_pool)
+            .await
+            .unwrap();
+    assert_eq!(push_jobs, 1);
+    let repeated = repo
+        .record_model_failure(&target, HealthReason::QuotaExhausted, 1_500)
+        .await
+        .unwrap();
+    assert_eq!(repeated.outage_since, 1_000);
+    assert_eq!(repeated.since, 1_500);
+    app.store.sync_model_notices(1_600).await.unwrap();
+    let still = app
+        .store
+        .for_user("admin")
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    assert_eq!(still["notices"].as_array().unwrap().len(), 1);
+    assert_eq!(still["notices"][0]["id"], id);
+    assert_eq!(still["notices"][0]["kind"], "model_inactive");
+    let push_jobs: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM push_job WHERE kind='push.model' AND target=?")
+            .bind(&target)
+            .fetch_one(&app.store.app_pool)
+            .await
+            .unwrap();
+    assert_eq!(push_jobs, 1);
+    // Check now asks for one probe, for anyone who received the entry.
+    let cookie = ability_auth(&app).await;
+    let (status, reply) = ability_request(
+        &app,
+        axum::http::Method::POST,
+        "/api/v3/notices/check",
+        Some(json!({"id": id})),
+        Some(&cookie),
+        Some("ability-fixture"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert!(repo
+        .due_probe_requests(crate::now())
+        .await
+        .unwrap()
+        .contains(&target));
+    // Recovery updates the same entry and marks it read.
+    assert!(repo
+        .apply_probe_result(&target, repeated.version, true, false, 2_000)
+        .await
+        .unwrap());
+    app.store.sync_model_notices(2_000).await.unwrap();
+    let recovered = app
+        .store
+        .for_user("admin")
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    let list = recovered["notices"].as_array().unwrap();
+    assert_eq!(list.len(), 1);
+    assert_eq!(list[0]["id"], id);
+    assert_eq!(list[0]["kind"], "model_recovered");
+    assert_eq!(list[0]["message"], "Default subscription is working again.");
+    assert!(list[0].get("action").is_none());
+    assert!(list[0]["read_at"].is_i64());
+    assert_eq!(recovered["unread"], 0);
+    let operator_recovered = app
+        .store
+        .for_user(&operator)
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    assert_eq!(operator_recovered["notices"][0]["kind"], "model_recovered");
+    assert_eq!(operator_recovered["unread"], 0);
+    // Check now is refused once the model recovered.
+    let (status, _) = ability_request(
+        &app,
+        axum::http::Method::POST,
+        "/api/v3/notices/check",
+        Some(json!({"id": id})),
+        Some(&cookie),
+        Some("ability-fixture"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    // A second outage adds a second entry; revoking the connection closes it with the reason.
+    repo.record_model_failure(&target, HealthReason::InvalidCredentials, 3_000)
+        .await
+        .unwrap();
+    app.store.sync_model_notices(3_000).await.unwrap();
+    let again = app
+        .store
+        .for_user("admin")
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    assert_eq!(again["notices"].as_array().unwrap().len(), 2);
+    assert_eq!(again["unread"], 1);
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+    catalog
+        .connections
+        .get_mut("default-subscription")
+        .unwrap()
+        .revoked = true;
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    app.store.sync_model_notices(4_000).await.unwrap();
+    let closed = app
+        .store
+        .for_user("admin")
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    let latest = &closed["notices"].as_array().unwrap()[0];
+    assert_eq!(latest["kind"], "model_closed");
+    assert!(
+        latest["message"].as_str().unwrap().contains("revoked"),
+        "{latest}"
+    );
+    assert!(latest.get("action").is_none());
+    assert_eq!(closed["unread"], 0);
+}
+
+#[tokio::test]
+async fn stopped_agent_of_another_owner_does_not_keep_an_unused_model_open() {
+    use webagent_models::health::{own_target, HealthReason};
+    use webagent_notifications_host_storage::UserNotices;
+    let (_root, app) = fixture().await;
+    let other = app
+        .store
+        .create_user_account(
+            "model_other_owner",
+            concat!("fixture-only-", "pass", "word-hash"),
+        )
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&other, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO agent_directory(id,owner_id) VALUES('other_stopped_agent',?)")
+        .bind(&other)
+        .execute(&app.store.app_pool)
+        .await
+        .unwrap();
+    app.store
+        .stop_agent("other_stopped_agent", "fixture")
+        .await
+        .unwrap();
+    let model = app.store.agent_model().await.unwrap()["model"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let target = own_target("default-subscription", &model);
+    let repo = app.store.models_repository();
+    repo.record_model_failure(&target, HealthReason::QuotaExhausted, 1_000)
+        .await
+        .unwrap();
+    app.store.sync_model_notices(1_000).await.unwrap();
+    let active = app
+        .store
+        .for_user("admin")
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    assert_eq!(active["notices"][0]["kind"], "model_inactive");
+    assert_eq!(active["notices"][0]["action"], "check_model");
+    // Remove the model from its only roster while its connection and entry stay.
+    let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+    let roster = catalog.agent_models.get_mut("shared_default").unwrap();
+    roster.entry_ids.retain(|id| id != "default-subscription");
+    roster
+        .roles
+        .remove(&crate::model_selection::ModelRole::Standard);
+    roster
+        .roles
+        .remove(&crate::model_selection::ModelRole::Compaction);
+    roster.prune_references();
+    app.store
+        .save_model_catalog(&catalog, catalog.revision)
+        .await
+        .unwrap();
+    app.store.sync_model_notices(2_000).await.unwrap();
+    let closed = app
+        .store
+        .for_user("admin")
+        .await
+        .unwrap()
+        .notices()
+        .await
+        .unwrap();
+    let list = closed["notices"].as_array().unwrap();
+    assert_eq!(list.len(), 1, "{closed}");
+    assert_eq!(list[0]["kind"], "model_closed");
+    assert!(
+        list[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("no longer used"),
+        "{closed}"
+    );
+    assert!(list[0].get("action").is_none());
+    assert!(app
+        .store
+        .model_catalog_of("admin")
+        .await
+        .unwrap()
+        .connections
+        .contains_key("default-subscription"));
+}

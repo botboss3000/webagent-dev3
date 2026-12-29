@@ -864,6 +864,43 @@ async fn notices_read(Extension(app): Extension<App>, Json(body): Json<Value>) -
         Err(error) => crate::ApiError::from(error).into_response(),
     }
 }
+/// Ask for one health probe of the model named by a model-problem notification (`{"id": n}`).
+/// Anyone who received the notification may use it.
+async fn notices_check(Extension(app): Extension<App>, Json(body): Json<Value>) -> Response {
+    let Some(id) = body.get("id").and_then(Value::as_i64) else {
+        return crate::bad("Invalid notification").into_response();
+    };
+    let notice = match app.store.notice_body(id).await {
+        Ok(Some(notice)) => notice,
+        Ok(None) => {
+            return crate::ApiError(
+                axum::http::StatusCode::NOT_FOUND,
+                "Notification not found".into(),
+            )
+            .into_response()
+        }
+        Err(error) => return crate::ApiError::from(error).into_response(),
+    };
+    if notice["kind"] != "model_inactive" || notice["action"] != "check_model" {
+        return crate::bad("Check now is not available for this notification").into_response();
+    }
+    let Some(target) = notice["target"]
+        .as_str()
+        .filter(|target| !target.is_empty())
+    else {
+        return crate::bad("Check now is not available for this notification").into_response();
+    };
+    let requester = app.store.current_user_id().to_owned();
+    match app
+        .store
+        .models_repository()
+        .request_model_probe(target, &requester, crate::now())
+        .await
+    {
+        Ok(()) => Json(serde_json::json!({"requested": true})).into_response(),
+        Err(error) => crate::ApiError::from(error).into_response(),
+    }
+}
 /// The signed-in user's storage use and tier limit.
 async fn storage(Extension(app): Extension<App>) -> Response {
     crate::api::uploads::storage_status(&app)
@@ -1294,6 +1331,7 @@ pub(crate) fn router() -> Router<App> {
         )
         .route("/notices", get(notices))
         .route("/notices/read", post(notices_read))
+        .route("/notices/check", post(notices_check))
         .route("/storage/compact", post(storage_compact))
         .route("/sessions/search", get(session_search))
         .route("/sessions/stats", get(session_statistics))

@@ -613,6 +613,13 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
                     || new.owner_id != old.owner_id
             });
             if reset {
+                let reason = match saved.connections.get(id) {
+                    None => "deleted",
+                    Some(new) if new.revoked && !old.revoked => "revoked",
+                    Some(_) => "changed",
+                };
+                self.close_connection_health_notices(id, reason, crate::health::now())
+                    .await?;
                 self.clear_connection_health(id).await?;
             }
         }

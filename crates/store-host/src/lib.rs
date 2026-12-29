@@ -65,6 +65,7 @@ pub mod history_retention;
 pub mod issue_consent;
 pub mod main_notes;
 pub mod message_admission;
+pub mod model_notices;
 pub mod module_records;
 pub mod naming;
 pub mod participation;

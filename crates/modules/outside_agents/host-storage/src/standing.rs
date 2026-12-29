@@ -29,10 +29,13 @@ pub async fn check(
     resource: &str,
     now: i64,
 ) -> Result<Option<Standing>> {
+    // A process that starts before the API adds a column must see the table's current shape on
+    // its next read, not a cached `SELECT *` statement prepared before the migration.
     let row = sqlx::query(
         "SELECT c.* FROM outside_tokens t JOIN outside_connections c ON c.id=t.connection_id \
          WHERE t.token_hash=? AND t.kind='access' AND t.expires_at>?",
     )
+    .persistent(false)
     .bind(digest(token))
     .bind(now)
     .fetch_optional(&store.app_pool)
@@ -90,6 +93,7 @@ pub async fn carried_on(store: &StorageStore, id: &str, now: i64) -> Result<Carr
         "SELECT * FROM outside_connections WHERE user_id=? AND agent_id=? AND way=? AND line_id=? \
          AND ended_at IS NULL AND expires_at>? ORDER BY created_at DESC,rowid DESC LIMIT 1",
     )
+    .persistent(false)
     .bind(&first.user_id)
     .bind(&first.agent_id)
     .bind(first.way.as_str())
