@@ -19,7 +19,7 @@ Two pages hold the rest:
 
 ## Parked releases
 
-A built release whose pre-build audit has not decided when it reaches the deploy step parks instead of holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `build-service/host.py`). It gets status `parked`, phase `parked_for_audit`, keeps its built images and its task's claims, and frees the slot for other queued work. Merged batches and hot UI releases cannot park: a hot release stays queued until the verdict (`_audit_queue_wait`), and one that starts undecided waits in place until `park_after_minutes` after its finish. The auditor starts at finish (`_audit_begin`), so a queued release usually has its verdict before its turn, and a passed one may join a merged build.
+A built release whose pre-build audit has not decided when it reaches the deploy step parks instead of holding its build slot (`_audit_deploy_allowed(park=True)` and `_park_job` in `build-service/host.py`). It gets status `parked`, phase `parked_for_audit`, keeps its built images and its task's claims, and frees the slot for other queued work. Merged batches and hot UI releases cannot park: a hot release stays queued until the verdict (`_audit_queue_wait`), and one that starts undecided waits in place until `park_after_minutes` after its finish. The auditor of a page or ability release starts at finish (see "When the auditor starts and ends"), so a queued one usually has its verdict before its turn.
 
 `_resume_parked`, run from `_start_next` and every `PARK_WATCH_SECONDS` (15 s) by a broker thread that `_watch_parked` starts only while a release is parked, restarts a parked release once the audit gate is no longer `hold`. `RESUME_POSITION` (`"next"` by default) puts it ahead of other queued work; `"end"` starts it only after them. A resumed release skips the build and the audit start. Before it deploys, `_rebase_resumed` compares its base with the live release: on unmoved source it deploys as built; otherwise `_rebase_after_ui` rebases it onto current source, and when that changes its inputs the pre-build auditor is launched again on them and the release parks until it decides; a rebase that would change compiled inputs drops the parked build (`rebuild_on_resume`) and the release rebuilds on current source. A parked release with a question for the user returns to the queue at once and builds again after the answer. A sent-back release resumes without a new audit, and its gate ends it with its findings. A rebased resume compares the task's own files, live files included, so only a rebase that changes the task's own change runs the auditor again. Parked releases survive a broker restart.
 
@@ -107,10 +107,22 @@ give a reason; lowering is refused.
 
 ## Pipeline and verdicts
 
-Build work starts only after intent v1 is frozen. The pre-build auditor runs alongside
-the optimistic build. No deploy or promotion stage may run before a pre-build `pass`.
+Build work starts only after intent v1 is frozen. No deploy or promotion stage may run before a
+pre-build `pass`.
 Stopping the job before deploy cancels it; when the verdict is `revise` the in-flight
 compile may finish and be reused.
+
+### When the auditor starts and ends
+
+- **A release that compiles** (`build_deploy`): finish only queues the auditor (`waits_build` on its launch). It starts when
+  the code has compiled and its Rust tests passed (`_audit_start_waiting`), at the latest at the deploy gate. Its time
+  limit counts from there.
+- **Releases waiting together** in the queue may share one merged build, which takes only passed ones, so theirs
+  start there (`_audit_start_for_merge`).
+- **Page and ability releases** start theirs at finish: their tests run under the publication lock, where waiting for an
+  auditor would hold up every release. A broker install's auditor starts at its install gate.
+- **A release that fails or is cancelled before the verdict** ends its auditor (`_audit_end_stopped`, on every app poll). The
+  next finish is judged, also when the change is the same.
 
 Pre-build verdicts are `pass`, `revise`, `ask` or `stop`; a late audit answers only `pass` or `revise`. Every finding
 has the form `{criterion, verdict, evidence, required_change, user_input_needed, tests}` (pre-build

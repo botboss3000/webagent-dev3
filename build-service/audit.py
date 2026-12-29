@@ -68,6 +68,9 @@ PERMISSION_PATTERNS = (
 AUDITOR_RETRIES = 2
 # Seconds before each of those retries. They share the first run's deadline: one clock per finish.
 AUDITOR_RETRY_DELAYS = (60, 300)
+# How long the app is told to stop the chat of an auditor whose verdict no longer counts.
+STOP_CHAT_SECONDS = 900
+WAITS_BUILD = "the pre-build audit starts once this release has compiled and passed its tests"
 # How many blocking auditors run at once (the host's `pending` action); report-only ones have a limit of their own.
 BLOCKING_AUDITORS = 3
 # Recorded as the auditor when a launch still waited for a free place at its deadline.
@@ -555,6 +558,9 @@ class AuditStore:
         for column in ("offered_at", "held_at"):
             if column not in launch_columns:
                 self.db.execute(f"ALTER TABLE auditor_launches ADD COLUMN {column} REAL")
+        # Added 12-29: 1 while the auditor waits for its release to compile and pass its tests (start_waiting).
+        if "waits_build" not in launch_columns:
+            self.db.execute("ALTER TABLE auditor_launches ADD COLUMN waits_build INTEGER")
         self.db.commit()
         self._close_retired()
 
@@ -1848,8 +1854,10 @@ class AuditStore:
         }
 
     def enqueue_launch(self, audit_id, role, agent_id, message, *, kind="launch",
-                       user_id=None, timeout_seconds=None, deadline_at=None, not_before=None, decisions=None):
-        """Queue one auditor session launch (or register-only lookup) for the app to deliver."""
+                       user_id=None, timeout_seconds=None, deadline_at=None, not_before=None, decisions=None,
+                       waits_build=False):
+        """Queue one auditor session launch (or register-only lookup) for the app to deliver. With waits_build it is
+        not handed out and has no deadline until start_waiting."""
         row = self._audit(audit_id)
         if role not in AUDITOR_ROLES:
             raise AuditError("unknown auditor role: " + str(role))
@@ -1870,11 +1878,15 @@ class AuditStore:
         now = _now()
         if kind != "launch":
             deadline_at = None
+        elif waits_build:
+            deadline_at = None
         elif deadline_at is None:
             deadline_at = now + timeout
         with self.db:
             launch_id = self._insert_launch(row, role, stage, agent_id, message, kind, user_id, now, deadline_at,
                                             not_before)
+            if waits_build:
+                self.db.execute("UPDATE auditor_launches SET waits_build=1 WHERE id=?", (launch_id,))
             if role == "prebuild" and kind == "launch" and decisions is not None:
                 self.db.execute("UPDATE audits SET decisions=? WHERE id=?", (_canonical(list(decisions)), audit_id))
         return self.launch_view(launch_id)
@@ -1896,15 +1908,82 @@ class AuditStore:
             raise AuditError("unknown auditor launch")
         return self._launch_view(row)
 
+    def waiting_for_build(self, audit_id):
+        """The pre-build auditor of this audit that waits for its release to compile and pass its tests, or None."""
+        row = self.db.execute("SELECT * FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND status='pending' "
+                              "AND waits_build=1 LIMIT 1", (audit_id,)).fetchone()
+        return self._launch_view(row) if row is not None else None
+
+    def start_waiting(self, audit_id, timeout_seconds, message=None):
+        """Let the auditor that waited for the build start now; its time limit counts from here. None when none waits."""
+        waiting = self.waiting_for_build(audit_id)
+        if waiting is None:
+            return None
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET waits_build=0,deadline_at=?,message=COALESCE(?,message) WHERE id=?",
+                            (_now() + timeout_seconds, message, waiting["id"]))
+        return self.launch_view(waiting["id"])
+
+    def open_prebuild_launches(self):
+        """(audit id, opened at) of every pre-build auditor that waits or works."""
+        return [(row["audit_id"], row["created_at"]) for row in self.db.execute(
+            "SELECT audit_id,created_at FROM auditor_launches WHERE role='prebuild' AND kind='launch' "
+            "AND status IN ('pending','launched')").fetchall()]
+
+    def end_prebuild(self, audit_id):
+        """The release ended before its auditor decided: the auditor ends too, and the next finish is judged again, also
+        when its change is the same. A send-back's findings stay."""
+        last = next((v for v in reversed(self.verdicts(audit_id)) if v["stage"] == "pre"), None)
+        now = _now()
+        with self.db:
+            self.db.execute("UPDATE auditor_launches SET status='superseded',finished_at=? WHERE audit_id=? AND "
+                            "role='prebuild' AND status IN ('pending','launched')", (now, audit_id))
+            # '' differs from every digest, so bind_inputs asks for an auditor.
+            self.db.execute("UPDATE audits SET audited_inputs='',state=CASE WHEN state='revising' AND ? THEN 'building' "
+                            "ELSE state END,updated_at=? WHERE id=? AND state IN ('building','revising')",
+                            (last is None or last["verdict"] != "revise", now, audit_id))
+
+    def prebuild_ended(self, audit_id):
+        """Whether end_prebuild ended this audit's auditor and none was opened since."""
+        row = self._audit(audit_id)
+        return row["state"] == "building" and row["audited_inputs"] == ""
+
+    def ended_chats(self, now=None):
+        """Chats of auditors whose verdict no longer counts, for the app to stop: ended in the last STOP_CHAT_SECONDS and
+        not in use again by a later auditor."""
+        now = _now() if now is None else now
+        rows = self.db.execute(
+            "SELECT DISTINCT session_id FROM auditor_launches l WHERE status='superseded' AND kind='launch' AND "
+            "session_id IS NOT NULL AND finished_at>? AND NOT EXISTS (SELECT 1 FROM auditor_launches n WHERE "
+            "n.audit_id=l.audit_id AND n.rowid>l.rowid AND n.kind='launch' AND (n.session_id=l.session_id OR "
+            "(n.role=l.role AND n.status='pending' AND COALESCE(n.waits_build,0)=0)))", (now - STOP_CHAT_SECONDS,))
+        return [row["session_id"] for row in rows.fetchall()]
+
+    def resume_chat(self, launch):
+        """{resume_session_id, resume_model} of the chat a repeat pre-build audit goes on in: its audit's previous
+        auditor, when it has the same agent and neither crashed nor ran out of time. Else {}."""
+        if launch["role"] != "prebuild" or launch["kind"] != "launch":
+            return {}
+        row = self.db.execute(
+            "SELECT * FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' AND session_id IS NOT NULL "
+            "AND id<>? ORDER BY created_at DESC,rowid DESC LIMIT 1", (launch["audit_id"], launch["id"])).fetchone()
+        if row is None or row["status"] not in ("finished", "superseded") or row["agent_id"] != launch["agent_id"]:
+            return {}
+        # reopen_unanswered relabels a run that gave no verdict as superseded; its no-verdict record still tells.
+        if self.db.execute("SELECT 1 FROM verdicts WHERE audit_id=? AND stage='pre' AND timed_out=1 AND created_at>=? LIMIT 1",
+                           (launch["audit_id"], row["created_at"])).fetchone() is not None:
+            return {}
+        return {"resume_session_id": row["session_id"], "resume_model": row["model"]}
+
     def pending_launches(self, now=None):
         """Auditor launches the app still has to deliver and may start now: disputes, then pre-build audits, then the
         rest; inside a role by deadline, so a retry keeps its place ahead of newer finishes. A retry waits until
         its not_before."""
         rows = self.db.execute(
-            "SELECT * FROM auditor_launches WHERE status='pending' AND (not_before IS NULL OR not_before<=?) ORDER BY "
+            "SELECT * FROM auditor_launches WHERE status='pending' AND COALESCE(waits_build,0)=0 AND (not_before IS NULL OR not_before<=?) ORDER BY "
             "CASE role WHEN 'dispute' THEN 0 WHEN 'prebuild' THEN 1 ELSE 2 END,deadline_at IS NULL,deadline_at,created_at,id",
             (_now() if now is None else now,))
-        return [self._launch_view(row) for row in rows]
+        return [{**view, **self.resume_chat(view)} for view in map(self._launch_view, rows.fetchall())]
 
     def open_launch_count(self):
         """Blocking auditor runs (BLOCKING_ROLES) still owed: pending (including retries not due yet) or launched."""
@@ -2625,6 +2704,8 @@ class AuditStore:
                 "reason": "build audit is waiting for the user's answer on an audit card; deployment held",
             }
         state = self._audit(audit_id)["state"]
+        if state in ("building", "revising") and self.waiting_for_build(audit_id) is not None:
+            return {"decision": "hold", "deploy": False, "cancel_job": False, "reason": WAITS_BUILD}
         if state == "prebuild_passed":
             return {
                 "decision": "allow", "deploy": True, "cancel_job": False,
@@ -2639,7 +2720,7 @@ class AuditStore:
             "SELECT 1 FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND kind='launch' "
             "AND status IN ('pending','launched') LIMIT 1", (audit_id,)
         ).fetchone() is not None:
-            # A re-audit is running (changed inputs or a fix round): wait for its verdict
+            # A re-audit is owed or running (changed inputs or a fix round): wait for its verdict
             # instead of failing the job as if the auditor had already asked for changes.
             return {
                 "decision": "hold", "deploy": False, "cancel_job": False,
@@ -4248,7 +4329,8 @@ CREATE TABLE IF NOT EXISTS auditor_launches (
   acknowledged_at REAL,
   finished_at REAL,
   builder_session_id TEXT,
-  not_before REAL
+  not_before REAL,
+  waits_build INTEGER
 );
 CREATE INDEX IF NOT EXISTS auditor_launches_status ON auditor_launches(status);
 """

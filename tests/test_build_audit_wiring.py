@@ -471,6 +471,21 @@ class FakeBroker:
     def _audit_live_job(self, audit_id):
         return host.Broker._audit_live_job(self, audit_id)
 
+    def _audit_end_stopped(self):
+        return host.Broker._audit_end_stopped(self)
+
+    def _audit_start_waiting(self, job):
+        return host.Broker._audit_start_waiting(self, job)
+
+    def _audit_start_for_merge(self):
+        return host.Broker._audit_start_for_merge(self)
+
+    def _audit_timeout(self):
+        return host.Broker._audit_timeout(self)
+
+    def _audit_message(self, *args):
+        return host.Broker._audit_message(self, *args)
+
     def _audit_finish_again(self, audit_id):
         return host.Broker._audit_finish_again(self, audit_id)
 
@@ -1158,6 +1173,136 @@ class DeployHoldTests(unittest.TestCase):
         self.broker.work[name] = {"task_id": name, "audit_id": aid, "status": "open"}
         return aid
 
+    # 12-29: the auditor of a release that compiles starts after its compile and tests, and ends with the release.
+
+    def begin(self, inputs="d1", operation="build_deploy", **job):
+        """One finish: the audit begins and its job is queued."""
+        self.broker.work = {"k": {"task_id": "task-1", "audit_id": self.aid, "audit_for": "release", "status": "open"}}
+        self.broker._audit_stages = lambda: {"prebuild": True}
+        self.broker._audit_config = lambda: {"prebuild": "agent-pre"}
+        self.broker._save = lambda job: None
+        self.real_enqueue()
+        with self.store.db:  # setUp starts the build without inputs; a real finish names them
+            self.store.db.execute("UPDATE audits SET state='intent_frozen' WHERE id=? AND audited_inputs IS NULL", (self.aid,))
+        host.Broker._audit_begin(self.broker, self.aid, inputs, ["v3/crates/modules/access/a.rs"], operation)
+        job = {"job_id": "j" + str(len(self.broker.jobs)), "audit_id": self.aid, "operation": operation, "status": "running",
+               "created_at": time.time(), "changed_paths": ["v3/crates/modules/access/a.rs"], **job}
+        self.broker.jobs[job["job_id"]] = job
+        return job
+
+    def end(self, job, status="failed"):
+        job.update(status=status, finished_at=time.time())
+        self.broker._audit_end_stopped()
+
+    def test_a_compiling_release_gets_its_auditor_after_the_tests(self):
+        job = self.begin()
+        self.assertEqual([], self.retries())
+        gate = self.store.deploy_gate(self.aid)
+        self.assertEqual(("hold", audit.WAITS_BUILD), (gate["decision"], gate["reason"]))
+        self.assertEqual([], self.store.sweep_timeouts(time.time() + 86400))  # its time has not started
+        before = time.time()
+        self.broker._audit_start_waiting(job)
+        started = self.retries()
+        self.assertEqual(1, len(started))
+        self.assertGreaterEqual(started[0]["deadline_at"], before + 60)
+        self.assertEqual(started[0]["deadline_at"], job["audit_wait_until"])
+        self.broker._audit_start_waiting(job)
+        self.assertEqual(1, len(self.retries()))
+
+    def test_page_and_ability_releases_start_theirs_at_the_finish(self):
+        for operation in ("ui_deploy", "plugin_deploy"):
+            with self.subTest(operation):
+                self.tearDown()  # setUp replaces time.sleep: undo it before preparing again
+                self.setUp()
+                self.begin(operation=operation)
+                self.assertEqual(1, len(self.retries()))
+
+    def test_a_message_sent_while_it_waited_reaches_the_auditor(self):
+        job = self.begin()
+        self.store.add_later_messages(self.aid, [{"id": "m9", "text": "leave the header alone", "at": time.time() + 5}])
+        self.broker._audit_start_waiting(job)
+        self.assertIn("leave the header alone", self.retries()[0]["message"])
+
+    def test_a_failed_build_ends_the_auditor_and_the_same_change_is_judged_at_the_next_finish(self):
+        job = self.begin()
+        self.end(job)
+        self.assertEqual([], self.store.open_prebuild_launches())
+        again = self.begin()
+        self.broker._audit_start_waiting(again)
+        launch = self.retries()[0]
+        self.store.acknowledge_launch(launch["id"], "chat-1", "model")
+        self.assertEqual([], self.store.ended_chats())
+        self.end(again, "cancelled")
+        self.assertEqual(["chat-1"], self.store.ended_chats())
+        self.assertEqual([], self.store.ended_chats(time.time() + audit.STOP_CHAT_SECONDS + 5))
+        third = self.begin()
+        self.assertEqual(["chat-1"], self.store.ended_chats())  # still stopped while the next build runs
+        self.broker._audit_start_waiting(third)
+        self.assertEqual([], self.store.ended_chats())
+        self.assertEqual(("chat-1", "model"), tuple(self.retries()[0][k] for k in ("resume_session_id", "resume_model")))
+
+    def test_a_queued_parked_or_new_release_keeps_its_auditor(self):
+        first = self.begin()
+        for status in ("queued", "parked", "running", "needs_decision"):
+            first["status"] = status
+            self.broker._audit_end_stopped()
+            self.assertEqual(1, len(self.store.open_prebuild_launches()), status)
+        self.end(first)
+        first["finished_at"] -= 5
+        self.begin(inputs="d2")
+        self.broker.jobs.pop("j1")  # as between a launch and its job
+        self.broker._audit_end_stopped()
+        self.assertEqual(1, len(self.store.open_prebuild_launches()))
+
+    def test_a_send_back_keeps_its_findings_when_the_fixed_release_fails_to_build(self):
+        job = self.begin()
+        self.broker._audit_start_waiting(job)
+        self.store.record_verdict(self.aid, "pre", "agent-pre", "revise", [finding("guide", "not met", "Fix it")])
+        self.end(job)
+        self.end(self.begin(inputs="d2"))
+        self.assertEqual("revising", self.store.snapshot(self.aid)["state"])
+        self.assertEqual("revise", self.store.deploy_gate(self.aid)["decision"])
+
+    def test_a_crashed_or_slow_auditor_is_not_resumed(self):
+        for how in ("failed", "timed_out", "other agent"):
+            with self.subTest(how):
+                self.tearDown()  # setUp replaces time.sleep: undo it before preparing again
+                self.setUp()
+                launch = self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+                self.store.acknowledge_launch(launch["id"], "chat-1", "model")
+                if how == "failed":
+                    self.store.fail_launch(launch["id"], "no connection")
+                elif how == "timed_out":
+                    self.store.sweep_timeouts(time.time() + 1000)
+                    self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
+                else:
+                    self.store.finish_launches(self.aid, "prebuild", "superseded")
+                    self.store.enqueue_launch(self.aid, "prebuild", "agent-new", "judge")
+                self.assertNotIn("resume_session_id", self.retries()[-1])
+
+    def test_a_failed_release_tried_again_opens_its_auditor_again(self):
+        job = self.begin(audit_inputs="d1")
+        self.end(job)
+        job["status"] = "running"
+        host.Broker._audit_start_job(self.broker, job)
+        self.assertIsNotNone(self.store.waiting_for_build(self.aid))
+        host.Broker._audit_start_job(self.broker, job)
+        self.assertEqual(1, len(self.store.open_prebuild_launches()))
+
+    def test_an_ended_release_is_not_audited_again_by_hand(self):
+        self.end(self.begin())
+        with self.assertRaisesRegex(ValueError, "release has ended"):
+            host.Broker._audit_rerun(self.broker, self.broker.work["k"])
+
+    def test_releases_waiting_together_get_their_verdict_before_the_build(self):
+        job = self.begin(status="queued", isolated=True, evidence_choice={}, check_evidence={"status": "passed"})
+        with mock.patch.dict(host.CONFIG["scheduler"], {"merge_queued_releases": True}):
+            self.broker._audit_start_for_merge()
+            self.assertEqual([], self.retries())
+            self.broker.jobs["other"] = {**job, "job_id": "other", "audit_id": None}
+            self.broker._audit_start_for_merge()
+            self.assertEqual(1, len(self.retries()))
+
     def real_enqueue(self, paths=("v3/crates/modules/access/a.rs", "v3/docs/a.md")):
         broker = self.broker
         broker._audit_changes = lambda item: [(name, "a\n", "b\n") for name in paths]
@@ -1558,7 +1703,7 @@ class DeployHoldTests(unittest.TestCase):
 
     def test_finishing_a_changed_draft_closes_its_questions(self):
         started = []
-        self.broker._audit_enqueue_launch = lambda aid, role, paths=(): started.append((aid, role))
+        self.broker._audit_enqueue_launch = lambda aid, role, paths=(), waits_build=False: started.append((aid, role))
         for kind in ("ask", "no verdict", "finding"):
             aid = self.asked_audit(kind)
             host.Broker._audit_begin(self.broker, aid, "in-2", ["crates/a.rs"], "build_deploy")
@@ -1611,7 +1756,7 @@ class DeployHoldTests(unittest.TestCase):
         broker._current_release_blob = broker._checkout_live = lambda: arc(live)
         broker._rebase_after_ui = lambda job, blob, tested_runtime=False: arc(rebased)
         started = []
-        broker._audit_enqueue_launch = lambda aid, role, paths=(): started.append(aid)
+        broker._audit_enqueue_launch = lambda aid, role, paths=(), waits_build=False: started.append(aid)
         broker._park_job = lambda job, gate: job.update(status="parked")
         job = {"job_id": "job-1", "audit_id": self.aid, "base_inputs_sha256": "old", "inputs_sha256": "rebased",
                "changed_paths": ["v3/src/a.rs"]}
@@ -1769,7 +1914,7 @@ class DeployHoldTests(unittest.TestCase):
         broker._audit_applies = lambda item: True
         broker._audit_stages = lambda: {"prebuild": True}
         broker._audit_changes = lambda item: [("v3/build-service/host.py", "a", "b")]
-        broker._audit_enqueue_launch = lambda aid, role, paths=(): broker.launched.append(self.store.enqueue_launch(
+        broker._audit_enqueue_launch = lambda aid, role, paths=(), waits_build=False: broker.launched.append(self.store.enqueue_launch(
             aid, role, "agent-pre", "judge"))
         for name in ("_audit_open", "_audit_begin"):
             setattr(broker, name, getattr(host.Broker, name).__get__(broker))
@@ -2055,7 +2200,7 @@ class OperatorAuditTests(HostAuditRequestTests):
         self.broker._save_work = lambda: None
         self.broker._audit_config = lambda: {"prebuild": "agent-pre", "postbuild": "agent-post"}
         self.launched = []
-        self.broker._audit_enqueue_launch = lambda aid, role, paths=(): self.launched.append((role, list(paths)))
+        self.broker._audit_enqueue_launch = lambda aid, role, paths=(), waits_build=False: self.launched.append((role, list(paths)))
         for name in ("_audit_operator_item", "_audit_note_operator", "_audit_operator_view", "_audit_begin"):
             setattr(self.broker, name, getattr(host.Broker, name).__get__(self.broker))
 
@@ -2139,7 +2284,7 @@ class OperatorAuditTests(HostAuditRequestTests):
     def test_the_build_start_never_opens_a_second_auditor_or_drops_an_early_verdict(self):
         job = {"audit_id": self.aid, "audit_inputs": "b" * 64, "inputs_sha256": "c" * 64,
                "operation": "build_deploy", "changed_paths": []}
-        self.broker._audit_enqueue_launch = lambda aid, role, paths=(): (
+        self.broker._audit_enqueue_launch = lambda aid, role, paths=(), waits_build=False: (
             self.launched.append(role), self.store.enqueue_launch(aid, role, "agent-pre", "judge"))
         self.broker._audit_begin(self.aid, "a" * 64, [], "build_deploy")
         self.store.record_verdict(self.aid, "pre", "auditor", "revise", [finding("guide", "not met", "add the index")])
@@ -2154,7 +2299,7 @@ class OperatorAuditTests(HostAuditRequestTests):
             host.Broker._audit_start_job(self.broker, job)
 
     def test_a_verdict_on_replaced_inputs_never_decides_the_new_ones(self):
-        self.broker._audit_enqueue_launch = lambda aid, role, paths=(): self.store.enqueue_launch(aid, role, "agent-pre", "judge")
+        self.broker._audit_enqueue_launch = lambda aid, role, paths=(), waits_build=False: self.store.enqueue_launch(aid, role, "agent-pre", "judge")
         self.broker._audit_begin(self.aid, "a" * 64, [], "build_deploy")
         old = self.store.pending_launches()[0]["id"]
         self.store.acknowledge_launch(old, "chat-old", "model")
@@ -2937,7 +3082,7 @@ class DisputeHostTests(unittest.TestCase):
                 self.setUp()
                 card = self.ask(kind)
                 launched = []
-                self.broker._audit_enqueue_launch = lambda aid, role, paths=(): launched.append(role)
+                self.broker._audit_enqueue_launch = lambda aid, role, paths=(), waits_build=False: launched.append(role)
                 host.Broker._audit_begin(self.broker, self.aid, "chg1:new", ["src/a.rs"], "build_deploy")
                 self.assertEqual(self.store.card(card["id"])["status"], "answered")
                 self.assertEqual((launched, self.store.snapshot(self.aid)["state"]), (["prebuild"], "revising"))

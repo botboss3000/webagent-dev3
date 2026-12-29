@@ -173,6 +173,7 @@ class ThenReleaseTests(unittest.TestCase):
             return launch(audit_id, role, agent, message, **kwargs)
         with patch.object(self.broker, "_start_next"), patch.object(host, "TREE_SETTLE_SECONDS", 0), \
                 patch.object(self.broker, "_audit_config", lambda: {"prebuild": "agent-pre"}), \
+                patch.object(self.broker, "_audit_stages", lambda: {"prebuild": True}), \
                 patch.object(self.broker.audit, "enqueue_launch", enqueue), patch.object(host.release, "snapshot", snapshot):
             self.broker._then_release_pass()
         self.assertEqual(1, len(self.releases(item)))
@@ -196,6 +197,7 @@ class ThenReleaseTests(unittest.TestCase):
             return launch(audit_id, role, agent, message, **kwargs)
         with patch.object(host, "TREE_SETTLE_SECONDS", 0), patch.object(host.release, "snapshot", snapshot), \
                 patch.object(self.broker, "_audit_config", lambda: {"prebuild": "agent-pre"}), \
+                patch.object(self.broker, "_audit_stages", lambda: {"prebuild": True}), \
                 patch.object(self.broker.audit, "enqueue_launch", enqueue):
             gate = self.broker.handle({"id": "gate", "name": "v3_build_audit", "workspace": self.workspace,
                                        "trusted": {**self.trusted, "local_caller": True},

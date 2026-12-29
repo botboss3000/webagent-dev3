@@ -18892,6 +18892,7 @@ class Broker:
                 self.audit.sweep_timeouts()
             except Exception as error:  # noqa: BLE001 - the gate below still holds an undecided audit
                 broker_log("audit timeout sweep failed: " + type(error).__name__)
+            self._audit_start_for_merge()
         waiting = 0
         for job in audited:
             try:
@@ -19040,11 +19041,14 @@ class Broker:
             message = ""
         return {"message": message}
 
-    def _audit_enqueue_launch(self, audit_id, role, changed_paths=()):
-        config = self._audit_config() or {}
-        agent = config.get(role)
-        if not agent:
-            return None
+    def _audit_timeout(self):
+        """Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it."""
+        timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
+        audit_sibling().AUDITOR_TIMEOUT_SECONDS.update(dict.fromkeys(audit_sibling().TIERS, timeout))
+        return timeout
+
+    def _audit_message(self, audit_id, role, changed_paths=()):
+        """An auditor's opening message, and its task."""
         snap = self.audit.snapshot(audit_id)
         record = self.audit.intent_record(audit_id)
         item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None) or {}
@@ -19076,14 +19080,19 @@ class Broker:
                 item, audit_id, source, quote)) if role == "prebuild" else (),
             session_name=task_session(item) or "",
         )
-        # Every tier's auditor gets park_after_minutes, the broker's one waiting limit; card timeouts follow it.
-        timeout = CONFIG["scheduler"].get("park_after_minutes", 15) * 60
-        audit_sibling().AUDITOR_TIMEOUT_SECONDS.update(dict.fromkeys(audit_sibling().TIERS, timeout))
+        return message, item
+
+    def _audit_enqueue_launch(self, audit_id, role, changed_paths=(), waits_build=False):
+        agent = (self._audit_config() or {}).get(role)
+        if not agent:
+            return None
+        message, item = self._audit_message(audit_id, role, changed_paths)
+        timeout = self._audit_timeout()
         launch = self.audit.enqueue_launch(
             audit_id, role, agent, message, kind="launch", timeout_seconds=timeout,
-            decisions=(item.get("decisions") or []) if role == "prebuild" else None,
+            decisions=(item.get("decisions") or []) if role == "prebuild" else None, waits_build=waits_build,
         )
-        if role == "prebuild":
+        if role == "prebuild" and launch["deadline_at"]:
             for job in list(self.jobs.values()):
                 if job.get("audit_id") == audit_id and job.get("status") in ("queued", "parked"):
                     # A new run has a new clock; the release that waits for it waits as long.
@@ -19173,7 +19182,9 @@ class Broker:
         if not audit_id or not self._audit_config():
             return
         gate = self._audit_gate(audit_id) if job.get("audit_inputs") else {}
-        if gate.get("decision") in ("allow", "hold"):
+        # A failed release tried again keeps its audit, whose auditor ended with it (_audit_end_stopped): open one again.
+        ended = gate.get("decision") == "hold" and self.audit.prebuild_ended(audit_id)
+        if gate.get("decision") in ("allow", "hold") and not ended:
             return  # Judged, or waiting for the auditor or the user: the build goes on beside it.
         if gate.get("decision") == "cancel":
             raise ValueError(gate["reason"])
@@ -19189,7 +19200,10 @@ class Broker:
             raise
 
     def _audit_begin(self, audit_id, inputs, changed_paths, operation):
-        """Start the pre-build audit of these inputs, or keep the verdict they already have."""
+        """Open the pre-build audit of these inputs, or keep the verdict they already have. A release that compiles gets
+        its auditor once it has compiled and passed its tests (_audit_start_waiting), so a failed build costs none. Page
+        and ability releases start theirs now: they run their tests under the publication lock, where waiting for an
+        auditor would hold up every other release."""
         state = self.audit.snapshot(audit_id)["state"]
         # A broker-only release follows an install that is already live: holding it would leave the untested broker
         # running and the queue waiting on it. Its pre-build audit ran before the install (_audit_install_gate).
@@ -19197,7 +19211,7 @@ class Broker:
         local = self._audit_operator_item(audit_id) is not None
         if not skip and state == "awaiting_user" and self.audit.bind_inputs(audit_id, inputs, local=local):
             # The draft changed since the question: bind_inputs closed it, and an auditor judges the new version.
-            self._audit_enqueue_launch(audit_id, "prebuild", changed_paths)
+            self._audit_enqueue_launch(audit_id, "prebuild", changed_paths, waits_build=operation == "build_deploy")
             return
         if state == "intent_frozen":
             self.audit.start_build(audit_id, inputs)
@@ -19216,13 +19230,54 @@ class Broker:
             if self.audit.snapshot(audit_id)["state"] != "prebuild_passed":
                 self.audit.skip_stage(audit_id, "pre")
         else:
-            self._audit_enqueue_launch(audit_id, "prebuild", changed_paths)
+            self._audit_enqueue_launch(audit_id, "prebuild", changed_paths, waits_build=operation == "build_deploy")
+
+    def _audit_start_waiting(self, job):
+        """Start the auditor that waited for this release to compile and pass its tests. Never fails the release: the
+        gate before deployment starts one that is still waiting."""
+        audit_id = job.get("audit_id")
+        if not audit_id:
+            return
+        try:
+            with self.lock:
+                if self.audit.waiting_for_build(audit_id) is None:
+                    return
+                later = self.audit.intent_record(audit_id).get("later_messages")
+                message = self._audit_message(audit_id, "prebuild", job.get("changed_paths") or [])[0] if later else None
+                launch = self.audit.start_waiting(audit_id, self._audit_timeout(), message)
+                job["audit_wait_until"] = max(job.get("audit_wait_until") or 0, launch["deadline_at"])
+                self._save(job)
+        except Exception as error:  # noqa: BLE001
+            broker_log("auditor not started after the build: " + type(error).__name__ + ": " + str(error)[:200])
+
+    def _audit_start_for_merge(self):
+        """Releases waiting together may share one build, which takes only passed ones: their auditors start now."""
+        settings = CONFIG["scheduler"]
+        if not settings.get("merge_queued_releases"):
+            return
+        together = [job for job in self.jobs.values() if job.get("status") == "queued" and scheduler_module.merge_eligible(
+            {**job, "audit_passed": True}, settings.get("merge_unchecked_max_members", 1))]
+        if len(together) > 1:
+            for job in together:
+                self._audit_start_waiting(job)
+
+    def _audit_end_stopped(self):
+        """End the auditor of each release that failed or was cancelled before the verdict: its chat stops (ended_chats)
+        and the task's next finish is judged anew."""
+        for audit_id, opened in self.audit.open_prebuild_launches():
+            jobs = [job for job in self.jobs.values() if job.get("audit_id") == audit_id]
+            if any(job.get("status") not in ("failed", "cancelled", "interrupted", "completed", "stale") for job in jobs):
+                continue
+            # An install's audit has no job, and one opened after the last job ended belongs to what comes next.
+            if any(job["status"] != "completed" and (job.get("finished_at") or 0) >= opened for job in jobs):
+                self.audit.end_prebuild(audit_id)
 
     def _audit_deploy_allowed(self, job, park=False):
         """Check the pre-build gate before a release changes anything live."""
         audit_id = job.get("audit_id")
         if not audit_id or not self._audit_config():
             return True
+        self._audit_start_waiting(job)
         self._audit_skip_unassigned(audit_id)
         gate = self._audit_gate(audit_id)
         if gate.get("decision") == "hold":
@@ -19400,6 +19455,9 @@ class Broker:
                               "harm": f["harm"], "text": f["text"] + " Required change: " + f["change"]}
                              for f in (self.audit.send_back(audit_id) or {"findings": []})["findings"]],
                 "finish_again": self._audit_finish_again(audit_id), "late_audit": snap["late_audit"],
+                # Its release ended before the verdict, which ended the auditor too (_audit_end_stopped).
+                "release_ended": item.get("audit_for") == "release" and snap["state"] == "building"
+                and not self._audit_live_job(audit_id),
                 "docs_follow_ups": self.audit.docs_follow_ups(audit_id)}
 
     def _extend_park(self, args, trusted, workspace):
@@ -19442,6 +19500,9 @@ class Broker:
         stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
         if stage and not self._audit_stages()["prebuild"]:  # only pre-build (and its disputes) run again
             raise ValueError("no auditor is assigned to that stage, so it cannot run again")
+        if item.get("audit_for") == "release" and not self._audit_live_job(snap["id"]):
+            raise ValueError("this task's release has ended, so there is nothing to audit now: reopen the task and finish "
+                             "again, and its auditor starts by itself")
         self._audit_enqueue_launch(snap["id"], self.audit.reopen_unanswered(snap["id"]))
 
     def _late_audit_handout(self, launches):
@@ -19499,7 +19560,8 @@ class Broker:
             return
         try:
             item = next((i for audit_id in self.audit.unanswered_audits() for i in list(self.work.values())
-                         if i.get("audit_id") == audit_id and i.get("status") != "abandoned"), None)
+                         if i.get("audit_id") == audit_id and i.get("status") != "abandoned"
+                         and (i.get("audit_for") != "release" or self._audit_live_job(audit_id))), None)
             if item is None:
                 self._audit_answered = False
             elif self.audit.open_launch_count() < audit_sibling().BLOCKING_AUDITORS:
@@ -19515,6 +19577,7 @@ class Broker:
             if set(args) - {"action"}:
                 raise ValueError("pending takes no arguments")
             try:
+                self._audit_end_stopped()
                 expired = self.audit.sweep_timeouts()
                 self._audit_run_unanswered()
                 # At most BLOCKING_AUDITORS blocking auditors run at once; register lookups ignore the limit.
@@ -19578,6 +19641,7 @@ class Broker:
             return {"launches": launches + report_launches, "expired": expired, "cards": cards, "feedback": feedback,
                     "verdicts": verdicts, "open_audits": open_audits, "closed_cards": closed_cards,
                     "running": self.audit.running_launches() + report_running,
+                    "ended_chats": self.audit.ended_chats(),
                     "builder_notes": self._audit_builder_notes(owners)}
         if action == "report_view":
             if set(args) - {"action", "since"} or not isinstance(args.get("since", 0), (int, float)):
@@ -22786,6 +22850,8 @@ class Broker:
                                 "summary": "Locked Rust tests passed in the tested image build"}
                         job["log"] = scrub(job["log"] + log, self.runner.secrets)
                         self._save(job)
+                    if role == "api":
+                        self._audit_start_waiting(job)
                 self.runner.check_space(MIN_DEPLOY_FREE)
                 if self.scheduler.mode=="enforce":
                     self._phase(job,"preparing_plugins")

@@ -2142,10 +2142,14 @@ ones while an auditor is assigned. They have no app chat, so `buildctl audit TAS
 
 ### When the audit runs
 
-`finish` starts the pre-build auditor (`_audit_begin`) for the fingerprint of the task's own change
+`finish` opens the pre-build audit (`_audit_begin`) for the fingerprint of the task's own change
 (`change_fingerprint`; other releases do not move it, and finishing a changed draft closes the questions about
-the old one), so it works
-while the release waits its turn. A live-asset release (`HOT_OPERATIONS`) stays queued until the
+the old one). The auditor of a release that compiles starts once it has compiled and its Rust tests passed
+(`_audit_start_waiting`), or while it waits with others that may share its build (`_audit_start_for_merge`). A release that fails or
+is cancelled before the verdict ends its auditor (`_audit_end_stopped`), and `audit TASK --wait` then ends with exit 2 and `release_ended`.
+A page or ability release starts its auditor at the finish. The app's `pending` poll also gets `ended_chats` (chats of auditors
+whose verdict no longer counts, listed for `STOP_CHAT_SECONDS`, for the app to stop) and, on a repeat audit's launch, `resume_session_id` and
+`resume_model`: the chat of the audit's previous auditor, left out when that one crashed, ran out of time or was another agent. A live-asset release (`HOT_OPERATIONS`) stays queued until the
 verdict (`_audit_queue_wait`) instead of waiting under the publication lock. A broker change is judged
 before its install goes live: `lifecycle.py trial` asks `buildctl.py audit TASK --install-gate`
 (`_audit_install_gate`) before anything stops or drains. While the audit is undecided the install waits outside the
@@ -2153,10 +2157,10 @@ install queue and the helper tries again; a revise or stop verdict refuses it wi
 too, and a busy broker is asked again. Only a broker that is down (no connection for a minute) lets it go on, with a
 line on the board, or no install could repair that broker. Reverts and `MANUAL_INSTALL=1` ask nothing. The
 `host_service_deploy` afterwards is never held, because its broker is already live. An auditor chat whose run ended without a verdict is reported
-by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`), within the 15 minutes that started at the finish; after
+by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`), within the 15 minutes that started with the auditor; after
 two retries, when the next would start too late, or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
 deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
-with its own retries, without answering that question; no longer once that stage went without a verdict more than
+with its own retries, without answering that question; not once the release has ended (finish again instead), and no longer once that stage went without a verdict more than
 `AUDIT_RERUNS` (2) times. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
 task only); the chat's Broker card has the button "Run the auditor again" for it. A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. The third send-back of one release asks the user ("Proceed anyway", "Fix it first",
 "Stop this change"); a question about a finding never answers itself. At most `BLOCKING_AUDITORS` (3)
@@ -4001,7 +4005,7 @@ they were made from, so the next page of a diff compares nothing again. A result
 fingerprint is still the same under the lock; a draft being written is tried once more after `TREE_SETTLE_SECONDS`, then
 read under the lock as before. A draft that cannot be read is answered with `unreadable` instead of `files` or `diff`.
 
-Auditor briefs (12-25, #563): a finish and a broker install's gate start the pre-build auditor under the lock
+Auditor briefs (12-25, #563): a finish and a broker install's gate write the pre-build auditor's brief under the lock
 (`_audit_enqueue_launch`). Its brief needs the changed files and the diff; each read the whole draft again. Both now come
 from one comparison, made from the draft as read before the lock (#474) while its fingerprint is unchanged.
 

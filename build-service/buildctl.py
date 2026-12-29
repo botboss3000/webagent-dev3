@@ -745,6 +745,8 @@ def audit_exit(view):
         return 0
     if view.get("finish_again"):
         return 5  # the audit no longer holds the release: finish again unchanged
+    if view.get("release_ended"):
+        return 2  # its build failed or was cancelled first: the next finish is audited
     if state == "stopped" or (state == "revising" and not any(
             row.get("status") in ("pending", "launched") for row in view.get("launches") or [])):
         return 1
@@ -1044,7 +1046,7 @@ def main():
     audit.add_argument("--install-gate", action="store_true", help="for the installer: start the audit of a broker "
                        "task's draft and print whether its install may go live")
     audit.add_argument("--wait", action="store_true", help="wait for the audit: exit 0 complete, 1 sent back or stopped, "
-                       "2 still undecided at the timeout, 3 a question for the user, 5 the audit "
+                       "2 still undecided at the timeout, or the release ended first (release_ended), 3 a question for the user, 5 the audit "
                        "no longer holds it: finish again unchanged")
     audit.add_argument("--timeout", type=int, default=3600, help="seconds --wait lasts")
     finish = commands.add_parser("finish")
