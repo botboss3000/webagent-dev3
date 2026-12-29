@@ -1,7 +1,8 @@
 //! Native Anthropic Messages transport for the Claude API provider.
 //! Anthropic's OpenAI-compatible route ignores effort and prompt caching, so calls use
-//! `/v1/messages`: adaptive thinking, `output_config.effort`, and cache breakpoints on the
-//! system prompt (covering tools before it) plus automatic caching of the growing history.
+//! `/v1/messages`: adaptive thinking, `output_config.effort`, and two cache breakpoints: on the
+//! system prompt (covering tools before it) and on the last block of the shared history before
+//! the per-step message, which is not saved between calls.
 use super::{
     required, response_failure, transport_failure, typed_failure, CallMeter, Frames, Provider,
 };
@@ -27,7 +28,23 @@ pub(super) fn messages_body(
 ) -> Result<Value> {
     let mut system = Vec::new();
     let mut turns: Vec<Value> = Vec::new();
-    for message in messages {
+    // The system/developer messages after the history are temporary per-step text that is never
+    // saved. A breakpoint on the newest block would miss on the next call, so the history marker
+    // goes on the last block before them.
+    let trail_start = messages
+        .iter()
+        .rposition(|m| !matches!(m["role"].as_str(), Some("system" | "developer")))
+        .map_or(0, |last_history| last_history + 1);
+    let mut history_blocks = None;
+    for (index, message) in messages.into_iter().enumerate() {
+        if index == trail_start {
+            history_blocks = Some(
+                turns
+                    .iter()
+                    .map(|t| t["content"].as_array().map_or(0, Vec::len))
+                    .sum::<usize>(),
+            );
+        }
         let role = message["role"].as_str().unwrap_or("");
         let (role, blocks) = match role {
             // Leading instructions become the cached system prompt; later system text stays in
@@ -71,11 +88,27 @@ pub(super) fn messages_body(
     if let Some(last) = system.last_mut() {
         last["cache_control"] = json!({"type":"ephemeral"});
     }
+    // Mark the last history block: the one before the trailing temporary messages, or the last
+    // block of the request when there is no trailing message.
+    let total = turns
+        .iter()
+        .map(|t| t["content"].as_array().map_or(0, Vec::len))
+        .sum::<usize>();
+    let mut remaining = history_blocks.map_or(total, |blocks| blocks.min(total));
+    if remaining > 0 {
+        for turn in &mut turns {
+            let content = turn["content"]
+                .as_array_mut()
+                .expect("turn content is an array");
+            if remaining <= content.len() {
+                content[remaining - 1]["cache_control"] = json!({"type":"ephemeral"});
+                break;
+            }
+            remaining -= content.len();
+        }
+    }
     let mut body = json!({"model":model,"max_tokens":cap.unwrap_or(DEFAULT_MAX_TOKENS),
-        "stream":true,"thinking":{"type":"adaptive"},"messages":turns,
-        // Automatic caching: the breakpoint follows the newest block, so each step reads the
-        // previous step's history from cache.
-        "cache_control":{"type":"ephemeral"}});
+        "stream":true,"thinking":{"type":"adaptive"},"messages":turns});
     if !system.is_empty() {
         body["system"] = json!(system);
     }
@@ -420,7 +453,7 @@ mod tests {
         ];
         let body = messages_body("claude-opus-5-5", messages, tools, None, Some("high")).unwrap();
         assert_eq!(body["system"][0]["cache_control"]["type"], "ephemeral");
-        assert_eq!(body["cache_control"]["type"], "ephemeral");
+        assert!(body.get("cache_control").is_none());
         assert_eq!(body["output_config"]["effort"], "high");
         assert_eq!(body["thinking"]["type"], "adaptive");
         assert_eq!(body["tools"][0]["input_schema"]["type"], "object");
@@ -432,6 +465,75 @@ mod tests {
         assert_eq!(results[0]["tool_use_id"], "c1");
         assert_eq!(results[1]["tool_use_id"], "c2");
         assert_eq!(results[2]["text"], "later");
+        // The marker sits on the last history block, before the temporary trailing message.
+        assert_eq!(results[1]["cache_control"]["type"], "ephemeral");
+        assert!(results[2].get("cache_control").is_none());
+    }
+
+    fn flat_blocks(body: &Value) -> Vec<Value> {
+        body["messages"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|turn| turn["content"].as_array().unwrap().iter().cloned())
+            .collect()
+    }
+
+    #[test]
+    fn consecutive_steps_mark_the_same_shared_block() {
+        let history = vec![
+            json!({"role":"system","content":"rules"}),
+            json!({"role":"user","content":"go"}),
+            json!({"role":"assistant","content":"looking","tool_calls":[
+                {"id":"c1","type":"function","function":{"name":"read","arguments":"{}"}}]}),
+            json!({"role":"tool","tool_call_id":"c1","content":"one"}),
+        ];
+        let step = |note: &str| {
+            let mut messages = history.clone();
+            messages.push(json!({"role":"system","content":note}));
+            messages_body("claude-opus-5-5", messages, vec![], None, None).unwrap()
+        };
+        let first = step("step one");
+        let second = step("step two");
+        let marked = |body: &Value| -> Vec<(usize, Value)> {
+            flat_blocks(body)
+                .into_iter()
+                .enumerate()
+                .filter(|(_, block)| block.get("cache_control").is_some())
+                .collect()
+        };
+        let first_marks = marked(&first);
+        let second_marks = marked(&second);
+        assert_eq!(first_marks.len(), 1);
+        assert_eq!(first_marks, second_marks);
+        let first_blocks = flat_blocks(&first);
+        let second_blocks = flat_blocks(&second);
+        let temp_first = first_blocks.last().unwrap();
+        assert_eq!(temp_first["text"], "step one");
+        assert!(temp_first.get("cache_control").is_none());
+        let temp_second = second_blocks.last().unwrap();
+        assert_eq!(temp_second["text"], "step two");
+        assert!(temp_second.get("cache_control").is_none());
+    }
+
+    #[test]
+    fn request_without_trailing_message_marks_the_last_block() {
+        let messages = vec![
+            json!({"role":"system","content":"rules"}),
+            json!({"role":"user","content":"go"}),
+            json!({"role":"assistant","content":"done"}),
+        ];
+        let body = messages_body("claude-opus-5-5", messages, vec![], None, None).unwrap();
+        assert!(body.get("cache_control").is_none());
+        let blocks = flat_blocks(&body);
+        let last = blocks.last().unwrap();
+        assert_eq!(last["text"], "done");
+        assert_eq!(last["cache_control"]["type"], "ephemeral");
+        let marks = blocks
+            .iter()
+            .filter(|b| b.get("cache_control").is_some())
+            .count();
+        assert_eq!(marks, 1);
     }
 
     #[test]

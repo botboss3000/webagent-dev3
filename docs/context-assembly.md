@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/context/src/assembly.rs, crates/modules/engine/src/runtime/local_time.rs, crates/context-assembly/**, crates/modules/engine/src/runtime/call_context.rs
+covers: crates/modules/context/src/assembly.rs, crates/modules/engine/src/runtime/local_time.rs, crates/context-assembly/**, crates/modules/engine/src/runtime/call_context.rs, crates/modules/models/src/transport/anthropic.rs
 summary: What goes into each model call: placement, per-step guidance (with the requester's local time), task list in context, provider projection, dedup
 ---
 
@@ -202,6 +202,9 @@ endpoints send chat completions with them as leading system messages.
 
 - The per-step guidance message, with the step line, is appended after the history in the
   profile's instruction role for that call only, so the cached prefix ends just before it.
+  The Claude API profile merges that message into the last user turn, but puts its explicit
+  cache breakpoint on the last history block before it, so its cached prefix also ends just
+  before the per-step message.
 - Agent writes and user-edit rows are ordinary function call and output items, so they
   extend the cached prefix like any tool exchange.
 - The snapshot changes the instructions only at a rewind, merge or major reorder, which

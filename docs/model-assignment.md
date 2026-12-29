@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/models/src/selection.rs, crates/modules/models/src/catalog_switch.rs, crates/modules/models/src/levels.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/models/src/health.rs, crates/modules/engine/src/runtime/models.rs
+covers: crates/modules/models/src/selection.rs, crates/modules/models/src/catalog_switch.rs, crates/modules/models/src/levels.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/models/src/health.rs, crates/modules/models/src/transport/anthropic.rs, crates/modules/engine/src/runtime/models.rs
 summary: Which model serves each kind of call, backups, pinning, Claude API wire format
 ---
 
@@ -377,10 +377,11 @@ The Claude API provider (`anthropic_api`) calls Anthropic's native Messages endp
 (`models/src/transport/anthropic.rs`), not its OpenAI-compatible route, which ignores effort
 and caching. Each call sends adaptive thinking, the chosen effort as `output_config.effort`
 (levels from `config/models/providers/anthropic_api.json`, default `medium`), a cache
-breakpoint on the system prompt (caching the tool list and instructions) and automatic
-caching of the history, so each step reads the previous one's prefix from cache. Cache reads
-and writes are reported as `cached_tokens` / `cache_write_tokens`. Thinking blocks are not
-replayed into later calls.
+breakpoint on the system prompt (caching the tool list and instructions), and an explicit
+breakpoint on the last block of the shared history, just before the per-step message that
+is not saved between calls, so each step reads the previous one's prefix from cache. Cache
+reads and writes are reported as `cached_tokens` / `cache_write_tokens`. Thinking blocks are
+not replayed into later calls.
 
 ## Where the code is
 
