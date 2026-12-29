@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/models/src/selection.rs, crates/modules/models/src/catalog_switch.rs, crates/modules/models/src/levels.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/engine/src/runtime/models.rs
+covers: crates/modules/models/src/selection.rs, crates/modules/models/src/catalog_switch.rs, crates/modules/models/src/levels.rs, crates/modules/models/src/agent_rosters.rs, crates/modules/models/src/backup_policy.rs, crates/modules/models/src/health.rs, crates/modules/engine/src/runtime/models.rs
 summary: Which model serves each kind of call, backups, pinning, Claude API wire format
 ---
 
@@ -204,8 +204,14 @@ retried. Session naming does the same on its own pinned plan; only blank titles 
   account's live tier when pinned ("BYO model outside tier").
 - Bridge entries carry `bridge_clients` and `bridge_route`; running a bridge outside its
   sandbox is limited to the link owner's own chat (`owner_chat`).
-- `pin_model_plan` (`models/src/runtime.rs`) restores platform pins, checks the role's
-  capability and tier, and pins the backup policy into the plan. A backup platform entry
+- `pin_model_plan` (`models/src/runtime.rs`) is the shared picker: it first drops every
+  candidate whose model is inactive in the shared health record ([model-health.md](model-health.md)),
+  keeping the ladder order; when every candidate is inactive the ladder stays as resolved so
+  the run takes the normal retry and Resume path. Then it restores platform pins, checks the
+  role's capability and tier, and pins the backup policy into the plan. Every caller of a new
+  model call uses it (chat, compaction, run status, message review, Scout, the critical guard,
+  media lanes, session naming), so an inactive model is skipped everywhere. A run already on
+  a backup keeps its pinned plan until it ends. A backup platform entry
   that no longer pins (removed from the published catalog, or its transport or capability
   changed) is dropped from the plan, as selection drops unusable aliases; only a primary
   that no longer pins fails, with `Model "<name>" is no longer available in the Model

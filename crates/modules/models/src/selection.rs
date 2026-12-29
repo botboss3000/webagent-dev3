@@ -604,6 +604,18 @@ impl<C: crate::storage::RuntimeStorage> crate::storage::Repository<'_, C> {
             .checked_add(1)
             .ok_or_else(|| anyhow::anyhow!("Model catalog revision exhausted"))?;
         self.commit_partition(locked, &saved).await?;
+        // A deleted, revoked, re-keyed or re-routed connection clears its models' health.
+        for (id, old) in &previous.connections {
+            let reset = saved.connections.get(id).is_none_or(|new| {
+                new.revoked != old.revoked
+                    || new.credential_ref != old.credential_ref
+                    || new.transport != old.transport
+                    || new.owner_id != old.owner_id
+            });
+            if reset {
+                self.clear_connection_health(id).await?;
+            }
+        }
         Ok(saved)
     }
 

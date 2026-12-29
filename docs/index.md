@@ -50,6 +50,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [V3 session manager — incoming-message gate](manager.md) | Incoming-message review - who is reviewed, states, what a refused message gives back, scheduler, the owner's list of refused messages | spec |
 | [Message policy: sending, stopping, undoing and forking](message-policy.md) | How a tool or chat message is sent, stopped, undone or forked | living |
 | [Model assignment](model-assignment.md) | Which model serves each kind of call, backups, pinning, Claude API wire format | living |
+| [Model health](model-health.md) | Shared model health records, inactive model skipping, failure rules and the probe schedule | living |
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time, one record per Model catalog call | living |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |

@@ -267,6 +267,45 @@ fn unavailable_reason(failure: Option<&provider::ProviderFailure>) -> &'static s
     }
 }
 
+/// The health target and reason of a failed model call, or `None` when the failure must not
+/// mark the model: a billing or catalog refusal, a database error, a malformed request or
+/// policy refusal, a cancelled call, or a reply that already started. A temporary error marks
+/// only after its same-model retries are used up.
+pub fn model_health_failure(
+    run: &Value,
+    error: &anyhow::Error,
+    role: Option<model_selection::ModelRole>,
+) -> Option<(String, webagent_models::health::HealthReason)> {
+    use webagent_models::health::{candidate_target, failure_health_reason};
+    if CatalogBlocked::in_error(error).is_some() {
+        return None;
+    }
+    let failure = error.downcast_ref::<provider::ProviderFailure>()?;
+    let (plan_value, state_value) = match role {
+        Some(role) => {
+            let (plan_field, state_field) = role_fields(role).ok()?;
+            (
+                run.get(plan_field).filter(|v| !v.is_null())?.clone(),
+                run.get(state_field).cloned().unwrap_or(Value::Null),
+            )
+        }
+        None => (
+            run.get("selection_plan").filter(|v| !v.is_null())?.clone(),
+            run.get("failover_state").cloned().unwrap_or(Value::Null),
+        ),
+    };
+    let plan: SelectionPlan = serde_json::from_value(plan_value).ok()?;
+    let state: model_selection::FailoverState =
+        serde_json::from_value(state_value).unwrap_or_default();
+    if failure.response_started || state.response_started || run["uncertain"] == true {
+        return None;
+    }
+    let policy = plan.policy();
+    let reason = failure_health_reason(failure.kind, state.retries >= policy.same_model_retries)?;
+    let candidate = plan.candidates.get(state.candidate_index)?;
+    Some((candidate_target(candidate), reason))
+}
+
 pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     use model_selection::{FailoverState, FailureKind, NextAction};
     // Not the model's failure. Whether the call had been sent is unknown here, so no retry.
@@ -1158,13 +1197,13 @@ pub fn validate_system_summary_input(
     Ok(())
 }
 impl<
-        S: ScopedStorage,
+        S: ScopedStorage + super::models::ModelRecords,
         C: config::SchemaCatalog,
         B: Send + Sync,
         A: Send + Sync,
         H: ChatAuthority<S>,
-        M: Send + Sync,
-        X: ModelDiagnostics<S>,
+        M: ModuleBindings<S> + Send + Sync,
+        X: ModelDiagnostics<S> + AgentPolicy<S>,
     > Runtime<S, C, B, A, H, M, X>
 {
     /// Record a failed model call: on the chat's own plan (`role` `None`) or on a pinned
@@ -1176,8 +1215,16 @@ impl<
         error: &anyhow::Error,
         role: Option<model_selection::ModelRole>,
     ) -> Result<()> {
+        // Classified before the failure updates the run's retry and backup cursor.
+        let health = model_health_failure(run, error, role);
         trusted_model_failure(&self.native, self.store.records(), run, error, role)?;
-        self.hold_for_balance(run, error).await
+        self.hold_for_balance(run, error).await?;
+        if let Some((target, reason)) = health {
+            if let Err(error) = self.models().record_model_failure(&target, reason).await {
+                tracing::warn!(%error, "Model health record was not saved");
+            }
+        }
+        Ok(())
     }
 
     /// Lists `run` among the runs that wait for balance when `error` made it one. Called before
@@ -1188,7 +1235,13 @@ impl<
         };
         let store = self.store.records();
         let account = crate::ports::Records::current_user_id(store);
-        crate::balance_wait::hold(store.application_pool(), account, run, blocked).await
+        crate::balance_wait::hold(
+            ScopedStorage::application_pool(store),
+            account,
+            run,
+            blocked,
+        )
+        .await
     }
 }
 

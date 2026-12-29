@@ -112,6 +112,17 @@ impl<'a, S: ModelRecords, M: ModuleAuthority, Q: SessionAuthority> ModelServices
     pub async fn tokens_at(&self, owner: &str, reference: &str) -> Result<Value> {
         self.models_runtime().tokens_at(owner, reference).await
     }
+    /// Record that one model target failed, in the shared health record.
+    pub async fn record_model_failure(
+        &self,
+        target: &str,
+        reason: webagent_models::health::HealthReason,
+    ) -> Result<()> {
+        self.repository()
+            .record_model_failure(target, reason, crate::now())
+            .await
+            .map(|_| ())
+    }
 }
 
 /// Short-lived adapters bind each existing authority call to the Runtime's current Store scope.

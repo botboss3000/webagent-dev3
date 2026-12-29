@@ -344,7 +344,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         let refusal = |candidate: &model_selection::Candidate| {
             CatalogBlocked::of_candidate(&access, candidate)
         };
-        let candidates = std::mem::take(&mut plan.candidates);
+        let inactive = self.store.inactive_model_targets().await?;
+        let mut candidates = std::mem::take(&mut plan.candidates);
+        crate::health::retain_active_candidates(&mut candidates, &inactive);
         let blocked = CatalogBlocked::of(&access).or_else(|| candidates.iter().find_map(refusal));
         let refused = candidates.first().and_then(refusal).is_some();
         let mut kept = Vec::with_capacity(candidates.len());
@@ -367,7 +369,9 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         }
         let stand_ins = std::mem::take(&mut plan.stand_ins);
         if let Some(blocked) = blocked.filter(|_| kept.is_empty()) {
-            for candidate in stand_ins.into_iter().filter(|c| refusal(c).is_none()) {
+            for candidate in stand_ins.into_iter().filter(|c| {
+                refusal(c).is_none() && !inactive.contains(&crate::health::candidate_target(c))
+            }) {
                 if !self.credential_saved(&candidate).await? {
                     continue;
                 }

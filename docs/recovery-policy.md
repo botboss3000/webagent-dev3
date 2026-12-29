@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/engine/src/runtime/recovery.rs, crates/modules/engine/src/runtime/failure.rs, crates/modules/engine/src/runtime/resume.rs
+covers: crates/modules/engine/src/runtime/recovery.rs, crates/modules/engine/src/runtime/failure.rs, crates/modules/engine/src/runtime/resume.rs, crates/modules/models/src/health.rs
 summary: Failure classes, retries, run limits by agent level and owner's plan, bridge route model detection and timers, and a build finish that got no broker reply
 ---
 
@@ -62,6 +62,16 @@ model's route is connected.
 
 A call is never retried or switched once part of its reply has arrived, or while an earlier tool
 call's outcome is uncertain: the run fails instead, so nothing is done twice.
+
+**Inactive models are skipped by new runs.** A provider failure records the model target
+(connection plus upstream model, or the shared catalog model) as inactive in the shared health
+record ([model-health.md](model-health.md)): quota used up, key rejected and model not found at
+once, a temporary error only after its same-model retries are used up. Malformed requests,
+policy refusals, context limits, cancels, billing or catalog refusals, and replies that already
+started never mark a model. New runs and other callers skip inactive models through the shared
+picker (`pin_model_plan`); a run already on a backup stays there until it ends. When every model
+of the ladder is inactive, the existing wait above still applies (one automatic resume after
+180 s, then stop with Resume); probes later do not wake it early.
 
 Each retry row also names the failed attempt: the model, provider and bridge route, the failure
 class, which model call of the turn it was (`call`) and how long it ran (`elapsed_seconds`, from the

@@ -236,6 +236,26 @@ impl<
                 };
                 let typed = error.downcast_ref::<ProviderFailure>();
                 let kind = typed.map_or(FailureKind::Protocol, |typed| typed.kind);
+                // A provider failure of this call marks its model inactive; a billing refusal,
+                // malformed request or cut-off reply never does.
+                if CatalogBlocked::in_error(&error).is_none()
+                    && !typed.is_some_and(|failure| failure.response_started)
+                    && !state.response_started
+                {
+                    if let Some(reason) = webagent_models::health::failure_health_reason(
+                        kind,
+                        state.retries >= policy.same_model_retries,
+                    ) {
+                        if let Some(candidate) = plan.candidates.get(state.candidate_index) {
+                            let target = webagent_models::health::candidate_target(candidate);
+                            if let Err(error) =
+                                self.models().record_model_failure(&target, reason).await
+                            {
+                                tracing::warn!(%error, "Model health record was not saved");
+                            }
+                        }
+                    }
+                }
                 // The answer is private text with no effects, so a cut-off call may be retried.
                 match state.failed(&plan, kind, &policy) {
                     NextAction::Retry => {
