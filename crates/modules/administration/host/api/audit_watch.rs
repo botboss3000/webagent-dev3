@@ -114,6 +114,13 @@ async fn tick(
     let launches = page["launches"].as_array().cloned().unwrap_or_default();
     refused.retain(|id, _| launches.iter().any(|launch| launch["id"] == id.as_str()));
     stuck.retain(|id, _| launches.iter().any(|launch| launch["id"] == id.as_str()));
+    // Before new launches, so a repeat audit finds its chat quiet. An older broker sends no list.
+    for sid in page["ended_chats"].as_array().into_iter().flatten() {
+        if let Err(error) = stop_auditor(&caller, sid.as_str().unwrap_or_default()).await {
+            // The broker lists an ended chat for 15 minutes; the next poll stops it again.
+            tracing::warn!(%error, "Build auditor not stopped");
+        }
+    }
     for launch in launches {
         if let Err(error) = start_launch(&caller, &launch, refused, stuck).await {
             // The launch stays pending; the next poll retries it (session and message
@@ -1090,21 +1097,86 @@ fn auditor_chat_title(role: &str, task_id: &str, audit_id: &str) -> String {
     }
 }
 
-/// Opens one launch's auditor chat, puts it in the launch's mode, then sends the broker's
-/// message. Session, mode and message are each idempotent, so a retry repeats none of them.
-async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStarted> {
+/// Stops an auditor whose release ended or changed, so it does not go on for nothing; a chat
+/// with nothing running is left alone. No "stopped by the user" note is kept: the same chat may
+/// judge the next version.
+pub(crate) async fn stop_auditor(app: &App, sid: &str) -> anyhow::Result<()> {
+    if !session_id(sid) {
+        anyhow::bail!("Ended auditor chat has no valid id");
+    }
+    if app.store.active_runs_for(sid).await?.is_empty() {
+        return Ok(());
+    }
+    crate::api::session_stop::stop_for_undo(app, sid, "audit-ended")
+        .await
+        .map_err(|error| anyhow::anyhow!(error.1))?;
+    Ok(())
+}
+
+/// What a repeat audit's message starts with in the chat that judged the earlier version.
+const NEW_VERSION: &str = "[A new version of the change you audited in this chat. What you read \
+    of its changed files before may be out of date: judge this version, and read again what you \
+    rely on.]\n\n";
+
+/// Whether one of a chat's unfinished runs started before `launch` was made.
+fn older_run(runs: &[Value], launch: &Value) -> bool {
+    let made = launch["created_at"].as_f64().unwrap_or_default();
+    runs.iter()
+        .any(|run| run["created_at"].as_f64().is_some_and(|at| at < made))
+}
+
+/// Whether a repeat audit may go on in its earlier chat: the auditor's model is still `model`.
+fn same_model(launch: &Value, model: &str) -> bool {
+    launch["resume_model"].as_str() == Some(model)
+}
+
+/// The chat of this audit's previous auditor when a repeat audit can go on in it, or `None` for
+/// a new chat: the broker names none, the chat is gone, or the auditor's model changed since.
+pub(crate) async fn resumable_chat(app: &App, launch: &Value) -> anyhow::Result<Option<String>> {
+    let Some(sid) = launch["resume_session_id"]
+        .as_str()
+        .filter(|sid| session_id(sid))
+    else {
+        return Ok(None);
+    };
+    if app
+        .store
+        .get(&webagent_host_core::key("session", sid))
+        .await?
+        .is_none()
+    {
+        return Ok(None);
+    }
+    let agent = launch["agent_id"].as_str().unwrap_or_default();
+    let model = auditor_model(app, agent, Some(sid)).await?;
+    Ok(same_model(launch, &model).then(|| sid.to_owned()))
+}
+
+/// The broker's message for a launch, marked as a new version in a chat that judged an earlier one.
+fn opening(launch: &Value, resumed: bool) -> String {
+    let text = launch["message"].as_str().unwrap_or_default();
+    format!("{}{text}", if resumed { NEW_VERSION } else { "" })
+}
+
+fn unusable(launch: &Value, error: &str) -> String {
+    let agent = launch["agent_id"].as_str().unwrap_or_default();
+    format!("the auditor agent {agent} cannot be used: {error}")
+}
+
+/// Creates a launch's own chat; a retry finds the same one.
+async fn create_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStarted> {
     let id = launch["id"].as_str().unwrap_or_default();
-    let role = launch["role"].as_str().unwrap_or("auditor");
     let audit_id = launch["audit_id"].as_str().unwrap_or_default();
-    let task_id = launch["task_id"].as_str().unwrap_or_default();
-    let agent_id = launch["agent_id"].as_str().unwrap_or_default();
-    let unusable = |error: &str| format!("the auditor agent {agent_id} cannot be used: {error}");
     let created = crate::api::chat_sessions::create_session(
         State(app.clone()),
         Json(json!({
             "client_request_id": format!("audit-launch-{id}"),
-            "title": auditor_chat_title(role, task_id, audit_id),
-            "agent_id": agent_id,
+            "title": auditor_chat_title(
+                launch["role"].as_str().unwrap_or("auditor"),
+                launch["task_id"].as_str().unwrap_or_default(),
+                audit_id,
+            ),
+            "agent_id": launch["agent_id"].as_str().unwrap_or_default(),
             "audit_builder_session_id": launch["builder_session_id"],
             "audit_id": audit_id,
         })),
@@ -1112,7 +1184,7 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
     .await
     .map_err(|error| {
         if setting_fault(error.0) {
-            NotStarted::Refused(unusable(&error.1))
+            NotStarted::Refused(unusable(launch, &error.1))
         } else {
             NotStarted::Later {
                 error: anyhow::anyhow!(error.1),
@@ -1121,14 +1193,46 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
             }
         }
     })?;
-    let sid = created.0["id"]
+    created.0["id"]
         .as_str()
+        .map(str::to_owned)
         .ok_or_else(|| NotStarted::Later {
             error: anyhow::anyhow!("Auditor session creation returned no id"),
             step: "creating the chat",
             status: None,
-        })?
-        .to_owned();
+        })
+}
+
+/// Opens one launch's auditor chat, or goes on in the chat of its previous auditor
+/// (`resumable_chat`), puts it in the launch's mode, then sends the broker's message. Session,
+/// mode and message are each idempotent, so a retry repeats none of them.
+async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStarted> {
+    let id = launch["id"].as_str().unwrap_or_default();
+    let later = |step: &'static str| {
+        move |error: anyhow::Error| NotStarted::Later {
+            error,
+            step,
+            status: None,
+        }
+    };
+    let earlier = resumable_chat(app, launch)
+        .await
+        .map_err(later("reading the earlier chat"))?;
+    if let Some(sid) = &earlier {
+        let runs = app.store.active_runs_for(sid).await;
+        // A message to a running chat would wait behind the old version's audit. A run this
+        // launch already started (its acknowledgement failed) goes on.
+        if older_run(&runs.map_err(later("reading the earlier chat"))?, launch) {
+            stop_auditor(app, sid)
+                .await
+                .map_err(later("stopping the earlier audit"))?;
+        }
+    }
+    let resumed = earlier.is_some();
+    let sid = match earlier {
+        Some(sid) => sid,
+        None => create_auditor_chat(app, launch).await?,
+    };
     if let Some(mode) = launch["mode"].as_str() {
         enter_mode(app, &sid, mode)
             .await
@@ -1137,7 +1241,7 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
                     NotStarted::Fault(format!("the auditor agent has no mode {mode}"))
                 }
                 StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
-                    NotStarted::Fault(unusable(&error.1))
+                    NotStarted::Fault(unusable(launch, &error.1))
                 }
                 status => NotStarted::Later {
                     error: anyhow::anyhow!(error.1),
@@ -1150,7 +1254,7 @@ async fn open_auditor_chat(app: &App, launch: &Value) -> Result<String, NotStart
         app.clone(),
         sid.clone(),
         json!({
-            "text": launch["message"].as_str().unwrap_or_default(),
+            "text": opening(launch, resumed),
             "client_message_id": format!("audit-message-{id}"),
         }),
     )
@@ -1370,9 +1474,24 @@ mod owner_tests {
 mod tests {
     use super::{
         auditor_chat_title, auditor_message, auditor_session, card_spec, component_id,
-        later_messages_request, launch_rows, model_family, model_outage, session_id,
+        later_messages_request, launch_rows, model_family, model_outage, older_run, opening,
+        same_model, session_id, NEW_VERSION,
     };
     use serde_json::{json, Value};
+
+    #[test]
+    fn a_repeat_audit_goes_on_in_its_chat_only_with_the_same_model() {
+        let launch = json!({"message": "Judge", "resume_model": "m-1", "created_at": 100.5});
+        assert!(same_model(&launch, "m-1"));
+        assert!(!same_model(&launch, "m-2"));
+        assert!(!same_model(&json!({}), "m-1"));
+        assert_eq!(opening(&launch, false), "Judge");
+        assert_eq!(opening(&launch, true), format!("{NEW_VERSION}Judge"));
+        // The earlier version's run is stopped; the one this launch started is not.
+        assert!(older_run(&[json!({"created_at": 40})], &launch));
+        assert!(!older_run(&[json!({"created_at": 103})], &launch));
+        assert!(!older_run(&[], &launch));
+    }
 
     #[test]
     fn an_auditor_chat_is_titled_by_its_task_and_role() {

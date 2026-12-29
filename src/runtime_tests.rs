@@ -9,6 +9,8 @@ use tower::ServiceExt;
 // Tests live in the file of the module that owns the behaviour; add new tests there (or in the
 // owning module crate), never back in this file. fixtures_tests.rs holds the shared helpers
 // (the `_tests.rs` name keeps it out of the route-registration guard, like every test file).
+#[cfg(all(unix, feature = "administrator"))]
+mod auditor_stop_tests;
 mod fixtures_tests;
 #[allow(unused_imports)]
 pub(crate) use fixtures_tests::{
