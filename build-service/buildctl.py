@@ -1218,6 +1218,16 @@ def main():
     waive.add_argument("task_id")
     waive.add_argument("--test",action="append",default=[],metavar="FILE::NAME",help="exact failing test to let through; it still runs")
     waive.add_argument("--reason",help="10-300 characters, required with --test")
+    lessons=commands.add_parser("lessons",help="Look up build lessons for paths, tests or an error line; flag a wrong hint; or collect suggested candidates (docs/build-lessons.md)")
+    lessons.add_argument("--paths",nargs="+",metavar="PATH",help="changed or about-to-change paths (space or comma separated)")
+    lessons.add_argument("--tests",nargs="+",metavar="NAME",help="failing test names")
+    lessons.add_argument("--error",default="",help="error line text")
+    lessons.add_argument("--moment",choices=("edit","failure"),help="edit for paths only; failure matches test and error text")
+    lessons.add_argument("--flag",metavar="LESSON_ID",help="report a shown hint as wrong or misleading")
+    lessons.add_argument("--task",metavar="TASK",help="the task that saw the hint (with --flag; optional when --proof names a job)")
+    lessons.add_argument("--reason",default="",help="why the hint is wrong (10-500 characters, with --flag)")
+    lessons.add_argument("--proof",default="",help="a job id (job:ID), a file and line (file:path:line) or error text (error:text)")
+    lessons.add_argument("--collect",action="store_true",help="operator: scan failed jobs and audit findings for suggested candidates")
     args = parser.parse_args()
     if args.command == "decide":
         if args.accept_ui_failure:
@@ -1228,6 +1238,20 @@ def main():
         if not args.sync_decision or not args.sync_digest or args.reason:
             parser.error("decide takes a sync decision with --sync-digest (or --accept-ui-failure); "
                          "to cancel a paused job use: buildctl cancel <job-id>")
+    if args.command=="lessons":
+        if args.collect:
+            print(json.dumps(call("build_work",{"action":"lesson_admin","op":"collect"}),sort_keys=True));return 0
+        if args.flag:
+            if not args.reason or not args.proof:parser.error("--flag needs --reason and --proof")
+            request={"action":"lesson_flag","lesson_id":args.flag,"reason":args.reason,"proof":args.proof}
+            if args.task:request["task_id"]=args.task
+            print(json.dumps(call("build_work",request),sort_keys=True));return 0
+        request={"action":"lessons"}
+        if args.paths:request["paths"]=[p for item in args.paths for p in item.split(",") if p]
+        if args.tests:request["tests"]=[t for item in args.tests for t in item.split(",") if t]
+        if args.error:request["error"]=args.error
+        if args.moment:request["moment"]=args.moment
+        print(json.dumps(call("build_work",request),sort_keys=True));return 0
     if args.command=="successor":
         request={"action":"successor_task","task_id":args.task_id,"source_task_id":args.source,"transfer_claims":True,
                  "expected_inputs_sha256":args.expected,"request_id":args.request_id or "successor-"+uuid.uuid4().hex[:16]}

@@ -170,13 +170,8 @@ def _code_names(text):
     return paths, files, words
 
 
-def outdated_names(root, pages):
-    """{page: names in it that no source file has any more}, for the pages under root that exist."""
-    root, named = Path(root), {}
-    for page in sorted(pages):
-        if page.startswith(_ELSEWHERE) or not (root / page).is_file():
-            continue
-        named[page] = _code_names((root / page).read_text(encoding="utf-8", errors="replace"))
+def _missing_from(root, named):
+    """{page: names no source file has any more} for {page: (paths, files, words)}."""
     wanted = {word for _, _, words in named.values() for word in words.values()}
     if not any(any(item) for item in named.values()):
         return {}
@@ -201,3 +196,34 @@ def outdated_names(root, pages):
         if gone:
             found[page] = gone
     return found
+
+
+def outdated_names(root, pages):
+    """{page: names in it that no source file has any more}, for the pages under root that exist."""
+    root, named = Path(root), {}
+    for page in sorted(pages):
+        if page.startswith(_ELSEWHERE) or not (root / page).is_file():
+            continue
+        named[page] = _code_names((root / page).read_text(encoding="utf-8", errors="replace"))
+    return _missing_from(root, named)
+
+
+_LESSON_FILE = re.compile(r"(?<![\w./-])((?:[A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\.(?:rs|py|js|mjs|cjs|json|toml|md|css|html|sh))")
+_LESSON_PATH = re.compile(r"(?<![\w./-])((?:abilities|brand|build-service|config|crates|docs|plugins|src|tests|tools|web|ui)/[A-Za-z0-9_./*-]+)")
+
+
+def missing_names(root, text, tests=()):
+    """Names in a lesson hint and its tests that no source file has any more (same rules as pages)."""
+    root = Path(root)
+    body = str(text or "")
+    tokens = []
+    for match in _LESSON_FILE.finditer(body):
+        tokens.append(match.group(1))
+    for match in _LESSON_PATH.finditer(body):
+        tokens.append(match.group(1))
+    for test in tests or ():
+        if isinstance(test, str) and test.strip():
+            tokens.append(test.strip().rsplit("::", 1)[-1])
+    extra = " ".join("`" + token.strip("`") + "`" for token in dict.fromkeys(tokens) if token)
+    named = {"lesson": _code_names(body + ("\n\n" + extra if extra else ""))}
+    return _missing_from(root, named).get("lesson", [])

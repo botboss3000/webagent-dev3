@@ -3861,7 +3861,7 @@ def session_link(record, session_name=""):
 
 def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_paths=(), evidence=None, note="",
                     other_requests=(), request_source="finish", later_messages=(), earlier=None, guides=(), docs=None,
-                    decisions=(), settled=(), late=None, session_name=""):
+                    decisions=(), settled=(), late=None, session_name="", lessons=()):
     """The opening message for an auditor session: the role's instructions (none for a role whose agent has a mode),
     intent, change and evidence, then the raw request."""
     spec = auditor_spec(role)
@@ -3944,6 +3944,13 @@ def auditor_message(role, audit_snapshot, raw_messages, criteria, *, changed_pat
     lines.extend("- " + path for path in paths)
     if not paths:
         lines.append("- (none reported)")
+    if lessons:
+        lines.extend(["", "## Known mistakes in these files",
+                      "Hints from earlier failures in these files. Check for them; a lesson is not a request, "
+                      "so a missed one is a fault only with proven harm, as today."])
+        for item in list(lessons)[:5]:
+            if isinstance(item, dict) and item.get("id") and item.get("hint"):
+                lines.append("- [" + str(item["id"]) + "] " + str(item["hint"]))
     if guides:
         lines.extend(["", "## Guides for this change", "Read these with file_read before you judge; the change must follow them."])
         lines.extend("- " + guide for guide in guides)

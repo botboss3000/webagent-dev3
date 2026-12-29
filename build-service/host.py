@@ -60,6 +60,7 @@ _board_spec.loader.exec_module(_board_masking)
 scheduler_module.LOCAL_OPERATOR=CONFIG.get("scheduler",{}).get("local_operator",scheduler_module.LOCAL_OPERATOR)
 # Per-key identities named through operator_shell.py act with the same operator authority.
 scheduler_module.LOCAL_OPERATORS|=set(CONFIG.get("scheduler",{}).get("operators",[]))
+sibling=scheduler_module.sibling
 resource_module=scheduler_module.sibling("resources")
 executor_module=scheduler_module.sibling("executor")
 engine_components=scheduler_module.sibling("engine_components")
@@ -70,6 +71,7 @@ packaging_cache_module=scheduler_module.sibling("packaging_cache")
 image_reuse_module=scheduler_module.sibling("image_reuse")
 # Loaded on first use: the install that adds audit.py copies it a release later, so the broker starts without it.
 _audit_module = None
+_lessons_module = None
 
 
 def audit_sibling():
@@ -78,6 +80,41 @@ def audit_sibling():
     if _audit_module is None:
         _audit_module = scheduler_module.sibling("audit")
     return _audit_module
+
+
+def lessons_sibling():
+    """Load the build-lessons module on first use; the guarded load lets the first install start before lessons.py is copied, and a broker without it answers without hints."""
+    global _lessons_module
+    if _lessons_module is None:
+        try:
+            _lessons_module = sibling("lessons")
+        except FileNotFoundError:
+            raise RuntimeError("build-lessons module is not installed yet") from None
+    return _lessons_module
+
+def lessons_for_auditor(paths):
+    """Active edit lessons that match changed paths, for the auditor's message (max 5)."""
+    try:
+        module = lessons_sibling()
+        loaded = module.load(SOURCE / "config/system/build-lessons.json")
+        if not loaded.get("enabled"):
+            return []
+        rows = []
+        for lesson in loaded.get("lessons") or []:
+            if lesson.get("state") != "active" or "edit" not in (lesson.get("moments") or []):
+                continue
+            spec = -1
+            for pattern in lesson.get("paths") or []:
+                for path in paths or []:
+                    if module.path_matches(pattern, path):
+                        spec = max(spec, module._specificity(pattern))
+            if spec >= 0:
+                rows.append((-spec, lesson["id"], lesson))
+        rows.sort(key=lambda row: (row[0], row[1]))
+        return [{"id": row[2]["id"], "hint": row[2]["hint"]} for row in rows[:5]]
+    except Exception as error:  # noqa: BLE001 - a fault never fails an audit
+        broker_log("lessons for auditor failed: " + type(error).__name__)
+        return []
 
 
 # Where the api image carries the built boot launcher (Dockerfile; host_helper.py BOOT_LAUNCHER_IMAGE_PATH).
@@ -504,7 +541,8 @@ AGENT_FIELD_BYTES = 1500
 # broker_context wrapper: many mid-sized fields can add up past it (issue 320).
 AGENT_VIEW_BYTES = 6500
 AGENT_KEEP = ("summary", "status", "phase", "job_id", "task_id", "operation", "failing_tests", "failure_line",
-              "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note")
+              "failure_kind", "next_step", "next", "paused_decision", "queue", "queue_held_by", "progress_note",
+              "lessons", "lessons_note")
 DETAIL_PAGE = 25
 DETAIL_PAGE_BYTES = 4096
 # A build_work status detail=log call with focus also hands the engine's Scout step this much of
@@ -17046,7 +17084,7 @@ class Broker:
                         # 12-24: broker-only files whose changes rebuilt the app images. Left out on purpose:
                         # production.py (decides what is published to production) and deploy.py (runs at app start)
                         # keep the full release.
-                        "audit.py","workspace_executor.py","ui-test.Dockerfile"}
+                        "audit.py","lessons.py","workspace_executor.py","ui-test.Dockerfile"}
         allowed={"v3/tests/test_broker_events.py","v3/tests/test_build_supply_chain.py","v3/tests/test_operator_identities.py","v3/tests/test_host_helper.py","v3/tests/test_host_files.py","v3/tests/test_build_source_status.py","v3/tests/test_admin_workspace.py","v3/tests/test_ui_policy.py","v3/tests/test_scheduler_monitoring.py","v3/tests/test_scheduler_executor.py","v3/tests/test_buildctl_wait.py","v3/tests/test_build_cache_retention.py","v3/tests/test_scheduler_docker_retention.py","v3/tests/test_admin_build_install.py"}|{"v3/build-service/"+n for n in review_modules}|{"v3/tests/test_build_ui_publication.py","v3/tests/test_scheduler_memory_limits.py","v3/tests/test_scheduler_resources.py","v3/tests/test_scheduler_ram_packaging.py","v3/tests/test_scheduler_package_cache.py","v3/tests/test_scheduler_image_reuse.py","v3/tests/test_broker_shared_ui.py","v3/tests/test_broker_ui_override.py","v3/tests/test_scheduler_broker.py","v3/tests/test_build_cancel.py"}|{"v3/build-service/host.py","v3/build-service/ownership.py","v3/build-service/README.md",
                  "v3/tests/test_build_service.py","v3/tests/test_scheduler_ownership.py","v3/tests/test_admin_build.py","v3/tests/test_docs_index.py",
                  "v3/tests/test_context_component_builds.py","v3/tests/test_engine_components.py","v3/tests/test_build_lifecycle_entry.py",
@@ -18052,6 +18090,417 @@ class Broker:
         """Which stages have an auditor assigned, reread at each audit step so a change applies to the next release."""
         return audit_sibling().stage_switches(SOURCE / "config/system/build-audit.json")
 
+    # ---- Build lessons (build-service/lessons.py, docs/build-lessons.md) ----------------
+
+    def _lessons_path(self):
+        return SOURCE / "config/system/build-lessons.json"
+
+    def _lessons_store(self, timeout=5.0):
+        return lessons_sibling().Store(self.work_dir / "lessons.sqlite", timeout=timeout)
+
+    def _lessons_loaded(self):
+        return lessons_sibling().load(self._lessons_path())
+
+    def _lessons_helped(self, store, completed=None, jobs=None):
+        """lesson id -> distinct tasks that saw it and later had a completed job."""
+        try:
+            if completed is None:
+                completed = {}
+                for job in (jobs if jobs is not None else list(self.jobs.values())):
+                    if job.get("status") != "completed":
+                        continue
+                    task = job.get("task_id")
+                    if task:
+                        completed[task] = max(completed.get(task, 0), job.get("finished_at") or job.get("created_at") or 0)
+            first = {}
+            for row in store.shown_rows():
+                key = (row["lesson_id"], row["task_id"])
+                first[key] = min(first.get(key, row["at"]), row["at"])
+            helped = {}
+            for (lesson_id, task), at in first.items():
+                if completed.get(task, 0) >= at:
+                    helped[lesson_id] = helped.get(lesson_id, 0) + 1
+            return helped
+        except Exception:  # noqa: BLE001 - a view without the count is still useful
+            return {}
+
+    def _lessons_for_auditor(self, paths):
+        """Active edit lessons that match the changed paths, for the auditor's message (max 5)."""
+        return lessons_for_auditor(paths)
+
+    def _lessons_excluded_kinds(self):
+        try:
+            return lessons_sibling().EXCLUDED_FAILURE_KINDS
+        except Exception as exc:  # noqa: BLE001 - no module yet, no hints for any failure
+            broker_log("lessons module unavailable: " + type(exc).__name__)
+            return set()
+
+    def _lessons_hints(self, task_id, moment, paths=(), tests=(), error="", job_id=None):
+        """Match outside the lock under 200 ms and record which lessons this task saw."""
+        try:
+            module = lessons_sibling()
+        except Exception as exc:  # noqa: BLE001 - no module yet, or a load fault, never fails a reply
+            broker_log("lessons module unavailable: " + type(exc).__name__)
+            return None
+        try:
+            completed = {}
+            for job in list(self.jobs.values()):
+                if job.get("status") == "completed" and job.get("task_id"):
+                    completed[job["task_id"]] = max(completed.get(job["task_id"], 0),
+                                                       job.get("finished_at") or job.get("created_at") or 0)
+        except Exception:
+            completed = {}
+        box = {}
+
+        def work():
+            try:
+                store = module.Store(self.work_dir / "lessons.sqlite", timeout=0.2)
+                loaded = module.load(self._lessons_path())
+                if not loaded.get("enabled") or not loaded.get("lessons"):
+                    return None
+                helped = self._lessons_helped(store, completed)
+                flagged = store.open_flag_ids()
+                matched = module.match(loaded["lessons"], moment, paths, tests, error, helped=helped)
+                if task_id:
+                    already = store.shown_once(task_id, moment)
+                    matched = [lesson for lesson in matched
+                               if (lesson["id"], module.hint_digest(lesson["hint"])) not in already]
+                picked = module.select(matched, moment, flagged)
+                if not picked:
+                    return None
+                return [(entry, lesson) for entry, lesson in zip(picked, matched)]
+            except Exception as exc:  # noqa: BLE001 - a broken store or file means no hints
+                broker_log("lessons matching failed: " + type(exc).__name__ + ": " + str(exc)[:160])
+                return None
+
+        thread = threading.Thread(target=lambda: box.setdefault("out", work()), name="lessons-match", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            return None
+        thread.join(0.2)
+        if thread.is_alive():
+            broker_log("lessons matching took over 200 ms; reply has no hints")
+            return None
+        picked = box.get("out")
+        if not picked:
+            return None
+        if task_id:
+            try:
+                store = module.Store(self.work_dir / "lessons.sqlite", timeout=0.2)
+                for entry, lesson in picked:
+                    store.record_shown(entry["id"], module.hint_digest(lesson["hint"]), task_id, moment, job_id)
+            except Exception as exc:  # noqa: BLE001
+                broker_log("lessons show record failed: " + type(exc).__name__)
+                return None
+        return {"lessons": [entry for entry, _ in picked], "lessons_note": module.LESSONS_NOTE}
+
+    def lessons_lookup(self, args, trusted, workspace):
+        module = lessons_sibling()
+        allowed = {"action", "paths", "tests", "error", "moment", "broker_id", "task_id", "request_id"}
+        extra = set(args) - allowed
+        if extra:
+            raise ValueError("Unexpected lessons argument: " + ", ".join(sorted(map(str, extra))))
+        paths = args.get("paths") or []
+        tests = args.get("tests") or []
+        error = args.get("error") or ""
+        if "paths" in args and (not isinstance(paths, list) or len(paths) > 64
+                                or any(not isinstance(p, str) or len(p) > 240 for p in paths)):
+            raise ValueError("paths must be a list of at most 64 paths")
+        if "tests" in args and (not isinstance(tests, list) or len(tests) > 32
+                                or any(not isinstance(t, str) or len(t) > 300 for t in tests)):
+            raise ValueError("tests must be a list of at most 32 test names")
+        if not isinstance(error, str) or len(error) > 2000:
+            raise ValueError("error must be a text of at most 2000 characters")
+        if not paths and not tests and not error:
+            raise ValueError("Give paths, tests or an error line")
+        moment = args.get("moment") or ("failure" if (tests or error) else "edit")
+        if moment not in module.MOMENTS:
+            raise ValueError("moment must be edit or failure")
+        box = {}
+
+        def work():
+            try:
+                loaded = module.load(self._lessons_path())
+                if not loaded.get("enabled") or not loaded.get("lessons"):
+                    return []
+                matched = module.match(loaded["lessons"], moment, paths=paths, tests=tests, error=error)
+                if not matched:
+                    return []
+                try:
+                    flagged = module.Store(self.work_dir / "lessons.sqlite", timeout=0.2).open_flag_ids()
+                except Exception:
+                    flagged = set()
+                return module.select(matched, moment, flagged)
+            except Exception as exc:  # noqa: BLE001 - a lookup fault answers with no hints
+                box["error"] = exc
+                return []
+
+        thread = threading.Thread(target=lambda: box.setdefault("result", work()), name="lessons-lookup", daemon=True)
+        try:
+            thread.start()
+        except RuntimeError:
+            return {"lessons": []}
+        thread.join(0.2)
+        if thread.is_alive():
+            broker_log("lessons lookup took over 200 ms; reply has no hints")
+            return {"lessons": []}
+        if box.get("error") is not None:
+            broker_log("lessons lookup failed: " + type(box["error"]).__name__ + ": " + str(box["error"])[:160])
+            return {"lessons": []}
+        entries = box.get("result") or []
+        if not entries:
+            return {"lessons": []}
+        return {"lessons": entries, "lessons_note": module.LESSONS_NOTE}
+
+    def lessons_flag(self, args, trusted, workspace):
+        module = lessons_sibling()
+        allowed = {"action", "task_id", "lesson_id", "reason", "proof", "broker_id", "request_id"}
+        extra = set(args) - allowed
+        if extra:
+            raise ValueError("Unexpected lesson_flag argument: " + ", ".join(sorted(map(str, extra))))
+        lesson_id = args.get("lesson_id")
+        if not isinstance(lesson_id, str) or len(lesson_id) > 80 or not module.ID_RE.fullmatch(lesson_id):
+            raise ValueError("lesson_id must be lowercase words with hyphens")
+        reason = args.get("reason")
+        if not isinstance(reason, str) or not 10 <= len(reason.strip()) <= 500:
+            raise ValueError("reason must be 10 to 500 characters")
+        proof = module.validate_proof_shape(args.get("proof"))
+        secrets = getattr(self.runner, "secrets", ()) or ()
+        reason = scrub(reason.strip(), secrets)[:500]
+        proof = scrub(proof, secrets)[:500]
+        if len(reason) < 10:
+            raise ValueError("reason is too short after secret removal")
+        task_id = args.get("task_id")
+        with self.lock:
+            proof_job = None
+            if proof.startswith("job:"):
+                try:
+                    proof_job = self._job_lookup(proof[4:])
+                except ValueError:
+                    raise ValueError("proof job was not found")
+                proof = "job:" + str(proof_job.get("job_id"))
+                if not task_id:
+                    task_id = proof_job.get("task_id")
+            if not isinstance(task_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", task_id):
+                raise ValueError("task_id is required unless the proof names a job")
+            key, item = self._task_lookup(task_id, trusted, workspace)
+            if item is None:
+                item = next((i for i in self.work.values()
+                             if i.get("task_id") == task_id and i.get("user_id") == trusted.get("user_id")
+                             and i.get("workspace") == workspace), None)
+            if item is None:
+                raise ValueError("No task with that id for you")
+            if item.get("user_id") != trusted.get("user_id") or item.get("workspace") != workspace:
+                raise PermissionError("Only the task's owner may flag a lesson for it")
+            if item.get("status") != "open":
+                closed_at = item.get("finished_at") or item.get("closed_at")
+                if not isinstance(closed_at, (int, float)):
+                    closed_at = max([j.get("finished_at") or 0 for j in self.jobs.values()
+                                     if j.get("task_id") == task_id] or [0])
+                if time.time() - closed_at > 90 * 86400:
+                    raise ValueError("A closed task can flag a lesson only within 90 days")
+            if proof_job is not None and proof_job.get("task_id") != task_id:
+                raise ValueError("The job named as proof does not belong to that task")
+            session = task_session(item) or ""
+        try:
+            store = self._lessons_store(timeout=2.0)
+            if not store.was_shown(task_id, lesson_id):
+                raise ValueError("That task was never shown that lesson")
+            digest = store.shown_digest(task_id, lesson_id) or ""
+            flag = store.flag(task_id, lesson_id, digest, session, reason, proof)
+        except module.LessonError as error:
+            raise ValueError(str(error))
+        return {"ok": True, "task_id": task_id, "flag": flag}
+
+    def _lessons_admin_view(self, module, store, loaded, jobs=None):
+        lessons = loaded.get("lessons") or []
+        ids = [lesson["id"] for lesson in lessons]
+        stats = store.stats(ids)
+        helped = self._lessons_helped(store, jobs=jobs)
+        active, retired = [], []
+        for lesson in lessons:
+            row = dict(lesson)
+            own = stats.get(lesson["id"], {"shown": 0, "tasks": 0, "flags": 0})
+            row["shown"] = own.get("shown", 0)
+            row["helped"] = helped.get(lesson["id"], 0)
+            row["flags"] = own.get("flags", 0)
+            row["outdated"] = module.outdated_lesson_names(lesson, SOURCE)
+            (active if lesson.get("state") == "active" else retired).append(row)
+        by_id = {lesson["id"]: lesson for lesson in lessons}
+        flags = []
+        for flag in store.flags(open_only=True):
+            row = dict(flag)
+            lesson = by_id.get(flag["lesson_id"])
+            row["hint"] = lesson["hint"] if lesson else "(lesson removed)"
+            job_id = flag["proof"][4:] if isinstance(flag.get("proof"), str) and flag["proof"].startswith("job:") else None
+            row["proof_job_ids"] = [job_id] if job_id else []
+            row["proof_names_missing"] = module.outdated_lesson_names(lesson, SOURCE) if lesson else []
+            own = stats.get(flag["lesson_id"], {"shown": 0, "tasks": 0, "flags": 0})
+            row["shown"] = own.get("shown", 0)
+            row["helped"] = helped.get(flag["lesson_id"], 0)
+            flags.append(row)
+        limit = CONFIG.get("scheduler", {}).get("candidate_tasks", 3) if isinstance(CONFIG.get("scheduler"), dict) else 3
+        if not isinstance(limit, int) or limit < 1:
+            limit = 3
+        return {"enabled": loaded.get("enabled", False), "file_error": loaded.get("file_error"),
+                "broken": loaded.get("broken") or [], "active": active, "retired": retired,
+                "flagged": flags, "suggested": store.candidates(min_tasks=limit, now=time.time(), state="new"),
+                "candidate_tasks": limit}
+
+    def _lessons_collect(self):
+        module = lessons_sibling()
+        store = self._lessons_store()
+        now = time.time()
+        last = store.meta("last_candidates_at")
+        since = last if isinstance(last, (int, float)) else now - module.CANDIDATE_WINDOW_SECONDS
+        receipts, files = [], 0
+        try:
+            entries = list(os.scandir(self.state))
+        except OSError:
+            entries = []
+        for entry in entries:
+            if not entry.name.endswith(".json"):
+                continue
+            try:
+                if not entry.is_file(follow_symlinks=False):
+                    continue
+                stat = entry.stat(follow_symlinks=False)
+                if stat.st_mtime < since - 600 or stat.st_size > 8 * 1024 * 1024:
+                    continue
+                job = json.loads(Path(entry.path).read_text(encoding="utf-8", errors="replace"))
+            except (OSError, ValueError, UnicodeError):
+                continue
+            files += 1
+            if isinstance(job, dict) and job.get("status") == "failed":
+                at = job.get("finished_at") or job.get("created_at")
+                if isinstance(at, (int, float)) and at >= since:
+                    receipts.append(job)
+        findings = module.read_audit_findings(self.work_dir / "audit.sqlite")
+        secrets = getattr(self.runner, "secrets", ()) or ()
+        scheduler = CONFIG.get("scheduler") if isinstance(CONFIG.get("scheduler"), dict) else {}
+        limit = scheduler.get("candidate_tasks", 3)
+        if not isinstance(limit, int) or limit < 1:
+            limit = 3
+        result = module.collect_candidates(store, receipts, findings, now=now,
+                                           scrub=lambda text: scrub(text, secrets), candidate_tasks=limit)
+        loaded = module.load(self._lessons_path())
+        kept = None if loaded.get("file_error") else {l["id"] for l in loaded.get("lessons") or []}
+        pruned = store.prune(now=now, lesson_ids=kept)
+        return {"receipts": len(receipts), "files": files, "keys": result["keys"], "pruned": pruned}
+
+    def _lessons_scan_start(self):
+        """One candidate scan at a time, shared by the daily tick and an administrator's collect."""
+        lock = self.__dict__.setdefault("_lessons_scan_lock", threading.Lock())
+        with lock:
+            if getattr(self, "_lessons_scanning", False):
+                return False
+            self._lessons_scanning = True
+            return True
+
+    def _lessons_scan_done(self):
+        with self.__dict__.setdefault("_lessons_scan_lock", threading.Lock()):
+            self._lessons_scanning = False
+
+    def lessons_tick(self):
+        """Daily, on the server tick and outside the lock: collect candidates and prune old rows."""
+        try:
+            store = self._lessons_store(timeout=0.5)
+            now = time.time()
+            last = store.meta("last_candidates_at")
+            if isinstance(last, (int, float)) and now - last < 86400:
+                return
+            if not self._lessons_scan_start():
+                return
+
+            def run():
+                try:
+                    self._lessons_collect()
+                except Exception as error:  # noqa: BLE001
+                    broker_log("lessons candidate scan failed: " + type(error).__name__ + ": " + str(error)[:160])
+                finally:
+                    self._lessons_scan_done()
+
+            try:
+                threading.Thread(target=run, name="lessons-candidates", daemon=True).start()
+            except RuntimeError:
+                self._lessons_scan_done()
+                raise
+        except Exception as error:  # noqa: BLE001
+            broker_log("lessons daily check failed: " + type(error).__name__)
+
+    def lessons_admin(self, args, trusted):
+        if not self.administrator(trusted):
+            raise PermissionError("Administrator lessons access required")
+        module = lessons_sibling()
+        allowed = {"action", "op", "flag_id", "decision", "reply", "key", "state", "note",
+                   "broker_id", "request_id"}
+        extra = set(args) - allowed
+        if extra:
+            raise ValueError("Unexpected lesson_admin argument: " + ", ".join(sorted(map(str, extra))))
+        op = args.get("op")
+        if op not in ("list", "collect", "flag_decide", "candidate_state"):
+            raise ValueError("op must be list, collect, flag_decide or candidate_state")
+        store = self._lessons_store()
+        if op == "collect":
+            if not self._lessons_scan_start():
+                raise ValueError("A lessons candidate scan is already running")
+            try:
+                self._lessons_collect()
+            finally:
+                self._lessons_scan_done()
+        elif op == "flag_decide":
+            flag_id = args.get("flag_id")
+            if not isinstance(flag_id, str) or not 1 <= len(flag_id) <= 80:
+                raise ValueError("flag_id is required")
+            decision = args.get("decision")
+            if decision not in ("retire", "change", "keep"):
+                raise ValueError("decision must be retire, change or keep")
+            flags = store.flags(open_only=False)
+            flag = next((f for f in flags if f["id"] == flag_id), None)
+            if flag is None:
+                raise ValueError("Unknown flag")
+            if flag.get("state") != "open":
+                raise ValueError("This flag was already decided")
+            loaded = module.load(self._lessons_path())
+            lesson = next((l for l in loaded.get("lessons") or [] if l["id"] == flag["lesson_id"]), None)
+            if decision == "retire" and (lesson is None or lesson.get("state") != "retired"):
+                raise ValueError("Save the lesson as retired before deciding this flag")
+            if decision == "change" and (lesson is None or module.hint_digest(lesson["hint"]) == flag["hint_digest"]):
+                raise ValueError("Change the hint before deciding this flag")
+            reply = args.get("reply")
+            if reply is not None and (not isinstance(reply, str) or not 1 <= len(reply.strip()) <= 500):
+                raise ValueError("reply must be 1 to 500 characters")
+            secrets = getattr(self.runner, "secrets", ()) or ()
+            if reply is not None:
+                reply = scrub(reply.strip(), secrets)[:500]
+            store.decide_flag(flag_id, decision, trusted.get("user_id") or "admin")
+            if reply:
+                try:
+                    with self.lock:
+                        item = next((i for i in self.work.values() if i.get("task_id") == flag["task_id"]), None)
+                        if item is not None:
+                            self._post_note(item.get("task_id"), "Lesson report answered: " + reply)
+                except Exception as error:  # noqa: BLE001 - the decision stands even if the note fails
+                    broker_log("lesson flag reply note failed: " + type(error).__name__)
+        elif op == "candidate_state":
+            key, state = args.get("key"), args.get("state")
+            if not isinstance(key, str) or not 1 <= len(key) <= 400:
+                raise ValueError("key is required")
+            if state not in ("lesson", "fixed", "ignored"):
+                raise ValueError("state must be lesson, fixed or ignored")
+            note = args.get("note") or ""
+            if not isinstance(note, str) or len(note) > 500:
+                raise ValueError("note must be at most 500 characters")
+            try:
+                store.set_candidate_state(key, state, note.strip())
+            except module.LessonError as error:
+                raise ValueError(str(error))
+        loaded = module.load(self._lessons_path())
+        with self.lock:
+            jobs = list(self.jobs.values())
+        return self._lessons_admin_view(module, store, loaded, jobs=jobs)
+
     def _audit_applies(self, item):
         """Audit every builder's task, in-app or local operator, while a pre-build, post-build or second
         auditor is assigned; an operator's requests, questions and verdicts travel through buildctl audit."""
@@ -18168,7 +18617,7 @@ class Broker:
                 "prebuild", snap, record.get("raw_messages") or [], snap.get("criteria") or [], changed_paths=paths,
                 evidence=[], note=audit_sibling().bounded_diff(changes), other_requests=record.get("other_requests") or [],
                 request_source=record.get("request_source") or "finish", **self._audit_reading(paths),
-                decisions=item.get("decisions") or [])
+                decisions=item.get("decisions") or [], lessons=lessons_for_auditor(paths))
             store.enqueue_launch(audit_id, "prebuild", agent, message, kind="launch", timeout_seconds=REPORT_WAIT_SECONDS)
         except Exception as error:  # noqa: BLE001 - a report never matters to the release
             broker_log("report-only audit not started: " + type(error).__name__)
@@ -19031,7 +19480,7 @@ class Broker:
                 other_requests=record.get("other_requests") or [],
                 request_source=record.get("request_source") or "finish",
                 later_messages=record.get("later_messages") or [], earlier=None, **self._audit_reading(paths),
-                decisions=record.get("decisions") or [],
+                decisions=record.get("decisions") or [], lessons=lessons_for_auditor(list(paths)),
                 session_name=task_session(item) or "",
                 # A withdrawal counts while its quote is still there: request and decision were checked under the lock.
                 settled=[{k: v for k, v in f.items() if k != "known"} for f in facts["settled"]
@@ -19079,6 +19528,7 @@ class Broker:
             request_source=record.get("request_source") or "finish",
             later_messages=record.get("later_messages") or [], earlier=earlier, **self._audit_reading(
                 changed_paths or snap.get("tier_files") or []), decisions=item.get("decisions") or [],
+            lessons=lessons_for_auditor(list(changed_paths or snap.get("tier_files") or [])),
                           settled=self.audit.settled_findings(audit_id, lambda source, quote: self._audit_quote_found(
                 item, audit_id, source, quote)) if role == "prebuild" else (),
             session_name=task_session(item) or "",
@@ -19464,6 +19914,52 @@ class Broker:
                 "release_ended": item.get("audit_for") == "release" and snap["state"] == "building"
                 and not self._audit_live_job(audit_id),
                 "docs_follow_ups": self.audit.docs_follow_ups(audit_id)}
+
+    def _lessons_after(self, request, result):
+        """Add hints outside the broker lock, after an outer reply; nested calls leave it to the outer one."""
+        if not isinstance(result, dict):
+            return result
+        local = getattr(getattr(self, "lock", None), "_local", None)
+        if getattr(local, "depth", 0):
+            return result
+        first = result.pop("_first_edit", False)
+        if first and result.get("status") == "success":
+            paths = [p for p in result.get("paths") or [] if isinstance(p, str)]
+            task_id = result.get("task_id")
+            if paths and task_id and "lessons" not in result:
+                hints = self._lessons_hints(task_id, "edit", paths=paths)
+                if hints:
+                    result = {**result, **hints}
+        if not isinstance(request, dict):
+            return result
+        args = request.get("arguments") if isinstance(request.get("arguments"), dict) else {}
+        answer = result.get("answer") if isinstance(result.get("answer"), dict) else None
+        target = answer if answer is not None and "status" in answer and "job_id" in answer else result
+        if request.get("name") in ("build_work", "v3_build_work") and args.get("action") == "begin" \
+                and result.get("task_id") and result.get("status") == "open" and "lessons" not in result:
+            paths = [p for p in args.get("paths") or [] if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
+            if paths:
+                hints = self._lessons_hints(result["task_id"], "edit", paths=paths)
+                if hints:
+                    result = {**result, **hints}
+        if isinstance(target, dict) and target.get("status") == "failed" and target.get("job_id"):
+            kind = target.get("failure_kind")
+            if kind not in self._lessons_excluded_kinds():
+                tests = [t for t in target.get("failing_tests") or [] if isinstance(t, str)]
+                if isinstance(target.get("passed_alone"), list):
+                    tests = [t for t in tests if t not in set(target["passed_alone"])]
+                if isinstance(target.get("failing_on_published"), list):
+                    tests = [t for t in tests if t not in set(target["failing_on_published"])]
+                error = "" if tests else (target.get("failure_line") if isinstance(target.get("failure_line"), str) else "")
+                if (tests or error) and "lessons" not in target:
+                    hints = self._lessons_hints(target.get("task_id"), "failure", tests=tests,
+                                                error=error, job_id=target.get("job_id"))
+                    if hints:
+                        if target is result:
+                            result = {**result, **hints}
+                        else:
+                            result = {**result, "answer": {**target, **hints}}
+        return result
 
     def _extend_park(self, args, trusted, workspace):
         """Give a parked release five more minutes before it expires, within the longest parking allowed."""
@@ -19967,6 +20463,10 @@ class Broker:
                 hold = self._queue_hold()
             if hold is not None:
                 result = {**result, "queue_held_by": hold}
+        try:
+            result = self._lessons_after(request, result)
+        except Exception as error:  # noqa: BLE001 - hints never fail a reply
+            broker_log("lessons reply failed: " + type(error).__name__ + ": " + str(error)[:160])
         return result
 
     def _install_conflict(self, key):
@@ -20458,6 +20958,13 @@ class Broker:
             return self._audit_dispute_request(name,args,trusted,workspace)
         if name=="v3_build_audit" and args.get("action")=="dispute_result":
             return self._audit_dispute_result(args,trusted)
+        # Build lessons match, read and scan outside the broker lock; matching has its own 200 ms bound.
+        if name in ("build_work","v3_build_work") and args.get("action") in ("lessons","lesson_flag","lesson_admin"):
+            if args.get("action")=="lessons":
+                return self.lessons_lookup(args,trusted,workspace)
+            if args.get("action")=="lesson_flag":
+                return self.lessons_flag(args,trusted,workspace)
+            return self.lessons_admin(args,trusted)
         with self.lock:
             if name == "build_service_maintenance":
                 if not(trusted.get("local_caller") or self.administrator(trusted)) or set(args)-{"action","task_id"} or args.get("action") not in {"status","drain","resume","hold"}:raise PermissionError("Operator or administrator maintenance required")
@@ -21109,6 +21616,7 @@ class Broker:
                 item["applies"][request_id] = receipt
                 item.pop("suspended_epoch", None)  # an edit is work again, also one that claims nothing (docs)
                 self._save_work()
+                first = False
                 try:
                     source_git(source, ["apply", "--unidiff-zero", "--whitespace=error", "-"], patch.encode())
                 except Exception:
@@ -21126,7 +21634,10 @@ class Broker:
                         if stopped:
                             receipt["stopped_checks"] = stopped
                 self._save_work()
-                return dict(receipt)
+                out = dict(receipt)
+                if receipt.get("status") == "success":
+                    out["_first_edit"] = bool(first)
+                return out
             if name == "v3_build_work":
                 extra = set(args) - {"action", "task_id", "summary", "expected_inputs_sha256", "mode", "sync_decision", "expected_sync_digest", "offset", "compiler_memory_cap", "package_memory_cap", "expected_paths", "expected_operation", "paths", "if_checked", "intent", "criterion", "evidence", "checks", "requests", "part", "decisions"}
                 if args.get("action") == "begin":
@@ -23747,6 +24258,10 @@ def main():
                     await asyncio.to_thread(call_labelled, "scheduler_housekeeping", broker.scheduler_housekeeping)
                 except Exception:
                     print("Scheduler housekeeping deferred", flush=True)
+                try:
+                    await asyncio.to_thread(call_labelled, "lessons_tick", broker.lessons_tick)
+                except Exception:
+                    print("Lessons candidate scan deferred", flush=True)
                 try:
                     # Outside the broker lock (scheduler.journal_rescan); pending() reads the index it refills.
                     await asyncio.to_thread(call_labelled, "journal_rescan", broker.scheduler.journal_rescan)

@@ -1,0 +1,130 @@
+---
+status: living
+covers: build-service/lessons.py, build-service/host.py, build-service/audit.py, docs/build-lessons.md
+summary: Build lessons: short approved hints shown to building sessions at edit and failure, how they are matched and bounded, flags and suggested candidates, what the Builds page shows, and which numbers are measured
+---
+
+# Build lessons
+
+Build lessons are short hints written from mistakes that happened in real build tasks. A session
+sees a hint at the moment it can act on it: once when it starts or first edits files that match
+the lesson, and once when a failing job matches the lesson's test or error text. The broker adds
+the hints to its normal reply; a lesson never blocks a build and never changes a verdict.
+
+The lesson list is empty until an administrator writes or approves lessons on **Admin > Builds >
+Lessons** (planned with the app stages; this broker stage only reads the file when it is present).
+`enabled` in the live settings file turns all hints on or off without a build; it stays `false`
+while the file is empty. The settings file and its descriptor, the administrator routes, the Rust
+validator and the Builds page ship in the app task after this broker stage.
+
+## Terms
+
+- **Lesson**: an id, a hint of at most 240 characters, matching rules, and a state (`active` or
+  `retired`). Ids are lowercase words with hyphens and are never reused.
+- **Moment**: `edit` (a task begins with `paths`, or its first edit applies) or `failure` (a
+  failed job's test or error matches).
+- **Matcher**: `paths` are globs for `edit`; `tests` and `errors` are substrings for `failure`.
+  At failure the broker uses the failing tests first and the error line only when no test name
+  is known. A lesson that names only paths does not match a failure.
+- **Flag**: a task owner's report that a hint was wrong or misleading. A flag is open until an
+  administrator decides it as retire, change or keep.
+- **Candidate**: a repeated failure shape or audit send-back key seen in at least three different
+  tasks within 30 days, shown as a suggestion, never as a lesson.
+
+## File format
+
+The settings file `config/system/build-lessons.json` (planned) has `enabled` (boolean), `lessons`
+(list) and an optional `_instructions` text. Each lesson has:
+
+| Field | Rule |
+| --- | --- |
+| `id` | required; lowercase words with hyphens, at most 80 characters, unique |
+| `hint` | required; 1–240 characters; must not tell a session to skip a check, audit, approval or safeguard |
+| `moments` | optional; non-empty subset of `edit`, `failure`; default `failure` |
+| `paths` | optional; up to 64 globs, each at most 240 characters; a broad catch-all such as `*` or `crates/**` is refused |
+| `tests` | optional; up to 64 test-name substrings (a test name is equal only if it contains the text) |
+| `errors` | optional; up to 64 error-line substrings |
+| `evidence` | optional; up to 50 short task or audit references |
+| `state` | `active` (default) or `retired`; at most 60 active lessons |
+| `retired_reason` | required for retired lessons (3–500 characters); refused on active lessons |
+| `approved_by`, `approved_at`, `review_after` | optional; approved_at and review_after use `YYYY-MM-DD` |
+
+An active lesson needs at least one of `paths`, `tests` or `errors`. The same rules are enforced
+by `build-service/lessons.py`; the Rust validator for the administrator routes and the
+configuration composer, and the Builds page that names broken entries, are planned with the app
+stages. A broken file or a broken entry means no hints from that entry, and a broken file never
+fails a build.
+
+## Moments, order and limits
+
+- At `edit`, a lesson matches when one of its `paths` globs matches a changed path or the `paths`
+  sent with `begin`. Only lessons whose `moments` includes `edit` are considered.
+- At `failure`, a lesson matches when one of its `tests` is a substring of a failing test name,
+  or, when no test name is known, one of its `errors` is a substring of the failure line.
+  `failure_kind` values `input-drift`, `authority` and `dependency` are not the change's fault
+  and get neither hints nor candidates; tests that also failed on the published base or passed
+  when run alone are ignored.
+- A reply has at most 3 hints at `edit` and 2 at `failure`, together under 900 bytes. A task sees
+  each lesson at most once per moment; changing a lesson's hint creates a new wording digest, so
+  the new wording may show again.
+- Matching order: failed test matches before error matches, then the more specific pattern, then
+  the lesson that helped more tasks, then the id. For several matches in one reply, the same
+  order chooses which fit under the limits.
+- Matching runs outside the broker lock with a 200 ms limit. If it fails, the store is locked, or
+  it takes longer, the broker logs it and answers without hints; the build reply is unchanged.
+  The reply gains `lessons` only when there is a hint, with each entry `{id, hint, flagged}` and
+  `flagged_text` on flagged hints, plus `lessons_note`.
+- A flagged lesson stays active; its reply entry says it was reported as possibly wrong and
+  `lessons_note` says how to flag a hint.
+
+## Flags
+
+The owner of an open or recently closed task (up to 90 days) can flag a lesson that task was
+shown. `build_work action=lesson_flag` or `buildctl lessons --flag ID --reason "..." --proof
+job:ID` records it. The reason is 10–500 characters; the proof is `job:<id>` (the job must belong
+to the task), `file:<path>:<line>` or `error:<text>`. Secrets are removed before storing, and the
+reason is shown only to administrators on the Builds page, not to other sessions.
+
+A flag is once per lesson and task. Administrators decide it:
+
+- **Retire**: save the lesson with `state: retired` and a `retired_reason` first, then decide.
+- **Change**: save different hint wording first, then decide; the decision records which wording
+  it was about.
+- **Keep**: keep the lesson active; an optional reply is posted as a note on the task's board.
+
+Deciding a flag never edits the lesson file itself; the file keeps its digest fence and history.
+
+## Numbers and the Builds page
+
+The Builds page (planned with the app stages) reads `build_work action=lesson_admin` (`op: list`,
+`flag_decide`, `candidate_state`, `collect`) and will show:
+
+- active and retired lessons with `shown` (hints given), `helped` (distinct tasks shown the lesson
+  that later had a completed job of the same task), `flags` (open) and `outdated` names;
+- open flags with the hint, the task session link, the reason, proof and proof-job ids, and any
+  lesson names that no source file has any more;
+- suggested candidates with task count and examples, and the threshold (`candidate_tasks`,
+  default 3 from `scheduler-defaults.json`), with buttons to mark them as lesson, fixed or
+  ignored.
+
+`shown` and `helped` are simple counts, not proof of a cause: a task can complete for unrelated
+reasons. Lessons are kept 90 days in `shown`; flags stay while their lesson exists and for 90
+days after it is removed; candidates and their task rows are kept 180 days. A daily background
+scan (`lessons_tick`) reads top-level failed job receipts since its last run and revise findings
+from `coordination/audit.sqlite`; an operator can run it on request with `buildctl lessons
+--collect`. It never scans job archive folders.
+
+## Auditor message
+
+An active `edit` lesson matching the changed files is listed in the auditor's opening message
+under **Known mistakes in these files** (at most 5), with the note that a lesson is not a request
+and a missed one is a fault only with proven harm. When no lesson matches, the message is
+unchanged.
+
+## Risks and limits
+
+Lessons are hints, not checks. A wrong hint is corrected by editing the wording or retiring it;
+the lesson's numbers and flags show whether it reaches too many tasks. The file and all actions
+are administrator-only, the broker validates the file before every use, and every matching fault
+is isolated from the build reply. The roadmap for automating drafting, publishing and removal is
+in `docs/roadmap/build-lessons-automation.md`.

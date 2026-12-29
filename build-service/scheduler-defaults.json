@@ -4,6 +4,7 @@
   "park_after_minutes": 15,
   "startup_ready_seconds": 90,
   "page_tests_max": 2,
+  "candidate_tasks": 3,
   "page_tests_free_bytes": 10737418240,
   "idle_sleep_minutes": 0,
   "idle_wake_minutes": 60,

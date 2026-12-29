@@ -4740,3 +4740,31 @@ nothing about the change. It is not a failure: a combined check marks those part
 passed (they are `reused` next time), and the check is queued again, up to `ADMISSION_REQUEUES` (3) times
 (`admission_requeues`; the reason names what it waited for). After that it ends `cancelled` with a reason that begins
 its last line with "Not run". A real failure stands whatever else had no turn, also when only its repeat alone had none.
+
+## Build lessons
+
+Short approved hints from earlier mistakes, shown by the broker in its ordinary reply at `edit` (begin with `paths`,
+first successful apply) and at `failure` (matching failing test names, or the error line when no test is known).
+The live file is `config/system/build-lessons.json` (`enabled` is false and `lessons` is empty until someone approves
+lessons); the full terms, file format, limits (3 hints at edit, 2 at failure, under 900 bytes, one per task per moment),
+flags, candidates and numbers are in [docs/build-lessons.md](../docs/build-lessons.md). Matching runs outside the broker
+lock under 200 ms; a broken or slow lesson file or store only logs and replies without hints. A task's first apply
+and `begin` reply can carry `lessons` and `lessons_note`; a failed job view and the in-app agent view keep those keys.
+
+The `build_work` actions (local operator and administrators) are:
+
+- `lessons {paths?, tests?, error?, moment?}`: look up matching hints without showing them to a task; at most 3/2 and
+  900 bytes as in replies.
+- `lesson_flag {task_id?, lesson_id, reason, proof}`: the task owner flags a lesson the task was shown, for an open or
+  recently closed task (up to 90 days), once per lesson and task; `proof` is `job:<id>` (that task's job),
+  `file:<path>:<line>` or `error:<text>`. Secrets are removed; the reason is only shown to administrators.
+- `lesson_admin {op}`: administrators only. `op: list` returns active and retired lessons with `shown`, `helped`,
+  open flags and risk names, suggested candidates and `candidate_tasks`; `flag_decide {flag_id, decision, reply?}`
+  decides retire/change/keep after the file was saved accordingly; `candidate_state {key, state, note?}` marks a
+  candidate lesson/fixed/ignored; `collect` runs the candidate scan on request.
+
+`buildctl lessons [--paths ... | --tests ... | --error TEXT] [--flag ID --reason ... --proof ...] [--collect]` calls those
+actions; `lessons_tick` runs the candidate scan and retention daily on the broker tick, outside the lock. The auditor's
+opening message lists matching edit lessons (at most 5) under "Known mistakes in these files" and is unchanged when none
+match (`docs/build-audit/records.md`). The live settings file and descriptor, the roadmap page, the audit records section
+and the administrator routes ship with the app task (`build-lessons-app`), not this broker-only patch.
