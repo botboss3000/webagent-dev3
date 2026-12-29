@@ -141,6 +141,9 @@ async fn binding_valid_body(store: &Store, run: &Value) -> Result<bool> {
             let Some(agent) = run["agent_id"].as_str() else {
                 return Ok(false);
             };
+            if !store.main_notes_ability_on(agent).await? {
+                return Ok(false);
+            }
             let store = store.for_agent(agent).await?;
             let notes = store.main_chat_state().await?;
             if notes["session_id"] != run["session_id"] {

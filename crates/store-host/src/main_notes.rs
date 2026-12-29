@@ -6,6 +6,7 @@
 //! every other user reads them from there.
 use super::*;
 use crate::session::ChatSessionStoreExt;
+use webagent_access_host_storage::CapabilityStore;
 /// The owner's notes, journal and emitted-version keys.
 pub const KEY: &str = "main_chat";
 pub const PENDING: &str = "main_chat_pending";
@@ -53,6 +54,8 @@ pub trait MainNotesStoreExt {
     /// a Main Chat with (`main_chat_users`).
     async fn main_chat_agent_ids(&self) -> Result<Vec<String>>;
     async fn main_chat_state(&self) -> Result<Value>;
+    /// Whether `agent`'s Operator level has the Main Notes ability on.
+    async fn main_notes_ability_on(&self, agent: &str) -> Result<bool>;
 }
 impl MainNotesStoreExt for Store {
     /// This user's notes keys for the bound agent (one indexed read of the agent's owner).
@@ -469,5 +472,15 @@ impl MainNotesStoreExt for Store {
         state["agent_id"] = json!(self.agent_id);
         self.agent_settings_into(&keys, &mut state).await?;
         Ok(state)
+    }
+    async fn main_notes_ability_on(&self, agent: &str) -> Result<bool> {
+        let levels = self
+            .for_agent(agent)
+            .await?
+            .capability_levels(agent)
+            .await?;
+        Ok(levels
+            .effective("operator")
+            .is_ok_and(|level| level.ability_enabled("main_notes")))
     }
 }

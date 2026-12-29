@@ -67,11 +67,7 @@ fn skill_view(app: &App, state: &Value) -> Value {
 pub(crate) const ABILITY: &str = "main_notes";
 /// Whether agent `agent` has the Main Notes ability on.
 pub(crate) async fn ability_on(store: &Store, agent: &str) -> Result<bool> {
-    let store = store.for_agent(agent).await?;
-    let levels = store.capability_levels(agent).await?;
-    Ok(levels
-        .effective("operator")
-        .is_ok_and(|level| level.ability_enabled(ABILITY)))
+    store.main_notes_ability_on(agent).await
 }
 /// Make agent `agent`'s Main Chat follow its Main Notes ability: on creates a Main Chat
 /// (starting from the current notes), off archives it. The caller has already authorized

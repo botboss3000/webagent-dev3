@@ -72,6 +72,9 @@ impl webagent_engine::runtime::ports::AgentPolicy<crate::store::Store> for Nativ
     ) -> impl std::future::Future<Output = Result<Option<String>>> + Send + 'a {
         async move {
             let state = Box::pin(store.for_agent(agent).await?.main_chat_state()).await?;
+            if !store.main_notes_ability_on(agent).await? {
+                return Ok(None);
+            }
             Ok(
                 (state["settings"]["enabled"] == true && state["session_id"] == sid)
                     .then(|| {

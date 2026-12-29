@@ -715,13 +715,10 @@ pub(crate) async fn tool_call(
         .map_err(|_| anyhow!("Agent unavailable"))?;
     if let Some(target) = args["id"].as_str() {
         if target.starts_with("main-notes-action-") || target.starts_with("main-notes-review-") {
-            let notes = scoped
-                .store
-                .for_agent(&agent)
+            if main_notes_schedule_notes(&scoped.store, &agent, sid)
                 .await?
-                .main_chat_state()
-                .await?;
-            if notes["session_id"] != sid {
+                .is_none()
+            {
                 return Err(anyhow!("Only Main Chat manages Main Notes schedules"));
             }
         }
@@ -2332,9 +2329,47 @@ mod tests {
             .await
             .unwrap()
             .is_none());
+        // A member's old Main Chat session passes only while the ability is on.
+        let account = app
+            .store
+            .create_user_account("off-fence-member", "fixture-long-password-hash")
+            .await
+            .unwrap();
+        let member = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(&member, agent, crate::access::Relationship::Member, 0)
+            .await
+            .unwrap();
+        let member_store = app
+            .store
+            .for_user(&member)
+            .await
+            .unwrap()
+            .for_agent(agent)
+            .await
+            .unwrap();
+        member_store
+            .main_chat_change(0, "seed-member", "seed-member", vec![], |s| {
+                s["session_id"] = json!("main");
+                Ok(json!({}))
+            })
+            .await
+            .unwrap();
+        assert!(main_notes_schedule_notes(&member_store, agent, "main")
+            .await
+            .unwrap()
+            .is_some());
         crate::main_chat::disable_ability_for_test(&app.store, agent).await;
         assert!(main_notes_for_tick(&app, agent).await.unwrap().is_none());
         assert!(main_notes_schedule_notes(&store, agent, "main")
+            .await
+            .unwrap()
+            .is_none());
+        assert!(main_notes_schedule_notes(&member_store, agent, "main")
             .await
             .unwrap()
             .is_none());

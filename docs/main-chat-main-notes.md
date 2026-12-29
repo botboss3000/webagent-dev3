@@ -43,9 +43,12 @@ modes. The stored `enabled` setting follows the ability. The Main Chat settings 
 (`web/pages/agent/abilities/main-chat.js`) shows on the ability's page while it is on.
 Off is a hard off for people too: GET `/api/v3/models/agents/{id}/main-notes` and
 `/main-chat` answer only `{agent_id, can_manage, ability_enabled: false}` (no saved notes,
-proposals, settings or skill text), POST writes, proposal decisions and topic deletes
-answer 403 "Main Notes is off for this agent", and PUT `/main-chat` refuses
-`settings.enabled: true`. Saved notes stay stored and return when the ability is on.
+proposals, settings or skill text), POST writes, proposal decisions and manager topic
+deletes answer 403 "Main Notes is off for this agent", and PUT `/main-chat` refuses
+`settings.enabled: true`. Saved notes stay stored and return when the ability is on. The
+same ability check (`main_notes_ability_on` in `crates/store-host/src/main_notes.rs`) gates
+the internal schedule approval and model binding fences; Main Notes schedule target checks
+require the ability, enabled Main Chat and the current Main Chat session.
 The Main Notes element (`web/chat/elements/main-notes/index.js`) clears its content and
 hides itself with `shown()` false when `ability_enabled` is false, without an error
 message, so the Chat options row and standalone button disappear; the Artifacts page keeps
@@ -152,7 +155,7 @@ comments. They describe implementation responsibilities rather than new authorit
 
 | Function in crates/modules/chat/host/main_chat.rs | Purpose and boundary |
 | --- | --- |
-| ability_on | Report whether the agent's Operator level has the Main Notes ability on; gates routes, tools, context, guidance and automation. |
+| ability_on | Delegates to the store's `main_notes_ability_on`; gates routes, tools, context, guidance and automation. |
 | error | Map state/revision errors to the existing HTTP conflict response. |
 | read_api | Project private state with the canonical session's current name and review status. |
 | configure_api | Initialize once or rename with aggregate and session metadata fences; refuses enabling while the ability is off; disabling retains identity. |
