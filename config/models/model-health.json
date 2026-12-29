@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "probe": {
+    "schedule_minutes": [5, 15, 30, 60],
+    "repeat_minutes": 60,
+    "window_hours": 24,
+    "output_tokens": 16,
+    "timeout_seconds": 60,
+    "max_parallel": 2,
+    "jitter_percent": 10,
+    "jitter_max_seconds": 60
+  }
+}

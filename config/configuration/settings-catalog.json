@@ -58,6 +58,10 @@
       "descriptors": "config/models/models-runtime.settings.json"
     },
     {
+      "config": "config/models/model-health.json",
+      "descriptors": "config/models/model-health.settings.json"
+    },
+    {
       "store": "agent_metadata",
       "descriptors": "config/agents/agent.settings.json"
     },

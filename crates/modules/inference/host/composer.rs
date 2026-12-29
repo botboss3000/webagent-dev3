@@ -434,7 +434,8 @@ fn inherit<'a>(descriptor: &'a Value, pointer: &str) -> Option<&'a str> {
         .filter(|common| *common != pointer)
 }
 
-/// Set `pointer` in `document`, creating missing objects on the way; `None` removes the key.
+/// Set `pointer` in `document`, creating missing objects (or lists before an index) on the way;
+/// `None` removes the key or list entry. Lists replace an existing index or append at the end.
 fn put_at(document: &mut Value, pointer: &str, value: Option<Value>) -> Result<(), ApiError> {
     let keys: Vec<String> = pointer
         .split('/')
@@ -443,21 +444,47 @@ fn put_at(document: &mut Value, pointer: &str, value: Option<Value>) -> Result<(
         .collect();
     let (last, parents) = keys.split_last().ok_or_else(|| bad("Unknown setting"))?;
     let mut node = document;
-    for key in parents {
-        node = node
-            .as_object_mut()
-            .ok_or_else(|| bad("Unknown setting"))?
-            .entry(key.clone())
-            .or_insert_with(|| json!({}));
+    for (position, key) in parents.iter().enumerate() {
+        let next = parents.get(position + 1).unwrap_or(last);
+        node = match node {
+            Value::Object(object) => object.entry(key.clone()).or_insert_with(|| {
+                if next.parse::<usize>().is_ok() {
+                    json!([])
+                } else {
+                    json!({})
+                }
+            }),
+            Value::Array(list) => {
+                let index: usize = key.parse().map_err(|_| bad("Unknown setting"))?;
+                list.get_mut(index).ok_or_else(|| bad("Unknown setting"))?
+            }
+            _ => return Err(bad("Unknown setting")),
+        };
     }
-    let object = node.as_object_mut().ok_or_else(|| bad("Unknown setting"))?;
-    match value {
-        Some(value) => {
-            object.insert(last.clone(), value);
+    match node {
+        Value::Object(object) => match value {
+            Some(value) => {
+                object.insert(last.clone(), value);
+            }
+            None => {
+                object.remove(last);
+            }
+        },
+        Value::Array(list) => {
+            let index: usize = last.parse().map_err(|_| bad("Unknown setting"))?;
+            if index > list.len() {
+                return Err(bad("Earlier list entries must be set before this one"));
+            }
+            match value {
+                Some(value) if index == list.len() => list.push(value),
+                Some(value) => list[index] = value,
+                None if index < list.len() => {
+                    list.remove(index);
+                }
+                None => {}
+            }
         }
-        None => {
-            object.remove(last);
-        }
+        _ => return Err(bad("Unknown setting")),
     }
     Ok(())
 }
@@ -1222,6 +1249,22 @@ mod tests {
         assert_eq!(doc["chat_desktop"]["fade"]["top"], 120);
         put_at(&mut doc, "/chat_desktop/fade/top", None).unwrap();
         assert_eq!(doc["chat_desktop"]["fade"], json!({}));
+        let mut list = json!({"probe": {"schedule_minutes": [5, 15, 30, 60]}});
+        put_at(&mut list, "/probe/schedule_minutes/1", Some(json!(20))).unwrap();
+        assert_eq!(list["probe"]["schedule_minutes"], json!([5, 20, 30, 60]));
+        put_at(&mut list, "/probe/schedule_minutes/4", Some(json!(120))).unwrap();
+        assert_eq!(
+            list["probe"]["schedule_minutes"],
+            json!([5, 20, 30, 60, 120])
+        );
+        assert!(put_at(&mut list, "/probe/schedule_minutes/6", Some(json!(240))).is_err());
+        assert_eq!(
+            list["probe"]["schedule_minutes"],
+            json!([5, 20, 30, 60, 120])
+        );
+        let mut empty = json!({});
+        put_at(&mut empty, "/probe/schedule_minutes/0", Some(json!(5))).unwrap();
+        assert_eq!(empty["probe"]["schedule_minutes"], json!([5]));
         let descriptor = json!({"inherit_pointer": "/chat_common/fade/top"});
         assert_eq!(
             inherit(&descriptor, "/chat_mobile/fade/top"),

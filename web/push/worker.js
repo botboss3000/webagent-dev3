@@ -1,5 +1,5 @@
 'use strict';
-// The service worker for notifications on this device (docs/push-notifications.md, "In the
+// The service worker for notifications on this device (docs/push-notifications-implementation.md, "In the
 // browser"). It is registered with the narrow scope /web/push/, so it controls no page, needs no
 // extra header and cannot change how the app loads: no imports, no fetch handler, one fixed
 // address without a version stamp (web/push/device.js registers it again at every opening, which

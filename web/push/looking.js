@@ -1,6 +1,6 @@
 'use strict';
 // Whether the person is looking at a chat right now, for push notifications
-// (docs/push-notifications.md, "Looking, and when to wait"): the page is visible and focused,
+// (docs/push-notifications-implementation.md, "Looking, and when to wait"): the page is visible and focused,
 // the chat is on screen, and there was a touch, key, wheel or mouse movement within the last
 // three minutes. The chat's refresh sends it as `looking=<device id, or 1>`, so a notification
 // waits or stays quiet for what the person already sees. It keeps its own small listener: the

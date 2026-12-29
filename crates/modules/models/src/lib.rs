@@ -18,6 +18,7 @@ pub mod decision;
 pub mod discovery;
 pub mod facts;
 pub mod health;
+pub mod health_settings;
 pub mod levels;
 pub mod model_draft;
 #[path = "selection.rs"]

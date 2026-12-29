@@ -71,7 +71,9 @@ policy refusals, context limits, cancels, billing or catalog refusals, and repli
 started never mark a model. New runs and other callers skip inactive models through the shared
 picker (`pin_model_plan`); a run already on a backup stays there until it ends. When every model
 of the ladder is inactive, the existing wait above still applies (one automatic resume after
-180 s, then stop with Resume); probes later do not wake it early.
+180 s, then stop with Resume); probes later do not wake it early. The probe schedule, window,
+call limits, parallel cap and jitter are in `config/models/model-health.json`
+([model-health.md](model-health.md#configuration)).
 
 Each retry row also names the failed attempt: the model, provider and bridge route, the failure
 class, which model call of the turn it was (`call`) and how long it ran (`elapsed_seconds`, from the

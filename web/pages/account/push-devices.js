@@ -1,5 +1,5 @@
 'use strict';
-// Notifications on your devices (Manage account; docs/push-notifications.md, "In the browser"):
+// Notifications on your devices (Manage account; docs/push-notifications-implementation.md, "In the browser"):
 // turn notifications on or off for this browser, send it a test, and remove the person's other
 // devices. Hidden while the setting leaves this person out (GET /push: `available: false`); a
 // guest sees only that an account gets notifications, while every member does. The browser part (permission, service worker,

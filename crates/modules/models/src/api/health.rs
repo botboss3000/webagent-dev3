@@ -1,6 +1,7 @@
 //! Model health controls: Check now and Clear, with owner and administrator authority.
 use super::selection::principal;
 use super::{administrator, bad, Api, ApiError, Error};
+use crate::catalog_switch::covers;
 use crate::{health, model_selection::Catalog, runtime::Runtime, storage::RuntimeStorage};
 use axum::{http::StatusCode, Json};
 use serde::Deserialize;
@@ -39,7 +40,8 @@ async fn resolve<C: RuntimeStorage>(
         }
         return Ok((health::admin_entry_target(&input.entry_id), String::new()));
     }
-    let catalog: Catalog = if let Some(agent) = &input.agent_id {
+    let agent = input.agent_id.as_deref();
+    let catalog: Catalog = if let Some(agent) = agent {
         super::selection::authority(app, identity, agent, false).await?;
         app.store.agent_model_catalog(agent).await?
     } else {
@@ -57,6 +59,20 @@ async fn resolve<C: RuntimeStorage>(
         .entries
         .get(&input.entry_id)
         .ok_or_else(|| bad("Model not found"))?;
+    // A catalog row refused by the owner's plan or credit is not model health: no probe starts.
+    if let Some(agent) = agent {
+        let access = app.store.live_access(&caller.user_id, agent).await.ok();
+        if access
+            .as_ref()
+            .is_some_and(|access| !access.owner_catalog.allowed)
+            && catalog
+                .platform_sources
+                .get(&input.entry_id)
+                .is_some_and(|pin| covers(&pin.entry.transport))
+        {
+            return Err(bad("This model is unavailable on your plan"));
+        }
+    }
     Ok((
         health::entry_target(entry, &catalog),
         entry.owner_id.clone(),

@@ -1,6 +1,6 @@
 //! Shared model health: one active/inactive record per model target, with the pure failure rules
 //! and probe schedule. Records hold no credentials and live in the shared application database.
-use crate::model_selection::{Candidate, Catalog, FailureKind, ModelEntry, ModelRole};
+use crate::model_selection::{Candidate, Catalog, FailureKind, ModelEntry};
 use crate::storage::{Repository, RuntimeStorage};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
@@ -9,8 +9,6 @@ use sqlx::{Row, SqlitePool};
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// A model stays scheduled for probes up to this long after it became inactive.
-pub const PROBE_WINDOW_SECONDS: u64 = 24 * 3600;
 const TARGET_SEPARATOR: char = '\u{1f}';
 
 /// Why a model is inactive. Only the provider's own model health, never a billing or plan refusal.
@@ -75,17 +73,14 @@ pub fn failure_health_reason(kind: FailureKind, retries_exhausted: bool) -> Opti
     }
 }
 
-/// Seconds after the failure for probe number `attempt` (0-based): 5, 15, 30 and 60 minutes,
-/// then hourly up to 24 hours. `None` once the window is used up.
+/// Seconds after the failure for probe number `attempt` (0-based), read live from
+/// `config/models/model-health.json` (by default 5, 15, 30 and 60 minutes, then hourly up to
+/// 24 hours). `None` once the window is used up.
 #[must_use]
 pub fn probe_offset(attempt: u32) -> Option<u64> {
-    let offset = match attempt {
-        0 => 300,
-        1 => 900,
-        2 => 1800,
-        n => 3600 * u64::from(n - 2),
-    };
-    (offset <= PROBE_WINDOW_SECONDS).then_some(offset)
+    crate::health_settings::Settings::live()
+        .probe
+        .offset_seconds(attempt)
 }
 
 #[must_use]
@@ -93,26 +88,14 @@ pub fn next_probe_at(since: u64, attempt: u32) -> Option<u64> {
     probe_offset(attempt).map(|offset| since.saturating_add(offset))
 }
 
-/// A stable extra wait of up to 10 % of the probe offset (at most 60 s), so many models that
-/// failed together do not all probe at the same second.
+/// A stable extra wait of up to `jitter_percent` of the probe offset (at most
+/// `jitter_max_seconds`; by default 10 % and 60 s), so many models that failed together do
+/// not all probe at the same second.
 #[must_use]
 pub fn probe_jitter(target: &str, since: u64, attempt: u32) -> u64 {
-    let mut hash: u64 = 1_469_598_103_934_665_603;
-    for byte in target
-        .bytes()
-        .chain(since.to_le_bytes())
-        .chain(attempt.to_le_bytes())
-    {
-        hash ^= u64::from(byte);
-        hash = hash.wrapping_mul(1_099_511_628_211);
-    }
-    let base = probe_offset(attempt).unwrap_or(0);
-    let max = (base / 10).min(60);
-    if max == 0 {
-        0
-    } else {
-        hash % (max + 1)
-    }
+    crate::health_settings::Settings::live()
+        .probe
+        .jitter_seconds(target, since, attempt)
 }
 
 #[must_use]
@@ -1084,25 +1067,20 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         agent: Option<&str>,
         caller: &str,
         administrator: bool,
+        refused: &BTreeSet<String>,
     ) -> Result<Value> {
         let at = now();
         let records = self.all_model_health().await?;
         let checking = self.checking_targets(at).await?;
+        // The same ladder the picker uses for Standard: the appointment, its catalog
+        // backups, aliases and their backups, never just every roster entry.
         let ladder: Vec<String> = agent
-            .and_then(|agent| catalog.agent_models.get(agent))
-            .map(|roster| {
-                let mut ids = Vec::new();
-                if let Some(role) = roster.roles.get(&ModelRole::Standard) {
-                    if roster.entry_ids.contains(&role.entry_id) {
-                        ids.push(role.entry_id.clone());
-                    }
-                }
-                for id in &roster.entry_ids {
-                    if !ids.contains(id) {
-                        ids.push(id.clone());
-                    }
-                }
-                ids
+            .and_then(|agent| catalog.resolve(agent).ok())
+            .map(|plan| {
+                plan.candidates
+                    .into_iter()
+                    .map(|candidate| candidate.entry_id)
+                    .collect()
             })
             .unwrap_or_default();
         let mut view = serde_json::Map::new();
@@ -1116,7 +1094,7 @@ impl<C: RuntimeStorage> Repository<'_, C> {
             let backup = if inactive {
                 ladder
                     .iter()
-                    .filter(|ladder_id| *ladder_id != id)
+                    .filter(|ladder_id| *ladder_id != id && !refused.contains(*ladder_id))
                     .find_map(|ladder_id| {
                         let other = catalog.entries.get(ladder_id)?;
                         let other_target = entry_target(other, catalog);

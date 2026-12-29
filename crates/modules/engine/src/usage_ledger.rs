@@ -225,15 +225,27 @@ pub async fn record_probe(
         .filter(|cost| cost.is_finite() && *cost >= 0.0)
         .map_or(0, |cost| (cost * 1_000_000.0).round() as u64);
     let day = today();
-    let turn = Turn {
-        input_tokens: input,
-        output_tokens: output,
-        cost_micros,
-        paid: catalog,
-    };
     if catalog {
-        record_with(pool, PLATFORM, None, day, turn, None).await
+        let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+        sqlx::query("INSERT INTO usage_daily(scope,id,day,turns,input_tokens,output_tokens,cost_micros) VALUES(?,?,?,0,?,?,?) ON CONFLICT(scope,id,day) DO UPDATE SET input_tokens=input_tokens+excluded.input_tokens,output_tokens=output_tokens+excluded.output_tokens,cost_micros=cost_micros+excluded.cost_micros")
+            .bind(PLATFORM)
+            .bind(PLATFORM)
+            .bind(day)
+            .bind(i64::try_from(input).unwrap_or(i64::MAX))
+            .bind(i64::try_from(output).unwrap_or(i64::MAX))
+            .bind(i64::try_from(cost_micros).unwrap_or(i64::MAX))
+            .execute(&mut *tx)
+            .await?;
+        prune_in(&mut tx, day).await?;
+        tx.commit().await?;
+        Ok(())
     } else if let Some(owner) = owner.filter(|owner| !owner.is_empty()) {
+        let turn = Turn {
+            input_tokens: input,
+            output_tokens: output,
+            cost_micros,
+            paid: false,
+        };
         record_on(pool, owner, None, day, turn).await
     } else {
         Ok(())
@@ -264,6 +276,12 @@ pub(crate) async fn turn_in(
             .execute(&mut **tx)
             .await?;
     }
+    prune_in(tx, day).await?;
+    Ok(())
+}
+
+/// Delete usage rows older than the retention window once per new day in this process.
+async fn prune_in(tx: &mut Transaction<'_, Sqlite>, day: i64) -> Result<()> {
     if PRUNED.swap(day, Ordering::Relaxed) != day {
         sqlx::query("DELETE FROM usage_daily WHERE day<?")
             .bind(day - RETENTION_DAYS + 1)
@@ -1596,6 +1614,41 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(tokens, 3_020);
+    }
+
+    #[tokio::test]
+    async fn probe_usage_counts_for_the_owner_or_on_the_platform_scope() {
+        let pool = pool().await;
+        let response = serde_json::json!({
+            "usage": {"input_tokens": 12, "output_tokens": 3, "cost_usd": 0.0005}
+        });
+        record_probe(&pool, Some("u1"), false, &response)
+            .await
+            .unwrap();
+        record_probe(&pool, Some("u1"), true, &response)
+            .await
+            .unwrap();
+        record_probe(&pool, None, false, &response).await.unwrap();
+        let day = today();
+        assert_eq!(used(&pool, REQUESTER, "u1", day).await.unwrap(), 1);
+        let mine: (i64, i64, i64) = sqlx::query_as(
+            "SELECT input_tokens, output_tokens, cost_micros FROM usage_daily WHERE scope='requester' AND id='u1' AND day=?",
+        )
+        .bind(day)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(mine, (12, 3, 500));
+        let platform: (i64, i64, i64) = sqlx::query_as(
+            "SELECT input_tokens, output_tokens, cost_micros FROM usage_daily WHERE scope='platform' AND id='platform' AND day=?",
+        )
+        .bind(day)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(platform, (12, 3, 500));
+        assert_eq!(used(&pool, REQUESTER, PLATFORM, day).await.unwrap(), 0);
+        assert_eq!(used(&pool, PLATFORM, PLATFORM, day).await.unwrap(), 0);
     }
 
     fn party(model: &str, catalog: bool) -> RunParty {

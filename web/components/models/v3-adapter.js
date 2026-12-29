@@ -236,6 +236,8 @@ export function createModelAdapter(request, agentId, onAssignment, {onDraft, onC
     loadConfig:async()=>{await read();await Promise.all((roster()?.entry_ids||[]).map(async id=>{const c=catalog.connections[catalog.entries[id]?.connection_id];if(c)try{statuses.set(c.id,await request('/models/connections/'+encodeURIComponent(c.id)+'?agent_id='+encodeURIComponent(agentId)));}catch{statuses.delete(c.id);}}));return {provider:'webagent_catalog',roster:rows(),role_assignments:Object.fromEntries(Object.entries(roster()?.roles||{}).map(([r,a])=>[r,a.entry_id]))};},
     // Owner-only: removes a saved model from My Models and every agent using it.
     deleteMyModel:id=>request('/models/me/catalog/entries/'+encodeURIComponent(id),'DELETE'),
+    // The model table's health poll reads fresh health without changing the catalog or draft.
+    refreshHealth:async()=>{const fresh=await request(scope);return Object.entries(fresh?.health||{}).map(([entry_id,health])=>({entry_id,health}));},
     checkModelHealth:id=>request('/models/health/check','POST',{entry_id:id,agent_id:agentId}),
     clearModelHealth:id=>request('/models/health/clear','POST',{entry_id:id,agent_id:agentId}),
     saveRoster:payload=>queued(()=>save(payload)),

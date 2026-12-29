@@ -66,6 +66,9 @@ person is refused (`review_scope`, `crates/modules/manager/src/runtime.rs`).
 - Which calls are covered, what stands in for a refused model and what people read:
   [model-assignment.md](model-assignment.md#the-owners-catalog-switch). The payer reads the reason; a run that
   was refused waits and continues by itself.
+- A catalog model that `allowed` refuses is shown inactive on Models pages with the reason
+  `catalog credit used up` ([model-health.md](model-health.md)): no probe starts, it has no Check
+  now or Clear button, and no health record or notice is written.
 
 ## The pause
 

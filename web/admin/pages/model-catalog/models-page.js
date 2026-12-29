@@ -61,8 +61,8 @@ export async function mountAppModels(host) {
     published=(roster.history||[]).find(h=>h.revision===roster.published_revision)?.entries||{};
     // Published models whose new key waits for Save (ids only; keys never reach the page).
     pendingKeys=data.pending_keys||[];
-    staged=rows(roster.draft);
     healthView=data.health||{};limitViews=data.models||{};rowCompaction.refresh();
+    staged=rows(roster.draft);
   }
   // Drops a published model's pending key; the published key stays.
   async function dropKey(id) {
@@ -113,10 +113,25 @@ export async function mountAppModels(host) {
     for(const wrap of host.querySelectorAll('#ac-model-host [data-entry-id]'))_markDrafted(wrap.querySelector(':scope > .ac-saved-row'),ids.has(wrap.dataset.entryId),{fit:false});
   }
   let providerFiles=null;
+  // Read the catalog's health again after Check now/Clear and rebuild the staged rows from the
+  // current draft so the table's reload shows the new state.
+  async function refreshHealth() {
+    const data=await request(path);
+    healthView=data.health||{};limitViews=data.models||limitViews;rowCompaction.refresh();
+    staged=rows(roster.draft);paint();
+  }
   const adapter={
     loadConfig:async()=>({provider:'deepseek',roster:structuredClone(staged),role_assignments:{}}),
-    checkModelHealth:entryId=>request('/models/health/check','POST',{entry_id:entryId,catalog:true}),
-    clearModelHealth:entryId=>request('/models/health/clear','POST',{entry_id:entryId,catalog:true}),
+    checkModelHealth:async entryId=>{
+      const result=await request('/models/health/check','POST',{entry_id:entryId,catalog:true});
+      await refreshHealth();return result;
+    },
+    clearModelHealth:async entryId=>{
+      const result=await request('/models/health/clear','POST',{entry_id:entryId,catalog:true});
+      await refreshHealth();return result;
+    },
+    // The model table's health poll reads the catalog again without reloading the table.
+    refreshHealth:async()=>{await refreshHealth();return {roster:structuredClone(staged)};},
     // Provider files on the server name the platform providers; the subscription is per-account only.
     loadPresets:async()=>{
       const {providers:files}=await request('/models/providers');

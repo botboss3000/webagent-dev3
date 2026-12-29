@@ -220,7 +220,7 @@ All under `/api/v3`. "Not found" is the same answer for a chat that is not there
 | `POST /sessions/{sid}/help/answer` `{request_id, allow}` | owner | answers the agent's suggestion: `{"help"}`; 409 `changed`, `no_staff` or `help_off` |
 | `DELETE /sessions/{sid}/help` `{request_id}` | whoever may end it | `{"help"}`; 409 `changed` when it is not the open one any more, 403 `owner_only` |
 | `GET /agents/{id}/shared-sessions?before=&limit=` | staff of the agent | `{"requests", "chats", "next"}`; `limit` 1 to 50, `next` goes back as `before`. `requests` (at most 100) only on the first page |
-| `GET /staff-requests` | anybody signed in | the requests waiting for them ([push-notifications.md](push-notifications.md), "Routes") |
+| `GET /staff-requests` | anybody signed in | the requests waiting for them ([push-notifications-implementation.md](push-notifications-implementation.md), "Routes") |
 
 `GET /sessions/{sid}/sharing` holds `help` (the request without what the reader may not know; the reason only for the chat's owner and staff) and `staff`: `available`, `may_join`, `closed`,
 `private`, `can_ask`, `may_open`, `can_close`, `open_days`. The stream's `session_updated` carries `help: {id, status}`, so an open page follows at once.

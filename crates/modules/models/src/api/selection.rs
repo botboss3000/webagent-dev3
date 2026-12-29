@@ -112,9 +112,23 @@ pub async fn response<C: RuntimeStorage>(
         .store
         .agent_model_adoptions(&caller.user_id, agent)
         .await?;
+    // Models the owner's catalog switch refuses are not in the picker's ladder.
+    let refused: std::collections::BTreeSet<String> = if access
+        .as_ref()
+        .is_some_and(|access| !access.owner_catalog.allowed)
+    {
+        catalog
+            .platform_sources
+            .iter()
+            .filter(|(_, pin)| covers(&pin.entry.transport))
+            .map(|(id, _)| id.clone())
+            .collect()
+    } else {
+        std::collections::BTreeSet::new()
+    };
     let mut health = app
         .store
-        .health_view(catalog, Some(agent), &caller.user_id, false)
+        .health_view(catalog, Some(agent), &caller.user_id, false, &refused)
         .await?;
     // Catalog credit or plan refusal is not model health: no record, no Clear, no notice.
     if access
@@ -586,9 +600,10 @@ pub async fn own_models<C: RuntimeStorage>(app: &Runtime<'_, C>, identity: Value
         .iter()
         .filter(|(id, e)| own_record(&catalog, &caller.user_id, id, &e.owner_id))
         .collect();
+    let refused = std::collections::BTreeSet::new();
     let health = app
         .store
-        .health_view(&catalog, None, &caller.user_id, false)
+        .health_view(&catalog, None, &caller.user_id, false, &refused)
         .await?;
     Ok(Json(
         json!({"owner_id":caller.user_id,"revision":catalog.revision,

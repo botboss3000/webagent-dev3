@@ -8,7 +8,7 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 25] = [
+const IDS: [&str; 26] = [
     "app_settings",
     "build_audit",
     "designer",
@@ -27,6 +27,7 @@ const IDS: [&str; 25] = [
     "find_ranking",
     "models_runtime",
     "model_backup",
+    "model_health",
     "command_limits",
     "billing",
     "mail",
@@ -49,6 +50,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "admin_alerts" => webagent_notifications::alerts::LIVE_CONFIG,
         "models_runtime" => webagent_models::settings::LIVE,
         "model_backup" => webagent_models::backup_policy::LIVE,
+        "model_health" => webagent_models::health_settings::LIVE,
         "billing" => crate::access::billing::LIVE,
         "mail" => webagent_notifications::mail::settings::LIVE,
         "push" => webagent_notifications::push::settings::LIVE,
@@ -178,6 +180,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "model_backup" => {
             webagent_models::backup_policy::BackupPolicy::parse(&serde_json::to_vec(value)?)?;
+        }
+        "model_health" => {
+            webagent_models::health_settings::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "auto_plus" => {
             webagent_engine::runtime::auto_plus::validate_file(&serde_json::to_string(value)?)?;

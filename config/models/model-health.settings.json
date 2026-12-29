@@ -1,0 +1,187 @@
+{
+  "settings": [
+    {
+      "id": "models.model_health.probe.schedule_minutes",
+      "description": "Minutes after a failure for each early model health probe; the last value is followed by repeats.",
+      "type": "integer",
+      "pointer": "/probe/schedule_minutes/{step}",
+      "optional": true,
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "probe sooner after a failure",
+        "spread the first checks over the first hour"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "parameters": {
+        "step": [
+          "0",
+          "1",
+          "2",
+          "3",
+          "4",
+          "5",
+          "6",
+          "7",
+          "8",
+          "9",
+          "10",
+          "11"
+        ]
+      },
+      "unit": "minutes",
+      "min": 1,
+      "max": 1440,
+      "bounds": "validator",
+      "notes": "A list of 1 to 12 increasing values."
+    },
+    {
+      "id": "models.model_health.probe.repeat_minutes",
+      "description": "Minutes between later model health probes once the schedule list is used up.",
+      "type": "integer",
+      "pointer": "/probe/repeat_minutes",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "probe every half hour after the first hour"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "unit": "minutes",
+      "min": 1,
+      "max": 1440,
+      "bounds": "validator"
+    },
+    {
+      "id": "models.model_health.probe.window_hours",
+      "description": "Hours after a failure after which automatic model health probes stop.",
+      "type": "integer",
+      "pointer": "/probe/window_hours",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "stop automatic probes after twelve hours"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "unit": "hours",
+      "min": 1,
+      "max": 168,
+      "bounds": "validator"
+    },
+    {
+      "id": "models.model_health.probe.output_tokens",
+      "description": "Output token limit of one model health probe call.",
+      "type": "integer",
+      "pointer": "/probe/output_tokens",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow a longer probe reply"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "unit": "tokens",
+      "min": 1,
+      "max": 256,
+      "bounds": "validator"
+    },
+    {
+      "id": "models.model_health.probe.timeout_seconds",
+      "description": "Seconds one model health probe call may take.",
+      "type": "integer",
+      "pointer": "/probe/timeout_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "give slow models more time to answer a probe"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "unit": "seconds",
+      "min": 5,
+      "max": 600,
+      "bounds": "validator"
+    },
+    {
+      "id": "models.model_health.probe.max_parallel",
+      "description": "Most model health probes that run at the same time.",
+      "type": "integer",
+      "pointer": "/probe/max_parallel",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "check more models at once"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "unit": "probes",
+      "min": 1,
+      "max": 8,
+      "bounds": "validator"
+    },
+    {
+      "id": "models.model_health.probe.jitter_percent",
+      "description": "Most extra wait before a probe, as a percent of its offset from the failure.",
+      "type": "integer",
+      "pointer": "/probe/jitter_percent",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "spread probes wider after a provider outage"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "unit": "percent",
+      "min": 0,
+      "max": 50,
+      "bounds": "validator"
+    },
+    {
+      "id": "models.model_health.probe.jitter_max_seconds",
+      "description": "Longest extra wait before a probe.",
+      "type": "integer",
+      "pointer": "/probe/jitter_max_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "cap the probe spread at thirty seconds"
+      ],
+      "areas": [
+        "models",
+        "reliability"
+      ],
+      "unit": "seconds",
+      "min": 0,
+      "max": 600,
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {
+    "/schema_version": "File format version; not a setting.",
+    "/probe/schedule_minutes": "A list; each probe time is described on its own (models.model_health.probe.schedule_minutes)."
+  }
+}

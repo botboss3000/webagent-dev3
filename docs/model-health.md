@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/models/src/health.rs, crates/modules/models/src/api/health.rs, crates/modules/engine/src/runtime/model_health.rs, crates/modules/engine/src/usage_ledger.rs, crates/store-host/src/model_notices.rs, crates/modules/notifications/src/push/model.rs, web/components/models/model-table.js, web/pages/notifications/notifications-page.js
+covers: crates/modules/models/src/health.rs, crates/modules/models/src/health_settings.rs, crates/modules/models/src/api/health.rs, crates/modules/engine/src/runtime/model_health.rs, crates/modules/engine/src/usage_ledger.rs, crates/store-host/src/model_notices.rs, crates/modules/notifications/src/push/model.rs, web/components/models/model-table.js, web/pages/notifications/notifications-page.js, config/models/model-health.json, config/models/model-health.settings.json
 summary: Shared model health records, inactive model skipping, failure rules, the probe schedule, in-app notices and model-problem push
 ---
 
@@ -8,7 +8,7 @@ summary: Shared model health records, inactive model skipping, failure rules, th
 
 One shared health record per model target tells every agent and every session whether a model is
 active. An inactive model is skipped by new calls until a probe or a credential change clears it.
-This page describes the record, the failure rules and the probe schedule.
+This page describes the record, the failure rules, the probe schedule and its live settings.
 
 ## Targets and records
 
@@ -50,28 +50,49 @@ use the active primary again.
 
 ## Probe schedule
 
-A probe schedule starts from the failure: 5, 15, 30 and 60 minutes after it, then hourly, up to
-24 hours. The pure schedule and record transitions (`probe_succeeded`, `probe_failed`) check the
-record version, so an older probe result cannot clear a later failure. A manual check does not
-move the automatic schedule. A record keeps its outage start (`outage_since`) apart from its
-latest failure time (`since`): a further failure while the model is still inactive restarts the
-probe schedule but keeps the same outage, so notices and pushes stay one per outage.
+A probe schedule starts from the failure: by default 5, 15, 30 and 60 minutes after it, then
+hourly, up to 24 hours. The live settings file changes these times and the window (see
+Configuration below). The pure schedule and record transitions (`probe_succeeded`, `probe_failed`)
+check the record version, so an older probe result cannot clear a later failure. A manual check
+does not move the automatic schedule. A record keeps its outage start (`outage_since`) apart from
+its latest failure time (`since`): a further failure while the model is still inactive restarts
+the probe schedule but keeps the same outage, so notices and pushes stay one per outage.
+
+## Configuration
+
+`config/models/model-health.json` is read live (`webagent_models::health_settings`, listed in
+`live-files.json` and the settings catalog); descriptors are in `model-health.settings.json`. An
+edit that does not validate is refused and the last good version stays in use; a file that was
+never readable gives the defaults below, which match the shipped file.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `probe.schedule_minutes` | `[5, 15, 30, 60]` | Minutes after a failure for each early probe; 1 to 12 increasing values |
+| `probe.repeat_minutes` | `60` | Minutes added between probes after the list is used up |
+| `probe.window_hours` | `24` | Hours after a failure after which automatic probes stop |
+| `probe.output_tokens` | `16` | Output token limit of one probe call |
+| `probe.timeout_seconds` | `60` | Time limit of one probe call |
+| `probe.max_parallel` | `2` | Most probes that run at the same time |
+| `probe.jitter_percent` | `10` | Most extra wait as a percent of the probe offset |
+| `probe.jitter_max_seconds` | `60` | Longest extra wait |
 
 ## Background probe worker
 
 One server-wide worker (`engine/src/runtime/model_health.rs`, spawned by the loop scheduler)
 probes due inactive targets. A lease row (`model_health_worker`) lets only one process probe at a
 time. Each tick it reads the targets of every non-stopped agent's published roster (including
-catalog backups), takes only due inactive targets, claims one target at a time with its version
-and a target lease, and sends one tiny real call through the normal transport with no tools and a
-short output cap. A probe result is applied only when the record version still matches; a newer
-failure ignores an older result. Jitter of up to 10 % of the offset (at most 60 s) spreads probes
-that failed together. Deleted, revoked or unauthorized targets are skipped.
+catalog backups), takes only due inactive targets, claims targets with their version and a target
+lease, and sends one tiny real call through the normal transport with no tools, the configured
+output cap and timeout, up to `probe.max_parallel` probes at once (manual checks first). A probe
+result is applied only when the record version still matches; a newer failure ignores an older
+result. Jitter of up to `probe.jitter_percent` percent of the offset (at most
+`probe.jitter_max_seconds`) spreads probes that failed together. Deleted, revoked or unauthorized
+targets are skipped.
 
 A probe that succeeds clears the record (active again); new runs then use the model again. A
-failed probe records its last check and moves the automatic schedule on. After 24 hours the model
-stays inactive with no more automatic probes until a credential or connection change (which clears
-the record, so the next call uses the model again) or a manual check.
+failed probe records its last check and moves the automatic schedule on. After `probe.window_hours`
+the model stays inactive with no more automatic probes until a credential or connection change
+(which clears the record, so the next call uses the model again) or a manual check.
 
 ### Probe usage
 
@@ -101,7 +122,8 @@ include it as `health` by entry id. Code: `health_view`, `admin_health_view` in
   buttons are disabled. A manual probe request is held in `model_health_probe_request` and claimed
   by one worker.
 - A catalog row whose owner has no catalog credit or plan is shown inactive with the reason
-  "catalog credit used up" and has no Clear button. No health record is written for it.
+  "catalog credit used up" and has no Check now or Clear button. No probe starts and no health
+  record is written for it.
 
 ## In-app notices
 
@@ -113,6 +135,8 @@ outage (`model_health:<outage>:<target>` reference), with the model's name and r
 - a catalog model: every active administrator;
 - while an agent has no healthy model left: also that agent's owner and active Operators.
   If any other listed model of the agent is active, they are not told about this outage.
+
+While one of an owner's agents is stopped, that owner's own-model entries stay open.
 
 The notice kinds are `model_inactive` (warning, action `check_model`), `model_recovered` (info,
 read) and `model_closed` (info, read, no action). Recovery updates the same entry in place and

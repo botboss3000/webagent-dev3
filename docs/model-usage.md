@@ -49,7 +49,7 @@ Compaction calls recorded before `compaction_feed` existed (2026-12-22) stay the
 Model health probes (`usage_ledger::record_probe`): an answered own-model probe counts like a
 normal model call for the connection owner (tokens, cost and a daily call); an answered
 catalog-model probe counts for no user's limit or billing and is stored as platform usage
-(`usage_daily`, scope `platform`). See [model-health.md](model-health.md).
+(`usage_daily`, scope `platform`, zero turns). See [model-health.md](model-health.md).
 
 Calls to catalog models that are charged to the agent's owner do not count toward the daily calls of
 the person who caused them (`usage_daily`, scope requester; `paid_call` in `usage_ledger.rs`,

@@ -1282,7 +1282,7 @@ impl<
             return Ok(Some((status, rows)));
         }
         // The model's own flag, kept before code may replace it: push notifications tell a
-        // question or a finished run apart by it (docs/push-notifications.md, check 10).
+        // question or a finished run apart by it (docs/push-notifications-implementation.md, check 10).
         if status["fallback"] != true {
             if let Some(flag) = status["flag"].as_str() {
                 status["model_flag"] = json!(flag);

@@ -1,5 +1,5 @@
-//! What a notification says and when it may go (`docs/push-notifications.md`, "What a completed
-//! run means", "Looking, and when to wait", "What people see"). Pure rules over facts the
+//! What a notification says and when it may go (`docs/push-notifications-implementation.md`,
+//! "The sender"). Pure rules over facts the
 //! sender read just before: no storage, no clock.
 use serde_json::Value;
 

@@ -210,7 +210,9 @@ retried. Session naming does the same on its own pinned plan; only blank titles 
   the run takes the normal retry and Resume path. Then it restores platform pins, checks the
   role's capability and tier, and pins the backup policy into the plan. Every caller of a new
   model call uses it (chat, compaction, run status, message review, Scout, the critical guard,
-  media lanes, session naming), so an inactive model is skipped everywhere. A run already on
+  media lanes, session naming), so an inactive model is skipped everywhere. A catalog entry
+  refused by the owner's catalog switch is not model health: it shows inactive with the reason
+  `catalog credit used up`, starts no probe and writes no health record. A run already on
   a backup keeps its pinned plan until it ends. A backup platform entry
   that no longer pins (removed from the published catalog, or its transport or capability
   changed) is dropped from the plan, as selection drops unusable aliases; only a primary

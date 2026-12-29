@@ -1,4 +1,4 @@
-//! The sender (`docs/push-notifications.md`, "The sender"): one task per push service, each with
+//! The sender (`docs/push-notifications-implementation.md`, "The sender"): one task per push service, each with
 //! its own wake signal and up to four sends at once, plus the hourly clean-up. Every job is
 //! checked again just before it is posted, nothing cached: the device, the audience, the
 //! account, the sign-in, the server key, the person's access to the chat, whether the event is

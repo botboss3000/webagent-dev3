@@ -1,4 +1,4 @@
-//! The seven routes (`docs/push-notifications.md`, "Routes"). All but the stop route sit behind
+//! The seven routes (`docs/push-notifications-implementation.md`, "Routes"). All but the stop route sit behind
 //! the normal sign-in, request-token and origin checks, and serve only a person's own sign-in:
 //! never a guest, a test account, a widget, an agent's browser or a bearer token. Turning on,
 //! opening, switches and tests also need the audience in `config/notifications/push.json` to

@@ -1,5 +1,5 @@
 'use strict';
-// Notifications on this device, the page side (docs/push-notifications.md, "In the browser").
+// Notifications on this device, the page side (docs/push-notifications-implementation.md, "In the browser").
 //   start(me)    web/shell/shell.js, for a signed-in person: the app was opened here; repeated
 //                when the page becomes visible (at most every 30 seconds) and after a new
 //                request token. People who never turned notifications on cost no request.

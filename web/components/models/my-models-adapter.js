@@ -94,6 +94,11 @@ export function createMyModelsAdapter(request, { onReloaded } = {}) {
   }
   const adapter = {
     loadConfig: async () => { await read(); return { provider: '', role_assignments: {}, roster: rows() }; },
+    // The model table's health poll reads fresh health without changing `data` or its revision.
+    refreshHealth: async () => {
+      const fresh = await request('/models/me/models');
+      return Object.entries(fresh?.health || {}).map(([entry_id, health]) => ({ entry_id, health }));
+    },
     checkModelHealth: entryId => request('/models/health/check', 'POST', { entry_id: entryId }),
     clearModelHealth: entryId => request('/models/health/clear', 'POST', { entry_id: entryId }),
     loadPresets: providerPresets,

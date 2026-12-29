@@ -353,6 +353,7 @@ export function mountModelTable(host, opts = {}) {
   const computersInProviders = providerView && !catalogReadOnly
     && ['bridgeClients', 'pairBridge', 'revokeBridgeClient'].every(name => typeof adapter[name] === 'function');
   let pairing = null; // the setup prompt that "Pair a computer" opens
+  let healthPoll = null; // reload timer while any health check is running
 
   // ── instance state ──
   const S = {
@@ -3031,7 +3032,7 @@ export function mountModelTable(host, opts = {}) {
       flagsCell.appendChild(flag);
     });
     if (flagsCell.childElementCount) label.querySelector('.ac-saved-model-name').appendChild(flagsCell);
-    if (rowNotice) {
+    if (rowNotice || p.health) {
       const mark = document.createElement('span');
       mark.className = 'ac-saved-notice';
       mark.title = '';   // keeps the name's own hover title off the icon
@@ -3150,9 +3151,13 @@ export function mountModelTable(host, opts = {}) {
         cap === 'decision' ? 'decision models only' : undefined);
     });
     popover.appendChild(rolesSection);
+    _buildHealthActions(popover, p);
     if (rowMenuActions && !readOnly && !catalogReadOnly) _buildRowMenuActions(popover, p);
 
     _wireMorePopover(rolesBtn, popover);
+    } else {
+      // catalogOnly rows have no roles or menu; an inactive model still gets Check now and Clear.
+      _mountCatalogHealthMenu(p, rolesCell);
     } // end !catalogOnly role-popover block
     const { cell: usageCell, stat: usageStat } = usageCellParts();
     row.appendChild(usageCell);
@@ -3192,11 +3197,163 @@ export function mountModelTable(host, opts = {}) {
       closeRolesPopover = close;
     };
     button._openRoles = openRoles;
+    button._popover = popover;
+    button._placePopover = () => shown?.place?.();
     button.addEventListener('click', (e) => {
       e.stopPropagation();
       if (shown) shown.close();
       else openRoles();
     });
+  }
+
+  // MODEL-HEALTH: Check now and Clear live in their own section so every Models page can use
+  // them, including catalog-only rows without a roles menu. Credit-refused rows get no actions.
+  function _hasHealthActions(p) {
+    return !!(p && p.health && !p.health.active && !p.health.credit);
+  }
+  function _fillHealthActions(section, p) {
+    section.replaceChildren();
+    const head = document.createElement('div'); head.className = 'ac-pm-section-head';
+    const label = document.createElement('span'); label.className = 'ac-pm-section-title'; label.textContent = 'Health';
+    head.appendChild(label); section.appendChild(head);
+    const healthButton = (text, onClick) => {
+      const btn = document.createElement('button'); btn.type = 'button';
+      btn.className = 'popover-item'; btn.textContent = text;
+      btn.addEventListener('click', event => { event.stopPropagation(); onClick(btn); });
+      section.appendChild(btn); return btn;
+    };
+    const checking = p.health.checking;
+    const check = healthButton(checking ? 'Checking\u2026' : 'Check now', async btn => {
+      btn.disabled = true;
+      try { await adapter.checkModelHealth(p.entry_id); closeRolesPopover?.(); await reload(); }
+      catch (error) { btn.disabled = false; setModelStatus(error.message || 'Check could not start.', true); }
+    });
+    if (checking) check.disabled = true;
+    if (p.health.can_clear) {
+      const clear = healthButton(checking ? 'Checking\u2026' : 'Clear', async btn => {
+        btn.disabled = true;
+        try { await adapter.clearModelHealth(p.entry_id); closeRolesPopover?.(); await reload(); }
+        catch (error) { btn.disabled = false; setModelStatus(error.message || 'Clear failed.', true); }
+      });
+      if (checking) clear.disabled = true;
+    }
+  }
+  function _buildHealthActions(popover, p) {
+    if (!_hasHealthActions(p)) return false;
+    const section = document.createElement('div');
+    section.className = 'ac-pm-section ac-health-section';
+    _fillHealthActions(section, p);
+    popover.appendChild(section);
+    return true;
+  }
+  function _syncHealthSection(popover, p) {
+    if (!popover) return;
+    const existing = popover.querySelector('.ac-health-section');
+    if (!_hasHealthActions(p)) { existing?.remove(); return; }
+    if (existing) { _fillHealthActions(existing, p); return; }
+    const section = document.createElement('div');
+    section.className = 'ac-pm-section ac-health-section';
+    _fillHealthActions(section, p);
+    popover.appendChild(section);
+  }
+  function _mountCatalogHealthMenu(p, cell) {
+    const existing = cell.querySelector('.ac-health-only-btn');
+    if (!_hasHealthActions(p)) {
+      if (existing) {
+        if (existing.classList.contains('open')) closeRolesPopover?.();
+        existing.remove();
+      }
+      return;
+    }
+    if (existing) {
+      _syncHealthSection(existing._popover, p);
+      existing._placePopover?.();
+      return;
+    }
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ac-saved-roles-btn ac-health-only-btn';
+    button.title = 'Model health actions';
+    button.innerHTML = MORE_ICON;
+    const popover = document.createElement('div');
+    popover.className = 'ac-saved-roles-popover';
+    _buildHealthActions(popover, p);
+    _wireMorePopover(button, popover);
+    cell.appendChild(button);
+  }
+  function _syncRowHealth(p, wrap) {
+    if (!wrap || !wrap.isConnected) return;
+    const name = wrap.querySelector('.ac-saved-model-name');
+    if (!name) return;
+    let mark = wrap.querySelector('.ac-saved-notice');
+    if (!mark && (rowNotice || p.health)) {
+      mark = document.createElement('span');
+      mark.className = 'ac-saved-notice';
+      mark.title = '';
+      tipAnchor(mark, () => {
+        const notices = noticesFor(p);
+        return notices.length ? { wide: true, html: notices.map(notice => `<div class="ac-saved-notice-part"><b>${esc(notice.title)}</b>` + notice.lines.map(line => `<div class="ac-saved-notice-line">${esc(line)}</div>`).join('') + '</div>').join('') } : null;
+      });
+      mark.addEventListener('click', event => requestTouchVibration(event));
+      name.appendChild(mark);
+      noticeIcons.add({ p, mark });
+    }
+    if (mark) {
+      paintNotice({ p, mark });
+      if (![...noticeIcons].some(entry => entry.mark === mark)) noticeIcons.add({ p, mark });
+    }
+    let badge = wrap.querySelector('.ac-health-badge');
+    if (p.health && !p.health.active) {
+      if (!badge) {
+        badge = document.createElement('span');
+        badge.className = 'ac-health-badge';
+        name.appendChild(badge);
+      }
+      badge.textContent = p.health.checking ? 'Checking\u2026' : 'Inactive';
+    } else if (badge) badge.remove();
+    const cell = wrap.querySelector('.ac-saved-roles-cell');
+    if (!cell) return;
+    if (catalogOnly) {
+      _mountCatalogHealthMenu(p, cell);
+    } else {
+      const button = cell.querySelector('.ac-saved-roles-btn');
+      const popover = button?._popover || cell.querySelector('.ac-saved-roles-popover');
+      if (popover) {
+        _syncHealthSection(popover, p);
+        button?._placePopover?.();
+      }
+    }
+  }
+  function scheduleHealthPoll() {
+    clearTimeout(healthPoll);
+    healthPoll = !subscriptionDestroyed && typeof adapter.refreshHealth === 'function' && S.providers.some(p => p.health?.checking)
+      ? setTimeout(() => { void pollHealth(); }, 4000)
+      : null;
+  }
+  async function pollHealth() {
+    clearTimeout(healthPoll);
+    healthPoll = null;
+    if (subscriptionDestroyed) return;
+    let rows = null;
+    try {
+      if (typeof adapter.refreshHealth === 'function') {
+        const fresh = await adapter.refreshHealth();
+        rows = Array.isArray(fresh) ? fresh : fresh?.roster;
+      }
+    } catch (_) {
+      rows = null;
+    }
+    if (subscriptionDestroyed) return;
+    if (Array.isArray(rows)) {
+      const health = new Map(rows.map(row => [String(row.entry_id || ''), row.health || null]));
+      for (const p of S.providers) {
+        const id = String(p.entry_id || '');
+        if (!health.has(id)) continue;
+        p.health = health.get(id);
+        _syncRowHealth(p, saved.querySelector(`.ac-saved-injected[data-mt-uid="${p._uid}"]`));
+      }
+    }
+    scheduleHealthPoll();
   }
 
   // MODEL-ROW-MENU: the More menu's Effort slider, then Remove (two presses: the first arms it)
@@ -3216,30 +3373,6 @@ export function mountModelTable(host, opts = {}) {
       wrap.appendChild(control.element);
       effort.appendChild(wrap);
       trackRowEffort(p, control);
-    }
-    if (p.health && !p.health.active) {
-      const healthActions = section('Health');
-      const healthButton = (text, onClick) => {
-        const btn = document.createElement('button'); btn.type = 'button';
-        btn.className = 'popover-item'; btn.textContent = text;
-        btn.addEventListener('click', event => { event.stopPropagation(); onClick(btn); });
-        healthActions.appendChild(btn); return btn;
-      };
-      const checking = p.health.checking;
-      const check = healthButton(checking ? 'Checking\u2026' : 'Check now', async btn => {
-        btn.disabled = true;
-        try { await adapter.checkModelHealth(p.entry_id); closeRolesPopover?.(); await reload(); setTimeout(() => { if (p.health?.checking) void reload(); }, 4000); }
-        catch (error) { btn.disabled = false; setModelStatus(error.message || 'Check could not start.', true); }
-      });
-      if (checking) check.disabled = true;
-      if (p.health.can_clear && !p.health.credit) {
-        const clear = healthButton(checking ? 'Checking\u2026' : 'Clear', async btn => {
-          btn.disabled = true;
-          try { await adapter.clearModelHealth(p.entry_id); closeRolesPopover?.(); await reload(); setTimeout(() => { if (p.health?.checking) void reload(); }, 4000); }
-          catch (error) { btn.disabled = false; setModelStatus(error.message || 'Clear failed.', true); }
-        });
-        if (checking) clear.disabled = true;
-      }
     }
     const actions = section('Model');
     const action = (text, onClick) => {
@@ -3798,9 +3931,11 @@ export function mountModelTable(host, opts = {}) {
         credential_email: p.credential_email || '',
         credential_plan_type: p.credential_plan_type || '',
         use_for_system: !!p.use_for_system,
-        use_for_voice: !!p.use_for_voice, _uid: ++S.uid,
+        use_for_voice: !!p.use_for_voice,
+        health: p.health || null, _uid: ++S.uid,
       });
       S.providers = (Array.isArray(cfg.roster) ? cfg.roster : []).map(norm);
+      scheduleHealthPoll();
       // MODEL-LEGEND-ALIAS: publish the normalised roster so the sibling analytics
       // chart can replace raw model ids with the display names shown on these rows.
       if (onRoster) { try { onRoster(S.providers); } catch (_) {} }
@@ -3827,7 +3962,7 @@ export function mountModelTable(host, opts = {}) {
   function destroy() {
     subscriptionDestroyed = true;
     saved.__reorderCleanup?.();
-    clearTimeout(fetchDebounce); clearTimeout(autosaveDebounce);
+    clearTimeout(fetchDebounce); clearTimeout(autosaveDebounce); clearTimeout(healthPoll);
     subscriptionCountdownHandles.forEach(timer => clearInterval(timer));
     subscriptionCountdownHandles.clear();
     closeRolesPopover?.();

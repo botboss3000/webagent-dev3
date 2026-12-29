@@ -2,7 +2,7 @@
 //! look (`looking=` on its refresh) while it is visible, focused, on screen and touched within
 //! three minutes, and deciding an approval counts too. A look is kept 30 minutes; after a
 //! restart at most one unneeded notification appears. The sender reads it before each send
-//! (`docs/push-notifications.md`, "Looking, and when to wait").
+//! (`docs/push-notifications-implementation.md`, "Looking, and when to wait").
 use std::collections::HashMap;
 use std::sync::Mutex;
 

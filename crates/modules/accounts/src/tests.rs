@@ -215,7 +215,7 @@ async fn expiry_logout_and_explicit_revoke() {
         .unwrap()
         .is_none());
 }
-/// Sign Out and both Revoke paths end the notification devices of that one sign-in (docs/push-notifications.md, "When a device stops").
+/// Sign Out and both Revoke paths end the notification devices of that one sign-in (docs/push-notifications-implementation.md, "When a device stops").
 #[tokio::test]
 async fn ending_a_sign_in_ends_its_notification_devices() {
     use webagent_notifications::push::store::{self, Address, SignIn, TurnOn};

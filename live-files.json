@@ -48,6 +48,7 @@
     "config/media/*.settings.json",
     "config/media/voice.json",
     "config/models/*.settings.json",
+    "config/models/model-health.json",
     "config/models/models-runtime.json",
     "config/models/providers/*.json",
     "config/notifications/*.settings.json",

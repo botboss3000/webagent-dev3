@@ -2174,3 +2174,202 @@ async fn stopped_agent_of_another_owner_does_not_keep_an_unused_model_open() {
         .connections
         .contains_key("default-subscription"));
 }
+
+#[tokio::test]
+async fn health_view_uses_the_picker_ladder_and_health_controls_check_owner() {
+    use webagent_models::api::health::{check, clear, Request};
+    use webagent_models::health::{own_target, HealthReason};
+    let (_root, app) = fixture().await;
+    let mut catalog = selection_fixture(&app).await;
+    // A third roster entry that no picker ladder reaches: Standard is "two", whose only
+    // backup is the alias "one".
+    let mut connection = catalog.connections["one"].clone();
+    connection.id = "three".into();
+    connection.credential_ref = "credential:three".into();
+    catalog.connections.insert("three".into(), connection);
+    let mut entry = catalog.entries["one"].clone();
+    entry.id = "three".into();
+    entry.connection_id = "three".into();
+    entry.upstream_model = "model-three".into();
+    entry.display_name = "model-three".into();
+    catalog.entries.insert("three".into(), entry);
+    catalog
+        .agent_models
+        .get_mut("agent-a")
+        .unwrap()
+        .entry_ids
+        .push("three".into());
+    let repo = app.store.models_repository();
+    let two = own_target("two", "model-two");
+    let one = own_target("one", "model-one");
+    repo.record_model_failure(&two, HealthReason::QuotaExhausted, 1_000)
+        .await
+        .unwrap();
+    // The alias backup is in use, not the unreachable roster entry "three".
+    let view = repo
+        .health_view(
+            &catalog,
+            Some("agent-a"),
+            "admin",
+            false,
+            &std::collections::BTreeSet::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(view["two"]["active"], false);
+    assert_eq!(view["two"]["reason"], "quota_exhausted");
+    assert_eq!(view["two"]["backup_in_use"], "model-one");
+    assert!(view["two"]["can_clear"].as_bool().unwrap());
+    // With every ladder candidate inactive, no backup is named while "three" is active.
+    repo.record_model_failure(&one, HealthReason::InvalidCredentials, 1_000)
+        .await
+        .unwrap();
+    let view = repo
+        .health_view(
+            &catalog,
+            Some("agent-a"),
+            "admin",
+            false,
+            &std::collections::BTreeSet::new(),
+        )
+        .await
+        .unwrap();
+    assert!(view["three"]["active"].as_bool().unwrap());
+    assert!(view["two"]["backup_in_use"].is_null());
+    // A reader who is not the connection owner cannot Clear; anyone who can read may Check now.
+    let member = app
+        .store
+        .create_user_account(
+            "health_reader",
+            concat!("fixture-only-", "pass", "word-hash"),
+        )
+        .await
+        .unwrap()["user_id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    app.store
+        .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+        .await
+        .unwrap();
+    app.store
+        .assign_agent_membership(
+            "admin",
+            &member,
+            "agent-a",
+            crate::access::Relationship::Member,
+            false,
+            0,
+        )
+        .await
+        .unwrap();
+    let as_member = repo
+        .health_view(
+            &catalog,
+            Some("agent-a"),
+            &member,
+            false,
+            &std::collections::BTreeSet::new(),
+        )
+        .await
+        .unwrap();
+    assert!(!as_member["two"]["can_clear"].as_bool().unwrap());
+    let runtime = app.models_runtime();
+    let request = || Request {
+        entry_id: "two".into(),
+        agent_id: Some("agent-a".into()),
+        catalog: false,
+    };
+    check(&runtime, json!({"_user_id": &member}), request())
+        .await
+        .unwrap();
+    assert!(repo
+        .due_probe_requests(crate::now())
+        .await
+        .unwrap()
+        .contains(&two));
+    let refused = clear(&runtime, json!({"_user_id": &member}), request())
+        .await
+        .map_err(crate::ApiError::from)
+        .unwrap_err();
+    assert_eq!(refused.0, StatusCode::FORBIDDEN);
+    clear(&runtime, json!({"_user_id": "admin"}), request())
+        .await
+        .unwrap();
+    assert!(repo.model_health(&two).await.unwrap().is_none());
+    assert!(repo
+        .due_probe_requests(crate::now())
+        .await
+        .unwrap()
+        .contains(&two));
+}
+
+#[tokio::test]
+async fn health_view_skips_a_refused_catalog_backup_for_an_own_backup() {
+    use webagent_models::health::{own_target, HealthReason};
+    use webagent_models::model_selection::Transport;
+    let (_root, app) = fixture().await;
+    let mut catalog = selection_fixture(&app).await;
+    // A catalog model "platform:p" is Standard's first backup after the own model "two";
+    // the second backup is the own model "one".
+    let mut connection = catalog.connections["one"].clone();
+    connection.id = "platform:p".into();
+    connection.credential_ref = "credential:platform-p".into();
+    connection.transport = Transport::Deepseek;
+    catalog.connections.insert("platform:p".into(), connection);
+    let mut entry = catalog.entries["one"].clone();
+    entry.id = "platform:p".into();
+    entry.connection_id = "platform:p".into();
+    entry.upstream_model = "deepseek-chat".into();
+    entry.display_name = "Catalog P".into();
+    catalog.entries.insert("platform:p".into(), entry);
+    catalog.platform_sources.insert(
+        "platform:p".into(),
+        crate::account_catalog::PlatformPin {
+            publication_revision: 1,
+            entry: crate::platform_catalog::Entry {
+                id: "p".into(),
+                display_name: "Catalog P".into(),
+                upstream_model: "deepseek-chat".into(),
+                transport: Transport::Deepseek,
+                capabilities: std::collections::BTreeSet::from(["text".into()]),
+                bridge_client: None,
+                bridge_route: None,
+                compaction: Default::default(),
+                effort: None,
+                backups: Vec::new(),
+                auto_resume_on_usage_reset: false,
+            },
+            credential_generation: "g".into(),
+        },
+    );
+    let roster = catalog.agent_models.get_mut("agent-a").unwrap();
+    roster.entry_ids.push("platform:p".into());
+    roster
+        .aliases
+        .insert("two".into(), vec!["platform:p".into(), "one".into()]);
+    let repo = app.store.models_repository();
+    let two = own_target("two", "model-two");
+    repo.record_model_failure(&two, HealthReason::QuotaExhausted, 1_000)
+        .await
+        .unwrap();
+    let active = repo
+        .health_view(
+            &catalog,
+            Some("agent-a"),
+            "admin",
+            false,
+            &std::collections::BTreeSet::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(active["two"]["backup_in_use"], "Catalog P");
+    // When the owner's switch refuses the catalog model, the ladder skips it and names "one".
+    let refused = std::collections::BTreeSet::from(["platform:p".to_owned()]);
+    let view = repo
+        .health_view(&catalog, Some("agent-a"), "admin", false, &refused)
+        .await
+        .unwrap();
+    assert_eq!(view["two"]["active"], false);
+    assert_eq!(view["two"]["backup_in_use"], "model-one");
+}
