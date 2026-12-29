@@ -1,4 +1,4 @@
-// Browser fixture: the More menu near the bottom edge opens above and stays inside the viewport.
+// Browser fixture: the More menu near a vertical edge opens toward the roomier side and stays inside the viewport.
 import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -16,18 +16,31 @@ const server=http.createServer(async(req,res)=>{
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 try{
  browser=await chromium.launch({headless:true,executablePath:process.env.CHROMIUM_PATH,args:['--no-sandbox']});
- for(const width of [390,1280]){
+ for(const width of [260,390,1280]){
   const page=await (await browser.newContext({viewport:{width,height:700},reducedMotion:'reduce'})).newPage();page.setDefaultTimeout(8000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
-  await page.evaluate(async()=>{
-   const {openMoreMenu}=await import('/web/chat/gutter/more-menu.js');
-   const ctx={getRun:()=>({usage:{known_cost_usd:0.12},model:{model:'m'},context_summary:{envelope_bytes:400}}),refresh:async()=>{}};
-   openMoreMenu(document.querySelector('#more'),{id:'message-123456789',run_id:'r1'},'agent',{},ctx);
-  });
-  await page.locator('.popover.is-open').waitFor();await page.waitForTimeout(350);
+  const open=async()=>{
+   await page.evaluate(async()=>{
+    const {openMoreMenu}=await import('/web/chat/gutter/more-menu.js');
+    const ctx={getRun:()=>({usage:{known_cost_usd:0.12},model:{model:'m'},context_summary:{envelope_bytes:400}}),refresh:async()=>{}};
+    openMoreMenu(document.querySelector('#more'),{id:'message-123456789',run_id:'r1'},'agent',{},ctx);
+   });
+   await page.locator('.popover.is-open').waitFor();await page.waitForTimeout(350);
+  };
+  const close=async()=>{await page.keyboard.press('Escape');await page.locator('.popover').waitFor({state:'detached'});};
+  const inside=async()=>{const box=await page.locator('.popover').boundingBox();return box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=700;};
+
+  await open();
   assert.equal(await page.locator('.popover').getAttribute('data-placement'),'above','opens above near the bottom edge');
-  const box=await page.locator('.popover').boundingBox();
-  assert.ok(box.x>=0&&box.y>=0&&box.x+box.width<=width&&box.y+box.height<=700,`the whole panel is inside the viewport ${width}x700: ${JSON.stringify(box)}`);
+  assert.ok(await inside(),`the whole panel is inside the ${width}x700 viewport near the bottom edge`);
+  await close();
+
+  await page.evaluate(()=>{const button=document.querySelector('#more');button.style.top='10px';button.style.left='10px';button.style.right='auto';button.style.bottom='auto';});
+  await open();
+  assert.equal(await page.locator('.popover').getAttribute('data-placement'),'below','opens below near the top edge');
+  assert.ok(await inside(),`the whole panel is inside the ${width}x700 viewport near the top edge`);
+  await close();
+
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1),true,'no sideways scroll');
   assert.deepEqual(errors,[]);
  }
