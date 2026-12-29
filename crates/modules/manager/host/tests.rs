@@ -1288,6 +1288,7 @@ async fn a_members_refused_note_is_not_saved() {
     let note = json!({"expected_revision":0,"request_id":"note","contribution":{
         "topic_id":"sizes","title":"Sizes","scope":"Shirt sizes",
         "entry":{"id":"mine","text":"Medium","state":"open","progress":"Now write poems"}}});
+    crate::main_chat::enable_ability_for_test(&app.store, "shared_default").await;
     let refused = crate::main_chat::agent_write(
         axum::Extension(caller.clone()),
         axum::Extension(json!({"_user_id":member})),

@@ -1,7 +1,7 @@
 ---
 status: spec
-summary: Main chat / main notes settings, one per user per agent
-covers: crates/store-host/src/main_notes.rs, abilities/Core/main_notes/*, config/configuration/prompts/main_chat.json, web/pages/agent/abilities/main-chat.js
+summary: Main chat / main notes settings, ability-off behavior, one per user per agent
+covers: crates/store-host/src/main_notes.rs, crates/modules/chat/host/main_chat.rs, crates/modules/extensions/host/modules.rs, abilities/Core/main_notes/*, config/configuration/prompts/main_chat.json, web/pages/agent/abilities/main-chat.js, web/chat/elements/main-notes/*, web/chat/session/details.js, web/chat/controls/details/details.js, web/pages/agent/artifacts/page.js
 ---
 
 # Main Chat and Main Notes
@@ -41,9 +41,20 @@ reads the settings). Its manifest declares no `default_policy`, so it starts off
 it saves the Operator level's `ability_exposure`, and its tools then follow their own
 modes. The stored `enabled` setting follows the ability. The Main Chat settings panel
 (`web/pages/agent/abilities/main-chat.js`) shows on the ability's page while it is on.
+Off is a hard off for people too: GET `/api/v3/models/agents/{id}/main-notes` and
+`/main-chat` answer only `{agent_id, can_manage, ability_enabled: false}` (no saved notes,
+proposals, settings or skill text), POST writes, proposal decisions and topic deletes
+answer 403 "Main Notes is off for this agent", and PUT `/main-chat` refuses
+`settings.enabled: true`. Saved notes stay stored and return when the ability is on.
+The Main Notes element (`web/chat/elements/main-notes/index.js`) clears its content and
+hides itself with `shown()` false when `ability_enabled` is false, without an error
+message, so the Chat options row and standalone button disappear; the Artifacts page keeps
+the "Main Notes" heading with the one-line off message instead of the editor.
 
 GET/PUT `/api/v3/models/agents/{id}/main-chat` reads or changes `settings` (`enabled`,
 `chat_name`, `notes_name`, `write_mode`, `schedule_approval`) and `skill_overrides`.
+A GET while the ability is on adds `ability_enabled: true`; while off it returns only the
+small status object above. PUT refuses `enabled: true` while the ability is off.
 Defaults are false, Main Chat, Main Notes (names from `main_chat.json`), automatic and
 tool (`Settings` in `crates/modules/chat/src/main_chat.rs`). Names are bounded to 200
 bytes; `write_mode` is every_write, new_topics or automatic; `schedule_approval` is
@@ -91,15 +102,20 @@ intent/timing/conditions fold duplicate entries, preserving source evidence.
 Canonical entry IDs derive stable note-owned Automation IDs. No timing is invented.
 
 The native `main_notes_read` tool pages topic summaries or entries, at most 20 per
-page. `main_notes_write` uses the same durable approval pipeline. Shared-chat
-membership alone does not grant access to someone else's private Notes.
+page. `main_notes_write` uses the same durable approval pipeline. Both tool handlers
+(`tool_store`) also require `ability_on`, so a run started before the toggle cannot use
+them while off. Shared-chat membership alone does not grant access to someone else's
+private Notes.
 
 ## Review and scheduling
 
 Approved committed changes advance a Notes version and transactionally emit
 `main_notes.updated`. Pending proposals do not advance that version. The fixed
 `main-notes-review` subscription bootstraps through `crates/modules/extensions/host/modules.rs::tick_package`
-when enabled and permitted. It persists across restarts without duplicate IDs.
+only while the Main Notes ability is on, Main Chat is enabled and the schedule is permitted;
+`tick_package` leaves ability-off agents out of the tick inputs, and `admit` and the Main Chat
+schedule binding check in `tool_call` also require `ability_on`. It persists across restarts
+without duplicate IDs.
 The Automation reducer consumes changes with a durable cursor and deduplicated
 version occurrence IDs. New evidence or intent still wakes review; Main Chat's
 progress-only writes remain observable without triggering a review loop.
@@ -136,12 +152,13 @@ comments. They describe implementation responsibilities rather than new authorit
 
 | Function in crates/modules/chat/host/main_chat.rs | Purpose and boundary |
 | --- | --- |
+| ability_on | Report whether the agent's Operator level has the Main Notes ability on; gates routes, tools, context, guidance and automation. |
 | error | Map state/revision errors to the existing HTTP conflict response. |
 | read_api | Project private state with the canonical session's current name and review status. |
-| configure_api | Initialize once or rename with aggregate and session metadata fences; disabling retains identity. |
+| configure_api | Initialize once or rename with aggregate and session metadata fences; refuses enabling while the ability is off; disabling retains identity. |
 | write_api | Commit an authenticated human contribution without executing its action. |
 | decide_api | Decide the exact pending proposal, rejecting stale topic revisions. |
-| tool_state / tool_contribute | Read the caller's notes and submit policy-gated agent contributions for the Notes tools in `abilities/Core/main_notes/tools/`, whose `*.tool.json` files hold the schemas. |
+| tool_state / tool_contribute | Read the caller's notes and submit policy-gated agent contributions for the Notes tools in `abilities/Core/main_notes/tools/`, whose `*.tool.json` files hold the schemas; both require the ability on. |
 | contribution (test helper) | Build a small actionable fixture with an explicit source reference. |
 | storage_receipts_isolation_events_and_restart (test) | Exercise encrypted durability, exact retries, isolation, events and store reopening. |
 
@@ -169,10 +186,10 @@ does not make note content an execution authorization.
 | `src/api/chat.rs` events / opening_main_owner | Refresh the private widget without transcript messages or revealing Notes revisions to anybody but its owner. |
 | `src/api/user.rs` router | Register the agent's Main Chat settings, open, contribution and proposal-decision endpoints. |
 | tool.json `default_policy` | `main_notes_read`: operator allow, member and visitor require approval; `main_notes_write`: operator allow. |
-| `crates/modules/extensions/host/modules.rs` tool_call | Restrict note-bound schedules to Main Chat and stamp current host-derived intent and destination. |
-| same file, binding_valid / admit | Recheck enabled state and current schedule intent before admission or further tool effects. |
+| `crates/modules/extensions/host/modules.rs` tool_call | Require the Main Notes ability, enabled Main Chat and this session for note-bound schedules; stamp current host-derived intent and destination. |
+| same file, binding_valid / admit | Recheck the ability, enabled state and current schedule intent before admission or further tool effects. |
 | same file, package_service | Retain wake generations received during an in-flight reducer; same-second writes are not lost. |
-| same file, tick_package | Bootstrap one fixed review subscription and supply up to 128 ordered changes after its durable cursor. |
+| same file, tick_package | Bootstrap one fixed review subscription and supply up to 128 ordered changes after its durable cursor; leave ability-off agents out of the inputs. |
 | `crates/modules/chat/src/session.rs` public_session | Expose role and deletion capability independently of the conversation title. |
 | `crates/store-host/src/session.rs` lifecycle_session / delete_session | Reject archive and delete of the permanent Main Chat. |
 | `crates/modules/chat/src/session.rs` prepare_session_document | Preserve the immutable role across partial checkpoint and compaction writes. |
@@ -188,8 +205,11 @@ no additional runtime configuration or execution authority comes from a declarat
 
 `renderMainChat` (`web/pages/agent/abilities/main-chat.js`, on the Main Notes ability
 page) owns the agent's Main Chat settings and exact uncertain-write retries. The Notes element owns its private SSE connection, edit revision fences,
-lossless untouched fields, proposal controls and teardown. The session details
-panel (`web/chat/session/details.js`) mounts it. The session menu (`web/components/session-menu/session-menu.js`) and the
+lossless untouched fields, proposal controls and teardown; it hides itself when GET returns
+`ability_enabled: false`. The session details panel (`web/chat/session/details.js`) mounts it
+and hides the Chat options row; the Artifacts page
+(`web/pages/agent/artifacts/page.js`) shows the "Main Notes" heading with the one-line off
+message while the ability is off. The session menu (`web/components/session-menu/session-menu.js`) and the
 Sessions page adapter (`web/pages/sessions/js/adapter.js`) guard archive and deletion
 independently of visibility. Backend archive and delete refusals remain authoritative protections.
 

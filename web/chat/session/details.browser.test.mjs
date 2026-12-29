@@ -78,7 +78,39 @@ try {
   assert.equal(result.tappedRow, 0, 'opening a row does not switch');
   assert.equal(result.promptText, 'First of audit1');
   assert.deepEqual(result.opened, ['audit1'], 'pressing the first message switches');
-  console.log('details sub-agents refresh: ok');
+  // Chat options shows the Main Notes row only while the agent's Main Notes ability is on.
+  const notesRow = await page.evaluate(async () => {
+    const { mountDetails } = await import('/web/chat/session/details.js');
+    const { panelItem } = await import('/web/chat/controls/details/details.js');
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+    const state = { agent_id: 'a1', can_manage: true, ability_enabled: true, revision: 1,
+      settings: { enabled: true, chat_name: 'Main', notes_name: 'My Notes' }, session_id: null, topics: {}, proposals: {} };
+    const request = async (url) => (url.endsWith('/main-notes') ? structuredClone(state)
+      : url.endsWith('/tree') ? { sessions: [] } : url.endsWith('/audit-launches') ? { launches: [] } : {});
+    const labels = (details) => (panelItem({ surface: { chatDetails: details } }) || []).map((row) => row.textContent);
+    const open = () => mountDetails({
+      sessionId: 'main', agentId: 'a1', request, note: () => {}, sendText: () => {},
+      openSession: async () => {}, canEdit: () => false, canControl: () => false,
+    });
+    state.ability_enabled = false;
+    const off = open();
+    await settle();
+    const offSection = off.sections.find((section) => section.id === 'notes');
+    const offLabels = labels(off);
+    off.destroy();
+    state.ability_enabled = true;
+    const on = open();
+    await settle();
+    const onSection = on.sections.find((section) => section.id === 'notes');
+    const onLabels = labels(on);
+    on.destroy();
+    return { offHas: offSection.has(), offLabels, onHas: onSection.has(), onLabels };
+  });
+  assert.equal(notesRow.offHas, false, 'Main Notes section is empty while the ability is off');
+  assert.equal(notesRow.offLabels.some((label) => label.includes('Main Notes')), false, 'Chat options has no Main Notes row while the ability is off');
+  assert.equal(notesRow.onHas, true, 'Main Notes section has the saved notes while the ability is on');
+  assert.equal(notesRow.onLabels.some((label) => label.includes('Main Notes')), true, 'Chat options shows the Main Notes row while the ability is on');
+  console.log('details sub-agents refresh and Main Notes row ability gate: ok');
 } finally {
   await browser?.close();
   server.close();

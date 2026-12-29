@@ -32,6 +32,12 @@ fn contribute(
 fn error(error: anyhow::Error) -> ApiError {
     ApiError(StatusCode::CONFLICT, error.to_string())
 }
+fn notes_off() -> ApiError {
+    ApiError(
+        StatusCode::FORBIDDEN,
+        "Main Notes is off for this agent".into(),
+    )
+}
 
 fn fallback(app: &App, name: &str) -> Option<String> {
     fallback_store(&app.store, name)
@@ -104,6 +110,20 @@ pub(crate) async fn enable_ability_for_test(store: &Store, agent: &str) {
         ABILITY.into(),
         webagent_access::capabilities::Exposure::Loaded,
     );
+    scoped
+        .save_capability_level(agent, level, levels.revision)
+        .await
+        .unwrap();
+}
+/// Tests: turn agent `agent`'s Main Notes ability off.
+#[cfg(test)]
+pub(crate) async fn disable_ability_for_test(store: &Store, agent: &str) {
+    let scoped = store.for_agent(agent).await.unwrap();
+    let levels = scoped.capability_levels(agent).await.unwrap();
+    let mut level = levels.levels["operator"].clone();
+    level
+        .ability_exposure
+        .insert(ABILITY.into(), webagent_access::capabilities::Exposure::Off);
     scoped
         .save_capability_level(agent, level, levels.revision)
         .await
@@ -319,12 +339,21 @@ pub(crate) async fn agent_read(
     Path(id): Path<String>,
 ) -> Api {
     let (scoped, rights) = agent_scope(&app, &identity, &id, false).await?;
+    let ability = ability_on(&app.store, &id).await?;
     if rights["can_manage"] == true {
         // An agent whose Main Notes ability was on before Main Chat followed it gets its
         // Main Chat when a manager first opens these settings.
-        follow_ability(&app, &id, ability_on(&app.store, &id).await?).await?;
-    } else {
+        follow_ability(&app, &id, ability).await?;
+    } else if ability {
         notes_control(&app, &id).await?;
+    }
+    if !ability {
+        // Off is a hard off for people too: no saved notes, proposals, settings or skill text.
+        return Ok(Json(json!({
+            "agent_id": id,
+            "can_manage": rights["can_manage"].clone(),
+            "ability_enabled": false,
+        })));
     }
     let mut state = read_api(Extension(scoped)).await?.0;
     // The agent's own instructions are its managers' business.
@@ -333,6 +362,7 @@ pub(crate) async fn agent_read(
         fields.remove("skill_overrides");
     }
     state["can_manage"] = rights["can_manage"].clone();
+    state["ability_enabled"] = json!(true);
     Ok(Json(state))
 }
 pub(crate) async fn agent_configure(
@@ -351,6 +381,9 @@ pub(crate) async fn agent_write(
     Json(body): Json<Value>,
 ) -> Api {
     let (app, rights) = agent_scope(&app, &identity, &id, false).await?;
+    if !ability_on(&app.store, &id).await? {
+        return Err(notes_off());
+    }
     if rights["can_manage"] != true {
         notes_control(&app, &id).await?;
         // The agent reads the notes in every chat of this person. An invalid contribution is
@@ -369,6 +402,9 @@ pub(crate) async fn agent_decide(
     Json(body): Json<Value>,
 ) -> Api {
     let (app, rights) = agent_scope(&app, &identity, &agent, false).await?;
+    if !ability_on(&app.store, &agent).await? {
+        return Err(notes_off());
+    }
     if rights["can_manage"] != true {
         notes_control(&app, &agent).await?;
         if body["approve"] == true {
@@ -390,6 +426,9 @@ pub(crate) async fn agent_delete_topic(
     Json(body): Json<Value>,
 ) -> Api {
     let (app, _) = agent_scope(&app, &identity, &agent, true).await?;
+    if !ability_on(&app.store, &agent).await? {
+        return Err(notes_off());
+    }
     let (expected, request) = request_fields(&body).map_err(error)?;
     let result = app
         .store
@@ -473,13 +512,19 @@ pub(crate) async fn configure_api(Extension(app): Extension<App>, Json(body): Js
             _ => return Err(bad("Invalid Main Chat skill override")),
         };
     }
+    let agent_id = app.store.current_agent_id().to_owned();
+    if settings.enabled && !ability_on(&app.store, &agent_id).await? {
+        return Err(notes_off());
+    }
     let _guard = app.gate.lock().await;
     let previous = app.store.main_chat_state().await?;
     if previous["settings"]["enabled"] == true
         && !settings.enabled
         && body["confirm_deactivation"] != true
     {
-        return Err(bad("Confirm deactivation: this Main Chat session is archived and never reused; enabling again creates a new Main Chat"));
+        return Err(bad(
+            "Confirm deactivation: this Main Chat session is archived and never reused; enabling again creates a new Main Chat",
+        ));
     }
     let mut extra = vec![];
     let mut sid = previous["session_id"].as_str().map(str::to_owned);
@@ -607,6 +652,9 @@ async fn tool_store(app: &App, sid: &str) -> Result<Store> {
     let store = app.store.for_user(actor).await?.for_agent(&agent).await?;
     if !store.live_access(actor, &agent).await?.admitted() {
         return Err(anyhow!("Main Notes access revoked"));
+    }
+    if !ability_on(&store, &agent).await? {
+        return Err(anyhow!("Main Notes is off for this agent"));
     }
     Ok(store)
 }
@@ -1069,6 +1117,7 @@ mod api_tests {
     #[tokio::test]
     async fn a_save_recreates_a_missing_main_chat_session() {
         let (_root, app) = crate::runtime_tests::fixture().await;
+        enable_ability_for_test(&app.store, "shared_default").await;
         let first = configure_api(
             Extension(app.clone()),
             Json(config(0, Value::Null, "enable", true)),
@@ -1386,5 +1435,208 @@ mod api_tests {
         assert_eq!(read().await.err().map(|e| e.0), Some(StatusCode::FORBIDDEN));
         set_owner(crate::access::AccountStatus::Active).await;
         assert!(read().await.is_ok());
+    }
+    #[tokio::test]
+    async fn ability_off_hides_notes_and_refuses_people_and_tool_changes() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        enable_ability_for_test(&app.store, "shared_default").await;
+        let mut first = config(0, Value::Null, "enable", true);
+        first["settings"]["write_mode"] = json!("every_write");
+        let enabled = configure_api(Extension(app.clone()), Json(first))
+            .await
+            .unwrap()
+            .0;
+        let sid = enabled["session_id"].as_str().unwrap().to_owned();
+        let c = json!({"topic_id":"goal","title":"Goal","scope":"Track deployment blockers","entry":{"id":"next","text":"Review the blocker","state":"open"}});
+        write_api(
+            Extension(app.clone()),
+            Json(json!({"expected_revision":1,"request_id":"human-note","contribution":c})),
+        )
+        .await
+        .unwrap();
+        let agent_contribution: Contribution = serde_json::from_value(json!({"topic_id":"goal","title":"Goal","scope":"Track deployment blockers","entry":{"id":"agent-next","text":"Agent step","state":"open"}})).unwrap();
+        let state = app.store.main_chat_state().await.unwrap();
+        app.store
+            .main_chat_change(
+                state["revision"].as_u64().unwrap(),
+                "seed-proposal",
+                "seed-proposal",
+                vec![],
+                |s| {
+                    contribute(
+                        s,
+                        &agent_contribution,
+                        "agent-session",
+                        "seed-proposal",
+                        false,
+                    )
+                },
+            )
+            .await
+            .unwrap();
+        let state = app.store.main_chat_state().await.unwrap();
+        let proposal_id = state["proposals"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap()
+            .clone();
+        disable_ability_for_test(&app.store, "shared_default").await;
+        // A manager's GET returns only the status object; the archived chat and kept notes stay stored.
+        let read = agent_read(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("shared_default".into()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(
+            read,
+            json!({"agent_id":"shared_default","can_manage":true,"ability_enabled":false})
+        );
+        // A member with agent access gets the same off status, without manager rights.
+        let account = app
+            .store
+            .create_user_account("off-member", "fixture-long-password-hash")
+            .await
+            .unwrap();
+        let member = account["user_id"].as_str().unwrap().to_owned();
+        app.store
+            .update_account_access(&member, 1, crate::access::AccountStatus::Active, "free")
+            .await
+            .unwrap();
+        app.store
+            .set_agent_membership(
+                &member,
+                "shared_default",
+                crate::access::Relationship::Member,
+                0,
+            )
+            .await
+            .unwrap();
+        let member_read = agent_read(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":member})),
+            Path("shared_default".into()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(
+            member_read,
+            json!({"agent_id":"shared_default","can_manage":false,"ability_enabled":false})
+        );
+        let state = app.store.main_chat_state().await.unwrap();
+        let revision = state["revision"].as_u64().unwrap();
+        assert_eq!(state["settings"]["enabled"], false);
+        assert!(state["topics"]["goal"].is_object(), "{state}");
+        let refused = agent_write(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("shared_default".into()),
+            Json(json!({"expected_revision":revision,"request_id":"off-write","contribution":c})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (refused.0, refused.1.as_str()),
+            (StatusCode::FORBIDDEN, "Main Notes is off for this agent")
+        );
+        let refused = agent_decide(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path(("shared_default".into(), proposal_id.clone())),
+            Json(json!({"expected_revision":revision,"request_id":"off-decide","approve":true})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (refused.0, refused.1.as_str()),
+            (StatusCode::FORBIDDEN, "Main Notes is off for this agent")
+        );
+        let refused = agent_delete_topic(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path(("shared_default".into(), "goal".into())),
+            Json(json!({"expected_revision":revision,"request_id":"off-delete"})),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (refused.0, refused.1.as_str()),
+            (StatusCode::FORBIDDEN, "Main Notes is off for this agent")
+        );
+        let session_revision = state["session_metadata_revision"].clone();
+        let refused = agent_configure(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("shared_default".into()),
+            Json(config(revision, session_revision, "off-enable", true)),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(
+            (refused.0, refused.1.as_str()),
+            (StatusCode::FORBIDDEN, "Main Notes is off for this agent")
+        );
+        // Another active chat of the agent is refused the Notes tools while the ability is off.
+        app.store
+            .put(
+                &key("session", "off-chat"),
+                &json!({"id":"off-chat","agent_id":"shared_default","title":"Off chat","status":"active"}),
+            )
+            .await
+            .unwrap();
+        assert!(tool_state(&app, "off-chat")
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("Main Notes is off for this agent"));
+        assert!(tool_contribute(
+            &app,
+            "off-chat",
+            revision,
+            "off-tool",
+            "fp",
+            agent_contribution.clone()
+        )
+        .await
+        .unwrap_err()
+        .to_string()
+        .contains("Main Notes is off for this agent"));
+        let kept = app.store.main_chat_state().await.unwrap();
+        assert_eq!(kept["revision"], revision);
+        assert!(kept["topics"]["goal"].is_object(), "{kept}");
+        assert_eq!(kept["proposals"][proposal_id.as_str()]["status"], "pending");
+        // Turning the ability back on restores the saved notes and allows writes again.
+        enable_ability_for_test(&app.store, "shared_default").await;
+        let read = agent_read(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("shared_default".into()),
+        )
+        .await
+        .unwrap()
+        .0;
+        assert_eq!(read["ability_enabled"], json!(true));
+        assert!(read["topics"]["goal"].is_object(), "{read}");
+        assert_eq!(read["proposals"][proposal_id.as_str()]["status"], "pending");
+        let revision = app.store.main_chat_state().await.unwrap()["revision"]
+            .as_u64()
+            .unwrap();
+        let write = agent_write(
+            Extension(app.clone()),
+            Extension(json!({"_user_id":"admin"})),
+            Path("shared_default".into()),
+            Json(
+                json!({"expected_revision":revision,"request_id":"on-write","contribution":{
+                "topic_id":"goal","title":"Goal","scope":"Track deployment blockers",
+                "entry":{"id":"next","text":"Review the blocker","state":"done"}}}),
+            ),
+        )
+        .await;
+        assert!(write.is_ok(), "{:?}", write.err().map(|e| e.1));
     }
 }

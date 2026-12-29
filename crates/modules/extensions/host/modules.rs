@@ -677,6 +677,15 @@ pub(crate) async fn pause_session_automations(app: &App, sid: &str) -> Result<Ve
 fn binding_refusal(reason: &str) -> Value {
     json!({"status":"error","error_kind":"invalid_main_notes_binding","no_effect":true,"output":reason})
 }
+/// This session's Main Notes state when Main Chat may own its schedules: the Main Notes
+/// ability is on, Main Chat is enabled and this is its session.
+async fn main_notes_schedule_notes(store: &Store, agent: &str, sid: &str) -> Result<Option<Value>> {
+    if !crate::main_chat::ability_on(store, agent).await? {
+        return Ok(None);
+    }
+    let notes = store.for_agent(agent).await?.main_chat_state().await?;
+    Ok((notes["settings"]["enabled"] == true && notes["session_id"] == sid).then_some(notes))
+}
 pub(crate) async fn tool_call(
     app: &App,
     sid: &str,
@@ -729,17 +738,11 @@ pub(crate) async fn tool_call(
                 "Main Notes action binding requires a schedule operation"
             ));
         }
-        let notes = scoped
-            .store
-            .for_agent(&agent)
-            .await?
-            .main_chat_state()
-            .await?;
-        if notes["settings"]["enabled"] != true || notes["session_id"] != sid {
+        let Some(notes) = main_notes_schedule_notes(&scoped.store, &agent, sid).await? else {
             return Ok(binding_refusal(
                 "Only Main Chat coordinates Main Notes schedules",
             ));
-        }
+        };
         let topic = binding["topic_id"]
             .as_str()
             .ok_or_else(|| anyhow!("Topic ID required"))?
@@ -1269,6 +1272,9 @@ async fn admit(app: &App, id: &str, gen: &str, admission: &Value) -> Result<Admi
         let agent = definition["agent_id"]
             .as_str()
             .ok_or_else(|| anyhow!("Missing Notes agent"))?;
+        if !crate::main_chat::ability_on(&app.store, agent).await? {
+            return Err(anyhow!("Main Notes is off for this agent"));
+        }
         let notes = app.store.for_agent(agent).await?.main_chat_state().await?;
         if definition["destination"]["session_id"] != notes["session_id"] {
             return Err(anyhow!("Main Chat destination changed"));
@@ -1725,6 +1731,16 @@ fn event_scan_cursor(id: &str, envelope: &Value, latest: i64) -> i64 {
     persisted.max(oldest_active.unwrap_or(latest))
 }
 
+/// This agent's Main Notes state for an automation tick, when the Main Notes ability is on;
+/// off agents are left out so their note-bound definitions pause.
+async fn main_notes_for_tick(app: &App, agent: &str) -> Result<Option<Value>> {
+    if !crate::main_chat::ability_on(&app.store, agent).await? {
+        return Ok(None);
+    }
+    Ok(Some(
+        app.store.for_agent(agent).await?.main_chat_state().await?,
+    ))
+}
 /// Whether `bootstrap_main` would be a no-op: the reducer already holds this agent's
 /// Main Notes review for `sid` under the current generation. Skipping it avoids
 /// launching the sandboxed reducer every tick; any mismatch still goes to the reducer.
@@ -1766,7 +1782,9 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
             if app.store.agent_stop(&agent).await?.is_some() {
                 continue;
             }
-            let notes = app.store.for_agent(&agent).await?.main_chat_state().await?;
+            let Some(notes) = main_notes_for_tick(app, &agent).await? else {
+                continue;
+            };
             if notes["settings"]["enabled"] == true {
                 if let Some(sid) = notes["session_id"].as_str() {
                     if let Ok(scope) = execution_scope(app, &agent, Some(sid), false).await {
@@ -2251,6 +2269,75 @@ mod tests {
             ),
             700
         );
+    }
+    #[tokio::test]
+    async fn main_notes_automation_requires_the_ability() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = "shared_default";
+        let review = crate::main_chat::review_id(agent);
+        let admission = json!({"occurrence_id":"occ","automation_id":review,"revision":1,"attempt":0,"agent_id":agent,"prompt":"Review notes"});
+        let mut definitions = serde_json::Map::new();
+        definitions.insert(
+            review.clone(),
+            json!({"agent_id":agent,"trigger":{"kind":"main_notes"},"destination":{"session_id":null},"status":"active","revision":1}),
+        );
+        app.store
+            .module_cas(
+                "automation",
+                0,
+                &json!({"generation":"g","state":{"definitions":definitions,"occurrences":{"occ":{"status":"queued","attempt":0}}}}),
+            )
+            .await
+            .unwrap();
+        let refused = match admit(&app, "automation", "g", &admission).await {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("admitted while the ability is off"),
+        };
+        assert_eq!(refused, "Main Notes is off for this agent");
+        // With the ability on, the ability gate passes and the disabled Main Chat setting refuses.
+        crate::main_chat::enable_ability_for_test(&app.store, agent).await;
+        let refused = match admit(&app, "automation", "g", &admission).await {
+            Err(error) => error.to_string(),
+            Ok(_) => panic!("the disabled Main Chat setting was not reached"),
+        };
+        assert_eq!(refused, "Main Chat is disabled");
+    }
+    #[tokio::test]
+    async fn main_notes_tick_and_schedule_binding_require_the_ability() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let agent = "shared_default";
+        // Ability off: no Notes state reaches the automation tick, even before any setting read.
+        assert!(main_notes_for_tick(&app, agent).await.unwrap().is_none());
+        let store = app.store.clone();
+        crate::main_chat::enable_ability_for_test(&app.store, agent).await;
+        store
+            .main_chat_change(0, "seed", "seed", vec![], |s| {
+                s["settings"]["enabled"] = json!(true);
+                s["session_id"] = json!("main");
+                Ok(json!({}))
+            })
+            .await
+            .unwrap();
+        let notes = main_notes_for_tick(&app, agent)
+            .await
+            .unwrap()
+            .expect("ability on supplies the notes");
+        assert_eq!(notes["settings"]["enabled"], true);
+        // The schedule binding check demands the ability, enabled Main Chat and this session.
+        assert!(main_notes_schedule_notes(&store, agent, "main")
+            .await
+            .unwrap()
+            .is_some());
+        assert!(main_notes_schedule_notes(&store, agent, "other")
+            .await
+            .unwrap()
+            .is_none());
+        crate::main_chat::disable_ability_for_test(&app.store, agent).await;
+        assert!(main_notes_for_tick(&app, agent).await.unwrap().is_none());
+        assert!(main_notes_schedule_notes(&store, agent, "main")
+            .await
+            .unwrap()
+            .is_none());
     }
     #[test]
     fn registered_main_notes_review_skips_only_an_exact_match() {

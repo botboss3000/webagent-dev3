@@ -638,7 +638,9 @@ onto it as they are touched.
 Chat options also lists what the open session has beyond its messages, one row per section
 that has items: **Sessions**, **Tasks**, **Issues tracker**, **Builds**, **Artifacts**,
 **Actions** and **Main Notes** (`mountDetails` in `web/chat/session/details.js`; each row opens
-its section in its own popover).
+its section in its own popover). **Main Notes** also needs the agent's Main Notes ability on:
+its element hides itself with `shown()` false when GET `/models/agents/{id}/main-notes` answers
+`ability_enabled: false`, so the row and standalone button are absent.
 
 **Sessions** is a switcher for the chat's family. It reads the open session's tree
 (`GET /api/v3/sessions/{id}/tree`), walks up to the root and lists **Main session** (the root),
