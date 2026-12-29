@@ -112,6 +112,48 @@ impl<'a, S: ModelRecords, M: ModuleAuthority, Q: SessionAuthority> ModelServices
     pub async fn tokens_at(&self, owner: &str, reference: &str) -> Result<Value> {
         self.models_runtime().tokens_at(owner, reference).await
     }
+    /// Credentials for one model health probe.
+    pub async fn probe_tokens(&self, candidate: &Candidate) -> Result<Value> {
+        self.models_runtime().probe_tokens(candidate).await
+    }
+    /// Every target in the published roster of a non-stopped agent.
+    pub async fn probe_targets(&self) -> Result<Vec<(String, Candidate)>> {
+        self.repository().probe_targets().await
+    }
+    /// Inactive targets whose next probe is due now.
+    pub async fn due_probes(&self, at: u64) -> Result<Vec<webagent_models::health::HealthRecord>> {
+        self.repository().due_probes(at).await
+    }
+    /// Take the server-wide probe worker lease.
+    pub async fn acquire_probe_worker(&self, owner: &str, at: u64, ttl: u64) -> Result<bool> {
+        self.repository().acquire_probe_worker(owner, at, ttl).await
+    }
+    /// Claim one target for a probe.
+    pub async fn claim_probe(
+        &self,
+        target: &str,
+        expected_version: u64,
+        owner: &str,
+        at: u64,
+        lease_until: u64,
+    ) -> Result<bool> {
+        self.repository()
+            .claim_probe(target, expected_version, owner, at, lease_until)
+            .await
+    }
+    /// Apply a version-checked probe result.
+    pub async fn apply_probe_result(
+        &self,
+        target: &str,
+        expected_version: u64,
+        success: bool,
+        manual: bool,
+        at: u64,
+    ) -> Result<bool> {
+        self.repository()
+            .apply_probe_result(target, expected_version, success, manual, at)
+            .await
+    }
     /// Record that one model target failed, in the shared health record.
     pub async fn record_model_failure(
         &self,

@@ -412,6 +412,7 @@ impl<
             });
             let background = tokio::spawn(app.clone().background_service());
             let keep_alive = tokio::spawn(app.clone().keep_alive_service());
+            let model_health = tokio::spawn(app.clone().model_health_service());
             // The loop process's owner id, admitted by the member fence at start (a fresh one
             // when the scheduler runs without it, as in tests).
             let owner = crate::partition::member_owner().unwrap_or_else(uuid);
@@ -1343,6 +1344,7 @@ impl<
             manager.abort();
             background.abort();
             keep_alive.abort();
+            model_health.abort();
             modules.abort();
             heartbeat.abort();
             // Drain the writer before the process exits; runs still finishing afterwards

@@ -31,6 +31,8 @@ use webagent_models::model_selection::Candidate;
 pub const REQUESTER: &str = "requester";
 /// Usage of one agent by non-administrators.
 pub const AGENT: &str = "agent";
+/// Platform usage of catalog-model probes; counts for no user's limit or billing.
+pub const PLATFORM: &str = "platform";
 /// Command processor time of one run (its `cpu_ms`, on the days its commands ran).
 pub const RUN: &str = "run";
 /// Command processor time on all of one owner's agents per day (non-administrator requesters).
@@ -198,6 +200,44 @@ async fn record_with(
     }
     tx.commit().await?;
     Ok(())
+}
+
+/// Record one answered model health probe. An own-model probe counts like a normal call for the
+/// connection owner (tokens, cost and a daily call). A catalog-model probe counts for no user's
+/// limit or billing and is stored as platform usage.
+pub async fn record_probe(
+    pool: &SqlitePool,
+    owner: Option<&str>,
+    catalog: bool,
+    response: &Value,
+) -> Result<()> {
+    let usage = response.get("usage").cloned().unwrap_or(Value::Null);
+    let input = usage["input_tokens"]
+        .as_u64()
+        .or_else(|| usage["prompt_tokens"].as_u64())
+        .unwrap_or(0);
+    let output = usage["output_tokens"]
+        .as_u64()
+        .or_else(|| usage["completion_tokens"].as_u64())
+        .unwrap_or(0);
+    let cost_micros = usage["cost_usd"]
+        .as_f64()
+        .filter(|cost| cost.is_finite() && *cost >= 0.0)
+        .map_or(0, |cost| (cost * 1_000_000.0).round() as u64);
+    let day = today();
+    let turn = Turn {
+        input_tokens: input,
+        output_tokens: output,
+        cost_micros,
+        paid: catalog,
+    };
+    if catalog {
+        record_with(pool, PLATFORM, None, day, turn, None).await
+    } else if let Some(owner) = owner.filter(|owner| !owner.is_empty()) {
+        record_on(pool, owner, None, day, turn).await
+    } else {
+        Ok(())
+    }
 }
 
 /// One model call's daily counts inside `tx` (the ledger write of [`record_with`] and of the

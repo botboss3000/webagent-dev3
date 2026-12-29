@@ -33,6 +33,7 @@ pub mod images;
 pub mod keep_alive;
 pub mod lane;
 pub mod local_time;
+pub mod model_health;
 pub mod models;
 pub mod native;
 pub mod offered;

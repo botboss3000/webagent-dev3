@@ -851,6 +851,11 @@ const KEYS: &[(&str, &str, &str)] = &[
     ),
     (
         "crates/modules/models/src/runtime.rs",
+        "probe_tokens",
+        "model health probe only; sent through Provider::dispatch and counted as probe usage",
+    ),
+    (
+        "crates/modules/models/src/runtime.rs",
         "run_candidate",
         "checks that the key can still be had; its key is dropped",
     ),

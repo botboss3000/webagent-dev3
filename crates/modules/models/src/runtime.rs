@@ -97,6 +97,64 @@ impl<'a, C: RuntimeStorage> Runtime<'a, C> {
         Ok(tokens)
     }
 
+    /// Credentials for one model health probe, read from the connection owner's model database
+    /// (or the platform's key store for a catalog model). No payer access or billing is asked:
+    /// a probe checks the provider's own model health only.
+    pub async fn probe_tokens(&self, candidate: &model_selection::Candidate) -> Result<Value> {
+        if let Some(pin) = &candidate.platform {
+            return self
+                .store
+                .platform_tokens_pinned(&pin.entry, &pin.credential_generation)
+                .await;
+        }
+        let owner = candidate.connection_owner_id.as_str();
+        if candidate.transport == model_selection::Transport::OpenaiSubscription {
+            return self
+                .tokens_at(owner, &candidate.credential_ref)
+                .await
+                .map_err(|error| {
+                    if error.chain().any(|cause| cause.is::<sqlx::Error>()) {
+                        return error;
+                    }
+                    provider::typed_failure(
+                        model_selection::FailureKind::InvalidCredentials,
+                        false,
+                        "Assigned provider authorization unavailable; reconnect this connection",
+                    )
+                });
+        }
+        let mut tokens = self
+            .store
+            .user_models(owner)
+            .await?
+            .get(&candidate.credential_ref)
+            .await?
+            .ok_or_else(|| {
+                provider::typed_failure(
+                    model_selection::FailureKind::InvalidCredentials,
+                    false,
+                    "Save an API key for this connection",
+                )
+            })?;
+        if tokens["api_key"].as_str().is_none_or(|s| s.is_empty()) {
+            return Err(provider::typed_failure(
+                model_selection::FailureKind::InvalidCredentials,
+                false,
+                "Provider API key unavailable",
+            ));
+        }
+        if !candidate.bridge_clients.is_empty() {
+            tokens["bridge_clients"] = json!(candidate.bridge_clients);
+        }
+        if let Some(route) = &candidate.bridge_route {
+            tokens["bridge_route"] = json!(route);
+        }
+        if candidate.transport.provider_id().is_bridge() {
+            tokens["bridge_owner_chat"] = json!(false);
+        }
+        Ok(tokens)
+    }
+
     pub async fn tokens_for<A: SessionAuthority>(
         &self,
         selection: &provider::ProviderSelection,

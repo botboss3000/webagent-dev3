@@ -5,7 +5,7 @@ use crate::storage::{Repository, RuntimeStorage};
 use anyhow::Result;
 use serde::{Deserialize, Serialize};
 use sqlx::{Row, SqlitePool};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 /// A model stays scheduled for probes up to this long after it became inactive.
@@ -90,6 +90,28 @@ pub fn probe_offset(attempt: u32) -> Option<u64> {
 #[must_use]
 pub fn next_probe_at(since: u64, attempt: u32) -> Option<u64> {
     probe_offset(attempt).map(|offset| since.saturating_add(offset))
+}
+
+/// A stable extra wait of up to 10 % of the probe offset (at most 60 s), so many models that
+/// failed together do not all probe at the same second.
+#[must_use]
+pub fn probe_jitter(target: &str, since: u64, attempt: u32) -> u64 {
+    let mut hash: u64 = 1_469_598_103_934_665_603;
+    for byte in target
+        .bytes()
+        .chain(since.to_le_bytes())
+        .chain(attempt.to_le_bytes())
+    {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(1_099_511_628_211);
+    }
+    let base = probe_offset(attempt).unwrap_or(0);
+    let max = (base / 10).min(60);
+    if max == 0 {
+        0
+    } else {
+        hash % (max + 1)
+    }
 }
 
 #[must_use]
@@ -307,6 +329,193 @@ impl<C: RuntimeStorage> Repository<'_, C> {
         Ok(record)
     }
 
+    /// Every target in the published roster of a non-stopped agent, including catalog backups,
+    /// with the candidate needed to probe it.
+    pub async fn probe_targets(&self) -> Result<Vec<(String, Candidate)>> {
+        let agents: Vec<String> = sqlx::query_scalar("SELECT id FROM agent_directory ORDER BY id")
+            .fetch_all(self.app_pool)
+            .await?;
+        let mut found: BTreeMap<String, Candidate> = BTreeMap::new();
+        let mut add = |catalog: &crate::model_selection::Catalog,
+                       agent: &str,
+                       id: &str,
+                       found: &mut BTreeMap<String, Candidate>| {
+            let Some(entry) = catalog.entries.get(id) else {
+                return;
+            };
+            let Some(connection) = catalog.connections.get(&entry.connection_id) else {
+                return;
+            };
+            if entry.revision == 0
+                || connection.revision == 0
+                || connection.revoked
+                || !entry.allowed_agents.contains(agent)
+                || !connection.allowed_agents.contains(agent)
+            {
+                return;
+            }
+            let platform = catalog.platform_sources.get(id).cloned();
+            let candidate = Candidate {
+                retired_limits: Default::default(),
+                default_effort: None,
+                platform,
+                entry_id: id.to_owned(),
+                entry_revision: entry.revision,
+                connection_id: connection.id.clone(),
+                connection_revision: connection.revision,
+                connection_owner_id: connection.owner_id.clone(),
+                credential_ref: connection.credential_ref.clone(),
+                transport: connection.transport.clone(),
+                upstream_model: entry.upstream_model.clone(),
+                vision: entry.capabilities.contains("vision"),
+                bridge_clients: entry.bridge_clients.clone(),
+                bridge_route: entry.bridge_route.clone(),
+                auto_resume_on_usage_reset: entry.auto_resume_on_usage_reset,
+            };
+            found
+                .entry(candidate_target(&candidate))
+                .or_insert(candidate);
+        };
+        for agent in agents {
+            if self.storage.agent_stopped(&agent).await? {
+                continue;
+            }
+            let Ok(catalog) = self.agent_model_catalog(&agent).await else {
+                continue;
+            };
+            let Some(roster) = catalog.agent_models.get(&agent).cloned() else {
+                continue;
+            };
+            for id in &roster.entry_ids {
+                add(&catalog, &agent, id, &mut found);
+                if let Some(pin) = catalog.platform_sources.get(id) {
+                    for backup in &pin.entry.backups {
+                        let backup_id = crate::account_catalog::platform_id(backup);
+                        add(&catalog, &agent, &backup_id, &mut found);
+                    }
+                }
+            }
+        }
+        Ok(found.into_iter().collect())
+    }
+
+    /// Inactive targets whose next probe is due, with the target's jitter applied.
+    pub async fn due_probes(&self, at: u64) -> Result<Vec<HealthRecord>> {
+        self.ensure_model_health().await?;
+        let rows = sqlx::query(&format!(
+            "{SELECT} WHERE active=0 AND next_probe_at IS NOT NULL"
+        ))
+        .fetch_all(self.models_pool())
+        .await?;
+        let mut due = Vec::new();
+        for row in &rows {
+            let record = row_record(row)?;
+            let Some(next) = record.next_probe_at else {
+                continue;
+            };
+            let when =
+                next.saturating_add(probe_jitter(&record.target, record.since, record.attempts));
+            if when <= at {
+                due.push(record);
+            }
+        }
+        Ok(due)
+    }
+
+    /// Take the server-wide probe worker lease: true for the holder, and for any worker once
+    /// the lease has expired.
+    pub async fn acquire_probe_worker(&self, owner: &str, at: u64, ttl: u64) -> Result<bool> {
+        self.ensure_model_health().await?;
+        sqlx::query("CREATE TABLE IF NOT EXISTS model_health_worker(id INTEGER PRIMARY KEY CHECK(id=1),owner TEXT NOT NULL,lease_until INTEGER NOT NULL)")
+            .execute(self.models_pool())
+            .await?;
+        sqlx::query(
+            "INSERT OR IGNORE INTO model_health_worker(id,owner,lease_until) VALUES(1,'',0)",
+        )
+        .execute(self.models_pool())
+        .await?;
+        let result = sqlx::query("UPDATE model_health_worker SET owner=?,lease_until=? WHERE id=1 AND (owner=? OR lease_until<=?)")
+            .bind(owner)
+            .bind(sql_u64(at.saturating_add(ttl)))
+            .bind(owner)
+            .bind(sql_u64(at))
+            .execute(self.models_pool())
+            .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Claim one target for a probe: only one probe at a time per target, and only when its
+    /// version still matches the failure the probe is for.
+    pub async fn claim_probe(
+        &self,
+        target: &str,
+        expected_version: u64,
+        owner: &str,
+        at: u64,
+        lease_until: u64,
+    ) -> Result<bool> {
+        self.ensure_model_health().await?;
+        let result = sqlx::query(
+            "UPDATE model_health SET lease_owner=?,lease_until=? WHERE target=? AND version=? AND active=0 AND (lease_until IS NULL OR lease_until<=?)",
+        )
+        .bind(owner)
+        .bind(sql_u64(lease_until))
+        .bind(target)
+        .bind(sql_u64(expected_version))
+        .bind(sql_u64(at))
+        .execute(self.models_pool())
+        .await?;
+        Ok(result.rows_affected() == 1)
+    }
+
+    /// Apply a probe result only when it checks the record version; true when it was applied.
+    pub async fn apply_probe_result(
+        &self,
+        target: &str,
+        expected_version: u64,
+        success: bool,
+        manual: bool,
+        at: u64,
+    ) -> Result<bool> {
+        self.ensure_model_health().await?;
+        let mut tx = self.models_pool().begin_with("BEGIN IMMEDIATE").await?;
+        let existing = sqlx::query(&format!("{SELECT} WHERE target=?"))
+            .bind(target)
+            .fetch_optional(&mut *tx)
+            .await?
+            .as_ref()
+            .map(row_record)
+            .transpose()?;
+        let Some(mut record) = existing else {
+            return Ok(false);
+        };
+        let applied = if success {
+            record.probe_succeeded(at, expected_version)
+        } else {
+            record.probe_failed(at, expected_version, manual)
+        };
+        if !applied {
+            return Ok(false);
+        }
+        sqlx::query(
+            "UPDATE model_health SET active=?,reason=?,since=?,attempts=?,next_probe_at=?,last_check_at=?,lease_until=?,lease_owner=?,version=? WHERE target=?",
+        )
+        .bind(i64::from(record.active))
+        .bind(record.reason.map(HealthReason::as_str))
+        .bind(sql_u64(record.since))
+        .bind(i64::from(record.attempts))
+        .bind(record.next_probe_at.and_then(sql_u64))
+        .bind(record.last_check_at.and_then(sql_u64))
+        .bind(record.lease_until.and_then(sql_u64))
+        .bind(record.lease_owner.as_deref())
+        .bind(sql_u64(record.version))
+        .bind(&record.target)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
+    }
+
     /// Drop one target's record.
     pub async fn clear_model_health(&self, target: &str) -> Result<()> {
         self.ensure_model_health().await?;
@@ -431,6 +640,38 @@ mod tests {
         assert_eq!(again.version, 2);
         assert_eq!(again.since, 2000);
         assert_eq!(again.reason, Some(HealthReason::InvalidCredentials));
+        assert!(repo
+            .due_probes(2000 + 300 + 60)
+            .await
+            .unwrap()
+            .iter()
+            .any(|due| due.target == target));
+        assert!(repo
+            .claim_probe(&target, again.version, "worker", 2300, 2400)
+            .await
+            .unwrap());
+        assert!(!repo
+            .claim_probe(&target, again.version, "other", 2300, 2400)
+            .await
+            .unwrap());
+        assert!(repo
+            .apply_probe_result(&target, again.version, true, false, 2400)
+            .await
+            .unwrap());
+        assert!(repo.inactive_model_targets().await.unwrap().is_empty());
+        // An older result cannot clear a newer failure.
+        assert!(!repo
+            .apply_probe_result(&target, again.version, true, false, 2500)
+            .await
+            .unwrap());
+        let third = repo
+            .record_model_failure(&target, HealthReason::QuotaExhausted, 3000)
+            .await
+            .unwrap();
+        assert!(!repo
+            .apply_probe_result(&target, third.version - 1, true, false, 3100)
+            .await
+            .unwrap());
         repo.clear_connection_health("connection").await.unwrap();
         assert!(repo.inactive_model_targets().await.unwrap().is_empty());
     }
