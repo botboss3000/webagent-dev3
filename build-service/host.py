@@ -368,6 +368,15 @@ def native_package_migration(path,baseline,entries=None):
     declaration=json.loads(raw[1])
     return declaration.get("readiness")in("ready","partial")or declaration.get("kind")in("virtual_core","service")or bool(declaration.get("required_module"))
 HOT_OPERATIONS={"ui_deploy","plugin_deploy"}
+def audit_check(job):
+    """A check that compiles and that `finish --if-checked` takes as evidence (qualify): check=test without a filter,
+    check=check (default or live), or check=combined with a default or live compile part and the core part. Only such a
+    check may open the task's build audit before the finish (scheduler.audit_timing.audit_checks)."""
+    if job.get("operation")!="check"or job.get("check_source")=="published"or job.get("probe"):return False
+    kind,parts=job.get("check_task"),set(job.get("check_parts")or())
+    if kind=="test":return not job.get("test_filter")
+    if kind=="check":return job.get("feature_profile")in(None,"default","live")
+    return kind=="combined"and "compile:core"in parts and bool(parts&{"compile:default","compile:live"})
 # The app's built-in auditor, used by "Audit now" when the setting names no auditor.
 BUILD_AUDITOR="build_auditor"
 # Audit states of a release that is already live.
@@ -6370,6 +6379,7 @@ class Broker:
         self.runner.retention_enabled=CONFIG.get("scheduler",{}).get("task_aware_cleanup",False)
         self.runner.observation_lock=self.lock
         self.runner.resource_progress=self._resource_progress
+        self.runner.audit_compiled=self._audit_compiled
         self.runner.executor=executor_module.Executor(self.runner,self.resources,CONFIG)
         # The release in the compile slot comes first (README "Release priority"), read live at each decision.
         self.resources.release_priority=self.runner.executor.release_priority=self._release_priority
@@ -6894,7 +6904,7 @@ class Broker:
     RESUBMIT_FIELDS=("task_id","user_id","workspace","operation","check_task","check_timeout","check_signature","inputs_sha256",
         "access_fingerprint","summary","compiler_memory_cap","test_filter","feature_profile","lint_paths","fmt_write","changed_paths",
         "ui_test_selection","python_test_selection","check_parts","core_part_required","check_source","ownership_id","test_group","test_repeat",
-        "test_run_timeout")
+        "test_run_timeout","audit_request")
 
     def check_key(self,job):
         """The work key of the task a job belongs to."""
@@ -10657,6 +10667,8 @@ class Broker:
                     view["started_at"] = job.get("started_at")
                     view["finished_at"] = job.get("finished_at")
                     view["phase_history"] = job.get("phase_history", [])[-32:]
+                    if job.get("audit_timing"):
+                        view["audit_timing"] = dict(job["audit_timing"])
                     if job["status"] == "queued" and job.get("waiting_reason"):
                         view["waiting_reason"] = job["waiting_reason"]
                         view["waiting_checked_at"] = job.get("waiting_checked_at")
@@ -11025,6 +11037,8 @@ class Broker:
         with self.lock:
             step("lock_wait")
             self._audit_mark_passed()
+            self._audit_stop_sent_back()
+            self._audit_start_proven()
             self._merge_sweep()
             try:
                 self._precheck_apply()
@@ -12285,6 +12299,9 @@ class Broker:
         # (same lock as effects_started), and returns to the queue (_bump_back); never once effects began.
         if job.get("bump_request") and not job.get("effects_started"):
             raise PermissionError("bumped back to the queue by " + str(job["bump_request"].get("by") or "an operator"))
+        # Its auditor sent it back while it ran (_audit_stop_sent_back): the same fence before the first effect.
+        if job.get("audit_send_back") and not job.get("effects_started"):
+            raise PermissionError("the build audit sent this change back")
 
     @staticmethod
     def _authority_ended(job):
@@ -12648,6 +12665,7 @@ class Broker:
         """Stop this task's running checks whose inputs this accepted edit changed (#374); their result could no
         longer count. The check ends stale, naming the edit. An edit that leaves the checked inputs identical stops
         nothing, and releases are never stopped here. Returns the stopped check IDs."""
+        self._audit_draft_edited(item)
         running = [job for job in list(self.jobs.values()) if job.get("operation") == "check"
                    and job.get("status") == "running" and job.get("job_id") != exclude and self.check_key(job) == item.get("key")
                    and job.get("inputs_sha256")]
@@ -17778,7 +17796,13 @@ class Broker:
         # The finish the broker sends carries what the caller's own finish would: the app's server-side user intent
         # for the build audit, and the cited requests and stage part. Finish validates them when it runs.
         finish_args={key:args[key]for key in("intent","requests","part","decisions")if key in args}
-        if finish_args and not then_release:raise ValueError("intent, requests, part and decisions go with a check only together with then_release")
+        # Without then_release they go only with a full check, whose build audit may start before the finish (audit_timing).
+        audit_request=finish_args if finish_args and not then_release else None
+        if audit_request and not audit_check({"operation":"check","check_task":task,"feature_profile":profile,"check_source":source,"test_filter":selected,"check_parts":parts}):
+            raise ValueError("intent, requests, part and decisions go with a check only together with then_release, or with a full check finish takes as evidence")
+        # Only the audit opened at the check reads them, and it needs the intent: without it they would be lost unseen.
+        if audit_request and "intent"not in audit_request:
+            raise ValueError("requests, part and decisions go with a check only together with then_release or the user's intent; send them with finish")
         if "decisions"in finish_args:release_decisions(finish_args["decisions"])  # refused now, not after the whole check ran
         if len(canonical(finish_args))>256*1024:raise ValueError("then_release finish arguments are too large (256 KB at most)")
         if selected is not None and not(trusted.get("local_caller")is True or self.resources.enabled):raise PermissionError("Filtered tests require enforced resource admission")
@@ -17855,6 +17879,7 @@ class Broker:
                                      "local":trusted.get("local_caller")is True,"session_name":session_name(trusted),
                                      "ownership_epoch":item.get("ownership_epoch"),**({"finish":finish_args}if finish_args else{})}
                 item["then_release"]={"check":job_id,"at":time.time()}
+            if audit_request:job["audit_request"]=audit_request
             self.jobs[job_id]=job;self._save(job)
             self.check_runs[job_id]=(job,item,root,blob,before,task,timeout,event)
             item["last_check_job_id"]=job_id
@@ -18064,8 +18089,12 @@ class Broker:
                     status="requeue";job["admission_requeues"]=job.get("admission_requeues",0)+1
                 else:
                     status="cancelled";log+="\nNot run: the build server had no room for this check in %d tries; nothing failed. Run the check again."%(job.get("admission_requeues",0)+1)
+            # Its auditor sent the change back while the tests ran: it ends as cancelled, not as a failed check, because
+            # nothing in it failed (a dispute the builder wins needs this same change to stay releasable).
+            sent_back=event.is_set()and self._audit_sent_back(job)
+            if sent_back:status="cancelled";log=str(job["audit_send_back"].get("reason",""))
             # Every failed check records its cause (compile and clippy errors as well as failed tests).
-            if not unadmitted:job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
+            if not unadmitted and not sent_back:job.update({key:(scrub(value,self.runner.secrets)if isinstance(value,str)else[scrub(name,self.runner.secrets)for name in value])
                         for key,value in failure_fields(error).items()})
             if root is not None and log.startswith(executor_module.DEPENDENCY_MISS):
                 job["failure_kind"]="dependency"
@@ -18139,6 +18168,8 @@ class Broker:
             job.pop("fmt_written",None)
             if after!=before:status="stale"
             job.update(status=status,phase="finished",finished_at=time.time(),log=scrub(log)[-MAX_LOG:],reason=("Inputs unchanged"if status=="completed"else(self._stale_edit_text(job)+"Task changed during check"+self._changed_since(blob,now)if after!=before else scrub(log)[-600:])))
+            if status=="cancelled"and self._audit_sent_back(job):
+                job.update(reason=log,audit_gate=job["audit_send_back"],ended_by_audit=True)
             job["rust_tests"]={"status":("passed" if status=="completed" else status) if task=="test" else "not_run","check":task,"feature_profile":job.get("feature_profile","default")}
             job["check_result"]={"task_id":task_id,"job_id":job_id,"task":task,"feature_profile":job.get("feature_profile","default"),"status":status,"inputs_sha256":after,"log_excerpt":scrub(log)[-4096:],
                 **({"test_group_result":job["test_group_result"]}if "test_group_result"in job else{}),
@@ -18154,6 +18185,7 @@ class Broker:
         with self.lock:
             self.active_jobs.discard(job_id);self.active=next(iter(self.active_jobs),None)
             self._start_next()
+        if status=="completed":self._audit_check_passed(job)
         if job.get("then_release"):
             # README "Release when passed": act on it now, outside the lock (the submit goes through handle()).
             threading.Thread(target=self._then_release_pass,name="then-release",daemon=True).start()
@@ -18769,6 +18801,8 @@ class Broker:
             # A continued task's next release is judged by an audit of its own.
             self.audit.supersede(audit_id)
             audit_id = None
+        if audit_id and item.get("audit_for") == "check" and args.get("action") in ("finish", "install_gate"):
+            self.audit.finish_after_check(audit_id, paths)
         if not audit_id:
             audit_id = item["audit_id"] = self.audit.create_audit(
                 item["task_id"], workspace, None, tuple(paths), str(item.get("summary") or "")[:500])["id"]
@@ -18961,7 +18995,11 @@ class Broker:
     def _audit_gate(self, audit_id, install=False, limit=None):
         """The pre-build gate with its builder's text: a local session's commands for an operator's task."""
         return self.audit.deploy_gate(audit_id, local=self._audit_operator_item(audit_id) is not None, install=install,
-                                      limit=limit)
+                                      limit=limit, draft=self._audit_from_check(audit_id))
+
+    def _audit_from_check(self, audit_id):
+        """Whether a check before hand-in opened this audit and no finish has taken it over: its task is still open."""
+        return any(item.get("audit_id") == audit_id and item.get("audit_for") == "check" for item in self.work.values())
 
     def _audit_live_job(self, audit_id):
         """Whether a release of this audit's task has not ended: queued, parked, running, or waiting for a decision or retry."""
@@ -18973,7 +19011,7 @@ class Broker:
         """What the builder of this audit does next (AuditStore.builder_text), for its kind of task."""
         item = next((i for i in self.work.values() if i.get("audit_id") == audit_id), None) or {}
         return self.audit.builder_text(audit_id, local=item.get("user_id") in scheduler_module.LOCAL_OPERATORS,
-                                       install=item.get("audit_for") == "install",
+                                       install=item.get("audit_for") == "install", draft=item.get("audit_for") == "check",
                                        live_job=self._audit_live_job(audit_id), limit=limit)
 
     def _audit_finish_again(self, audit_id):
@@ -19594,6 +19632,7 @@ class Broker:
                 if job.get("audit_hold_since"):
                     self._audit_hold_clock(job, gate)
                 job["audit_passed"] = bool(gate.get("deploy"))
+                job.pop("audit_send_back", None)  # it left its run another way (bumped, a restart): this gate decides now
                 if gate.get("decision") == "hold":
                     snap = self.audit.snapshot(job["audit_id"])
                     waiting += (snap["tier"] != "high" and snap["state"] in ("building", "revising")
@@ -19925,7 +19964,8 @@ class Broker:
 
     def _audit_begin(self, audit_id, inputs, changed_paths, operation):
         """Open the pre-build audit of these inputs, or keep the verdict they already have. A release that compiles gets
-        its auditor once it has compiled and passed its tests (_audit_start_waiting), so a failed build costs none. Page
+        its auditor once it has compiled (_audit_compiled) or, while the broker is not backed up, once its tests passed
+        too (_audit_start_waiting), so a failed compile costs none. A check starts it now: it compiled already. Page
         and ability releases start theirs now: they run their tests under the publication lock, where waiting for an
         auditor would hold up every other release."""
         state = self.audit.snapshot(audit_id)["state"]
@@ -19957,8 +19997,8 @@ class Broker:
             self._audit_enqueue_launch(audit_id, "prebuild", changed_paths, waits_build=operation == "build_deploy")
 
     def _audit_start_waiting(self, job):
-        """Start the auditor that waited for this release to compile and pass its tests. Never fails the release: the
-        gate before deployment starts one that is still waiting."""
+        """Start the auditor that waited for this release to compile (audit_timing decides whether its tests too). Never
+        fails the release: the gate before deployment starts one that is still waiting."""
         audit_id = job.get("audit_id")
         if not audit_id:
             return
@@ -19985,14 +20025,188 @@ class Broker:
             {**job, "audit_passed": True}, self._merge_unchecked())]
         if len(together) > 1:
             for job in together:
+                if "audit_timing" not in job and self.audit.waiting_for_build(job["audit_id"]) is not None:
+                    job["audit_timing"] = {"when": "early", "why": "it waits with others that may share its build", "at": time.time()}
                 self._audit_start_waiting(job)
+
+    def _audit_timing_settings(self):
+        """scheduler.audit_timing as it is now: the installation's values over the reviewed defaults."""
+        policy = CONFIG.get("scheduler", {}).get("audit_timing")
+        return {**_config_module.scheduler_defaults()["audit_timing"], **(policy if isinstance(policy, dict) else {})}
+
+    def _audit_when(self):
+        """("early" or "late", why) for an audit timed now. Every queue pass looks, so calm_minutes counts from the last
+        moment the broker was backed up. Caller holds the lock."""
+        settings, now = self._audit_timing_settings(), time.time()
+        count, longest = scheduler_module.audit_load(self.jobs.values(), self.active_jobs, now)
+        if scheduler_module.audit_busy(settings, count, longest):
+            self._audit_busy_at = now
+        return scheduler_module.audit_timing(settings, count, longest, self.__dict__.get("_audit_busy_at"), now)
+
+    def _audit_timing(self, job):
+        """When this job's auditor starts ("early" or "late"), decided once and kept on the job with the reason."""
+        with self.lock:
+            if "audit_timing" not in job:
+                when, why = self._audit_when()
+                if job.get("operation") == "check":
+                    if not self._audit_timing_settings()["audit_checks"]:
+                        when, why = "late", "checks start no audit (audit_checks is off)"
+                    elif not self._audit_check_requests(job):
+                        when, why = "late", "the task has no user request stored yet, so its audit waits for the finish"
+                job["audit_timing"] = {"when": when, "why": why, "at": time.time()}
+                self._save(job)
+            return job["audit_timing"]["when"]
+
+    def _audit_check_requests(self, job):
+        """Whether the user's own request is known before the finish: a local task's stored requests, or the app's
+        messages sent with the check. An audit never starts on a task summary at a check."""
+        item = self.work.get(self.check_key(job)) or {}
+        if item.get("user_id") in scheduler_module.LOCAL_OPERATORS:
+            return bool(item.get("user_requests"))
+        intent = self._audit_check_args(job).get("intent")
+        return isinstance(intent, dict) and any(isinstance(m, dict) and str(m.get("text") or "").strip()
+                                                for m in intent.get("raw_messages") or [])
+
+    @staticmethod
+    def _audit_check_args(job):
+        """The finish's audit arguments (intent, requests, part, decisions) that came with a check."""
+        return job.get("audit_request") or (job.get("then_release") or {}).get("finish") or {}
+
+    def _audit_compiled(self, job):
+        """The executor's word that a job's test build compiled: start its auditor now when audit_timing says early. Runs
+        on the job's thread, so the work goes to a thread of its own; never raises."""
+        try:
+            job = self.jobs.get(job.get("job_id"))
+            if job is None or not self._audit_config() or not self._audit_stages()["prebuild"]:
+                return
+            if audit_check(job):
+                start = self._audit_check_start
+            elif (job.get("operation") == "build_deploy" and job.get("audit_id")
+                  and self.audit.waiting_for_build(job["audit_id"]) is not None):
+                start = self._audit_start_waiting
+            else:
+                return
+            if self._audit_timing(job) == "early":
+                self._audit_thread("audit-early", start, job)
+        except Exception as error:  # noqa: BLE001 - the audit starts later, as without this
+            broker_log("audit not timed after the compile: " + type(error).__name__ + ": " + str(error)[:200])
+
+    def _audit_check_passed(self, job):
+        """A full check passed without a test build of its own (compile only, or everything reused): time its audit now.
+        One with then_release is finished at once, which opens the audit itself."""
+        if audit_check(job) and "audit_timing" not in job and not job.get("then_release"):
+            self._audit_compiled(job)
+
+    def _audit_check_start(self, job):
+        """Open the pre-build audit of a full check's task before its finish, which then keeps the auditor and its verdict
+        while the change is the same. Runs on its own thread; a draft that moved on is left to the finish."""
+        try:
+            key = self.check_key(job)
+            root = self.work_dir / "trees" / key
+            _TREE_AHEAD.value = self._tree_read_ahead(root)  # the brief below reads the draft under the lock (#563)
+            blob = self._tree_snapshot(root)
+            if context_digest(blob)[0] != job.get("inputs_sha256"):
+                return
+            change = self._change_of((root / "baseline.tar").read_bytes(), blob)
+            with self.lock:
+                item = self.work.get(key) or {}
+                if item.get("status") != "open" or job.get("status") not in ("running", "completed"):
+                    return
+                if job["status"] == "completed" and item.get("last_check_job_id") != job["job_id"]:
+                    return
+                audit_id = item.get("audit_id")
+                state = self.audit.snapshot(audit_id)["state"] if audit_id else None
+                if state in ("awaiting_user", "prebuild_hold", "stopped") or (
+                        item.get("audit_for") == "install" and state in ("building", "revising")):
+                    return  # the user's question, or the install that asks for this audit, comes first
+                args, paths = self._audit_check_args(job), list(job.get("changed_paths") or [])
+                if "decisions" in args:
+                    item["decisions"] = release_decisions(args["decisions"])
+                audit_id = self._audit_open(item, item["workspace"], paths, args)
+                item["audit_for"] = "check"
+                self._save_work()
+                self._audit_begin(audit_id, change, paths, "check")
+                job["check_audit_id"] = audit_id
+                self._save(job)
+        except ValueError as error:  # sent back and unchanged since: the verdict stands
+            broker_log("audit not started at check " + str(job.get("job_id"))[:8] + ": " + str(error)[:200])
+        except Exception as error:  # noqa: BLE001 - the finish opens the audit
+            broker_log("audit not started at a check: " + type(error).__name__ + ": " + str(error)[:200])
+        finally:
+            _TREE_AHEAD.value = None
+
+    def _audit_draft_edited(self, item):
+        """An edit of an open task ends the auditor a check opened for it, which would read a draft it was not asked about.
+        A given verdict stays: it counts only for the change it judged. Never fails the edit."""
+        try:
+            if (item or {}).get("audit_for") == "check" and item.get("audit_id") and any(
+                    audit_id == item["audit_id"] for audit_id, _ in self.audit.open_prebuild_launches()):
+                self.audit.end_prebuild(item["audit_id"])
+        except Exception as error:  # noqa: BLE001
+            broker_log("auditor of an edited draft not ended: " + type(error).__name__)
+
+    def _audit_start_proven(self):
+        """Time the audit of each queued release whose change already compiled (its check evidence, or an earlier job of
+        the task on the same inputs): early starts it while the release waits. Caller holds the lock."""
+        try:
+            self._audit_when()  # keeps the moment the broker was last backed up
+            for job in list(self.jobs.values()):
+                if (job.get("status") == "queued" and job.get("operation") == "build_deploy" and job.get("audit_id")
+                        and "audit_timing" not in job and self.audit.waiting_for_build(job["audit_id"]) is not None
+                        and self._audit_proven(job) and self._audit_timing(job) == "early"):
+                    self._audit_start_waiting(job)
+        except Exception as error:  # noqa: BLE001 - never stops the queue
+            broker_log("queued audits not timed: " + type(error).__name__ + ": " + str(error)[:200])
+
+    def _audit_proven(self, job):
+        """Whether a valid compile of a queued release's inputs exists already."""
+        if (job.get("check_evidence") or {}).get("check_task") in ("test", "check", "combined"):
+            return True
+        return any(other is not job and other.get("task_id") == job.get("task_id") and other.get("user_id") == job.get("user_id")
+                   and other.get("inputs_sha256") == job.get("inputs_sha256")
+                   and any(row.get("recipe") == "engine:rust1.90:compile_test" and row.get("phase") == "compile_test"
+                           and row.get("outcome") == "completed" for row in other.get("phase_timings") or [])
+                   for other in self.jobs.values())
+
+    def _audit_stop_sent_back(self):
+        """Stop each running release or check whose auditor sent the change back or stopped it: the remaining tests would
+        prove a change that must change (audit_timing.stop_on_send_back). Only before the audit gate and any deployment
+        effect; the job ends through its own stop path (_audit_sent_back). Caller holds the lock."""
+        try:
+            if not self._audit_config() or not self._audit_stages()["prebuild"] or not self._audit_timing_settings()["stop_on_send_back"]:
+                return
+            for job in list(self.jobs.values()):
+                audit_id = (job.get("check_audit_id") if job.get("operation") == "check" else
+                            job.get("audit_id") if job.get("operation") == "build_deploy" else None)
+                if (not audit_id or job.get("status") != "running" or job.get("effects_started") or job.get("audit_send_back")
+                        or (job.get("audit_gate") or {}).get("deploy")):
+                    continue
+                gate = self._audit_gate(audit_id)
+                if gate.get("decision") not in ("revise", "cancel"):
+                    continue
+                job["audit_send_back"] = gate
+                self._save(job)
+                self.job_cancellations.setdefault(job["job_id"], threading.Event()).set()
+        except Exception as error:  # noqa: BLE001 - the gate before deployment still refuses it
+            broker_log("sent-back job not stopped: " + type(error).__name__ + ": " + str(error)[:200])
+
+    def _audit_sent_back(self, job):
+        """Whether a stopped job ends because its auditor sent it back: before any effect, and not cancelled, revoked or
+        expired meanwhile, nor stopped by the broker's own shutdown."""
+        return (isinstance(job.get("audit_send_back"), dict) and not job.get("effects_started") and not job.get("cancel_request")
+                and not job.get("revoked") and not self.stopping and job.get("lease_until", 0) > time.time())
 
     def _audit_end_stopped(self):
         """End the auditor of each release that failed or was cancelled before the verdict: its chat stops (ended_chats)
-        and the task's next finish is judged anew."""
+        and the task's next finish is judged anew. The same for a check that opened the audit; one that passed leaves its
+        auditor working for the finish, until its task ends without one."""
         for audit_id, opened in self.audit.open_prebuild_launches():
-            jobs = [job for job in self.jobs.values() if job.get("audit_id") == audit_id]
+            jobs = [job for job in self.jobs.values() if audit_id in (job.get("audit_id"), job.get("check_audit_id"))]
             if any(job.get("status") not in ("failed", "cancelled", "interrupted", "completed", "stale") for job in jobs):
+                continue
+            if any(item.get("audit_id") == audit_id and item.get("audit_for") == "check" and item.get("status") != "open"
+                   for item in self.work.values()):
+                self.audit.end_prebuild(audit_id)
                 continue
             # An install's audit has no job, and one opened after the last job ended belongs to what comes next.
             if any(job["status"] != "completed" and (job.get("finished_at") or 0) >= opened for job in jobs):
@@ -20182,8 +20396,13 @@ class Broker:
                              for f in (self.audit.send_back(audit_id) or {"findings": []})["findings"]],
                 "finish_again": self._audit_finish_again(audit_id), "late_audit": snap["late_audit"],
                 # Its release ended before the verdict, which ended the auditor too (_audit_end_stopped).
-                "release_ended": item.get("audit_for") == "release" and snap["state"] == "building"
-                and not self._audit_live_job(audit_id),
+                "release_ended": (item.get("audit_for") == "release" and snap["state"] == "building"
+                                  and not self._audit_live_job(audit_id))
+                or (item.get("audit_for") == "check" and self.audit.prebuild_ended(audit_id)),
+                # When its newest job's auditor started, or will, and why (scheduler.audit_timing).
+                "audit_timing": next((job["audit_timing"] for job in sorted(
+                    self.jobs.values(), key=lambda job: job.get("created_at") or 0, reverse=True)
+                    if audit_id in (job.get("audit_id"), job.get("check_audit_id")) and job.get("audit_timing")), None),
                 "docs_follow_ups": self.audit.docs_follow_ups(audit_id)}
 
     def _lessons_after(self, request, result):
@@ -20272,7 +20491,7 @@ class Broker:
         stage = (self.audit.verdicts(snap["id"]) or [{}])[-1].get("stage")
         if stage and not self._audit_stages()["prebuild"]:  # only pre-build (and its disputes) run again
             raise ValueError("no auditor is assigned to that stage, so it cannot run again")
-        if item.get("audit_for") == "release" and not self._audit_live_job(snap["id"]):
+        if item.get("audit_for") in ("release", "check") and not self._audit_live_job(snap["id"]):
             if snap["state"] != "awaiting_user":
                 raise ValueError("this task's release has ended, so there is nothing to audit now: reopen the task and finish "
                                  "again, and its auditor starts by itself")
@@ -20342,7 +20561,7 @@ class Broker:
         try:
             item = next((i for audit_id in self.audit.unanswered_audits() for i in list(self.work.values())
                          if i.get("audit_id") == audit_id and i.get("status") != "abandoned"
-                         and (i.get("audit_for") != "release" or self._audit_live_job(audit_id))), None)
+                         and (i.get("audit_for") not in ("release", "check") or self._audit_live_job(audit_id))), None)
             if item is None:
                 self._audit_answered = False
             elif self.audit.open_launch_count() < audit_sibling().BLOCKING_AUDITORS:
@@ -20468,6 +20687,12 @@ class Broker:
                     "This task's audit already judges the requests it had at finish" if item.get("audit_id") else
                     "This release was finished while no auditor was assigned, so it is not audited and needs no request"))
             requests = [text.strip() for text in requests]
+            if ("requests" in args and requests != item.get("user_requests") and item.get("audit_id")
+                    and item.get("audit_for") == "check" and self.audit.send_back(item["audit_id"]) is None
+                    and self.audit.snapshot(item["audit_id"])["state"] in ("building", "revising", "prebuild_passed")):
+                # A check opened this audit on the earlier words and nothing was sent back: the finish opens a new one.
+                self.audit.supersede(item["audit_id"], "Closed: the user's request changed before the finish.")
+                item["audit_id"] = None
             if "requests" in args and requests != item.get("user_requests") and item.get("audit_id") and self.audit.snapshot(
                     item["audit_id"])["state"] not in ("intent_draft", *AUDIT_RELEASED):
                 raise ValueError("this task's audit already judges the requests of its first finish, so new ones would "
@@ -23011,6 +23236,8 @@ class Broker:
                         clean=lambda text: scrub(text, self.runner.secrets), cls=value.get("class"))
                     cache[job["job_id"]] = (time.monotonic(), copy.deepcopy(value))
                 value["progress_note"] = progress_note(job)
+                if job.get("audit_timing"):
+                    value["audit_timing"] = dict(job["audit_timing"])
                 if job.get("status") == "queued":
                     value["queue"] = self._queue_block(job)
                     # Why it has not started (an install hold, a gap wait, ...): the monitor's queue line shows it.
@@ -23870,10 +24097,19 @@ class Broker:
                 requeue = job.get("shutdown_requeue") and isinstance(error, PermissionError) and not job.get("effects_started")
                 # A bumped release goes back to the queue; _bump_back below restores its queued record.
                 bumped = not mutated and event.is_set() and self._bump_due(job)
-                job["status"] = "running" if restore or requeue else "queued" if bumped else "uncertain" if mutated or job.get("effects_started") else ("cancelled" if isinstance(error, PermissionError) else "failed")
+                sent_back = not mutated and not requeue and not bumped and event.is_set() and self._audit_sent_back(job)
+                job["status"] = "running" if restore or requeue else "queued" if bumped else (
+                    "cancelled" if job["audit_send_back"].get("cancel_job") else "failed") if sent_back else "uncertain" if mutated or job.get("effects_started") else ("cancelled" if isinstance(error, PermissionError) else "failed")
                 job["reason"] = scrub(str(error), self.runner.secrets)
-                job.update({key: (scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value])
-                           for key, value in failure_fields(error).items()})
+                if sent_back:
+                    # Stopped for its auditor's findings (_audit_stop_sent_back): they are the reason, as at the gate.
+                    job.update(reason=str(job["audit_send_back"].get("reason") or "build audit stopped this release"),
+                               audit_gate=job["audit_send_back"], ended_by_audit=job["audit_send_back"].get("decision") == "revise",
+                               phase="finished")
+                    job.setdefault("phase_history", []).append({"phase": "finished", "at": time.time()})
+                else:
+                    job.update({key: (scrub(value, self.runner.secrets) if isinstance(value, str) else [scrub(name, self.runner.secrets) for name in value])
+                               for key, value in failure_fields(error).items()})
                 base_line = scrub("; ".join(p for p in (rust_rerun_line(job.get("rust_test_rerun")), rust_base_verdict_line(job.get("rust_test_base"))) if p), self.runner.secrets)
                 if base_line:
                     current = job.get("failure_line") or ""

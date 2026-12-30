@@ -121,6 +121,14 @@
     "automatic_notes_per_task": 8,
     "max_open": 500
   },
+  "audit_timing": {
+    "mode": "auto",
+    "busy_waiting_jobs": 3,
+    "busy_wait_minutes": 15,
+    "calm_minutes": 10,
+    "audit_checks": true,
+    "stop_on_send_back": true
+  },
   "steward": {
     "wait_other_seconds": 300,
     "queued_idle_seconds": 180,

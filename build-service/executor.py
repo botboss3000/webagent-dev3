@@ -767,7 +767,10 @@ class Executor:
         try:
             result=(self._sidekick_workload(job,phase,argv,profile,timeout,sidekick)if sidekick else
                 self._phase_workload(job,phase,kind,source,output,argv,profile,timeout,network,cargo_home))
-            outcome="completed";return result
+            outcome="completed"
+            # The test build compiled: a build audit may start now (Broker._audit_compiled, which never raises).
+            if phase=="compile_test"and profile=="engine:rust1.90:compile_test":getattr(self.runner,"audit_compiled",lambda _:None)(job)
+            return result
         except Exception as error:
             if phase=="test":
                 report=test_failure_report(getattr(error,"log",None)or str(error))
@@ -4189,6 +4192,12 @@ class Executor:
         return (isinstance(error,RuntimeError)and getattr(error,"exit_code",None)==101 and "could not compile"in text
             and not any(marker in text for marker in WARM_UNTRUSTED_COMPILE))
     @staticmethod
+    def stopped_after_compiles(job):
+        """A release its build audit stopped while no compile was cut off (scheduler.audit_timing.stop_on_send_back): its
+        target is as sound as after a failed test, so the fixed release compiles from it."""
+        return isinstance(job.get("audit_send_back"),dict)and not any(row.get("outcome")!="completed"and str(row.get("recipe","")).startswith("engine:")
+            and not str(row.get("recipe","")).startswith("engine:rust1.90:test")for row in job.get("phase_timings",[]))
+    @staticmethod
     def early_release_job(job):
         """Whether job is an early release job (README "Early release work"): it writes the reuse record of a release
         that may follow, never blocks one, and never falls back to running the suite here."""
@@ -4303,7 +4312,7 @@ class Executor:
         if own.get("early"):return self.early_target_return(job,own,error)
         slot=own["slot"];target=own["output"]/"target";record=job["warm_target"];reason=None;started=time.monotonic()
         try:
-            if error is not None and not self.warm_trusted_failure(error):reason="failure_not_trusted"
+            if error is not None and not self.warm_trusted_failure(error)and not self.stopped_after_compiles(job):reason="failure_not_trusted"
             elif any(str(a.get("recipe","")).startswith("engine:")for a in job.get("active_phases",[])):reason="compile_still_running"
             elif "sources"not in own:reason="not_prepared"
             elif target.is_symlink()or not target.is_dir():reason="target_missing"

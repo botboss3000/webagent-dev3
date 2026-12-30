@@ -135,6 +135,11 @@ STEWARD_LIMITS={"wait_other_seconds":(30,86400),"queued_idle_seconds":(30,86400)
  "needs_input_seconds":(60,86400),"approval_waiting_seconds":(60,86400),"install_refused_seconds":(0,86400),
  "timer_missed_periods":(1,10),"timer_default_period_seconds":(60,7*86400),"provider_error_seconds":(0,86400),
  "check_dropped_seconds":(0,86400),"reopen_window_seconds":(0,7*86400),"max_runs":(0,4),"retry_seconds":(60,86400)}
+# When a build audit starts (README "When the audit runs"); an installation may override single keys. Config:
+# build-service/scheduler-defaults.json -> audit_timing.
+AUDIT_TIMING_MODES=("auto","early","late")
+AUDIT_TIMING_LIMITS={"busy_waiting_jobs":(1,100),"busy_wait_minutes":(1,1440),"calm_minutes":(0,1440)}
+AUDIT_TIMING_SWITCHES=frozenset({"audit_checks","stop_on_send_back"})
 # Allowed range of each install safety setting (trial_ui_fixture is a web/ or ui/ fixture path). Config: build-service/scheduler-defaults.json -> install_safety.
 INSTALL_SAFETY_LIMITS={"trial_ui_fixture":(0,0),"trial_timeout_seconds":(60,3600),"rollback_window_seconds":(600,7*86400),
  "rollback_min_tasks":(2,10),"unreleased_limit_seconds":(1800,7*86400),"decision_hold_seconds":(0,3600),
@@ -159,7 +164,7 @@ def ignored_keys(value):
 # Computed by validate() from the service and source accounts, never read from the file.
 DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
 # Every scheduler key this release reads (validate refuses others unless told they come from a newer release).
-SCHEDULER_KEYS=frozenset({"candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
+SCHEDULER_KEYS=frozenset({"audit_timing","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
 # Unknown scheduler keys a lenient validate let through in this process (load() names them once).
 NEWER_KEYS_SEEN=set()
 def validate(value,newer_keys=()):
@@ -320,6 +325,16 @@ def validate(value,newer_keys=()):
  for key,(low,high) in STEWARD_LIMITS.items():
   if key in steward and(type(steward[key])is not int or not low<=steward[key]<=high):raise ValueError("Invalid steward policy: "+key)
  policy["steward"]=steward
+ timing=policy.get("audit_timing",{})
+ if not isinstance(timing,dict):raise ValueError("Invalid audit_timing policy")
+ timing={**scheduler_defaults().get("audit_timing",{}),**timing}
+ if set(timing)-set(AUDIT_TIMING_LIMITS)-AUDIT_TIMING_SWITCHES-{"mode"}:raise ValueError("Invalid audit_timing policy: unknown key")
+ if timing.get("mode","auto")not in AUDIT_TIMING_MODES:raise ValueError("Invalid audit_timing policy: mode is auto, early or late")
+ for key,(low,high) in AUDIT_TIMING_LIMITS.items():
+  if key in timing and(type(timing[key])is not int or not low<=timing[key]<=high):raise ValueError("Invalid audit_timing policy: "+key)
+ for key in AUDIT_TIMING_SWITCHES:
+  if type(timing.get(key,True))is not bool:raise ValueError("Invalid audit_timing policy: "+key)
+ policy["audit_timing"]=timing
  # Merged releases (build-service/README.md "Merged releases"): off unless exactly true; 1 member turns merging off too.
  if type(policy.get("merge_queued_releases",False))is not bool:raise ValueError("Invalid scheduler policy: merge_queued_releases")
  if type(policy.get("early_confined",False))is not bool:raise ValueError("Invalid scheduler policy: early_confined")
@@ -432,7 +447,7 @@ ADOPT_KEYS=LIVE_KEYS|frozenset({"max_phases","release_slots","max_rust_checks","
  "install_release_grace_seconds","install_drain_seconds","park_after_minutes","orphan_after_seconds","closeout_grace_seconds",
  "registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","retention_days",
  "slow_hold_seconds","slow_hold_report_gap_seconds","candidate_tasks","cancelled_draft_keep_seconds","page_release_keep_seconds",
- "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward",
+ "failed_scratch_retention_seconds","cargo_download_retention_seconds","boot_read_seconds","steward","audit_timing",
  "install_safety","production","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})
 # One job must see one value from start to end (thread counts are part of a kept test result's identity, the others say
 # where its compile folder comes from and goes back to): taken over at a moment when no job runs.

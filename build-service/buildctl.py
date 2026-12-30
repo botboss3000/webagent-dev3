@@ -515,7 +515,15 @@ def step_table(progress):
 
 def status_line(progress):
     """One line above the tables: what runs now, or what a queued job waits behind, and the time left."""
-    return status_head(progress) + ("" if progress.get("status") == "queued" else detail_clause(progress))
+    return status_head(progress) + ("" if progress.get("status") == "queued" else detail_clause(progress)) + audit_clause(progress)
+
+
+def audit_clause(progress):
+    """When this job's build audit starts and why (scheduler.audit_timing); nothing before that is decided."""
+    timing = progress.get("audit_timing")
+    if not isinstance(timing, dict) or progress.get("status") not in ("queued", "running"):
+        return ""
+    return "; build audit " + str(timing.get("when")) + ": " + str(timing.get("why"))[:160]
 
 
 def status_head(progress):

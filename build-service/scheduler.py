@@ -464,6 +464,29 @@ def rust_check(job):
     """A check that compiles the Rust workspace in its own output folder."""
     return job.get("operation")=="check"and job.get("check_task")not in RUST_FREE_CHECKS
 
+def audit_load(jobs,active,now):
+    """(count, longest wait in seconds) of the queued jobs that need the build slot or a Rust check place. A job that
+    waits only for its own audit is not waiting for either."""
+    waits=[now-(job.get("queue_created_at")or job.get("created_at")or now)for job in jobs
+           if job.get("status")=="queued"and job.get("job_id")not in active
+           and(job.get("operation")in("build","build_deploy")or rust_check(job))
+           and not str(job.get("waiting_reason")or"").startswith("waits for the build audit")]
+    return len(waits),max(waits,default=0)
+def audit_busy(settings,count,longest):
+    """Why the broker counts as backed up (scheduler.audit_timing), or None."""
+    if count>=settings["busy_waiting_jobs"]:return"%d builds and checks wait (limit %d)"%(count,settings["busy_waiting_jobs"])
+    if count and longest>=settings["busy_wait_minutes"]*60:return"a build or check has waited %d min (limit %d)"%(longest//60,settings["busy_wait_minutes"])
+    return None
+def audit_timing(settings,count,longest,busy_at,now):
+    """("early" or "late", why) for a build audit about to be timed: early while the broker is backed up, and until it
+    has not been for calm_minutes (busy_at: when it last was, None when it was not since the broker started)."""
+    if settings["mode"]!="auto":return settings["mode"],"the audit_timing mode is "+settings["mode"]
+    busy=audit_busy(settings,count,longest)
+    if busy:return"early","the broker is backed up: "+busy
+    if busy_at is not None and now-busy_at<settings["calm_minutes"]*60:
+        return"early","the broker was backed up %d min ago (calm after %d)"%((now-busy_at)//60,settings["calm_minutes"])
+    return"late","the broker is not backed up"
+
 class JournalIndex:
     """Pending scheduler journal records (path -> (task_key, request_id)), shared by every Scheduler of the process."""
     RESCAN_SECONDS=60

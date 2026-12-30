@@ -70,7 +70,7 @@ AUDITOR_RETRIES = 2
 AUDITOR_RETRY_DELAYS = (60, 300)
 # How long the app is told to stop the chat of an auditor whose verdict no longer counts.
 STOP_CHAT_SECONDS = 900
-WAITS_BUILD = "the pre-build audit starts once this release has compiled and passed its tests"
+WAITS_BUILD = "the pre-build audit starts once this release has compiled, or after its tests while the broker is not backed up"
 # How many blocking auditors run at once (the host's `pending` action); report-only ones have a limit of their own.
 BLOCKING_AUDITORS = 3
 # Recorded as the auditor when a launch still waited for a free place at its deadline.
@@ -303,10 +303,12 @@ def dispute_how(task, local):
             + ' findings=[{"number":N,"reason":"reason and proof"}]')
 
 
-def finish_again(task, local, install=False, live_job=False):
-    """How the builder releases the task again."""
+def finish_again(task, local, install=False, live_job=False, draft=False):
+    """How the builder releases the task again. draft: a check opened the audit, so the task is still open."""
     if install:
         return "run the install again"
+    if draft:
+        return "tools/broker-cycle.py finish " + task if local else "build_release action=finish"
     again = ("tools/broker-cycle.py reopen " + task + ", then finish" if local
              else "build_release action=reopen, then action=finish")
     # reopen accepts only a release that failed or was cancelled.
@@ -686,6 +688,22 @@ class AuditStore:
                  _canonical(files), now),
             )
         return self.snapshot(audit_id)
+
+    def finish_after_check(self, audit_id, paths):
+        """Ready an audit that a check before hand-in opened for the finish: a tier the paths now ask for is raised, never
+        lowered (the draft may have changed since), and a run that gave no verdict does not count, so the finish asks again."""
+        row = self._audit(audit_id)
+        tier, reasons, files = starting_tier(paths)
+        now = _now()
+        with self.db:
+            if TIERS.index(tier) > TIERS.index(row["tier"]):
+                self.db.execute("UPDATE audits SET tier=?,tier_reasons=?,tier_files=?,updated_at=? WHERE id=?",
+                                (tier, _canonical(reasons), _canonical(files), now, audit_id))
+                self.db.execute("INSERT INTO tier_decisions(id,audit_id,tier,reasons,files,created_at) VALUES(?,?,?,?,?,?)",
+                                ("tier-" + uuid.uuid4().hex[:12], audit_id, tier, _canonical(reasons), _canonical(files), now))
+            if row["state"] == "prebuild_passed" and self.unaudited(audit_id):
+                # '' differs from every digest, so bind_inputs asks for an auditor.
+                self.db.execute("UPDATE audits SET audited_inputs='',updated_at=? WHERE id=?", (now, audit_id))
 
     def raise_tier(self, audit_id, tier, reason):
         """Pre-build audit may raise the starting tier, never lower it."""
@@ -1639,7 +1657,7 @@ class AuditStore:
                   for item in sent["follow_ups"]]
         return lines, follow
 
-    def builder_text(self, audit_id, *, local=False, install=False, live_job=False, limit=None):
+    def builder_text(self, audit_id, *, local=False, install=False, live_job=False, draft=False, limit=None):
         """What the builder should do next about this audit's send-back, or "" when it holds nothing.
 
         limit None keeps the usual cuts; a limit shortens evidence and changes, then drops findings, until it fits.
@@ -1661,7 +1679,7 @@ class AuditStore:
             return limit is None or len(text) <= limit
 
         def again(job=live_job):
-            return finish_again(task, local, install, job)
+            return finish_again(task, local, install, job, draft)
 
         def ev(item, cut):
             text = item["evidence"] or ""
@@ -1959,7 +1977,7 @@ class AuditStore:
         return self._launch_view(row)
 
     def waiting_for_build(self, audit_id):
-        """The pre-build auditor of this audit that waits for its release to compile and pass its tests, or None."""
+        """The pre-build auditor of this audit that waits for its release to compile, or None."""
         row = self.db.execute("SELECT * FROM auditor_launches WHERE audit_id=? AND role='prebuild' AND status='pending' "
                               "AND waits_build=1 LIMIT 1", (audit_id,)).fetchone()
         return self._launch_view(row) if row is not None else None
@@ -2744,7 +2762,7 @@ class AuditStore:
             self.supersede(audit_id, TEXT_FORGOTTEN)
         return closed
 
-    def deploy_gate(self, audit_id, *, local=False, install=False, limit=None):
+    def deploy_gate(self, audit_id, *, local=False, install=False, draft=False, limit=None):
         """Broker decision before deployment: allow, hold, revise in place or cancel the job."""
         self._audit(audit_id)
         if self.db.execute(
@@ -2780,7 +2798,7 @@ class AuditStore:
         if state == "revising" and self.open_launch(audit_id, "dispute") is not None:
             return {"decision": "hold", "deploy": False, "cancel_job": False, "reason": DISPUTE_HOLD}
         if state == "revising":
-            reason = self.builder_text(audit_id, local=local, install=install, limit=limit)
+            reason = self.builder_text(audit_id, local=local, install=install, draft=draft, limit=limit)
             # The app shows a job's whole reason only when it starts with these words.
             if not reason.startswith(SENT_BACK.strip()):
                 reason = SENT_BACK + reason

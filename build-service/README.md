@@ -507,6 +507,7 @@ compare stage times. The build-speed keys:
 | `test_threads` | 8 | 1–64 | `--test-threads` for the full suite and retained-test replays. Part of the test fingerprint, so a change runs the suite once instead of reusing its result. |
 | `suite_side_threads` | 3 | 0–64 | `--test-threads` of the suite's side lane (doctests and every executable but the top-level package's, which keeps `test_threads`); 0 runs the suite in one lane. Both machines have 12 threads, so 8 + 3 stays below them. Part of the test fingerprint. |
 | `ui_test_concurrency` | 1 | 1–8 | Page-test (UI fixture) files run at once in the fixture container (`node --test --test-concurrency`). Each file keeps the single-file allowance, so the container gets N × 1 GB memory and swap, 256 processes, 1 CPU, 256 MB `/dev/shm` and 512 MB `/tmp`; it stays in the build cgroup at its low CPU weight. Every file runs in its own node process, which stops itself after 240 s (`UI_TRACER`): the run then names that file as failed, finishes the others and reruns it alone as any failed file. Above 1 the reuse recipe gains `:test-concurrency=N` (a one-time rerun) and memory is measured as its own profile. |
+| `audit_timing` | see right | | When a build audit starts and what a send-back stops ("When the audit runs"): `mode` (`auto`, `early` or `late`; auto), `busy_waiting_jobs` (3, 1–100), `busy_wait_minutes` (15, 1–1440), `calm_minutes` (10, 0–1440), `audit_checks` (true), `stop_on_send_back` (true). Live. |
 
 How the split works: each running step gets its floor, and the rest of the budget
 is divided by weight (weight × (1 + priority + up to 2 for steps running past
@@ -2209,9 +2210,43 @@ ones while an auditor is assigned. They have no app chat, so `buildctl audit TAS
 
 `finish` opens the pre-build audit (`_audit_begin`) for the fingerprint of the task's own change
 (`change_fingerprint`; other releases do not move it, and finishing a changed draft closes the questions about
-the old one). The auditor of a release that compiles starts once it has compiled and its Rust tests passed
-(`_audit_start_waiting`), or while it waits with others that may share its build (`_audit_start_for_merge`). A release that fails or
+the old one). The auditor of a release that compiles starts early or late (`scheduler.audit_timing`, below), or while it waits with
+others that may share its build (`_audit_start_for_merge`). A release that fails or
 is cancelled before the verdict ends its auditor (`_audit_end_stopped`), and `audit TASK --wait` then ends with exit 2 and `release_ended`.
+
+**Early or late** (`scheduler.audit_timing`, every value live, for example
+`buildctl settings --set audit_timing.mode=early`). Early costs an audit session for a change whose tests may still
+fail, but no build time; late is the other way round.
+
+- **Late**: once the release has compiled and its Rust tests passed (`_audit_start_waiting`). No check starts an audit.
+- **Early**: as soon as its test build has compiled (`Executor.phase` tells `_audit_compiled`), while the tests run. The
+  core-features check and the optimized compile may still be running then. A queued release starts its auditor while it
+  waits when its change already compiled: a compile or test check is its evidence, or an earlier job of the task
+  compiled the same inputs (`_audit_start_proven`). A failed test build never starts one.
+- **`mode`** `auto` picks early while the broker is backed up: `busy_waiting_jobs` queued jobs need the build slot or a
+  Rust check place, or one of them has waited `busy_wait_minutes` (`audit_load`, `audit_busy` in `scheduler.py`; a job
+  that waits only for its audit does not count). It goes back to late once neither was true for `calm_minutes`. `early`
+  and `late` ignore the load. A broker restart forgets when it was last backed up.
+- The choice is made once per job and kept on it as `audit_timing` (`when`, `why`, `at`); the monitor's status line,
+  `buildctl progress` and `buildctl audit TASK` show it.
+- **Checks** (`audit_checks`): in early mode a full check may start the audit before the finish (`_audit_check_start`).
+  Only one that compiles and that finish --if-checked takes as evidence (`audit_check` in `host.py`): `check=test` without
+  a filter, `check=check` (default or live) and `check=combined` with a `compile:default` or `compile:live` part and
+  `compile:core`; never a `ui_test`, a filtered check or a probe. One with tests starts it when its test build has compiled,
+  one without when it has passed. The user's request must be known: a local task's from `buildctl audit TASK
+  --request`, sent before the check (`--decision` too); an in-app one's from the `intent` sent with the check
+  (`requests`, `part` and `decisions` may go along, as with finish; without an `intent` they are refused). The app sends
+  the intent only with a `then_release` check today, so any other in-app check leaves the audit to the finish.
+- The finish keeps that audit: an unchanged change keeps its auditor or verdict, a changed one is judged again in the
+  same chat. The finish raises the tier when the paths now ask for it, and asks again when the auditor gave no verdict. An
+  edit of the draft (`_audit_draft_edited`), a check that ends without passing, or a task that ends without a finish ends an
+  auditor that has not decided. New `--request` texts replace the audit unless it has sent something back.
+- **A send-back** (`stop_on_send_back`) stops the tests still running (`_audit_stop_sent_back`): the compiling release ends
+  as failed with the findings as its reason and keeps its queue place, a check ends as cancelled, because nothing in
+  it failed. Only before the audit gate and any deployment effect (`_lease` refuses the first effect too). The warm compile
+  folder is kept unless a compile was cut off (`stopped_after_compiles`). A question for the user stops nothing. Members
+  of a merged build passed their audits before they joined, and page and ability releases wait for theirs in the queue, so
+  none of them is stopped this way.
 A page or ability release starts its auditor at the finish. The app's `pending` poll also gets `ended_chats` (chats of auditors
 whose verdict no longer counts, listed for `STOP_CHAT_SECONDS`, for the app to stop) and, on a repeat audit's launch, `resume_session_id` and
 `resume_model`: the chat of the audit's previous auditor, left out when that one crashed, ran out of time or was another agent. A live-asset release (`HOT_OPERATIONS`) stays queued until the
@@ -4300,7 +4335,8 @@ missing, so a combined check never survived one).
 ### Release when passed
 
 A check may carry `then_release: true` (`buildctl check --then-release`; build_work `check` argument
-`then_release`, plus the app's server-side `intent` and the optional `requests` and `part` a finish would send).
+`then_release`, plus the app's server-side `intent` and the optional `requests`, `part` and `decisions` a finish would send;
+a full check may carry these without it too, for an early build audit: "When the audit runs").
 It is a release request made early, so:
 
 - Only a check finish --if-checked takes as evidence may carry it: `check=test`, `check=check` (default or live),

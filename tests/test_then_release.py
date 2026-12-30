@@ -69,7 +69,7 @@ class ThenReleaseTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "then_release must be true"):
             self.check(item, check="test", then_release=False)
         with self.assertRaisesRegex(ValueError, "only together with then_release"):
-            self.check(item, check="test", intent={"raw_messages": []})
+            self.check(item, check="fmt", intent={"raw_messages": []})
 
     def test_a_combined_check_without_compile_core_is_refused_at_request_time(self):
         """#399 (12-22 check fd57c780): accepted, then refused by finish after the whole check ran."""

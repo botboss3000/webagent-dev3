@@ -101,20 +101,31 @@ give a reason; lowering is refused.
 
 Build work starts only after intent v1 is frozen. No deploy or promotion stage may run before a
 pre-build `pass`.
-Stopping the job before deploy cancels it; when the verdict is `revise` the in-flight
-compile may finish and be reused.
+Stopping the job before deploy cancels it; a `revise` ends it too (see below), and the
+fixed release compiles from the warm folder a finished compile left.
 
 ### When the auditor starts and ends
 
 - **A release that compiles** (`build_deploy`): finish only queues the auditor (`waits_build` on its launch). It starts when
-  the code has compiled and its Rust tests passed (`_audit_start_waiting`), at the latest at the deploy gate. Its time
-  limit counts from there.
+  its test build has compiled (early) or once its Rust tests passed too (late), at the latest at the deploy gate. Its time
+  limit counts from there. `scheduler.audit_timing` decides: by default early while the broker is backed up, because an
+  early send-back saves test time, and late while it is not, because a release whose tests fail then costs no audit
+  session. The choice and its reason are kept on the job (`audit_timing`). Settings and rules: `build-service/README.md`
+  "When the audit runs".
+- **A queued release whose change already compiled** (its check evidence, or an earlier job on the same inputs) starts
+  its auditor while it waits, in early mode (`_audit_start_proven`).
+- **A full check before the finish** may start the audit in early mode (`_audit_check_start`) when the user's request is
+  known: a local operator stored it, or the app sent it with the check, which today it does only for a check with
+  `then_release`; any other in-app check leaves the audit to the finish. The finish keeps the auditor and its
+  verdict while the change is the same; an edit ends an auditor that has not decided.
 - **Releases waiting together** in the queue may share one merged build, which takes only passed ones, so theirs
   start there (`_audit_start_for_merge`).
 - **Page and ability releases** start theirs at finish: their tests run under the publication lock, where waiting for an
   auditor would hold up every release. A broker install's auditor starts at its install gate.
 - **A release that fails or is cancelled before the verdict** ends its auditor (`_audit_end_stopped`, on every app poll). The
-  next finish is judged, also when the change is the same.
+  next finish is judged, also when the change is the same. The same goes for a check that ends without passing.
+- **A send-back while the tests still run** stops them (`_audit_stop_sent_back`): the release ends with the findings
+  before anything is deployed. `audit_timing.stop_on_send_back` switches this off.
 
 Pre-build verdicts are `pass`, `revise`, `ask` or `stop`; a late audit answers only `pass` or `revise`. Every finding
 has the form `{criterion, verdict, evidence, required_change, user_input_needed, tests}` (pre-build

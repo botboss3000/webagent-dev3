@@ -462,6 +462,9 @@ class FakeBroker:
     def _audit_operator_item(self, audit_id):
         return host.Broker._audit_operator_item(self, audit_id)
 
+    def _audit_from_check(self, audit_id):
+        return host.Broker._audit_from_check(self, audit_id)
+
     def _audit_builder_notes(self, owners):
         return host.Broker._audit_builder_notes(self, owners)
 

@@ -69,8 +69,8 @@ Broker lock (12-21): requests run only the claim part of housekeeping; the rest 
 request: the rescan runs on the tick and at start outside the lock, and a saved copy
 (`coordination/scheduler-requests.index.json`) serves the first request after a restart. Progress-only job saves,
 preflight's archive parsing, lease renewals and check-cache pruning also run outside the lock; state changes still
-save, synced, before their reply. A build auditor's brief needs the task's whole draft. A finish and a broker install's
-gate read the draft before the lock and use that copy under it while the draft's fingerprint is unchanged, else they
+save, synced, before their reply. A build auditor's brief needs the task's whole draft. A finish, a full check
+that starts the audit and a broker install's gate read the draft before the lock and use that copy under it while the draft's fingerprint is unchanged, else they
 read it again there; a late audit's brief reads it wholly outside the lock. A watchdog logs the holder's stack and
 the waiting count for any hold longer than
 `scheduler.slow_hold_seconds` (2), at most once per `scheduler.slow_hold_report_gap_seconds` (10).

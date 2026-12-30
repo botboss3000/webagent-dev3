@@ -150,6 +150,16 @@ class WarmTargetTests(unittest.TestCase):
             self.assertEqual(job["warm_target"]["returned"],"adopted");self.assertTrue((self.slot()/"target").is_dir())
         killed=RuntimeError("fixed command failed: could not compile");killed.exit_code=137
         job,_,_,_=self.cycle(killed);self.assertEqual(job["warm_target"]["returned"],"discarded")
+    def test_an_audit_stop_keeps_the_target_unless_it_cut_a_compile_off(self):
+        for cut,kept in ((None,"adopted"),("engine:rust1.90:release","discarded"),("engine:rust1.90:compile_test:core-v1","discarded")):
+            with self.subTest(cut):
+                job,source,output=self.job();self.worker.warm_target_take(job,output)
+                self.worker.warm_target_prepare(job,self.blob,source,output,False);self.compile(output)
+                job["audit_send_back"]={"decision":"revise"}
+                job["phase_timings"]=[{"recipe":"engine:rust1.90:compile_test","outcome":"completed"},{"recipe":"engine:rust1.90:test","outcome":"failed"},
+                    *([{"recipe":cut,"outcome":"failed"}]if cut else[])]
+                self.worker.warm_target_return(job,PermissionError("host job stop requested"))
+                self.assertEqual(job["warm_target"]["returned"],kept)
     def test_a_compile_still_running_is_never_handed_on(self):
         job,source,output=self.job();self.worker.warm_target_take(job,output);self.worker.warm_target_prepare(job,self.blob,source,output,False);self.compile(output)
         job["active_phases"]=[{"phase":"compile_test","recipe":"engine:rust1.90:compile_test:core-v1"}]
