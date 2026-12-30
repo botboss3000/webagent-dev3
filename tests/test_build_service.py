@@ -3997,6 +3997,24 @@ class FailureFieldTests(unittest.TestCase):
   except RuntimeError as error:raised=error
   line=fixtures.host.failure_fields(raised)["failure_line"]
   self.assertTrue(line.startswith("RuntimeError at test_build_service.py:"),line);self.assertIn("API misuse",line)
+ def test_fd_loaded_installed_host_keeps_the_broker_module_frame(self):
+  # The installed broker runs host.py as /proc/self/fd/<n> (bootstrap.py _drop_and_exec): its frames have no .py name.
+  h=fixtures.host;namespace={"executor":h.executor_module}
+  try:exec(compile("def check():\n    executor.check_profile('bad')\ncheck()\n","/proc/self/fd/11","exec"),namespace)
+  except ValueError as error:raised=error
+  with patch.object(h,"__file__","/proc/self/fd/11"):fields=h.failure_fields(raised)
+  self.assertEqual(fields["failure_kind"],"contract")
+  self.assertEqual(fields["failure_line"],"ValueError at executor.py:18 in check_profile: Unsupported compile-check feature profile")
+ def test_fd_loaded_installed_host_names_its_own_frame_host_py(self):
+  h=fixtures.host
+  text="clippy findings in this task's changed Rust files:\nsrc/a.rs:1:1: warning: unused variable: `x`"
+  try:exec(compile("raise ValueError(%r)\n"%text,"/proc/self/fd/11","exec"),{})
+  except ValueError as error:raised=error
+  with patch.object(h,"__file__","/proc/self/fd/11"):fields=h.failure_fields(raised)
+  self.assertEqual(fields["failure_kind"],"contract")
+  self.assertIn(text,fields["failure_line"])
+  self.assertTrue(fields["failure_line"].startswith("ValueError at host.py:"),fields["failure_line"])
+  self.assertTrue(h.BROKER_FAILURE_WHERE.match(fields["failure_line"]),fields["failure_line"])
  def test_job_view_leads_with_failing_tests(self):
   broker=fixtures.host.Broker.__new__(fixtures.host.Broker)
   broker.runner=type("R",(),{"secrets":()})();broker.jobs={}

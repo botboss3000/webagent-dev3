@@ -1473,10 +1473,16 @@ def failure_fields(error,limit=20):
     if kind=="contract"and not line and not tests and getattr(error,"__traceback__",None)is not None:
         frames=traceback.extract_tb(error.__traceback__)
         # The broker's own line, not the library function it called (#614 came back as "pathlib/__init__.py in stat").
-        own=[f for f in frames if Path(f.filename).parent==Path(__file__).parent]
-        frame=next((f for f in reversed(own or frames)if f.filename.endswith(".py")),None)
+        # The installed broker runs host.py from a /proc/self/fd/<n> descriptor (bootstrap.py _drop_and_exec), so its
+        # own frames have no .py name; keep them too and name them host.py (#856).
+        own_dirs={Path(__file__).parent,_module_root}
+        own=[f for f in frames if Path(f.filename).parent in own_dirs]
+        named=own or [f for f in frames if f.filename.endswith(".py")]
+        frame=named[-1] if named else frames[-1] if frames else None
         if frame is not None:
-            line=(type(error).__name__+" at "+Path(frame.filename).name+":"+str(frame.lineno)+" in "+frame.name+": "+text)[:500]
+            name=Path(frame.filename).name
+            if not name.endswith(".py"):name="host.py"
+            line=(type(error).__name__+" at "+name+":"+str(frame.lineno)+" in "+frame.name+": "+text)[:500]
     return {"failure_kind":kind,"failing_tests":tests[:limit],"failure_line":line}
 
 TEST_FAULT_LIMIT = 20
