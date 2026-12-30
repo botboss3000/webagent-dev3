@@ -146,7 +146,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             "verify_email"
         };
         // A mail that would be held must not retire a link that still works for this address.
-        if !outbox::admits(&mut tx, &limits, kind, &lookup, now).await? {
+        if !crate::mail_stage::admits(&mut tx, &limits, kind, &lookup, now).await? {
             let waiting = self.waiting_link(&mut tx, user_id, now).await?;
             if waiting.is_some_and(|link| link.alive && link.address.eq_ignore_ascii_case(address))
             {
@@ -171,7 +171,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             let link = format!("{}/app#verify={token}", settings.app_url);
             mail::verify_message(address, &link)
         };
-        let queued = outbox::queue(
+        let queued = crate::mail_stage::store(
             &mut tx,
             &limits,
             outbox::NewMail {
@@ -270,7 +270,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let mut queued = false;
         if let Some(old) = old {
             let message = mail::address_changed_message(&old);
-            queued = outbox::queue(
+            queued = crate::mail_stage::store(
                 &mut tx,
                 &settings.limits,
                 outbox::NewMail {

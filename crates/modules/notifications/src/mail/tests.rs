@@ -268,7 +268,7 @@ async fn each_pool_counts_only_itself_and_warnings_only_per_address() {
         let pool = pool.clone();
         async move {
             let mut tx = pool.begin().await.unwrap();
-            outbox::admits(&mut tx, &limits, kind, to, at)
+            outbox::admits(&mut tx, outbox::TABLE, &limits, kind, to, at)
                 .await
                 .unwrap()
         }
@@ -567,4 +567,71 @@ async fn smtp_4xx_is_temporary_and_5xx_permanent() {
         Outcome::Permanent("smtp 550".into())
     );
     drop(server);
+}
+
+#[tokio::test]
+async fn an_older_outbox_gets_its_column_and_takes_a_mail_over_once() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    // The previous release's table, with a mail that waits.
+    sqlx::raw_sql(
+        "CREATE TABLE mail_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,user_id TEXT NOT NULL,
+            kind TEXT NOT NULL,to_lookup BLOB NOT NULL,created_at INTEGER NOT NULL,
+            next_try_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,
+            attempts INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL,finished_at INTEGER,
+            last_error TEXT,content BLOB);
+        INSERT INTO mail_outbox(user_id,kind,to_lookup,created_at,next_try_at,expires_at,status,
+            content) VALUES('u','verify_email',x'01',5,5,900,'queued',x'02');",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for _ in 0..2 {
+        outbox::schema(&pool).await.unwrap();
+    }
+    let staged = |stage: &str, held: bool| outbox::Staged {
+        stage: stage.to_owned(),
+        user_id: "u".to_owned(),
+        kind: "password_reset".to_owned(),
+        to_lookup: vec![1],
+        created_at: 10,
+        expires_at: 900,
+        held,
+        content: (!held).then(|| vec![3]),
+    };
+    for _ in 0..2 {
+        outbox::take_over(&pool, &staged("s1", false))
+            .await
+            .unwrap();
+        outbox::take_over(&pool, &staged("s2", true)).await.unwrap();
+    }
+    let rows: Vec<(String, Option<i64>)> =
+        sqlx::query_as("SELECT status,finished_at FROM mail_outbox ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let row = |status: &str, at| (status.to_owned(), at);
+    assert_eq!(
+        rows,
+        [
+            row("queued", None),
+            row("queued", None),
+            row("held", Some(10))
+        ]
+    );
+    // Sent, then handed over again: it isn't sent a second time.
+    for content in [vec![2], vec![3]] {
+        let claimed = outbox::claim(&pool, 20).await.unwrap().unwrap();
+        assert_eq!(claimed.content, content);
+        outbox::finish(&pool, &claimed, &Outcome::Sent, &[], 20)
+            .await
+            .unwrap();
+    }
+    outbox::take_over(&pool, &staged("s1", false))
+        .await
+        .unwrap();
+    assert!(outbox::claim(&pool, 30).await.unwrap().is_none());
 }

@@ -10,7 +10,7 @@ use std::time::Duration;
 #[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_accounts_host::AccountsStore;
-use webagent_notifications::mail::outbox::{self, NewMail, Outcome, Queued};
+use webagent_notifications::mail::outbox::{self, Outcome, Queued};
 use webagent_notifications::mail::{self, smtp, Message, Settings};
 
 #[cfg(test)]
@@ -19,10 +19,10 @@ use crate::{bad, conflict, now, Api, App, State};
 
 /// Longest the sender waits without a hint; it then reads the settings and password file again.
 const IDLE: Duration = Duration::from_secs(300);
+/// Longest wait after something failed.
+const RETRY: Duration = Duration::from_secs(60);
 /// Most mails one pass sends before it looks at the outbox again.
 const BATCH: usize = 20;
-/// A test mail not sent within a day is dropped.
-const TEST_LIFE_SECONDS: i64 = 86_400;
 
 fn now_seconds() -> i64 {
     i64::try_from(now()).unwrap_or(i64::MAX)
@@ -36,7 +36,7 @@ pub(crate) async fn service(app: App) {
     loop {
         let wait = pass(&app).await.unwrap_or_else(|_| {
             tracing::warn!("Mail pass deferred");
-            Duration::from_secs(60)
+            RETRY
         });
         tokio::select! {
             () = app.stop.cancelled() => return,
@@ -45,11 +45,14 @@ pub(crate) async fn service(app: App) {
     }
 }
 
-/// Turn waiting password reset requests into reset mails. A reset request only queues an
+/// Turn waiting password reset requests into reset mails, then take over the mail account
+/// changes left for the outbox (also while mail is not set up). A reset request only queues an
 /// entry, so its answer never waits on the account lookup (`webagent_accounts::password_reset`).
 /// A failure is logged and the pass goes on; requests dropped at a full queue are logged as an
 /// error, so a flood files a detected issue instead of passing silently.
-async fn reset_requests(app: &App, settings: Option<&Settings>) {
+///
+/// Returns how long the sender may wait at most: less when mail was left behind.
+async fn account_mail(app: &App, settings: Option<&Settings>) -> Duration {
     if let Err(error) = app
         .store
         .accounts_repository()
@@ -65,21 +68,32 @@ async fn reset_requests(app: &App, settings: Option<&Settings>) {
             "Password reset requests dropped: the request queue was full"
         );
     }
+    if let Err(error) = app
+        .store
+        .accounts_repository()
+        .hand_over_mail(now_seconds())
+        .await
+    {
+        tracing::warn!(%error, "Mail of account changes not taken over; tried again");
+        return RETRY;
+    }
+    IDLE
 }
 
-/// One pass: retention, waiting password reset requests, then up to [`BATCH`] due mails, with
-/// the reset requests that came in during each send handled after it; returns how long to wait.
+/// One pass: retention, waiting password reset requests and mail of account changes, then up to
+/// [`BATCH`] due mails, with what came in during each send taken over after it; returns how long
+/// to wait.
 async fn pass(app: &App) -> anyhow::Result<Duration> {
     let pool = &app.store.app_pool;
     outbox::prune(&mut *pool.acquire().await?, now_seconds()).await?;
     let settings = Settings::live().ok().filter(Settings::configured);
-    reset_requests(app, settings.as_ref()).await;
+    let mut longest = account_mail(app, settings.as_ref()).await;
     let Some(settings) = settings else {
-        return Ok(IDLE);
+        return Ok(longest);
     };
     // No usable password file: mail stays queued (retention drops what expires meanwhile).
     let Ok(password) = smtp::read_password(Path::new(mail::PASSWORD_FILE)) else {
-        return Ok(IDLE);
+        return Ok(longest);
     };
     for _ in 0..BATCH {
         let started = now_seconds();
@@ -105,16 +119,16 @@ async fn pass(app: &App) -> anyhow::Result<Duration> {
             now_seconds(),
         )
         .await?;
-        // A slow send must not hold reset requests back for a whole batch.
-        reset_requests(app, Some(&settings)).await;
+        // A slow send must not hold other mail back for a whole batch.
+        longest = account_mail(app, Some(&settings)).await;
     }
     Ok(match outbox::next_due(pool).await? {
         Some(at) => Duration::from_secs(
             u64::try_from(at - now_seconds())
                 .unwrap_or(0)
-                .clamp(1, IDLE.as_secs()),
+                .clamp(1, longest.as_secs()),
         ),
-        None => IDLE,
+        None => longest,
     })
 }
 
@@ -141,7 +155,7 @@ pub(crate) async fn status(State(app): State<App>) -> Api {
     })))
 }
 
-/// Queue the administrator's test mail to `to` in one write transaction; wake the sender.
+/// Queue the administrator's test mail to `to` and wake the sender, which hands it over.
 async fn queue_test(
     app: &App,
     settings: &Settings,
@@ -149,26 +163,12 @@ async fn queue_test(
     to: &str,
     now: i64,
 ) -> anyhow::Result<Queued> {
-    let to_lookup = app.store.accounts_repository().address_lookup(to).await?;
-    let content = app.store.seal(&mail::test_message(to).to_value())?;
-    let mut tx = app.store.app_pool.begin_with("BEGIN IMMEDIATE").await?;
-    let queued = outbox::queue(
-        &mut tx,
-        &settings.limits,
-        NewMail {
-            user_id,
-            kind: "test",
-            to_lookup: &to_lookup,
-            expires_at: now + TEST_LIFE_SECONDS,
-            content,
-        },
-        now,
-    )
-    .await?;
-    tx.commit().await?;
-    if queued == Queued::Queued {
-        mail::wake();
-    }
+    let queued = app
+        .store
+        .accounts_repository()
+        .queue_test_mail(&settings.limits, user_id, to, now)
+        .await?;
+    mail::wake();
     Ok(queued)
 }
 
@@ -314,6 +314,11 @@ mod tests {
             queue_test(&app, &settings, "admin", to, now).await.unwrap(),
             Queued::Queued
         );
+        app.store
+            .accounts_repository()
+            .hand_over_mail(now)
+            .await
+            .unwrap();
         let (lookup, content): (Vec<u8>, Vec<u8>) =
             sqlx::query_as("SELECT to_lookup,content FROM mail_outbox WHERE status='queued'")
                 .fetch_one(&app.store.app_pool)
@@ -343,5 +348,33 @@ mod tests {
             queue_test(&app, &settings, "admin", to, now).await.unwrap(),
             Queued::Held
         );
+    }
+
+    #[tokio::test]
+    async fn mail_left_behind_is_tried_again_soon_and_its_request_is_no_error() {
+        let (_root, app) = fixture().await;
+        let pool = &app.store.app_pool;
+        sqlx::query(
+            "CREATE TRIGGER stop BEFORE INSERT ON mail_outbox
+            BEGIN SELECT RAISE(ABORT,'stopped'); END",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        let settings = configured();
+        let queued = queue_test(&app, &settings, "admin", "a@example.com", now_seconds());
+        assert_eq!(queued.await.unwrap(), Queued::Queued);
+        assert_eq!(account_mail(&app, None).await, RETRY);
+        sqlx::query("DROP TRIGGER stop")
+            .execute(pool)
+            .await
+            .unwrap();
+        assert_eq!(account_mail(&app, None).await, IDLE);
+        let waiting: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM mail_outbox WHERE status='queued'")
+                .fetch_one(pool)
+                .await
+                .unwrap();
+        assert_eq!(waiting, 1);
     }
 }

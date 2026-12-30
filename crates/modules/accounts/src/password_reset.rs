@@ -114,8 +114,8 @@ impl<C: RecordCodec> Repository<'_, C> {
         let address = account["email"].as_str().unwrap_or_default();
         // Issuing retires the older link, so a mail a cap would hold back issues nothing: the
         // held count is recorded and the link already mailed keeps working.
-        if !outbox::admits(tx, &settings.limits, "password_reset", lookup, now).await? {
-            outbox::queue(
+        if !crate::mail_stage::admits(tx, &settings.limits, "password_reset", lookup, now).await? {
+            crate::mail_stage::store(
                 tx,
                 &settings.limits,
                 outbox::NewMail {
@@ -142,7 +142,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .await?;
         let link = format!("{}/app#reset={token}", settings.app_url);
-        let queued = outbox::queue(
+        let queued = crate::mail_stage::store(
             tx,
             &settings.limits,
             outbox::NewMail {

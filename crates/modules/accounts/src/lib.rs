@@ -99,9 +99,8 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
             .map(|v| identity(&v))
             .transpose()
     }
-    /// Only Accounts tables, plus the account mail outbox that lives beside them (mail is
-    /// queued in the same transaction as the account change it belongs to); Access and
-    /// Storage retain their own schema initialization.
+    /// Only Accounts tables, plus the mail outbox and the notification devices, which are the
+    /// application database's own; Access and Storage retain their own schema initialization.
     pub async fn initialize(&self) -> Result<()> {
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS user_accounts(user_id TEXT PRIMARY KEY,username TEXT NOT NULL UNIQUE,value BLOB NOT NULL);
    CREATE TABLE IF NOT EXISTS user_profiles(user_id TEXT PRIMARY KEY REFERENCES user_accounts(user_id),value BLOB NOT NULL);")
@@ -115,6 +114,7 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         auth_ceremonies::schema(self.app_pool).await?;
         guest_log::schema(self.app_pool).await?;
         password_reset::schema(self.app_pool).await?;
+        mail_stage::schema(self.app_pool).await?;
         account_rows::ensure_auth_epoch_column(self.app_pool).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or
@@ -197,6 +197,7 @@ pub use protection::{
 mod bootstrap;
 
 mod access_records;
+mod mail_stage;
 pub use access_records::{
     AccessMutation, AccountTransaction, InitialAccess, PaidGrant, TierSources,
 };

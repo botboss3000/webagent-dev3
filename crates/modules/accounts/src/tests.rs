@@ -3008,6 +3008,7 @@ mod email_verification {
 
     /// The newest queued mail: its kind and message.
     async fn last_mail(f: &Fixture) -> Option<(String, Message)> {
+        f.repo().hand_over_mail(0).await.unwrap();
         let row: Option<(String, Vec<u8>)> = sqlx::query_as(
             "SELECT kind,content FROM mail_outbox WHERE status='queued' ORDER BY id DESC LIMIT 1",
         )
@@ -3022,6 +3023,7 @@ mod email_verification {
         })
     }
     async fn mails(f: &Fixture) -> i64 {
+        f.repo().hand_over_mail(0).await.unwrap();
         sqlx::query_scalar("SELECT COUNT(*) FROM mail_outbox")
             .fetch_one(&f.pool)
             .await
@@ -4094,6 +4096,7 @@ mod email_verification {
 
     /// Queued mails of `kind`, newest first.
     async fn mails_of(f: &Fixture, kind: &str) -> Vec<Message> {
+        f.repo().hand_over_mail(0).await.unwrap();
         let rows: Vec<Vec<u8>> = sqlx::query_scalar(
             "SELECT content FROM mail_outbox WHERE kind=? AND status='queued' ORDER BY id DESC",
         )
@@ -4137,6 +4140,7 @@ mod email_verification {
     }
     /// The rows a reset request can write: queue entries, reset tokens and reset mails.
     async fn reset_rows(f: &Fixture) -> (i64, i64, i64) {
+        f.repo().hand_over_mail(0).await.unwrap();
         sqlx::query_as(
             "SELECT (SELECT COUNT(*) FROM password_reset_requests),
                 (SELECT COUNT(*) FROM account_tokens WHERE purpose=?),
@@ -4173,6 +4177,76 @@ mod email_verification {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].to, "reset@example.com");
         assert_eq!(reset_token(&sent[0]).len(), 64);
+    }
+
+    #[tokio::test]
+    async fn a_mail_reaches_the_outbox_once_wherever_the_hand_over_stops() {
+        let f = Fixture::new().await;
+        let r = f.repo();
+        let set_up = settings();
+        let id = f.active("handover").await;
+        let asking = sign_in_record(&f, &id).await;
+        let ask =
+            |now| r.request_email_verification(&set_up, &id, Some(&asking), "one@example.com", now);
+        let staged = |status: &'static str| {
+            let pool = &f.pool;
+            async move {
+                sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM mail_stage WHERE status=?")
+                    .bind(status)
+                    .fetch_one(pool)
+                    .await
+                    .unwrap()
+            }
+        };
+        let stop = |on: &'static str| {
+            let pool = &f.pool;
+            async move {
+                sqlx::query(&format!(
+                    "CREATE TRIGGER stop BEFORE {on} BEGIN SELECT RAISE(ABORT,'stopped'); END"
+                ))
+                .execute(pool)
+                .await
+                .unwrap();
+            }
+        };
+        let go_on = || async {
+            sqlx::query("DROP TRIGGER stop")
+                .execute(&f.pool)
+                .await
+                .unwrap();
+        };
+        // Stopped before the outbox has it, then after it but before the row is marked.
+        ask(100).await.unwrap();
+        for on in ["INSERT ON mail_outbox", "UPDATE ON mail_stage"] {
+            stop(on).await;
+            assert!(r.hand_over_mail(101).await.is_err(), "{on}");
+            assert_eq!(staged("queued").await, 1, "{on}");
+            go_on().await;
+        }
+        assert_eq!(r.hand_over_mail(102).await.unwrap(), 1);
+        assert_eq!(r.hand_over_mail(103).await.unwrap(), 0);
+        assert_eq!(mails(&f).await, 1);
+        let kept: Option<Vec<u8>> = sqlx::query_scalar("SELECT content FROM mail_stage")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(kept, None);
+        // The account change that fails leaves no mail.
+        stop("INSERT ON mail_stage").await;
+        assert!(ask(104).await.is_err());
+        go_on().await;
+        assert_eq!(r.hand_over_mail(105).await.unwrap(), 0);
+        let links: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM account_tokens")
+            .fetch_one(&f.pool)
+            .await
+            .unwrap();
+        assert_eq!(links, 1);
+        // Handed-over mail counts for a day and is then forgotten.
+        assert_eq!(staged("done").await, 1);
+        r.hand_over_mail(100 + 86_399).await.unwrap();
+        assert_eq!(staged("done").await, 1);
+        r.hand_over_mail(100 + 86_400).await.unwrap();
+        assert_eq!(staged("done").await, 0);
     }
 
     #[tokio::test]

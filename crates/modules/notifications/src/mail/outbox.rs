@@ -1,5 +1,5 @@
-//! The one writer of `mail_outbox`: queueing (with the durable caps), the sender's claim and
-//! outcome, counts for the administrator, and retention.
+//! The one writer of `mail_outbox`: queueing (with the durable caps), taking over the mail of
+//! account changes, the sender's claim and outcome, counts for the administrator, and retention.
 //!
 //! Plain columns hold ids, kinds, times, counts, statuses and a keyed lookup value of the
 //! address (no content); the address, subject and body are one sealed `content` value, deleted
@@ -41,6 +41,8 @@ pub const DEVICE_PER_DAY: i64 = 3;
 /// The pools counted only per address; every other kind is "the rest", which also has the
 /// app-wide caps.
 const OWN_POOLS: [&[&str]; 3] = [&WARNINGS, &ADDRESS_WARNINGS, &DEVICE_MAILS];
+/// This outbox's table, for [`admits`].
+pub const TABLE: &str = "mail_outbox";
 /// How long finished rows (counts only) are kept.
 pub const RETENTION_SECONDS: i64 = 7 * 24 * 60 * 60;
 /// Most rows one retention pass changes.
@@ -48,18 +50,75 @@ const PRUNE_ROWS: i64 = 500;
 
 /// Create the outbox table and its indexes in the application database.
 pub async fn schema(pool: &SqlitePool) -> Result<()> {
+    // One write transaction: the API and loop processes start together, and an older table gets
+    // its new column once.
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS mail_outbox(id INTEGER PRIMARY KEY AUTOINCREMENT,
             user_id TEXT NOT NULL,kind TEXT NOT NULL,to_lookup BLOB NOT NULL,
             created_at INTEGER NOT NULL,next_try_at INTEGER NOT NULL,expires_at INTEGER NOT NULL,
             attempts INTEGER NOT NULL DEFAULT 0,status TEXT NOT NULL,finished_at INTEGER,
-            last_error TEXT,content BLOB);
+            last_error TEXT,content BLOB,stage TEXT);
         CREATE INDEX IF NOT EXISTS mail_outbox_due ON mail_outbox(status,next_try_at);
         CREATE INDEX IF NOT EXISTS mail_outbox_created ON mail_outbox(created_at);
         CREATE INDEX IF NOT EXISTS mail_outbox_to ON mail_outbox(to_lookup,created_at);
         CREATE INDEX IF NOT EXISTS mail_outbox_finished ON mail_outbox(finished_at)
             WHERE finished_at IS NOT NULL;",
     )
+    .execute(&mut *tx)
+    .await?;
+    let has_stage: bool = sqlx::query_scalar(
+        "SELECT COUNT(*)>0 FROM pragma_table_info('mail_outbox') WHERE name='stage'",
+    )
+    .fetch_one(&mut *tx)
+    .await?;
+    if !has_stage {
+        sqlx::query("ALTER TABLE mail_outbox ADD COLUMN stage TEXT")
+            .execute(&mut *tx)
+            .await?;
+    }
+    sqlx::query(
+        "CREATE UNIQUE INDEX IF NOT EXISTS mail_outbox_stage ON mail_outbox(stage) \
+         WHERE stage IS NOT NULL",
+    )
+    .execute(&mut *tx)
+    .await?;
+    Ok(tx.commit().await?)
+}
+
+/// A mail the account records hand over (`webagent_accounts`, `mail_stage`): its limits were
+/// checked when it was stored there, in the transaction of the change it belongs to.
+#[derive(Debug)]
+pub struct Staged {
+    /// Its random name: the outbox takes each once.
+    pub stage: String,
+    pub user_id: String,
+    pub kind: String,
+    pub to_lookup: Vec<u8>,
+    pub created_at: i64,
+    pub expires_at: i64,
+    /// Held back by a limit: only counted.
+    pub held: bool,
+    pub content: Option<Vec<u8>>,
+}
+
+/// Takes `mail` over; one already taken stays as it is. A row stays 7 days after it is finished
+/// and a mail expires within a day, so a repeat after its row is gone is dropped, not sent.
+pub async fn take_over(pool: &SqlitePool, mail: &Staged) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO mail_outbox(stage,user_id,kind,to_lookup,created_at,next_try_at,expires_at,\
+         status,finished_at,content) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+    )
+    .bind(&mail.stage)
+    .bind(&mail.user_id)
+    .bind(&mail.kind)
+    .bind(&mail.to_lookup)
+    .bind(mail.created_at)
+    .bind(mail.created_at)
+    .bind(mail.expires_at)
+    .bind(if mail.held { "held" } else { "queued" })
+    .bind(mail.held.then_some(mail.created_at))
+    .bind(&mail.content)
     .execute(pool)
     .await?;
     Ok(())
@@ -113,8 +172,11 @@ fn kinds_in(list: &[&str]) -> String {
 /// address warnings and device mails each count only their own rows, per address; the rest
 /// counts its own rows per address and app-wide. Held rows never count. A caller that must
 /// not change anything for a held mail (a reset link retires the older link) asks this first.
+/// `table` holds the rows to count: this outbox, or the account records' `mail_stage`, which has
+/// the same columns. It is written into the query, so only a fixed name is accepted.
 pub async fn admits(
     conn: &mut SqliteConnection,
+    table: &'static str,
     limits: &Limits,
     kind: &str,
     to_lookup: &[u8],
@@ -130,11 +192,10 @@ pub async fn admits(
     } else {
         (limits.per_address_per_hour, limits.per_address_per_day)
     };
-    let all = format!(
-        "SELECT COUNT(*) FROM mail_outbox WHERE created_at>? AND status!='held' AND {pool}"
-    );
+    let all =
+        format!("SELECT COUNT(*) FROM {table} WHERE created_at>? AND status!='held' AND {pool}");
     let to = format!(
-        "SELECT COUNT(*) FROM mail_outbox WHERE to_lookup=? AND created_at>? AND \
+        "SELECT COUNT(*) FROM {table} WHERE to_lookup=? AND created_at>? AND \
          status!='held' AND {pool}"
     );
     let lookup = Some(to_lookup);
@@ -148,7 +209,8 @@ pub async fn admits(
 }
 
 /// Queue `mail` inside the caller's write transaction, unless a cap of its pool in `limits`
-/// is reached ([`admits`]). Held mails count toward nothing.
+/// is reached ([`admits`]). Held mails count toward nothing. Only for mail whose cause is in this
+/// database (a new notification device); mail about an account comes through [`take_over`].
 pub async fn queue(
     conn: &mut SqliteConnection,
     limits: &Limits,
@@ -159,7 +221,7 @@ pub async fn queue(
         bail!("Unsupported mail");
     }
     prune(conn, now).await?;
-    let held = !admits(conn, limits, mail.kind, mail.to_lookup, now).await?;
+    let held = !admits(conn, TABLE, limits, mail.kind, mail.to_lookup, now).await?;
     let (status, content, finished) = if held {
         ("held", None, Some(now))
     } else {

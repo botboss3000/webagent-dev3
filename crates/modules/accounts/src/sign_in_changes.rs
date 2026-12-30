@@ -167,7 +167,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let Some(settings) = self.warning_settings() else {
             return Ok(false);
         };
-        let queued = outbox::queue(
+        let queued = crate::mail_stage::store(
             tx,
             &settings.limits,
             outbox::NewMail {

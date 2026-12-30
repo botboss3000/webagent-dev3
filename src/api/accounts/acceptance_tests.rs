@@ -1097,6 +1097,7 @@ async fn verified_address_keeps_other_sign_ins_and_links_refuse_with_one_text() 
     repo.request_email_verification(&settings, &id, asking.as_deref(), "verify@example.com", at)
         .await
         .unwrap();
+    repo.hand_over_mail(at).await.unwrap();
     let content: Vec<u8> =
         sqlx::query_scalar("SELECT content FROM mail_outbox WHERE kind='verify_email'")
             .fetch_one(&app.store.app_pool)
