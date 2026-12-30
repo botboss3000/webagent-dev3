@@ -12,6 +12,7 @@ use uuid::Uuid;
 use webagent_access::authority::LiveAccess;
 use webagent_access::personal_reach::PersonalReach;
 use webagent_access::storage::Repository;
+use webagent_chat::followup::{JOINED_AFTER, JOINED_BEFORE};
 use webagent_host_core::{digest, key, StoreCore};
 
 /// Settings key of the ability that owns these tools.
@@ -35,6 +36,7 @@ mod start_spawn;
 mod stop_session;
 
 pub use promote_spawn::require_child;
+pub use read_session::position;
 pub use start_spawn::spawn_limits;
 
 /// Whether this family executes `name`; the start and messaging tools in [`TOOLS`] run
@@ -75,6 +77,7 @@ struct Args {
     from: Option<usize>,
     to: Option<usize>,
     all: Option<bool>,
+    after: Option<String>,
     detail: Option<String>,
     cursor: Option<usize>,
     limit: Option<usize>,
@@ -393,9 +396,16 @@ fn message_text(item: &Value) -> String {
 /// Number interactions into turns: a user message, an agent reply, or a tool call with
 /// its result.
 fn turns(items: &[(i64, String, Value)], limit: usize) -> Vec<Value> {
+    turn_steps(items, limit).0
+}
+
+/// [`turns`], and for each turn the sequence number of the last interaction that belongs to it:
+/// a tool's result counts for the turn of its call.
+fn turn_steps(items: &[(i64, String, Value)], limit: usize) -> (Vec<Value>, Vec<i64>) {
     let mut turns: Vec<Value> = Vec::new();
+    let mut steps: Vec<i64> = Vec::new();
     let mut calls: HashMap<String, usize> = HashMap::new();
-    for (_, run, item) in items {
+    for (seq, run, item) in items {
         match item["type"].as_str().unwrap_or("") {
             "message" => {
                 let kind = if item["role"] == "user" {
@@ -416,12 +426,14 @@ fn turns(items: &[(i64, String, Value)], limit: usize) -> Vec<Value> {
             "function_call_output" => {
                 if let Some(at) = item["call_id"].as_str().and_then(|id| calls.get(id)) {
                     turns[*at]["result"] = clip(&item["output"], limit);
+                    steps[*at] = *seq;
                 }
             }
             _ => {}
         }
+        steps.resize(turns.len(), *seq);
     }
-    turns
+    (turns, steps)
 }
 
 /// Chat rows read per page (the chat store's maximum is 50), and at most per session, to
@@ -438,7 +450,28 @@ async fn session_items(
     target: &str,
     limit: i64,
 ) -> Result<Vec<(i64, String, Value)>> {
-    let items = host.store().session_interactions(target, limit).await?;
+    let mut items = host.store().session_interactions(target, limit).await?;
+    show_queued(
+        &mut items,
+        &host.store().queued_message_steps(target).await?,
+    );
+    Ok(with_user_messages(items, &chat_rows(host, target).await?))
+}
+
+/// Make user messages of the interactions `queued`, which hold what came through the queue. Their
+/// chat rows name no run, so [`with_user_messages`] cannot place them.
+fn show_queued(items: &mut [(i64, String, Value)], queued: &[i64]) {
+    let queued: HashSet<i64> = queued.iter().copied().collect();
+    for (_, _, item) in items.iter_mut().filter(|(seq, _, _)| queued.contains(seq)) {
+        let text = message_text(item)
+            .replace(JOINED_BEFORE, "")
+            .replace(JOINED_AFTER, "");
+        *item = json!({"type":"message","role":"user","content":text});
+    }
+}
+
+/// The first [`MAX_CHAT_ROWS`] chat rows of session `target`, oldest first.
+async fn chat_rows(host: &dyn NativeHost, target: &str) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
     let mut after = 0;
     while rows.len() < MAX_CHAT_ROWS {
@@ -459,11 +492,11 @@ async fn session_items(
             break;
         }
     }
-    Ok(with_user_messages(items, &rows))
+    Ok(rows)
 }
 
 /// Put each user chat message in `rows` before the first interaction of the run it started,
-/// unless that run already records a user message.
+/// unless that run already records a user message before it.
 fn with_user_messages(
     items: Vec<(i64, String, Value)>,
     rows: &[Value],
@@ -474,15 +507,12 @@ fn with_user_messages(
             asked.entry(run).or_default().push(row);
         }
     }
-    let recorded: HashSet<String> = items
-        .iter()
-        .filter(|(_, _, item)| item["type"] == "message" && item["role"] == "user")
-        .map(|(_, run, _)| run.clone())
-        .collect();
     let mut out = Vec::with_capacity(items.len() + asked.len());
     for (seq, run, item) in items {
-        if !recorded.contains(&run) {
-            for row in asked.remove(run.as_str()).unwrap_or_default() {
+        // Only what opens the run stands for its chat message; later ones joined it.
+        let rows = asked.remove(run.as_str()).unwrap_or_default();
+        if !(item["type"] == "message" && item["role"] == "user") {
+            for row in rows {
                 out.push((
                     seq,
                     run.clone(),

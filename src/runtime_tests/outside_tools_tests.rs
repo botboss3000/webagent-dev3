@@ -11,7 +11,8 @@ use webagent_access_host_storage::{
 };
 use webagent_accounts_host::AccountsStore;
 use webagent_outside_agents::{Connection, EndReason, Way};
-use webagent_outside_run::ToolPort;
+use webagent_outside_run::{start_call, Reason, Started, ToolPort};
+use webagent_store_host::followup_queue::FollowupQueueStoreExt;
 
 const AGENT: &str = "shared_default";
 const CURRENT: &str = "2026-07-28";
@@ -708,4 +709,294 @@ async fn what_a_reviewed_persons_tool_saves_is_reviewed_first() {
     desk.begin(WRITE, poem).await;
     assert_eq!(calls.lock().await.len(), 2);
     server.abort();
+}
+
+/// A desk that may read its person's other chats, one such chat, and where that stands.
+async fn follower() -> (Desk, String, String) {
+    let desk = Desk::new().await;
+    grant_everywhere(&desk.app, "agent_management").await;
+    set_tool_permission(&desk.app, "read_session", access::Permission::Auto).await;
+    let target = conversation(&desk.app).await;
+    record(&desk.app, &target, "first words").await;
+    let (id, seen) = looked(&desk, json!({"session_id":target})).await;
+    assert_eq!(seen["turns"][0]["text"], "first words", "{id}: {seen}");
+    let position = seen["position"].as_str().unwrap().to_owned();
+    (desk, target, position)
+}
+
+/// The agent says `text` in chat `sid`.
+async fn record(app: &App, sid: &str, text: &str) {
+    let item = json!({"type":"message","role":"assistant","content":text});
+    sqlx::query(
+        "INSERT INTO interactions(session_id,run_id,step,item,created_at) VALUES(?,?,?,?,1)",
+    )
+    .bind(sid)
+    .bind("a-run")
+    .bind(uuid())
+    .bind(app.store.encode_user_record(&item).unwrap())
+    .execute(&app.store.pool)
+    .await
+    .unwrap();
+}
+
+/// Run `read_session` to its end: its run and what it answered.
+async fn looked(desk: &Desk, arguments: Value) -> (String, Value) {
+    let id = desk.begin("read_session", arguments).await;
+    desk.execute(&id).await;
+    let (text, error) = desk.said("check_request", json!({"request_id":id})).await;
+    assert!(!error, "{text}");
+    let mut answer: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(answer["status"], "success", "{text}");
+    let answer = answer["output"].take();
+    (id, answer)
+}
+
+#[tokio::test]
+async fn a_chat_is_followed_from_a_position_without_a_gap() {
+    let (desk, target, first) = follower().await;
+    record(&desk.app, &target, "second words").await;
+    record(&desk.app, &target, "third words").await;
+    let (_, news) = looked(&desk, json!({"session_id":target,"after":first})).await;
+    let texts: Vec<_> = news["turns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| &t["text"])
+        .collect();
+    assert_eq!(texts, ["second words", "third words"]);
+    let next = news["position"].as_str().unwrap();
+    assert_ne!(next, first);
+    let (_, nothing) = looked(&desk, json!({"session_id":target,"after":next})).await;
+    assert_eq!(
+        (&nothing["turns"], &nothing["position"]),
+        (&json!([]), &json!(next))
+    );
+}
+
+/// While nothing happens the call waits without a run, and says so without one.
+#[tokio::test]
+async fn a_look_that_finds_nothing_new_leaves_no_call_behind() {
+    let (desk, target, position) = follower().await;
+    desk.set("answer_wait_seconds", 45);
+    let before = desk.newest().await;
+    let ask = json!({"session_id":target,"after":position,"wait":2});
+    let (text, error) = desk.said("read_session", ask).await;
+    let answer: Value = serde_json::from_str(&text).unwrap();
+    assert!(!error);
+    assert_eq!(
+        answer,
+        json!({"status":"success",
+"output":{"position":position,"nothing_new":true,"turns":[]}})
+    );
+    assert_eq!(desk.newest().await, before);
+
+    // Where the person is asked first, not even that is told without them.
+    set_tool_permission(&desk.app, "read_session", access::Permission::Ask).await;
+    let ask = json!({"session_id":target,"after":position,"wait":40});
+    let call = json!({"name":"read_session","arguments":ask});
+    let request = message(&desk.token, "tools/call", call);
+    let app = desk.app.clone();
+    let asking = tokio::spawn(async move { respond(&app, request).await });
+    let begun = std::time::Instant::now();
+    while desk.newest().await == before {
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    asking.abort();
+}
+
+#[tokio::test]
+async fn news_ends_the_wait_and_only_then_a_call_starts() {
+    let (desk, target, position) = follower().await;
+    desk.set("answer_wait_seconds", 45);
+    let before = desk.newest().await;
+    let arguments = json!({"session_id":target,"after":position,"wait":40});
+    let call = json!({"name":"read_session","arguments":arguments});
+    let request = message(&desk.token, "tools/call", call);
+    let app = desk.app.clone();
+    let waiting = tokio::spawn(async move { respond(&app, request).await });
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    assert_eq!(desk.newest().await, before, "it waits without a run");
+    record(&desk.app, &target, "the news").await;
+    let id = tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            match desk.newest().await {
+                Some(id) if Some(&id) != before.as_ref() => break id,
+                _ => tokio::time::sleep(Duration::from_millis(50)).await,
+            }
+        }
+    });
+    let id = id.await.expect("the news started the call");
+    let stored = desk.app.run(&id).await.unwrap()["calls"][0]["arguments"].clone();
+    assert!(!stored.as_str().unwrap().contains("wait"), "{stored}");
+    desk.execute(&id).await;
+    let (_, body) = waiting.await.unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    let answer: Value = serde_json::from_str(text).unwrap();
+    let answer = &answer["output"];
+    assert_eq!(answer["turns"][0]["text"], "the news");
+    assert_eq!(answer["turns"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_wait_ends_when_access_does_and_never_starts_for_a_chat_out_of_reach() {
+    let (desk, target, position) = follower().await;
+    desk.set("answer_wait_seconds", 45);
+    // A chat that is not there answers at once, by the tool itself.
+    let away = json!({"session_id":"not-there","after":position,"wait":40});
+    let begun = std::time::Instant::now();
+    let call = json!({"name":"read_session","arguments":away});
+    let request = message(&desk.token, "tools/call", call);
+    let app = desk.app.clone();
+    let before = desk.newest().await;
+    let waiting = tokio::spawn(async move { respond(&app, request).await });
+    while desk.newest().await == before {
+        assert!(begun.elapsed() < Duration::from_secs(20));
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    desk.execute(&desk.newest().await.unwrap()).await;
+    let (_, body) = waiting.await.unwrap();
+    assert_eq!(body["result"]["isError"], true, "{body}");
+
+    let before = desk.newest().await;
+    let ask = json!({"session_id":target,"after":position,"wait":40});
+    let call = json!({"name":"read_session","arguments":ask});
+    let request = message(&desk.token, "tools/call", call);
+    let app = desk.app.clone();
+    let waiting = tokio::spawn(async move { respond(&app, request).await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    switches(&desk.app, Way::McpTools, true, false).await;
+    record(&desk.app, &target, "not for you").await;
+    let (status, body) = tokio::time::timeout(Duration::from_secs(20), waiting)
+        .await
+        .expect("the wait saw it")
+        .unwrap();
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(!body.to_string().contains("not for you"));
+    assert_eq!(desk.newest().await, before);
+}
+
+/// The three build tools are faces of `build_work`: a direct call runs as that, once the name
+/// the caller used is on its list.
+#[tokio::test]
+#[cfg_attr(not(administrator_pack), ignore = "needs the Administrator pack")]
+async fn a_build_tool_runs_as_the_one_tool_behind_it() {
+    let desk = Desk::new().await;
+    grant_host_admin(&desk.app).await;
+    for (name, action) in [
+        ("build_status", "status"),
+        ("build_edit", "begin"),
+        ("build_release", "finish"),
+    ] {
+        set_tool_permission(&desk.app, name, access::Permission::Auto).await;
+        let id = desk.begin(name, json!({"action":action})).await;
+        let run = desk.app.run(&id).await.unwrap();
+        assert_eq!(run["calls"][0]["name"], "build_work", "{name}");
+        // Sent again before its end, it is the same call.
+        assert_eq!(desk.begin(name, json!({"action":action})).await, id);
+
+        set_tool_permission(&desk.app, name, access::Permission::Off).await;
+        let refused = desk
+            .answer(name, json!({"action":action,"task_id":"other"}))
+            .await;
+        assert_eq!(refused["error"]["code"], -32602, "{name}");
+        assert_eq!(desk.newest().await.unwrap(), id);
+    }
+}
+
+/// What the person says to a working agent joins its run, and its follower hears of it.
+#[tokio::test]
+async fn a_message_to_a_working_agent_is_news_of_its_chat() {
+    let (desk, target, _) = follower().await;
+    let app = &desk.app;
+    let sent = say(app, &target, &uuid(), "Build it").await;
+    let run = sent["run_id"].as_str().unwrap().to_owned();
+    running(app, &run, "at-work").await;
+    let (_, seen) = looked(&desk, json!({"session_id":target})).await;
+    let turns = seen["turns"].as_array().unwrap();
+    assert_eq!(turns.last().unwrap()["text"], "Build it", "{seen}");
+    let position = seen["position"].clone();
+
+    say(app, &target, &uuid(), "Make it blue").await;
+    let mut run = app.run(&run).await.unwrap();
+    let joined = app.store.followup_consume(&target, "steer", &mut run).await;
+    assert!(joined.unwrap());
+    let (_, news) = looked(&desk, json!({"session_id":target,"after":position})).await;
+    assert_eq!(news["turns"].as_array().unwrap().len(), 1, "{news}");
+    assert_eq!(news["turns"][0]["kind"], "user");
+    assert_eq!(news["turns"][0]["text"], "Make it blue");
+}
+
+#[tokio::test]
+async fn words_of_the_person_end_a_wait_without_news() {
+    let (desk, target, position) = follower().await;
+    desk.set("answer_wait_seconds", 45);
+    let before = desk.newest().await;
+    let own = desk.chat_of(before.as_ref().unwrap()).await;
+    let ask = json!({"session_id":target,"after":position,"wait":40});
+    let call = json!({"name":"read_session","arguments":ask});
+    let request = message(&desk.token, "tools/call", call);
+    let app = desk.app.clone();
+    let waiting = tokio::spawn(async move { respond(&app, request).await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    say(&desk.app, &own, &uuid(), "Use the blue one.").await;
+    let (_, body) = tokio::time::timeout(Duration::from_secs(20), waiting)
+        .await
+        .expect("the message ended the wait")
+        .unwrap();
+    let content = body["result"]["content"].as_array().unwrap();
+    assert!(content[0]["text"].as_str().unwrap().contains("nothing_new"));
+    assert_eq!(
+        content[1]["text"],
+        "Messages from the person since your last step:\n\nUse the blue one."
+    );
+    assert_eq!(desk.newest().await, before);
+}
+
+#[tokio::test]
+async fn an_app_that_stops_ends_a_wait_for_news() {
+    let (desk, target, position) = follower().await;
+    desk.set("answer_wait_seconds", 45);
+    let before = desk.newest().await;
+    let ask = json!({"session_id":target,"after":position,"wait":40});
+    let call = json!({"name":"read_session","arguments":ask});
+    let request = message(&desk.token, "tools/call", call);
+    let app = desk.app.clone();
+    let waiting = tokio::spawn(async move { respond(&app, request).await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!waiting.is_finished(), "nothing is new, so it waits");
+    desk.app.stop.cancel();
+    let (_, body) = tokio::time::timeout(Duration::from_secs(10), waiting)
+        .await
+        .expect("the stop ended the wait")
+        .unwrap();
+    let text = body["result"]["content"][0]["text"].as_str().unwrap();
+    let answer: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(answer["output"]["nothing_new"], true);
+    assert_eq!(answer["output"]["position"], position);
+    assert_eq!(desk.newest().await, before);
+}
+
+/// A call that waited for news has only the rest of its time for a place among the runs.
+#[tokio::test]
+async fn a_call_waits_for_a_place_no_longer_than_it_may() {
+    let desk = Desk::at("member").await;
+    let levels = desk.app.store.capability_levels(AGENT).await.unwrap();
+    let mut level = levels.levels["member"].clone();
+    level.runs_at_once = Some(1);
+    let store = &desk.app.store;
+    let saved = store.save_capability_level(AGENT, level, levels.revision);
+    saved.await.unwrap();
+    // It stays queued and holds the one place.
+    let first = desk.begin("get_time", json!({})).await;
+    let chat = desk.chat_of(&first).await;
+    let begun = std::time::Instant::now();
+    let args = json!({"section":"a"});
+    let (from, most) = (&desk.connection, Duration::from_secs(1));
+    let started = start_call(&desk.app, &Tools, from, &chat, WRITE, &args, most).await;
+    let Started::NotStarted(refusal) = started.unwrap() else {
+        panic!("it found a place");
+    };
+    assert_eq!(refusal.reason, Reason::Busy, "{refusal:?}");
+    assert!(begun.elapsed() < Duration::from_secs(15));
 }

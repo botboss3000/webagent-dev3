@@ -11,7 +11,7 @@ Part of [Design: direct tool use ("act as the agent"), the run part](../direct-t
 
 Counted again today from the 307 definitions: 50 administrator tools (27 write, not critical; 4 critical; 19 read), 56 other writing tools not marked critical, 76 other critical tools. Since that count (12-24), `prebuild_audit_dispute_result` was added (R3b) and `postbuild_audit_verdict` was removed with its ability (R7), and `mcp_call_tool` became critical (task shop-mcp-critical, counted in); the other numbers above are not recounted, but table 14.1 lists the tools as they are now.
 The column shows Auto mode with the level's Tool guard **on** (C1). With the guard **off**, as for the Operator level of the default agent today, the critical tools marked "asks" run unasked as well.
-Administrator tools exist only for an administrator on an administrator-owned agent. "On now" = the shared default agent. In Ask mode a tool also asks where its column "Operator / Member / Visitor" says so.
+Administrator tools exist only for an administrator on an administrator-owned agent. "On now" = the shared default agent. In Ask mode a tool also asks where its column "Operator / Member / Visitor" says so. A direct call to `build_status`, `build_edit` or `build_release` runs as `build_work`, so the row of `build_work` decides for them ([section 11](the-tools-this-caller-may-use.md)).
 
 Writing tools that run without asking in Auto: guard on 83 (27 administrator + 56 other; 79 of them are offered to an outside agent), guard off every writing tool.
 

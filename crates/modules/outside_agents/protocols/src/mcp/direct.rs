@@ -15,19 +15,28 @@ use crate::ChatPort;
 use anyhow::anyhow;
 use serde_json::{json, Value};
 use std::fmt::Write as _;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 use webagent_host_core::{digest, ApiError};
 use webagent_outside_agents_host::Renew;
 use webagent_outside_run::{
     cancel, follow_call, glance, is_call, start_call, stop_call, wait_call, waits_for, Answer,
     Glance, NotStarted, Reason, Started, State, ToolPort,
 };
-use webagent_person_requests::messages::Message;
+use webagent_person_requests::messages::{take, unread, Message};
 
 /// The argument that keeps the people of one connection apart. Only this address knows it: the
 /// tool, its approval and the stored call never see it.
 const CONVERSATION: &str = "_conversation";
 const LABEL_CHARS: usize = 64;
+/// The tool that shows another chat, and the argument of this address that has it wait for news.
+const READ_SESSION: &str = "read_session";
+const WAIT: &str = "wait";
+/// The most seconds it waits. With the read itself it stays inside `answer_wait_seconds`, of
+/// which [`READ_ROOM`] is kept for the read.
+const MOST_WAIT: u64 = 40;
+const READ_ROOM: u64 = 5;
+/// How often it looks for news.
+const LOOK: Duration = Duration::from_secs(2);
 
 /// The tools of this person's level with the agent, by name.
 pub(super) async fn list<T: ToolPort>(from: &Caller, tools: &T) -> Result<Value, Refusal> {
@@ -91,6 +100,10 @@ fn entry(mut tool: Value) -> Value {
     schema["properties"][CONVERSATION] = json!({"type":"string","minLength":1,
         "maxLength":LABEL_CHARS,
         "description":"Same label for every call made for one person or conversation"});
+    if name == READ_SESSION {
+        schema["properties"][WAIT] = json!({"type":"integer","minimum":1,"maximum":MOST_WAIT,
+            "description":"With after: when nothing is new yet, wait up to this many seconds for it"});
+    }
     json!({"name":name,"title":title,"description":description,"inputSchema":schema,
         "annotations":hints(reads, !reads, false, true)})
 }
@@ -136,6 +149,107 @@ fn split(arguments: &Value) -> Result<(String, Value), Said> {
     Ok((label, Value::Object(own)))
 }
 
+/// The seconds a call of `name` wants to wait for news, taken out of `arguments`: the tool itself
+/// never waits.
+fn take_wait(name: &str, arguments: &mut Value) -> Result<Option<u64>, Said> {
+    if name != READ_SESSION {
+        return Ok(None);
+    }
+    match arguments.as_object_mut().and_then(|own| own.remove(WAIT)) {
+        None | Some(Value::Null) => Ok(None),
+        Some(wait) => wait
+            .as_u64()
+            .filter(|wait| (1..=MOST_WAIT).contains(wait))
+            .map(Some)
+            .ok_or_else(|| {
+                wrong(format!(
+                    "{WAIT} must be a whole number from 1 to {MOST_WAIT}."
+                ))
+            }),
+    }
+}
+
+/// Wait up to `seconds` until the chat that `arguments` name has left the position they name.
+/// `Some` says that nothing happened, and no call starts for it: the chat of this connection is
+/// not filled with looks that found nothing. It comes early when the person wrote to the outside
+/// agent, and brings that, or when the app stops; `request` is the id of the request, for one sent again. `None` leaves
+/// the answer to the call, with every check of its own, also when there was nothing to wait for.
+async fn wait_for_news<T: ToolPort>(
+    from: &Caller,
+    tools: &T,
+    label: &str,
+    arguments: &Value,
+    seconds: u64,
+    request: &Value,
+) -> Result<Option<Said>, Refusal> {
+    let (Some(target), Some(after)) = (
+        arguments["session_id"].as_str(),
+        arguments["after"].as_str(),
+    ) else {
+        return Ok(None);
+    };
+    if ["from", "to", "all"]
+        .iter()
+        .any(|range| !arguments[range].is_null())
+    {
+        return Ok(None);
+    }
+    let (app, connection) = (&from.app, &from.connection);
+    let until = Instant::now() + Duration::from_secs(seconds);
+    let chat = tools.chat(app, connection, label).await;
+    let Some(chat) = chat.map_err(Refusal::Failed)? else {
+        return Ok(None);
+    };
+    if chat == target || !reads_freely(from, tools, &chat).await? {
+        return Ok(None);
+    }
+    while tools
+        .position(app, connection, &chat, target)
+        .await
+        .as_deref()
+        == Some(after)
+    {
+        let left = until.saturating_duration_since(Instant::now());
+        let wrote = unread(&from.app.store, &chat).await;
+        let wrote = !wrote.map_err(|e| Refusal::Failed(e.into()))?.is_empty();
+        // An app that stops waits for its open requests, so this one ends at once.
+        let over = left.is_zero() || app.stop.is_cancelled();
+        if over || wrote {
+            // The tool may have been switched off meanwhile.
+            if !reads_freely(from, tools, &chat).await? {
+                return Ok(None);
+            }
+            // In the form of the tool's own answer.
+            let nothing = json!({"status":"success",
+                "output":{"position":after,"nothing_new":true,"turns":[]}});
+            let answer = digest(&json!(["wait", chat, target, after, request]));
+            from.still_open().await?;
+            let brought = take(&from.app.store, &chat, &answer).await;
+            let brought = brought.map_err(|e| Refusal::Failed(e.into()))?;
+            // A message that was taken back since brings nothing, and the wait goes on.
+            if over || !brought.is_empty() {
+                let (notices, messages): (Vec<_>, Vec<_>) =
+                    brought.into_iter().partition(|message| message.notice);
+                let nothing = said(nothing.to_string());
+                return Ok(Some(with_messages(nothing, messages, &notices)));
+            }
+        }
+        tokio::select! {
+            () = app.stop.cancelled() => {}
+            () = tokio::time::sleep(left.min(LOOK)) => {}
+        }
+        from.still_open().await?;
+    }
+    Ok(None)
+}
+
+/// Whether [`READ_SESSION`] is offered in `chat` and runs without asking the person.
+async fn reads_freely<T: ToolPort>(from: &Caller, tools: &T, chat: &str) -> Result<bool, Refusal> {
+    let offered = tools.offered(&from.app, &from.connection, Some(chat)).await;
+    let mut offered = offered.map_err(Refusal::Failed)?.into_iter();
+    Ok(offered.any(|tool| tool["name"] == READ_SESSION && tool["asks_person"] != true))
+}
+
 async fn use_tool<P: ChatPort, T: ToolPort + 'static>(
     from: &Caller,
     chats: &P,
@@ -148,8 +262,12 @@ async fn use_tool<P: ChatPort, T: ToolPort + 'static>(
         Ok(again) => again,
         Err(text) => return Ok(Reply::Invalid(text)),
     };
-    let (label, arguments) = match split(arguments) {
+    let (label, mut arguments) = match split(arguments) {
         Ok(split) => split,
+        Err(refused) => return Ok(refused.into()),
+    };
+    let news = match take_wait(name, &mut arguments) {
+        Ok(news) => news,
         Err(refused) => return Ok(refused.into()),
     };
     if let Some((run, responses)) = again {
@@ -183,7 +301,21 @@ async fn use_tool<P: ChatPort, T: ToolPort + 'static>(
     if let Some(request) = held(from).await? {
         return Ok(stopped(from, &request).await?.into());
     }
-    let started = match start(from, tools, label, name.to_owned(), arguments).await? {
+    let mut most = tasks::wait(call.declared, from.settings.answer_wait_seconds);
+    let mut place = Duration::MAX;
+    if let Some(news) = news {
+        // One answer with the news, also for a client that would take a task.
+        most = from.settings.answer_wait_seconds.into();
+        let news = news.min(most.saturating_sub(READ_ROOM));
+        if let Some(nothing) =
+            wait_for_news(from, tools, &label, &arguments, news, &call.id).await?
+        {
+            return Ok(nothing.into());
+        }
+        // What is left of this answer's time also bounds the wait for a place among the runs.
+        place = Duration::from_secs(most).saturating_sub(begun.elapsed());
+    }
+    let started = match start(from, tools, label, name.to_owned(), arguments, place).await? {
         Ok(started) => started,
         Err(ApiError(status, text)) if status.as_u16() < 500 || status.as_u16() == 507 => {
             from.still_open().await?;
@@ -197,8 +329,7 @@ async fn use_tool<P: ChatPort, T: ToolPort + 'static>(
         Some(Started::Call(started)) => started,
     };
     // Waiting for a place among the runs counts too: clients give up after a minute.
-    let wait = tasks::wait(call.declared, from.settings.answer_wait_seconds)
-        .saturating_sub(begun.elapsed().as_secs());
+    let wait = most.saturating_sub(begun.elapsed().as_secs());
     let notice = started.repeated.then(|| {
         let notice = started.notice;
         notice.unwrap_or_else(|| "Not run again; this is the earlier result.".to_owned())
@@ -295,6 +426,7 @@ async fn start<T: ToolPort + 'static>(
     label: String,
     name: String,
     arguments: Value,
+    place: Duration,
 ) -> anyhow::Result<Result<Option<Started>, ApiError>> {
     let from = from.clone();
     tokio::spawn(async move {
@@ -310,7 +442,7 @@ async fn start<T: ToolPort + 'static>(
                 tools.open_chat(app, connection, &label).await?
             }
         };
-        start_call(app, tools, connection, &chat, &name, &arguments)
+        start_call(app, tools, connection, &chat, &name, &arguments, place)
             .await
             .map(Some)
     })
@@ -469,7 +601,7 @@ async fn shown(
     renew: Renew,
 ) -> Result<Said, Refusal> {
     let id = &answer.request_id;
-    let mut shown = match (answer.state, answer.result) {
+    let shown = match (answer.state, answer.result) {
         (State::Running, _) => said(running(id)),
         (State::WaitingForPerson, _) => match &answer.waiting {
             // No link any more: they just answered, and it goes on.
@@ -494,10 +626,13 @@ async fn shown(
         },
         (_, None) => wrong(answer.text.unwrap_or_default()),
     };
-    let (filled, typed): (Vec<_>, Vec<_>) = answer
-        .messages
-        .into_iter()
-        .partition(|message| message.through);
+    Ok(with_messages(shown, answer.messages, &answer.notices))
+}
+
+/// `shown` with what the person wrote and the app's own notices, each in a block of its own.
+fn with_messages(mut shown: Said, messages: Vec<Message>, notices: &[Message]) -> Said {
+    let (filled, typed): (Vec<_>, Vec<_>) =
+        messages.into_iter().partition(|message| message.through);
     shown.more.extend(listed(
         "What the person filled in in the form you showed them:",
         &filled,
@@ -506,10 +641,8 @@ async fn shown(
         "Messages from the person since your last step:",
         &typed,
     ));
+    shown.more.extend(listed("Notices from the app:", notices));
     shown
-        .more
-        .extend(listed("Notices from the app:", &answer.notices));
-    Ok(shown)
 }
 
 fn running(id: &str) -> String {

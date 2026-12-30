@@ -30,7 +30,7 @@ async fn direct() -> (TempDir, App, Connection, String) {
 }
 
 async fn start(app: &App, from: &Connection, sid: &str, tool: &str, args: &Value) -> Call {
-    match start_call(app, &Tools, from, sid, tool, args)
+    match start_call(app, &Tools, from, sid, tool, args, TEST_TIMEOUT)
         .await
         .unwrap()
     {
@@ -40,7 +40,7 @@ async fn start(app: &App, from: &Connection, sid: &str, tool: &str, args: &Value
 }
 
 async fn refusal(app: &App, from: &Connection, sid: &str, tool: &str) -> (Reason, String) {
-    match start_call(app, &Tools, from, sid, tool, &json!({}))
+    match start_call(app, &Tools, from, sid, tool, &json!({}), TEST_TIMEOUT)
         .await
         .unwrap()
     {
@@ -288,7 +288,16 @@ async fn a_call_is_only_there_for_the_connection_that_made_it() {
     let own = chat_of(&app, "other", "mcp_tools").await;
     let theirs = start(&app, &other, &own, WRITE, &json!({})).await;
     assert_ne!(theirs.run_id, call.run_id);
-    let started = start_call(&app, &Tools, &stranger, &sid, WRITE, &json!({})).await;
+    let started = start_call(
+        &app,
+        &Tools,
+        &stranger,
+        &sid,
+        WRITE,
+        &json!({}),
+        TEST_TIMEOUT,
+    )
+    .await;
     assert!(started.is_err());
 
     // A chat that is hidden takes its calls with it.

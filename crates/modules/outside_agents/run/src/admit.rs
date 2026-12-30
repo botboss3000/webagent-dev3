@@ -14,6 +14,7 @@ use webagent_access::outside_access::Settings;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
 use webagent_app_access::message_counts::{enforce_turn_limits, record_turn, turn_record};
 use webagent_app_state::App;
+use webagent_engine::output::canonical_build_calls;
 use webagent_engine::tools::retry_guard::{self, REPEAT_ARG};
 use webagent_engine::{usage_ledger, wake, workflow};
 use webagent_files_host_storage::StorageLimitsStoreExt;
@@ -106,6 +107,9 @@ impl Reason {
 struct Wish<'a> {
     from: &'a Connection,
     chat: &'a str,
+    /// The name the caller used, which has to be on its list.
+    asked: &'a str,
+    /// The tool that runs, as for the app's own model: the build tools are faces of one.
     tool: &'a str,
     args: &'a Value,
 }
@@ -133,7 +137,8 @@ fn refuse(reason: Reason, text: impl Into<String>) -> Attempt {
 
 /// Start `tool` with `args` for `from` in its own chat `chat`, or find the same call again. The
 /// store of `app` is that of `from`'s person. Whoever sends the request has checked the
-/// connection and counted the call against its speed.
+/// connection and counted the call against its speed. With every run place taken it waits for one
+/// at most `most`, and never longer than [`PLACE_WAIT`].
 pub async fn start_call<P: ToolPort>(
     app: &App,
     tools: &P,
@@ -141,17 +146,21 @@ pub async fn start_call<P: ToolPort>(
     chat: &str,
     tool: &str,
     args: &Value,
+    most: Duration,
 ) -> Result<Started, ApiError> {
     if app.store.current_user_id() != from.user_id || from.way != Way::McpTools {
         return Err(anyhow!("A direct call for another account or way").into());
     }
+    let runs = runs_as(tool, args);
     let wish = Wish {
         from,
         chat,
-        tool,
+        asked: tool,
+        tool: &runs,
         args,
     };
-    let mut deadline = Instant::now() + PLACE_WAIT;
+    let place = PLACE_WAIT.min(most);
+    let mut deadline = Instant::now() + place;
     let mut reviewed = false;
     loop {
         match attempt(app, tools, &wish, reviewed).await? {
@@ -159,7 +168,7 @@ pub async fn start_call<P: ToolPort>(
             Attempt::Unreviewed => {
                 tools.review(app, from, args).await?;
                 reviewed = true;
-                deadline = Instant::now() + PLACE_WAIT;
+                deadline = Instant::now() + place;
             }
             Attempt::Settled(started) => return Ok(started),
             Attempt::New { run_id, new_burst } => {
@@ -207,7 +216,7 @@ async fn attempt<P: ToolPort>(
     let _account = app.gate.accounts(&from.user_id, &from.user_id).await;
     let time = seconds();
     let settings = Settings::live(&store.read_access_policy()?);
-    let call_key = repeat::call_key(&from.id, wish.chat, wish.tool, wish.args);
+    let call_key = repeat::call_key(&from.id, wish.chat, wish.asked, wish.args);
     let burst = Burst::newest(&store.pool, &from.id).await?;
     let repeated = match again(app, wish, &call_key, burst.as_ref(), time, &settings).await? {
         Again::Settled(call) => return Ok(Attempt::Settled(Started::Call(call))),
@@ -238,7 +247,7 @@ async fn attempt<P: ToolPort>(
         workflow::Decision::Pass,
     )?;
     let offered = tools.offered(app, from, Some(wish.chat)).await?;
-    let Some(offer) = offered.iter().find(|offer| offer["name"] == wish.tool) else {
+    let Some(offer) = offered.iter().find(|offer| offer["name"] == wish.asked) else {
         // The same words for every reason: a refusal never says which tools exist.
         return Ok(refuse(
             Reason::UnknownTool,
@@ -288,6 +297,13 @@ async fn attempt<P: ToolPort>(
         return Ok(stopped());
     }
     Ok(Attempt::New { run_id, new_burst })
+}
+
+/// The name under which the loop runs `tool` with `args`.
+fn runs_as(tool: &str, args: &Value) -> String {
+    let mut call = [json!({"type":"function_call","name":tool,"arguments":args})];
+    canonical_build_calls(&mut call);
+    call[0]["name"].as_str().unwrap_or(tool).to_owned()
 }
 
 /// Why `args` cannot be the arguments of a call. The tool's own check comes in the run.

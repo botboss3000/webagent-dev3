@@ -198,6 +198,11 @@ pub fn legacy_message_meta_doc(
     }
     Ok((format!("message_meta:{id}"), meta))
 }
+/// What stands before and after a message that joins a running run, so that the model answers it
+/// instead of reading it as part of the work.
+pub const JOINED_BEFORE: &str = "[The user sent this message while you were working:]\n";
+pub const JOINED_AFTER: &str = "\n[Answer or acknowledge it in your next reply, then continue the \
+                                task if it still applies.]";
 /// Key prefix of a session's follow-up ledger (`followup_queue:<session id>`).
 pub const LEDGER_PREFIX: &str = "followup_queue:";
 /// The first key after every [`LEDGER_PREFIX`] key (`;` follows `:`).

@@ -501,6 +501,17 @@ impl StoreCore {
             .collect()
     }
 
+    /// Sequence numbers of session `sid`'s interactions that hold messages from the queue: those
+    /// that joined a running run, or together started the next one.
+    pub async fn queued_message_steps(&self, sid: &str) -> Result<Vec<i64>> {
+        Ok(sqlx::query_scalar(
+            "SELECT seq FROM interactions WHERE session_id=? AND step GLOB 'followup:*'",
+        )
+        .bind(sid)
+        .fetch_all(&self.pool)
+        .await?)
+    }
+
     /// Drop the document's cache entry and, for a session, its assembled context.
     pub fn invalidate_document(&self, key: &str) {
         if let Some(sid) = key.strip_prefix("session:") {

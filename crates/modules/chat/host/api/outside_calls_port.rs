@@ -6,6 +6,8 @@ use super::chat_sessions::default_mode;
 use super::outside_port::open_labelled;
 use super::{digest, json, key, ApiError, App, Json, Path, State, Value};
 use crate::engine_runtime::EngineAppExt;
+use crate::tools::native::orchestration;
+use crate::tools::native_host::Host;
 use webagent_engine::runtime::outside::ListFor;
 use webagent_outside_agents::Connection;
 use webagent_outside_run::ToolPort;
@@ -80,6 +82,19 @@ impl ToolPort for Tools {
             tool["has_guide"] = json!(app.abilities.has_tool_skill(name));
         }
         Ok(tools)
+    }
+
+    async fn position(
+        &self,
+        app: &App,
+        _from: &Connection,
+        chat: &str,
+        target: &str,
+    ) -> Option<String> {
+        let host = Host(app);
+        // Whatever stands in the way, the call itself says it.
+        orchestration::in_scope(&host, chat, target).await.ok()?;
+        orchestration::position(&host, target).await.ok()
     }
 
     async fn review(&self, app: &App, from: &Connection, args: &Value) -> Result<(), ApiError> {

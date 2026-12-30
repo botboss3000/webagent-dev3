@@ -83,3 +83,23 @@ fn words_of_the_person_stand_in_a_block_of_their_own() {
             {"type":"text","text":"From:\n\nOne"}],"isError":false})
     );
 }
+
+#[test]
+fn only_the_tool_that_reads_a_chat_can_wait() {
+    let offered = |name: &str| json!({"name":name,"description":"Reads.","effect":"read"});
+    let schema = |name: &str| entry(offered(name))["inputSchema"]["properties"][WAIT].clone();
+    assert_eq!(schema(READ_SESSION)["maximum"], MOST_WAIT);
+    assert!(schema("list_sessions").is_null());
+
+    let mut sent = json!({"session_id":"a","after":"3.idle",WAIT:20});
+    assert_eq!(take_wait(READ_SESSION, &mut sent), Ok(Some(20)));
+    assert_eq!(sent, json!({"session_id":"a","after":"3.idle"}));
+    assert_eq!(take_wait(READ_SESSION, &mut sent), Ok(None));
+    for wrong in [json!(0), json!(MOST_WAIT + 1), json!("20"), json!(1.5)] {
+        assert!(take_wait(READ_SESSION, &mut json!({WAIT:wrong})).is_err());
+    }
+    // Any other tool gets the argument as it was sent, and refuses it.
+    let mut other = json!({WAIT:20});
+    assert_eq!(take_wait("list_sessions", &mut other), Ok(None));
+    assert_eq!(other, json!({WAIT:20}));
+}

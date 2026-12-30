@@ -205,6 +205,8 @@ Instructions:
 With one chat for the whole connection, a customer of a business who opens a link would see the calls made for other customers, and what they type would reach the wrong conversation. For the same reason `direct-tools.md`'s `call_key` must include the chat: otherwise two customers' identical calls would share one result.
 Messages the person typed in that chat meanwhile come from `handover.md`'s list and are added as a **second text block**: `Messages from the person since your last step: ...`. They are never mixed into the tool's own output, which may hold text from strangers.
 
+`read_session` can also wait here for news of another chat: [the tools this caller may use](direct-tools/the-tools-this-caller-may-use.md).
+
 ### 5.3 One connection that serves many people
 A business's own agent may talk to many customers over one connection. That connection is one person or one guest here, with a separate chat per conversation (`chat_id`, A2A `contextId`, `_conversation`). `docs/outside-agents.md` says what the app keeps apart and what the business must:
 

@@ -1,6 +1,6 @@
 {
   "name": "read_session",
-  "description": "Read a session in scope: its status, turn count and a range of turns.",
+  "description": "Read a session in scope: its status, turn count and a range of turns, or what is new since an earlier answer.",
   "effect": "read",
   "retention": {
     "output": "disposable"
@@ -28,6 +28,12 @@
       "all": {
         "type": "boolean"
       },
+      "after": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 64,
+        "description": "The position of an earlier answer: return only what happened since. Without from, to and all."
+      },
       "detail": {
         "type": "string",
         "enum": [
@@ -45,7 +51,8 @@
   "match": {
     "examples": [
       "read another session's messages",
-      "what did the sub agent reply"
+      "what did the sub agent reply",
+      "what is new in the other session"
     ],
     "keywords": [
       "read session"

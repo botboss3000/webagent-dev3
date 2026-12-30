@@ -6,7 +6,7 @@ use crate::{review_late, review_outcome};
 use sqlx::Row;
 #[cfg(any(test, feature = "test-support"))]
 use webagent_access_host_storage::AccountsInit;
-use webagent_chat::followup::{joins, next_run, outside_mark};
+use webagent_chat::followup::{joins, next_run, outside_mark, JOINED_AFTER, JOINED_BEFORE};
 use webagent_chat_host_storage::TaskListStore;
 use webagent_person_requests::requests;
 /// Store methods of this file as a root-local extension trait (root split S1): the root's
@@ -555,11 +555,7 @@ impl FollowupQueueStoreExt for Store {
             .map(|e| {
                 let content = e["context_content"].as_str().unwrap_or("");
                 if choice == "steer" && e["platform_notice"].is_null() {
-                    format!(
-                        "[The user sent this message while you were working:]\n{content}\n\
-                         [Answer or acknowledge it in your next reply, then continue the \
-                         task if it still applies.]"
-                    )
+                    format!("{JOINED_BEFORE}{content}{JOINED_AFTER}")
                 } else {
                     content.to_owned()
                 }

@@ -158,3 +158,79 @@ fn relation_names_spawns_and_started_sessions() {
     );
     assert_eq!(relation("p", &json!({"parent_session_id":"q"})), None);
 }
+
+#[test]
+fn what_is_new_starts_after_a_position_and_a_result_brings_its_call_again() {
+    let say = |seq: i64, text: &str| {
+        let item = json!({"type":"message","role":"assistant","content":text});
+        (seq, "r".to_owned(), item)
+    };
+    let call = json!({"type":"function_call","call_id":"c","name":"file_read","arguments":"{}"});
+    let mut items = vec![say(3, "one"), (5, "r".into(), call)];
+    let new = |items: &[(i64, String, Value)], after: i64, messages: bool| {
+        let (all, steps) = turn_steps(items, 4000);
+        assert_eq!(all, turns(items, 4000));
+        read_session::newer(all, &steps, after, messages).unwrap()
+    };
+    let numbers = |turns: &[Value]| -> Vec<u64> {
+        turns.iter().map(|t| t["turn"].as_u64().unwrap()).collect()
+    };
+    assert_eq!(numbers(&new(&items, 0, false).0), [1, 2]);
+    assert_eq!(numbers(&new(&items, 3, false).0), [2]);
+    assert!(new(&items, 5, false).0.is_empty());
+
+    let result = json!({"type":"function_call_output","call_id":"c","output":"done"});
+    items.push((8, "r".into(), result));
+    items.push(say(9, "two"));
+    let (fresh, left_out) = new(&items, 5, false);
+    assert_eq!(numbers(&fresh), [2, 3]);
+    assert_eq!(
+        (&fresh[0]["result"], left_out),
+        (&json!("done"), Value::Null)
+    );
+    assert_eq!(numbers(&new(&items, 5, true).0), [3]);
+    assert!(new(&items, 9, false).0.is_empty());
+
+    // What does not fit is named, so nothing goes missing unsaid.
+    let many: Vec<_> = (1..=20).map(|seq| say(seq, &"x".repeat(3000))).collect();
+    let (fresh, left_out) = new(&many, 0, false);
+    let first = numbers(&fresh)[0];
+    assert!(first > 1 && numbers(&fresh).last() == Some(&20));
+    assert_eq!(left_out, json!({"from":1,"to":first - 1}));
+}
+
+#[test]
+fn a_position_that_no_answer_gave_is_refused() {
+    assert_eq!(read_session::step_of("12.idle").unwrap(), 12);
+    for made_up in ["", "12", "x.idle", "-1.idle", ".idle"] {
+        assert!(read_session::step_of(made_up).is_err(), "{made_up}");
+    }
+}
+
+#[test]
+fn a_message_that_joined_a_run_is_a_turn_of_its_own() {
+    let call = json!({"type":"function_call","call_id":"c","name":"file_read","arguments":"{}"});
+    let joined = format!("{JOINED_BEFORE}stop that{JOINED_AFTER}");
+    let hint = json!({"role":"user","content":"publish now"});
+    let mut items = vec![
+        (4, "r".into(), json!({"role":"user","content":"go\n[page]"})),
+        (5, "r".into(), call),
+        (6, "r".into(), hint),
+        (7, "r".into(), json!({"role":"user","content":joined})),
+    ];
+    show_queued(&mut items, &[7]);
+    let rows = vec![
+        json!({"seq":1,"role":"user","run_id":"r","content":"go"}),
+        json!({"seq":2,"role":"user","run_id":"its-own-id","content":"stop that"}),
+    ];
+    let (all, steps) = turn_steps(&with_user_messages(items, &rows), 4000);
+    let texts: Vec<_> = all
+        .iter()
+        .filter(|t| t["kind"] == "user")
+        .map(|t| t["text"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(texts, ["go", "stop that"]);
+    let (fresh, _) = read_session::newer(all, &steps, 5, false).unwrap();
+    assert_eq!(fresh.len(), 1);
+    assert_eq!(fresh[0]["text"], "stop that");
+}

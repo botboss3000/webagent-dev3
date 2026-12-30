@@ -49,6 +49,16 @@ pub trait ToolPort: Sync {
         from: &Connection,
         chat: Option<&str>,
     ) -> impl Future<Output = Result<Vec<Value>, ApiError>> + Send;
+    /// Where the person's other chat `target` stands, for a caller that waits for news of it;
+    /// None when `read_session` of chat `chat` may not read it now. Equal answers mean that
+    /// nothing happened in between.
+    fn position(
+        &self,
+        app: &App,
+        from: &Connection,
+        chat: &str,
+        target: &str,
+    ) -> impl Future<Output = Option<String>> + Send;
     /// The message review of `from`'s agent, for what `args` have a tool save or send. An
     /// [`ApiError`] below 500 says why it is not taken. Nothing is asked for a person who is not
     /// reviewed. Called without the app's gate, which the review takes.
