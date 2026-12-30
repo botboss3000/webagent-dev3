@@ -229,6 +229,11 @@ impl Default for AgentCompaction {
 /// policy keeps bytes.
 pub const SETTING_BYTES_PER_TOKEN: usize = 4;
 
+/// Request bytes per token the publish check assumes for a model whose provider file sets
+/// none. Runs measure their own, mostly 3 to 5 and at worst just under 2, and a run whose
+/// figure is low has less room in bytes for the same limits.
+pub const CAUTIOUS_BYTES_PER_TOKEN: f64 = 2.0;
+
 impl AgentCompaction {
     /// Each set value inside the app file's bounds; relations to model limits are publish checks.
     pub fn validate(&self) -> Result<()> {
@@ -296,7 +301,7 @@ pub struct EntryDetails {
 }
 
 /// What the checks need to know about one text model of the roster.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ModelWindow {
     /// Display name, used in problem messages.
     pub name: String,
@@ -316,6 +321,10 @@ pub struct ModelWindow {
     /// The Model Catalog's limits for an adopted catalog model (see [`ModelWindow::with_catalog`]).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub catalog: Option<ModelCompaction>,
+    /// The provider file's request bytes per token, as a run uses it before it has measured
+    /// its own; `None` when the file sets none.
+    #[serde(skip)]
+    pub bytes_per_token: Option<f64>,
 }
 
 impl ModelWindow {
@@ -330,6 +339,9 @@ impl ModelWindow {
             max_output_tokens: crate::providers::max_output(provider, model),
             max_input_tokens: crate::providers::max_input(provider, model),
             catalog: None,
+            bytes_per_token: crate::providers::characters_per_token(provider, model)
+                .ok()
+                .flatten(),
         }
     }
 
@@ -743,6 +755,27 @@ pub fn publish_problems(
                     limits.ceiling_tokens
                 ),
             ));
+            continue;
+        }
+        // A run counts the fixed context and the summary reserve in bytes, at the model's own
+        // bytes per token, and ends when they fill the largest request (#713).
+        let ratio = window.bytes_per_token.unwrap_or(CAUTIOUS_BYTES_PER_TOKEN);
+        let at_ratio = |tokens: usize| {
+            (tokens.saturating_mul(SETTING_BYTES_PER_TOKEN) as f64 / ratio).ceil() as usize
+        };
+        let kept = at_ratio(fixed_tokens.saturating_add(reserve));
+        if kept >= limits.input_tokens {
+            problems.push(Problem::new(
+                ProblemKind::FixedContextTooLarge,
+                Some(id),
+                format!(
+                    "{name}: instructions, skills and tools plus the summary reserve can take \
+                     {kept} tokens on this model, and one request holds {}, so a chat could stop \
+                     with an error. Lower the summary reserve or the output reservation, or \
+                     turn off abilities the agent does not need.",
+                    limits.input_tokens
+                ),
+            ));
         }
     }
     problems
@@ -788,6 +821,8 @@ mod tests {
             name: name.into(),
             context_tokens: context,
             full_context_tokens: context,
+            // As the settings count, so the sums below hold token for token.
+            bytes_per_token: Some(SETTING_BYTES_PER_TOKEN as f64),
             ..Default::default()
         }
     }
@@ -1240,6 +1275,38 @@ mod tests {
         larger.compaction.max_summary_tokens = Some(20_000);
         assert!(publish_problems(&larger, &windows, &reserved, 78_000).is_empty());
         assert!(!publish_problems(&larger, &windows, &reserved, 78_001).is_empty());
+    }
+
+    /// #713: a run counts bytes at the model's own ratio, so a small model whose tokens hold
+    /// few bytes has less room than the settings' 4 bytes per token say.
+    #[test]
+    fn the_fixed_context_and_reserve_fit_at_the_models_own_ratio() {
+        let (mut draft, mut windows) = draft(Some("huge"));
+        let defaults = AppDefaults {
+            output_tokens: Some(16_384),
+            summary_reserve_tokens: 12_288,
+            summary_tokens: 1_000,
+            tail_floor_tokens: 1_000,
+            merge_percent: 1,
+            merge_floor_tokens: 1,
+            min_fold_tokens: 1,
+            ..DEFAULTS
+        };
+        draft.compaction.trigger_percent = Some(70);
+        windows.insert("small".into(), window("Small", Some(57_600)));
+        let mut found = |ratio: Option<f64>| {
+            windows.get_mut("small").unwrap().bytes_per_token = ratio;
+            kinds(&publish_problems(&draft, &windows, &defaults, 12_288))
+                .iter()
+                .map(|(kind, id)| (*kind, id.map(str::to_owned)))
+                .collect::<Vec<_>>()
+        };
+        let refused = vec![(ProblemKind::FixedContextTooLarge, Some("small".to_owned()))];
+        // 98,304 bytes: 24,576 tokens at 4 bytes, 44,684 at 2.2, of a 41,216-token request.
+        assert!(found(Some(4.0)).is_empty());
+        assert_eq!(found(Some(2.2)), refused);
+        // No figure in the provider file: the cautious one.
+        assert_eq!(found(None), refused);
     }
 
     /// A long tail used to pass: with full summary blocks every fold left the chat back at its

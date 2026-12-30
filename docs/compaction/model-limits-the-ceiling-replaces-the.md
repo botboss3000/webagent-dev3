@@ -108,7 +108,13 @@ Model page shows them as warnings while drafting:
   (`allow_published_fold_room`), so an older agent can still publish other changes. A run does
   not check it;
 - per model: fixed context (instructions, skills, tool schemas, measured) + verbatim tail
-  + summary allowance + summary reserve + output reservation ≤ ceiling.
+  + summary allowance + summary reserve + output reservation ≤ ceiling;
+- per model: fixed context + summary reserve, counted as a run counts them, fit in the largest
+  request (the ceiling less the output reservation). A run compares bytes, at the model's own bytes per token, so both sizes (kept at 4 bytes
+  per token) grow in tokens when that figure is lower. The check uses the provider file's
+  `characters_per_token`, else `CAUTIOUS_BYTES_PER_TOKEN` (2). A run measures its own figure
+  after its first call, so one with denser text than that can still end with
+  `summary_reserve_unavailable`. Agents already published are checked at their next publish;
 - per model the draft newly uses (`model_draft::grant_problems`, #435): each model it adds to
   the roster, and each model of a role appointment that differs from the published one (even
   a model already on the roster): the model is in the catalog and granted to the agent, its
