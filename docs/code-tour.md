@@ -44,51 +44,7 @@ working, waiting for approval, or finished.
 
 ## Tenant agents and model roles
 
-<!-- TENANT-MODEL-ROUTE: resolve authority, then pin the role before dispatch. -->
-The agent directory fixes each owner. A separate membership capability appoints
-an agent administrator for model and member administration, without changing
-tool or ability authority. Owners appoint administrators; delegated administrators
-assign existing accounts as members or visitors. Installation administrators
-retain oversight without becoming owners. See `agent_authority` and
-`assign_agent_membership` in the Access crate's storage adapter,
-[access/host-storage/src/repository.rs](../crates/modules/access/host-storage/src/repository.rs).
-Initial owner creation advances access revisions while preserving the creator's
-sign-in, allowing immediate configuration and retry. Later membership edits
-rotate sign-in generation and stop affected work.
-
-The Models API mounted at `/models`
-([models/host/api/selection.rs](../crates/modules/models/host/api/selection.rs)) resolves the selected agent before
-returning a filtered catalog or accepting changes. Only a connection owner can
-edit its credentials or sharing grants. Both the connection and model entry
-must grant an agent access. Rust mints credential references; browser input
-cannot select another owner's stored secret.
-
-[models/src/selection.rs](../crates/modules/models/src/selection.rs) separates roster membership,
-capabilities and role appointments (Modes default, System default, Image generation, Voice,
-Critical guard, Decision default, Scout, Helper, Dictation, Compaction, Session naming, Run
-status, Message review's text and decision models) plus per-mode models; see
-[model-assignment.md](model-assignment.md). Backups belong to each roster entry (its ordered
-aliases); role-level backups are retired. A permitted
-custom choice selects one roster entry without changing Standard. The chat footer
-reads permitted choices through `crates/modules/chat/host/api/chat_controls.rs`. Its revisioned preference
-and retry receipt live in the owning user session; admission rechecks the choice
-and pins it for dispatch. The loop consumes a newer composer revision at the next model-call boundary without another user message, preserving the current call and separate Compaction and Run status plans. The public run view exposes only the dispatched model ID.
-Usage accounting in `crates/modules/usage/src/lib.rs` accepts only bounded provider-reported numeric fields. `index_run` (Engine crate `repository.rs`) updates session totals by the difference from the previous encrypted run view in the same transaction; repeated saves do not double-count. GET /sessions/{id}/usage returns a safe numeric summary and latest context projection. Context bytes and provider tokens remain separate, and unreported cost/cache values stay unknown.
-Execution-mode changes from the footer supply the current revision; moving from
-read-only to write-capable requires explicit browser confirmation. Model-tool
-mode changes still require their separate Rust approval gate. Continue creates
-a fresh ordinary user turn and never retries a stopped run implicitly.
-
-`crates/modules/chat/host/api/message_admission.rs` pins the run's chat, System, Compaction and
-Run status plans and the catalog revision at admission; [api/chat.rs](../src/api/chat.rs)
-re-pins them on a human resume.
-[app.rs](../src/app.rs) and the Engine crate's [runtime/run.rs](../crates/modules/engine/src/runtime/run.rs) recheck
-membership, account tier, roster, grants and credential references at dispatch
-and recovery. Models-page role changes reach a running run at its next model call;
-revocation can stop a pinned run. Failover never crosses roles. Recovery cannot
-invent a plan for an old run that never pinned one; start a new message after
-choosing a Text model.
-
+Moved to its own page: [Tenant agents and model roles](code-tour/tenant-agents-and-model-roles.md).
 
 ## The five actors
 
@@ -133,83 +89,7 @@ open the whole app stay beside it in `src/storage/*_tests.rs`.
 
 ## Follow one message
 
-1. **Sign in and check access.** Account status, role, tier, agent membership,
-   and current permissions decide whether the person may proceed. The rules
-   are in the Access crate ([lib.rs](../crates/modules/access/src/lib.rs),
-   [authority.rs](../crates/modules/access/src/authority.rs)) and its administrator routes under
-   `/admin/access` ([phase3_api.rs](../crates/modules/access/app/src/phase3_api.rs)).
-2. **Accept and save.** The API writes the user's message, a `queued` run,
-   and a receipt in one transaction. Retrying the same message ID returns the
-   same run. HTTP 202 means accepted, not answered.
-3. **Notice the work.** The loop validates and acknowledges versioned command
-   records, then scans queued runs. Queued storage is the execution authority;
-   commands are a durable trigger ledger.
-4. **Claim a run.** The loop takes a time-limited lease and assigns a new
-   generation and revision. An old worker cannot overwrite a newer attempt.
-   See `claim_run` and `save_run` in the Engine crate's
-   [repository.rs](../crates/modules/engine/src/repository.rs).
-5. **Prepare and call the model.** The loop assembles history, instructions,
-   and available tools. Configured model-dispatch gates add trusted, call-scoped
-   guidance and private control schemas; this guidance is not durable chat text.
-   Before each call, Rust filters the installed ability catalog and tool schemas
-   through live agent, account-tier, membership, installation, and session rules.
-   The call carries the schema of every tool enabled for it ("Tool schemas and Jev
-   decisions" above); `load_skill` returns a skill's text. Showing a tool to the model
-   grants nothing by itself.
-   Gate configuration is live JSON under `config/engine/gates/`; optional modules live
-   under `plugins/gates/`. [workflow.rs](../crates/modules/engine/src/workflow.rs) names the fixed
-   checkpoints; the context-contracts crate's [input.rs](../crates/context-contracts/src/input.rs)
-   defines borrowed inputs and selects temporary contributions,
-   [accounting.rs](../crates/context-contracts/src/accounting.rs) measures append-only history,
-   [assembly.rs](../crates/context-contracts/src/assembly.rs) combines and validates the request and
-   [compaction.rs](../crates/context-contracts/src/compaction.rs) plans and validates history
-   compaction (the Context crate's same-named files adapt them to storage and configuration),
-   and the Models crate's [transport/mod.rs](../crates/modules/models/src/transport/mod.rs) sends it.
-   Each model-call boundary layers this agent's Identity trigger and verbatim-tail
-   metadata over the data-root compaction defaults. The Identity API revision-fences
-   those agent overrides; the summary safety limits remain app-wide.
-   Prompt texts are live files under `config/configuration/prompts/`, for example
-   `execution_modes.json` (read by `crates/modules/agents/src/modes.rs`) and
-   `main_chat.json` (read by `crates/modules/chat/src/main_chat.rs`). Each is reread
-   when used and falls back to the copy built into the release when it is missing or
-   invalid, so an edit needs no rebuild.
-   Ask, Plan, and Auto mode prompts provide call-scoped message formatting.
-   Agent identity selects no working-message promotion, manual promotion through
-   the private control, or automatic promotion of every nonfinal assistant message.
-   The Identity API revision-fences edits. Manual promotion guidance accompanies
-   the server-owned protocol only in manual mode; closing-notification guidance
-   accompanies the separate closing protocol.
-6. **Handle tool requests, if any.** Rust checks today's access and tool policy
-   again. Auto mode proceeds without per-tool approval after all Deny checks;
-   Ask decisions in other modes still pause for a person. A mode switch revokes
-   pending approvals and rechecks each undispatched call. Eligible independent
-   calls can run together under each tool's concurrency setting; rejected calls get their own
-   result. Only a permitted low-level action reaches the Rust tool worker.
-   The private `publish_main_message` control stays in Rust. Manual promotion makes a valid working update a nonterminal assistant
-   chat row in the same transaction as its tool result. Automatic promotion
-   writes each nonfinal assistant message beside its model interaction in one
-   transaction. Showing a tool to the model does not permit its use.
-7. **Check a final reply.** Rust applies its own output rules. If enabled,
-   `publication_size_guard_v1` sees only the reply's byte count, never its text;
-   it can pass or reject, but cannot publish. After publication, a separate Run
-   status model call outside the run (`start_closing_call` in the Engine crate's
-   `runtime/run.rs`) records a flag and short note; a missing, failed or timed-out
-   answer records the code-decided flag or the configured `fallback_flag`
-   (`unflagged` in `config/engine/gates/closing_status.json`).
-8. **Publish once.** Rust commits the completed run, one final assistant
-   message, and a publication record with the notification intent together.
-   That record has no separate delivery consumer today. See the Engine crate's
-   [publication.rs](../crates/modules/engine/src/publication.rs).
-
-Clients read messages and run status through the API; they do not open database
-files directly.
-
-The session-scoped progress endpoint projects saved run state and bounded
-checkpoint decisions. Receipts are shown in fixed name order, not execution
-order. See [api/progress.rs](../src/api/progress.rs). This
-content-free view has no completion percentage or proof of goal fulfillment.
-Its compaction count is the run's saved count of completed summaries; missing
-counts mean zero, while invalid or excessive stored counts appear as unknown.
+Moved to its own page: [Follow one message](code-tour/follow-one-message.md).
 
 ## Where information belongs
 
@@ -268,127 +148,11 @@ records what it checked and decided.
 
 ## Current limits
 
-The final-reply size guard is the only optional gate module; every gate runs in
-Rust ([gates.rs](../crates/modules/engine/src/gates.rs); `plugins/gates/` holds only
-`publication_size_guard_v1/gate.json`).
-The context planner can now summarize a completed tool exchange during one
-long task when earlier-turn compaction cannot make room. Rust persists the
-validated summary before calling the model again; the public chat and tool history remain durable. A background user-store job
-removes reasoning from the aged private interaction and completed-run recovery
-records after the checkpoint commits. Small inline text attachments are accepted and stored in the
-user plane with the message; their text enters context as untrusted source data.
-A completed run can supply the source for an explicit session memory note.
-The authenticated API saves the bounded note in the user plane. At the next
-message admission, Rust freezes the eight newest notes; loop hydration puts
-them beside the newest user turn as labeled source data, never instructions.
-List and delete are session-scoped. Automatic memory extraction is not
-implemented. An ability catalog entry does not imply its tools are registered and
-callable.
-
-Authenticated run diagnostics also expose a bounded numeric context summary from
-the durable assembly report. These values measure serialized JSON bytes, not
-provider tokens; transcript text, instructions and tool contents remain private.
-
-Each call's input ceiling is the smaller of `context.max_context_bytes`
-(`config/engine/loop-runtime.json`) and the model's window minus an output reserve
-(8,192 tokens by default, `Context::ceiling` in the Engine crate's
-[runtime/config.rs](../crates/modules/engine/src/runtime/config.rs)); optional
-`model_profiles` can only lower it.
-
-Bundled skill reads resolve current caller, agent, tier, capability level and
-visibility before returning exact catalog assets. Loading never grants execution.
-Live bundle validity invalidates the run cache when a manifest or skill changes;
-revoked native skill text is masked from future model inputs while its encrypted
-journal remains intact. Compacted history remains past evidence, not permission.
-
-Self Editing's read_own_prompt resolves the current caller-owned session before the agent
-and rechecks live access and bundle validity around bounded prompt-slot reads.
-Incoming user messages can first pass the independent V3 manager in
-[crates/modules/manager/](../crates/modules/manager/src/lib.rs).
-With the Identity gate enabled, chat admission stores visible text and a durable
-review without creating an agent run. The manager asks the Message review job's decision
-model (else the Decision default) and, when that leaves the message open, makes a tool-free call to its text
-model (else the System default, else the Modes default); only acceptance commits the model-facing interaction and queued run.
-See docs/manager.md for states, ownership and interruption behavior.
-
-Internal slots are omitted; locked slots and nonmanagers are reported read-only.
-The separate edit_own_prompt, save_own_skill and remove_own_skill tools target
-the agent of the current chat. They require the caller to own the chat, the run to
-belong to it, and the caller to administer the agent (its owner or an appointed
-agent administrator); live access enforces the last rule (`tool_decision_for_abilities`
-in `crates/modules/access/src/authority.rs`). They compare-and-swap revisions, refuse
-locked prompt slots and save idempotency receipts. Self-authored skills remain selectable only;
-loading one never grants execution.
-
-Agent Management's search_sessions
-(`abilities/Core/agent_management/tools/search_sessions`) searches the sessions in
-scope by keyword stems. Manual compaction runs only at the next safe
-model boundary; the reasoning-filtered source segment and checkpoint save atomically in encrypted
-user storage. A hash-only cleanup marker lets the loop retire older reasoning
-in a separate atomic transaction. Recall pages that source after masking revocable guidance. Task
-checkpoints and declarative components use run-generation fences and revisions.
-The session snapshot projects components as display-only data; the chat panel
-renders them as text on reload. A model-generated choice, form or approval
-display does not submit an answer or authorize an action.
+Moved to its own page: [Current limits](code-tour/current-limits.md).
 
 ## Administrator coding path
 
-`src/engine/tools/administrator.rs` composes the Administration module
-(`crates/modules/administration/host`): run authority for Administrator calls and
-routing of Source Control adapters. `api/repository.rs`
-owns tenant repository URLs and minted encrypted credentials; `api/ability_admin.rs`
-owns CAS settings. `administrator_services.rs` renews host authorization leases and
-polls opt-in content-free repository notices without publishing assistant replies.
-`api/administrator.rs` checks authenticated session ownership for private PNG artifacts
-and notices.
-
-Static worker dispatch loads only installed Administrator adapters. Git uses no-follow directory
-descriptors and exact HEAD/review fences; PTYs retain observation sequences and
-bounded output. Confined child processes run under the host-enforced boundary in
-`crates/modules/engine/src/sandbox.rs`, entered through the `--sandbox-exec` launcher mode
-in [main.rs](../src/main.rs); approved shell, Python and terminal commands can reach the
-development checkout mounted at `/code`;
-trusted supervisors cancel descendants. Diagnostics profiles and preview authentication
-remain outside the shell-readable workspace. The preview proxy rechecks that the
-listener belongs to the same workspace terminal before forwarding.
-
-`build-service/host.py` is installed as a protected host
-service, with a root-created Unix listener and narrow frozen-input snapshot channel.
-Generated Python bytecode caches are excluded from both protected and direct image
-build inputs.
-The app and worker do not receive host Docker privileges. Fixed development jobs
-are caller-owned, idempotent and revision fenced. Revocation cancels a pending job;
-after uncertain effects it retains receipts and rollback material for reconciliation.
-V3 Build's work tool records per-session source claims in the protected broker's
-durable coordination registry. A final close with the current full-context digest
-assigns one durable job ID for that isolated task; other open tasks may
-continue independently. Changes only to `web/` release as `ui_deploy`, a hot
-operation (`HOT_OPERATIONS` in `build-service/host.py`) that activates a frozen asset
-revision without a Rust compile and can run beside a full build; later releases
-rebase onto live source. With `scheduler.merge_queued_releases` on, queued
-`build_deploy` releases with disjoint paths (at most two per owning session) share one
-compile, test and deploy and keep their own receipts (`build-service/README.md`
-"Merged releases"). The broker checks exact digests before changing a live
-container or asset pointer. Rust
-checks live installation and tool authority and renews the job's short lease.
-The initiating V3 run keeps its original tool call in a durable
-`waiting_external` state. Core loop recovery reads the broker's existing
-task and job receipts after a restart, then saves one result under the
-original call ID and queues the run. It never repeats `finish`, even when the
-loop was replaced between submission and saving the job ID. This does not
-depend on an optional workflow module.
-The administrator Builds page reads a bounded projection of these durable job
-receipts through Rust's admin-authenticated API and the protected broker. Each
-new receipt records phase times and whether the pinned image build confirmed
-Rust tests. UI-only receipts report Rust tests as not required. A failed image
-build before test confirmation reports tests as unconfirmed.
-The broker also accepts its service account (checked with `SO_PEERCRED`) for a fixed
-list of operator operations; the operator identity must be a configured local operator
-(`t480`), and the app can never supply local authority. The broker requires an open
-task and exact source digest before checking and applying a bounded text patch. It
-saves an apply receipt before the write so restart or timeout cannot silently repeat
-an uncertain edit. An unregistered external editor is outside the registry, so the
-digest remains the final source-race fence.
+Moved to its own page: [Administrator coding path](code-tour/administrator-coding-path.md).
 
 ## Composer media and voice
 

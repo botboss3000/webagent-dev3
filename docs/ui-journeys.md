@@ -64,159 +64,16 @@ Capture the final URL and visible checkpoint. Browser mutations must remain scop
 
 ## Selection acceptance status
 
-The selection table module was imported and exercised in a detached DOM against a mocked API (primary assignment, separate backup records, reorder, unlink without delete, agent switch). This is not live acceptance. The combined Rust snapshot must pass its build/tests and be explicitly authorized for development deployment before the authenticated journey above. Capture both themes and mobile, verify reload persistence and failure feedback, and share a final screenshot. Do not authorize a provider account on behalf of the user or copy v2 credentials.
-
-- DeepSeek: `/app?tab=agents&agent=shared_default&agentView=agent-models`. Open Add model connection, choose DeepSeek, verify `deepseek-flash` and `deepseek-v4-pro` suggestions, create a disposable connection, and expand it. Verify DeepSeek provider metadata and masked API-key control, with no ChatGPT authorization button. Check invalid-key feedback and persisted connection after reload, both themes and narrow layout. Key-save confirmation means encrypted storage only; a paid live-provider request requires a user-supplied key and separate bounded workload.
-- DeepSeek live tool loop (API journey, development session): with the session model set to a connected DeepSeek model at the default thinking effort, send one message that makes the agent call a tool (the task gate files the user request before the first tool call, so a `task_list_read` server row joins the history mid-loop). The second model call must succeed and publish a reply — this exercises reasoning replay on server-added rows, which DeepSeek's thinking mode requires on every assistant message.
+Moved to its own page: [Selection acceptance status](ui-journeys/selection-acceptance-status.md).
 
 ## Models reference UI adaptation — partial acceptance, 2026-10-03
 
-Source changes: `ui/main-panel/agents/pages/model-table.js`,
-`ui/shared/model-row-ordering.js` and `ui/shell/app.css` (legacy form styles scoped
-away from the reference-style mount). No Rust changes or service recreation were
-performed for this adaptation. Unrelated checkout edits were preserved.
-
-Authenticated server-browser checks at `https://dev.webagent.live` used the
-existing disposable agent `agent-523bff26b77d25c5c61b2bb2f47f2498`.
-Model creation, Standard assignment, inline rename, keyboard roster ordering,
-backup linking and unlinking were exercised; rename, order, role and linked
-backup survived reload. Unlink retained the backup model and connection.
-Empty DeepSeek key submission visibly returned
-“Invalid API key: use 8–512 printable non-space characters”. No credentials
-were supplied and no provider workload was executed.
-The final dropdown edit was checked after navigation: open and Escape-close
-both succeeded on an authenticated page at `agentView=agent-models&verify=lifecycle-final`.
-
-Synthetic pointer ordering also survived reload at `verify=pointer-persist`;
-this does not establish physical touch-device behavior.
-
-This is not full reference-file parity or complete acceptance.
-Detached browser checks additionally verified view-only role disabling, hidden
-add controls, absent owner-only credentials, mount clearing on destroy, and a
-delayed reload resolving after destroy without repopulating the mount. These
-mocked checks are not live cross-account authorization acceptance.
-
-Mobile layout, both-theme visual comparison,
-live read-only/ownership regression journeys remain to be verified.
-A read-only authenticated session API check confirmed the open conversation
-`f4eaf62b-a242-440c-8bb0-f946101a2db5` remained bound to `shared_default`
-while Models configured the disposable agent. This is a pinning regression
-observation, not a provider execution test. Reference files are retained: discovery, usage/pricing,
-account defaults, credential library, extra providers/endpoints and prompt
-injections remain unported. Do not remove partially adapted reference files.
-
-Final CSS navigation at `verify=css-final` displayed expanded model details
-with no horizontal overflow at the desktop viewport. Post-change light-theme
-roster assertion at `verify=closeout-2` also had no horizontal overflow.
-Screenshots were captured; full visual reference comparison and mobile
-acceptance remain open.
-
+Moved to its own page: [Models reference UI adaptation — partial acceptance, 2026-10-03](ui-journeys/models-reference-ui-adaptation-partial-acceptance.md).
 
 ## Actual reference Models renderer — 2026-10-03
 
-`v3/ui/main-panel/agents/pages/model-table.js` now mounts the actual reference
-`ui/shared/js/model-table.js` and standalone model analytics component from
-`v3/v2_ref`, copied into `v3/ui/shared/models/`. It does not use the former
-reconstructed v3 renderer. Reference app3 styles and required helper functions
-are included locally. The v3-only adapter translates scoped catalog records and
-role appointments; no v2 API fallback is allowed. Unknown/shared records stay
-in catalog snapshots, writes retain revision fences, row removal only unlinks
-from this agent, and existing per-role backup candidates are retained.
-
-Pending UI remains present with `NEED BACKEND CONTRACT`: entitled catalog,
-discovery/provider presets, custom transports/base URLs, usage/analytics/reset,
-metadata/reference pricing, account defaults and named credential libraries.
-Discovery is not simulated; supported providers
-allow manually entered upstream model IDs. Each agent model's Aliases line
-(dropdown, +, up/down, remove) edits that model's ordered backups. Named credential library
-operations remain pending. Selecting ChatGPT Subscription issues the
-verification code immediately; Reset cancels that connection's pending flow.
-The picker previews the four public GPT-6 choices before authorization and
-replaces them with the connected account's visible catalog after authorization.
-The preview does not establish account entitlement. Credential writes and
-authorization are connection-owner-only. Reference files remain in
-v2_ref because these backend-dependent features have not completed migration.
-
-Observed authenticated journey on https://dev.webagent.live:
-`/app?tab=agents&agent=agent-523bff26b77d25c5c61b2bb2f47f2498&agentView=agent-models`
-(the existing Models UI port verification fixture). After the final source edit,
-reloaded, opened the original roles menu, assigned System, reloaded again and
-asserted Standard and System were displayed on the first saved row. The original
-inline rename editor had saved `Actual reference port verified`, also retained
-after reload. Expanded details showed adjacent pending markers for pricing,
-account defaults and aliases. Resource
-entries showed zero /api/v1 or /admin/settings requests. A final screenshot was
-captured at 18:14:46 UTC. Default-agent credentials and provider workloads were
-not changed or executed.
-
-Mock adapter checks (not live authorization tests): existing backup candidates
-survived a roster save; a freshly loaded read-only adapter rejected the write
-with zero PUT calls. Browser module loading and git diff --check passed. Node
-was absent, so no Node CLI syntax/test command ran. Provider authorization/key
-rotation, physical drag gestures, mobile layout and both-theme regression checks
-are not established by this journey and remain follow-up verification. No Rust,
-schema, service restart or image deployment was performed by this UI port.
+Moved to its own page: [Actual reference Models renderer — 2026-10-03](ui-journeys/actual-reference-models-renderer-2026-10.md).
 
 ## Session dropdown batch archive — 2026-10-03
 
-Route: `/app?session_id=<disposable-v3-session-id>` on the independent development
-origin. Open the conversation selector, enable checkbox mode, and select empty
-fixtures using a row click, row Enter/Space, or the checkbox button. Selection
-must leave the active conversation and read cursors unchanged. The first
-Archive selected click arms confirmation for three seconds; the second starts
-the batch. Busy controls prevent duplicate submission. Each selected conversation
-uses the existing cookie/CSRF, ownership and revision-fenced Rust
-`POST /sessions/{id}/archive` contract (`DELETE /sessions/{id}` is now permanent
-deletion of an archived session).
-A batch is not atomic: successful rows leave the selection; failed rows stay
-selected with explicit feedback and their unchanged request receipts for retry.
-Closing the dropdown clears checkbox mode when no batch is running. Teardown
-must stop starting further writes and suppress late panel callbacks; it cannot
-undo a write already accepted by Rust.
-
-Live server-browser acceptance selected two newly created empty fixtures with
-row click and Enter, preserved the active conversation, verified the first
-confirmation click made no lifecycle change, and then observed both fixtures
-archived (then called recycled) with read cursors zero and the notice, now
-“Archived 2 of 2 selected sessions.” Isolated real-adapter/mock-client checks verified partial-failure
-selection retention, no duplicate retry of successful rows, and reuse of the
-failed request receipt. These isolated checks are not live authorization tests.
-Full dropdown port acceptance remains open for hidden-session and custom-order
-contracts, family grouping, both-theme/narrow-layout regression, and active
-container configuration provenance. Reference functions remain pending in
-`v3/v2_ref` because their containing UI port is incomplete.
-
-- Chat configurator: /app?identitySection=chat-configurator#/agents/<agent>/identity (Agents → agent → Identity → Chat configurator). Verify Open chat shows the sample with the Preview label (phone: the chat page with the swipe slide), that a row edit repaints the sample and adds to the save pill without saving, that Chat options in the sample offers Back to settings and Show a panel (each panel appears with its message), that Open widget shows the launcher and window, and that Reset brings back the saved look. Check at phone and desktop width.
-- App All Settings: /app?tab=app&appView=all-settings (Config directory → All Settings), and an agent's Identity → Chat configurator (its rows edit a draft saved by the save pill). Verify the category list (one per settings file, chat split by surface), that Advanced lists every editable config file, that each row's control fits its type (switch, dropdown, stepper with unit, px/% width, text), that a change saves with the spinner and check and survives a reload, and that "bigger chat text" in the search box opens the Chat category with the font size row highlighted. Check at phone and desktop width.
-- App Functions: /app?tab=app&appView=functions. Verify saved concurrency in
-  the clickable summary, expanded settings, save/reload persistence and restart
-  notice. Blank or zero means unlimited concurrency. Nonadmins cannot access it.
-
-- Chat widget: `/app?session_id=<disposable-v3-session-id>`. Float the active panel, retain its draft and attachments, move/resize with grip keys or pointer, Minimize/Restore, Close/reopen and Dock. Verify the same conversation and exactly one stream/reply. Check light/dark and narrow viewport. On `/app?tab=agents&agent=<authorized-fixture-agent>&agentView=identity`, expand Website chat widget and save an exact disposable host origin; verify settings reload and revision conflict. Load the fixture website with the documented loader and verify scoped guest/sign-in and host-command chat. Direct iframe route: `/embed/<authorized-fixture-agent>?origin=<encoded-configured-origin>`. Check popup Connect review (opened from the widget; `/app?embed_auth=connect` opened directly shows only the hint to start from the website's chat), blocked third-party cookies, disallowed origin/CSP, hidden read cursor, approval/recovery and close during a running turn. Restore fixture embed configuration afterward.
-
-- Sessions: `/app?tab=agents&agentScope=sessions&agentView=sessions`. Verify the Sessions entry, common-only Sessions navigation, bounded vertical wheel/touch scrolling and the page-docked V2 footer (visible before and after scrolling to the last row), across-agent caller-owned rows, active/archived/all views, title/content search with continuation, sortable/resizable reference columns, selection and movable action panel, rename/pin, mark read, confirmed archive, unarchive, two-click permanent delete of archived sessions (disposable fixtures only; irreversible), partial-batch failure feedback and reload persistence. Selection/listing must not acknowledge messages. Opening a row preserves its bound agent; configuring an individual agent has no Sessions tab. Pending controls identify absent V3 contracts. Check both themes and narrow viewport; no V2 API calls.
-- Agent remove and archive: `/app?tab=agents`. As the owner, tick a disposable fixture agent, Remove it with the two-click confirm (it is archived), open Archived (only the owner sees it), Unarchive it, then remove it again and Delete it permanently (owner only; erases the agent, its sessions and data). As a non-owner member, Remove an agent and verify it leaves your list and the agent's member list while the owner keeps it. Verify failures stay selected with their reason and the default agent has no checkbox.
-
-- Follow-up delivery: `/app?session_id=<disposable-v3-session-id>`. While a run is active, Send two messages and verify the composer stays available and each original user bubble shows Sending — next step with Cancel. Both join the run at its next model step: calls not yet started get a not-run result, and a running call is moved to a background task whose result arrives later; verify no duplicate bubbles. Reload the exact route and restart a fixture while delivery is pending: choices and delivery receipts must persist. Leave two messages queued and verify one combined subsequent run. Stop or fail a fixture and verify Queue held and Resume queue; unresolved effects must block unsafe resumption. Check cancellation, stale revisions in two tabs, reconnect snapshot recovery, attachments, both themes, narrow viewport and the embedded panel. Queue status updates must not advance public message read cursors.
-
-- Modules: /app?tab=app&appView=modules. Installation administrator only. Verify
-  explicit install, healthy status, disable, retained-data uninstall and reinstall.
-  Ordinary chat remains ready with neither, either or both optional packages.
-- Automations: /app?tab=automation, only with an available package. Verify explicit
-  destination, one-shot/cron creation, revisioned editing, pause/resume, run now,
-  history, recycle/restore, partial-batch feedback, both themes and narrow screens.
-  Reload exact approval-waiting conversation after a deliberate restart.
-  With an automation that has approved tools, its row offers "Remove tool approvals". In a chat,
-  ask for an automation that needs a critical tool: the card "Approve this automation" lists each
-  tool, its purpose and its fixed values, and, when the guard judged the call, "Save this check for
-  training", ticked. Approve it: the automation's runs use that tool without a card.
-- Outbound notifications: /app?tab=outbound_notifications, administrator only with
-  the package available. Verify paused creation, explicit receiver signing-key
-  provisioning, enable/pause, rotation and bounded receipt history. Keep test
-  receivers disposable; never deliver live conversation content.
-
-- MCP: `/app?tab=agents&agent=<authorized-fixture-agent>&agentView=abilities`. Expand MCP and verify live plugin availability, search/manual HTTPS connection creation, explicit tool selection, private bearer input, revisioned enable/disable/remove and reload persistence. Disable mcp_add_connection independently and confirm permitted existing calls remain usable. Read-only capability previews must not mutate connections. Remove or atomically replace the administrator-installed abilities/Core/mcp/package directory and verify immediate tool withdrawal and supervisor lifecycle without restarting the app. Interrupted external calls require reconciliation; no automatic write replay. Test only disposable development connections and restore fixture grants.
-
-- Controlled Builds: /app?tab=builds. Verify unfinished ownership remains visible after receipt filtering/dismissal; resource cards show measured RAM/swap/CPU and eligible compiler controls. Check stale revision feedback, explicit intervention, reload persistence, administrator/CSRF restrictions and takeover preview/reason. An owner must record acceptance and explicitly complete before a waiter acquires fresh published source.
-
-Index: docs/index.md — generated at release from this file's front matter; set status or summary at the top instead.
+Moved to its own page: [Session dropdown batch archive — 2026-10-03](ui-journeys/session-dropdown-batch-archive-2026-10.md).
